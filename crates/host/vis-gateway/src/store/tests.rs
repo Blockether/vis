@@ -59,7 +59,7 @@ impl Drop for Shadow {
 
 fn request(method: &str, path: &str, body: Value) -> Request {
     let mut req = Request::new(method, path).with_body(serde_json::to_vec(&body).unwrap());
-    req.headers.insert("x-vis-protocol", "23");
+    req.headers.insert("x-vis-protocol", "24");
     req
 }
 
@@ -211,14 +211,18 @@ async fn keeps_a_long_text_history_warm_past_the_fingerprint_limit() {
 }
 
 #[tokio::test]
-async fn trace_keeps_full_stdout_but_history_uses_the_bounded_projection() {
+async fn oversized_block_output_elides_and_recovers_full_stdout_by_turn_id() {
+    use std::future::poll_fn;
+    use vis_codec::sse::{Decoder, Item, MAX_FRAME_BYTES};
+    use vis_core::testing::ready;
+    use vis_events::Kind;
     use vis_providers::canonical::Content;
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
     let raw = format!("head {} tail\n", "0123456789abcdef".repeat(65_536));
     let stdout = raw.clone();
-    let (sid, current, trace) = store.call(move |w| {
+    let (sid, old, current) = store.call(move |w| {
         let ws = w.db.workspace_insert(&db::NewWorkspace {repo_id: "output".into(), root: "/output-fixture".into(), ..Default::default()})?;
         let sid = w.db.session_create(&db::NewSession { workspace_id: ws.id, ..Default::default() })?;
         let make = |request: &str| w.db.turn_create(&db::NewTurn {
@@ -233,9 +237,95 @@ async fn trace_keeps_full_stdout_but_history_uses_the_bounded_projection() {
             status: Some(db::TurnStatus::Done), iteration_count: Some(1), ..Default::default()
         })?;
         let current = make("Second question")?;
-        let trace = super::transcript::trace(&w.db, &sid, &old, None, None)?;
-        Ok((sid, current, trace))
+        Ok((sid, old, current))
     }).await.unwrap();
+    let store = Rc::new(store);
+    let hub = Rc::new(vis_events::Hub::default());
+    hub.ensure_session(&sid, 0);
+    let g = Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: Rc::new(ManualClock::new(0)),
+            random: Rc::new(CountedIds::default()),
+            spawner: Rc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: store.clone(),
+            events: hub.clone(),
+            ..Default::default()
+        },
+    );
+    let response = g.handle(request("GET", "/v1/attach", Value::Null)).await;
+    assert_eq!(response.status, 200);
+    let Body::Stream(mut stream) = response.body else {
+        panic!("expected SSE")
+    };
+    let read = |bytes: Vec<u8>| {
+        let mut frames = Decoder::default().push(&bytes).unwrap();
+        let Some(Item::Event(frame)) = frames.pop() else {
+            panic!("expected an SSE event")
+        };
+        assert!(frames.is_empty());
+        let body: Value = serde_json::from_str(&frame.data).unwrap();
+        assert_eq!(frame.event, body["type"]);
+        (frame.id, body)
+    };
+    let (_, hello) = read(ready(poll_fn(|cx| stream.as_mut().poll_next(cx))).unwrap());
+    assert_eq!(hello["type"], "stream.ready");
+    let control = format!("/v1/attach/{}", hello["stream_id"].as_str().unwrap());
+    call(
+        &g,
+        "POST",
+        &control,
+        json!({"attach":[{"session_id":sid,"attach_id":1}]}),
+        200,
+        None,
+    )
+    .await;
+    for kind in ["session.attached", "session.detail"] {
+        let (_, frame) = read(ready(poll_fn(|cx| stream.as_mut().poll_next(cx))).unwrap());
+        assert_eq!(frame["type"], kind);
+    }
+
+    // N4 uses a recorded-size frame after projection. A normal large tool result
+    // has a short preview, even when the stored stdout is over the SSE limit.
+    assert!(raw.len() > MAX_FRAME_BYTES);
+    let publish = |kind, body: Value| {
+        hub.publish(kind, &sid, 1, body.as_object().unwrap().clone(), true)
+            .unwrap()
+            .seq()
+    };
+    let seq = publish(
+        Kind::BlockOutput,
+        json!({"turn_id":old,"iteration":1,"form_index":0,
+        "code":"read()","stdout":raw,"silent":false}),
+    );
+    let terminal = publish(Kind::TurnCompleted, json!({"turn_id":old,"status":"done"}));
+    let (id, stub) = read(ready(poll_fn(|cx| stream.as_mut().poll_next(cx))).unwrap());
+    assert_eq!(id, seq.to_string());
+    assert_eq!(
+        stub,
+        json!({"schema":1,"type":"event.elided","reason":"frame_size",
+        "event_type":"block.output","ts":1,"seq":seq,"session_id":sid,"turn_id":old})
+    );
+    let (_, next) = read(ready(poll_fn(|cx| stream.as_mut().poll_next(cx))).unwrap());
+    assert_eq!(next["seq"], terminal);
+    assert_eq!(next["type"], "turn.completed");
+
+    let turn_path = format!("/v1/sessions/{sid}/turns/{old}");
+    let turn = call(&g, "GET", &turn_path, Value::Null, 200, None).await;
+    assert_eq!(turn["turn_id"], old);
+    assert_eq!(turn["status"], "completed");
+    let trace = call(
+        &g,
+        "GET",
+        &format!("{turn_path}/trace"),
+        Value::Null,
+        200,
+        None,
+    )
+    .await;
     let form = &trace["iterations"][0]["forms"][0];
     assert_eq!(form["stdout"].as_str(), Some(raw.as_str()));
     assert!(form.get("stdout_preview").is_none());
@@ -246,6 +336,8 @@ async fn trace_keeps_full_stdout_but_history_uses_the_bounded_projection() {
     assert!(history.messages.iter().flat_map(|m| &m.parts).any(|p| {
         matches!(&p.content, Content::ToolResult {text,..} if text == "# t1/i1\nbounded excerpt")
     }));
+    drop(stream);
+    drop(g);
     drop(store);
     worker.join().unwrap();
 }

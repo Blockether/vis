@@ -1,14 +1,14 @@
-(ns com.blockether.vis.contract.wire
-  "Canonical value and JSON codecs shared by Core, the gateway and every SDK.
+(ns acme.codec.wire
+  "Canonical value and JSON codecs shared by the server and every client.
 
    This namespace is a pure deterministic boundary: it performs no transport,
-   filesystem, process or lifecycle work. Engine EDN becomes total JSON data;
+   filesystem, process or lifecycle work. Native EDN becomes total JSON data;
    in-process readers receive exactly the shape a remote JSON reader receives."
   (:require [charred.api :as json]
             [clojure.string :as str])
   (:import (charred JSONWriter)
-           (java.io StringWriter)
-           (java.util.function BiConsumer)))
+           (acme.io StringWriter)
+           (acme.util.function BiConsumer)))
 
 (defn wire-key
   "Keyword/symbol map key -> snake_case string. A boolean-style `foo?` key
@@ -35,11 +35,11 @@
         (nil? k) "null"
         :else (str k)))
 
-(defn engine-key
-  "Wire key -> engine keyword: THE inverse of [[wire-key]], and the only one.
+(defn native-key
+  "Wire key -> native keyword: THE inverse of [[wire-key]], and the only one.
    `is_foo` -> `:is-foo`, `foo_bar` -> `:foo-bar`.
 
-   It is total only because the engine spells a boolean `:is-foo` and never
+   It is total only because the codec spells a boolean `:is-foo` and never
    `:foo?`: [[wire-key]] collapses BOTH spellings onto `is_foo`, so while a
    `:foo?` key exists no rule can tell which one a wire key came from. That
    ambiguity is why every inbound seam used to grow its own hand-written list of

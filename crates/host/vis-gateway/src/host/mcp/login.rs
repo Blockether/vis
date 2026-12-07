@@ -364,6 +364,7 @@ impl Login {
         let Some(row) = vault(self.path(owner, name), Vault::Read)
             .await
             .ok()
+            .map(|row| adopt_vis_row(row, def))
             .filter(|row| matches_token(row, def))
         else {
             return oauth::signed_out(name);
@@ -727,7 +728,10 @@ impl Login {
                 return None;
             }
             let _locked = self.refresh.lock().await;
-            let row = vault(self.path(owner, &def.name), Vault::Read).await.ok()?;
+            let row = adopt_vis_row(
+                vault(self.path(owner, &def.name), Vault::Read).await.ok()?,
+                Some(def),
+            );
             if !matches_token(&row, Some(def))
                 || !text(&row, "resource").is_some_and(|r| same_resource(resource, r))
             {
@@ -776,6 +780,49 @@ fn secret_destination(auth: &Value, resource: &str, issuer: &str, endpoint: &str
             || same_origin(resource, issuer),
             |expected| expected == issuer,
         )
+}
+
+/// Read a token file that an earlier Vis version wrote, so a sign-in survives the
+/// upgrade. That version writes `token`, `authorization_server` and `server_origin`, and binds the
+/// token to the origin of the server. Tokens bound to a DPoP key or of another
+/// type stay unused. A row of this gateway does not change.
+fn adopt_vis_row(mut row: Value, def: Option<&Definition>) -> Value {
+    if row.get("access_token").is_some()
+        || row.get("dpop").is_some_and(|v| !v.is_null())
+        || text(&row, "token_type").is_some_and(|kind| !kind.eq_ignore_ascii_case("Bearer"))
+    {
+        return row;
+    }
+    let Some(token) = text(&row, "token").map(str::to_owned) else {
+        return row;
+    };
+    let server = def.and_then(authorize_resource);
+    let saved = text(&row, "server_origin").or_else(|| text(&row, "resource"));
+    let bound = match (server, saved) {
+        (Some(server), Some(saved)) => same_origin(server, saved).then_some(server),
+        (server, _) => server,
+    };
+    let configured = def
+        .and_then(|def| def.spec.get("auth"))
+        .and_then(|auth| text(auth, "client_id"));
+    let dynamic = configured.is_none();
+    let issuer = row.get("authorization_server").cloned();
+    let Some(fields) = row.as_object_mut() else {
+        return row;
+    };
+    fields.remove("token");
+    fields.insert("access_token".into(), token.into());
+    if let Some(issuer) = issuer {
+        fields.insert("issuer".into(), issuer);
+    }
+    if let Some(server) = bound {
+        fields.insert("server_url".into(), server.into());
+        if !fields.get("resource").is_some_and(Value::is_string) {
+            fields.insert("resource".into(), server.into());
+        }
+    }
+    fields.insert("dynamic_client".into(), dynamic.into());
+    row
 }
 
 fn matches_token(row: &Value, def: Option<&Definition>) -> bool {
@@ -875,4 +922,62 @@ async fn callback(login: Weak<Login>, id: String, redirect: String, listener: Tc
         },
     )
     .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn def(auth: Value) -> Definition {
+        Definition {
+            name: "docs".into(),
+            spec: json!({"transport":"streamable_http","url":"https://mcp.example.test/mcp","auth":auth}),
+            managed: false,
+        }
+    }
+
+    /// The keys that an earlier Vis version writes to `mcp-tokens/<server>.json`.
+    fn vis_row() -> Value {
+        json!({"token":"vis-access","refresh_token":"vis-refresh","token_type":"Bearer",
+            "scope":"read","expires_at_ms":4_102_444_800_000_u64,"saved_at_ms":1,
+            "client_id":"registered","token_auth_method":"none",
+            "token_endpoint":"https://auth.example.test/token",
+            "authorization_server":"https://auth.example.test",
+            "resource":"https://mcp.example.test/mcp",
+            "server_origin":"https://mcp.example.test"})
+    }
+
+    #[test]
+    fn a_vis_token_file_keeps_its_sign_in() {
+        let def = def(json!({}));
+        let row = adopt_vis_row(vis_row(), Some(&def));
+        assert!(matches_token(&row, Some(&def)), "{row}");
+        assert_eq!(row["access_token"], "vis-access");
+        assert_eq!(row["issuer"], "https://auth.example.test");
+        assert_eq!(row["refresh_token"], "vis-refresh");
+        let configured = self::def(json!({"client_id":"registered"}));
+        assert!(matches_token(
+            &adopt_vis_row(vis_row(), Some(&configured)),
+            Some(&configured)
+        ));
+    }
+
+    #[test]
+    fn a_vis_token_for_another_origin_or_a_dpop_key_stays_unused() {
+        let def = def(json!({}));
+        let mut moved = vis_row();
+        moved["server_origin"] = "https://old.example.test".into();
+        assert!(!matches_token(
+            &adopt_vis_row(moved, Some(&def)),
+            Some(&def)
+        ));
+        let mut bound = vis_row();
+        bound["dpop"] = json!({"jwk":{"kty":"EC"}});
+        assert!(!matches_token(
+            &adopt_vis_row(bound, Some(&def)),
+            Some(&def)
+        ));
+        let ours = json!({"access_token":"a","server_url":"https://mcp.example.test/mcp"});
+        assert_eq!(adopt_vis_row(ours.clone(), Some(&def)), ours);
+    }
 }

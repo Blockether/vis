@@ -18,6 +18,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "tools/golden"))
 from compat import address, micro_required  # noqa: E402
 from manual import staged_manual  # noqa: E402
+from sdk_cases import PINNED_SDK_TESTS  # noqa: E402
 from harness import isolated_home, ready, stop  # noqa: E402
 from stage import host_target, staged_packages, staged_runtime  # noqa: E402
 
@@ -95,8 +96,9 @@ def sdk_results(path):
         require(key not in rows, f"Duplicate SDK result: {key}")
         rows[key] = next((state for state in ("error", "failure", "skipped")
                           if case.find(state) is not None), "pass")
-    require(len(rows) == 64 and {key.split("::")[0] for key in rows}
-            == {"tests.test_engine", "tests.test_local"}, "The SDK report must contain all 64 tests.")
+    require(len(rows) == PINNED_SDK_TESTS and {key.split("::")[0] for key in rows}
+            == {"tests.test_engine", "tests.test_local"},
+            f"The SDK report must contain all {PINNED_SDK_TESTS} tests.")
     return {"counts": {state: list(rows.values()).count(state)
                        for state in ("pass", "failure", "error", "skipped")},
             "tests": dict(sorted(rows.items()))}
@@ -228,7 +230,7 @@ def capture(output):
     primary, browser_sizes = split_browser_report(destination.read_text())
     replay = reports(primary, micro, full, browser)
     sdk = {edition: sdk_results(stage / "results" / f"{edition}.xml") for edition in EDITIONS}
-    require(all(row["counts"]["pass"] == 64 for row in sdk.values()), "An SDK test did not pass.")
+    require(all(row["counts"]["pass"] == PINNED_SDK_TESTS for row in sdk.values()), "An SDK test did not pass.")
     receipt = {"format": 1, "gateway": revision, "sdk": pin, "target": host,
                "profile": "stable", "toolchain": subprocess.check_output(["rustc", "--version"],
                                                                         text=True).strip(),

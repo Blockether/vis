@@ -56,12 +56,11 @@ await withHost(async ({ browser, address, origin, token, calls, waiting, start, 
   await end(sid, parked, "completed");
   assert.equal(calls.get(prompt), 2);
 
-  const live = "Hold for a reconnect to the live worker";
+  const live = "Hold until the gateway page is lost";
   const continued = await turn(sid, live);
   await until(() => waiting.has(live), "The provider did not get the turn before reconnect.");
   await reload();
-  waiting.get(live)();
-  await end(sid, continued, "completed");
+  await end(sid, continued, "cancelled");
   assert.equal(calls.get(live), 1);
 
   const lost = "Hold for worker loss";
@@ -96,5 +95,5 @@ await withHost(async ({ browser, address, origin, token, calls, waiting, start, 
   assert.equal(await start(), null);
   assert.equal((await read())[0], 404);
   assert.equal((await sql("SELECT generation FROM vis_schema WHERE id=1")).ok[0][0].generation, generation);
-  console.log(`${browser.version}: ${full ? "vis" : "vis-micro"}: 7 recovery cases passed (busy, full transaction, parked reload, live reconnect, worker loss, old generation, fresh store)`);
+  console.log(`${browser.version}: ${full ? "vis" : "vis-micro"}: 7 recovery cases passed (busy, full transaction, parked reload, page loss, worker loss, old generation, fresh store)`);
 }, { full });

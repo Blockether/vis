@@ -36,7 +36,7 @@ def gateway(binary, home, token, env):
 def check(url, token, workspace):
     headers = {"authorization": f"Bearer {token}", "x-vis-gateway-secret": token,
                "x-vis-client": "vis-sdk", "content-type": "application/json",
-               "x-vis-protocol": "23", "x-vis-min-gateway-protocol": "22"}
+               "x-vis-protocol": "24", "x-vis-min-gateway-protocol": "24"}
 
     def call(path, body=None):
         data = None if body is None else json.dumps(body).encode()

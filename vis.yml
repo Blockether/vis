@@ -35,10 +35,10 @@ toggles:
 extensions:
   vis-lang-interface:
     source: https://github.com/Blockether/vis-lang-interface
-    version: "5.2.0"
+    version: "5.3.1"
   vis-lang-python:
     source: https://github.com/Blockether/vis-lang-python
-    version: "2.0.2"
+    version: "2.1.1"
   vis-lang-javascript:
     source: https://github.com/Blockether/vis-lang-javascript
     version: "0.3.1"

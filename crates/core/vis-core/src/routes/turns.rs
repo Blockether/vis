@@ -87,6 +87,9 @@ async fn run(g: &Gateway, r: &Request, p: Params<'_>, op: Operation) -> Result<R
         );
     }
     if op == Operation::Submit {
+        if !vis_events::valid_attach_start_input(&body) {
+            return Err(invalid("The turn request exceeds a start field limit."));
+        }
         g.uploads.resolve(
             &session.session.id,
             g.ports().clock.monotonic_ms(),

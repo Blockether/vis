@@ -4,7 +4,7 @@ use ratatui::{
     style::{Color, Modifier},
 };
 use vis_tui_text::{Style, StyledRun, graphemes, width};
-use vis_tui_theme::Palette;
+use vis_tui_theme::{Palette, mix_color};
 
 use super::Target;
 
@@ -23,8 +23,13 @@ pub(super) const fn ink(base: Style, fg: &'static str) -> Style {
 #[derive(Clone, Debug)]
 pub(super) struct Row {
     pub fill: Option<(usize, usize, Style)>,
+    pub activity_ink_carry: Option<&'static str>,
+    pub source_width: Option<std::num::NonZeroU16>,
     pub runs: Vec<(usize, StyledRun)>,
     pub hits: Vec<(usize, usize, Target)>,
+    /// Left column and width of the copyable content lane. Zero width excludes chrome.
+    pub selection: (u16, u16),
+    pub image: Option<super::images::ImageRow>,
     pub component: Option<(usize, super::rich::ComponentRow)>,
     pub spinner: Option<(usize, std::sync::Arc<super::status::LiveProgress>)>,
 }
@@ -33,8 +38,12 @@ impl Row {
     pub fn new() -> Self {
         Self {
             fill: None,
+            activity_ink_carry: None,
+            source_width: None,
             runs: Vec::new(),
             hits: Vec::new(),
+            selection: (0, 0),
+            image: None,
             component: None,
             spinner: None,
         }
@@ -103,14 +112,22 @@ impl<'a> Painter<'a> {
     }
 
     pub fn put(&mut self, col: usize, row: usize, text: &str, style: Style) {
-        self.put_colors(
-            col,
-            row,
-            text,
-            self.palette.color(style.fg).unwrap_or(Color::Reset),
-            self.palette.color(style.bg).unwrap_or(Color::Reset),
-            style,
-        );
+        let color = |role| self.palette.color(role).unwrap_or(Color::Reset);
+        let (fg, bg) = match style.bg {
+            "table-head-band" => {
+                let bg = self.palette.table_head_bg(color(CODE.bg));
+                let ink = self.palette.contrast_ink(bg);
+                let fg = if style.fg == "table-head-rule" {
+                    mix_color(bg, ink, 0.55)
+                } else {
+                    ink
+                };
+                (fg, bg)
+            }
+            "table-zebra-band" => (color(style.fg), self.palette.zebra_bg(color(CODE.bg))),
+            _ => (color(style.fg), color(style.bg)),
+        };
+        self.put_colors(col, row, text, fg, bg, style);
     }
 
     pub fn put_colors(
@@ -173,12 +190,17 @@ impl<'a> Painter<'a> {
     }
 
     #[cfg(test)]
-    pub fn row(&mut self, x: usize, y: usize, row: &Row) {
-        self.row_at_time(x, y, row, 0);
+    pub fn row_at_time(&mut self, x: usize, y: usize, row: &Row, now: u64) {
+        self.visible_row(x, y, row, now, false);
     }
 
-    pub fn row_at_time(&mut self, x: usize, y: usize, row: &Row, now: u64) {
+    pub fn visible_row(&mut self, x: usize, y: usize, row: &Row, now: u64, clipped: bool) {
         if let Some((col, cols, style)) = row.fill {
+            // A clipped Activity band inherits the bubble header ink, not the hidden heading.
+            let style = match (clipped, row.activity_ink_carry) {
+                (true, Some(fg)) => ink(style, fg),
+                _ => style,
+            };
             self.fill(x + col, y, cols, style);
         }
         for (col, run) in &row.runs {

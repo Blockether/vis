@@ -1,0 +1,32 @@
+# Resize sequence from the start size. Check a cell at the new size after each change.
+wait-text "Scratch pad" 120000
+wait-text "reasoning: balanced" 15000
+wait-idle 700
+keys C-x s s
+wait-text "Audit the" 15000
+keys "Audit"
+wait-text "Show the sample result" 15000
+wait-idle 500
+keys Enter
+wait-at 2 2 "Audit the sample" 15000
+wait-idle 700
+snap resize-start
+resize 80 24
+wait-at -1 3 "Limits" 15000
+wait-idle 700
+snap resize-80x24
+resize 220 60
+wait-at -1 3 "Limits" 15000
+wait-idle 700
+snap resize-220x60
+resize 100 30
+wait-at -1 3 "Limits" 15000
+wait-idle 700
+snap resize-100x30
+resize 61 19
+wait-idle 900
+snap resize-61x19
+resize 160 50
+wait-at -1 3 "Limits" 15000
+wait-idle 700
+snap resize-160x50

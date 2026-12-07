@@ -1,6 +1,6 @@
 use crate::{Error, Result, StoreVersion, now_ms, one, payload, rows};
 use rusqlite::functions::FunctionFlags;
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::{Connection, TransactionBehavior, config::DbConfig};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -288,6 +288,9 @@ fn configure(connection: Connection) -> Result<Connection> {
     )?;
     // Keep the fixed turn reads and writes in the same bounded cache.
     connection.set_prepared_statement_cache_capacity(64);
+    // A max() or newest-row lookup on a bound key otherwise compiles again
+    // after each new binding. The plan does not depend on the bound values.
+    connection.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
     connection.busy_timeout(Duration::from_secs(30))?;
     connection.execute_batch(
         "PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=16777216;",

@@ -270,12 +270,7 @@ impl NativeStore {
             if w.db.session_get(&id)?.is_none() {
                 return Err(db::Error::Invalid("Missing checkpoint session."));
             }
-            let recent =
-                w.db.session_turn_window(&id, 8, None)?
-                    .turns
-                    .into_iter()
-                    .map(|turn| turn.id)
-                    .collect::<Vec<_>>();
+            let recent = w.db.session_recent_turn_ids(&id, 8)?;
             publish(&recent)?;
             Ok(())
         })
@@ -1102,6 +1097,9 @@ impl Store for NativeStore {
             w.db.session_change_root(&id, &root)?;
             session(&w.db, &id)
         })
+    }
+    fn session_delete_scope(&self, roots: Vec<String>) -> StoreFuture<'_, Vec<String>> {
+        self.call(move |w| w.db.session_delete_scope(&roots))
     }
     fn session_delete(&self, id: String) -> StoreFuture<'_, Vec<String>> {
         self.call(move |w| w.delete_session_tree(&id))

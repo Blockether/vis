@@ -50,15 +50,24 @@ impl Facts {
             Some(w) => Some(crate::host::workspace_git::vcs_kind(&w.root).await),
             None => None,
         };
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let shown = page
+            .workspace
+            .as_ref()
+            .map(|w| home_relative(Path::new(&w.root), home.as_deref()));
         snapshot(Snapshot {
             sid,
             channel: &page.session.channel,
             state_id: page.state_id.as_deref(),
-            workspace: page.workspace.as_ref().map(|w| Workspace {
-                id: &w.id,
-                root: &w.root,
-                label: w.label.as_deref(),
-            }),
+            workspace: page
+                .workspace
+                .as_ref()
+                .zip(shown.as_deref())
+                .map(|(w, root)| Workspace {
+                    id: &w.id,
+                    root,
+                    label: w.label.as_deref(),
+                }),
             vcs_kind,
             parent: page.agent.as_ref().map(|child| Parent {
                 leader: &child.leader_id,
@@ -79,5 +88,51 @@ impl Facts {
             goal: page.session.goal.as_ref(),
             saved: saved.as_ref(),
         })
+    }
+}
+
+/// Show a path at or under the user home as `~/...`, like the pinned
+/// `paths/abbreviate-home`. Other paths stay as they are.
+pub(crate) fn home_relative(path: &Path, home: Option<&Path>) -> String {
+    let Some(home) = home.filter(|h| h.is_absolute()) else {
+        return path.display().to_string();
+    };
+    let tail = path.strip_prefix(home).map(Path::to_path_buf).or_else(|_| {
+        let real = fs::canonicalize(home)?;
+        let path = fs::canonicalize(path)?;
+        path.strip_prefix(real)
+            .map(Path::to_path_buf)
+            .map_err(io::Error::other)
+    });
+    tail.map_or_else(
+        |_| path.display().to_string(),
+        |tail| {
+            let parts: Vec<_> = tail.iter().map(|p| p.to_string_lossy()).collect();
+            format!("~/{}", parts.join("/"))
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workspace_under_home_reads_as_tilde() {
+        let home = Path::new("/home/user");
+        assert_eq!(
+            home_relative(Path::new("/home/user/workspace"), Some(home)),
+            "~/workspace"
+        );
+        assert_eq!(home_relative(Path::new("/home/user"), Some(home)), "~/");
+        assert_eq!(
+            home_relative(Path::new("/srv/work"), Some(home)),
+            "/srv/work"
+        );
+        assert_eq!(
+            home_relative(Path::new("/home/username"), Some(home)),
+            "/home/username"
+        );
+        assert_eq!(home_relative(Path::new("/srv/work"), None), "/srv/work");
     }
 }

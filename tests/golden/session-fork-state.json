@@ -1,11 +1,11 @@
 {
   "format": 1,
   "engine": {
-    "build": "5cfd5c3e384a",
-    "commit": "5cfd5c3e384a48f8ecee9da551a8ceb111bc3116",
-    "min_client": 23,
-    "min_gateway": 22,
-    "protocol": 23,
+    "build": "933c7ef1842a",
+    "commit": "933c7ef1842aeb4a6e240afa77d8e766e08e2572",
+    "min_client": 24,
+    "min_gateway": 24,
+    "protocol": 24,
     "version": "dev"
   },
   "require_token": false,
@@ -24,10 +24,10 @@
           "content-type": "application/json",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "${client_pid}",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "${token}",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "body": {
           "channel": "tui",
@@ -60,10 +60,10 @@
           "content-type": "application/json",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "<pid-1>",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "<token>",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "method": "POST",
         "path": "/v1/sessions",
@@ -133,10 +133,10 @@
           "authorization": "Bearer ${token}",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "${client_pid}",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "${token}",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         }
       },
       "expect": {
@@ -149,10 +149,10 @@
           "authorization": "Bearer <token>",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "<pid-1>",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "<token>",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "method": "GET",
         "path": "/v1/sessions/<uuid-2>",
@@ -255,10 +255,10 @@
           "authorization": "Bearer ${token}",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "${client_pid}",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "${token}",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         }
       },
       "expect": {
@@ -271,10 +271,10 @@
           "authorization": "Bearer <token>",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "<pid-1>",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "<token>",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "method": "GET",
         "path": "/v1/sessions/<uuid-2>/workspace"
@@ -330,10 +330,10 @@
           "authorization": "Bearer ${token}",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "${client_pid}",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "${token}",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         }
       },
       "capture": {
@@ -349,10 +349,10 @@
           "authorization": "Bearer <token>",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "<pid-1>",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "<token>",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "method": "GET",
         "path": "/v1/sessions/<uuid-2>/seq"
@@ -401,10 +401,10 @@
           "content-type": "application/json",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "${client_pid}",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "${token}",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "body": {
           "idempotency_key": "fork-state-tool",
@@ -429,10 +429,10 @@
           "content-type": "application/json",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "<pid-1>",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "<token>",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "method": "POST",
         "path": "/v1/sessions/<uuid-2>/turns"
@@ -484,17 +484,17 @@
       "request": {
         "method": "GET",
         "path": "/v1/events",
-        "query": "sids=${session}:${cursor}&app_patches=elided&app_opens=summary",
+        "query": "sids=${session}:${cursor}",
         "headers": {
           "accept": "text/event-stream",
           "accept-encoding": "identity",
           "authorization": "Bearer ${token}",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "${client_pid}",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "${token}",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "sse_until": [
           "turn.completed",
@@ -516,14 +516,14 @@
           "authorization": "Bearer <token>",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "<pid-1>",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "<token>",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "method": "GET",
         "path": "/v1/events",
-        "query": "sids=<uuid-2>:0&app_patches=elided&app_opens=summary",
+        "query": "sids=<uuid-2>:0",
         "sse_match": {
           "turn_id": "<uuid-5>"
         },
@@ -539,7 +539,6 @@
             {
               "data": {
                 "json": {
-                  "agent_name": "Vis",
                   "audit_after_ms": 300000,
                   "current_turn_id": "<uuid-5>",
                   "cursor": 0,
@@ -547,8 +546,6 @@
                   "is_live": true,
                   "server_time_ms": "<timestamp-ms>",
                   "session_id": "<uuid-2>",
-                  "tasks": [],
-                  "tasks_seq": 1,
                   "type": "subscription.ready"
                 }
               },
@@ -647,6 +644,7 @@
                   "block_kind": "code",
                   "code": "print(6 * 7)",
                   "created_at": "<timestamp-ms>",
+                  "display_code": "print(6 * 7)\n",
                   "display_language": "python",
                   "form_index": 0,
                   "iteration": 1,
@@ -699,6 +697,7 @@
                   "block_kind": "code",
                   "code": "print(6 * 7)",
                   "created_at": "<timestamp-ms>",
+                  "display_code": "print(6 * 7)\n",
                   "display_language": "python",
                   "duration_ms": "<duration-ms>",
                   "form_index": 0,
@@ -782,6 +781,7 @@
                     "type": "prose"
                   },
                   "created_at": "<timestamp-ms>",
+                  "iteration": 2,
                   "position": 1,
                   "schema": 1,
                   "seq": 10,
@@ -908,6 +908,7 @@
                 "json": {
                   "block_id": "<uuid-5>:content:2",
                   "created_at": "<timestamp-ms>",
+                  "iteration": 2,
                   "position": 1,
                   "schema": 1,
                   "seq": 16,
@@ -996,10 +997,10 @@
           "content-type": "application/json",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "${client_pid}",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "${token}",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "body": {
           "through_turn_id": "${tool}"
@@ -1022,10 +1023,10 @@
           "content-type": "application/json",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "<pid-1>",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "<token>",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "method": "POST",
         "path": "/v1/sessions/<uuid-2>/forks"
@@ -1115,10 +1116,10 @@
           "authorization": "Bearer ${token}",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "${client_pid}",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "${token}",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         }
       },
       "expect": {
@@ -1131,10 +1132,10 @@
           "authorization": "Bearer <token>",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "<pid-1>",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "<token>",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "method": "GET",
         "path": "/v1/sessions/<uuid-6>/forks"

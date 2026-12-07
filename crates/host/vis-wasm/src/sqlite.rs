@@ -632,6 +632,16 @@ impl Store for SqliteStore {
             self.facts(&id, true).await
         })
     }
+    fn session_delete_scope(&self, roots: Vec<String>) -> StoreFuture<'_, Vec<String>> {
+        Box::pin(async move {
+            let roots = serde_json::to_string(&roots).map_err(|_| StoreError::Failed)?;
+            self.query(sql::SESSION_DELETE_SCOPE, json!([roots]))
+                .await?
+                .iter()
+                .map(|row| text(row, "id"))
+                .collect()
+        })
+    }
     fn session_delete(&self, id: String) -> StoreFuture<'_, Vec<String>> {
         Box::pin(async move {
             let rows = self

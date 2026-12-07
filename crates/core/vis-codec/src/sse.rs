@@ -148,16 +148,15 @@ fn session_frame(event: &Value) -> Result<Vec<u8>, Error> {
 }
 
 fn repair_marker(event: &Value) -> Value {
-    const ROUTING: [&str; 5] = ["session_id", "turn_id", "view_id", "scope", "cursor"];
+    const ROUTING: [&str; 4] = ["session_id", "turn_id", "view_id", "scope"];
     // The stored map switches to hash order above eight keys. There
     // are no hash collisions among these fixed field names.
-    const HASH_ORDER: [&str; 11] = [
+    const HASH_ORDER: [&str; 10] = [
         "seq",
         "ts",
         "schema",
         "event_type",
         "view_id",
-        "cursor",
         "scope",
         "type",
         "reason",

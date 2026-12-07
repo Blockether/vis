@@ -31,7 +31,7 @@ let browser, project, automation;
 async function start() {
   await browser.evaluate(`(async () => {
     await import('/page.js').then(m => m.start(${JSON.stringify(token)}, true));
-    const headers = {authorization: 'Bearer ${token}', 'x-vis-protocol': '23'};
+    const headers = {authorization: 'Bearer ${token}', 'x-vis-protocol': '24'};
     window.call = (path, method, data, extra = {}) => fetch(path, {method,
       signal: AbortSignal.timeout(6000),
       headers: {...headers, ...(data === undefined ? {} : {'content-type': 'application/json'}), ...extra},
@@ -189,17 +189,22 @@ try {
   assert.deepEqual(await browser.evaluate(`(async () => {
     const results = await Promise.all([
       fetch('/healthz'), call('/readyz'),
-      call('/v1/events?scope=fleet'), call('/v1/events?sids=${sid}'),
       call('/v1/mcp/servers', 'OPTIONS'),
     ]);
     await Promise.all(results.map(value => value.body?.cancel()));
     return results.map(value => value.status);
-  })()`), [200, 200, 200, 200, 204]);
+  })()`), [200, 200, 204]);
   assert.deepEqual(routeCalls, [], "The boot routes do not fetch the route module.");
+  assert.deepEqual(await browser.evaluate(`(async () => {
+    const results = await Promise.all([call('/v1/attach?fleet=true'), call('/v1/events?sids=${sid}')]);
+    await Promise.all(results.map(value => value.body?.cancel()));
+    return results.map(value => value.status);
+  })()`), [200, 200]);
+  assert.equal(routeCalls.length, 1, "Event routes load the same secondary module.");
   assert.deepEqual(await browser.evaluate(`Promise.all([
-    fetch('/v1/sessions', {headers: {'x-vis-protocol': '23'}}), call('/v1/sessions'),
+    fetch('/v1/sessions', {headers: {'x-vis-protocol': '24'}}), call('/v1/sessions'),
   ]).then(responses => responses.map(response => response.status))`), [401, 200]);
-  assert.equal(routeCalls.length, 1, "The session list loads the route module once.");
+  assert.equal(routeCalls.length, 1, "The session list reuses the event route module.");
   const expected = gunzipSync(await readFile(new URL("../target/web/openapi.json.gz", import.meta.url)));
   const etag = '"' + createHash("sha256").update(expected).digest("hex").slice(0, 32) + '"';
   const [docs, mcp, settings] = await browser.evaluate(`Promise.all([
@@ -207,7 +212,7 @@ try {
       [r.status, r.headers.get('etag'), r.headers.get('content-encoding'), await r.text()]),
     call('/v1/mcp/servers').then(async r => [r.status, await r.json()]),
     Promise.all([call('/v1/settings'), call('/v1/settings/agent_name'),
-      fetch('/v1/settings', {headers: {'x-vis-protocol': '23'}})])
+      fetch('/v1/settings', {headers: {'x-vis-protocol': '24'}})])
       .then(async replies => {
         await Promise.all(replies.map(value => value.body?.cancel()));
         return replies.map(value => value.status);

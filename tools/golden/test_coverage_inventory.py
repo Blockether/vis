@@ -1,7 +1,10 @@
 """Check path matching and the OpenAPI coverage gate."""
+import hashlib
+from pathlib import Path
+import tempfile
 import unittest
 
-from coverage_inventory import Inventory, render
+from coverage_inventory import Inventory, render, verified_capture
 
 
 def inventory():
@@ -12,6 +15,23 @@ def inventory():
 
 
 class CoverageTest(unittest.TestCase):
+    def test_inherited_capture_requires_exact_pin_source_and_bytes(self):
+        raw = b'{"engine":{"commit":"recorded"}}'
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "set.json"
+            path.write_bytes(raw)
+            rule = {"pin": "pinned", "recorded_at": "recorded",
+                    "sha256": {path.name: hashlib.sha256(raw).hexdigest()}}
+            self.assertEqual("recorded", verified_capture(path, "pinned", rule)["engine"]["commit"])
+            self.assertEqual("recorded", verified_capture(path, "recorded", {})["engine"]["commit"])
+            for pin, manifest in (("another", rule), ("pinned", {**rule, "recorded_at": "wrong"}),
+                                  ("pinned", {**rule, "sha256": {}})):
+                with self.assertRaisesRegex(ValueError, "does not name the pinned"):
+                    verified_capture(path, pin, manifest)
+            path.write_bytes(raw + b" ")
+            with self.assertRaisesRegex(ValueError, "does not name the pinned"):
+                verified_capture(path, "pinned", rule)
+
     def test_literal_path_and_docs_catch_all(self):
         data = inventory()
         self.assertEqual("current", data.match("GET", "/v1/sessions/current?limit=1").id)

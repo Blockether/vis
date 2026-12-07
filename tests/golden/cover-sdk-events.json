@@ -1,11 +1,11 @@
 {
   "format": 1,
   "engine": {
-    "build": "5cfd5c3e384a",
-    "commit": "5cfd5c3e384a48f8ecee9da551a8ceb111bc3116",
-    "min_client": 23,
-    "min_gateway": 22,
-    "protocol": 23,
+    "build": "933c7ef1842a",
+    "commit": "933c7ef1842aeb4a6e240afa77d8e766e08e2572",
+    "min_client": 24,
+    "min_gateway": 24,
+    "protocol": 24,
     "version": "dev"
   },
   "require_token": true,
@@ -21,10 +21,10 @@
           "content-type": "application/json",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "${client_pid}",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "${token}",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "body": {
           "kind": "python-sdk",
@@ -49,10 +49,10 @@
           "content-type": "application/json",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "<pid-1>",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "<token>",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "method": "POST",
         "path": "/v1/clients"
@@ -83,9 +83,9 @@
               "port": "<port-1>",
               "protocol": {
                 "build": "<engine-build>",
-                "min_client": 23,
-                "min_gateway": 22,
-                "protocol": 23,
+                "min_client": 24,
+                "min_gateway": 24,
+                "protocol": 24,
                 "version": "<engine-version>"
               },
               "require_token": true,
@@ -140,10 +140,10 @@
           "x-vis-client": "vis-tui",
           "x-vis-client-id": "${lease}",
           "x-vis-client-pid": "${client_pid}",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "${token}",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "body": {}
       },
@@ -160,10 +160,10 @@
           "x-vis-client": "vis-tui",
           "x-vis-client-id": "<uuid-1>",
           "x-vis-client-pid": "<pid-1>",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "<token>",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "method": "POST",
         "path": "/v1/events/subscriptions"
@@ -217,10 +217,10 @@
           "x-vis-client": "vis-tui",
           "x-vis-client-id": "${lease}",
           "x-vis-client-pid": "${client_pid}",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "${token}",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "body": {
           "scope": "global",
@@ -246,10 +246,10 @@
           "x-vis-client": "vis-tui",
           "x-vis-client-id": "<uuid-1>",
           "x-vis-client-pid": "<pid-1>",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "<token>",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "method": "POST",
         "path": "/v1/events/subscriptions"
@@ -299,10 +299,10 @@
           "x-vis-client": "vis-tui",
           "x-vis-client-id": "${lease}",
           "x-vis-client-pid": "${client_pid}",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "${token}",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "body": {
           "data": {
@@ -331,10 +331,10 @@
           "x-vis-client": "vis-tui",
           "x-vis-client-id": "<uuid-1>",
           "x-vis-client-pid": "<pid-1>",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "<token>",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "method": "POST",
         "path": "/v1/events"
@@ -388,10 +388,10 @@
           "x-vis-client": "vis-tui",
           "x-vis-client-id": "${lease}",
           "x-vis-client-pid": "${client_pid}",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "${token}",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "body": {
           "data": {
@@ -420,10 +420,10 @@
           "x-vis-client": "vis-tui",
           "x-vis-client-id": "<uuid-1>",
           "x-vis-client-pid": "<pid-1>",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "<token>",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "method": "POST",
         "path": "/v1/events"
@@ -472,10 +472,10 @@
           "x-vis-client": "vis-tui",
           "x-vis-client-id": "${lease}",
           "x-vis-client-pid": "${client_pid}",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "${token}",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         }
       },
       "expect": {
@@ -489,10 +489,10 @@
           "x-vis-client": "vis-tui",
           "x-vis-client-id": "<uuid-1>",
           "x-vis-client-pid": "<pid-1>",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "<token>",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "method": "DELETE",
         "path": "/v1/events/subscriptions/<uuid-3>"
@@ -545,10 +545,10 @@
           "x-vis-client": "vis-tui",
           "x-vis-client-id": "${lease}",
           "x-vis-client-pid": "${client_pid}",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "${token}",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         }
       },
       "expect": {
@@ -562,10 +562,10 @@
           "x-vis-client": "vis-tui",
           "x-vis-client-id": "<uuid-1>",
           "x-vis-client-pid": "<pid-1>",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "<token>",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "method": "DELETE",
         "path": "/v1/events/subscriptions/<uuid-2>"
@@ -612,10 +612,10 @@
           "content-type": "application/json",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "${client_pid}",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "${token}",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "body": {
           "level": "info",
@@ -639,10 +639,10 @@
           "content-type": "application/json",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "<pid-1>",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "<token>",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "method": "POST",
         "path": "/v1/notifications"
@@ -696,10 +696,10 @@
           "x-vis-client": "vis-tui",
           "x-vis-client-id": "${lease}",
           "x-vis-client-pid": "${client_pid}",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "${token}",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "body": {
           "level": "info",
@@ -724,10 +724,10 @@
           "x-vis-client": "vis-tui",
           "x-vis-client-id": "<uuid-1>",
           "x-vis-client-pid": "<pid-1>",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "<token>",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "method": "POST",
         "path": "/v1/notifications"

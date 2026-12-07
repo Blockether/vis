@@ -1,0 +1,12 @@
+# Split each CSI marker after ESC and '['. The text must reach the composer.
+wait-text "Scratch pad" 120000
+wait-idle 500
+send-hex 1b 5b
+sleep 75
+send-hex 32 30 30 7e 46 72 61 67 6d 65 6e 74
+sleep 75
+send-hex 1b 5b
+sleep 75
+send-hex 32 30 31 7e
+wait-idle 500
+snap split-paste-markers

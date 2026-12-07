@@ -1,38 +1,172 @@
 use super::{
     ActiveTurn, Draft, Effect, History, QueueCommand, QueueMsg, QueueRow, QueueState, SessionMsg,
-    SessionRequest, TaskState, TeamState, Turn, TurnRead, TurnStatus, TurnWatch, Update, ViewMsg,
-    ViewsState,
+    SessionRequest, TaskState, TeamState, Turn, TurnRead, TurnStatus, Update, ViewMsg, ViewsState,
     ingress::{Event, EventAction, TextBlocks},
     iteration::{array, present, resume, string},
     turn::{
-        CANCEL_RETRY_MS, PROBE_ARM_MS, PROBE_SPACING_MS, STREAM_SILENCE_MS, TERMINAL_GRACE_MS,
+        CANCEL_RETRY_MS, PROBE_ARM_MS, STREAM_SILENCE_MS, TERMINAL_GRACE_MS, complete_trace,
         covers_trace,
     },
 };
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, VecDeque};
-use vis_tui_wire::model::Session;
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    sync::{
+        Arc,
+        atomic::{AtomicU8, Ordering},
+    },
+};
+use vis_tui_wire::{
+    events::{Ack, ResumeStatus, Stamp},
+    model::Session,
+};
+
+fn view_id(data: &Value) -> Option<&str> {
+    data["view_id"]
+        .as_str()
+        .or_else(|| data["request_id"].as_str())
+        .or_else(|| data["id"].as_str())
+}
+
+fn full_view(data: &Value) -> bool {
+    data["is_summary"] != true && (data["is_closed"] == true || data["nodes"].is_array())
+}
 
 const HISTORY_PAGE_SIZE: u64 = 10;
 const REPAIR_RETRY_MS: u64 = 500;
+const REPAIR_TURN_LIMIT: usize = 4;
+const REPAIR_TURN_ATTEMPTS: u8 = 3;
 const LIMITS_REFRESH_MS: u64 = 60_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RepairPart {
+    Queue = 1,
+    History = 2,
+    Live = 4,
+    Apps = 8,
+    Input = 16,
+}
+
+const COLD_PARTS: u8 = 31;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct ColdViews {
+    revision: u64,
+    live: Vec<Value>,
+    apps: Vec<Value>,
+    input: Vec<Value>,
+    live_seen: Option<u64>,
+    apps_seen: Option<u64>,
+    input_seen: Option<u64>,
+}
+
+/// Shared with the queued request so proof can retire a read before it starts.
+#[derive(Clone, Debug, Default)]
+pub struct ReadPermit(Arc<AtomicU8>);
+
+const READ_QUEUED: u8 = 0;
+const READ_DISPATCHED: u8 = 1;
+const READ_CANCELLED: u8 = 2;
+
+impl PartialEq for ReadPermit {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for ReadPermit {}
+
+impl ReadPermit {
+    pub(crate) fn needed(&self) -> bool {
+        self.0.load(Ordering::Acquire) != READ_CANCELLED
+    }
+
+    pub(crate) fn begin_dispatch(&self) -> bool {
+        self.0
+            .compare_exchange(
+                READ_QUEUED,
+                READ_DISPATCHED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+    }
+
+    fn cancel(&self) -> bool {
+        self.0.swap(READ_CANCELLED, Ordering::AcqRel) == READ_QUEUED
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct ViewRead {
+    permit: ReadPermit,
+    gaps: Vec<(u64, u64)>,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RepairBaseline {
     pub token: u64,
-    pub bootstrap: bool,
-    pub cursor: i64,
     pub queue: u64,
-    pub views: u64,
-    pub task_seq: Option<i64>,
-    pub turn: Option<u64>,
+    parts: u8,
+    epoch: u64,
+    seen: i64,
+    pub queue_only: bool,
+    permit: ReadPermit,
+}
+
+impl RepairBaseline {
+    pub fn needs(&self, part: RepairPart) -> bool {
+        self.parts & part as u8 != 0
+    }
+
+    pub fn needed(&self) -> bool {
+        self.permit.needed()
+    }
+
+    fn cancel(&self) {
+        self.permit.cancel();
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 struct PendingTerminal {
     turn: Turn,
     generation: u64,
-    deadline: u64,
+    proof: TerminalProof,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum TerminalProof {
+    Event {
+        deadline: u64,
+    },
+    Missing {
+        attempts: u8,
+        attempted_at: Option<Stamp>,
+        read: Option<ReadPermit>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Gap {
+    kind: String,
+    turn: Option<String>,
+    view: Option<String>,
+    parked: bool,
+    tries: u8,
+}
+
+impl Gap {
+    fn trace(&self) -> bool {
+        vis_tui_wire::model::TURN_STREAM_EVENTS.contains(&self.kind.as_str())
+            || vis_tui_wire::model::TERMINAL_TURN_EVENTS.contains(&self.kind.as_str())
+    }
+
+    fn queue(&self) -> bool {
+        self.kind == "turn.queued"
+            || self.kind.starts_with("turn.queued.")
+            || self.kind.starts_with("queue.")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -40,6 +174,7 @@ pub struct SessionState {
     pub id: String,
     pub unread: bool,
     pub(crate) focused: bool,
+    attach_not_live: bool,
     agent_is_subagent: bool,
     pub summary: Session,
     pub epoch: u64,
@@ -49,10 +184,12 @@ pub struct SessionState {
     pub queue: QueueState,
     pub active_turn: Option<ActiveTurn>,
     pub team: TeamState,
+    pub subagents_enabled: bool,
     pub tasks: TaskState,
     pub views: ViewsState,
     pub group_id: Option<String>,
     pub project_id: Option<String>,
+    pub workspace_root: Option<String>,
     pub archived: bool,
     pub group_archived: bool,
     pub goal: Option<String>,
@@ -60,6 +197,7 @@ pub struct SessionState {
     pub provider_limits: BTreeMap<String, Value>,
     pub slashes: Value,
     pub workspace: Value,
+    pub keybindings: Vec<Value>,
     pub notice: Option<String>,
     pub turns: Vec<Turn>,
     pub has_older: bool,
@@ -70,15 +208,38 @@ pub struct SessionState {
     // Repairs carry an epoch and a baseline. No read can overwrite a newer
     // event or another tab's session, even if requests finish out of order.
     repair_token: u64,
-    repair_in_flight: Option<u64>,
-    repair_requested_at: Option<u64>,
-    repairs_rewind: bool,
+    repair_in_flight: Option<RepairBaseline>,
+    repair_retry: Option<(u64, bool)>,
+    queue_trailing: bool,
+    queue_unconfirmed: bool,
+    repair_failures: u8,
+    gaps: BTreeMap<(u64, u64), Gap>,
+    gap_epoch: u64,
+    accepted: BTreeSet<String>,
+    cold_seq: Option<u64>,
+    cold_missed_turn: Option<u64>,
+    automatic_recovery: bool,
+    cold_remaining: u8,
+    cold_views: ColdViews,
+    trace_reads: BTreeSet<String>,
+    trace_trailing: BTreeMap<String, (Stamp, u64)>,
+    view_reads: BTreeMap<String, ViewRead>,
+    stamp: Option<Stamp>,
+    attach_epoch: Option<String>,
+    cold_pending: bool,
+    agent_name_changed: bool,
+    open_step: usize,
+    earlier_before: Option<usize>,
+    earlier_reading: bool,
+    truncated_step: Option<usize>,
     last_stream_ms: Option<u64>,
-    offset: u64,
+    oldest_offset: Option<u64>,
     history_loaded: bool,
     limits_revision: BTreeMap<String, u64>,
     limits_poll: Option<(String, u64)>,
     model_revision: u64,
+    subagents_revision: u64,
+    extension_revision: u64,
     attachment_words: BTreeMap<String, (i64, Vec<Value>)>,
     attachment_requests: BTreeMap<String, i64>,
     queue_deletes: BTreeMap<String, (usize, QueueRow)>,
@@ -92,19 +253,22 @@ impl SessionState {
             id: summary.id.clone(),
             unread: false,
             focused: false,
+            attach_not_live: false,
             agent_is_subagent: false,
             summary,
             epoch: 0,
-            cursor: 0,
+            cursor: -1,
             draft: Draft::default(),
             history: History::default(),
             queue: QueueState::default(),
             active_turn: None,
             team: TeamState::default(),
+            subagents_enabled: false,
             tasks: TaskState::default(),
             views: ViewsState::default(),
             group_id: None,
             project_id: None,
+            workspace_root: None,
             archived: false,
             group_archived: false,
             goal: None,
@@ -112,6 +276,7 @@ impl SessionState {
             provider_limits: BTreeMap::new(),
             slashes: Value::Null,
             workspace: Value::Null,
+            keybindings: Vec::new(),
             notice: None,
             turns: Vec::new(),
             has_older: false,
@@ -121,14 +286,37 @@ impl SessionState {
             generation: 0,
             repair_token: 0,
             repair_in_flight: None,
-            repair_requested_at: None,
-            repairs_rewind: false,
+            repair_retry: None,
+            queue_trailing: false,
+            queue_unconfirmed: false,
+            repair_failures: 0,
+            gaps: BTreeMap::new(),
+            gap_epoch: 0,
+            accepted: BTreeSet::new(),
+            cold_seq: None,
+            cold_missed_turn: None,
+            automatic_recovery: false,
+            cold_remaining: 0,
+            cold_views: ColdViews::default(),
+            trace_reads: BTreeSet::new(),
+            trace_trailing: BTreeMap::new(),
+            view_reads: BTreeMap::new(),
+            stamp: None,
+            attach_epoch: None,
+            cold_pending: false,
+            agent_name_changed: false,
+            open_step: 0,
+            earlier_before: None,
+            earlier_reading: false,
+            truncated_step: None,
             last_stream_ms: None,
-            offset: 0,
+            oldest_offset: None,
             history_loaded: false,
             limits_revision: BTreeMap::new(),
             limits_poll: None,
             model_revision: 0,
+            subagents_revision: 0,
+            extension_revision: 0,
             attachment_words: BTreeMap::new(),
             attachment_requests: BTreeMap::new(),
             queue_deletes: BTreeMap::new(),
@@ -155,6 +343,9 @@ impl SessionState {
         let Some(row) = data.as_object() else {
             return;
         };
+        if let Some(value) = row.get("workspace") {
+            self.workspace_root = string(&value["root"]);
+        }
         if let Some(value) = row.get("agent") {
             self.agent_is_subagent = value["role"] == "subagent";
         }
@@ -173,6 +364,9 @@ impl SessionState {
         }
         if let Some(value) = row.get("project_id") {
             self.project_id = string(value);
+        }
+        if let Some(value) = row.get("workspace") {
+            self.workspace_root = string(&value["root"]);
         }
         if let Some(value) = row.get("goal") {
             self.goal = string(value);
@@ -193,19 +387,20 @@ impl SessionState {
     /// the grace read returns. It belongs to its original turn, not a resend.
     pub fn transcript_turns(&self) -> Vec<Turn> {
         let mut turns = self.turns.clone();
-        turns.extend(self.pending.iter().map(|pending| pending.turn.clone()));
+        turns.extend(self.pending.iter().map(|pending| {
+            // Like the reference, show the parked trace and the request placeholder,
+            // not a reply without its stored metadata.
+            let mut turn = pending.turn.clone();
+            turn.content = vec![turn.pending_notice()];
+            turn.parked = true;
+            turn
+        }));
         if let Some(active) = &self.active_turn {
             let mut turn = active.turn.clone();
             turn.trace = active.trace.entries();
             turn.started_ms = Some(active.local_started_ms);
             turns.push(turn);
         }
-        turns.sort_by_key(|turn| {
-            (
-                turn.position.unwrap_or(u64::MAX),
-                turn.created_ms.unwrap_or(u64::MAX),
-            )
-        });
         turns
     }
 
@@ -236,7 +431,7 @@ impl SessionState {
         }
     }
 
-    pub(crate) fn open(&mut self, data: Value, known_archived: bool, now: u64, out: &mut Update) {
+    pub(crate) fn open(&mut self, data: Value, known_archived: bool, out: &mut Update) {
         self.metadata(&data);
         if let Some(workspace) = data["resume"]
             .get("workspace")
@@ -247,12 +442,14 @@ impl SessionState {
         if known_archived {
             self.set_group_archived(true);
         }
-        self.repair_in_flight = None;
+        self.cancel_repair();
+        self.repair_retry = None;
+        self.queue_unconfirmed = false;
         self.reading_older = false;
         self.last_stream_ms = None;
-        if let Some(active) = &mut self.active_turn {
-            active.watching = false;
-        }
+        self.stamp = None;
+        self.attach_epoch = None;
+        self.cold_pending = false;
         let queue = if data["resume"].is_object() {
             &data["resume"]
         } else {
@@ -267,19 +464,27 @@ impl SessionState {
                 .repair(&array(&queue["queued_turns"]), self.queue.revision);
             self.send_queue(commands, out);
         }
-        if let Some(turn_id) = data["current_turn_id"]
-            .as_str()
-            .filter(|_| data["live"] == true)
-        {
-            let row = json!({"turn_id":turn_id, "request":data["running_request"], "request_kind":data["running_request_kind"], "council":data["running_council"], "started_at":data["running_started_at"], "position":data["running_position"], "created_at":data["running_created_at"], "idempotency_key":data["resume"]["running_client_id"]});
-            self.start(Turn::from_wire(&row, TurnStatus::Running), now, out);
-            self.watch_turn(turn_id, out);
-        }
         if self.active_turn.is_none() && !self.queue.rows.is_empty() {
             self.send(out, SessionRequest::DrainIdle);
         }
         self.refresh_extensions(out);
-        self.read_repair(now, false, data["resume"].is_object(), out);
+        self.refresh_subagents(out);
+    }
+
+    pub(crate) fn refresh_subagents(&mut self, out: &mut Update) {
+        self.subagents_revision = self.subagents_revision.wrapping_add(1);
+        self.send(
+            out,
+            SessionRequest::Subagents {
+                revision: self.subagents_revision,
+            },
+        );
+    }
+
+    pub fn thinking_summary_available(&self) -> bool {
+        self.model
+            .as_ref()
+            .is_some_and(|model| model["thinking_summary"].is_boolean())
     }
 
     pub(crate) fn refresh_extensions(&mut self, out: &mut Update) {
@@ -290,7 +495,21 @@ impl SessionState {
                 revision: self.model_revision,
             },
         );
-        self.send(out, SessionRequest::Slashes);
+        self.extension_revision = self.extension_revision.wrapping_add(1);
+        self.slashes = Value::Null;
+        self.history.saveable.clear();
+        self.send(
+            out,
+            SessionRequest::Slashes {
+                revision: self.extension_revision,
+            },
+        );
+        self.send(
+            out,
+            SessionRequest::Keybindings {
+                revision: self.extension_revision,
+            },
+        );
     }
 
     fn cancel_task(&mut self, id: String, out: &mut Update) {
@@ -310,6 +529,11 @@ impl SessionState {
 
     pub(crate) fn action(&mut self, action: SessionMsg, out: &mut Update) {
         match action {
+            SessionMsg::ToggleThinkingSummary => {
+                if self.thinking_summary_available() {
+                    self.send(out, SessionRequest::ToggleThinkingSummary);
+                }
+            }
             SessionMsg::SetDraft(draft) => {
                 self.draft = draft;
                 self.history.finish_recall();
@@ -340,9 +564,35 @@ impl SessionState {
                 }
             }
             SessionMsg::Metadata(data) => self.metadata(&data),
+            SessionMsg::Model(model) => {
+                self.model_revision = self.model_revision.wrapping_add(1);
+                self.model = Some(model);
+            }
             SessionMsg::Queue(msg) => self.queue_action(msg, out),
-            SessionMsg::Submit { client_id, now_ms } => self.submit(client_id, now_ms, out),
+            SessionMsg::Submit { client_id, now_ms } => self.submit(client_id, now_ms, None, out),
+            SessionMsg::SubmitCommand {
+                text,
+                client_id,
+                now_ms,
+            } => {
+                self.submit(
+                    client_id,
+                    now_ms,
+                    Some(Draft {
+                        text,
+                        ..Draft::default()
+                    }),
+                    out,
+                );
+            }
             SessionMsg::Cancel { now_ms } => self.cancel(now_ms, out),
+            SessionMsg::TaskStopPending { id, pending } => {
+                if pending && self.tasks.rows.iter().any(|row| row["id"] == id) {
+                    self.tasks.pending.insert(id);
+                } else {
+                    self.tasks.pending.remove(&id);
+                }
+            }
             SessionMsg::CancelTask(id) => self.cancel_task(id, out),
             SessionMsg::StopAllTasks(mut ids) => {
                 ids.extend(
@@ -358,19 +608,23 @@ impl SessionState {
             }
             SessionMsg::RestoreOwnedQueue => self.restore_owned_queue(out),
             SessionMsg::ReadOlder => {
-                if self.has_older && !self.reading_older {
+                if self.has_older
+                    && !self.reading_older
+                    && let Some(oldest) = self.oldest_offset.filter(|offset| *offset > 0)
+                {
                     self.reading_older = true;
+                    let limit = HISTORY_PAGE_SIZE.min(oldest);
                     self.send(
                         out,
                         SessionRequest::History {
-                            offset: self.offset,
-                            limit: HISTORY_PAGE_SIZE,
+                            offset: oldest - limit,
+                            limit,
                         },
                     );
                 }
             }
-            SessionMsg::View(msg) => self.view(msg, out),
-            SessionMsg::RequestRepair { now_ms } => self.request_repair(now_ms, false, out),
+            SessionMsg::View(msg) => self.view(msg, None, out),
+            SessionMsg::RequestRepair { .. } => self.request_repair(false, out),
         }
         out.repaint = true;
     }
@@ -379,6 +633,9 @@ impl SessionState {
         let durable = matches!(
             msg,
             QueueMsg::ToggleDelivery(_)
+                | QueueMsg::ToggleDeliveryFor(_)
+                | QueueMsg::DeliverSelected(_)
+                | QueueMsg::SetFocusedDelivery(_)
                 | QueueMsg::SendNow
                 | QueueMsg::Edit(_)
                 | QueueMsg::EditSelected
@@ -416,23 +673,27 @@ impl SessionState {
         }
     }
 
-    fn submit(&mut self, client_id: String, now: u64, out: &mut Update) {
-        if !self.draft.is_dirty() || client_id.is_empty() {
+    fn submit(&mut self, client_id: String, now: u64, bare: Option<Draft>, out: &mut Update) {
+        let draft = bare.as_ref().unwrap_or(&self.draft);
+        if !draft.is_dirty() || client_id.is_empty() {
             return;
         }
         if self.cancelling() {
             self.notice = Some("Wait for the cancel to finish.".into());
             return;
         }
-        if self.queue.duplicate(&self.draft, now) {
+        if self.queue.duplicate(draft, now) {
             self.notice = Some("This message is already queued.".into());
             return;
         }
-        let draft = std::mem::take(&mut self.draft);
-        self.history.finish_recall();
-        if self.history_enabled() {
-            self.history.remember(&draft.text);
-        }
+        let draft = bare.unwrap_or_else(|| {
+            let draft = std::mem::take(&mut self.draft);
+            self.history.finish_recall();
+            if self.history_enabled() {
+                self.history.remember(&draft.text);
+            }
+            draft
+        });
         let command = self.is_command(&draft.text);
         let row = QueueRow {
             client_id: Some(client_id.clone()),
@@ -456,31 +717,32 @@ impl SessionState {
                 created_ms: Some(now),
                 ..Turn::default()
             };
-            self.start_local(turn, now, None, true);
+            self.start_local(turn, now, None);
         }
         self.send(out, SessionRequest::Submit { row: Box::new(row) });
     }
 
     fn is_command(&self, text: &str) -> bool {
         let trimmed = text.trim_start();
-        let token = trimmed.split_whitespace().next().unwrap_or_default();
         let bash = trimmed
             .strip_prefix('!')
             .is_some_and(|tail| !tail.trim_start_matches('&').trim().is_empty());
         bash || array(&self.slashes["commands"]).iter().any(|command| {
-            command["name"]
-                .as_str()
-                .is_some_and(|name| token == name || token.strip_prefix('/') == Some(name))
+            let name = crate::composer::suggest::command_name(command);
+            trimmed.strip_prefix('/').is_some_and(|rest| {
+                !name.is_empty()
+                    && rest.get(..name.len()).is_some_and(|head| {
+                        head.eq_ignore_ascii_case(name)
+                            && rest[name.len()..]
+                                .chars()
+                                .next()
+                                .is_none_or(char::is_whitespace)
+                    })
+            })
         })
     }
 
-    fn start_local(
-        &mut self,
-        turn: Turn,
-        now: u64,
-        synced_start_ms: Option<u64>,
-        direct_submit: bool,
-    ) {
+    fn start_local(&mut self, turn: Turn, now: u64, synced_start_ms: Option<u64>) {
         self.generation = self.generation.wrapping_add(1);
         self.text = TextBlocks::default();
         self.active_turn = Some(ActiveTurn {
@@ -488,7 +750,6 @@ impl SessionState {
             generation: self.generation,
             local_started_ms: now,
             synced_start_ms,
-            direct_submit,
             ..ActiveTurn::default()
         });
     }
@@ -561,63 +822,8 @@ impl SessionState {
             }
         } else {
             let (start, local) = started_here.unzip();
-            self.start_local(turn, local.unwrap_or(now), start, false);
+            self.start_local(turn, local.unwrap_or(now), start);
         }
-    }
-
-    fn watch_turn(&mut self, id: &str, out: &mut Update) {
-        if let Some(active) = &mut self.active_turn
-            && !active.watching
-            && active.turn.id.as_deref() == Some(id)
-        {
-            active.watching = true;
-            out.effects.push(Effect::WatchTurn(TurnWatch {
-                session: self.id.clone(),
-                epoch: self.epoch,
-                generation: active.generation,
-                turn: id.to_owned(),
-                direct_submit: active.direct_submit,
-            }));
-        }
-    }
-
-    pub(super) fn owns_watch(&self, watch: &TurnWatch) -> bool {
-        self.epoch == watch.epoch
-            && self.active_turn.as_ref().is_some_and(|active| {
-                active.watching
-                    && active.generation == watch.generation
-                    && active.turn.id.as_deref() == Some(&watch.turn)
-            })
-    }
-
-    pub(super) fn watched_result(
-        &mut self,
-        watch: TurnWatch,
-        result: Result<Value, vis_tui_wire::events::WaitError>,
-        now: u64,
-        out: &mut Update,
-    ) {
-        use vis_tui_wire::events::WaitError;
-        let active = self.active_turn.as_mut().expect("watch has an active turn");
-        active.watching = false;
-        let (row, status) = match result {
-            Err(WaitError::Disconnected) => {
-                // The caller still owns this turn. Start a new blocking wait
-                // at zero, without clearing the working transcript.
-                self.watch_turn(&watch.turn, out);
-                return;
-            }
-            Err(error) => (
-                json!({"turn_id":watch.turn,"content":[error_block(&watch.turn, &error.to_string())]}),
-                TurnStatus::Failed,
-            ),
-            Ok(row) => {
-                let status = TurnStatus::from_wire(&row["status"]).unwrap_or(TurnStatus::Completed);
-                (row, status)
-            }
-        };
-        self.settle(Turn::from_wire(&row, status), now, false, out);
-        out.repaint = true;
     }
 
     fn cancel(&mut self, now: u64, out: &mut Update) {
@@ -659,17 +865,217 @@ impl SessionState {
         }
     }
 
-    pub(crate) fn accepts(&mut self, event: &Event, now: u64) -> bool {
+    pub(super) fn mark_not_live(&mut self) {
+        self.attach_not_live = true;
+        self.team.stale = true;
+        self.cancel_repair();
+        self.cancel_view_reads();
+        self.repair_retry = None;
+    }
+
+    pub(crate) fn begin_attach(&mut self, stamp: Stamp, frame: &Value, recovery: bool) {
+        self.automatic_recovery = recovery;
+        let epoch = string(&frame["epoch"]);
+        let changed_epoch = self.attach_epoch != epoch;
+        self.attach_epoch = epoch;
+        self.stamp = Some(stamp);
+        self.attach_not_live = false;
+        self.agent_name_changed = false;
+        self.tasks.begin_attach(changed_epoch);
+        self.team.begin_attach(changed_epoch);
+        self.text = TextBlocks::default();
+        self.cold_pending = frame["reset"] == true;
+        self.cold_missed_turn = None;
+        self.cold_remaining = if self.cold_pending { COLD_PARTS } else { 0 };
+        self.cold_views = ColdViews {
+            revision: self.views.revision,
+            ..ColdViews::default()
+        };
+        self.cold_seq = if self.cold_pending {
+            frame["seq"].as_u64()
+        } else {
+            None
+        };
+        self.repair_failures = 0;
+        self.cancel_repair();
+        self.repair_retry = None;
+        self.cancel_view_reads();
+        if changed_epoch {
+            self.cursor = -1;
+            // The new cold queue is the baseline; old pause and order changes
+            // cannot be compared to sequence numbers in this epoch.
+            self.gaps.retain(|_, gap| !gap.queue());
+            self.gap_epoch = self.gap_epoch.wrapping_add(1);
+        }
+        if self.cold_pending {
+            self.queue.reset_mirror();
+            self.views
+                .live
+                .retain(|_, view| view.data["is_closed"] == true);
+            self.views.input.clear();
+        }
+    }
+
+    pub(crate) fn apply_snapshot(&mut self, mut frame: Value, now: u64, out: &mut Update) {
+        self.cursor = self.cursor.max(frame["seq"].as_i64().unwrap_or(-1));
         self.last_stream_ms = Some(now);
-        if matches!(event.action, EventAction::Ready(_)) || event.rewind {
-            if let Some(cursor) = event.cursor {
-                self.cursor = cursor;
+        let turn = &mut frame["turn"];
+        let id = string(&turn["turn_id"]);
+        let iteration = turn["iteration"].as_u64().unwrap_or_default();
+        let before = usize::try_from(iteration.saturating_sub(1)).unwrap_or(usize::MAX);
+        self.open_step = before;
+        self.earlier_before = None;
+        self.earlier_reading = false;
+        self.truncated_step = (turn["is_truncated"] == true).then_some(before);
+        self.deferred_starts.clear();
+        if let Some(active) = &self.active_turn
+            && active.turn.id != id
+            && let Some(previous) = active.turn.id.clone()
+        {
+            let generation = active.generation;
+            if id.is_none() {
+                if self.cold_pending {
+                    self.cold_missed_turn = Some(generation);
+                }
+                // A direct submit may still be queued. Only the stored row can
+                // tell it apart from a turn that ended while disconnected.
+                self.send(
+                    out,
+                    SessionRequest::Turn {
+                        turn_id: previous,
+                        purpose: TurnRead::Probe { generation },
+                    },
+                );
+            } else {
+                let active = self.active_turn.take().unwrap();
+                let mut ended = active.turn;
+                ended.trace = active.trace.entries();
+                let permit = ReadPermit::default();
+                self.pending.push_back(PendingTerminal {
+                    turn: ended,
+                    generation,
+                    proof: TerminalProof::Missing {
+                        attempts: 1,
+                        attempted_at: self.stamp,
+                        read: Some(permit.clone()),
+                    },
+                });
+                self.send(
+                    out,
+                    SessionRequest::Turn {
+                        turn_id: previous,
+                        purpose: TurnRead::Terminal {
+                            generation,
+                            pending: Some(permit),
+                        },
+                    },
+                );
             }
-        } else if let Some(seq) = event.seq {
+        }
+        if id.is_some() && self.active_turn.as_ref().is_some_and(|a| a.turn.id == id) {
+            self.active_turn
+                .as_mut()
+                .unwrap()
+                .trace
+                .replace_open_step(before);
+        }
+        let mut stream_proof = BTreeMap::new();
+        if let Some(values) = turn["frames"].as_array_mut() {
+            for raw in values.iter_mut().map(Value::take) {
+                if self.truncated_step.is_none()
+                    && let (Some(tid), Some(seq), Some(kind)) =
+                        (id.as_deref(), raw["seq"].as_u64(), raw["type"].as_str())
+                    && raw["turn_id"] == tid
+                    && vis_tui_wire::model::TURN_STREAM_EVENTS.contains(&kind)
+                {
+                    stream_proof.insert(seq, kind.to_owned());
+                }
+                let event = super::ingress::decode(raw, now);
+                // Seed data sets state. It cannot emit notices, close a pane or
+                // execute queue effects from a replayed turn lifecycle event.
+                match event.action {
+                    EventAction::TurnStarted(data) => {
+                        self.prove_turn(&data, TurnStatus::Running, false);
+                        self.start(Turn::from_wire(&data, TurnStatus::Running), now, out)
+                    }
+                    EventAction::Activity { .. } | EventAction::Metadata(_) => {
+                        self.event(event.action, None, now, out)
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if let Some(active) = &self.active_turn
+            && let Some(tid) = id.filter(|id| active.turn.id.as_ref() == Some(id))
+        {
+            self.gaps.retain(|&(epoch, seq), gap| {
+                epoch != self.gap_epoch
+                    || gap.turn.as_deref().is_some_and(|id| id != tid)
+                    || stream_proof.get(&seq) != Some(&gap.kind)
+            });
+            let generation = active.generation;
+            if before
+                > active
+                    .trace
+                    .entries()
+                    .iter()
+                    .filter(|e| e.position < before && e.done)
+                    .count()
+            {
+                self.earlier_before = Some(before);
+            }
+            if self.truncated_step.is_some() {
+                self.send(
+                    out,
+                    SessionRequest::Turn {
+                        turn_id: tid,
+                        purpose: TurnRead::Seed { generation },
+                    },
+                );
+            }
+            self.read_earlier(out);
+        }
+        if self.cold_pending {
+            self.refresh_extensions(out);
+            self.request_repair(false, out);
+        } else {
+            self.retry_missed_terminals(out);
+            if let Ok(seq) = u64::try_from(self.cursor) {
+                self.recover_held_turns(seq, None, out);
+            }
+            if self.needs_queue_repair() {
+                self.request_repair(true, out);
+            }
+            self.update_resume(out);
+        }
+        out.repaint = true;
+    }
+
+    fn read_earlier(&mut self, out: &mut Update) {
+        if !self.earlier_reading
+            && let Some(before) = self.earlier_before
+            && let Some(active) = &self.active_turn
+            && let Some(turn_id) = active.turn.id.clone()
+        {
+            let generation = active.generation;
+            self.earlier_reading = true;
+            self.send(
+                out,
+                SessionRequest::Turn {
+                    turn_id,
+                    purpose: TurnRead::Earlier { generation, before },
+                },
+            );
+        }
+    }
+
+    pub(crate) fn accepts(&mut self, event: &Event, now: u64) -> bool {
+        if let Some(seq) = event.seq {
             if seq <= self.cursor {
                 return false;
             }
             self.cursor = seq;
+            self.last_stream_ms = Some(now);
         }
         true
     }
@@ -678,50 +1084,42 @@ impl SessionState {
         &mut self,
         action: EventAction,
         seq: Option<i64>,
-        rewind: bool,
         now: u64,
         out: &mut Update,
     ) {
+        let was_blocked = self.resume_blocked();
         match action {
-            EventAction::Ready(data) => self.ready(&data, rewind, now, out),
-            EventAction::Elided { turn_id } => {
-                self.text = TextBlocks::default();
-                self.tasks.ready(&self.id, &Value::Null, rewind);
-                self.request_repair(now, rewind, out);
-                if let Some(active) = &self.active_turn
-                    && let Some(tid) = active.turn.id.as_ref()
-                    && turn_id.as_ref() == Some(tid)
-                {
-                    self.send(
-                        out,
-                        SessionRequest::Turn {
-                            turn_id: tid.clone(),
-                            purpose: TurnRead::Trace {
-                                generation: active.generation,
-                            },
-                        },
-                    );
-                }
-            }
+            EventAction::Detail(data) => self.detail(&data),
+            EventAction::Elided(data) => self.elided(&data, out),
             EventAction::TurnStarted(data) => {
+                self.prove_turn(&data, TurnStatus::Running, false);
+                if self.active_turn.as_ref().and_then(|a| a.turn.id.as_deref())
+                    != data["turn_id"].as_str()
+                {
+                    self.text = TextBlocks::default();
+                    self.open_step = 0;
+                    self.earlier_before = None;
+                    self.earlier_reading = false;
+                    self.truncated_step = None;
+                }
                 self.start(Turn::from_wire(&data, TurnStatus::Running), now, out)
             }
             EventAction::TurnTerminal { data, status } => {
-                let turn = Turn::from_wire(&data, status);
-                if !self.active_turn.as_ref().is_some_and(|a| {
-                    a.watching
-                        && a.turn
-                            .matches(turn.id.as_deref(), turn.client_id.as_deref())
-                }) {
-                    self.terminal(turn, now, out);
-                }
+                self.prove_turn(&data, status, data["content"].is_array());
+                self.terminal(Turn::from_wire(&data, status), now, out)
             }
-            EventAction::Queued(data) => self.queued(&data, out),
+            EventAction::Queued(data) => {
+                self.prove_turn(&data, TurnStatus::Queued, false);
+                self.queued(&data, out);
+            }
             EventAction::QueueRemoved {
                 turn_id,
                 data,
                 restore,
             } => {
+                self.accepted.remove(&turn_id);
+                self.gaps
+                    .retain(|_, gap| !gap.queue() || gap.turn.as_deref() != Some(&turn_id));
                 self.queue_deletes.remove(&turn_id);
                 if let Some(mut row) = self.queue.remove(&turn_id)
                     && restore
@@ -749,9 +1147,25 @@ impl SessionState {
                 self.turn_metadata(&metadata);
                 if let Some(active) = &mut self.active_turn
                     && (turn_id.is_none() || active.turn.id.as_ref() == turn_id.as_ref())
-                    && let Some(chunk) = self.text.apply(delta)
                 {
-                    active.trace.apply(position, chunk);
+                    let position = position.unwrap_or(self.open_step);
+                    if position >= self.open_step {
+                        if position > self.open_step {
+                            self.text = TextBlocks::default();
+                            self.open_step = position;
+                        }
+                        if let Some(chunk) = self.text.apply(delta) {
+                            let finished = matches!(
+                                chunk,
+                                super::iteration::Chunk::Final(_)
+                                    | super::iteration::Chunk::Error { .. }
+                            );
+                            active.trace.apply(position, chunk);
+                            if finished {
+                                self.read_earlier(out);
+                            }
+                        }
+                    }
                 }
             }
             EventAction::AttachmentWords { turn_id } => {
@@ -765,15 +1179,29 @@ impl SessionState {
                     self.tasks.apply(&self.id, seq, ended, data);
                 }
             }
-            EventAction::View(msg) => self.view(msg, out),
+            EventAction::View(msg) => self.view(msg, seq, out),
             EventAction::Model(model) => {
-                self.model_revision = self.model_revision.wrapping_add(1);
-                self.model = model["provider"]
-                    .as_str()
-                    .zip(model["model"].as_str())
-                    .map(|_| model.clone());
+                let current = self.model.as_ref();
+                if current.is_none_or(|current| {
+                    current["provider"] != model["provider"] || current["model"] != model["model"]
+                }) {
+                    self.model_revision = self.model_revision.wrapping_add(1);
+                    self.model = model["provider"]
+                        .as_str()
+                        .zip(model["model"].as_str())
+                        .map(|_| model.clone());
+                    self.send(
+                        out,
+                        SessionRequest::RefreshModel {
+                            revision: self.model_revision,
+                        },
+                    );
+                }
             }
-            EventAction::AgentName(name) => self.summary.agent_name = name.unwrap_or_default(),
+            EventAction::AgentName(name) => {
+                self.agent_name_changed = true;
+                self.summary.agent_name = name.unwrap_or_default();
+            }
             EventAction::Goal(goal) => self.goal = goal,
             EventAction::ProviderLimits(provider) => {
                 let provider =
@@ -788,6 +1216,10 @@ impl SessionState {
             | EventAction::Deleted
             | EventAction::Reload(_)
             | EventAction::Notice(_) => return,
+        }
+        self.retire_satisfied_queue();
+        if was_blocked && !self.resume_blocked() {
+            self.update_resume(out);
         }
         out.repaint = true;
     }
@@ -827,7 +1259,20 @@ impl SessionState {
         }
     }
 
-    fn view(&mut self, msg: ViewMsg, out: &mut Update) {
+    fn view(&mut self, msg: ViewMsg, seq: Option<i64>, out: &mut Update) {
+        let proof = match &msg {
+            ViewMsg::Open { data, .. } if full_view(data) => view_id(data),
+            ViewMsg::Close { id, .. } => Some(id.as_str()),
+            _ => None,
+        };
+        if let (Some(id), Some(seq)) = (proof, seq.and_then(|seq| u64::try_from(seq).ok())) {
+            self.prove_view(
+                id,
+                self.gap_epoch,
+                seq,
+                matches!(msg, ViewMsg::Close { .. }),
+            );
+        }
         if let Some((id, since)) = self.views.apply(msg) {
             self.send(
                 out,
@@ -840,49 +1285,260 @@ impl SessionState {
         }
     }
 
-    fn ready(&mut self, data: &Value, rewind: bool, now: u64, out: &mut Update) {
+    fn detail(&mut self, data: &Value) {
+        let not_live = self.attach_not_live;
         self.team.ready(data);
-        self.tasks.ready(&self.id, data, rewind);
-        if let Some(name) = string(&data["agent_name"]) {
+        self.team.stale = not_live;
+        self.tasks.ready(&self.id, data, false);
+        if !self.agent_name_changed
+            && let Some(name) = string(&data["agent_name"])
+        {
             self.summary.agent_name = name;
         }
-        if let Some(goal) = string(&data["goal"]) {
-            self.goal = Some(goal);
+        self.goal = string(&data["goal"]);
+    }
+
+    fn needs_queue_repair(&self) -> bool {
+        self.queue_unconfirmed || !self.accepted.is_empty() || self.gaps.values().any(Gap::queue)
+    }
+
+    fn resume_blocked(&self) -> bool {
+        self.cold_pending || self.queue_unconfirmed || self.gaps.values().any(|gap| !gap.parked)
+    }
+
+    fn update_resume(&mut self, out: &mut Update) {
+        self.retire_satisfied_queue();
+        self.resume_status(
+            if self.resume_blocked() {
+                ResumeStatus::Blocked
+            } else {
+                ResumeStatus::Ready
+            },
+            out,
+        );
+    }
+
+    fn prove_turn(&mut self, data: &Value, status: TurnStatus, settled_body: bool) {
+        let Some(id) = data["turn_id"].as_str().or_else(|| data["id"].as_str()) else {
+            return;
+        };
+        self.accepted.remove(id);
+        let settled = settled_body && status.is_terminal();
+        let trace_body = settled && complete_trace(data, data);
+        self.gaps.retain(|_, gap| {
+            if gap.turn.as_deref() != Some(id) {
+                return true;
+            }
+            if gap.queue() {
+                let removed = matches!(
+                    gap.kind.as_str(),
+                    "turn.queued.deleted" | "turn.queued.drained" | "turn.queued.sent"
+                );
+                return removed && status == TurnStatus::Queued;
+            }
+            if gap.kind == "turn.started" {
+                return !(status == TurnStatus::Running || settled);
+            }
+            let trace = vis_tui_wire::model::TURN_STREAM_EVENTS.contains(&gap.kind.as_str());
+            !(gap.trace() && if trace { trace_body } else { settled })
+        });
+    }
+
+    fn elided(&mut self, data: &Value, out: &mut Update) {
+        let Some(seq) = data["seq"].as_u64() else {
+            return;
+        };
+        let kind = data["event_type"].as_str().unwrap_or_default().to_owned();
+        let gap = Gap {
+            view: kind
+                .starts_with("view.")
+                .then(|| string(&data["view_id"]))
+                .flatten(),
+            kind,
+            turn: string(&data["turn_id"]),
+            parked: false,
+            tries: 0,
+        };
+        let queue = gap.queue();
+        let view = gap.view.clone();
+        self.gaps.insert((self.gap_epoch, seq), gap);
+        if queue {
+            self.resume_status(ResumeStatus::Blocked, out);
+            self.request_queue_repair(out);
+        } else {
+            if let Some(id) = view {
+                self.read_view_gap(&id, seq, out);
+            }
+            self.resume_status(ResumeStatus::Recover, out);
         }
-        if rewind {
-            self.text = TextBlocks::default();
-            self.request_repair(now, true, out);
-        } else if self.active_turn.is_none() && data["is_live"] == true {
-            if let Some(id) = data["current_turn_id"].as_str() {
-                self.request_repair(now, false, out);
-                self.send(
-                    out,
-                    SessionRequest::Turn {
-                        turn_id: id.into(),
-                        purpose: TurnRead::Probe { generation: 0 },
-                    },
-                );
-            }
-        } else if let Some(active) = &mut self.active_turn
-            && !active.watching
-            && let Some(turn_id) = active.turn.id.clone()
+    }
+
+    fn prove_view(&mut self, id: &str, epoch: u64, through: u64, closed: bool) {
+        self.gaps.retain(|&(at_epoch, seq), gap| {
+            gap.view.as_deref() != Some(id)
+                || at_epoch == epoch && seq > through
+                || gap.kind == "view.close" && !closed
+        });
+        self.retire_view_read(id);
+    }
+
+    fn retire_view_read(&mut self, id: &str) {
+        if !self
+            .gaps
+            .values()
+            .any(|gap| gap.view.as_deref() == Some(id))
+            && let Some(read) = self.view_reads.remove(id)
         {
-            let confirmed = data["is_live"] == true && data["current_turn_id"] == turn_id;
-            if !confirmed
-                && active
-                    .last_probe_ms
-                    .is_none_or(|last| now.saturating_sub(last) >= PROBE_SPACING_MS)
-            {
-                active.last_probe_ms = Some(now);
-                let generation = active.generation;
-                self.send(
-                    out,
-                    SessionRequest::Turn {
-                        turn_id,
-                        purpose: TurnRead::Probe { generation },
-                    },
-                );
+            read.permit.cancel();
+        }
+    }
+
+    fn cancel_view_reads(&mut self) {
+        for read in std::mem::take(&mut self.view_reads).into_values() {
+            // A queued effect can be cancelled without spending a read attempt.
+            if read.permit.cancel() {
+                for key in read.gaps {
+                    if let Some(gap) = self.gaps.get_mut(&key) {
+                        gap.tries -= 1;
+                    }
+                }
             }
+        }
+    }
+
+    fn read_view_gap(&mut self, id: &str, through: u64, out: &mut Update) {
+        let Some(stamp) = self.stamp else { return };
+        if self.attach_not_live || self.view_reads.contains_key(id) {
+            return;
+        }
+        let epoch = self.gap_epoch;
+        let mut charged = Vec::new();
+        for (&key @ (at_epoch, seq), gap) in &mut self.gaps {
+            if gap.view.as_deref() == Some(id)
+                && (at_epoch != epoch || seq <= through)
+                && gap.tries < REPAIR_TURN_ATTEMPTS
+            {
+                gap.tries += 1;
+                charged.push(key);
+            }
+        }
+        if !charged.is_empty() {
+            let permit = ReadPermit::default();
+            self.view_reads.insert(
+                id.into(),
+                ViewRead {
+                    permit: permit.clone(),
+                    gaps: charged,
+                },
+            );
+            self.send(
+                out,
+                SessionRequest::RecoverView {
+                    id: id.into(),
+                    stamp,
+                    epoch,
+                    through,
+                    permit,
+                },
+            );
+        }
+    }
+
+    fn retry_missed_terminals(&mut self, out: &mut Update) {
+        if self.automatic_recovery || self.attach_not_live {
+            return;
+        }
+        let stamp = self.stamp;
+        let requests = self
+            .pending
+            .iter_mut()
+            .filter_map(|pending| {
+                let TerminalProof::Missing {
+                    attempts,
+                    attempted_at,
+                    read,
+                } = &mut pending.proof
+                else {
+                    return None;
+                };
+                if read.is_some() || *attempted_at == stamp || *attempts >= REPAIR_TURN_ATTEMPTS {
+                    return None;
+                }
+                let turn_id = pending.turn.id.clone()?;
+                let permit = ReadPermit::default();
+                *read = Some(permit.clone());
+                *attempted_at = stamp;
+                *attempts += 1;
+                Some(SessionRequest::Turn {
+                    turn_id,
+                    purpose: TurnRead::Terminal {
+                        generation: pending.generation,
+                        pending: Some(permit),
+                    },
+                })
+            })
+            .take(REPAIR_TURN_LIMIT)
+            .collect::<Vec<_>>();
+        for request in requests {
+            self.send(out, request);
+        }
+    }
+
+    fn recover_held_turns(&mut self, through: u64, only: Option<&str>, out: &mut Update) {
+        let Some(stamp) = self.stamp else { return };
+        let active = self.active_turn.as_ref().and_then(|a| a.turn.id.as_deref());
+        // An unsettled replacement row already has a terminal recovery path.
+        let held = self.turns.iter().map(|t| &t.id).chain(
+            self.pending
+                .iter()
+                .filter(|p| matches!(p.proof, TerminalProof::Event { .. }))
+                .map(|p| &p.turn.id),
+        );
+        let rows = held.filter_map(Option::as_deref).collect::<BTreeSet<_>>();
+        let eligible = |(epoch, seq): (u64, u64), gap: &Gap, id: &str| {
+            (epoch != self.gap_epoch || seq <= through)
+                && gap.tries < REPAIR_TURN_ATTEMPTS
+                && (!gap.parked || !self.automatic_recovery)
+                && (gap.kind == "turn.started" && (rows.contains(id) || active == Some(id))
+                    || gap.trace() && rows.contains(id) && active != Some(id))
+        };
+        let mut candidates = self
+            .gaps
+            .iter()
+            .filter_map(|(&key, gap)| {
+                let id = gap.turn.as_deref()?;
+                (eligible(key, gap, id) && only.is_none_or(|only| only == id))
+                    .then_some((gap.tries, key, id, gap.parked))
+            })
+            .collect::<Vec<_>>();
+        candidates.sort_unstable();
+        let mut selected = BTreeMap::<String, Vec<(u64, u64)>>::new();
+        for (_, key, id, parked) in candidates {
+            if self.trace_reads.contains(id) {
+                if parked && !self.automatic_recovery {
+                    self.trace_trailing.insert(id.into(), (stamp, through));
+                }
+                continue;
+            }
+            if selected.len() < REPAIR_TURN_LIMIT || selected.contains_key(id) {
+                selected.entry(id.into()).or_default().push(key);
+            }
+        }
+        for (id, keys) in selected {
+            let mut trace = false;
+            for key in keys {
+                let gap = self.gaps.get_mut(&key).expect("selected recovery mark");
+                gap.tries += 1;
+                trace |= vis_tui_wire::model::TURN_STREAM_EVENTS.contains(&gap.kind.as_str());
+            }
+            self.trace_reads.insert(id.clone());
+            self.send(
+                out,
+                SessionRequest::Turn {
+                    turn_id: id,
+                    purpose: TurnRead::Recovery { stamp, trace },
+                },
+            );
         }
     }
 
@@ -906,15 +1562,6 @@ impl SessionState {
             && active.turn.matches(Some(&id), turn.client_id.as_deref())
         {
             let active = self.active_turn.take().unwrap();
-            if active.watching {
-                out.effects.push(Effect::StopWatching(TurnWatch {
-                    session: self.id.clone(),
-                    epoch: self.epoch,
-                    generation: active.generation,
-                    turn: id.clone(),
-                    direct_submit: active.direct_submit,
-                }));
-            }
             let mut settled = active.turn;
             settled.trace = active.trace.entries();
             settled.merge(turn);
@@ -938,35 +1585,32 @@ impl SessionState {
                     "ttl_ms": 2000,
                 }));
             }
+            // The reference keeps a completed turn as a parked trace until the stored
+            // result arrives. The terminal event can carry the reply but omit usage and
+            // trace metadata, and a reply without them is a partial frame.
             if read_if_empty
-                && settled.content.is_empty()
-                && matches!(settled.status, TurnStatus::Completed | TurnStatus::Failed)
+                && (settled.status == TurnStatus::Completed
+                    || (settled.content.is_empty() && settled.status == TurnStatus::Failed))
             {
                 self.pending.push_back(PendingTerminal {
                     turn: settled,
                     generation,
-                    deadline: now.saturating_add(TERMINAL_GRACE_MS),
+                    proof: TerminalProof::Event {
+                        deadline: now.saturating_add(TERMINAL_GRACE_MS),
+                    },
                 });
                 self.send(
                     out,
                     SessionRequest::Turn {
                         turn_id: id,
-                        purpose: TurnRead::Terminal { generation },
+                        purpose: TurnRead::Terminal {
+                            generation,
+                            pending: None,
+                        },
                     },
                 );
             } else {
-                let needs_read = read_if_empty && settled.status == TurnStatus::Completed;
                 self.commit_live_turn(settled, out);
-                if needs_read {
-                    // The terminal event can carry the reply but omit usage and trace metadata.
-                    self.send(
-                        out,
-                        SessionRequest::Turn {
-                            turn_id: id,
-                            purpose: TurnRead::Terminal { generation },
-                        },
-                    );
-                }
             }
             self.text = TextBlocks::default();
             self.send(
@@ -988,7 +1632,7 @@ impl SessionState {
             let pending = &mut self.pending[index];
             pending.turn.merge(turn);
             if !pending.turn.content.is_empty() {
-                let pending = self.pending.remove(index).unwrap();
+                let pending = self.take_pending(index);
                 self.commit_live_turn(pending.turn, out);
             }
             return;
@@ -1011,10 +1655,24 @@ impl SessionState {
                 out,
                 SessionRequest::Turn {
                     turn_id: id,
-                    purpose: TurnRead::Terminal { generation: 0 },
+                    purpose: TurnRead::Terminal {
+                        generation: 0,
+                        pending: None,
+                    },
                 },
             );
         }
+    }
+
+    fn take_pending(&mut self, index: usize) -> PendingTerminal {
+        let pending = self.pending.remove(index).unwrap();
+        if let TerminalProof::Missing {
+            read: Some(permit), ..
+        } = &pending.proof
+        {
+            permit.cancel();
+        }
+        pending
     }
 
     fn commit_live_turn(&mut self, mut turn: Turn, out: &mut Update) {
@@ -1044,42 +1702,75 @@ impl SessionState {
             turn.finish_content();
             self.turns.push(turn);
         }
-        self.turns.sort_by_key(|t| {
-            (
-                t.position.unwrap_or(u64::MAX),
-                t.created_ms.unwrap_or(u64::MAX),
-            )
-        });
     }
 
-    fn request_repair(&mut self, now: u64, rewind: bool, out: &mut Update) {
-        self.read_repair(now, rewind, false, out);
+    fn resume_status(&self, resume: ResumeStatus, out: &mut Update) {
+        if let Some(stamp) = self.stamp {
+            out.effects.push(Effect::Applied(Ack {
+                session: self.id.clone(),
+                stamp,
+                seq: u64::try_from(self.cursor).ok(),
+                resume,
+            }));
+        }
     }
 
-    fn read_repair(&mut self, now: u64, rewind: bool, bootstrap: bool, out: &mut Update) {
-        self.repairs_rewind |= rewind;
+    fn cancel_repair(&mut self) {
+        self.queue_trailing = false;
+        if let Some(base) = self.repair_in_flight.take() {
+            base.cancel();
+        }
+    }
+
+    fn retire_satisfied_queue(&mut self) {
+        if !self.needs_queue_repair()
+            && self
+                .repair_in_flight
+                .as_ref()
+                .is_some_and(|base| base.queue_only)
+        {
+            self.cancel_repair();
+            self.repair_failures = 0;
+        }
+    }
+
+    fn request_queue_repair(&mut self, out: &mut Update) {
         if self.repair_in_flight.is_some() {
-            if rewind {
-                self.repair_requested_at = Some(now);
-            }
+            self.queue_trailing = true;
+        } else {
+            self.request_repair(!self.cold_pending, out);
+        }
+    }
+
+    fn request_repair(&mut self, queue_only: bool, out: &mut Update) {
+        if self.attach_not_live || self.repair_in_flight.is_some() {
             return;
         }
         self.repair_token = self.repair_token.wrapping_add(1);
-        self.repair_in_flight = Some(self.repair_token);
-        self.repair_requested_at = None;
-        let baseline = RepairBaseline {
+        self.repair_retry = None;
+        let base = RepairBaseline {
             token: self.repair_token,
-            bootstrap,
-            cursor: self.cursor,
             queue: self.queue.revision,
-            views: self.views.revision,
-            task_seq: self.tasks.seq,
-            turn: self.active_turn.as_ref().map(|a| a.generation),
+            parts: if queue_only {
+                RepairPart::Queue as u8
+            } else {
+                self.cold_remaining
+                    | if self.needs_queue_repair() {
+                        RepairPart::Queue as u8
+                    } else {
+                        0
+                    }
+            },
+            epoch: self.gap_epoch,
+            seen: self.cursor,
+            queue_only,
+            permit: ReadPermit::default(),
         };
-        self.send(out, SessionRequest::Repair(baseline));
+        self.repair_in_flight = Some(base.clone());
+        self.send(out, SessionRequest::Repair(base));
     }
 
-    fn read_history(&mut self, page: &Value, older: bool) {
+    fn read_history(&mut self, page: &Value, older: bool, now: u64, out: &mut Update) {
         if !page["turns"].is_array() {
             return;
         }
@@ -1100,32 +1791,79 @@ impl SessionState {
                 self.history_loaded = true;
             }
         }
-        if older || !self.history_loaded || self.offset == 0 {
-            self.has_older = page["has_more"] == true;
-            self.offset = page["offset"]
-                .as_u64()
-                .unwrap_or_default()
-                .saturating_add(rows.len() as u64);
+        if older || self.oldest_offset.is_none() {
+            let offset = page["offset"].as_u64().unwrap_or_default();
+            self.oldest_offset = Some(offset);
+            self.has_older = offset > 0 && page["has_more"] == true;
         }
+        let was_blocked = self.resume_blocked();
+        let mut window = Vec::new();
+        let mut first = None;
         for row in rows {
             let status = TurnStatus::from_wire(&row["status"]).unwrap_or(TurnStatus::Completed);
-            if status.is_terminal() {
-                let turn = Turn::from_wire(&row, status);
-                // A history page is not a terminal signal. It can arrive after
-                // this turn started, parked, or settled through the live feed.
-                let id = turn.id.as_deref();
-                let client_id = turn.client_id.as_deref();
-                if self
-                    .active_turn
-                    .as_ref()
-                    .is_some_and(|a| a.turn.matches(id, client_id))
-                    || self.pending.iter().any(|p| p.turn.matches(id, client_id))
-                    || self.turns.iter().any(|t| t.matches(id, client_id))
-                {
+            self.prove_turn(&row, status, true);
+            if !status.is_terminal() {
+                continue;
+            }
+            let mut turn = Turn::from_wire(&row, status);
+            let id = turn.id.as_deref();
+            let client_id = turn.client_id.as_deref();
+            if let Some(active) = self
+                .active_turn
+                .as_ref()
+                .filter(|a| a.turn.matches(id, client_id))
+            {
+                if older || self.cold_missed_turn != Some(active.generation) {
                     continue;
                 }
-                self.commit_turn(turn);
+                // A cold transcript can prove a missed terminal even if the
+                // snapshot's stored-turn probe failed. Keep its window order.
+                self.settle(turn.clone(), now, false, out);
             }
+            if let Some(index) = self
+                .pending
+                .iter()
+                .position(|p| p.turn.matches(id, client_id))
+            {
+                if older || id.is_none() {
+                    continue;
+                }
+                if matches!(self.pending[index].proof, TerminalProof::Missing { .. }) {
+                    // A replacement snapshot moves the prior running turn out of the
+                    // active slot. The cold page can prove it ended without the by-ID read.
+                    let mut pending = self.take_pending(index).turn;
+                    pending.merge(turn);
+                    turn = pending;
+                } else {
+                    // A parked live reply: the stored row gives its metadata. Keep
+                    // the live body and the window order.
+                    let pending = self.take_pending(index).turn;
+                    turn.merge(pending);
+                    if !self.agent_is_subagent
+                        && let Some(answer) = super::voice::live_answer(&turn)
+                    {
+                        out.voice_answers.push((self.id.clone(), answer));
+                    }
+                }
+            }
+            let id = turn.id.as_deref();
+            let client_id = turn.client_id.as_deref();
+            if let Some(index) = self.turns.iter().position(|t| t.matches(id, client_id)) {
+                first = Some(first.map_or(index, |previous: usize| previous.min(index)));
+                let old = self.turns.remove(index);
+                // A page may have started before this row settled on the stream.
+                // Preserve the live body; use canonical data to fill missing data.
+                turn.merge(old);
+            }
+            turn.finish_content();
+            window.push(turn);
+        }
+        // The gateway window is oldest first. Positions repeat after a state
+        // boundary and must not be used to sort a transcript.
+        let at = first.unwrap_or(if older { 0 } else { self.turns.len() });
+        self.turns.splice(at..at, window);
+        if was_blocked && !self.resume_blocked() {
+            self.update_resume(out);
         }
     }
 
@@ -1136,83 +1874,234 @@ impl SessionState {
         now: u64,
         out: &mut Update,
     ) {
-        if self.repair_in_flight != Some(base.token) {
+        if self
+            .repair_in_flight
+            .as_ref()
+            .is_none_or(|current| current.token != base.token)
+        {
             return;
         }
         self.repair_in_flight = None;
-        if self.repair_requested_at.is_some() {
-            // A rewind arrived while this snapshot was in flight. Its cursor
-            // belongs to the old feed and cannot hydrate the new feed.
-            self.request_repair(now, false, out);
-            return;
+        let data = result.unwrap_or_default();
+        let mut failed = base.parts;
+        if base.needs(RepairPart::History) && data["history"]["turns"].is_array() {
+            self.read_history(&data["history"], false, now, out);
+            failed &= !(RepairPart::History as u8);
         }
-        if let Ok(data) = result {
-            self.read_history(&data["history"], false);
-            let ready = &data["ready"];
-            if self.cursor <= base.cursor && !ready.is_null() {
-                self.team.ready(ready);
-                if let Some(name) = string(&ready["agent_name"]) {
-                    self.summary.agent_name = name;
-                }
-                if let Some(goal) = string(&ready["goal"]) {
-                    self.goal = Some(goal);
-                }
-            }
-            if self.tasks.seq == base.task_seq && !ready.is_null() {
-                self.tasks.ready(&self.id, ready, self.repairs_rewind);
-            }
-            if data["queue"]["turns"].is_array() {
-                if self.queue.revision == base.queue {
-                    self.queue.paused = present(&data["queue"]["queue_paused"]);
-                }
-                let rows = array(&data["queue"]["turns"])
-                    .into_iter()
-                    .filter(|row| {
-                        let id = row["turn_id"].as_str().or_else(|| row["id"].as_str());
-                        !self
-                            .turns
-                            .iter()
-                            .any(|turn| id.is_some() && turn.id.as_deref() == id)
-                            && !self.active_turn.as_ref().is_some_and(|active| {
-                                active.turn.matches(id, row["idempotency_key"].as_str())
-                            })
-                    })
-                    .collect::<Vec<_>>();
-                let commands = self.queue.repair(&rows, base.queue);
-                self.send_queue(commands, out);
-            }
-            if data["live"].is_array() && data["input"].is_array() {
-                self.views
-                    .repair(&array(&data["live"]), &array(&data["input"]), base.views);
-            }
-            if let Some(active) = &self.active_turn
-                && base.turn == Some(active.generation)
-                && let Some(id) = active.turn.id.clone()
+        for (part, key, saved) in [
+            (RepairPart::Live, "live", &mut self.cold_views.live),
+            (RepairPart::Apps, "apps", &mut self.cold_views.apps),
+            (RepairPart::Input, "input", &mut self.cold_views.input),
+        ] {
+            if base.needs(part)
+                && let Some(rows) = data[key].as_array()
             {
-                let purpose = if ready["is_live"] == true && ready["current_turn_id"] == id {
-                    TurnRead::Trace {
-                        generation: active.generation,
+                saved.clone_from(rows);
+                failed &= !(part as u8);
+            }
+        }
+        let through = u64::try_from(base.seen).ok();
+        for (part, seen) in [
+            (RepairPart::Live, &mut self.cold_views.live_seen),
+            (RepairPart::Apps, &mut self.cold_views.apps_seen),
+            (RepairPart::Input, &mut self.cold_views.input_seen),
+        ] {
+            if base.needs(part) && failed & part as u8 == 0 {
+                *seen = through;
+            }
+        }
+        let queue = if base.queue_only {
+            &data
+        } else {
+            &data["queue"]
+        };
+        if base.needs(RepairPart::Queue) && queue["turns"].is_array() {
+            failed &= !(RepairPart::Queue as u8);
+            if self.queue.revision == base.queue {
+                self.queue.paused = present(&queue["queue_paused"]);
+            }
+            let rows = array(&queue["turns"]);
+            for row in &rows {
+                self.prove_turn(row, TurnStatus::Queued, false);
+            }
+            // The queue read started after this mark. Absence proves an
+            // elided removal, not an elided enqueue or start.
+            let queued = rows
+                .iter()
+                .filter_map(|row| row["turn_id"].as_str().or_else(|| row["id"].as_str()))
+                .collect::<BTreeSet<_>>();
+            self.gaps.retain(|(epoch, seq), gap| {
+                if *epoch == base.epoch && base.seen >= 0 && *seq <= base.seen as u64 {
+                    if matches!(
+                        gap.kind.as_str(),
+                        "turn.queued.deleted" | "turn.queued.drained" | "turn.queued.sent"
+                    ) {
+                        return gap.turn.as_deref().is_none_or(|id| queued.contains(id));
                     }
-                } else {
-                    TurnRead::Probe {
-                        generation: active.generation,
+                    if matches!(
+                        gap.kind.as_str(),
+                        "queue.paused" | "queue.resumed" | "turn.queued.moved"
+                    ) {
+                        return false;
                     }
-                };
-                if self.repairs_rewind {
-                    self.send(
-                        out,
-                        SessionRequest::Turn {
-                            turn_id: id,
-                            purpose,
-                        },
-                    );
+                }
+                true
+            });
+            let rows = rows
+                .into_iter()
+                .filter(|row| {
+                    let id = row["turn_id"].as_str().or_else(|| row["id"].as_str());
+                    !self
+                        .turns
+                        .iter()
+                        .any(|turn| id.is_some() && turn.id.as_deref() == id)
+                        && !self.active_turn.as_ref().is_some_and(|active| {
+                            active.turn.matches(id, row["idempotency_key"].as_str())
+                        })
+                })
+                .collect::<Vec<_>>();
+            let commands = self.queue.repair(&rows, base.queue);
+            self.send_queue(commands, out);
+            self.queue_unconfirmed = false;
+        }
+        if self.cold_pending && !base.queue_only {
+            self.cold_remaining &= !(base.parts & !failed);
+            let views =
+                (RepairPart::Live as u8) | (RepairPart::Apps as u8) | (RepairPart::Input as u8);
+            if base.parts & views & !failed != 0 && self.cold_remaining & views == 0 {
+                let mut views = std::mem::take(&mut self.cold_views);
+                let live_count = views.live.len();
+                views.live.append(&mut views.apps);
+                self.views.repair(&views.live, &views.input, views.revision);
+                for (rows, through) in [
+                    (&views.live[..live_count], views.live_seen),
+                    (&views.live[live_count..], views.apps_seen),
+                ] {
+                    if let Some(through) = through {
+                        self.prove_cold_views(rows, through);
+                    }
+                }
+                if let Some(through) = views.input_seen {
+                    self.prove_input_opens(&views.input, through);
                 }
             }
-            self.repairs_rewind = false;
-        } else {
-            self.repair_requested_at = Some(now.saturating_add(REPAIR_RETRY_MS));
+            if self.cold_remaining == 0 {
+                self.finish_cold_baseline(out);
+            }
+        }
+        // A trigger during the flight needs at most one trailing read. Do
+        // not run it if another source already supplied the proof.
+        let trailing = std::mem::take(&mut self.queue_trailing) && self.needs_queue_repair();
+        if trailing && failed == 0 {
+            self.repair_failures = 0;
+            self.request_repair(!self.cold_pending, out);
+        } else if (failed != 0 || self.needs_queue_repair())
+            && (self.repair_failures < 2 || trailing)
+        {
+            self.repair_failures = self.repair_failures.saturating_add(1).min(2);
+            self.repair_retry = Some((
+                now.saturating_add(REPAIR_RETRY_MS << (self.repair_failures - 1)),
+                !self.cold_pending,
+            ));
+        } else if failed == 0 && !self.needs_queue_repair() {
+            self.repair_failures = 0;
+        }
+        if failed == 0 {
+            self.update_resume(out);
+            if !self.cold_pending
+                && !self.automatic_recovery
+                && self.gaps.values().any(|gap| {
+                    !gap.parked && !gap.queue() && gap.kind != "turn.started" && gap.view.is_none()
+                })
+            {
+                self.resume_status(ResumeStatus::Recover, out);
+            }
         }
         out.repaint = true;
+    }
+
+    fn prove_input_opens(&mut self, rows: &[Value], through: u64) {
+        let ids = rows.iter().filter_map(view_id).collect::<BTreeSet<_>>();
+        self.gaps.retain(|&(epoch, seq), gap| {
+            gap.kind != "view.open"
+                || (epoch == self.gap_epoch && seq > through)
+                || gap.view.as_deref().is_none_or(|id| !ids.contains(id))
+        });
+        for id in ids {
+            self.retire_view_read(id);
+        }
+    }
+
+    fn prove_cold_views(&mut self, rows: &[Value], through: u64) {
+        for row in rows {
+            if let Some(id) = view_id(row)
+                && full_view(row)
+                && self
+                    .views
+                    .live
+                    .get(id)
+                    .is_some_and(|view| !view.behind && &view.data == row)
+            {
+                self.prove_view(id, self.gap_epoch, through, row["is_closed"] == true);
+            }
+        }
+    }
+
+    fn finish_cold_baseline(&mut self, out: &mut Update) {
+        self.cold_pending = false;
+        self.cold_missed_turn = None;
+        self.retry_missed_terminals(out);
+        if let Some(seq) = self.cold_seq.take() {
+            self.recover_held_turns(seq, None, out);
+            let views = self
+                .gaps
+                .iter()
+                .filter_map(|(&(epoch, at), gap)| {
+                    (epoch != self.gap_epoch || at <= seq)
+                        .then_some(gap.view.as_deref())
+                        .flatten()
+                })
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            for id in views {
+                self.read_view_gap(&id, seq, out);
+            }
+            let active = self
+                .active_turn
+                .as_ref()
+                .and_then(|turn| turn.turn.id.as_deref());
+            let loaded = self
+                .turns
+                .iter()
+                .chain(self.pending.iter().map(|pending| &pending.turn))
+                .filter_map(|turn| turn.id.as_deref())
+                .collect::<BTreeSet<_>>();
+            self.gaps.retain(|(epoch, at), gap| {
+                if (*epoch == self.gap_epoch && *at > seq)
+                    || gap.queue()
+                    || gap.kind == "turn.started"
+                    || gap.view.is_some()
+                {
+                    return true;
+                }
+                if !gap.trace() {
+                    return true; // A baseline is not proof of an unrelated frame.
+                }
+                let Some(id) = gap.turn.as_deref() else {
+                    return true; // Missing identity is not proof of an off-window turn.
+                };
+                if Some(id) == active {
+                    return true; // An active turn can still supply stream proof.
+                }
+                if loaded.contains(id) {
+                    gap.parked = true;
+                    return true;
+                }
+                false // The identified settled row is outside the loaded window.
+            });
+        }
     }
 
     fn read_provider_limits(&mut self, provider: String, now: u64, out: &mut Update) {
@@ -1225,28 +2114,101 @@ impl SessionState {
         self.send(out, SessionRequest::ProviderLimits { provider, revision });
     }
 
-    pub(crate) fn tick(&mut self, now: u64, out: &mut Update) {
-        if self.focused
-            && let Some(provider) = self.model.as_ref().and_then(|m| string(&m["provider"]))
-            && self.limits_poll.as_ref().is_none_or(|(last, when)| {
-                last != &provider || now.saturating_sub(*when) >= LIMITS_REFRESH_MS
+    fn limits_deadline(&self, now: u64) -> Option<(&str, u64)> {
+        let provider = self.model.as_ref()?.get("provider")?.as_str()?;
+        self.focused.then(|| {
+            let at = self.limits_poll.as_ref().map_or(now, |(last, when)| {
+                if last == provider {
+                    when.saturating_add(LIMITS_REFRESH_MS)
+                } else {
+                    now
+                }
+            });
+            (provider, at)
+        })
+    }
+
+    fn repair_deadline(&self) -> Option<u64> {
+        self.repair_retry
+            .filter(|_| {
+                self.repair_in_flight.is_none() && (self.cold_pending || self.needs_queue_repair())
             })
+            .map(|(at, _)| at)
+    }
+
+    fn probe_deadline(&self, active: &ActiveTurn) -> Option<u64> {
+        // The watchdog checks only a known active turn after a silent stream.
+        // Unlike elision recovery it does not refresh the attach or transcript.
+        active.turn.id.as_ref()?;
+        Some(
+            active
+                .local_started_ms
+                .saturating_add(PROBE_ARM_MS)
+                .max(
+                    self.last_stream_ms
+                        .unwrap_or_default()
+                        .max(active.local_started_ms)
+                        .saturating_add(STREAM_SILENCE_MS),
+                )
+                .max(
+                    active
+                        .last_probe_ms
+                        .map_or(0, |at| at.saturating_add(STREAM_SILENCE_MS)),
+                ),
+        )
+    }
+
+    pub(super) fn next_tick_ms(&self, now: u64) -> Option<u64> {
+        let turn = self.active_turn.as_ref().and_then(|active| {
+            if let Some(since) = active.cancelling_since_ms {
+                Some(since.saturating_add(CANCEL_RETRY_MS))
+            } else {
+                self.probe_deadline(active)
+            }
+        });
+        self.pending
+            .iter()
+            .filter_map(|pending| match pending.proof {
+                TerminalProof::Event { deadline } => Some(deadline),
+                TerminalProof::Missing { .. } => None,
+            })
+            .chain(turn)
+            .chain(self.repair_deadline())
+            .chain(self.limits_deadline(now).map(|(_, at)| at))
+            .min()
+    }
+
+    pub(crate) fn tick(&mut self, now: u64, out: &mut Update) {
+        if let Some((provider, at)) = self.limits_deadline(now)
+            && now >= at
         {
-            self.read_provider_limits(provider, now, out);
+            self.read_provider_limits(provider.to_owned(), now, out);
         }
-        if self.repair_requested_at.is_some_and(|at| now >= at) && self.repair_in_flight.is_none() {
-            self.request_repair(now, false, out);
+        if let Some((at, queue_only)) = self.repair_retry
+            && now >= at
+            && self.repair_in_flight.is_none()
+        {
+            self.repair_retry = None;
+            if self.cold_pending || self.needs_queue_repair() {
+                self.request_repair(queue_only, out);
+            }
         }
         let mut i = 0;
         while i < self.pending.len() {
-            if now >= self.pending[i].deadline {
-                let pending = self.pending.remove(i).unwrap();
+            if matches!(self.pending[i].proof, TerminalProof::Event { deadline } if now >= deadline)
+            {
+                let pending = self.take_pending(i);
                 self.commit_live_turn(pending.turn, out);
                 out.repaint = true;
             } else {
                 i += 1;
             }
         }
+        let probe_due = self
+            .active_turn
+            .as_ref()
+            .and_then(|active| self.probe_deadline(active))
+            .is_some_and(|at| now >= at);
         if let Some(active) = &mut self.active_turn {
             let generation = active.generation;
             if let Some(since) = active.cancelling_since_ms {
@@ -1275,16 +2237,7 @@ impl SessionState {
                         self.send(out, request);
                     }
                 }
-            } else if !active.watching
-                && let Some(id) = active.turn.id.clone()
-                && now.saturating_sub(active.local_started_ms) >= PROBE_ARM_MS
-                && self
-                    .last_stream_ms
-                    .is_none_or(|last| now.saturating_sub(last) >= STREAM_SILENCE_MS)
-                && active
-                    .last_probe_ms
-                    .is_none_or(|last| now.saturating_sub(last) >= PROBE_SPACING_MS)
-            {
+            } else if probe_due && let Some(id) = active.turn.id.clone() {
                 active.last_probe_ms = Some(now);
                 self.send(
                     out,
@@ -1342,11 +2295,11 @@ impl SessionState {
             SessionRequest::History { .. } => {
                 self.reading_older = false;
                 if let Ok(page) = result {
-                    self.read_history(&page, true);
+                    self.read_history(&page, true, now, out);
                 }
             }
             SessionRequest::Submit { row } => self.submitted(*row, result, now, out),
-            SessionRequest::Queue(command) => self.queue_response(command, result, now, out),
+            SessionRequest::Queue(command) => self.queue_response(command, result, out),
             SessionRequest::Cancel {
                 turn_id,
                 generation,
@@ -1473,9 +2426,53 @@ impl SessionState {
                     }
                 }
             }
-            SessionRequest::View { id, revision, .. } => {
+            SessionRequest::RecoverView {
+                id,
+                stamp,
+                epoch,
+                through,
+                permit,
+            } => {
+                if self.stamp != Some(stamp)
+                    || self.view_reads.get(&id).map(|read| &read.permit) != Some(&permit)
+                {
+                    return;
+                }
+                self.view_reads.remove(&id);
+                let still_needed = self.gaps.iter().any(|(&(e, seq), gap)| {
+                    gap.view.as_deref() == Some(id.as_str()) && (e != epoch || seq <= through)
+                });
+                if still_needed && let Ok(data) = result {
+                    let view = &data["view"];
+                    if full_view(view) && view_id(view) == Some(id.as_str()) {
+                        self.views.apply(ViewMsg::Open {
+                            kind: "live".into(),
+                            data: view.clone(),
+                        });
+                        self.prove_view(&id, epoch, through, view["is_closed"] == true);
+                        self.update_resume(out);
+                    }
+                }
+                // A later mark may have arrived while this view read was running.
+                if let Some(later) = self
+                    .gaps
+                    .iter()
+                    .filter_map(|(&(e, seq), gap)| {
+                        (e == epoch && seq > through && gap.view.as_deref() == Some(&id))
+                            .then_some(seq)
+                    })
+                    .max()
+                {
+                    self.read_view_gap(&id, later, out);
+                }
+            }
+            SessionRequest::View {
+                id,
+                revision,
+                since,
+            } => {
                 if revision == self.views.revision
-                    && self.views.live.contains_key(&id)
+                    && (since < 0 || self.views.live.contains_key(&id))
                     && let Ok(mut data) = result
                 {
                     if data.is_object() && data["view_id"].is_null() {
@@ -1491,6 +2488,7 @@ impl SessionState {
                 if self.limits_revision.get(&provider) == Some(&revision)
                     && let Ok(data) = result
                 {
+                    let data = data.get("report").unwrap_or(&data).clone();
                     self.provider_limits.insert(provider, data);
                 }
             }
@@ -1501,8 +2499,36 @@ impl SessionState {
                     self.model = present(&data["model"]).or_else(|| present(&data["default"]));
                 }
             }
-            SessionRequest::Slashes => {
-                if let Ok(data) = result {
+            SessionRequest::Subagents { revision } => {
+                if revision == self.subagents_revision
+                    && let Ok(row) = result
+                {
+                    self.subagents_enabled = row["enabled"] == true;
+                }
+            }
+            SessionRequest::ToggleThinkingSummary => {
+                if let Ok(row) = result
+                    && let Some(enabled) =
+                        row["value"].as_bool().or_else(|| row["enabled"].as_bool())
+                    && let Some(model) = self
+                        .model
+                        .as_mut()
+                        .filter(|model| model["thinking_summary"].is_boolean())
+                {
+                    model["thinking_summary"] = Value::Bool(enabled);
+                }
+            }
+            SessionRequest::Keybindings { revision } => {
+                if revision == self.extension_revision
+                    && let Ok(Value::Array(rows)) = result
+                {
+                    self.keybindings = rows;
+                }
+            }
+            SessionRequest::Slashes { revision } => {
+                if revision == self.extension_revision
+                    && let Ok(data) = result
+                {
                     self.history.saveable = array(&data["commands"])
                         .into_iter()
                         .filter(|c| c["is_saveable"] == true || c["saveable"] == true)
@@ -1582,12 +2608,47 @@ impl SessionState {
             data["idempotency_key"] = json!(cid);
         }
         let status = TurnStatus::from_wire(&data["status"]).unwrap_or(TurnStatus::Running);
+        let accepted_id = data["turn_id"]
+            .as_str()
+            .or_else(|| data["id"].as_str())
+            .map(str::to_owned);
+        if let Some(id) = accepted_id.as_ref() {
+            let known = self.turns.iter().any(|turn| turn.id.as_ref() == Some(id))
+                || self
+                    .queue
+                    .rows
+                    .iter()
+                    .any(|row| row.turn_id.as_ref() == Some(id) && !row.awaiting_ack)
+                || (status != TurnStatus::Queued
+                    && self
+                        .active_turn
+                        .as_ref()
+                        .is_some_and(|active| active.turn.id.as_ref() == Some(id)));
+            if !known {
+                self.accepted.insert(id.clone());
+            }
+        }
+        let complete = data["request"].is_string() && !(status == TurnStatus::Queued && direct);
+        if complete {
+            self.prove_turn(
+                &data,
+                status,
+                status.is_terminal() && data["content"].is_array(),
+            );
+        }
+        if accepted_id
+            .as_ref()
+            .is_some_and(|id| self.accepted.contains(id))
+        {
+            if self.repair_in_flight.is_some() {
+                self.queue_trailing = true;
+            } else if self.repair_retry.is_none() {
+                self.repair_retry = Some((now.saturating_add(REPAIR_RETRY_MS), !self.cold_pending));
+            }
+        }
         match status {
             TurnStatus::Running => {
                 self.start(Turn::from_wire(&data, status), now, out);
-                if direct && let Some(id) = data["turn_id"].as_str() {
-                    self.watch_turn(id, out);
-                }
             }
             TurnStatus::Queued if direct => {
                 if let Some(id) = data["turn_id"].as_str() {
@@ -1599,7 +2660,6 @@ impl SessionState {
                     if active.turn.id.is_none() {
                         active.turn.id = Some(id.to_owned());
                     }
-                    self.watch_turn(id, out);
                 }
             }
             TurnStatus::Queued => self.queued(&data, out),
@@ -1611,7 +2671,6 @@ impl SessionState {
         &mut self,
         command: QueueCommand,
         result: Result<Value, String>,
-        now: u64,
         out: &mut Update,
     ) {
         let failed = !result.as_ref().is_ok_and(|data| data["accepted"] != false);
@@ -1651,7 +2710,12 @@ impl SessionState {
                     row.delivery = old;
                 }
             }
-            QueueCommand::Move { .. } if failed => self.request_repair(now, false, out),
+            QueueCommand::Move { .. } if failed => {
+                // A failed write does not prove that the gateway kept the old order.
+                self.queue_unconfirmed = true;
+                self.resume_status(ResumeStatus::Blocked, out);
+                self.request_queue_repair(out);
+            }
             QueueCommand::SendNow if failed => {
                 for row in &mut self.queue.rows {
                     if let Some(old) = row
@@ -1667,6 +2731,43 @@ impl SessionState {
         }
     }
 
+    fn recover_stored_turn(&mut self, id: &str, data: Value, out: &mut Update) {
+        let Some(status) = TurnStatus::from_wire(&data["status"]).filter(|s| s.is_terminal())
+        else {
+            return;
+        };
+        let restored = Turn::from_wire(&data, status);
+        if restored.id.as_deref() != Some(id) {
+            return;
+        }
+        if let Some(row) = self
+            .turns
+            .iter_mut()
+            .find(|row| row.id.as_deref() == Some(id))
+        {
+            row.merge(restored);
+            row.finish_content();
+        } else if let Some(pending) = self
+            .pending
+            .iter_mut()
+            .find(|row| row.turn.id.as_deref() == Some(id))
+        {
+            pending.turn.merge(restored);
+        } else if let Some(active) = self
+            .active_turn
+            .as_mut()
+            .filter(|row| row.turn.id.as_deref() == Some(id))
+        {
+            active.trace.repair(restored.trace.clone());
+            active.turn.merge(restored);
+        } else {
+            return; // A by-ID recovery is not a transcript row insertion.
+        }
+        self.prove_turn(&data, status, true);
+        self.update_resume(out);
+        out.repaint = true;
+    }
+
     fn turn_read(
         &mut self,
         id: &str,
@@ -1675,18 +2776,94 @@ impl SessionState {
         now: u64,
         out: &mut Update,
     ) {
+        if let TurnRead::Recovery { stamp, .. } = purpose {
+            // Keep the slot until its result arrives, also across attach changes.
+            // Stale data must not replace the current generation.
+            if !self.trace_reads.remove(id) {
+                return;
+            }
+            let trailing = self.trace_trailing.remove(id);
+            if self.stamp == Some(stamp)
+                && !self.attach_not_live
+                && let Ok(data) = result
+            {
+                self.recover_stored_turn(id, data, out);
+            }
+            if let Some((stamp, through)) = trailing
+                && self.stamp == Some(stamp)
+                && !self.attach_not_live
+            {
+                self.recover_held_turns(through, Some(id), out);
+            }
+            return;
+        }
+        if let TurnRead::Terminal {
+            generation,
+            pending: Some(permit),
+        } = &purpose
+        {
+            let proof = self
+                .pending
+                .iter_mut()
+                .find(|p| p.generation == *generation && p.turn.id.as_deref() == Some(id))
+                .map(|p| &mut p.proof);
+            let Some(TerminalProof::Missing { read, .. }) = proof else {
+                return;
+            };
+            if read.as_ref() != Some(permit) {
+                return;
+            }
+            *read = None;
+        }
         let Ok(data) = result else {
+            if matches!(purpose, TurnRead::Earlier { generation, before } if self.earlier_before == Some(before) && self.active_turn.as_ref().is_some_and(|a| a.generation == generation))
+            {
+                self.earlier_reading = false;
+            }
             return;
         };
         match purpose {
-            TurnRead::Trace { generation } => {
+            TurnRead::Recovery { .. } => unreachable!(),
+            TurnRead::Earlier { generation, before } => {
+                if let Some(active) = &mut self.active_turn
+                    && active.generation == generation
+                    && active.turn.id.as_deref() == Some(id)
+                    && self.earlier_before == Some(before)
+                {
+                    let entries = resume(&array(&data["iterations"]), false)
+                        .into_iter()
+                        .filter(|entry| entry.position < before)
+                        .collect();
+                    active.trace.repair(entries);
+                    self.earlier_reading = false;
+                    if active
+                        .trace
+                        .entries()
+                        .iter()
+                        .filter(|e| e.position < before && e.done)
+                        .count()
+                        >= before
+                    {
+                        self.earlier_before = None;
+                    }
+                }
+            }
+            TurnRead::Seed { generation } => {
                 if let Some(active) = &mut self.active_turn
                     && active.generation == generation
                     && active.turn.id.as_deref() == Some(id)
                 {
-                    active
-                        .trace
-                        .repair(resume(&array(&data["iterations"]), false));
+                    let restored = Turn::from_wire(&data, TurnStatus::Running);
+                    if data["request"].is_string() {
+                        active.turn.request = restored.request;
+                        active.turn.request_preview = restored.request_preview;
+                    }
+                    if data["attachments"].is_array() {
+                        active.turn.attachments = restored.attachments;
+                    }
+                    if data["council"].is_object() {
+                        active.turn.council = restored.council;
+                    }
                 }
             }
             TurnRead::Probe { generation } => {
@@ -1699,27 +2876,38 @@ impl SessionState {
                 }
                 if let Some(status) = TurnStatus::from_wire(&data["status"]) {
                     let turn = Turn::from_wire(&data, status);
+                    let was_blocked = self.resume_blocked();
+                    if status.is_terminal() || (status == TurnStatus::Running && generation == 0) {
+                        self.prove_turn(&data, status, true);
+                    }
                     if status.is_terminal() {
                         self.terminal(turn, now, out);
                     } else if status == TurnStatus::Running && generation == 0 {
                         self.start(turn, now, out);
-                        self.watch_turn(id, out);
+                    }
+                    if was_blocked && !self.resume_blocked() {
+                        self.update_resume(out);
                     }
                 }
             }
-            TurnRead::Terminal { generation } => {
+            TurnRead::Terminal { generation, .. } => {
                 let Some(status) =
                     TurnStatus::from_wire(&data["status"]).filter(|s| s.is_terminal())
                 else {
                     return;
                 };
                 let row = Turn::from_wire(&data, status);
+                if row.id.as_deref() != Some(id) {
+                    return;
+                }
+                let was_blocked = self.resume_blocked();
+                self.prove_turn(&data, status, true);
                 if let Some(index) = self
                     .pending
                     .iter()
                     .position(|p| p.generation == generation && p.turn.id.as_deref() == Some(id))
                 {
-                    let mut pending = self.pending.remove(index).unwrap();
+                    let mut pending = self.take_pending(index);
                     let trace = pending.turn.trace.clone();
                     pending.turn.merge(row);
                     if !covers_trace(&pending.turn.trace, &trace) {
@@ -1729,17 +2917,17 @@ impl SessionState {
                 } else {
                     self.commit_turn(row);
                 }
+                if was_blocked && !self.resume_blocked() {
+                    self.update_resume(out);
+                }
             }
         }
     }
 }
 
 fn error_block(id: &str, error: &str) -> Value {
-    let message = error
-        .strip_prefix("ERROR:")
-        .map(str::trim_start)
-        .unwrap_or(error);
-    json!({"id":format!("error-{id}"), "type":"error", "code":"turn_failed", "message":message})
+    let message = error.strip_prefix("ERROR:").unwrap_or(error).trim_start();
+    json!({"id":format!("error-{id}"), "type":"error", "code":"turn_failed", "message":format!("ERROR: {message}")})
 }
 
 fn merge_words(attachments: &mut [Value], words: &[Value]) {
@@ -1751,5 +2939,81 @@ fn merge_words(attachments: &mut [Value], words: &[Value]) {
         {
             row.extend(next.clone());
         }
+    }
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::*;
+
+    fn fixture() -> SessionState {
+        SessionState::new(Session {
+            id: "fixture".into(),
+            channel: Some("tui".into()),
+            title: None,
+            agent_name: String::new(),
+            turn_count: 0,
+            status: "idle".into(),
+            live: false,
+            created_at: None,
+            modified_at: None,
+            favorite_rank: None,
+            runtime_id: None,
+        })
+    }
+
+    #[test]
+    fn thinking_summary_toggle_uses_the_scoped_value_not_the_settings_catalog() {
+        let mut session = fixture();
+        let mut update = Update::default();
+        session.action(SessionMsg::ToggleThinkingSummary, &mut update);
+        assert!(update.effects.is_empty());
+
+        session.model =
+            Some(json!({"provider":"fixture", "model":"fixture", "thinking_summary":true}));
+        session.action(SessionMsg::ToggleThinkingSummary, &mut update);
+        assert!(matches!(update.effects.as_slice(), [Effect::Session {
+            id, request: SessionRequest::ToggleThinkingSummary, ..
+        }] if id == "fixture"));
+
+        for enabled in [false, true] {
+            let mut painted = Update::default();
+            session.response(
+                SessionRequest::ToggleThinkingSummary,
+                Ok(json!({"id":"thinking_summary", "value":enabled, "enabled":enabled})),
+                1,
+                &mut painted,
+            );
+            assert!(painted.repaint);
+            assert!(session.thinking_summary_available());
+            assert_eq!(session.model.as_ref().unwrap()["thinking_summary"], enabled);
+        }
+    }
+
+    #[test]
+    fn reload_discards_old_catalog_and_ignores_out_of_order_replies() {
+        let mut session = fixture();
+        let mut update = Update::default();
+        let old = json!({"commands":[{"name":"/old", "saveable":true}]});
+        let new = json!({"commands":[{"name":"/fixture inspect", "saveable":true}]});
+        session.refresh_extensions(&mut update);
+        let first = SessionRequest::Slashes { revision: 1 };
+        session.response(first.clone(), Ok(old.clone()), 1, &mut update);
+        assert!(session.is_command("/old argument"));
+        assert!(session.history.saveable.contains("/old"));
+        session.refresh_extensions(&mut update);
+        assert!(!session.is_command("/old"));
+        assert!(session.history.saveable.is_empty());
+        session.response(
+            SessionRequest::Slashes { revision: 2 },
+            Ok(new),
+            2,
+            &mut update,
+        );
+        session.response(first, Ok(old), 3, &mut update);
+        assert!(session.is_command("/fixture inspect explicit argument"));
+        assert!(!session.is_command("/fixture inspector"));
+        assert!(!session.is_command("/old"));
+        assert!(session.history.saveable.contains("/fixture inspect"));
     }
 }

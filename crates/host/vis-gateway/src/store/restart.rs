@@ -18,6 +18,7 @@ pub(crate) struct Checkpoint {
     input: Submission,
     pub route: Option<Route>,
     clean: bool,
+    publisher_parked: bool,
     resumes: u64,
     crashes: u64,
 }
@@ -29,6 +30,7 @@ impl Checkpoint {
             input: turn.input.clone(),
             route,
             clean: false,
+            publisher_parked: false,
             resumes: 0,
             crashes: 0,
         }
@@ -37,7 +39,8 @@ impl Checkpoint {
     fn encode(&self) -> db::Result<S> {
         Ok(S::String(
             json!({"format":1,"turn":self.turn,"input":self.input,
-            "route":self.route,"clean":self.clean,"resumes":self.resumes,"crashes":self.crashes})
+            "route":self.route,"clean":self.clean,"publisher_parked":self.publisher_parked,
+            "resumes":self.resumes,"crashes":self.crashes})
             .to_string(),
         ))
     }
@@ -67,6 +70,10 @@ impl Checkpoint {
             turn,
             route: serde_json::from_value(body["route"].take()).ok()?,
             clean: body["clean"].as_bool()?,
+            publisher_parked: body
+                .get("publisher_parked")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             resumes: body["resumes"].as_u64()?,
             crashes: body["crashes"].as_u64()?,
         })
@@ -127,11 +134,21 @@ pub(super) fn park(db: &db::SqliteStore, run: &Run, clean: bool) -> db::Result<b
         return Ok(false);
     };
     checkpoint.clean = clean;
+    checkpoint.publisher_parked = true;
     checkpoint.crashes = 0;
     db.swap_parked_run(&row, &run.run_id, row.owner, &checkpoint.encode()?)
 }
 
 impl NativeStore {
+    pub(crate) fn publisher_parked(&self, sid: String, tid: String) -> StoreFuture<'_, bool> {
+        self.call(move |w| {
+            let Some(row) = w.db.parked_run(&tid)?.filter(|row| row.session_id == sid) else { return Ok(false); };
+            Ok(Checkpoint::read(&row).is_some_and(|checkpoint| checkpoint.publisher_parked)
+                || matches!(&row.payload, S::Map(entries) if entries.iter().any(|(key,value)|
+                    matches!(key,S::Keyword(None,name) if name == "publisher-parked?") && *value == S::Bool(true))))
+        })
+    }
+
     pub(crate) fn pending_turns(&self) -> StoreFuture<'_, db::PendingTurns> {
         self.call(|w| w.db.list_pending_turns())
     }
@@ -189,6 +206,7 @@ impl NativeStore {
             }
             checkpoint.turn.position = u64::try_from(stored.meta.position).ok();
             checkpoint.clean = false;
+            checkpoint.publisher_parked = false;
             checkpoint.resumes = checkpoint.resumes.saturating_add(1);
             checkpoint.crashes = checkpoint.crashes.saturating_add(1);
             if !w

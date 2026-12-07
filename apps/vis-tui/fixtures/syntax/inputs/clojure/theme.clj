@@ -1,8 +1,8 @@
-(ns com.blockether.vis.tui.theme
-  "Lanterna adapter for internal `com.blockether.vis.tui.shared-theme` tokens."
-  (:require [com.blockether.vis.contract.gateway :as gateway-contract]
-            [com.blockether.vis.tui.shared-theme :as theme])
-  (:import [com.googlecode.lanterna TextColor$RGB]))
+(ns acme.palette.theme
+  "Terminal color adapter for internal `acme.palette.shared-theme` tokens."
+  (:require [acme.palette.contract :as palette-contract]
+            [acme.palette.shared-theme :as theme])
+  (:import [acme.term TextColor$RGB]))
 
 (def active-theme-id (atom theme/default-theme-id))
 

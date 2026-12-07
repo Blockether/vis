@@ -1,6 +1,6 @@
 //! Native event publication, journal recovery, and fleet state.
 
-use crate::discovery::pid_alive;
+use crate::{discovery::pid_alive, store::NativeStore};
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
@@ -17,7 +17,7 @@ use vis_core::{
     ApiError,
     ports::{Clock, LocalBoxFuture},
     services::{ApiFuture, Events, WorkCall},
-    store::{SessionFacts, Store},
+    store::{SessionFacts, Store, StoreFuture},
 };
 use vis_events::{
     Event, Fields, FleetSnapshot, Hub, Kind, ReadyMetadata,
@@ -97,10 +97,20 @@ impl TurnSlots {
     }
 }
 
+pub(crate) trait EventStore: Store {
+    fn publisher_parked(&self, sid: String, tid: String) -> StoreFuture<'_, bool>;
+}
+
+impl EventStore for NativeStore {
+    fn publisher_parked(&self, sid: String, tid: String) -> StoreFuture<'_, bool> {
+        NativeStore::publisher_parked(self, sid, tid)
+    }
+}
+
 pub(crate) struct NativeEvents {
     hub: Hub,
     journal: FileJournal,
-    store: Rc<dyn Store>,
+    store: Rc<dyn EventStore>,
     clock: Rc<dyn Clock>,
     producer: String,
     push: RefCell<Weak<vis_core::Gateway>>,
@@ -121,7 +131,7 @@ impl NativeEvents {
     pub(crate) fn new(
         home: &Path,
         producer: String,
-        store: Rc<dyn Store>,
+        store: Rc<dyn EventStore>,
         clock: Rc<dyn Clock>,
     ) -> Self {
         Self {
@@ -492,27 +502,34 @@ impl NativeEvents {
     }
 }
 
+fn journal_unavailable(_: JournalError) -> ApiError {
+    ApiError::new(500, "internal-error", "Event journal unavailable")
+}
+
 fn active_anchor<'a>(records: &'a [JournalRecord], producer: &str) -> Option<&'a JournalRecord> {
-    if records
+    let (index, row) = records
         .iter()
-        .any(|row| row.event.kind().is_some_and(Kind::is_terminal))
-    {
-        return None;
-    }
-    let foreign = || {
-        records
-            .iter()
-            .filter(|row| row.producer.as_deref() != Some(producer))
-    };
-    foreign()
+        .enumerate()
         .rev()
-        .find(|row| row.event.kind() == Some(Kind::TurnStarted))
+        .find(|(_, row)| row.event.kind() == Some(Kind::TurnStarted))
         .or_else(|| {
-            foreign().rev().find(|row| {
-                row.event.kind() != Some(Kind::TurnAttachmentUpdated)
+            records.iter().enumerate().rev().find(|(_, row)| {
+                !row.event
+                    .kind()
+                    .is_some_and(|kind| kind.is_terminal() || kind == Kind::TurnAttachmentUpdated)
                     && row.event.as_wire()["turn_id"].is_string()
             })
-        })
+        })?;
+    if row.producer.as_deref() == Some(producer) {
+        return None;
+    }
+    let turn = &row.event.as_wire()["turn_id"];
+    (!records.iter().skip(index.saturating_add(1)).any(|later| {
+        later.event.kind() == Some(Kind::SessionDeleted)
+            || (later.event.kind().is_some_and(Kind::is_terminal)
+                && &later.event.as_wire()["turn_id"] == turn)
+    }))
+    .then_some(row)
 }
 
 fn read_fleet(home: &Path) -> FleetSnapshot {
@@ -692,6 +709,43 @@ impl Events for NativeEvents {
 
     fn session_exists<'a>(&'a self, sid: &'a str) -> ApiFuture<'a, bool> {
         Box::pin(async move { Ok(self.store.session_scope(sid.to_owned()).await?.is_some()) })
+    }
+
+    fn load_attach<'a>(&'a self, sid: &'a str) -> ApiFuture<'a, bool> {
+        Box::pin(async move {
+            if self.hub.attach_fenced(sid) || !self.session_exists(sid).await? {
+                return Ok(false);
+            }
+            self.hydrate(sid, false)
+                .await
+                .map_err(journal_unavailable)?;
+            self.tail(sid).await.map_err(journal_unavailable)?;
+            if let Some(turn) = self.hub.current_turn(sid)
+                && let Some(start) = self.hub.turn_start_seq(sid, &turn)
+                && self
+                    .store
+                    .publisher_parked(sid.into(), turn.clone())
+                    .await?
+            {
+                self.hub.park_attach_turn(sid, &turn, start);
+            }
+            if !self.session_exists(sid).await? {
+                self.hub.forget(sid);
+                return Ok(false);
+            }
+            Ok(!self.hub.attach_fenced(sid))
+        })
+    }
+
+    fn attach_reader(&self) -> Option<vis_events::AttachReader> {
+        Some(self.journal.attach_reader())
+    }
+
+    fn load_attach_detail<'a>(&'a self, sid: &'a str) -> ApiFuture<'a, ()> {
+        Box::pin(async move {
+            self.load_session(sid).await?;
+            Ok(())
+        })
     }
 
     fn load_session<'a>(&'a self, sid: &'a str) -> ApiFuture<'a, bool> {

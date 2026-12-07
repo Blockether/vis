@@ -7,7 +7,7 @@ function needsRoutes(method, target) {
   if (method === "OPTIONS") return false;
   if (method !== "GET") return true;
   const path = target.split("?", 1)[0];
-  return !["/healthz", "/readyz", "/v1/events"].includes(path);
+  return !["/healthz", "/readyz"].includes(path);
 }
 
 async function instantiate(url, imports) {

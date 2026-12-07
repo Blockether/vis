@@ -33,13 +33,13 @@ check it against the `SHA256SUMS` of the release, and run `vis-agent install`.
 macOS and Linux:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Blockether/vis/vis1/install.sh | sh
 ```
 
 Windows (PowerShell):
 
 ```powershell
-irm https://raw.githubusercontent.com/Blockether/vis/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/Blockether/vis/vis1/install.ps1 | iex
 ```
 
 After that:
@@ -48,7 +48,7 @@ After that:
 - `vis-agent switch list` shows the releases and betas.
 - `vis-agent rollback` selects the previous build.
 - `vis-agent uninstall` removes Vis.
-- `vis-agent update --track dev` builds `main` with Cargo.
+- `vis-agent update --track dev` builds the `vis1` branch with Cargo.
 
 Read [docs/RELEASE.md](docs/RELEASE.md#install-with-vis-agent) for the details.
 

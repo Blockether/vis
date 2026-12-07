@@ -1,4 +1,6 @@
-//! Run the four speech SDK operations on the gateway loop.
+//! Run speech SDK operations on the gateway loop.
+
+pub(super) mod workflow;
 
 use serde_json::{Value, json};
 use std::fmt::Write;

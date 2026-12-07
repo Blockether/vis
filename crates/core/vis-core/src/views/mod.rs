@@ -1104,7 +1104,13 @@ impl ViewRegistry {
             self.notify_watches(entry);
             entry.clear_validations();
             save(gw, entry).await?;
-            publish(gw, entry, Kind::ViewClose, json!({"result":verdict})).await?;
+            publish(
+                gw,
+                entry,
+                Kind::ViewClose,
+                json!({"result":verdict,"record_turn_id":null}),
+            )
+            .await?;
             Ok(status(entry))
         })
     }

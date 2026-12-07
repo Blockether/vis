@@ -1589,7 +1589,8 @@ mod tests {
             "GET",
             "/v1/settings?scope=project&target_id=00000000-0000-4000-8000-000000000001",
         );
-        req.headers.insert("x-vis-protocol", "23");
+        req.headers
+            .insert("x-vis-protocol", crate::contract_data::PROTOCOL.to_string());
         let answer = ready(g.handle(req));
         assert_eq!(answer.status, 200);
     }

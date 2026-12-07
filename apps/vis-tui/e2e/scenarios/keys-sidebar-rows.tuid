@@ -1,0 +1,38 @@
+# Walk the project rows and select a saved session.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys C-x b w
+wait-text "Sample project" 15000
+wait-idle 500
+snap project-rows
+keys Down
+wait-idle 500
+snap focused-project
+keys " "
+wait-idle 500
+snap selected-project
+keys " " Left
+wait-idle 500
+snap folded-project
+keys Right
+wait-text "Audit the sample" 15000
+wait-idle 500
+snap unfolded-project
+keys End
+wait-idle 500
+snap last-row
+keys " " Up
+wait-idle 500
+snap selected-session
+keys Down " " PageUp
+wait-idle 500
+snap page-up
+keys PageDown
+wait-idle 500
+snap page-down
+keys Home C-n C-p
+wait-idle 500
+snap first-row
+keys C-x b w
+wait-idle 500
+snap hidden

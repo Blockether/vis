@@ -155,6 +155,7 @@ impl CouncilRun {
 
 struct ActiveRun {
     turn_id: String,
+    run_id: String,
     cancel: Rc<Cancel>,
     landed: bool,
 }
@@ -286,6 +287,7 @@ impl NativeTurns {
             sid.clone(),
             ActiveRun {
                 turn_id: turn.turn_id.clone(),
+                run_id: run_id.clone(),
                 cancel: cancel.clone(),
                 landed: false,
             },
@@ -320,6 +322,7 @@ impl NativeTurns {
             let mut base = execution.request;
             let mut standing = None;
             let mut standing_fields = None;
+            let mut roots = Vec::new();
             let interactive = facts.session.channel != "cli";
             let runtime = execution.runtime_prompt.as_ref().map(|prompt| prompt.runtime.clone());
             let folds = execution.runtime_prompt.as_ref().map(|prompt| Rc::clone(&prompt.folds));
@@ -336,6 +339,7 @@ impl NativeTurns {
             if let Some(prompt) = &prompt {
                 standing = prompt.input.standing_context.clone();
                 standing_fields = prompt.input.standing_baseline.clone();
+                roots.clone_from(&prompt.input.root_inventory);
                 let audience = if child.is_some() {
                     prompt::Audience::Subagent
                 } else {
@@ -499,6 +503,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 due: RefCell::default(),
                 resumed: replay.is_some(),
                 sections,
+                roots,
                 turn_prompt: RefCell::default(),
                 runtime,
                 cache_state,
@@ -587,6 +592,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                     value.content,
                 ),
                 Ok(RunResult::Parked { .. }) => {
+                    this.0.events.hub().park_started_attach_turn(&sid, &id);
                     this.0.parked.set(this.0.parked.get() + 1);
                     return;
                 }
@@ -1523,6 +1529,17 @@ impl driver::Store for NativeTurns {
 impl driver::Events for NativeTurns {
     fn emit<'a>(&'a self, run: &'a Run, event: Event) -> LocalFuture<'a, Result<(), RunError>> {
         Box::pin(async move {
+            let current = self
+                .0
+                .active
+                .borrow()
+                .get(&run.session_id)
+                .is_some_and(|active| {
+                    active.turn_id == run.turn_id && active.run_id == run.run_id && !active.landed
+                });
+            if !current {
+                return Err(RunError::StaleRun);
+            }
             let start = event.kind == "turn.started";
             if matches!(
                 event.kind,
@@ -1622,6 +1639,7 @@ struct TurnPolicy {
     due: RefCell<Vec<i64>>,
     resumed: bool,
     sections: Vec<prompt::Section>,
+    roots: Vec<Value>,
     turn_prompt: RefCell<Option<prompt::Section>>,
     runtime: Option<Runtime>,
     cache_state: Option<String>,
@@ -1802,6 +1820,7 @@ impl driver::Policy for TurnPolicy {
                 tokens.input,
                 reply.continuation.exact_input_count.as_ref(),
             );
+            vis_engine::request_health::add_roots(&mut fields, &self.roots);
             let cache = route.filter(|_| tokens.input > 0).map(|route| {
                 fields["prompt_cache"] =
                     slot.cache_meter
@@ -2146,6 +2165,7 @@ mod tests {
             sid.clone(),
             ActiveRun {
                 turn_id: run.turn_id.clone(),
+                run_id: run.run_id.clone(),
                 cancel: Rc::new(Cancel::default()),
                 landed: false,
             },

@@ -1,0 +1,16 @@
+# Read saved token, cost and timing data from a finished turn.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys C-x s s
+wait-text "Audit the sample" 15000
+keys "Audit"
+wait-idle 800
+keys Enter
+wait-text "Sample result" 15000
+wait-idle 500
+keys C-x s u
+wait-text "Session metrics" 15000
+wait-text "$0.0450" 15000
+wait-idle 500
+snap measured-usage
+keys Esc

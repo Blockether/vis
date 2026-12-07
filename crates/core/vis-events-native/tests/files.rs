@@ -244,3 +244,38 @@ async fn size_rotation_keeps_the_first_row_without_redelivering_it() {
     assert_eq!(foreign.len(), 1);
     assert_eq!(foreign[0].event, next);
 }
+
+#[tokio::test]
+async fn a_kept_journal_sees_outside_changes_and_removal() {
+    let home = Home::new();
+    let adapter = FileJournal::new(&home.0, "worker".into(), 42);
+    let progress = |seq| Event::new(Kind::TurnProgress, SID, seq, 9, serde_json::Map::new());
+    assert!(adapter.append(start(), true).await.unwrap());
+    assert!(adapter.append(progress(42), true).await.unwrap());
+    // Another writer leaves a partial row after the kept length.
+    let mut bytes = fs::read(home.file("ndjson")).unwrap();
+    bytes.extend_from_slice(b"{\"seq\":900");
+    fs::write(home.file("ndjson"), bytes).unwrap();
+    assert!(adapter.append(progress(43), true).await.unwrap());
+    assert_eq!(seqs(&adapter).await, vec![41, 42, 43]);
+    assert!(
+        !fs::read_to_string(home.file("ndjson"))
+            .unwrap()
+            .contains("900")
+    );
+    // A removed journal starts again with the next row.
+    fs::remove_file(home.file("ndjson")).unwrap();
+    assert!(adapter.append(progress(44), true).await.unwrap());
+    assert_eq!(seqs(&adapter).await, vec![44]);
+}
+
+async fn seqs(adapter: &FileJournal) -> Vec<u64> {
+    adapter
+        .read(SID)
+        .await
+        .unwrap()
+        .after(&mut JournalCursor::default(), SID, "other")
+        .iter()
+        .map(|row| row.event.seq())
+        .collect()
+}

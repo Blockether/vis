@@ -2,48 +2,52 @@
 wait-text "Report review" 240000
 wait-text "The sample reports are ready for review." 15000
 wait-text "details" 15000
-wait-idle 500
+wait-text "■ 2 background"
 keys C-x s s
 wait-text "Sessions" 15000
 wait-text "Review se" 15000
-wait-idle 600
+wait-text "The sample reports are ready for"
+wait-gone " · Project:"
+wait-gone " / IDLE / Review set │"
 snap team-many-sessions
 keys PageUp
 wait-text "No messages yet." 15000
-wait-idle 500
+wait-text "C-s star"
 snap team-session-scroll
 keys "Review set 01"
-wait-text "Review set 01" 15000
-wait-idle 700
+wait-at 7 6 "> Review set 01"
+wait-text "The title matches."
 snap team-session-filter
-keys Esc
-wait-idle 300
+mouse click-marker "✕"
+wait-gone "C-s star"
 keys C-x b f
 keys "reports"
-wait-text "1/2" 15000
-wait-idle 500
+wait-text "reports                   1/2" 15000
 snap team-search
-keys Esc
-wait-idle 500
+mouse click-marker "✕"
+wait-gone "reports                   1/2"
 keys C-x h
 wait-text "Keyboard shortcuts" 15000
-wait-idle 500
+wait-text "Every command (new session,"
+wait-text " / 1"
 snap team-help
-keys Esc
-wait-idle 500
+mouse click-marker "✕"
+wait-gone "Keyboard shortcuts"
 keys C-x m c
 wait-text "Session model" 15000
-wait-idle 500
+wait-text "Enter choose"
 snap team-model
-keys Esc
-wait-idle 500
+mouse click-marker "✕"
+wait-gone "Session model"
 keys C-x p
 wait-text "Command Palette" 15000
-wait-idle 500
+wait-text "Enter run"
 snap team-palette
+wait-text "Type to search commands"
 keys "Settings"
-wait-idle 400
+wait-gone "Type to search commands"
+wait-text "Open all settings"
 keys Enter
 wait-text "Subagent models" 15000
-wait-idle 500
+wait-text "Enter change"
 snap team-settings

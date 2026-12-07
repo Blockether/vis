@@ -1,0 +1,133 @@
+{
+  "headers": {
+    "x-vis-min-gateway-protocol": "22",
+    "x-vis-protocol": "23"
+  },
+  "steps": [
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "body": {
+          "name": "a",
+          "kind": "test"
+        },
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "authenticate": true,
+      "bind": {
+        "${a}": "/body/json/client_id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "body": {
+          "root": "${workspace}",
+          "title": "SDK fixture"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        }
+      },
+      "bind": {
+        "e90ac360-aa8d-4304-ae55-00585da64a9f": "/body/json/id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 202,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/e90ac360-aa8d-4304-ae55-00585da64a9f/turns",
+        "headers": {
+          "x-vis-client-id": "${a}",
+          "content-type": "application/json"
+        },
+        "body": {
+          "request": "Show the result."
+        }
+      },
+      "bind": {
+        "246984a5-4285-4956-a345-e12ed6c8ca43": "/body/json/turn_id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 200,
+      "settled": {
+        "pointer": "/body/json/status",
+        "value": "completed"
+      },
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/e90ac360-aa8d-4304-ae55-00585da64a9f/turns/246984a5-4285-4956-a345-e12ed6c8ca43",
+        "headers": {
+          "x-vis-client-id": "${a}"
+        }
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/turns/:tid",
+      "index": 1,
+      "client": "${a}"
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/turns",
+      "index": 1,
+      "client": "${a}"
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/transcript",
+      "index": 1,
+      "client": "${a}"
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/transcript.md",
+      "index": 1,
+      "client": "${a}"
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/transcript.html",
+      "index": 1,
+      "client": "${a}"
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/trajectory.json",
+      "index": 1,
+      "client": "${a}"
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/inspect",
+      "index": 1,
+      "client": "${a}"
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/snapshot",
+      "index": 1,
+      "client": "${a}"
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/sessions/:sid/forks",
+      "index": 1,
+      "client": "${a}"
+    }
+  ]
+}

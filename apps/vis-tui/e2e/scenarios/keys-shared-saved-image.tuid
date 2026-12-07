@@ -1,0 +1,14 @@
+# Open bytes from a saved user turn after a fresh attach.
+wait-text "Picture saved." 120000
+wait-text "PNG · 3x2 · 72B" 30000
+wait-idle 500
+snap saved-preview
+keys C-x a i
+wait-text "Sent in this session" 15000
+wait-idle 500
+snap sent-inspector
+keys Enter
+sleep 850
+keys C-x a o
+sleep 1000
+snap after-open-saved

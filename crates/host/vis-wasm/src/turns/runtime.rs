@@ -345,10 +345,7 @@ impl RemoteTools {
         host
     }
 
-    async fn evaluate(
-        &self,
-        call: Invocation,
-    ) -> Result<(runtime::Evaluation, Vec<Value>, Option<Value>), runtime::Fault> {
+    async fn ready_peer(&self) -> Result<Socket, runtime::Fault> {
         let config = self.config.as_ref().ok_or_else(unavailable)?;
         let cached = self
             .peer
@@ -356,54 +353,62 @@ impl RemoteTools {
             .take()
             .filter(Socket::is_open)
             .or_else(|| config.take_peer(&self.host.sid));
-        let mut peer = if let Some(peer) = cached {
-            peer
-        } else {
-            let (mut socket, hello) = lease(config.open.as_ref()).await?;
-            socket.input = hello.supports("browser_input_views");
-            socket.council = hello.supports("browser_council");
-            socket.goals = hello.supports("browser_goals");
-            socket.outputs = hello.supports("browser_tool_attachments");
-            socket.retain = hello.supports("browser_session_memory");
-            socket.context = hello.supports(runtime::SESSION_CONTEXT);
-            self.bind_session(&mut socket).await?;
-            // Grant only services implemented by this host and accepted by the peer.
-            socket.bound_services = hello.supports("browser_host_bindings");
-            socket.files = socket.bound_services && hello.supports("browser_workspace_services");
-            let mut add = Vec::new();
-            if socket.bound_services && socket.input {
-                add.push(runtime::services::input_binding());
-            }
-            if socket.files {
-                add.extend(files::bindings());
-                add.extend(runtime::services::read_bindings());
-                add.extend(runtime::services::council_read_bindings());
-            }
-            if socket.bound_services && hello.supports("browser_inline_views") {
-                socket.views = Some(views::Lease::new(
-                    self.host.gateway.clone(),
-                    self.host.sid.clone(),
-                ));
-                add.push(runtime::services::live_binding());
-            }
-            socket.artifacts = socket.bound_services
-                && socket.outputs
-                && hello.supports("browser_attachment_services");
-            if socket.artifacts {
-                add.extend(artifacts::bindings());
-            }
-            socket.activity = socket.bound_services && hello.supports("browser_activity");
-            if socket.activity {
-                add.push(runtime::services::activity_binding());
-            }
-            socket
-                .request(Operation::BindTools {
-                    add,
-                    remove: vec![],
-                })
-                .await?;
-            socket
-        };
+        if let Some(peer) = cached {
+            return Ok(peer);
+        }
+        let (mut socket, hello) = lease(config.open.as_ref()).await?;
+        socket.input = hello.supports("browser_input_views");
+        socket.council = hello.supports("browser_council");
+        socket.goals = hello.supports("browser_goals");
+        socket.outputs = hello.supports("browser_tool_attachments");
+        socket.retain = hello.supports("browser_session_memory");
+        socket.context = hello.supports(runtime::SESSION_CONTEXT);
+        socket.format_source = hello.supports(runtime::FORMAT_SOURCE);
+        self.bind_session(&mut socket).await?;
+        // Grant only services implemented by this host and accepted by the peer.
+        socket.bound_services = hello.supports("browser_host_bindings");
+        socket.files = socket.bound_services && hello.supports("browser_workspace_services");
+        let mut add = Vec::new();
+        if socket.bound_services && socket.input {
+            add.push(runtime::services::input_binding());
+        }
+        if socket.files {
+            add.extend(files::bindings());
+            add.extend(runtime::services::read_bindings());
+            add.extend(runtime::services::council_read_bindings());
+        }
+        if socket.bound_services && hello.supports("browser_inline_views") {
+            socket.views = Some(views::Lease::new(
+                self.host.gateway.clone(),
+                self.host.sid.clone(),
+            ));
+            add.push(runtime::services::live_binding());
+        }
+        socket.artifacts = socket.bound_services
+            && socket.outputs
+            && hello.supports("browser_attachment_services");
+        if socket.artifacts {
+            add.extend(artifacts::bindings());
+        }
+        socket.activity = socket.bound_services && hello.supports("browser_activity");
+        if socket.activity {
+            add.push(runtime::services::activity_binding());
+        }
+        socket
+            .request(Operation::BindTools {
+                add,
+                remove: vec![],
+            })
+            .await?;
+        Ok(socket)
+    }
+
+    async fn evaluate(
+        &self,
+        call: Invocation,
+    ) -> Result<(runtime::Evaluation, Vec<Value>, Option<Value>), runtime::Fault> {
+        let config = self.config.as_ref().ok_or_else(unavailable)?;
+        let mut peer = self.ready_peer().await?;
         self.bind_session(&mut peer).await?;
         let label = format!("{}:{}:{}", call.run.turn_id, call.iteration, call.index);
         let mut host = self.host_for(&peer);
@@ -467,6 +472,28 @@ impl Tools for RemoteTools {
             .and_then(|c| c.open.as_ref())
             .is_none()
             .then(|| unavailable().message)
+    }
+    fn display_source(&self, call: &Invocation) -> LocalFuture<'_, Option<String>> {
+        let source = call.source.clone();
+        Box::pin(async move {
+            if source.len() > MAX_FRAME {
+                return None;
+            }
+            let peer = self.ready_peer().await.ok()?;
+            let display = if peer.format_source {
+                peer.request(Operation::FormatSource { source })
+                    .await
+                    .ok()
+                    .and_then(|value| value.get("source")?.as_str().map(str::to_owned))
+            } else {
+                None
+            };
+            // Evaluation uses this same lease. Format does not grant host calls.
+            if peer.is_open() {
+                self.peer.replace(Some(peer));
+            }
+            display
+        })
     }
     fn cancelled_activity(
         &self,
@@ -726,6 +753,7 @@ struct Socket {
     call: Function,
     host: Option<RuntimeHost>,
     context: bool,
+    format_source: bool,
     outputs: bool,
     input: bool,
     files: bool,
@@ -757,6 +785,7 @@ impl Socket {
             id: Cell::new(0),
             host: None,
             context: false,
+            format_source: false,
             outputs: false,
             input: false,
             files: false,

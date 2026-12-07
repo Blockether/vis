@@ -143,6 +143,18 @@ fn window_keeps_fork_order_and_offsets() {
     let last = TurnId {
         id: turn(&db, &sid, "After fork"),
     };
+    for limit in [0, 1, 2, 24] {
+        let expected = db.session_turn_window(&sid, limit, None).unwrap();
+        assert_eq!(
+            db.session_recent_turn_ids(&sid, limit).unwrap(),
+            expected
+                .turns
+                .into_iter()
+                .map(|turn| turn.id)
+                .collect::<Vec<_>>()
+        );
+    }
+    assert!(db.session_recent_turn_ids("missing", 8).unwrap().is_empty());
     assert_eq!(
         db.session_turn_window(&sid, 1, None).unwrap(),
         TurnWindow {

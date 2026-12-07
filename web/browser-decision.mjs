@@ -39,7 +39,7 @@ async function boot(port) {
     await import('/page.js').then(m => m.start(${JSON.stringify(token)}, true));
     globalThis.send = async (target, method = 'GET', body, authorized = true) => {
       const zip = body instanceof Blob;
-      const headers = { 'x-vis-protocol': '23' };
+      const headers = { 'x-vis-protocol': '24' };
       if (authorized) headers.authorization = ${JSON.stringify(`Bearer ${token}`)};
       if (body !== undefined) headers['content-type'] = zip ? 'application/zip' : 'application/json';
       if (zip) headers['x-content-sha256'] = ${JSON.stringify(pin.sha256)};

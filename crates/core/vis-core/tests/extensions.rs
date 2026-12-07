@@ -109,7 +109,7 @@ fn call(g: &Gateway, method: &str, path: &str, lease: &str, body: Value, status:
     if !body.is_null() {
         r = r.with_body(serde_json::to_vec(&body).unwrap());
     }
-    r.headers.insert("x-vis-protocol", "23");
+    r.headers.insert("x-vis-protocol", "24");
     r.headers.insert("authorization", "Bearer test-token");
     if !lease.is_empty() {
         r.headers.insert("x-vis-client-id", lease);

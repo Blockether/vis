@@ -6,6 +6,7 @@ automation-routes
 council-idle
 cover-admin
 cover-app-rows
+cover-attach
 cover-bash-input
 cover-decision-refusals
 cover-file-reads

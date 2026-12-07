@@ -1,9 +1,10 @@
 /// <reference lib="webworker" />
 import { answer, readBody } from "./transport.js";
 import { connectStore } from "./storage.js";
+import { receiveBody } from "./route.js";
 
-const worker = /** @type {ServiceWorkerGlobalScope} */ (/** @type {unknown} */ (self));
-// Both Service Workers use the same request and store boundary.
+const worker = self;
+// Both editions use the same request and store boundary.
 export function registerGateway(openGateway, bodyLimit) {
   /** @type {ReturnType<openGateway> | undefined} */
   let gateway;
@@ -17,7 +18,6 @@ export function registerGateway(openGateway, bodyLimit) {
   let providerStamp;
   let runtimeControl;
   let starting = false;
-  let owner;
   let retiring = false;
   let handoff;
   const writes = new Set();
@@ -52,47 +52,24 @@ export function registerGateway(openGateway, bodyLimit) {
     } finally { clearTimeout(timer); }
   }
 
-  worker.addEventListener("activate", event => event.waitUntil(worker.clients.claim()));
-  worker.addEventListener("push", event => {
-    // Wake is a notification, not authority to execute a turn or open local data.
-    if (event.data?.text() !== "vis-wake") return;
-    event.waitUntil(worker.registration.showNotification("Vis", {
-      body: "Open Vis to check due work.", tag: "vis-wake",
-    }));
-  });
-  worker.addEventListener("notificationclick", event => {
-    if (event.notification.tag !== "vis-wake") return;
-    event.notification.close();
-    // Never open a URL from a push payload.
-    const scope = worker.registration.scope;
-    event.waitUntil(worker.clients.matchAll({ type: "window" }).then(windows =>
-      windows.find(window => window.url === scope)?.focus() ?? worker.clients.openWindow(scope)));
-  });
   worker.addEventListener("message", event => {
-    const { source, ports: [reply, storage, runtime], data } = event;
-    if (!source || !("type" in source) || source.type !== "window"
-        || new URL(source.url).origin !== worker.location.origin) return;
-    if (data?.type === "vis-claim") {
-      event.waitUntil(worker.clients.claim());
+    const { ports: [reply, storage, runtime], data } = event;
+    if (!reply) return;
+    if (data?.type === "vis-route") {
+      reply.onmessage = ({ data: request }) => { void route(reply, request, data); };
+      if (data.http) reply.postMessage({ ready: true });
       return;
     }
-    if (data?.type === "vis-activate") {
-      event.waitUntil(worker.skipWaiting());
-      return;
-    }
-    if (!reply || typeof data?.token !== "string") return;
+    if (typeof data?.token !== "string") return;
     if (data.type === "vis-handoff") {
-      event.waitUntil((async () => {
-        const before = owner;
-        // A reloaded document has a new client ID but retains the launch token.
-        const live = before && before !== source.id && await worker.clients.get(before);
-        if (owner === before && !starting && (!before || (!live && token === data.token))) {
-          retiring = true;
-          handoff ??= settleHandoff().finally(() => { handoff = undefined; });
-          reply.postMessage(await handoff);
-        } else reply.postMessage({ error: "gateway-busy" });
+      if (!starting && (!gateway || token === data.token)) {
+        retiring = true;
+        handoff ??= settleHandoff().finally(() => { handoff = undefined; });
+        void handoff.then(result => { reply.postMessage(result); reply.close(); });
+      } else {
+        reply.postMessage({ error: "gateway-busy" });
         reply.close();
-      })());
+      }
       return;
     }
     if (data.type !== "vis-start") return;
@@ -106,12 +83,12 @@ export function registerGateway(openGateway, bodyLimit) {
     }
     let stamp;
     const connect = storage ? connectStore(storage) : undefined;
-    event.waitUntil((async () => {
+    void (async () => {
       try {
         const shape = data.provider && JSON.stringify(data.provider);
         const digest = shape ? new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(shape))).join(",") : undefined;
         await connect?.ready;
-        // A tab which did not acquire the OPFS lock cannot change the active gateway.
+        // A second launch cannot change the authority of this gateway.
         if (token !== undefined && (token !== data.token || durable !== Boolean(storage))) {
           throw { error: "gateway-busy" };
         }
@@ -152,7 +129,6 @@ export function registerGateway(openGateway, bodyLimit) {
             if (!retiring && !starting && gateway) trackWrite(gateway.then(core => core.automation_tick()));
           }, 1000);
         }
-        owner = source.id;
         reply.postMessage(true);
       } catch (error) {
         if (runtimeControl !== runtime) runtime?.close();
@@ -162,37 +138,74 @@ export function registerGateway(openGateway, bodyLimit) {
       } finally {
         reply.close();
       }
-      await finishTurns();
-    })());
+    })();
   });
 
-  worker.addEventListener("fetch", event => {
-    const url = new URL(event.request.url);
-    if (url.origin !== worker.location.origin || !(url.pathname.startsWith("/v1/")
-        || url.pathname.startsWith("/docs/")
-        || ["/healthz", "/readyz", "/openapi.json", "/docs", "/metrics"].includes(url.pathname))) return;
-    if (retiring) {
-      event.respondWith(Response.json({error: {type: "gateway-busy", message: "The gateway is changing workers."}}, {status: 503}));
-      return;
+  async function route(port, message, routeInfo) {
+    const controller = new AbortController();
+    let timer;
+    let settled = false;
+    let sent = false;
+    if (routeInfo.http) self.postMessage(1);
+    function lease() {
+      clearTimeout(timer);
+      if (routeInfo.http && !settled) timer = setTimeout(() => controller.abort(), 30_000);
     }
-    const active = gateway;
-    if (!active) {
-      event.respondWith(new Response("Open the demo page to start the browser gateway.\n", { status: 503 }));
-      return;
+    function close() {
+      try { port.postMessage({end: true}); } finally {
+        port.close();
+        if (routeInfo.http) self.postMessage(-1);
+      }
     }
-    requests++;
-    let settle = () => {};
-    const done = /** @type {Promise<void>} */ (new Promise(resolve => {
-      let settled = false;
-      settle = () => { if (!settled) { settled = true; requests--; resolve(); } };
-    }));
-    if (event.request.method !== "GET" && event.request.method !== "HEAD") trackWrite(done);
-    event.waitUntil(done.then(finishTurns));
-    event.respondWith(active.then(
-      core => answer(core, event.request, bodyLimit(), settle),
-      () => { settle(); return new Response(null, { status: 503 }); },
-    ));
-  });
+    const settle = () => {
+      settled = true;
+      clearTimeout(timer);
+      if (sent) close();
+    };
+    const upload = ["GET", "HEAD"].includes(message.method) ? undefined : receiveBody(port);
+    port.onmessage = ({data}) => {
+      if (data?.upload) upload?.receive(data.upload);
+      else if (data?.pulse) lease();
+      else controller.abort();
+    };
+    lease();
+    let response;
+    try {
+      const active = gateway;
+      if (retiring) response = Response.json({error: {type: "gateway-busy", message: "The gateway is changing workers."}}, {status: 503});
+      else if (!active) response = new Response(null, {status: 503});
+      else {
+        const {url, method, headers} = message;
+        const request = {url, method, headers: new Headers(headers), body:upload?.stream, signal:controller.signal};
+        requests++;
+        let release;
+        const done = new Promise(resolve => { release = resolve; });
+        if (method !== "GET" && method !== "HEAD") trackWrite(done);
+        const finish = () => { requests--; release(); settle(); };
+        try {
+          response = await answer(await active, request, bodyLimit(), finish);
+        } catch (error) {
+          if (!settled) finish();
+          throw error;
+        }
+      }
+    } catch {
+      response = new Response(null, {status: 503});
+    }
+    const {status, headers, body} = response;
+    try {
+      port.postMessage({status, headers: [...headers], body}, body ? [body] : []);
+      sent = true;
+    } catch {
+      try { port.postMessage({status:503, headers:[], body:null}); }
+      finally { controller.abort(); void body?.cancel().catch(() => {}); }
+    } finally {
+      if (settled || !sent || retiring || !gateway) {
+        clearTimeout(timer);
+        close();
+      }
+    }
+  }
 }
 
 /** @param {string} etag @param {number} size */

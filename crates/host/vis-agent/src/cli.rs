@@ -93,6 +93,7 @@ INSTALLATION
   rollback         Select the preceding build again
   uninstall        Remove Vis from this computer
   tui              Open the terminal client with a local gateway
+  desktop          Open the Companion desktop app (desktop --help)
 ";
 
 #[derive(Clone, Copy)]
@@ -205,6 +206,12 @@ pub(crate) const SWITCH: Spec = Spec {
 pub(crate) const UNINSTALL: Spec = Spec {
     values: &[],
     flags: &["yes", "keep-data", "dry-run"],
+    positional: 0,
+};
+
+pub(crate) const DESKTOP: Spec = Spec {
+    values: &["track", "gateway", "gateway-token"],
+    flags: &["update", "no-gateway", "debug", "verbose"],
     positional: 0,
 };
 

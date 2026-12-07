@@ -36,6 +36,32 @@ fn chars_above<'a>(values: impl IntoIterator<Item = &'a Value>) -> bool {
 }
 
 impl Outbound {
+    pub(crate) fn forget_session(&mut self, sid: &str) {
+        self.forms
+            .retain(|(session, _, _, _), _| session.as_deref() != Some(sid));
+        self.seen_apps
+            .retain(|(session, _)| session.as_deref() != Some(sid));
+    }
+
+    pub(crate) fn prime_session(&mut self, sid: &str, step: &Value) {
+        let frames = step["frames"].as_array().into_iter().flatten();
+        for frame in frames.filter(|frame| frame["type"] == "block.activity") {
+            let Some(rows) = stream_rows(&frame["activity"]) else {
+                continue;
+            };
+            let key = (
+                Some(sid.into()),
+                frame["turn_id"].as_str().map(str::to_owned),
+                frame["iteration"].as_u64(),
+                frame["form_index"].as_u64(),
+            );
+            if self.forms.len() >= FORM_LIMIT {
+                self.forms.clear();
+            }
+            self.forms.insert(key, rows);
+        }
+    }
+
     pub fn reset_forms(&mut self) {
         self.forms.clear();
     }
@@ -66,9 +92,7 @@ impl Outbound {
                 }
             }
             Some(Kind::ViewClose) if event["kind"] == "live" => {
-                if let Some(result) = event["result"].as_object_mut() {
-                    result.shift_remove("view");
-                }
+                strip_live_close_picture(&mut event);
                 if let Some(id) = view_id {
                     self.seen_apps.remove(&(sid, id));
                 }
@@ -146,4 +170,43 @@ fn stream_rows(activity: &Value) -> Option<Rows> {
         }
     }
     Some(map)
+}
+
+// SSE clients rebuild the live view from its preceding frames.
+pub(crate) fn strip_live_close_picture(event: &mut Value) {
+    if event["type"] == "view.close"
+        && event["kind"] == "live"
+        && let Some(result) = event.get_mut("result").and_then(Value::as_object_mut)
+    {
+        result.shift_remove("view");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forgetting_one_session_keeps_only_the_sibling_activity_baseline() {
+        let mut outbound = Outbound::default();
+        let activity = vis_testkit::load_fixture("activity");
+        let frame = |sid, value: &Value| {
+            json!({"type":"block.activity","session_id":sid,
+            "turn_id":"turn","iteration":1,"form_index":0,"activity":value})
+        };
+        for sid in ["A", "B"] {
+            outbound.transform(frame(sid, &activity), false, false, |_, _| false);
+        }
+        assert_eq!(outbound.forms.len(), 2);
+        outbound.forget_session("A");
+        assert_eq!(outbound.forms.len(), 1);
+        assert_eq!(
+            outbound.forms.keys().next().unwrap().0.as_deref(),
+            Some("B")
+        );
+        let mut changed = activity;
+        changed["rows"][1]["summary"] = json!("Working");
+        let sibling = outbound.transform(frame("B", &changed), false, false, |_, _| false);
+        assert_eq!(sibling["activity"]["rows"], json!([changed["rows"][1]]));
+    }
 }

@@ -1,1 +1,1 @@
-inputs/python/streaming.py -text whitespace=cr-at-eol
+inputs/python/streaming.py.txt -text whitespace=cr-at-eol

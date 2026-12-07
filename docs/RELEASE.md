@@ -171,11 +171,11 @@ stable release with a short script. The script downloads
 `SHA256SUMS` of the release, and then runs `vis-agent install`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Blockether/vis/vis1/install.sh | sh
 ```
 
 ```powershell
-irm https://raw.githubusercontent.com/Blockether/vis/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/Blockether/vis/vis1/install.ps1 | iex
 ```
 
 The scripts send their arguments to `vis-agent install`. `VIS_AGENT_TAG`
@@ -190,6 +190,7 @@ selects the release of the downloaded binary. You can also download a
 | `vis-agent rollback` | Select the previous build. |
 | `vis-agent uninstall [--yes] [--keep-data] [--dry-run]` | Stop the gateway and remove what the installer made. |
 | `vis-agent tui` | Start the terminal client with a local gateway. |
+| `vis-agent desktop [--track T] [--update] [--no-gateway]` | Install and open the Companion desktop app. |
 
 The options of `install` and `update` are `--track release|beta|dev`,
 `--version vX.Y.Z|beta-<commit>` (install only; `update` takes the tag as an
@@ -235,10 +236,26 @@ the running command first moves to `vis-agent.exe.old-<id>`. The next start
 removes that file. On Unix the command raises the open-file limit to 65536
 (or the hard limit, if it is lower).
 
-The `dev` track builds `main` with Cargo: the gateway from
+The `dev` track builds the `vis1` branch with Cargo: the gateway from
 `VIS_GATEWAY_REPO_URL` and the terminal client from `VIS_REPO_URL`
 (`apps/vis-tui`). It needs Git and Cargo. It does not need a JDK. The dev
 bundle uses the resources of the release bundle that was selected before it.
+
+The desktop app comes from the Vis releases (`VIS_DESKTOP_REPO_SLUG`,
+default `Blockether/vis`), or from `VIS_DESKTOP_RELEASES=<dir>` with the same
+folder layout. The asset is `vis-companion-<version>-<platform>.<ext>`:
+`macos-universal.dmg`, `linux-x64.AppImage`, `linux-arm64.AppImage` or
+`windows-x64.msi`. It must match the `SHA256SUMS` of its release. The app goes
+to `$VIS_HOME/install/desktop/[beta/|dev/]<platform>/<version>`, and the file
+`current` in that folder names the selected version. No step needs an
+administrator: `hdiutil` and `ditto` copy `Vis.app` from the disk image, and
+`msiexec /a` unpacks the MSI into an administrative image. On macOS the app is
+also copied to `/Applications` (`VIS_APPLICATIONS_DIR`; an empty value turns
+this off). The command starts the app through `gateway desktop --`, so the
+local gateway stays up while the app runs. The `dev` track builds
+`apps/vis-companion` from the dev source with `npm`. An update refreshes the
+installed app of the same track, or installs it when the `desktop` component
+is selected. A failed desktop step only gives a warning.
 
 `uninstall` removes the command, the old `.old-*` copies, the old launcher
 files, `$VIS_HOME` (or only `$VIS_HOME/install` with `--keep-data`), the

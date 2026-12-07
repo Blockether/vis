@@ -109,6 +109,19 @@ pub trait Events {
     fn load_session<'a>(&'a self, session: &'a str) -> ApiFuture<'a, bool> {
         Box::pin(async move { Ok(self.hub().head(session).is_some()) })
     }
+    /// Prepare a session and hydrate any active producer before the attach capture.
+    fn load_attach<'a>(&'a self, session: &'a str) -> ApiFuture<'a, bool> {
+        self.load_session(session)
+    }
+    /// Optional reads of journal-backed attach frames. The writer owns the deadline.
+    fn attach_reader(&self) -> Option<vis_events::AttachReader> {
+        None
+    }
+
+    /// Update the slow metadata for a generation after its capture is queued.
+    fn load_attach_detail<'a>(&'a self, _session: &'a str) -> ApiFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
     fn session_exists<'a>(&'a self, session: &'a str) -> ApiFuture<'a, bool> {
         self.load_session(session)
     }

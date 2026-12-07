@@ -1277,14 +1277,9 @@ function fenced(body: string, lang = ''): string {
 
 function interruptedPython(form: TranscriptForm): boolean {
   const error = form.error;
-  if (typeof error === 'string') return error === 'java.lang.InterruptedException';
   if (error == null || typeof error !== 'object') return false;
   const record = error as Record<string, unknown>;
-  return (
-    record.type === 'vis/interrupted' ||
-    record.type === ':vis/interrupted' ||
-    record.message === 'java.lang.InterruptedException'
-  );
+  return record.type === 'vis/interrupted' || record.type === ':vis/interrupted';
 }
 
 function resultBody(form: TranscriptForm): string {
@@ -2941,7 +2936,8 @@ function buildSegments(
   const visible = iterations
     .map((iteration, index) => traceEntry(iteration, index, answered, seenPresentation))
     .filter(
-      ({ thinking, prose, presentation, forms, attachments, userInput }) =>
+      ({ iteration, thinking, prose, presentation, forms, attachments, userInput }) =>
+        iteration.partial ||
         thinking ||
         prose ||
         presentation.length ||
@@ -2954,6 +2950,7 @@ function buildSegments(
   visible.forEach((entry) => {
     const open = segments.at(-1);
     const narrated =
+      entry.iteration.partial ||
       entry.prose ||
       entry.presentation.length > 0 ||
       entry.userInput.length > 0 ||
@@ -3507,6 +3504,9 @@ const TraceSegment = memo(function TraceSegment({
           client={client}
           sid={sid}
         />
+      )}
+      {segment.head.iteration.partial && (
+        <p className="text-ui text-vis-muted">Step data is incomplete.</p>
       )}
       {!digest && thinking && <ThinkingBand railed>{thinking}</ThinkingBand>}
       {segment.head.presentation.map((block) => (

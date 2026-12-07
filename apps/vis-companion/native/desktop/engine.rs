@@ -107,31 +107,21 @@ fn track() -> String {
     .into()
 }
 
-/// The stamp beside the native engine: `<version> <commit> <track> <metadata>`.
+/// The selection record of `vis-agent`: `<version> <commit> <track> <time> ... bundle=<name>`.
 fn stamp() -> Option<String> {
-    [
-        bin_dir().join("vis-agent-native.build"),
-        vis_home().join("install").join("vis-agent-native.build"),
-    ]
-    .iter()
-    .find_map(|stamp| first_line(stamp))
+    first_line(&vis_home().join("install").join("selected"))
 }
 
-/// The version that the track runs: the source version for dev, else the first word
-/// of the stamp. An earlier native stamp can stay beside a dev installation.
-fn version(track: &str) -> Option<String> {
-    if track == "dev" {
-        return first_line(&vis_home().join("install").join("src").join("VIS_VERSION"));
-    }
+/// The version that the track runs: the first word of the selection record.
+fn version(_track: &str) -> Option<String> {
     stamp().and_then(|line| line.split_whitespace().next().map(String::from))
 }
 
-/// The commit that a beta or dev installation runs: the pin of the source for dev,
-/// the second word of the stamp for beta. A release has only its version.
+/// The commit that a beta or dev installation runs: the second word of the selection
+/// record. A release has only its version.
 fn build(track: &str) -> Option<String> {
     match track {
-        "dev" => first_line(&vis_home().join("install").join("ref")),
-        "beta" => stamp().and_then(|line| line.split_whitespace().nth(1).map(String::from)),
+        "dev" | "beta" => stamp().and_then(|line| line.split_whitespace().nth(1).map(String::from)),
         _ => None,
     }
 }

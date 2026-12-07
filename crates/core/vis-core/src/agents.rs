@@ -86,6 +86,7 @@ struct Attempt {
     started_at: u64,
     ended_at: Option<u64>,
     record: Option<Value>,
+    detached: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -107,6 +108,14 @@ pub struct Team {
 
 impl Team {
     /// A delivered question that a person can answer when the leader suspends.
+    /// Whether a leader continued without the running attempt of this child session.
+    pub fn is_detached(&self, child: &str) -> bool {
+        self.attempts
+            .borrow()
+            .values()
+            .any(|a| a.child == child && a.detached && a.record.is_none())
+    }
+
     pub fn has_open_question(&self, parent: &str, through: i64) -> bool {
         self.requests.borrow().values().any(|request| {
             request.parent == parent && request.kind == "question" && request.entry <= through
@@ -235,6 +244,7 @@ impl Team {
                 started_at: gw.ports().clock.wall_ms(),
                 ended_at: None,
                 record: None,
+                detached: false,
             },
         );
         Ok(id)
@@ -1976,7 +1986,7 @@ fn attempt_task(id: &str, a: &Attempt, row: &Value) -> Value {
         Some("cancelled") => "cancelled",
         Some(_) => "done",
     };
-    let mut task = json!({"id":id,"session_id":a.owner,"kind":"subagent","name":format!("{id} council {label}"),"state":state,"origin":{},"started_at":a.started_at,"view_ids":[],"detached":false});
+    let mut task = json!({"id":id,"session_id":a.owner,"kind":"subagent","name":format!("{id} council {label}"),"state":state,"origin":{},"started_at":a.started_at,"view_ids":[],"detached":a.detached});
     if let Some(at) = a.ended_at {
         task["ended_at"] = at.into();
     }
@@ -2136,6 +2146,14 @@ pub async fn guest_task(
     } else if terminal(&row["status"]) {
         Ok(guest_outcome(record(gw, &row).await?))
     } else if mode == GuestTask::Await && gw.team().requests.borrow().contains_key(&a.child) {
+        if let Some(a) = gw
+            .team()
+            .attempts
+            .borrow_mut()
+            .get_mut(&format!("{sid}:{id}"))
+        {
+            a.detached = true;
+        }
         Ok(json!({"state":"detached"}))
     } else {
         Ok(json!({"state":"running"}))
@@ -2181,6 +2199,38 @@ pub(crate) async fn task_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_detached_attempt_stays_detached_until_it_ends() {
+        let team = Team::default();
+        let attempt = Attempt {
+            owner: "leader".into(),
+            child: "child".into(),
+            started_at: 1,
+            ended_at: None,
+            record: None,
+            detached: false,
+        };
+        team.attempts
+            .borrow_mut()
+            .insert("leader:t1".into(), attempt);
+        assert!(!team.is_detached("child"));
+        team.attempts
+            .borrow_mut()
+            .get_mut("leader:t1")
+            .unwrap()
+            .detached = true;
+        assert!(team.is_detached("child"));
+        assert!(!team.is_detached("leader"));
+        let row = attempt_task("t1", &team.attempts.borrow()["leader:t1"], &json!({}));
+        assert_eq!(row["detached"], true);
+        team.attempts
+            .borrow_mut()
+            .get_mut("leader:t1")
+            .unwrap()
+            .record = Some(json!({"status":"done"}));
+        assert!(!team.is_detached("child"));
+    }
 
     #[test]
     fn parent_checkpoint_projects_only_when_requested() {

@@ -45,6 +45,12 @@ pub const FILES: &[FileService] = &[
         &["target"],
         &["version"],
     ),
+    (
+        "session.show_attachment",
+        "__vis_reinspect_attachment__",
+        &["target"],
+        &["version"],
+    ),
 ];
 
 pub fn binding(tool: &str, required: &[&str], optional: &[&str], summary: &str) -> ToolBinding {

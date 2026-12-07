@@ -8,6 +8,7 @@
 import { activityProjectionFromWire, type ActivityProjection } from './activity';
 import { eventBlockKey, eventFormKey, eventIterationPosition, eventString } from './session-stream';
 import type {
+  AttachedTurn,
   ContentBlock,
   CouncilRequest,
   DeliveredUserInput,
@@ -99,7 +100,7 @@ export interface RunningTurn {
   iterations: TranscriptIteration[];
   /** Earlier persisted steps remain available through the turn trace. */
   iterationsOffset?: number;
-  /** Replay head announced before its older frames, so the ticker starts at NOW. */
+  /** The latest step from the attach snapshot. */
   latestIteration?: number;
   progress?: TurnProgress;
   startedAt: number;
@@ -118,8 +119,7 @@ export interface RunningTurn {
 }
 
 /**
- * Block text after one `content.block.delta`. A delta that matches known text leaves
- * it in place. Other deltas replace from their offset or start a new span after a gap.
+ * Replace text from the delta offset. Start a new span if the offset is outside the text.
  */
 export function applyBlockDelta(
   current: string,
@@ -131,7 +131,7 @@ export function applyBlockDelta(
   const text = eventString(event, 'text');
   if (offset >= base && offset <= base + current.length) {
     const index = offset - base;
-    return { text: current.startsWith(text, index) ? current : current.slice(0, index) + text, base };
+    return { text: current.slice(0, index) + text, base };
   }
   return { text, base: offset };
 }
@@ -301,14 +301,14 @@ function applyFormActivity(
 
 /**
  * The bubble with the stored steps of its turn that come before its first live step.
- * After a gateway restart the stream replays only the steps of the new process; the
- * stored row of the same turn holds the steps of the earlier process.
+ * A stored row can fill earlier steps but cannot replace the attached step.
  */
 export function withStoredSteps(turn: RunningTurn, row: TranscriptTurn | undefined): RunningTurn {
   if (!turn.id || row?.turn_id !== turn.id || !row.iterations?.length) return turn;
-  const first = Math.min(
+  const first = turn.latestIteration ?? Math.min(
     ...turn.iterations.map((iteration) => iteration.position ?? Number.POSITIVE_INFINITY),
   );
+  if (turn.latestIteration !== undefined) return mergeStoredPrefix(turn, row.iterations, first);
   const earlier = row.iterations.filter(
     (iteration) => typeof iteration.position === 'number' && iteration.position < first,
   );
@@ -317,92 +317,6 @@ export function withStoredSteps(turn: RunningTurn, row: TranscriptTurn | undefin
     ...turn,
     iterations: [...earlier, ...turn.iterations],
     iterationsOffset: row.iterations_offset,
-  };
-}
-
-function changedTraceFields<T extends Record<string, unknown>>(live: T, before: T | undefined): Partial<T> {
-  return Object.fromEntries(Object.entries(live).filter(([key, value]) => !Object.is(value, before?.[key]))) as Partial<T>;
-}
-
-function repairTraceForms(
-  snapshot: TranscriptIteration,
-  live: TranscriptIteration,
-  before: TranscriptIteration | undefined,
-): TranscriptForm[] | undefined {
-  if (!live.forms?.length) return snapshot.forms;
-  const key = (form: TranscriptForm) => form.block_id == null ? undefined : String(form.block_id);
-  const forms = [...(snapshot.forms ?? [])];
-  const positions = new Map(forms.map((form, index) => [key(form), index]));
-  const old = new Map(before?.forms?.map((form) => [key(form), form]));
-  for (const form of live.forms) {
-    const id = key(form);
-    const index = id === undefined ? undefined : positions.get(id);
-    if (index === undefined) forms.push(form);
-    else forms[index] = { ...form, ...forms[index], ...changedTraceFields(form, old.get(id)) };
-  }
-  return forms;
-}
-
-/** Restore the trace and apply only live changes made since the read began. */
-export function repairRunningTrace(
-  current: RunningTurn,
-  before: RunningTurn,
-  restored: TranscriptIteration[],
-): { turn: RunningTurn; complete: boolean } {
-  const key = (iteration: TranscriptIteration) => iteration.position ?? iteration.id;
-  const beforeByKey = new Map(before.iterations.map((iteration) => [key(iteration), iteration]));
-  const liveByKey = new Map(current.iterations.map((iteration) => [key(iteration), iteration]));
-  const rows = new Map(restored.map((iteration) => [key(iteration), iteration]));
-  const streamBases = { ...current.streamBases };
-  for (const [id, live] of liveByKey) {
-    const snapshot = rows.get(id);
-    if (!snapshot) {
-      rows.set(id, live);
-      continue;
-    }
-    const old = beforeByKey.get(id);
-    const row: TranscriptIteration = {
-      ...snapshot,
-      ...changedTraceFields(live, old),
-      forms: repairTraceForms(snapshot, live, old),
-    };
-    for (const [field, phase] of [['thinking', 'reasoning'], ['assistant_prose', 'assistant-prose']] as const) {
-      const block = `${current.id}:${phase}:${live.position}`;
-      const base = streamBases[block] ?? 0;
-      const prefix = snapshot[field];
-      const text = live[field];
-      const changed = text !== old?.[field] || base !== (before.streamBases?.[block] ?? 0);
-      if (base > (prefix?.length ?? 0)) {
-        // The two spans do not touch yet. Keep the suffix and retry the trace read.
-        row[field] = text;
-        continue;
-      }
-      const suffix = text ?? '';
-      // A snapshot can already include the live span and more text after it.
-      const coversLive = text !== undefined && prefix?.startsWith(text, base);
-      const liveExtendsPrefix = base === 0 && prefix !== undefined && suffix.startsWith(prefix);
-      const needsLive = changed || liveExtendsPrefix || (base > 0 && base + suffix.length > (prefix?.length ?? 0));
-      row[field] = needsLive && !coversLive
-        ? (base > 0 ? (prefix ?? '').slice(0, base) + suffix : text)
-        : prefix;
-      delete streamBases[block];
-    }
-    rows.set(id, row);
-  }
-  const complete = ![...rows.values()].some(({ position }) =>
-    [
-      streamBases[`${current.id}:reasoning:${position}`],
-      streamBases[`${current.id}:assistant-prose:${position}`],
-    ].some((base) => base > 0),
-  );
-  return {
-    turn: {
-      ...current,
-      iterations: [...rows.values()].sort((a, b) => (a.position ?? 0) - (b.position ?? 0)),
-      iterationsOffset: restored.length ? undefined : current.iterationsOffset,
-      streamBases,
-    },
-    complete,
   };
 }
 
@@ -417,8 +331,7 @@ export function reduceRunningTurnEvent(
     // The bubble we are already painting, if this frame names it. It carries the
     // image bytes `turn.started` never does — and OUR clock.
     const own = turn && (!turn.id || turn.id === startedId) ? turn : null;
-    // A gateway restart announces the same turn again. Its earlier steps stay, so
-    // the bubble continues instead of starting over as if the message was sent again.
+    // A repeated start of the same turn keeps its earlier steps.
     const same = own?.id === startedId ? own : null;
     return {
       id: startedId,
@@ -437,10 +350,7 @@ export function reduceRunningTurnEvent(
       // `Date.now() - startedAt` on the device. Stamping our own bubble with the
       // foreign clock made that counter jump by the whole difference the instant
       // the frame landed — forward by the skew, or back to `0ms` on a phone
-      // running ahead — right at "sent" turning into "accepted". The adoption
-      // path rebases through `server_time_ms` for exactly this reason
-      // (`SessionScreen`); this frame carries no such pair, so a bubble we
-      // started ourselves keeps the stamp it started with.
+      // running ahead. Attach can rebase it because it has `server_time_ms`.
       startedAt: own
         ? own.startedAt
         : typeof event.started_at === 'number'
@@ -451,7 +361,7 @@ export function reduceRunningTurnEvent(
       attachments: own?.attachments,
     };
   }
-  if (!turn) return turn;
+  if (!turn || (turn.id && event.turn_id && event.turn_id !== turn.id)) return turn;
   // The gateway allocates the durable row after turn.started. Later frames carry
   // its canonical identity without resetting the trace or the device's clock.
   if (turn.id && event.turn_id === turn.id) {
@@ -467,6 +377,10 @@ export function reduceRunningTurnEvent(
   // A queued message sent with `→` lands at the start of the step it names, so its
   // bubble opens before that step's reasoning and work. A replayed frame repeats the
   // same list; it replaces, never doubles.
+  if (type === 'event.elided' && event.turn_id === turn.id) {
+    const position = eventIterationPosition(event) || turn.progress?.iteration || turn.iterations.at(-1)?.position || turn.latestIteration || 0;
+    return position > 0 ? markPartialStep(turn, position) : turn;
+  }
   if (type === 'turn.input') {
     const messages = Array.isArray(event.messages)
       ? (event.messages as DeliveredUserInput[]).filter(
@@ -661,8 +575,50 @@ export function reduceRunningTurnEvent(
         event.detail ??
         'retrying') as TranscriptIteration['error'],
     }));
-    return { ...next, progress: undefined };
+    return (turn.progress?.iteration ?? 0) > position ? next : { ...next, progress: undefined };
   }
 
   return turn;
+}
+
+export function markPartialStep(turn: RunningTurn, position: number): RunningTurn {
+  return updateRunningIteration(turn, position, (step) => step.partial ? step : { ...step, partial: true });
+}
+
+/** The snapshot replaces the open step; it does not dispatch live effects. */
+export function foldAttachedTurn(
+  held: RunningTurn | null, snapshot: AttachedTurn, serverTime?: number,
+): RunningTurn | null {
+  const own = held?.id === snapshot.turn_id ? held : null;
+  const folded = snapshot.frames.reduce<RunningTurn | null>((state, frame) => reduceRunningTurnEvent(
+    state, frame.type === 'event.elided' && frame.iteration === undefined ? { ...frame, iteration: snapshot.iteration } : frame,
+  ), null);
+  const turn = folded && snapshot.is_truncated && snapshot.iteration > 0 ? markPartialStep(folded, snapshot.iteration) : folded;
+  if (!turn || turn.id !== snapshot.turn_id) return null;
+  const earlier = own?.iterations.filter((step) => (step.position ?? 0) < snapshot.iteration) ?? [];
+  const start = own?.startedAt ?? (serverTime === undefined ? turn.startedAt
+    : Date.now() - Math.max(0, serverTime - turn.startedAt));
+  return {
+    ...turn,
+    position: turn.position ?? own?.position,
+    createdAt: turn.createdAt ?? own?.createdAt,
+    iterations: [...earlier, ...turn.iterations.filter((step) => (step.position ?? 0) >= snapshot.iteration)],
+    latestIteration: snapshot.iteration,
+    attachments: own?.attachments ?? (held?.id === undefined ? held?.attachments : undefined),
+    cancelling: own?.status === 'running' ? own.cancelling : undefined,
+    startedAt: start,
+  };
+}
+
+/** A trace can include the open step. The attach state owns that step. */
+export function mergeStoredPrefix(
+  turn: RunningTurn, rows: readonly TranscriptIteration[], before: number, replace: ReadonlySet<number> = new Set(),
+): RunningTurn {
+  const steps = new Map(turn.iterations.map((step) => [step.position, step]));
+  for (const [index, row] of rows.entries()) {
+    const position = row.position ?? index + 1;
+    if (position < before && (!steps.has(position) || replace.has(position))) steps.set(position, { ...row, position });
+  }
+  if (steps.size === turn.iterations.length && turn.iterations.every((step) => steps.get(step.position) === step)) return turn;
+  return { ...turn, iterations: [...steps.values()].sort((a, b) => (a.position ?? 0) - (b.position ?? 0)) };
 }

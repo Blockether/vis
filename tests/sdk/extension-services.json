@@ -34,10 +34,7 @@
       "workspace-files",
       "workspace-root"
     ],
-    "unavailable": [
-      "context-detached",
-      "hook-env"
-    ],
+    "unavailable": [],
     "loose_only": [
       "access-request",
       "env"
@@ -105,11 +102,7 @@
     ],
     "unavailable": [
       "config",
-      "context-detached",
-      "hook-env",
-      "python-runtime",
-      "speech",
-      "ui-media"
+      "python-runtime"
     ],
     "loose_only": [
       "env",

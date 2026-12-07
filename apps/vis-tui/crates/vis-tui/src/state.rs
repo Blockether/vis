@@ -13,7 +13,8 @@ mod voice;
 pub use draft::{Draft, HISTORY_LIMIT, History};
 pub use mirror::{TaskState, TeamState, ViewMsg, ViewRecord, ViewsState};
 pub use queue::{Delivery, QueueCommand, QueueMsg, QueueRow, QueueState};
-pub use session::{RepairBaseline, SessionState};
+pub use session::{ReadPermit, RepairBaseline, RepairPart, SessionState};
+pub(crate) use turn::complete_trace;
 pub use turn::{ActiveTurn, Turn, TurnStatus};
 
 pub use queue::request_body;
@@ -23,7 +24,10 @@ use ingress::{Event, EventAction};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use vis_tui_theme::{Scheme, Theme};
-use vis_tui_wire::model::Session;
+use vis_tui_wire::{
+    events::{Ack, ResumeStatus, Stamp, Watch},
+    model::Session,
+};
 
 pub type Msg = Message;
 pub type AppState = App;
@@ -34,10 +38,20 @@ pub enum Message {
     Opened(Session),
     OpenedAt {
         session: Session,
-        cursor: i64,
+        data: Value,
+    },
+    StartLocal {
+        key: String,
+        project_id: Option<String>,
+        workspace_root: Option<String>,
+    },
+    BindLocal {
+        key: String,
+        session: Session,
         data: Value,
         now_ms: u64,
     },
+    FailLocal(String),
     ClosedSession,
     Close(String),
     Activate(String),
@@ -47,6 +61,8 @@ pub enum Message {
         archived: bool,
     },
     GatewayError(String),
+    LaunchError(String),
+    CreateStartupSession,
     Scheme(Scheme),
     Move(i32),
     Resize,
@@ -76,16 +92,11 @@ pub enum Message {
         now_ms: u64,
     },
     StreamDisconnected,
-    WatchedFrame {
-        watch: TurnWatch,
-        raw: Value,
-        now_ms: u64,
+    SessionNotLive {
+        tab: Watch,
+        missing: bool,
     },
-    WatchedResult {
-        watch: TurnWatch,
-        result: Result<Value, vis_tui_wire::events::WaitError>,
-        now_ms: u64,
-    },
+    AttachFrames(Vec<(Stamp, Value, u64, bool)>),
     Gateway {
         event: Event,
         now_ms: u64,
@@ -114,32 +125,41 @@ pub enum SessionMsg {
     SetSaveableCommands(BTreeSet<String>),
     RememberInput(String),
     Metadata(Value),
+    Model(Value),
     Queue(QueueMsg),
-    Submit { client_id: String, now_ms: u64 },
-    Cancel { now_ms: u64 },
+    Submit {
+        client_id: String,
+        now_ms: u64,
+    },
+    Cancel {
+        now_ms: u64,
+    },
+    TaskStopPending {
+        id: String,
+        pending: bool,
+    },
     CancelTask(String),
     StopAllTasks(Vec<String>),
+    SubmitCommand {
+        text: String,
+        client_id: String,
+        now_ms: u64,
+    },
     RestoreOwnedQueue,
     ReadOlder,
+    ToggleThinkingSummary,
     View(ViewMsg),
-    RequestRepair { now_ms: u64 },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TurnWatch {
-    pub session: String,
-    pub epoch: u64,
-    pub generation: u64,
-    pub turn: String,
-    pub direct_submit: bool,
+    RequestRepair {
+        now_ms: u64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
-    WatchTurn(TurnWatch),
-    StopWatching(TurnWatch),
-    Subscribe(BTreeMap<String, i64>),
+    Subscribe(Vec<Watch>),
+    Applied(Ack),
     ReleaseSession(String),
+    DeleteUnboundSession(String),
     MarkSessionRead(String),
     RefreshFleetApps,
     ReadFleetApp {
@@ -198,6 +218,13 @@ pub enum SessionRequest {
         since: i64,
         revision: u64,
     },
+    RecoverView {
+        id: String,
+        stamp: Stamp,
+        epoch: u64,
+        through: u64,
+        permit: ReadPermit,
+    },
     ProviderLimits {
         provider: String,
         revision: u64,
@@ -205,14 +232,38 @@ pub enum SessionRequest {
     RefreshModel {
         revision: u64,
     },
-    Slashes,
+    Slashes {
+        revision: u64,
+    },
+    Keybindings {
+        revision: u64,
+    },
+    Subagents {
+        revision: u64,
+    },
+    ToggleThinkingSummary,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TurnRead {
-    Probe { generation: u64 },
-    Terminal { generation: u64 },
-    Trace { generation: u64 },
+    Probe {
+        generation: u64,
+    },
+    Terminal {
+        generation: u64,
+        pending: Option<ReadPermit>,
+    },
+    Earlier {
+        generation: u64,
+        before: usize,
+    },
+    Seed {
+        generation: u64,
+    },
+    Recovery {
+        stamp: Stamp,
+        trace: bool,
+    },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -223,6 +274,29 @@ pub struct Update {
     voice_answers: Vec<(String, String)>,
     notices: Vec<Value>,
 }
+
+/// A visible tab that does not own a gateway session.
+pub struct LocalTab {
+    pub key: String,
+    pub project_id: Option<String>,
+    pub(crate) workspace_root: Option<String>,
+    pub draft: Draft,
+    /// `Some` only while the create request is in flight.
+    pending: Option<Vec<(String, Draft)>>,
+}
+
+impl LocalTab {
+    pub fn starting(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn pending_drafts(&self) -> impl Iterator<Item = &Draft> {
+        self.pending.iter().flatten().map(|(_, draft)| draft)
+    }
+}
+
+/// The status before the gateway answers or fails.
+pub const CONNECTING: &str = "Connecting to the gateway…";
 
 pub struct App {
     pub sessions: Vec<Session>,
@@ -238,9 +312,13 @@ pub struct App {
     voice_submit_serial: u64,
     tabs: Vec<String>,
     models: BTreeMap<String, SessionState>,
+    locals: BTreeMap<String, LocalTab>,
+    active_local: Option<String>,
+    next_local: u64,
     archived_groups: BTreeSet<String>,
     reload_seen: VecDeque<String>,
     next_epoch: u64,
+    recent_tabs: Vec<String>,
 }
 
 impl App {
@@ -249,7 +327,7 @@ impl App {
             sessions: Vec::new(),
             selected: 0,
             opened: None,
-            status: "Connecting to the gateway…".into(),
+            status: CONNECTING.into(),
             scheme: Scheme::Light,
             theme_id,
             notices: VecDeque::new(),
@@ -258,9 +336,13 @@ impl App {
             voice_submit_serial: 0,
             tabs: Vec::new(),
             models: BTreeMap::new(),
+            locals: BTreeMap::new(),
+            active_local: None,
+            next_local: 0,
             archived_groups: BTreeSet::new(),
             reload_seen: VecDeque::new(),
             next_epoch: 0,
+            recent_tabs: Vec::new(),
         }
     }
 
@@ -275,6 +357,27 @@ impl App {
     }
     pub fn active_session(&self) -> Option<&SessionState> {
         self.session(&self.opened.as_ref()?.id)
+    }
+    /// The gateway or launch failed before a session opened.
+    pub fn startup_failed(&self) -> bool {
+        !self.status.is_empty() && self.status != CONNECTING
+    }
+    pub fn local_tab(&self) -> Option<&LocalTab> {
+        self.locals.get(self.active_local.as_deref()?)
+    }
+    pub fn build_key(&self) -> Option<String> {
+        (self.tab_count() < 8).then(|| self.next_local_key())
+    }
+    fn next_local_key(&self) -> String {
+        format!("local:{}", self.next_local.wrapping_add(1))
+    }
+    fn tab_count(&self) -> usize {
+        self.tabs.len() + self.locals.values().filter(|tab| tab.starting()).count()
+    }
+    pub fn active_project_id(&self) -> Option<&str> {
+        self.active_session()
+            .and_then(|session| session.project_id.as_deref())
+            .or_else(|| self.local_tab()?.project_id.as_deref())
     }
     pub fn tabs(&self) -> impl Iterator<Item = &SessionState> {
         self.tabs.iter().filter_map(|id| self.models.get(id))
@@ -292,26 +395,99 @@ impl App {
         self.reduce(message).repaint
     }
 
+    /// The next retry, deferred commit, refresh, or voice clock change.
+    pub fn next_tick_ms(&self, now: u64) -> Option<u64> {
+        self.tabs()
+            .filter_map(|session| session.next_tick_ms(now))
+            .chain(self.voice.next_tick_ms())
+            .min()
+    }
+
     pub fn reduce(&mut self, message: Message) -> Update {
+        self.reduce_at(message, None)
+    }
+
+    pub fn reduce_at(&mut self, message: Message, now: Option<u64>) -> Update {
         let mut out = Update::default();
+        if let Some(now) = now.filter(|_| !matches!(message, Message::Tick(_))) {
+            // Voice events set deadlines relative to their arrival, even after a long idle.
+            self.apply_voice(VoiceMsg::Tick(now), &mut out);
+        }
         match message {
             Message::Sessions(sessions) => self.set_sessions(sessions, &mut out),
-            Message::Opened(session) => self.open(session, 0, Value::Null, 0, &mut out),
-            Message::OpenedAt {
+            Message::Opened(session) => self.open(session, Value::Null, true, &mut out),
+            Message::OpenedAt { session, data } => self.open(session, data, true, &mut out),
+            Message::StartLocal {
+                key,
+                project_id,
+                workspace_root,
+            } => {
+                self.next_local = self.next_local.wrapping_add(1);
+                self.locals.insert(
+                    key.clone(),
+                    LocalTab {
+                        key: key.clone(),
+                        project_id,
+                        workspace_root,
+                        draft: Draft::default(),
+                        pending: Some(Vec::new()),
+                    },
+                );
+                self.activate_local(key, &mut out);
+            }
+            Message::BindLocal {
+                key,
                 session,
-                cursor,
                 data,
                 now_ms,
-            } => self.open(session, cursor, data, now_ms, &mut out),
+            } => {
+                if let Some(tab) = self.locals.remove(&key) {
+                    let id = session.id.clone();
+                    let foreground = self.active_local.as_deref() == Some(&key);
+                    self.open(session, data, foreground, &mut out);
+                    if let Some(model) = self.models.get_mut(&id) {
+                        for (client_id, draft) in tab.pending.into_iter().flatten() {
+                            model.action(SessionMsg::SetDraft(draft), &mut out);
+                            model.action(SessionMsg::Submit { client_id, now_ms }, &mut out);
+                        }
+                        model.action(SessionMsg::SetDraft(tab.draft), &mut out);
+                    }
+                } else {
+                    out.effects.push(Effect::DeleteUnboundSession(session.id));
+                }
+            }
+            Message::FailLocal(key) => {
+                if let Some(tab) = self.locals.get_mut(&key) {
+                    if let Some(pending) = tab.pending.take() {
+                        let mut restored = Draft::default();
+                        for (_, draft) in pending {
+                            restored.append(draft);
+                        }
+                        restored.append(std::mem::take(&mut tab.draft));
+                        tab.draft = restored;
+                    }
+                    out.repaint = true;
+                }
+            }
             Message::ClosedSession => {
                 if let Some(id) = self.opened.as_ref().map(|session| session.id.clone()) {
                     self.close(&id, false, &mut out);
+                } else if let Some(key) = self.active_local.clone() {
+                    self.close_local(&key, &mut out);
                 }
             }
-            Message::Close(id) => self.close(&id, false, &mut out),
+            Message::Close(id) => {
+                if self.locals.contains_key(&id) {
+                    self.close_local(&id, &mut out);
+                } else {
+                    self.close(&id, false, &mut out);
+                }
+            }
             Message::Activate(id) => {
                 if self.tabs.contains(&id) {
                     self.activate(&id, &mut out);
+                } else if self.locals.contains_key(&id) {
+                    self.activate_local(id, &mut out);
                 }
             }
             Message::DeleteSession(id) => self.close(&id, true, &mut out),
@@ -330,7 +506,8 @@ impl App {
                 }
                 out.repaint = true;
             }
-            Message::GatewayError(error) => {
+            Message::CreateStartupSession => {}
+            Message::GatewayError(error) | Message::LaunchError(error) => {
                 out.repaint = self.status != error;
                 self.status = error;
             }
@@ -348,7 +525,14 @@ impl App {
                 self.selected = target;
             }
             Message::Resize => out.repaint = true,
-            Message::SettingsChanged | Message::StreamConnected | Message::FleetGap => {}
+            Message::SettingsChanged => {
+                for id in &self.tabs {
+                    if let Some(session) = self.models.get_mut(id) {
+                        session.refresh_subagents(&mut out);
+                    }
+                }
+            }
+            Message::StreamConnected | Message::FleetGap => {}
             Message::FleetAppsLoaded(views) => {
                 self.fleet_apps.loaded(views);
                 out.repaint = true;
@@ -385,53 +569,65 @@ impl App {
             Message::FleetAppRead { id, view, now_ms } => {
                 out.repaint = self.fleet_apps.finish_read(&id, view, now_ms);
             }
+            Message::SessionNotLive { tab, missing } => {
+                if let Some(session) = self
+                    .models
+                    .get_mut(&tab.session)
+                    .filter(|m| m.epoch == tab.token)
+                {
+                    if missing {
+                        // A missing session is gone, not waiting to reconnect.
+                        self.close(&tab.session, true, &mut out);
+                    } else {
+                        out.repaint |= !session.team.stale
+                            && self.opened.as_ref().is_some_and(|s| s.id == tab.session);
+                        session.mark_not_live();
+                    }
+                }
+            }
             Message::StreamDisconnected => {
                 for id in &self.tabs {
                     if let Some(session) = self.models.get_mut(id) {
                         out.repaint |= !session.team.stale
                             && self.opened.as_ref().is_some_and(|s| s.id == *id);
-                        session.team.stale = true;
+                        session.mark_not_live();
                     }
                 }
             }
-            Message::WatchedFrame { watch, raw, now_ms } => {
-                if self.tabs.contains(&watch.session)
-                    && self
-                        .models
-                        .get(&watch.session)
-                        .is_some_and(|s| s.owns_watch(&watch))
-                {
-                    let event = ingress::decode(raw, now_ms);
-                    // The dedicated stream starts from zero, not the mirror's
-                    // cursor. Never let a ready/elision rewind on one stream
-                    // replace the other stream's cursor.
-                    if event.rewind {
-                        if let Some(model) = self.models.get_mut(&watch.session) {
-                            model.event(event.action, event.seq, event.rewind, now_ms, &mut out);
-                        }
-                    } else {
-                        self.gateway(event, now_ms, &mut out);
-                    }
-                }
-            }
-            Message::WatchedResult {
-                watch,
-                result,
-                now_ms,
-            } => {
-                if self.tabs.contains(&watch.session)
-                    && let Some(model) = self
-                        .models
-                        .get_mut(&watch.session)
-                        .filter(|s| s.owns_watch(&watch))
-                {
-                    model.watched_result(watch, result, now_ms, &mut out);
+            Message::AttachFrames(frames) => {
+                for (stamp, frame, now, recovery) in frames {
+                    self.attach_frame(stamp, frame, now, recovery, &mut out);
                 }
             }
             Message::Gateway { event, now_ms } => self.gateway(event, now_ms, &mut out),
             Message::Session { id, action } => {
                 if let Some(session) = self.models.get_mut(&id) {
                     session.action(action, &mut out);
+                } else if let Some(tab) = self.locals.get_mut(&id) {
+                    match action {
+                        SessionMsg::SetDraft(draft) => tab.draft = draft,
+                        SessionMsg::ClearDraft => tab.draft = Draft::default(),
+                        SessionMsg::Submit { client_id, .. } if tab.draft.is_dirty() => {
+                            if let Some(pending) = &mut tab.pending {
+                                pending.push((client_id, std::mem::take(&mut tab.draft)));
+                            }
+                        }
+                        SessionMsg::SubmitCommand {
+                            text, client_id, ..
+                        } => {
+                            if let Some(pending) = &mut tab.pending {
+                                pending.push((
+                                    client_id,
+                                    Draft {
+                                        text,
+                                        ..Draft::default()
+                                    },
+                                ));
+                            }
+                        }
+                        _ => {}
+                    }
+                    out.repaint = true;
                 }
             }
             Message::Response {
@@ -478,15 +674,12 @@ impl App {
         self.sync_opened();
     }
 
-    fn open(&mut self, row: Session, cursor: i64, data: Value, now_ms: u64, out: &mut Update) {
+    fn open(&mut self, row: Session, data: Value, foreground: bool, out: &mut Update) {
         let id = row.id.clone();
         if self.tabs.contains(&id) {
-            self.activate(&id, out);
-            return;
-        }
-        if self.tabs.len() >= 8 {
-            self.status = "Too many open tabs".into();
-            out.repaint = true;
+            if foreground {
+                self.activate(&id, out);
+            }
             return;
         }
         self.next_epoch = self.next_epoch.wrapping_add(1);
@@ -496,11 +689,11 @@ impl App {
             .or_insert_with(|| SessionState::new(row.clone()));
         model.summary = row;
         model.epoch = self.next_epoch;
-        model.cursor = cursor;
+        model.cursor = -1;
         let known_archived = data["group_id"]
             .as_str()
             .is_some_and(|g| self.archived_groups.contains(g));
-        model.open(data, known_archived, now_ms, out);
+        model.open(data, known_archived, out);
         let project_id = model.project_id.clone();
         let after_project = project_id.as_deref().and_then(|project| {
             self.tabs
@@ -512,16 +705,82 @@ impl App {
         } else {
             self.tabs.push(id.clone());
         }
-        self.activate(&id, out);
+        self.recent_tabs.push(id.clone());
+        if foreground {
+            self.activate(&id, out);
+        }
+        out.repaint = true;
         self.subscriptions(out);
     }
 
-    fn activate(&mut self, id: &str, out: &mut Update) {
+    fn close_local(&mut self, key: &str, out: &mut Update) {
+        let Some(tab) = self.locals.remove(key) else {
+            return;
+        };
+        if self.active_local.as_deref() == Some(key) {
+            self.active_local = None;
+            if let Some(id) = self
+                .tabs
+                .iter()
+                .find(|id| self.models[*id].project_id == tab.project_id)
+                .cloned()
+            {
+                self.activate(&id, out);
+            } else {
+                self.empty_project_tab(tab.project_id, tab.workspace_root, out);
+            }
+        }
+        out.repaint = true;
+    }
+
+    fn defocus(&mut self) {
         if let Some(old) = &self.opened
             && let Some(model) = self.models.get_mut(&old.id)
         {
             model.focused = false;
         }
+    }
+
+    fn activate_local(&mut self, key: String, out: &mut Update) {
+        self.defocus();
+        self.opened = None;
+        self.active_local = Some(key);
+        self.apply_voice(VoiceMsg::SetActive(None), out);
+        out.repaint = true;
+    }
+
+    fn empty_project_tab(
+        &mut self,
+        project_id: Option<String>,
+        root: Option<String>,
+        out: &mut Update,
+    ) {
+        if let Some(tab) = self
+            .locals
+            .values()
+            .find(|tab| tab.project_id == project_id)
+        {
+            self.activate_local(tab.key.clone(), out);
+            return;
+        }
+        let key = self.next_local_key();
+        self.next_local = self.next_local.wrapping_add(1);
+        self.locals.insert(
+            key.clone(),
+            LocalTab {
+                key: key.clone(),
+                project_id,
+                workspace_root: root,
+                draft: Draft::default(),
+                pending: None,
+            },
+        );
+        self.activate_local(key, out);
+    }
+
+    fn activate(&mut self, id: &str, out: &mut Update) {
+        self.defocus();
+        self.active_local = None;
         if let Some(model) = self.models.get_mut(id) {
             model.focused = true;
             out.repaint |= std::mem::take(&mut model.unread);
@@ -531,6 +790,9 @@ impl App {
             let workspace = voice::workspace(model);
             self.apply_voice(VoiceMsg::SetActive(Some(workspace)), out);
             out.effects.push(Effect::MarkSessionRead(id.into()));
+            self.recent_tabs.retain(|tab| tab != id);
+            self.recent_tabs.insert(0, id.into());
+            self.subscriptions(out);
         }
     }
 
@@ -545,7 +807,9 @@ impl App {
     fn close(&mut self, id: &str, delete: bool, out: &mut Update) {
         if let Some(pos) = self.tabs.iter().position(|tab| tab == id) {
             self.tabs.remove(pos);
-            if let Some(model) = self.models.get(id) {
+            self.recent_tabs.retain(|tab| tab != id);
+            if let Some(model) = self.models.get_mut(id) {
+                model.mark_not_live();
                 let workspace = voice::workspace(model);
                 self.apply_voice(VoiceMsg::CloseWorkspace(workspace), out);
             }
@@ -564,17 +828,26 @@ impl App {
                 out.effects.push(Effect::ReleaseSession(id.into()));
             }
             if self.opened.as_ref().is_some_and(|s| s.id == id) {
-                if let Some(next) = self
-                    .tabs
-                    .get(pos.min(self.tabs.len().saturating_sub(1)))
-                    .cloned()
-                {
-                    self.activate(&next, out);
+                let next = if delete {
+                    let project = &self.models[id].project_id;
+                    self.tabs
+                        .iter()
+                        .find(|tab| &self.models[*tab].project_id == project)
                 } else {
+                    self.tabs.get(pos.min(self.tabs.len().saturating_sub(1)))
+                };
+                if let Some(next) = next.cloned() {
+                    self.activate(&next, out);
+                } else if delete {
+                    let removed = &self.models[id];
+                    self.empty_project_tab(
+                        removed.project_id.clone(),
+                        removed.workspace_root.clone(),
+                        out,
+                    );
+                } else {
+                    self.defocus();
                     self.opened = None;
-                    if let Some(model) = self.models.get_mut(id) {
-                        model.focused = false;
-                    }
                 }
             }
             self.subscriptions(out);
@@ -590,9 +863,12 @@ impl App {
 
     fn subscriptions(&self, out: &mut Update) {
         out.effects.push(Effect::Subscribe(
-            self.tabs
+            self.recent_tabs
                 .iter()
-                .map(|id| (id.clone(), self.models[id].cursor))
+                .map(|id| Watch {
+                    session: id.clone(),
+                    token: self.models[id].epoch,
+                })
                 .collect(),
         ));
     }
@@ -609,6 +885,52 @@ impl App {
         }
         self.notices.push_back(notice);
         true
+    }
+
+    fn attach_frame(
+        &mut self,
+        stamp: Stamp,
+        mut frame: Value,
+        now: u64,
+        recovery: bool,
+        out: &mut Update,
+    ) {
+        let Some(id) = frame["session_id"].as_str().map(str::to_owned) else {
+            return;
+        };
+        let Some(model) = self
+            .models
+            .get_mut(&id)
+            .filter(|m| m.epoch == stamp.token && self.tabs.contains(&id))
+        else {
+            return;
+        };
+        let seq = frame["seq"].as_u64();
+        match frame["type"].as_str() {
+            Some("session.attached") => {
+                // A snapshot and its missed events become visible together.
+                let missed = frame.get_mut("missed").map(Value::take);
+                model.begin_attach(stamp, &frame, recovery);
+                for event in missed
+                    .and_then(|v| v.as_array().cloned())
+                    .unwrap_or_default()
+                {
+                    self.gateway(ingress::decode(event, now), now, out);
+                }
+                if let Some(model) = self.models.get_mut(&id) {
+                    model.apply_snapshot(frame, now, out);
+                }
+            }
+            _ => self.gateway(ingress::decode(frame, now), now, out),
+        }
+        if seq.is_some() {
+            out.effects.push(Effect::Applied(Ack {
+                session: id,
+                stamp,
+                seq,
+                resume: ResumeStatus::Unchanged,
+            }));
+        }
     }
 
     fn gateway(&mut self, event: Event, now_ms: u64, out: &mut Update) {
@@ -650,7 +972,7 @@ impl App {
                     }
                 }
             }
-            action => model.event(action, event.seq, event.rewind, now_ms, out),
+            action => model.event(action, event.seq, now_ms, out),
         }
     }
 }

@@ -25,7 +25,7 @@ COLD_AREAS = set("""
 COLD_ROOTS = {
     "administration": {"drain", "status", "stop"},
     "docs": {"openapi"},
-    "events": {"events_since", "job", "seq", "sdk", "view", "voice_job", "speech_job", "signals"},
+    "events": {"attach", "events", "events_since", "job", "seq", "sdk", "view", "voice_job", "speech_job", "signals"},
     "gateway": {"capabilities", "metrics", "proxy", "register", "release"},
     "snapshot": {"export", "import"},
     "sessions": set("""
@@ -42,7 +42,7 @@ ROUTE_NAME = re.compile(r"^<?vis_core(?:\[[0-9a-f]+\])?::routes::(\w+)::(\w+)")
 # The automation timer can create and delete sessions and read a turn.
 COLD_STORE = re.compile(
     r"^<vis_wasm(?:\[[0-9a-f]+\])?::sqlite::SqliteStore as [^>]+>::"
-    r"(?:session_(?:search|usage|fork|artifacts|turns|context|patch|mark_read|child_ids)|"
+    r"(?:session_(?:search|usage|fork|artifacts|turns|context|patch|delete_scope|mark_read|child_ids)|"
     r"turn_(?:trace|attachments?|attachment_bytes)|artifact_(?:bytes|meta)|activity_page|transcript|"
     r"(?:project|group)_(?:get|create|patch|delete|members|reorder|list)|project_(?:by_root|ensure)|"
     r"agent_(?:get|list|task_number|create|extend|patch|claim|resume|timeline|answer|checkpoint)|"
@@ -104,6 +104,14 @@ COLD_DEVICE = re.compile(
 )
 
 
+# Attach uses a different writer type from the raw log. Its poll and drop
+# table entries become reachable only after boot.js loads the route module.
+COLD_ATTACH = re.compile(
+    r"^<?vis_events(?:\[[0-9a-f]+\])?::(?:stream::(?:Sse<[^>]+::stream::AttachSource>|AttachSource(?:$|::|\s))|"
+    r"hub::attach::(?:Attachment|AttachControl|AttachGeneration)(?:$|::|\s))"
+)
+
+
 def cold_roots(indirect):
     for key in indirect:
         name = re.sub(r"\\([a-f0-9]{2})", lambda m: chr(int(m[1], 16)), key)
@@ -114,6 +122,7 @@ def cold_roots(indirect):
             COLD_STORE.match(name) or COLD_STORE_FUTURE.match(name) or COLD_SNAPSHOT.match(name)
             or COLD_WORKSPACE.match(name) or COLD_VIEW.match(name) or COLD_AUX.match(name)
             or COLD_STREAM.match(name) or COLD_SETTINGS.match(name) or COLD_DEVICE.match(name)
+            or COLD_ATTACH.match(name)
         ):
             yield key
 

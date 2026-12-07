@@ -7,7 +7,7 @@ use vis_core::{
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
 
-const VERSION: &str = "23";
+const VERSION: &str = "24";
 const TOKEN: &str = "sekret";
 
 fn fixture(config: Config, readiness: Readiness) -> (Gateway, Rc<ManualClock>) {
@@ -170,7 +170,11 @@ fn capabilities_match_pinned_feature_negotiation() {
     ))
     .unwrap();
     let known = &fixture["answers"]["GET /v1/capabilities"];
-    assert_eq!(caps["compatibility"], known["compatibility"]);
+    // The static contract example predates the protocol 24 capture.
+    let mut compatibility = known["compatibility"].clone();
+    compatibility["gateway_protocol"] = json!(24);
+    compatibility["gateway_min_client"] = json!(24);
+    assert_eq!(caps["compatibility"], compatibility);
     assert_eq!(caps["owner_turn_wait"], known["owner_turn_wait"]);
     assert_eq!(
         caps["features"]["attachments"],
@@ -221,8 +225,14 @@ fn openapi_operations_and_validator() {
             })
             .collect::<Vec<_>>()
             .join("/");
-        assert!(document["paths"][path][route.method.as_str().to_lowercase()].is_object());
+        let method = route.method.as_str().to_lowercase();
+        assert!(
+            document["paths"][&path][&method].is_object(),
+            "{method} {path}"
+        );
     }
+    let attach = &document["paths"]["/v1/attach/{stream_id}"]["post"];
+    assert!(attach["responses"]["413"].is_object());
     fn refs(root: &Value, node: &Value) {
         match node {
             Value::Object(object) => {
@@ -422,11 +432,14 @@ fn protocol_verdict_reports_both_versions_and_release_order() {
         },
         Readiness::Ready,
     );
+    for key in ["protocol", "min_client", "min_gateway"] {
+        assert_eq!(gateway.protocol()[key], 24, "{key}");
+    }
     for (protocol, minimum, reason, upgrade, status) in [
         ("", "24", "unknown", "client", 426),
-        ("22", "99", "client-too-old", "client", 426),
-        ("24", "", "gateway-too-old", "gateway", 426),
-        ("24", " 23 ", "ok", "", 200),
+        ("23", "99", "client-too-old", "client", 426),
+        ("25", "", "gateway-too-old", "gateway", 426),
+        ("24", " 24 ", "ok", "", 200),
     ] {
         let mut request = Request::new("GET", "/v1/admin/status");
         for (k, v) in [

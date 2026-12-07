@@ -76,7 +76,7 @@ try {
   const request = async (path, method, data, status) => {
     const bytes = Buffer.isBuffer(data);
     const response = await fetch(`${base}${path}`,{method,signal:AbortSignal.timeout(15000),headers:{
-      authorization:`Bearer ${secret}`,"x-vis-protocol":"23",
+      authorization:`Bearer ${secret}`,"x-vis-protocol":"24",
       ...(data===undefined ? {} : {"content-type":bytes ? "application/octet-stream" : "application/json"}),
     },body:bytes || data===undefined ? data : JSON.stringify(data)});
     if (status !== undefined && response.status !== status) {
@@ -105,7 +105,7 @@ try {
   browser = await openBrowser(home, `${origin}/`);
   const {fresh, exported} = await browser.evaluate(`(async () => {
     await import('/page.js').then(m=>m.start(${JSON.stringify(token)},true));
-    const headers = {authorization:'Bearer ${token}','x-vis-protocol':'23'};
+    const headers = {authorization:'Bearer ${token}','x-vis-protocol':'24'};
     const call = (path, method='GET', body) => fetch(path,{method,signal:AbortSignal.timeout(12000),
       headers:{...headers,...(body===undefined ? {} : {'content-type':'application/octet-stream'})},body});
     const bytes = Uint8Array.fromBase64(${JSON.stringify(bytes.toString("base64"))});

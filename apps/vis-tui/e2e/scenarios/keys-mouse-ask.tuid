@@ -1,0 +1,15 @@
+# A form's buttons use keys. Pointer presses do not send an answer.
+clock 1796523263000
+wait-text "Confirm the address" 240000
+sleep 500
+snap ask-rest
+mouse click 32 9
+sleep 550
+snap ask-pointer-submit
+mouse click 32 19
+sleep 550
+snap ask-pointer-cancel
+keys Enter
+wait-text "Could not submit the form." 12000
+sleep 500
+snap ask-key-submit

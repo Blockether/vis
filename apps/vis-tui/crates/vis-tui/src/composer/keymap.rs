@@ -38,6 +38,18 @@ pub struct Keymap {
     pub refused: Vec<(Value, &'static str)>,
 }
 
+pub(crate) struct PrefixHint {
+    pub key: char,
+    pub label: String,
+    pub description: Option<String>,
+}
+
+pub(crate) struct PrefixHints {
+    pub title: String,
+    pub heading: Option<String>,
+    pub items: Vec<PrefixHint>,
+}
+
 fn prop<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or_default()
 }
@@ -237,6 +249,117 @@ impl Keymap {
         lookup(key).or_else(|| lookup(key.to_ascii_lowercase()))
     }
 
+    /// Display the keys that the same live map resolves.
+    pub(crate) fn prefix_hints(
+        &self,
+        group: Option<&Group>,
+        enabled: impl Fn(&str) -> bool,
+    ) -> PrefixHints {
+        fn row(key: char, label: String, description: &str) -> PrefixHint {
+            PrefixHint {
+                key,
+                label,
+                description: (!description.trim().is_empty()).then(|| description.to_owned()),
+            }
+        }
+        let prefix = prop(&SCHEMA, "x-vis-prefix");
+        let available =
+            |b: &&Binding| b.key.is_some() && b.show_when.as_deref().is_none_or(&enabled);
+        let bindings = |g: Option<&Group>| {
+            self.bindings
+                .iter()
+                .filter(|b| b.group.as_ref() == g)
+                .filter(available)
+                .filter_map(|b| {
+                    let description = match &b.action {
+                        Action::Command(cmd) => cmd.as_str(),
+                        _ => &b.description,
+                    };
+                    Some(row(b.key?, b.label.clone(), description))
+                })
+                .collect::<Vec<_>>()
+        };
+        let visible = |g: &Group| {
+            self.bindings
+                .iter()
+                .filter(available)
+                .any(|b| b.group.as_ref() == Some(g))
+        };
+        let extensions = built_in("extensions");
+        let subgroups = || self.subgroups.iter().filter(|(_, group, _)| visible(group));
+        let mut items = Vec::new();
+        let (title, heading) = match group {
+            None => {
+                for g in entries("group") {
+                    let group = built_in(prop(g, "const"));
+                    if (visible(&group) || group == extensions && subgroups().next().is_some())
+                        && let Some(key) = char_prop(g, "x-vis-key")
+                    {
+                        items.push(row(
+                            key,
+                            format!("{}…", prop(g, "title").to_lowercase()),
+                            prop(g, "description"),
+                        ));
+                    }
+                }
+                items.push(row(
+                    palette_key(),
+                    "command palette…".into(),
+                    "Search and run any command",
+                ));
+                items.extend(bindings(None));
+                (format!("{prefix} — vis commands"), None)
+            }
+            Some(group) => {
+                items = bindings(Some(group));
+                let (keys, title) = match group {
+                    Group::BuiltIn(name) => {
+                        let info = entries("group")
+                            .find(|g| prop(g, "const") == name)
+                            .expect("Built-in group");
+                        match name.as_str() {
+                            "extensions" => items.extend(
+                                subgroups()
+                                    .map(|(key, _, title)| row(*key, format!("{title}…"), "")),
+                            ),
+                            "queue" => items.push(row('1', "send row 1-9".into(), "")),
+                            "agents" if enabled("has-agents") => items.push(row(
+                                '1',
+                                "open agent 1-9".into(),
+                                "Open the subagent with that number in the dock",
+                            )),
+                            _ => {}
+                        }
+                        (
+                            prop(info, "x-vis-key").to_owned(),
+                            prop(info, "title").to_owned(),
+                        )
+                    }
+                    Group::Extension(_) => {
+                        let leader = entries("group")
+                            .find(|g| prop(g, "const") == "extensions")
+                            .expect("Extensions group");
+                        let (key, _, title) = self
+                            .subgroups
+                            .iter()
+                            .find(|(_, g, _)| g == group)
+                            .expect("Extension group");
+                        (
+                            format!("{} {key}", prop(leader, "x-vis-key")),
+                            title.clone(),
+                        )
+                    }
+                };
+                (format!("{prefix} {keys} — {title}"), Some(title))
+            }
+        };
+        PrefixHints {
+            title,
+            heading,
+            items,
+        }
+    }
+
     pub fn chord(&self, action: &str) -> Option<String> {
         let b = self
             .bindings
@@ -279,11 +402,39 @@ impl Keymap {
         ))
     }
 
+    pub fn refusal_notice(&self) -> Option<String> {
+        let (_, reason) = self.refused.first()?;
+        let keys = self
+            .refused
+            .iter()
+            .map(|(row, _)| prop(row, "key"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut notice = format!("Key bindings {keys}: {reason}");
+        if self.refused.len() > 1 {
+            notice.push_str(&format!(" (+{} more)", self.refused.len() - 1));
+        }
+        let letters = self.free_letters(&built_in("extensions"));
+        if !letters.is_empty()
+            && let Some(key) = entries("group")
+                .find(|entry| prop(entry, "const") == "extensions")
+                .and_then(|entry| char_prop(entry, "x-vis-key"))
+        {
+            notice.push_str(&format!(
+                ". Free keys in {} {key}: {letters}",
+                prop(&SCHEMA, "x-vis-prefix")
+            ));
+        }
+        Some(notice)
+    }
+
     pub fn free_letters(&self, group: &Group) -> String {
         ('a'..='z')
             .chain('A'..='Z')
             .filter(|&key| {
                 !reserved(key)
+                    && !(group == &built_in("extensions")
+                        && self.subgroups.iter().any(|(slot, _, _)| *slot == key))
                     && !self
                         .bindings
                         .iter()

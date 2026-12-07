@@ -241,9 +241,9 @@ impl Endpoint {
             (&method, path),
             (&Method::GET, "/v1/admin/status") | (&Method::POST, "/v1/admin/stop")
         ) {
-            self.lifecycle_min.unwrap_or(22)
+            self.lifecycle_min.unwrap_or(24)
         } else {
-            22
+            24
         };
         let mut builder = Request::builder()
             .method(method)
@@ -252,7 +252,7 @@ impl Endpoint {
             .header("connection", "close")
             .header("accept", accept)
             .header("accept-encoding", "identity")
-            .header("x-vis-protocol", "23")
+            .header("x-vis-protocol", "24")
             .header("x-vis-min-gateway-protocol", min)
             .header("x-vis-client", "vis")
             .header("x-vis-client-version", release_version());
@@ -345,7 +345,7 @@ impl<'a> Target<'a> {
         }
         endpoint.lifecycle_min = health["protocol"]["protocol"]
             .as_i64()
-            .filter(|n| (1..22).contains(n));
+            .filter(|n| (1..24).contains(n));
         Ok(Some((endpoint, health)))
     }
 
@@ -721,8 +721,8 @@ fn with_child(
     temp: Option<&Path>,
 ) -> io::Result<Output> {
     let protocol = &health["protocol"];
-    if protocol["protocol"].as_i64().is_none_or(|n| n < 22)
-        || protocol["min_client"].as_i64().is_none_or(|n| n > 23)
+    if protocol["protocol"].as_i64().is_none_or(|n| n < 24)
+        || protocol["min_client"].as_i64().is_none_or(|n| n > 24)
     {
         return Err(io::Error::other(
             "The gateway protocol is incompatible with this engine.",

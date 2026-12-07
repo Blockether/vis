@@ -1,6 +1,6 @@
 //! `vis-agent uninstall`: stop Vis, then remove what the installer made.
 use crate::{
-    install, pathenv,
+    desktop, install, pathenv,
     paths::{self, user_home},
     state::{self, PathEntry, Record},
     ui::{Ctx, fail, fail1},
@@ -72,28 +72,15 @@ fn desktop_data(ctx: &Ctx) -> Vec<PathBuf> {
 
 /// Desktop app copies in Applications. Only bundles with a Vis identifier.
 fn desktop_apps(ctx: &Ctx, plan: &mut Plan) {
-    if !cfg!(target_os = "macos") {
+    let Some(dir) = desktop::applications_dir(&ctx.env) else {
         return;
-    }
-    let dir = match ctx.env.get("VIS_APPLICATIONS_DIR") {
-        Some(dir) => PathBuf::from(dir),
-        None if std::env::var_os("VIS_APPLICATIONS_DIR").is_some() => return,
-        None => PathBuf::from("/Applications"),
     };
     for name in ["Vis.app", "Vis Beta.app", "Vis Dev.app"] {
         let app = dir.join(name);
         if !app.is_dir() {
             continue;
         }
-        let id = Command::new("/usr/bin/plutil")
-            .args(["-extract", "CFBundleIdentifier", "raw", "-o", "-"])
-            .arg(app.join("Contents/Info.plist"))
-            .stderr(Stdio::null())
-            .output()
-            .ok()
-            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-            .unwrap_or_default();
-        if id.starts_with("com.blockether.viscompanion.desktop") {
+        if desktop::bundle_id(&app).starts_with(desktop::BUNDLE_ID) {
             plan.remove.push(app);
         } else {
             plan.kept.push(format!("{} (another app)", app.display()));

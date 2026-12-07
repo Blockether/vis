@@ -368,6 +368,13 @@ impl SqliteStore {
         })
     }
 
+    pub fn session_delete_scope(&self, roots: &[String]) -> Result<Vec<String>> {
+        self.read(|db| {
+            let roots = serde_json::to_string(roots)?;
+            rows(db, sql::SESSION_DELETE_SCOPE, [roots], |r| r.get(0))
+        })
+    }
+
     pub fn session_delete_tree(&self, id: &str) -> Result<DeletedSessionTree> {
         self.write(|db| {
             let tree=rows(db,"WITH RECURSIVE tree(id) AS (SELECT id FROM session_soul WHERE id=?1 UNION

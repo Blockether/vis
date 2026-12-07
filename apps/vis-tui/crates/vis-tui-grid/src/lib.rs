@@ -3,6 +3,8 @@
 mod png;
 mod width;
 
+pub use png::write_capture_png;
+
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::{self, Write as _};
 use std::path::{Path, PathBuf};

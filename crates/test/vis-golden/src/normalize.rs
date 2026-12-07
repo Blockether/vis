@@ -34,7 +34,7 @@ impl Normalizer {
     }
 
     pub(crate) fn retains_credential(&self, fixture: &[u8]) -> bool {
-        ["web-launch-code", "voice-media-ticket"]
+        ["web-launch-code", "voice-media-ticket", "attach-stream"]
             .into_iter()
             .any(|kind| {
                 self.values.get(kind).is_some_and(|codes| {
@@ -52,7 +52,7 @@ impl Normalizer {
         if !self.token.is_empty() {
             s = s.replace(&self.token, "<token>");
         }
-        for kind in ["web-launch-code", "voice-media-ticket"] {
+        for kind in ["web-launch-code", "voice-media-ticket", "attach-stream"] {
             if let Some(codes) = self.values.get(kind) {
                 for (index, code) in codes.iter().enumerate() {
                     s = s.replace(code, &format!("<{kind}-{}>", index + 1));

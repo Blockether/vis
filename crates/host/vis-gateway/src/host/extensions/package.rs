@@ -403,6 +403,35 @@ fn version_ok(version: &str) -> bool {
                 .any(|tag| suffix.strip_prefix(tag).is_some_and(number)))
 }
 
+const IGNORE_RULES: &str = "# Installed packages and private installer state.\n/*/\n/.*\n";
+
+/// Create the package store and append Git ignore rules. Existing rules stay.
+fn prepare_directory(destination: &Path) -> io::Result<()> {
+    let destination = create_dir(destination)?;
+    let ignore = destination.join(".gitignore");
+    let existing = match fs::symlink_metadata(&ignore) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(bad("Extension ignore rules must not be a symlink."));
+        }
+        Ok(_) => fs::read_to_string(&ignore)?,
+        Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    if existing.ends_with(IGNORE_RULES) {
+        return Ok(());
+    }
+    let separator = if existing.is_empty() || existing.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&ignore)?;
+    io::Write::write_all(&mut file, format!("{separator}{IGNORE_RULES}").as_bytes())
+}
+
 // Create a missing directory without following directory links in the store.
 fn create_dir(path: &Path) -> io::Result<PathBuf> {
     let path = std::path::absolute(path)?;
@@ -943,6 +972,9 @@ impl InstallHost<'_> {
             return Err(bad(
                 "The package contract does not match the installed or configured name.",
             ));
+        }
+        if let Some(destination) = store.parent().and_then(Path::parent) {
+            prepare_directory(destination)?;
         }
         let store = create_dir(store)?;
         let _lock = claim(&store)?;

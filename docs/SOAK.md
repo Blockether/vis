@@ -410,3 +410,44 @@ deleted file or event rows. These runs do not measure memory.
 | WebKit | `vis-micro`, churn | 52.1 | 64 | 1,496 / 1,536 / 1,536 (0.00) |
 | WebKit | `vis`, retained | 47.0 | 60 | 1,496 / 1,712 / 1,904 (+567.41) |
 | WebKit | `vis`, churn | 53.0 | 64 | 1,496 / 1,536 / 1,536 (0.00) |
+
+### Heap census
+
+Build a census package with `VIS_WEB_HEAP_CENSUS=1` and a separate
+`VIS_WEB_PACKAGE_OUT`. Serve it with `VIS_WEB_DIR` (or `VIS_WEB_FULL_DIR`)
+and run the churn with `VIS_SOAK_HEAP_CENSUS=1 VIS_SOAK_BATCH_CYCLES=280`.
+The census counts live gateway allocations by exact size up to 4 KiB.
+A census sample does not read `/metrics`. Its per-session reply grows with
+the number of deleted sessions and raises the Wasm high-water mark.
+
+Chrome 157.0.8103.80 ran three identical 280-cycle churn batches in each
+edition. The build was the page-owned gateway. The rows show the live
+heap and Wasm memory after each batch. Both editions gave the same block
+changes; full had 35 fewer live bytes.
+
+| Batch | Live bytes (micro) | Change | Live blocks | Wasm memory (micro / full) |
+| --- | ---: | ---: | ---: | --- |
+| Start | 923,417 | | 14,994 | 2,752,512 / 2,752,512 |
+| 1 | 958,393 | +34,976 | +280 | 2,752,512 / 2,752,512 |
+| 2 | 993,561 | +35,168 | +280 | 2,818,048 / 2,818,048 |
+| 3 | 1,003,641 | +10,080 | +280 | 2,818,048 / 2,818,048 |
+
+Each batch keeps 280 blocks of 36 bytes: one session ID for each deleted
+session, held as a key of the per-session usage map. The other change is
+that map's table. It moved to a 16 KiB size class in batch 1 and to a
+32 KiB class in batch 2. Batch 3 needs no new table and adds only the
+keys. Wasm memory grew by one 64 KiB page for the table in batch 2 and
+stayed flat in batch 3. The bound is one key and one table slot for each
+session that the boot creates. Native keeps the same row: the native test
+`usage_keeps_one_row_per_deleted_session` gives 841 rows and 30,276 key
+bytes for 841 sessions. The browser `/metrics` reply showed the same two
+numbers after the same 840 cycles and warm-up.
+
+The same census on `ff7c906e`, before `049fb7ab`, kept 215,062 bytes and
+7,784 blocks in the first batch. The largest classes were 1,960 blocks of
+40 bytes (seven per cycle), 1,120 blocks of 32 bytes (one per turn), 790
+blocks of 36 bytes and 3,920 blocks of 4 bytes. After `049fb7ab`, which
+settles cancelled sleeps and removes the live costs of deleted sessions,
+only the 280 usage keys stay. That older build ran the gateway in the
+Service Worker. Its second batch stopped with a 503 reply to a session
+delete.

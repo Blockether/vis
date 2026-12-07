@@ -2,16 +2,19 @@ import { createReadStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { readFile, stat } from "node:fs/promises";
 import { createServer } from "node:http";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const micro = new URL("../target/web/", import.meta.url);
-const full = new URL("../target/web-full/", import.meta.url);
+// A diagnostic package, such as a heap census build, can replace either directory.
+const directory = (name, fallback) => process.env[name]
+  ? pathToFileURL(process.env[name].replace(/\/?$/, "/")) : new URL(fallback, import.meta.url);
+const micro = directory("VIS_WEB_DIR", "../target/web/");
+const full = directory("VIS_WEB_FULL_DIR", "../target/web-full/");
 const media = new Map([
   ["html", "text/html; charset=utf-8"], ["js", "text/javascript"], ["wasm", "application/wasm"],
   ["mjs", "text/javascript"], ["gz", "application/gzip"], ["json", "application/json"],
   ["txt", "text/plain"], ["tiktoken", "application/octet-stream"],
 ]);
-const files = new Set(["index.html", "demo.js", "page.js", "page-update.js", "worker.js", "transport.js", "config.js",
+const files = new Set(["index.html", "demo.js", "page.js", "page-update.js", "worker.js", "transport.js", "config.js", "router.js", "route.js",
   "boot.js", "pkg/vis_wasm.js", "pkg/boot-assets.js", "storage.js", "storage-worker.js",
   "pkg/browser_storage.js", "pkg/browser_storage_bg.wasm",
   "pkg/browser_yaml.js", "pkg/browser_yaml_bg.wasm", "turns/vis_wasm.js", "turns/vis_wasm_bg.wasm",

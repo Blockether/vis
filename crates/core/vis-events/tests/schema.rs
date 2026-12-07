@@ -87,9 +87,20 @@ fn each_declared_kind_has_a_valid_wire_constructor() {
     let types = schema["$defs"]["session_event_type"]["oneOf"]
         .as_array()
         .unwrap();
-    assert_eq!(types.len(), Kind::ALL.len());
+    // These frames are sent by the attach writer, not stamped into the session log.
+    let attach = [
+        ("stream.ready", "stream_ready_payload"),
+        ("session.attached", "session_attached_payload"),
+        ("session.detail", "session_detail_payload"),
+    ];
+    assert_eq!(types.len(), Kind::ALL.len() + attach.len());
     for documented in types {
-        let kind = Kind::from_name(documented["const"].as_str().unwrap()).unwrap();
+        let name = documented["const"].as_str().unwrap();
+        if let Some((_, payload)) = attach.iter().find(|(frame, _)| *frame == name) {
+            assert_eq!(documented["x-vis-payload"], *payload);
+            continue;
+        }
+        let kind = Kind::from_name(name).unwrap();
         assert_eq!(documented["x-vis-payload"], kind.payload_schema());
         assert_eq!(
             documented["x-vis-turn-stream"] == true,
@@ -130,18 +141,17 @@ fn each_declared_kind_has_a_valid_wire_constructor() {
 }
 
 #[test]
-fn a_gap_is_a_valid_event_with_or_without_a_reset() {
-    for reset in [false, true] {
-        let gap = Event::gap(SID, 1, 2, reset);
-        let mut fields: Fields = gap.as_wire().as_object().unwrap().clone();
-        assert_schema("gateway.json", "session_event", gap.as_wire());
-        for key in ["schema", "seq", "ts", "session_id", "type"] {
-            fields.shift_remove(key);
-        }
-        assert_schema(
-            "gateway.json",
-            "event_elided_payload",
-            &Value::Object(fields),
-        );
+fn a_gap_has_no_rewind_cursor_and_matches_the_event_schema() {
+    let gap = Event::gap(SID, 1, 2);
+    assert!(gap.as_wire().get("cursor").is_none());
+    assert_schema("gateway.json", "session_event", gap.as_wire());
+    let mut fields: Fields = gap.as_wire().as_object().unwrap().clone();
+    for key in ["schema", "seq", "ts", "session_id", "type"] {
+        fields.shift_remove(key);
     }
+    assert_schema(
+        "gateway.json",
+        "event_elided_payload",
+        &Value::Object(fields),
+    );
 }

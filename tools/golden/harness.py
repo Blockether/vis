@@ -14,7 +14,9 @@ import uuid
 
 
 
-HOST, PORT = "127.0.0.1", 17890
+HOST, PORT = "127.0.0.1", int(os.getenv("VIS_GOLDEN_SHADOW_PORT", "17890"))
+if not 0 < PORT <= 65535 or PORT == 7890:
+    raise ValueError("Use a private loopback port other than 7890 for the recorder.")
 ROOT = Path(__file__).resolve().parents[2]
 
 

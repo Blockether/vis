@@ -265,7 +265,7 @@ it.each([
   {
     name: 'an interrupted form',
     status: 'running',
-    form: { error: 'java.lang.InterruptedException' },
+    form: { error: { type: 'vis/interrupted' } },
     outcome: 'cancelled',
   },
   { name: 'an unfinished form of an ended turn', status: 'failed', form: {}, outcome: 'cancelled' },

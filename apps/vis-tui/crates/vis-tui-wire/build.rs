@@ -44,14 +44,47 @@ const MODELS: &[(&str, &str, &[&str])] = &[
             "status",
             "live",
             "modified_at",
+            "created_at",
+            "favorite_rank",
             "runtime_id",
         ],
+    ),
+    (
+        "gateway.json",
+        "attach_entry",
+        &["session_id", "attach_id", "after", "epoch"],
+    ),
+    (
+        "gateway.json",
+        "attach_selector",
+        &["session_id", "attach_id"],
+    ),
+    (
+        "gateway.json",
+        "attach_response",
+        &["attached", "detached", "missing"],
+    ),
+    ("gateway.json", "attach_request", &["attach", "detach"]),
+    (
+        "gateway.json",
+        "stream_ready_payload",
+        &["stream_id", "epoch", "server_time_ms", "max_sessions"],
     ),
     ("gateway.json", "session_seq", &["seq"]),
     (
         "gateway.json",
         "session_create_request",
-        &["runtime_id", "root", "channel", "title", "idempotency_key"],
+        &[
+            "runtime_id",
+            "root",
+            "channel",
+            "title",
+            "idempotency_key",
+            "group_id",
+            "sources",
+            "extensions",
+            "tools",
+        ],
     ),
     (
         "gateway.json",
@@ -124,6 +157,7 @@ fn ty(docs: &BTreeMap<&str, Value>, doc: &str, node: &Value) -> (String, bool) {
         "boolean" => "bool".into(),
         "integer" if node["minimum"].as_i64().is_some_and(|min| min >= 0) => "u64".into(),
         "integer" => "i64".into(),
+        "number" => "f64".into(),
         "array" => {
             let (item, nullable) = ty(docs, doc, &node["items"]);
             assert!(!nullable, "array items must not be null");
@@ -141,10 +175,15 @@ fn read(path: &Path) -> Value {
 
 fn main() {
     let schemas = Path::new("../../../../contract/schema");
-    let docs: BTreeMap<_, _> = ["gateway.json", "runtime.json", "runtime-package.json"]
-        .into_iter()
-        .map(|name| (name, read(&schemas.join(name))))
-        .collect();
+    let docs: BTreeMap<_, _> = [
+        "gateway.json",
+        "runtime.json",
+        "runtime-package.json",
+        "activity.json",
+    ]
+    .into_iter()
+    .map(|name| (name, read(&schemas.join(name))))
+    .collect();
     let mut output = String::new();
     let gateway = &docs["gateway.json"];
     for (name, node) in [
@@ -153,10 +192,26 @@ fn main() {
             &gateway["$defs"]["handshake"]["properties"]["protocol"]["const"],
         ),
         (
+            "MIN_CLIENT_PROTOCOL",
+            &gateway["$defs"]["handshake"]["properties"]["min_client"]["const"],
+        ),
+        (
             "MIN_GATEWAY_PROTOCOL",
             &gateway["$defs"]["handshake"]["properties"]["min_gateway"]["const"],
         ),
         ("SSE_FRAME_MAX_BYTES", &gateway["x-vis-sse-frame-max-bytes"]),
+        (
+            "ATTACH_CONTROL_MAX_BYTES",
+            &gateway["x-vis-attach-limits"]["control_body_bytes"],
+        ),
+        (
+            "ATTACH_MAX_SESSIONS",
+            &gateway["$defs"]["stream_ready_payload"]["properties"]["max_sessions"]["const"],
+        ),
+        (
+            "ACTIVITY_PAGE_ROWS",
+            &docs["activity.json"]["$defs"]["projection"]["properties"]["history"]["x-vis-max-page-rows"],
+        ),
         (
             "RUNTIME_ID_MAX",
             &docs["runtime-package.json"]["$defs"]["runtime_id"]["maxLength"],
@@ -178,6 +233,14 @@ fn main() {
         .as_str()
         .unwrap();
     writeln!(output, "pub const HEALTH_OK: &str = {health_ok:?};").unwrap();
+    let unknown_lease = gateway["x-vis-client-lease"]["unknown_header"]
+        .as_str()
+        .unwrap();
+    writeln!(
+        output,
+        "pub const UNKNOWN_LEASE_HEADER: &str = {unknown_lease:?};"
+    )
+    .unwrap();
     let terminals: Vec<_> = gateway["$defs"]["session_event_type"]["oneOf"]
         .as_array()
         .unwrap()
@@ -193,6 +256,16 @@ fn main() {
     .unwrap();
     let defs = &gateway["$defs"];
     let variants = defs["session_event_type"]["oneOf"].as_array().unwrap();
+    let turn_stream: Vec<_> = variants
+        .iter()
+        .filter(|event| event["x-vis-turn-stream"] == true)
+        .filter_map(|event| event["const"].as_str())
+        .collect();
+    writeln!(
+        output,
+        "pub const TURN_STREAM_EVENTS: &[&str] = &{turn_stream:?};"
+    )
+    .unwrap();
     let waits: Vec<_> = variants
         .iter()
         .filter_map(|event| {
@@ -289,7 +362,7 @@ fn main() {
             let (mut ty, nullable) = ty(&docs, doc, value);
             if !required.is_some_and(|r| r.iter().any(|value| value == *field)) || nullable {
                 ty = format!("Option<{ty}>");
-                if name.ends_with("_request") {
+                if name.ends_with("_request") || name == "attach_entry" {
                     output.push_str("    #[serde(skip_serializing_if = \"Option::is_none\")]\n");
                 }
             }

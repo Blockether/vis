@@ -26,6 +26,24 @@ positions. A missing snap or a cell difference exits nonzero. Use an empty
 output directory for each run. A failed step writes `failure.txt` with the last
 screen, not a golden for that step.
 
+Add `--raw FILE` to save the PTY output bytes read by the scenario. The file
+must not exist. Set `TUIDIFF_RAW_OUTPUT=1` with the replay scripts to write
+`terminal.raw` in the output folder. Do not capture a private session.
+
+A PTY snap also records the cursor row, column and visibility. `compare`
+checks a visible cursor when both grids have one. Grids from the component
+exporters have no cursor.
+
+`tuidiff frames RAW` reads a raw capture. A frame is the bytes between
+`ESC[?2026h` and `ESC[?2026l`. The JSON report gives the frame count and
+sizes, frames that change nothing, screen clears, cell text and clears
+outside a frame, and cursor hide and show counts. `--list` prints the bytes
+and cell text of each frame. `--check steady` fails on a frame that changes
+nothing, on text or a clear outside a frame, on an open frame, and on a
+screen clear after the first frame. `--check resize` allows clears inside
+frames. `tuidiff screens RAW --cols C --rows R` prints the visible text after
+each frame that changes it. Use it to find a partial screen between two snaps.
+
 The emulator is Alacritty Terminal. `vt100` 0.18 handles indexed and RGB colors,
 wide characters and the alternate screen, but does not keep cell strikeout.
 Alacritty keeps strikeout and the reverse flag. It does not expose a per-cell
@@ -43,18 +61,24 @@ contains only ASCII letters, digits, hyphens, and underscores.
 | Step | Effect |
 | --- | --- |
 | `wait-text "text" [timeout-ms]` | Wait for exact visible text. The default timeout is 60 seconds. |
+| `wait-gone "text" [timeout-ms]` | Wait for text to disappear. First wait for it to appear if it can belong to a frame that has not painted yet. |
+| `wait-at ROW COL "text" [timeout-ms]` | Wait for text to start at a one-based cell. A negative row counts from the bottom. |
 | `wait-idle MS` | Wait until the PTY gives no output for `MS`, starting at this step. |
+| `wait-exit CODE MS` | Wait up to `MS` for the child to exit with `CODE`. This must be the last step. An exit-only script can omit snapshots. |
 | `keys C-x h` | Send a sequence of keys. Quote a token to type it literally. |
 | `paste "text"` | Send text in bracketed-paste mode if the app enabled it. |
 | `mouse click ROW COL` | Press and release the left button at one-based coordinates. |
+| `mouse click-marker CHAR` | Wait for one visible copy of the character and click its cell. |
+| `mouse press ROW COL` | Press the left button. Use `drag`, `release`, or `move` to send the other pointer events. |
+| `send-hex 1b 5b` | Send bytes as given. Use separate steps to split a terminal report. |
 | `mouse wheel-up ROW COL` | Send one upward wheel step. Use `wheel-down` or `wheel` for down. |
 | `resize COLS ROWS` | Change the emulator size and the PTY window size. |
 | `sleep MS` | Process terminal output and wait for `MS`. |
-| `snap NAME` | Save `NAME.json` and `NAME.txt`. |
+| `snap NAME [ROW COL "text" ...]` | Save `NAME.json` and `NAME.txt`. If the step has positions, capture when all positions match in the same frame. |
 
 Named keys include `Enter`, `Esc`, `Tab`, `BackTab`, `Backspace`, `Insert`,
 `Delete`, the four arrows, `PageUp`, `PageDown`, `Home`, `End`, and `F1` through
-`F12`. `C-x` sends a control key. `M-x` sends an Escape prefix. For example,
+`F12`. `C-x` sends a control key. `M-x` sends an Escape prefix. Use `M-S-Up` or `M-S-Down` for Shift+Meta arrows. For example,
 `keys "Enter" Enter` types the word `Enter` and then presses Enter.
 
 ## Gateway worlds
@@ -85,7 +109,11 @@ The replay does not compare the retry key that session creation generates for
 each process. It still compares the rest of that request body. An unrecorded
 request returns an error. SSE keeps the recorded bytes and order.
 Pass `--timing` to replay the recorded delays as well. A stream that did not
-close during recording stays open on replay.
+close during recording stays open on replay. Pass `--workspace DIR` to use
+`DIR` in place of the project root that the world recorded (the `root` of
+its project or session creation request). The client sends its canonical
+working directory, so the recorded root can differ on another host. The
+replay scripts pass the canonical `TUIDIFF_WORKSPACE`.
 
 ## Replay runs
 

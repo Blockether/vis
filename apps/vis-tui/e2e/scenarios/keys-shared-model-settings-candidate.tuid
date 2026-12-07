@@ -1,0 +1,16 @@
+# Apply the scoped settings and check the footer after each reply.
+wait-text "Scratch pad" 120000
+wait-text "cycle 1/2 C-x m m" 15000
+wait-idle 500
+keys C-x m m
+release 1
+wait-text "cycle 2/2 C-x m m" 15000
+wait-idle 500
+keys C-x m r
+wait-text "reasoning: deep" 15000
+sleep 850
+snap reasoning-setting
+keys C-x m t
+wait-text "thinking: omitted" 15000
+sleep 850
+snap thinking-setting

@@ -106,8 +106,7 @@ pub trait Tools {
     fn cancelled_activity(&self, _run: &Run, _iteration: u64, _index: usize) -> Option<Value> {
         None
     }
-    /// A formatted display copy of the source before the block runs. Use only a
-    /// worker that is already running; do not start one to format a block.
+    /// Format the display copy before the block runs. Do not execute the form.
     fn display_source(&self, _call: &Invocation) -> LocalFuture<'_, Option<String>> {
         Box::pin(async { None })
     }
@@ -1255,7 +1254,7 @@ impl<P: Policy> Driver<'_, P> {
                     return Ok(false);
                 };
                 let mut result = result;
-                if result.display_code.is_none() {
+                if !result.fatal && result.display_code.is_none() {
                     result.display_code = formatted;
                 }
                 result

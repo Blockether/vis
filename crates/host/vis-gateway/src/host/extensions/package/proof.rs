@@ -238,3 +238,27 @@ fn a_saved_disable_marker_does_not_change_the_active_link() {
     fs::remove_file(container.join(".disabled")).unwrap();
     assert!(!disabled(&container));
 }
+
+#[test]
+fn the_store_keeps_installed_packages_out_of_git_as_vis_does() {
+    let root = Scratch(
+        create_dir(
+            &env::temp_dir()
+                .canonical()
+                .unwrap()
+                .join(format!("vis-ignore-{}", std::process::id())),
+        )
+        .unwrap(),
+    );
+    let destination = root.0.join(".vis/extensions");
+    prepare_directory(&destination).unwrap();
+    let ignore = destination.join(".gitignore");
+    assert_eq!(fs::read_to_string(&ignore).unwrap(), IGNORE_RULES);
+    fs::write(&ignore, "own-rule").unwrap();
+    prepare_directory(&destination).unwrap();
+    prepare_directory(&destination).unwrap();
+    assert_eq!(
+        fs::read_to_string(&ignore).unwrap(),
+        format!("own-rule\n{IGNORE_RULES}")
+    );
+}

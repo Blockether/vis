@@ -283,6 +283,11 @@ pub trait Store {
         self.session_get(id)
     }
 
+    /// Read all descendants of the roots, before the core publishes a delete fence.
+    fn session_delete_scope(&self, roots: Vec<String>) -> StoreFuture<'_, Vec<String>> {
+        Box::pin(async move { Ok(roots) })
+    }
+
     store_methods! {
         automations() -> Vec<crate::automation::Automation>;
         automation_get(id: String) -> Option<crate::automation::Automation>;

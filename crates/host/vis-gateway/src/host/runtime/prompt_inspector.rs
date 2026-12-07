@@ -308,6 +308,10 @@ impl Installed {
                     policy.read_write.iter().chain(&policy.read_only),
                 );
                 input.extension_projects = guidance_index(&grant.scope, &policy, projects.iter());
+                input.root_inventory = root_inventory(
+                    &grant.scope,
+                    policy.read_write.iter().chain(&policy.read_only),
+                );
             }
             input.standing_baseline = standing.clone();
             (input, standing.unwrap_or_default())
@@ -427,6 +431,38 @@ fn guidance_index<'a>(
                 root: shown_path(root, home),
                 path: shown_path(&path, home),
             })
+        })
+        .collect()
+}
+
+/// Guidance facts of each other filesystem root, like the pinned disk-only
+/// root estimate: `AGENTS.md` first, then `CLAUDE.md`. Contents never leave.
+fn root_inventory<'a>(
+    scope: &vis_tools_native::Scope,
+    roots: impl Iterator<Item = &'a PathBuf>,
+) -> Vec<Value> {
+    let home = Some(scope.home.as_path());
+    let mut seen = BTreeSet::new();
+    roots
+        .filter(|root| **root != scope.workspace && seen.insert(*root))
+        .map(|root| {
+            let file = ["AGENTS.md", "CLAUDE.md"]
+                .into_iter()
+                .map(|name| root.join(name))
+                .find(|path| path.is_file());
+            let guidance = file.map_or_else(
+                || serde_json::json!({"status":"missing"}),
+                |path| {
+                    guidance_text(&path).map_or_else(
+                        || serde_json::json!({"status":"error"}),
+                        |text| {
+                            serde_json::json!({"status":"available","path":shown_path(&path, home),
+                                "tokens":vis_engine::request_health::estimate_text(&text)})
+                        },
+                    )
+                },
+            );
+            serde_json::json!({"path":shown_path(root, home),"guidance":guidance})
         })
         .collect()
 }

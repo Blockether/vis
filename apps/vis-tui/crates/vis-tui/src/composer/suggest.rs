@@ -16,11 +16,15 @@ pub fn clamp(index: usize, delta: isize, total: usize) -> usize {
         .min(total.saturating_sub(1))
 }
 
-fn command_name(command: &Value) -> &str {
+pub fn command_name(command: &Value) -> &str {
     command["slash/name"]
         .as_str()
+        .or(command["name"].as_str())
         .or(command["id"].as_str())
         .unwrap_or_default()
+        .trim()
+        .trim_start_matches('/')
+        .trim_start()
 }
 fn string<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or_default()
@@ -118,7 +122,7 @@ pub fn slash(text: &str, commands: &[Value], selected: usize, limit: usize) -> V
         .iter()
         .filter_map(|cmd| {
             let name = command_name(cmd);
-            if q.is_empty() && name.starts_with("skill:") {
+            if name.is_empty() || (q.is_empty() && name.starts_with("skill:")) {
                 return None;
             }
             let label = string(cmd, "label");
@@ -142,7 +146,11 @@ pub fn slash(text: &str, commands: &[Value], selected: usize, limit: usize) -> V
             usage: usage(cmd),
             selected: i == index,
             path: None,
-            description: string(cmd, "label").to_owned(),
+            description: cmd["label"]
+                .as_str()
+                .or(cmd["doc"].as_str())
+                .unwrap_or_default()
+                .into(),
         })
         .collect()
 }

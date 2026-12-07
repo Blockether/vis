@@ -21,7 +21,8 @@ await stamp("storage-worker.js", "/* STORE_WASM_PINS */ null", {
 // A storage-only or boot-only change must install a new gateway Worker too.
 const bundle = createHash("sha256")
   .update(await readFile(join(dir, "pkg/boot-assets.js")))
-  .update(await readFile(join(dir, "storage-worker.js"))).digest("hex");
-for (const entry of ["worker.js", "turn-worker.js"]) {
-  await appendFile(join(dir, entry), `\n// Wasm generation: ${bundle}\n`);
-}
+  .update(await readFile(join(dir, "storage-worker.js")))
+  .update(await readFile(join(dir, "turn-worker.js")))
+  .update(await readFile(join(dir, "worker.js")))
+  .update(await readFile(join(dir, "worker-host.js"))).digest("hex");
+await appendFile(join(dir, "router.js"), `\n// Gateway generation: ${bundle}\n`);

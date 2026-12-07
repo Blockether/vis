@@ -17,8 +17,8 @@ fn checked(id: &str) -> io::Result<&str> {
     Ok(id)
 }
 
-pub(super) fn runtime(globals: &Globals, args: &Arguments) -> io::Result<Output> {
-    let home = Options::new(globals, args)?.home;
+/// The configuration of the current folder.
+fn read_config(home: &std::path::Path) -> io::Result<(tokio::runtime::Runtime, Config)> {
     let root = std::env::current_dir()?.canonicalize()?;
     let text = |path: &std::path::Path| {
         path.to_str()
@@ -26,7 +26,7 @@ pub(super) fn runtime(globals: &Globals, args: &Arguments) -> io::Result<Output>
             .ok_or_else(|| argument("Use a UTF-8 path."))
     };
     let paths = ConfigPaths {
-        home: text(&home)?,
+        home: text(home)?,
         root: Some(text(&root)?),
     };
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -39,36 +39,46 @@ pub(super) fn runtime(globals: &Globals, args: &Arguments) -> io::Result<Output>
             ConfigSources::default(),
         ))
         .map_err(|error| io::Error::other(error.to_string()))?;
-    if let Some(id) = args.value("id") {
-        let id = checked(id)?.to_owned();
-        rt.block_on(config.update(Tier::State, |raw| {
-            if !raw.is_object() {
-                *raw = json!({});
-            }
-            if let Some(map) = raw.as_object_mut() {
-                map.insert("runtime".into(), json!(id));
-            }
-        }))
-        .map_err(|error| io::Error::other(error.to_string()))?;
-        return Ok(Output::stdout(format!("{id}\n")));
-    }
+    Ok((rt, config))
+}
+
+/// The runtime for new sessions and where it comes from: `flag`, `config` or `default`.
+pub(super) fn selected(globals: &Globals, args: &Arguments) -> io::Result<(String, &'static str)> {
     let flag = globals.runtime.clone().or_else(|| {
         std::env::var("VIS_RUNTIME")
             .ok()
             .filter(|id| !id.trim().is_empty())
     });
-    let (id, source) = if let Some(id) = flag {
-        (checked(&id)?.to_owned(), "flag")
+    if let Some(id) = flag {
+        return Ok((checked(&id)?.to_owned(), "flag"));
+    }
+    let (_, config) = read_config(&Options::new(globals, args)?.home)?;
+    let source = if config.raw().get("runtime").is_some() {
+        "config"
     } else {
-        let source = if config.raw().get("runtime").is_some() {
-            "config"
-        } else {
-            "default"
-        };
-        let id = config
-            .runtime()
-            .map_err(|_| argument("Invalid runtime ID in the configuration."))?;
-        (id, source)
+        "default"
     };
-    Ok(Output::stdout(format!("{id} ({source})\n")))
+    let id = config
+        .runtime()
+        .map_err(|_| argument("Invalid runtime ID in the configuration."))?;
+    Ok((id, source))
+}
+
+pub(super) fn runtime(globals: &Globals, args: &Arguments) -> io::Result<Output> {
+    let Some(id) = args.value("id") else {
+        let (id, source) = selected(globals, args)?;
+        return Ok(Output::stdout(format!("{id} ({source})\n")));
+    };
+    let id = checked(id)?.to_owned();
+    let (rt, config) = read_config(&Options::new(globals, args)?.home)?;
+    rt.block_on(config.update(Tier::State, |raw| {
+        if !raw.is_object() {
+            *raw = json!({});
+        }
+        if let Some(map) = raw.as_object_mut() {
+            map.insert("runtime".into(), json!(id));
+        }
+    }))
+    .map_err(|error| io::Error::other(error.to_string()))?;
+    Ok(Output::stdout(format!("{id}\n")))
 }

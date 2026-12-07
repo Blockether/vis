@@ -1,11 +1,11 @@
 {
   "format": 1,
   "engine": {
-    "build": "5cfd5c3e384a",
-    "commit": "5cfd5c3e384a48f8ecee9da551a8ceb111bc3116",
-    "min_client": 23,
-    "min_gateway": 22,
-    "protocol": 23,
+    "build": "933c7ef1842a",
+    "commit": "933c7ef1842aeb4a6e240afa77d8e766e08e2572",
+    "min_client": 24,
+    "min_gateway": 24,
+    "protocol": 24,
     "version": "dev"
   },
   "require_token": false,
@@ -21,10 +21,10 @@
           "content-type": "application/json",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "${client_pid}",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "${token}",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "body": {
           "kind": "tui-client"
@@ -44,10 +44,10 @@
           "content-type": "application/json",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "<pid-1>",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "<token>",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "method": "POST",
         "path": "/v1/clients"
@@ -78,9 +78,9 @@
               "port": "<port-1>",
               "protocol": {
                 "build": "<engine-build>",
-                "min_client": 23,
-                "min_gateway": 22,
-                "protocol": 23,
+                "min_client": 24,
+                "min_gateway": 24,
+                "protocol": 24,
                 "version": "<engine-version>"
               },
               "require_token": false,
@@ -134,10 +134,10 @@
           "x-vis-client": "vis-tui",
           "x-vis-client-id": "${lease}",
           "x-vis-client-pid": "${client_pid}",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "${token}",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         }
       },
       "sent": {
@@ -148,10 +148,10 @@
           "x-vis-client": "vis-tui",
           "x-vis-client-id": "<uuid-1>",
           "x-vis-client-pid": "<pid-1>",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "<token>",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "method": "GET",
         "path": "/v1/capabilities"
@@ -166,12 +166,12 @@
             "attachment_update_event": "turn.attachment_updated",
             "compatibility": {
               "behind": null,
-              "client_min_gateway": 22,
+              "client_min_gateway": 24,
               "client_name": "vis-tui",
-              "client_protocol": 23,
-              "client_version": "0.8.8",
-              "gateway_min_client": 23,
-              "gateway_protocol": 23,
+              "client_protocol": 24,
+              "client_version": "0.9.2",
+              "gateway_min_client": 24,
+              "gateway_protocol": 24,
               "gateway_version": "<engine-version>",
               "is_compatible": true,
               "reason": "ok",
@@ -697,9 +697,9 @@
             "owner_turn_wait": true,
             "protocol": {
               "build": "<engine-build>",
-              "min_client": 23,
-              "min_gateway": 22,
-              "protocol": 23,
+              "min_client": 24,
+              "min_gateway": 24,
+              "protocol": 24,
               "version": "<engine-version>"
             },
             "session_create_client_extensions": true,
@@ -744,9 +744,9 @@
           "content-type": "application/json",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "${client_pid}",
-          "x-vis-client-version": "0.8.8",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-client-version": "0.9.2",
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "body": {
           "kind": "python-sdk",
@@ -764,9 +764,9 @@
           "content-type": "application/json",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "<pid-1>",
-          "x-vis-client-version": "0.8.8",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-client-version": "0.9.2",
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "method": "POST",
         "path": "/v1/clients"
@@ -818,10 +818,10 @@
           "x-vis-client": "vis-tui",
           "x-vis-client-id": "gone",
           "x-vis-client-pid": "${client_pid}",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "${token}",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         }
       },
       "sent": {
@@ -832,10 +832,10 @@
           "x-vis-client": "vis-tui",
           "x-vis-client-id": "gone",
           "x-vis-client-pid": "<pid-1>",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "<token>",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "method": "GET",
         "path": "/v1/capabilities"
@@ -850,12 +850,12 @@
             "attachment_update_event": "turn.attachment_updated",
             "compatibility": {
               "behind": null,
-              "client_min_gateway": 22,
+              "client_min_gateway": 24,
               "client_name": "vis-tui",
-              "client_protocol": 23,
-              "client_version": "0.8.8",
-              "gateway_min_client": 23,
-              "gateway_protocol": 23,
+              "client_protocol": 24,
+              "client_version": "0.9.2",
+              "gateway_min_client": 24,
+              "gateway_protocol": 24,
               "gateway_version": "<engine-version>",
               "is_compatible": true,
               "reason": "ok",
@@ -1381,9 +1381,9 @@
             "owner_turn_wait": true,
             "protocol": {
               "build": "<engine-build>",
-              "min_client": 23,
-              "min_gateway": 22,
-              "protocol": 23,
+              "min_client": 24,
+              "min_gateway": 24,
+              "protocol": 24,
               "version": "<engine-version>"
             },
             "session_create_client_extensions": true,
@@ -1431,10 +1431,10 @@
           "authorization": "Bearer ${token}",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "${client_pid}",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "${token}",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         }
       },
       "sent": {
@@ -1444,10 +1444,10 @@
           "authorization": "Bearer <token>",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "<pid-1>",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "<token>",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "method": "DELETE",
         "path": "/v1/clients/<uuid-1>"
@@ -1471,9 +1471,9 @@
               "port": "<port-1>",
               "protocol": {
                 "build": "<engine-build>",
-                "min_client": 23,
-                "min_gateway": 22,
-                "protocol": 23,
+                "min_client": 24,
+                "min_gateway": 24,
+                "protocol": 24,
                 "version": "<engine-version>"
               },
               "require_token": false,
@@ -1526,10 +1526,10 @@
           "authorization": "Bearer ${token}",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "${client_pid}",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "${token}",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         }
       },
       "sent": {
@@ -1539,10 +1539,10 @@
           "authorization": "Bearer <token>",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "<pid-1>",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "<token>",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "method": "DELETE",
         "path": "/v1/clients/<uuid-1>"
@@ -1566,9 +1566,9 @@
               "port": "<port-1>",
               "protocol": {
                 "build": "<engine-build>",
-                "min_client": 23,
-                "min_gateway": 22,
-                "protocol": 23,
+                "min_client": 24,
+                "min_gateway": 24,
+                "protocol": 24,
                 "version": "<engine-version>"
               },
               "require_token": false,

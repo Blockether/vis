@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -16,6 +17,7 @@ pub(crate) struct Target {
     authority: String,
     prefix: String,
     pub(crate) port: u16,
+    attach: RefCell<Option<TcpStream>>,
 }
 
 fn invalid(reason: &'static str) -> io::Error {
@@ -58,6 +60,7 @@ impl Target {
                 format!("/{prefix}")
             },
             port,
+            attach: RefCell::default(),
         })
     }
 
@@ -141,7 +144,22 @@ impl Target {
         } else {
             stream.write_all(b"\r\n")?;
         }
-        receive(BufReader::new(stream), req)
+        let retained = if req.sse_keep_open {
+            if req.method != "GET" || req.path != "/v1/attach" || req.sse_until != ["stream.ready"]
+            {
+                return Err(invalid(
+                    "only an attach ready read can keep its stream open",
+                ));
+            }
+            Some(stream.try_clone()?)
+        } else {
+            None
+        };
+        let reply = receive(BufReader::new(stream), req)?;
+        if reply.body.get("stopped").and_then(Value::as_bool) == Some(true) && retained.is_some() {
+            self.attach.replace(retained);
+        }
+        Ok(reply)
     }
 }
 

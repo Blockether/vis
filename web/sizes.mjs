@@ -9,9 +9,8 @@ const base = process.env.VIS_WEB_PACKAGE_OUT ? pathToFileURL(resolve(process.env
 const { boot, routes } = await import(new URL("pkg/boot-assets.js", base));
 
 const files = [`pkg/${boot}`, "pkg/boot-assets.js", "pkg/vis_wasm.js", "boot.js", "index.html", "demo.js",
-  "page.js", "worker.js", "worker-host.js", "config.js", "transport.js", "storage.js"];
-if (full) files.push("inference-host.js", "inference-page.js", "speech-catalog.js", "inference/catalog.js", "voice-host.js",
-  "decision-body.js", "inference/gliner-pin.js");
+  "page.js", "router.js", "route.js", "worker.js", "worker-host.js", "config.js", "transport.js", "storage.js"];
+if (full) files.push("inference-host.js");
 const lazy = ["storage-worker.js", "pkg/browser_storage.js", "pkg/browser_storage_bg.wasm",
   "sqlite/index.mjs", "sqlite/sqlite3.wasm", "pkg/browser_yaml.js", "pkg/browser_yaml_bg.wasm"];
 const turns = [`pkg/${routes}`, "turns/vis_wasm.js", "turns/vis_wasm_bg.wasm", "turn-worker.js", "runtime-socket.js",
@@ -39,7 +38,8 @@ if (totals[1] > limit) process.exitCode = 1;
 if (full && process.argv.includes("--inference")) {
   const lock = JSON.parse(await readFile(new URL("onnxruntime.lock.json", import.meta.url)));
   const manifest = JSON.parse(await readFile(new URL("inference/manifest.json", base)));
-  const names = ["inference-worker.js", "decision-registry.js", "gliner.js", "voice-page.js", "voice-worklet.js", "voice-clips.js", "model-store.js", "ort.js", "laya.js",
+  const names = ["inference-page.js", "speech-catalog.js", "inference/catalog.js", "voice-host.js",
+    "decision-body.js", "inference/gliner-pin.js", "inference-worker.js", "decision-registry.js", "gliner.js", "voice-page.js", "voice-worklet.js", "voice-clips.js", "model-store.js", "ort.js", "laya.js",
     "inference/decisions/browser_decisions.js", "inference/decisions/browser_decisions_bg.wasm", "piper.js", "pocket.js", "parakeet.js", "parakeet-fbank.js", "vibevoice.js", "wave.js",
     "inference/manifest.json", "inference/ort/LICENSE", ...Object.keys(lock.files).map(name => `inference/ort/${name}`),
     ...Object.keys(manifest.espeak).map(name => `inference/espeak/${name}`)];

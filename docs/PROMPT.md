@@ -22,7 +22,7 @@ characters before that normalization. The three message lengths are 2,133,
 | 2c | Extension project guidance index | Active extension project roots with guidance | — | Native lists approved loose extension projects after the session admits their workers. It does not read their guidance contents. Reviewed packages do not store the original project path. |
 | 3a | Built-in tools and rules | Active built-in extension returns text; common then role-specific | 2,141 | Native adds the available shell, Council and role guides from the runtime presentation or the host. A disabled feature does not add its guide. Guest session history tools are not available. |
 | 3b | Extension: name (optional audience) | Each active extension with non-blank text, common then role-specific | — | Native reads approved package declarations and runtime callbacks. Inspection reads the last evaluated text or the active declarations without calling the worker. |
-| 3c | `Sandbox and <runtime display name> runtime` | Selected runtime supplies capabilities | 332 | Runtime package. Inspection uses validated `prompt_sections` capabilities from a live or retained worker, or the descriptor text before binding. The worker does not replace the descriptor core. |
+| 3c | `Sandbox and <runtime display name> runtime` | Selected runtime supplies capabilities | 332 | Runtime package. Inspection uses validated `prompt_sections` capabilities from a live or retained worker, or the descriptor text before binding. The worker does not replace the descriptor core. The worker lists each bound attachment shim; native replay matches the 332 bytes. |
 | 4 | Session and environment context | Rendered standing context | 591 | Different rendering and host facts. Native records confirmed access, environment and Council scope. The native project digest does not infer a package-owned language. Browser reports its own facts. |
 
 Host additions come from actual files, settings, packages and session
@@ -36,8 +36,9 @@ rewrite a system prefix already sent. The staged workers do not advertise `promp
 fixture checks this path with an opted-in package.
 
 In native replay, the first three parts match the recorded bytes: 12, 1,246
-and 848. The installed package supplies 227 sandbox bytes. The normalized
-standing part has 383 bytes from the real jailed session.
+and 848. The sandbox part matches its 332 bytes. The Foundation part has
+1,388 bytes and the normalized standing part 444 bytes from the real jailed
+session. See [the field table](DIVERGENCE.md#native-prompt-replay-with-the-bound-attachment-shim).
 
 The prompt also labels `User requests` on conversation messages. The
 request estimate attributes parts in order, groups by label and optional path,

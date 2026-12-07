@@ -1,0 +1,26 @@
+# Open the model picker from the chip and select a model.
+wait-text "Scratch pad" 120000
+wait-text "cycle 1/2 C-x m m" 15000
+wait-idle 500
+mouse click 39 15
+wait-text "router default" 15000
+mouse move 10 150
+wait-idle 500
+snap model-picker
+mouse click 20 57
+keys Enter
+wait-text "cycle 2/2 C-x m m" 15000
+mouse move 10 150
+wait-idle 500
+snap model-selected
+# The settings change in both clients. The reference keeps stale chip text.
+mouse click 39 81
+mouse move 10 150
+sleep 850
+wait-idle 500
+snap reasoning-click
+mouse click 39 114
+mouse move 10 150
+sleep 850
+wait-idle 500
+snap thinking-click

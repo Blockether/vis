@@ -1,8 +1,8 @@
 {
   "vis-agent": {
-    "files": 18,
-    "loc": 4336,
-    "branches": 934
+    "files": 20,
+    "loc": 5217,
+    "branches": 1118
   },
   "vis-cli": {
     "files": 3,
@@ -11,7 +11,7 @@
   },
   "vis-codec": {
     "files": 8,
-    "loc": 1515,
+    "loc": 1525,
     "branches": 453
   },
   "vis-config": {
@@ -21,48 +21,48 @@
   },
   "vis-contract": {
     "files": 4,
-    "loc": 434,
+    "loc": 436,
     "branches": 28
   },
   "vis-core": {
-    "files": 98,
-    "loc": 29905,
-    "branches": 5978
+    "files": 99,
+    "loc": 30238,
+    "branches": 6062
   },
   "vis-engine": {
     "files": 20,
-    "loc": 7248,
-    "branches": 1205
+    "loc": 7254,
+    "branches": 1207
   },
   "vis-events": {
-    "files": 9,
-    "loc": 1669,
-    "branches": 219
+    "files": 13,
+    "loc": 3075,
+    "branches": 416
   },
   "vis-events-native": {
     "files": 2,
-    "loc": 609,
-    "branches": 122
+    "loc": 723,
+    "branches": 149
   },
   "vis-gateway": {
-    "files": 136,
-    "loc": 41706,
-    "branches": 7971
+    "files": 139,
+    "loc": 43253,
+    "branches": 8329
   },
   "vis-golden": {
     "files": 7,
-    "loc": 2550,
-    "branches": 740
+    "loc": 2644,
+    "branches": 775
   },
   "vis-guest": {
     "files": 12,
-    "loc": 2215,
+    "loc": 2221,
     "branches": 267
   },
   "vis-guest-native": {
-    "files": 16,
-    "loc": 3393,
-    "branches": 782
+    "files": 17,
+    "loc": 3638,
+    "branches": 805
   },
   "vis-inference-catalog": {
     "files": 1,
@@ -106,13 +106,13 @@
   },
   "vis-providers": {
     "files": 21,
-    "loc": 8255,
-    "branches": 1473
+    "loc": 8270,
+    "branches": 1477
   },
   "vis-providers-native": {
     "files": 16,
-    "loc": 4895,
-    "branches": 956
+    "loc": 4904,
+    "branches": 958
   },
   "vis-schema": {
     "files": 9,
@@ -121,8 +121,8 @@
   },
   "vis-store-sqlite": {
     "files": 26,
-    "loc": 7643,
-    "branches": 1787
+    "loc": 7689,
+    "branches": 1794
   },
   "vis-testkit": {
     "files": 1,
@@ -140,13 +140,13 @@
     "branches": 653
   },
   "vis-wasm": {
-    "files": 47,
-    "loc": 11622,
-    "branches": 1871
+    "files": 48,
+    "loc": 11849,
+    "branches": 1909
   },
   "xtask": {
-    "files": 12,
-    "loc": 3486,
-    "branches": 713
+    "files": 13,
+    "loc": 3562,
+    "branches": 728
   }
 }

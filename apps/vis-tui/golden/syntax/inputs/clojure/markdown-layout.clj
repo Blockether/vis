@@ -2,7 +2,7 @@
    so source / patch alignment survives."
   #{"text" "plain" "output" "log"})
 
-(def ^:private ^com.blockether.vis.render.BoundedCache folded-code-cache
+(def ^:private ^acme.render.BoundedCache folded-code-cache
   "Bounded access-order cache for the ANSI-fold stage. Layout used to split and
    rescan every ANSI row on each projection; keeping the width-dependent string
    segments avoids that O(lines) pass."

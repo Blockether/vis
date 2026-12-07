@@ -28,25 +28,23 @@ function installed(registration, script) {
 }
 
 /** Drain or park active turns before the caller reloads the document. */
-export async function prepareReload(send, problem, token, options = { timeout_ms: 5000, grace_ms: 2000 }) {
+export async function prepareReload(handoff, problem, token, options = { timeout_ms: 5000, grace_ms: 2000 }) {
   const response = await fetch("/v1/admin/drain", {method: "POST", headers: {
-    authorization: `Bearer ${token}`, "x-vis-protocol": "23", "content-type": "application/json",
+    authorization: `Bearer ${token}`, "x-vis-protocol": "24", "content-type": "application/json",
   }, body: JSON.stringify(options)});
   if (!response.ok || (await response.json()).running !== 0) {
     throw problem("gateway-busy", "The gateway did not finish its active turns.");
   }
-  const worker = navigator.serviceWorker.controller;
-  if (!worker) throw problem("gateway-unavailable", "No gateway worker controls this page.");
-  await send(worker, { type: "vis-handoff", token });
+  await handoff(token);
 }
 
 // An installed Worker waits until the current gateway has saved its writes.
-export async function requestUpdate(workers, registration, script, token, send, update) {
+export async function requestUpdate(registration, script, handoff, update) {
   if (update) await registration.update();
   await installed(registration, script);
   const next = registration.waiting;
   if (next?.scriptURL !== script) return;
-  await send(workers.controller, { type: "vis-handoff", token }, [], 30_000);
+  await handoff();
   next.postMessage({ type: "vis-activate" });
   return next;
 }

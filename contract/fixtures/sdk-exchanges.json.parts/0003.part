@@ -1,146 +1,3 @@
-                      "is_opt_in":
-                      {
-                        "type": "boolean"
-                      },
-                      "is_sample_ready":
-                      {
-                        "type": "boolean"
-                      },
-                      "license":
-                      {
-                        "type": "string"
-                      },
-                      "model":
-                      {
-                        "$ref": "#/components/schemas/capability_speech_model"
-                      },
-                      "is_sample_preparable":
-                      {
-                        "type": "boolean"
-                      },
-                      "source_url":
-                      {
-                        "type": "string"
-                      },
-                      "label":
-                      {
-                        "type": "string"
-                      },
-                      "clip_text":
-                      {
-                        "type": "string"
-                      },
-                      "id":
-                      {
-                        "type": "string"
-                      },
-                      "notice":
-                      {
-                        "type": "string"
-                      },
-                      "is_imported":
-                      {
-                        "type": "boolean"
-                      },
-                      "language":
-                      {
-                        "type": "string"
-                      }
-                    },
-                    "required": ["id","label"],
-                    "type": "object"
-                  },
-                  "session_archive_request":
-                  {
-                    "properties":
-                    {
-                      "root":
-                      {
-                        "type": "string"
-                      },
-                      "ids":
-                      {
-                        "items":
-                        {
-                          "type": "string"
-                        },
-                        "type": "array"
-                      },
-                      "dry_run":
-                      {
-                        "type": "boolean"
-                      },
-                      "project_id":
-                      {
-                        "type": "string"
-                      },
-                      "loose":
-                      {
-                        "type": "boolean"
-                      }
-                    },
-                    "anyOf": [
-                      {
-                        "required": ["root"]
-                      },
-                      {
-                        "required": ["project_id"]
-                      },
-                      {
-                        "required": ["ids"]
-                      }],
-                    "type": "object"
-                  },
-                  "task_log":
-                  {
-                    "$ref": "#/components/schemas/schema.task/$defs/log"
-                  },
-                  "project_create":
-                  {
-                    "properties":
-                    {
-                      "root":
-                      {
-                        "type": "string"
-                      },
-                      "owner_id":
-                      {
-                        "type": "string"
-                      },
-                      "name":
-                      {
-                        "type": "string"
-                      },
-                      "color":
-                      {
-                        "type": "string"
-                      }
-                    },
-                    "required": ["name"],
-                    "type": "object"
-                  },
-                  "provider_limits":
-                  {
-                    "properties":
-                    {
-                      "report":
-                      {
-                        "$ref": "#/components/schemas/schema.provider/$defs/report"
-                      }
-                    },
-                    "required": ["report"],
-                    "type": "object"
-                  },
-                  "push_event_type":
-                  {
-                    "enum": ["turn.end"]
-                  },
-                  "voice_playback_payload":
-                  {
-                    "properties":
-                    {
-                      "voice_session_id":
-                      {
                         "type": "string",
                         "format": "uuid"
                       },
@@ -332,6 +189,7 @@
                       "author_session_id":
                       {
                         "minLength": 1,
+                        "maxLength": 1024,
                         "type": "string"
                       },
                       "reply_required":
@@ -352,10 +210,12 @@
                       },
                       "content":
                       {
+                        "maxLength": 1048576,
                         "type": "string"
                       },
                       "title":
                       {
+                        "maxLength": 1048576,
                         "type": ["string","null"]
                       },
                       "entries":
@@ -370,11 +230,16 @@
                       },
                       "source":
                       {
+                        "maxLength": 1024,
                         "type": "string"
                       }
                     },
                     "required": ["entry_id","thread_id","author_session_id","source","content"],
                     "type": "object",
+                    "additionalProperties":
+                    {
+                      "$ref": "#/components/schemas/turn_start_data"
+                    },
                     "description": "The Council entry that started the turn. The note is plain text for display; content is the full entry."
                   },
                   "turn_execution_terminal_status":
@@ -1589,6 +1454,39 @@
                     "type": "object",
                     "additionalProperties": false
                   },
+                  "attach_response":
+                  {
+                    "properties":
+                    {
+                      "attached":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/attach_selector"
+                        },
+                        "type": "array"
+                      },
+                      "detached":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/attach_session_id"
+                        },
+                        "type": "array"
+                      },
+                      "missing":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/attach_session_id"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": ["attached","detached","missing"],
+                    "type": "object",
+                    "additionalProperties": false
+                  },
                   "council_entry_page":
                   {
                     "$ref": "#/components/schemas/schema.council/$defs/entry_page"
@@ -1715,6 +1613,33 @@
                     },
                     "required": ["_pid","_producer","_store"],
                     "type": "object"
+                  },
+                  "stream_ready_payload":
+                  {
+                    "properties":
+                    {
+                      "epoch":
+                      {
+                        "$ref": "#/components/schemas/attach_epoch"
+                      },
+                      "stream_id":
+                      {
+                        "$ref": "#/components/schemas/attach_stream_id"
+                      },
+                      "max_sessions":
+                      {
+                        "const": 32,
+                        "type": "integer"
+                      },
+                      "server_time_ms":
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": ["stream_id","epoch","server_time_ms","max_sessions"],
+                    "type": "object",
+                    "additionalProperties": false
                   },
                   "schema.content":
                   {
@@ -3996,6 +3921,85 @@
                     },
                     "required": ["calls"],
                     "type": "object",
+                    "additionalProperties": false
+                  },
+                  "session_attached_payload":
+                  {
+                    "else":
+                    {
+                      "required": ["missed"]
+                    },
+                    "properties":
+                    {
+                      "seq":
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "epoch":
+                      {
+                        "$ref": "#/components/schemas/attach_epoch"
+                      },
+                      "attach_id":
+                      {
+                        "$ref": "#/components/schemas/attach_id"
+                      },
+                      "reset":
+                      {
+                        "type": "boolean"
+                      },
+                      "server_time_ms":
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "session_id":
+                      {
+                        "$ref": "#/components/schemas/attach_session_id"
+                      },
+                      "missed":
+                      {
+                        "maxItems": 512,
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/session_event"
+                        },
+                        "type": "array"
+                      },
+                      "turn":
+                      {
+                        "anyOf": [
+                          {
+                            "$ref": "#/components/schemas/attach_turn"
+                          },
+                          {
+                            "type": "null"
+                          }]
+                      },
+                      "is_live":
+                      {
+                        "type": "boolean"
+                      }
+                    },
+                    "if":
+                    {
+                      "properties":
+                      {
+                        "reset":
+                        {
+                          "const": true
+                        }
+                      }
+                    },
+                    "required": ["session_id","attach_id","epoch","seq","reset","is_live","server_time_ms","turn"],
+                    "type": "object",
+                    "then":
+                    {
+                      "not":
+                      {
+                        "required": ["missed"]
+                      }
+                    },
                     "additionalProperties": false
                   },
                   "mcp_server":
@@ -7550,6 +7554,89 @@
                   {
                     "$ref": "#/components/schemas/schema.automations/$defs/secret_created"
                   },
+                  "session_attached":
+                  {
+                    "else":
+                    {
+                      "required": ["missed"]
+                    },
+                    "properties":
+                    {
+                      "seq":
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "epoch":
+                      {
+                        "$ref": "#/components/schemas/attach_epoch"
+                      },
+                      "attach_id":
+                      {
+                        "$ref": "#/components/schemas/attach_id"
+                      },
+                      "reset":
+                      {
+                        "type": "boolean"
+                      },
+                      "type":
+                      {
+                        "const": "session.attached"
+                      },
+                      "server_time_ms":
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "session_id":
+                      {
+                        "$ref": "#/components/schemas/attach_session_id"
+                      },
+                      "missed":
+                      {
+                        "maxItems": 512,
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/session_event"
+                        },
+                        "type": "array"
+                      },
+                      "turn":
+                      {
+                        "anyOf": [
+                          {
+                            "$ref": "#/components/schemas/attach_turn"
+                          },
+                          {
+                            "type": "null"
+                          }]
+                      },
+                      "is_live":
+                      {
+                        "type": "boolean"
+                      }
+                    },
+                    "if":
+                    {
+                      "properties":
+                      {
+                        "reset":
+                        {
+                          "const": true
+                        }
+                      }
+                    },
+                    "required": ["type","session_id","attach_id","epoch","seq","reset","is_live","server_time_ms","turn"],
+                    "type": "object",
+                    "then":
+                    {
+                      "not":
+                      {
+                        "required": ["missed"]
+                      }
+                    },
+                    "additionalProperties": false
+                  },
                   "provider_flow":
                   {
                     "properties":
@@ -8145,6 +8232,98 @@
           {
             "json":
             {}
+          }
+        }
+      }],
+    "GET /v1/attach": [
+      {
+        "request":
+        {
+          "path": "/v1/attach",
+          "headers":
+          {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "x-vis-protocol": "24"
+          }
+        },
+        "response":
+        {
+          "status": 200,
+          "headers":
+          {
+            "content-type": "text/event-stream"
+          },
+          "body":
+          {
+            "events": [
+              {
+                "event": "stream.ready",
+                "data":
+                {
+                  "epoch": "test-epoch",
+                  "stream_id": "AAAAAAAAAAAAAAAAAAAAAA",
+                  "max_sessions": 32,
+                  "type": "stream.ready",
+                  "server_time_ms": 1796515288225
+                }
+              },
+              {
+                "event": "session.attached",
+                "data":
+                {
+                  "seq": 2,
+                  "epoch": "test-epoch",
+                  "attach_id": 1,
+                  "reset": true,
+                  "type": "session.attached",
+                  "server_time_ms": 1796515288305,
+                  "session_id": "c5c93a88-00dd-486f-af0b-6444a9c2edd3",
+                  "turn":
+                  {
+                    "frames": [
+                      {
+                        "seq": 1,
+                        "ts": 1796515288195,
+                        "schema": 1,
+                        "request": "Check the file.",
+                        "type": "turn.started",
+                        "session_id": "c5c93a88-00dd-486f-af0b-6444a9c2edd3",
+                        "turn_id": "first"
+                      },
+                      {
+                        "seq": 2,
+                        "progress": "provider-call",
+                        "ts": 1796515288211,
+                        "schema": 1,
+                        "iteration": 1,
+                        "type": "turn.progress",
+                        "session_id": "c5c93a88-00dd-486f-af0b-6444a9c2edd3",
+                        "turn_id": "first"
+                      }],
+                    "iteration": 1,
+                    "turn_id": "first",
+                    "is_truncated": false
+                  },
+                  "is_live": true
+                },
+                "id": "2"
+              },
+              {
+                "event": "session.detail",
+                "data":
+                {
+                  "attach_id": 1,
+                  "tasks": [],
+                  "agents": [],
+                  "team_clocks": [],
+                  "type": "session.detail",
+                  "tasks_seq": 2,
+                  "agent_name": "Vis",
+                  "session_id": "c5c93a88-00dd-486f-af0b-6444a9c2edd3",
+                  "goal": null
+                }
+              }]
           }
         }
       }],
@@ -9535,7 +9714,7 @@
                     {},
                     "error":
                     {
-                      "message": "test network guard: refused outbound request to api.z.ai \u2014 mock it, or bind com.blockether.vis.test-network-guard/*allow-network*",
+                      "message": "test network guard: refused outbound request to api.z.ai \u2014 mock it, or allow network access in the test",
                       "type": "provider/zai-coding-quota-error"
                     },
                     "status": "error",
@@ -9584,7 +9763,7 @@
                     {},
                     "error":
                     {
-                      "message": "test network guard: refused outbound request to api.z.ai \u2014 mock it, or bind com.blockether.vis.test-network-guard/*allow-network*",
+                      "message": "test network guard: refused outbound request to api.z.ai \u2014 mock it, or allow network access in the test",
                       "type": "provider/zai-coding-quota-error"
                     },
                     "status": "error",
@@ -9634,7 +9813,7 @@
                     {},
                     "error":
                     {
-                      "message": "test network guard: refused outbound request to api.z.ai \u2014 mock it, or bind com.blockether.vis.test-network-guard/*allow-network*",
+                      "message": "test network guard: refused outbound request to api.z.ai \u2014 mock it, or allow network access in the test",
                       "type": "provider/zai-coding-quota-error"
                     },
                     "status": "error",
@@ -9684,7 +9863,7 @@
                     {},
                     "error":
                     {
-                      "message": "test network guard: refused outbound request to api.z.ai \u2014 mock it, or bind com.blockether.vis.test-network-guard/*allow-network*",
+                      "message": "test network guard: refused outbound request to api.z.ai \u2014 mock it, or allow network access in the test",
                       "type": "provider/zai-coding-quota-error"
                     },
                     "status": "error",
@@ -9734,7 +9913,7 @@
                     {},
                     "error":
                     {
-                      "message": "test network guard: refused outbound request to api.z.ai \u2014 mock it, or bind com.blockether.vis.test-network-guard/*allow-network*",
+                      "message": "test network guard: refused outbound request to api.z.ai \u2014 mock it, or allow network access in the test",
                       "type": "provider/zai-coding-quota-error"
                     },
                     "status": "error",
@@ -9784,7 +9963,7 @@
                     {},
                     "error":
                     {
-                      "message": "test network guard: refused outbound request to api.z.ai \u2014 mock it, or bind com.blockether.vis.test-network-guard/*allow-network*",
+                      "message": "test network guard: refused outbound request to api.z.ai \u2014 mock it, or allow network access in the test",
                       "type": "provider/zai-coding-quota-error"
                     },
                     "status": "error",
@@ -9832,11 +10011,11 @@
                     {},
                     "error":
                     {
-                      "message": "test network guard: refused outbound request to openrouter.ai \u2014 mock it, or bind com.blockether.vis.test-network-guard/*allow-network*",
+                      "message": "test network guard: refused outbound request to openrouter.ai \u2014 mock it, or allow network access in the test",
                       "type": "provider/limits-error",
                       "data":
                       {
-                        "class": "clojure.lang.ExceptionInfo"
+                        "class": "ProviderLimitsError"
                       }
                     },
                     "status": "error",
@@ -9884,11 +10063,11 @@
                     {},
                     "error":
                     {
-                      "message": "test network guard: refused outbound request to openrouter.ai \u2014 mock it, or bind com.blockether.vis.test-network-guard/*allow-network*",
+                      "message": "test network guard: refused outbound request to openrouter.ai \u2014 mock it, or allow network access in the test",
                       "type": "provider/limits-error",
                       "data":
                       {
-                        "class": "clojure.lang.ExceptionInfo"
+                        "class": "ProviderLimitsError"
                       }
                     },
                     "status": "error",
@@ -9937,11 +10116,11 @@
                     {},
                     "error":
                     {
-                      "message": "test network guard: refused outbound request to openrouter.ai \u2014 mock it, or bind com.blockether.vis.test-network-guard/*allow-network*",
+                      "message": "test network guard: refused outbound request to openrouter.ai \u2014 mock it, or allow network access in the test",
                       "type": "provider/limits-error",
                       "data":
                       {
-                        "class": "clojure.lang.ExceptionInfo"
+                        "class": "ProviderLimitsError"
                       }
                     },
                     "status": "error",
@@ -9990,11 +10169,11 @@
                     {},
                     "error":
                     {
-                      "message": "test network guard: refused outbound request to openrouter.ai \u2014 mock it, or bind com.blockether.vis.test-network-guard/*allow-network*",
+                      "message": "test network guard: refused outbound request to openrouter.ai \u2014 mock it, or allow network access in the test",
                       "type": "provider/limits-error",
                       "data":
                       {
-                        "class": "clojure.lang.ExceptionInfo"
+                        "class": "ProviderLimitsError"
                       }
                     },
                     "status": "error",
@@ -10043,11 +10222,11 @@
                     {},
                     "error":
                     {
-                      "message": "test network guard: refused outbound request to openrouter.ai \u2014 mock it, or bind com.blockether.vis.test-network-guard/*allow-network*",
+                      "message": "test network guard: refused outbound request to openrouter.ai \u2014 mock it, or allow network access in the test",
                       "type": "provider/limits-error",
                       "data":
                       {
-                        "class": "clojure.lang.ExceptionInfo"
+                        "class": "ProviderLimitsError"
                       }
                     },
                     "status": "error",
@@ -10549,7 +10728,7 @@
                     {},
                     "error":
                     {
-                      "message": "test network guard: refused outbound request to api.z.ai \u2014 mock it, or bind com.blockether.vis.test-network-guard/*allow-network*",
+                      "message": "test network guard: refused outbound request to api.z.ai \u2014 mock it, or allow network access in the test",
                       "type": "provider/zai-coding-quota-error"
                     },
                     "status": "error",
@@ -10607,7 +10786,7 @@
                   "status":
                   {
                     "auth_state": "degraded",
-                    "warning": "test network guard: refused outbound request to openrouter.ai \u2014 mock it, or bind com.blockether.vis.test-network-guard/*allow-network*",
+                    "warning": "test network guard: refused outbound request to openrouter.ai \u2014 mock it, or allow network access in the test",
                     "label": "OpenRouter",
                     "is_authenticated": true,
                     "source": "env-var",
@@ -10626,11 +10805,11 @@
                     {},
                     "error":
                     {
-                      "message": "test network guard: refused outbound request to openrouter.ai \u2014 mock it, or bind com.blockether.vis.test-network-guard/*allow-network*",
+                      "message": "test network guard: refused outbound request to openrouter.ai \u2014 mock it, or allow network access in the test",
                       "type": "provider/limits-error",
                       "data":
                       {
-                        "class": "clojure.lang.ExceptionInfo"
+                        "class": "ProviderLimitsError"
                       }
                     },
                     "status": "error",
@@ -11561,7 +11740,7 @@
                 "project":
                 {
                   "kind": "monorepo",
-                  "primary_language": "clojure"
+                  "primary_language": "rust"
                 }
               },
               "session_extension_context":
@@ -12236,7 +12415,7 @@
                       "label": "Session and environment context",
                       "id": "session-context/0",
                       "digest": "21725f23beca3e84",
-                      "content": "Read-only session snapshot:\n```json\n{\"workspace\":{},\"env\":{\"host\":{\"os\":\"macos\",\"shell\":\"bash\"},\"project\":{\"kind\":\"monorepo\",\"primary_language\":\"clojure\"},\"extensions\":{\"active_count\":0,\"aliases\":[]}}}\n```",
+                      "content": "Read-only session snapshot:\n```json\n{\"workspace\":{},\"env\":{\"host\":{\"os\":\"macos\",\"shell\":\"bash\"},\"project\":{\"kind\":\"monorepo\",\"primary_language\":\"rust\"},\"extensions\":{\"active_count\":0,\"aliases\":[]}}}\n```",
                       "tokens": 55
                     }],
                   "lines": 4,
@@ -12928,7 +13107,7 @@
           },
           "body":
           {
-            "text": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <meta name=\"color-scheme\" content=\"dark light\" />\n    <meta name=\"theme-color\" content=\"#faf3eb\" />\n    <meta name=\"generator\" content=\"Vis transcript export\" />\n    <title>Vis transcript</title>\n  </head>\n  <body>\n    <div id=\"root\"></div>\n    <!-- The engine writes the transcript JSON here (`gateway/transcript_export.clj`). -->\n    <script id=\"vis-transcript-data\" type=\"application/json\">{\"session\":{\"id\":\"e90ac360-aa8d-4304-ae55-00585da64a9f\",\"title\":\"SDK fixture\",\"agent_name\":\"Vis\",\"workspace\":{\"root\":\"\\/private\\/var\\/folders\\/67\\/5js7xvyn2t14v8zq9rrzb8m40000gn\\/T\\/vis-test-ws760138295887429934\",\"label\":null},\"model\":\"\"},\"usage\":{\"input_cache_write_tokens\":0,\"total_cost_usd\":0.0,\"first_turn_at\":1796504088495,\"cost_usd\":0.0,\"last_turn_at\":1796504088495,\"fold_count\":0,\"turn_count\":1,\"input_cache_read_tokens\":0,\"output_reasoning_tokens\":0,\"output_tokens\":0,\"prompt_cache_sample_count\":0,\"prompt_cache_expired_count\":0,\"iteration_count\":0,\"tool_failure_count\":0,\"input_tokens\":0,\"duration_ms\":0,\"tool_call_count\":0,\"reusable_prefix_estimated\":false,\"prompt_cache_reusable_tokens\":0,\"prompt_cache_estimated_sample_count\":0,\"input_regular_tokens\":0,\"prompt_cache_reused_tokens\":0,\"prompt_cache_rebuild_count\":0},\"turns\":[{\"input_cache_write_tokens\":0,\"total_cost\":0.0,\"session_state_id\":\"6f6c1c4a-f400-4b28-b54a-e68a6eb70c89\",\"input_cache_read_tokens\":0,\"iterations\":[],\"output_reasoning_tokens\":0,\"position\":1,\"output_tokens\":0,\"iteration_count\":0,\"status\":\"done\",\"request\":\"Show the result.\",\"input_tokens\":0,\"request_kind\":\"user\",\"content\":[{\"type\":\"prose\",\"markdown\":\"Ready.\"}],\"duration_ms\":0,\"type\":\"turn\",\"created_at\":1796504088495,\"turn_id\":\"246984a5-4285-4956-a345-e12ed6c8ca43\",\"input_regular_tokens\":0}],\"child_session_ids\":[],\"agents\":[],\"attachments\":{},\"failed_tools\":[],\"descendants\":{}}</script>\n    <script type=\"module\" src=\"/src/transcript-export.tsx\"></script>\n  </body>\n</html>\n"
+            "text": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <meta name=\"color-scheme\" content=\"dark light\" />\n    <meta name=\"theme-color\" content=\"#faf3eb\" />\n    <meta name=\"generator\" content=\"Vis transcript export\" />\n    <title>Vis transcript</title>\n  </head>\n  <body>\n    <div id=\"root\"></div>\n    <!-- The engine writes the transcript JSON here (`crates/core/vis-core/src/routes/transcripts/export.rs`). -->\n    <script id=\"vis-transcript-data\" type=\"application/json\">{\"session\":{\"id\":\"e90ac360-aa8d-4304-ae55-00585da64a9f\",\"title\":\"SDK fixture\",\"agent_name\":\"Vis\",\"workspace\":{\"root\":\"\\/private\\/var\\/folders\\/67\\/5js7xvyn2t14v8zq9rrzb8m40000gn\\/T\\/vis-test-ws760138295887429934\",\"label\":null},\"model\":\"\"},\"usage\":{\"input_cache_write_tokens\":0,\"total_cost_usd\":0.0,\"first_turn_at\":1796504088495,\"cost_usd\":0.0,\"last_turn_at\":1796504088495,\"fold_count\":0,\"turn_count\":1,\"input_cache_read_tokens\":0,\"output_reasoning_tokens\":0,\"output_tokens\":0,\"prompt_cache_sample_count\":0,\"prompt_cache_expired_count\":0,\"iteration_count\":0,\"tool_failure_count\":0,\"input_tokens\":0,\"duration_ms\":0,\"tool_call_count\":0,\"reusable_prefix_estimated\":false,\"prompt_cache_reusable_tokens\":0,\"prompt_cache_estimated_sample_count\":0,\"input_regular_tokens\":0,\"prompt_cache_reused_tokens\":0,\"prompt_cache_rebuild_count\":0},\"turns\":[{\"input_cache_write_tokens\":0,\"total_cost\":0.0,\"session_state_id\":\"6f6c1c4a-f400-4b28-b54a-e68a6eb70c89\",\"input_cache_read_tokens\":0,\"iterations\":[],\"output_reasoning_tokens\":0,\"position\":1,\"output_tokens\":0,\"iteration_count\":0,\"status\":\"done\",\"request\":\"Show the result.\",\"input_tokens\":0,\"request_kind\":\"user\",\"content\":[{\"type\":\"prose\",\"markdown\":\"Ready.\"}],\"duration_ms\":0,\"type\":\"turn\",\"created_at\":1796504088495,\"turn_id\":\"246984a5-4285-4956-a345-e12ed6c8ca43\",\"input_regular_tokens\":0}],\"child_session_ids\":[],\"agents\":[],\"attachments\":{},\"failed_tools\":[],\"descendants\":{}}</script>\n    <script type=\"module\" src=\"/src/transcript-export.tsx\"></script>\n  </body>\n</html>\n"
           }
         }
       }],
@@ -17272,6 +17451,51 @@
           }
         }
       }],
+    "POST /v1/attach/:stream_id": [
+      {
+        "request":
+        {
+          "path": "/v1/attach/AAAAAAAAAAAAAAAAAAAAAA",
+          "headers":
+          {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "x-vis-protocol": "24"
+          },
+          "body":
+          {
+            "json":
+            {
+              "attach": [
+                {
+                  "attach_id": 1,
+                  "session_id": "c5c93a88-00dd-486f-af0b-6444a9c2edd3"
+                }]
+            }
+          }
+        },
+        "response":
+        {
+          "status": 200,
+          "headers":
+          {
+            "content-type": "application/json"
+          },
+          "body":
+          {
+            "json":
+            {
+              "attached": [
+                {
+                  "attach_id": 1,
+                  "session_id": "c5c93a88-00dd-486f-af0b-6444a9c2edd3"
+                }],
+              "detached": [],
+              "missing": []
+            }
+          }
+        }
+      }],
     "POST /v1/automations": [
       {
         "request":
@@ -18694,7 +18918,7 @@
                     {},
                     "error":
                     {
-                      "message": "test network guard: refused outbound request to api.z.ai \u2014 mock it, or bind com.blockether.vis.test-network-guard/*allow-network*",
+                      "message": "test network guard: refused outbound request to api.z.ai \u2014 mock it, or allow network access in the test",
                       "type": "provider/zai-coding-quota-error"
                     },
                     "status": "error",
@@ -18752,7 +18976,7 @@
                   "status":
                   {
                     "auth_state": "degraded",
-                    "warning": "test network guard: refused outbound request to openrouter.ai \u2014 mock it, or bind com.blockether.vis.test-network-guard/*allow-network*",
+                    "warning": "test network guard: refused outbound request to openrouter.ai \u2014 mock it, or allow network access in the test",
                     "label": "OpenRouter",
                     "is_authenticated": true,
                     "source": "env-var",
@@ -18771,11 +18995,11 @@
                     {},
                     "error":
                     {
-                      "message": "test network guard: refused outbound request to openrouter.ai \u2014 mock it, or bind com.blockether.vis.test-network-guard/*allow-network*",
+                      "message": "test network guard: refused outbound request to openrouter.ai \u2014 mock it, or allow network access in the test",
                       "type": "provider/limits-error",
                       "data":
                       {
-                        "class": "clojure.lang.ExceptionInfo"
+                        "class": "ProviderLimitsError"
                       }
                     },
                     "status": "error",

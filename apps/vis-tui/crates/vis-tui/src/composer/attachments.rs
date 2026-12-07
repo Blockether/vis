@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     fs::File,
+    hash::{BuildHasher as _, RandomState},
     io::{self, Cursor, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
@@ -26,6 +27,38 @@ pub struct Attachment {
 }
 
 impl Attachment {
+    /// Archives belong in the file manager, which does not unpack them on open.
+    pub fn reveal_in_file_manager(&self) -> bool {
+        let media = self
+            .media_type
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        let filename = self.filename.to_ascii_lowercase();
+        matches!(
+            media.as_str(),
+            "application/octet-stream"
+                | "application/zip"
+                | "application/x-zip"
+                | "application/x-zip-compressed"
+                | "application/gzip"
+                | "application/x-gzip"
+                | "application/x-tar"
+                | "application/x-7z-compressed"
+                | "application/vnd.rar"
+                | "application/x-rar-compressed"
+                | "application/x-bzip2"
+                | "application/x-xz"
+                | "application/zstd"
+        ) || [
+            ".zip", ".gz", ".tgz", ".tar", ".7z", ".rar", ".bz2", ".tbz2", ".xz", ".txz", ".zst",
+        ]
+        .iter()
+        .any(|extension| filename.ends_with(extension))
+    }
+
     pub fn from_wire(v: &Value) -> Self {
         let string = |k| v[k].as_str().unwrap_or_default().to_owned();
         let encoded = v["base64"]
@@ -60,6 +93,37 @@ impl Attachment {
             transcription_status: string("transcription_status"),
             restored_base64: decoded.and(encoded).map(str::to_owned),
             path: None,
+        }
+    }
+
+    fn snapshot(&mut self) -> io::Result<()> {
+        let path = self.path.as_deref().ok_or(io::ErrorKind::NotFound)?;
+        let mut bytes = Vec::new();
+        File::open(path)?
+            .take(self.size.saturating_add(1))
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 != self.size || digest_id(Sha256::digest(&bytes)) != self.id {
+            return Err(io::Error::other("The file changed during intake"));
+        }
+        if self.media_type.starts_with("video/") {
+            self.dimensions = crate::media::video::probe(&bytes)
+                .map(|video| (u64::from(video.size.width), u64::from(video.size.height)));
+        }
+        self.restored_base64 = Some(STANDARD.encode(bytes));
+        self.path = None;
+        Ok(())
+    }
+
+    pub fn staged_bytes(&self) -> io::Result<Vec<u8>> {
+        if let Some(encoded) = &self.restored_base64 {
+            STANDARD.decode(encoded).map_err(io::Error::other)
+        } else if let Some(path) = &self.path {
+            std::fs::read(path)
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "Attachment has no bytes",
+            ))
         }
     }
 
@@ -139,7 +203,7 @@ pub(super) fn byte_label(n: u64, sep: &str) -> String {
     format!("{n}{sep}B")
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Capability {
     pub max_files: usize,
     pub media_types: BTreeSet<String>,
@@ -557,6 +621,45 @@ pub fn typed_path_items(
     } else {
         Vec::new()
     }
+}
+
+/// Keep attachment bytes in the tab draft, not in a local path sent to the gateway.
+pub fn snapshot_files(mut admission: Admission) -> Admission {
+    admission.added.retain_mut(|item| match item.snapshot() {
+        Ok(()) => true,
+        Err(error) => {
+            admission
+                .rejected
+                .push(format!("{}: {error}", item.filename));
+            false
+        }
+    });
+    admission
+}
+
+pub fn admit_png(contract: Option<&Capability>, current: &[Attachment], bytes: &[u8]) -> Admission {
+    let mut result = Admission::default();
+    let id = digest_id(Sha256::digest(bytes));
+    let number = RandomState::new().hash_one(());
+    let filename = format!("vis-clip-{number}.png");
+    let status = match contract {
+        None => Err("Attachments are unavailable because the gateway did not advertise a complete attachment contract.".into()),
+        Some(cap) if current.len() >= cap.max_files => Err(format!("{filename}: limit of {} attachments reached", cap.max_files)),
+        Some(cap) if !cap.media_types.contains("image/png") => Err(format!("{filename}: gateway does not accept image/png")),
+        Some(cap) if bytes.len() as u64 > cap.max_file_bytes => Err(format!("{filename}: {} is larger than the gateway limit of {}", byte_label(bytes.len() as u64, ""), byte_label(cap.max_file_bytes, ""))),
+        Some(_) if current.iter().any(|a| a.id == id) => Err(format!("{filename}: already attached")),
+        Some(_) if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") => Err(format!("{filename}: unsupported file format")),
+        Some(_) => Ok(Attachment {
+            id, filename, media_type: "image/png".into(), size: bytes.len() as u64,
+            dimensions: dimensions(bytes), restored_base64: Some(STANDARD.encode(bytes)),
+            ..Attachment::default()
+        }),
+    };
+    match status {
+        Ok(item) => result.added.push(item),
+        Err(error) => result.rejected.push(error),
+    }
+    result
 }
 
 pub enum Intake {

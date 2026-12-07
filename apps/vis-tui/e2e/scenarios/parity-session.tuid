@@ -1,0 +1,69 @@
+# Size matrix: the same keys at each terminal size. Use text marks, not fixed rows.
+wait-text "Scratch pad" 120000
+wait-text "reasoning: balanced" 15000
+wait-idle 700
+snap startup
+keys C-x s s
+wait-text "Audit the" 15000
+wait-text "No messages yet." 15000
+wait-gone " · Project:" 15000
+wait-idle 500
+snap navigator
+keys "Audit"
+wait-text "Show the sample result" 15000
+wait-idle 500
+keys Enter
+wait-at 2 2 "Audit the sample" 15000
+wait-idle 500
+snap transcript
+keys C-x Tab
+# The reference scroll after this key depends on paint timing at 24 rows.
+wait-idle 1000
+keys C-x b j
+# At 24 rows the command line is not on screen. Wait for the frame to settle.
+wait-idle 1500
+snap activity
+mouse wheel-up 10 10
+wait-idle 500
+snap scrolled
+keys C-x h
+wait-text "Keyboard shortcuts" 15000
+wait-idle 500
+snap help
+keys Esc
+wait-gone "Keyboard shortcuts" 15000
+wait-idle 500
+keys "First line of a draft" M-Enter "Second line that is long enough to wrap at narrow sizes, 宽字符 and 🙂 too" M-Enter "Third"
+wait-text "Third" 15000
+wait-idle 500
+snap composer
+keys C-x p
+wait-text "Command Palette" 15000
+wait-idle 500
+snap palette
+keys Esc
+wait-gone "Command Palette" 15000
+wait-idle 500
+keys C-x m c
+wait-text "Session model" 15000
+wait-idle 500
+snap model-picker
+keys Esc
+wait-gone "Session model" 15000
+wait-idle 500
+keys C-x s d
+wait-text "Delete session" 15000
+wait-idle 500
+snap confirm-delete
+keys Esc
+wait-gone "Delete session" 15000
+wait-idle 500
+keys C-x p
+wait-text "Type to search commands" 15000
+keys "Settings"
+wait-gone "Type to search commands" 15000
+wait-text "Open all settings" 15000
+keys Enter
+wait-text "MCP servers" 15000
+wait-idle 700
+snap settings

@@ -34,6 +34,8 @@ struct Request {
     body_asset: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sse_until: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    sse_keep_open: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     sse_match: BTreeMap<String, String>,
     #[serde(skip)]
@@ -267,6 +269,7 @@ impl Run {
                 let secret = match name.as_str() {
                     "web_launch_code" => Some("web-launch-code"),
                     "voice_media_ticket" => Some("voice-media-ticket"),
+                    "attach_stream" => Some("attach-stream"),
                     _ => None,
                 };
                 if let Some(kind) = secret {
@@ -666,31 +669,39 @@ fn interface_address_port(addresses: &[Value]) -> Option<&str> {
         .then_some(port)
 }
 
-fn align_cancel_snapshot(req: &Request, expected: &Value, actual: &mut Value) {
+/// The legacy flag, terminal sequence and single provider progress row of a
+/// cancelled replay that a reconnect can see on either side of cancellation.
+fn cancel_snapshot_parts(
+    req: &Request,
+    expected: &Value,
+    actual: &Value,
+) -> Option<(bool, u64, usize)> {
     if req.method != "GET"
         || req.path != "/v1/events"
         || req.sse_until.first().map(String::as_str) != Some("turn.cancelled")
         || !req.sse_match.contains_key("turn_id")
         || actual.pointer("/body/sse/0/data/json/is_live") != Some(&Value::Bool(false))
     {
-        return;
+        return None;
     }
-    let Some(ready) = mixed_snapshot(expected) else {
-        return;
-    };
+    let ready = expected.pointer("/body/sse/0/data/json")?;
+    let legacy = ready.get("tasks_seq").is_some();
+    if ready["type"] != "subscription.ready"
+        || ready["is_live"] != true
+        || !ready["current_turn_id"].is_string()
+        || (legacy && mixed_snapshot(expected).is_none())
+    {
+        return None;
+    }
     let turn = &ready["current_turn_id"];
-    let frames = expected["body"]["sse"]
-        .as_array()
-        .expect("validated replay");
-    let Some(terminal) = frames.last().and_then(|frame| frame.pointer("/data/json")) else {
-        return;
-    };
+    let frames = expected["body"]["sse"].as_array()?;
+    let terminal = frames
+        .last()
+        .and_then(|frame| frame.pointer("/data/json"))?;
     if terminal["type"] != "turn.cancelled" || &terminal["turn_id"] != turn {
-        return;
+        return None;
     }
-    let Some(seq) = terminal["seq"].as_u64() else {
-        return;
-    };
+    let seq = terminal["seq"].as_u64()?;
     let mut progress = frames.iter().enumerate().skip(1).filter(|(_, frame)| {
         frame.pointer("/data/json").is_some_and(|event| {
             event["type"] == "turn.progress"
@@ -698,26 +709,35 @@ fn align_cancel_snapshot(req: &Request, expected: &Value, actual: &mut Value) {
                 && &event["turn_id"] == turn
         })
     });
-    let Some((index, _)) = progress.next() else {
+    let (index, _) = progress.next()?;
+    if progress.next().is_some() {
+        return None;
+    }
+    Some((legacy, seq, index))
+}
+
+fn align_cancel_snapshot(req: &Request, expected: &Value, actual: &mut Value) {
+    let Some((legacy, seq, index)) = cancel_snapshot_parts(req, expected, actual) else {
         return;
     };
-    if progress.next().is_some() {
-        return;
-    }
-    // Settling a cancelled turn before the subscription prunes its provider progress.
-    // Construct that second observed reply. Compare the entire reply, not just its tail.
+    // A reconnect can start on either side of cancellation. Keep every raw row.
+    // The historical subscription instead pruned the final provider progress.
     let mut settled = expected.clone();
     let frames = settled["body"]["sse"]
         .as_array_mut()
         .expect("validated replay");
-    frames.remove(index);
+    if legacy {
+        frames.remove(index);
+    }
     let ready = frames[0]["data"]["json"]
         .as_object_mut()
         .expect("validated ready");
     ready.insert("current_turn_id".into(), Value::Null);
     ready.insert("is_live".into(), Value::Bool(false));
-    ready.insert("tasks_seq".into(), seq.into());
-    ready.remove("latest_iteration");
+    if legacy {
+        ready.insert("tasks_seq".into(), seq.into());
+        ready.remove("latest_iteration");
+    }
     if &settled == actual {
         *actual = expected.clone();
     }
@@ -754,6 +774,48 @@ fn cancelled_snapshot_preserves_queue_and_terminal_rows() {
     wrong_terminal["body"]["sse"][4]["data"]["json"]["turn_id"] = json!("<uuid-12>");
     align_cancel_snapshot(&req, &expected, &mut wrong_terminal);
     assert_ne!(expected, wrong_terminal);
+}
+
+#[cfg(test)]
+#[test]
+fn raw_cancel_reconnect_preserves_all_rows_and_the_cursor() {
+    let fixture: Fixture =
+        serde_json::from_str(include_str!("../../../../tests/golden/turns.json")).unwrap();
+    let exchange = fixture
+        .exchanges
+        .iter()
+        .find(|exchange| {
+            exchange
+                .step
+                .request
+                .sse_until
+                .first()
+                .is_some_and(|kind| kind == "turn.cancelled")
+        })
+        .unwrap();
+    let (req, expected) = (&exchange.step.request, &exchange.response);
+    let mut live = expected.clone();
+    let turn =
+        live["body"]["sse"].as_array().unwrap().last().unwrap()["data"]["json"]["turn_id"].clone();
+    let ready = &mut live["body"]["sse"][0]["data"]["json"];
+    ready["is_live"] = json!(true);
+    ready["current_turn_id"] = turn;
+    let mut settled = live.clone();
+    settled["body"]["sse"][0]["data"]["json"]["is_live"] = json!(false);
+    settled["body"]["sse"][0]["data"]["json"]["current_turn_id"] = Value::Null;
+    let mut changed_cursor = settled.clone();
+    changed_cursor["body"]["sse"][0]["data"]["json"]["cursor"] = json!(0);
+    align_cancel_snapshot(req, &live, &mut changed_cursor);
+    assert_ne!(live, changed_cursor);
+    let mut missing_progress = settled.clone();
+    missing_progress["body"]["sse"]
+        .as_array_mut()
+        .unwrap()
+        .remove(2);
+    align_cancel_snapshot(req, &live, &mut missing_progress);
+    assert_ne!(live, missing_progress);
+    align_cancel_snapshot(req, &live, &mut settled);
+    assert_eq!(live, settled);
 }
 
 fn align_runtime_samples(

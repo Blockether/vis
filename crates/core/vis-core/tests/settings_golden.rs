@@ -18,8 +18,8 @@ fn pinned_recorded_settings_match() {
     );
     let get = |path| {
         let mut req = Request::new("GET", path);
-        req.headers.insert("x-vis-protocol", "23");
-        req.headers.insert("x-vis-min-gateway-protocol", "22");
+        req.headers.insert("x-vis-protocol", "24");
+        req.headers.insert("x-vis-min-gateway-protocol", "24");
         req.headers.insert("x-vis-client", "vis-tui");
         let answer = ready(gateway.handle(req));
         assert_eq!(answer.status, 200);

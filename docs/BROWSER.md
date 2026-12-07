@@ -63,6 +63,13 @@ it preserves pending turns and holds their queue. `POST
 One page at a time owns the SQLite OPFS handles. A second page receives
 `store-busy`. Clear site data only to remove all local state.
 
+The page owns the worker that runs the Wasm gateway. A small Service Worker
+routes HTTP requests to that worker. It can stop while idle and find the
+same gateway on the next request. Use `openEvents(path, options)` from
+`page.js` in the owner page for an event stream that does not cross the
+HTTP router. It takes the same GET headers and signal as `fetch` and returns
+a `Response`. Closing or reloading the owner page stops the gateway.
+
 The boot module handles authentication, health, readiness, and SSE attach.
 The first request to a cold route, such as the session list, Settings, or admin
 status, loads the route module once. The two modules share the gateway, memory and function
@@ -250,7 +257,7 @@ as the fourth argument to `start(token, true, provider, port)`. Call its
 `close()` when the launcher stops. Attach a new control port when the Service
 Worker restarts. The helper is not part of boot.
 
-The Service Worker sends `{type:"vis-runtime-open", protocol:"vis-runtime/1"}`
+The gateway worker sends `{type:"vis-runtime-open", protocol:"vis-runtime/1"}`
 on the control port with two ports: the protocol port and a lifetime port.
 The launcher starts one dedicated module Worker per lease and passes only
 the protocol port in the same envelope. The module uses `hello`, `bind_data`,
@@ -262,7 +269,7 @@ must name the active block. The eval reply owns the saved output.
 Closing an active lease sends a best-effort `cancel` and then `null` on the
 protocol port. A `null` message on the lifetime port closes the lease from
 either side. The launcher terminates the Worker on close, page loss, error,
-or the lease deadline. The Service Worker also applies a request deadline.
+or the lease deadline. The gateway worker also applies a request deadline.
 A fresh lease starts with a fresh Worker. `web/browser-turns.mjs` tests the
 transport with a toy runtime, including forced termination of a busy Worker.
 
@@ -281,7 +288,7 @@ the bytes again. Do not approve a new digest automatically.
 The returned `{runtime, port, close}` is a session profile. Use
 `start(token, true, {...provider, runtime}, port)` from `page.js`. Do not add a
 runtime URL or broker workspace. Call `close()` when the page releases the
-profile. Attach a new control port when the Service Worker restarts. The
+profile. Attach a new control port when the gateway worker restarts. The
 host lists the approved runtime in `/v1/runtimes` and saves the package
 version and digest on new sessions. It does not evaluate an old session with
 another package, even when the runtime ID and version match. An old session
@@ -313,10 +320,10 @@ or app storage. The host checks required features in the isolated Worker,
 including optional `wasm-jspi`. The top-level native sandbox requests do
 not give this worker any permissions.
 
-The Service Worker sends `{type:"vis-runtime-open", protocol:"vis-runtime/1"}`
+The gateway worker sends `{type:"vis-runtime-open", protocol:"vis-runtime/1"}`
 with a lifetime port. The launcher starts the Worker and gives it the
 protocol port. It queues `{assets:{key:ArrayBuffer}}` before it hands the
-other end of the protocol port to the Service Worker. The transferred
+other end of the protocol port to the gateway worker. The transferred
 assets use the exact descriptor keys and exclude the active entry. After
 initialization, the same frame, event, host-call and deadline limits apply
 as for a trusted entry. A profile starts fresh guest memory for each lease.
@@ -358,7 +365,7 @@ session does not save interpreter state. A direct `/run` uses a separate
 worker without host calls. The worker's own filesystem is temporary.
 
 The gateway binds only the services that the peer advertises and the host
-supports. The Service Worker uses the session and block from the lease. A
+supports. The gateway worker uses the session and block from the lease. A
 request cannot select another session or add a permission. In model turns:
 
 | Service | Browser support |
@@ -397,16 +404,20 @@ and `VIS_BROWSER_PACKAGE_VIEWS=1` to exercise the newer service bindings. Use
 native SDK suite. The native suite requires process and
 socket services; its result is separate from the browser SDK subset.
 
-Firefox 157.0 completed the SDK warm-up and input checks in both
-editions. With the default preferences, the SDK subset stopped after
-`running-block` without a terminal event or report. In a diagnostic
-run the stream ended after 60.4 seconds, and `/readyz` then returned
-503: the service worker no longer had a gateway instance. One trial
-with longer idle and extended idle times in a private Firefox profile
-reported 27 passing cases in each edition. The change did not make
-later runs pass. The stock Firefox SDK subset is not verified. On the
-same package WebKit 27.2 passed all 27 cases in micro without a profile
-change.
+An older build ran the gateway in the Service Worker. With stock
+preferences, Firefox stopped that worker 60 seconds after its last event,
+and the SDK stream ended after `running-block`. The gateway now runs in a
+worker that the page owns. The router gets a message every ten seconds
+while it has an open request (see [hosting](WEB-HOSTING.md#startup-reload-and-limits)).
+With stock preferences, the unchanged SDK subset passed all 27 cases in 3 runs
+for each edition in Firefox 159.0 (Playwright 1572), Chrome for Testing
+159.0.8154.6 and WebKit 27.2. A Firefox SDK run took about 140 seconds.
+`browser-worker-lifetime.mjs` with `VIS_BROWSER_IDLE_SECONDS=600` and
+`VIS_BROWSER_HOLD_SECONDS=130` passed once for each edition in each
+browser. It runs a turn after 600 idle seconds, holds a silent turn for
+130 seconds with a Fetch stream and an owner stream, and replaces the
+router during a third turn. Each stream gave the turn once and in order.
+Without the pulse, Firefox closed the Fetch stream in the 65-second hold.
 
 ### Measured browser assets
 

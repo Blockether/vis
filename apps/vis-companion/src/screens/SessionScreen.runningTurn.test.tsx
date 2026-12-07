@@ -6,7 +6,7 @@ import { renderSessionScreen, sessionFixture } from './session-screen-harness';
 import councilWake from '../../../../contract/fixtures/council-wake.json';
 import activityFixture from '../../../../contract/fixtures/activity.json';
 import { reduceRunningTurnEvent } from '../lib/running-turn';
-import type { SseEvent, TranscriptIteration, TranscriptTurn } from '../lib/types';
+import type { SseEvent, TranscriptTurn } from '../lib/types';
 
 describe('turn header metadata', () => {
   it.each([false, true])('keeps the canonical position and datetime when live=%s', async (live) => {
@@ -16,6 +16,9 @@ describe('turn header metadata', () => {
         live,
         current_turn_id: live ? 'turn-42' : null,
         running_started_at: live ? createdAt : undefined,
+        running_request: live ? 'A paginated request' : undefined,
+        running_position: live ? 42 : undefined,
+        running_created_at: live ? createdAt : undefined,
       }),
       client: {
         transcript: async () => [
@@ -189,75 +192,6 @@ describe('a running transcript row without canonical session state', () => {
 
     expect(await screen.findByText('check the logs')).toBeInTheDocument();
     await waitFor(() => expect(document.querySelector('[data-live="true"]')).toBeNull());
-  });
-
-  // Regression, issue reported in session 78b0c0b5-f5ba-453f-97ee-af0a85f72d25:
-  // opening a turn already at iteration 420 replayed its journal from iteration 1,
-  // so the live ticker visibly counted through old work before reaching the present.
-  it("paints the replay's latest iteration before its older frames", async () => {
-    const listeners = new Set<(event: Record<string, unknown>) => void>();
-    const never = new Promise<never>(() => {});
-
-    renderSessionScreen({
-      session: sessionFixture({
-        status: 'running',
-        live: true,
-        current_turn_id: 't-live',
-        running_request: 'keep working',
-      }),
-      client: {
-        cachedTranscript: () => [],
-        transcript: () => never,
-        turnTrace: () => never,
-      },
-      subscriptions: {
-        subscribeConnection: (on: (live: boolean) => void) => {
-          on(true);
-          return () => {};
-        },
-        subscribeSession: (_sid: string, on: (event: Record<string, unknown>) => void) => {
-          listeners.add(on);
-          return () => listeners.delete(on);
-        },
-      },
-    });
-
-    await waitFor(() => expect(listeners.size).toBeGreaterThanOrEqual(2));
-    const emit = (event: Record<string, unknown>) => {
-      for (const listener of listeners) listener(event);
-    };
-
-    act(() => {
-      emit({
-        type: 'subscription.ready',
-        session_id: 's1',
-        current_turn_id: 't-live',
-        is_live: true,
-        latest_iteration: 420,
-      });
-      emit({
-        type: 'turn.started',
-        session_id: 's1',
-        turn_id: 't-live',
-        request: 'keep working',
-        seq: 1,
-      });
-    });
-
-    expect((await screen.findAllByText(/Vis is working \(iter 420\)/)).length).toBeGreaterThan(0);
-
-    act(() => {
-      emit({
-        type: 'iteration.completed',
-        session_id: 's1',
-        turn_id: 't-live',
-        iteration: 1,
-        seq: 2,
-      });
-    });
-
-    expect(screen.queryByText(/\(iter 1\)/)).toBeNull();
-    expect(screen.getAllByText(/\(iter 420\)/).length).toBeGreaterThan(0);
   });
 
   it('keeps an already painted answer when its terminal arrived while away', async () => {
@@ -458,6 +392,9 @@ describe('a running transcript row without canonical session state', () => {
         current_turn_id: 't-live',
         running_request: 'check benchmark',
       }),
+      attachIteration: 1,
+      attachFrames: [{ type: 'content.block.delta', turn_id: 't-live', field: 'reasoning', iteration: 1,
+        text: 'Earlier reasoning', block_id: 'thinking', offset: 0 }],
       client: {
         cachedRunningTurn: () => ({
           turn: {
@@ -532,6 +469,8 @@ describe('a running transcript row without canonical session state', () => {
         current_turn_id: 't1',
         running_request: 'check the logs',
       }),
+      attachIteration: 1,
+      attachFrames: [{ type: 'iteration.completed', turn_id: 't1', iteration: 1, thinking: 'weighing it up' }],
       client: {
         transcript: () =>
           Promise.resolve([
@@ -692,12 +631,6 @@ describe('the wait between a submit and the first token', () => {
 
     act(() => {
       emit({
-        type: 'subscription.ready',
-        session_id: 's1',
-        current_turn_id: 't-live',
-        is_live: true,
-      });
-      emit({
         type: 'turn.started',
         session_id: 's1',
         turn_id: 't-live',
@@ -791,12 +724,6 @@ describe('the wait between a submit and the first token', () => {
     };
 
     act(() => {
-      emit({
-        type: 'subscription.ready',
-        session_id: 's1',
-        current_turn_id: 't-live',
-        is_live: true,
-      });
       emit({
         type: 'turn.started',
         session_id: 's1',
@@ -892,13 +819,15 @@ describe("a form frame's numeric form_index", () => {
   });
 });
 
-// Reopening a large live turn must not fetch its hidden trace during adoption. In Compact
-// mode the trace reads it when it nears the reader; no control counts the hidden steps.
+// A stored row reads lazily. A live attach shows its open step before the trace.
 describe('a windowed running turn', () => {
-  it.each([false, true])('reads no hidden steps during adoption when live=%s', async (live) => {
-    const turnTrace = vi.fn();
+  it.each([false, true])('shows the visible step before the rest of the trace when live=%s', async (live) => {
+    const turnTrace = vi.fn(() => new Promise<never>(() => {}));
     renderSessionScreen({
-      session: sessionFixture({ live, current_turn_id: live ? 't-large' : null }),
+      session: sessionFixture({ live, current_turn_id: live ? 't-large' : null, running_request: 'A large request' }),
+      attachIteration: 100,
+      attachFrames: [{ type: 'iteration.completed', turn_id: 't-large', iteration: 100,
+        assistant_prose: 'Latest visible progress' }],
       client: {
         turnTrace,
         transcript: async () => [{
@@ -910,11 +839,12 @@ describe('a windowed running turn', () => {
     });
     const progress = await screen.findByText('Latest visible progress');
     expect(progress).toBeVisible();
-    expect(progress.closest('article')?.querySelector('[data-anchor="skip"]')).toBeInstanceOf(
+    if (!live) expect(progress.closest('article')?.querySelector('[data-anchor="skip"]')).toBeInstanceOf(
       HTMLElement,
     );
     expect(screen.queryByRole('button', { name: /earlier step/ })).toBeNull();
-    expect(turnTrace).not.toHaveBeenCalled();
+    if (live) expect(turnTrace).toHaveBeenCalledExactlyOnceWith('s1', 't-large', expect.any(AbortSignal));
+    else expect(turnTrace).not.toHaveBeenCalled();
   });
 });
 
@@ -1014,186 +944,6 @@ describe('gateway recovery while a turn is visible', () => {
       startedAt: Date.now(),
       status: 'running' as const,
     },
-  });
-
-  it('reads the transcript and trace after a gap even when the same turn is still running', async () => {
-    const listeners = new Set<(event: Record<string, unknown>) => void>();
-    const transcript = vi.fn(async () => []);
-    let finishTrace!: (rows: TranscriptIteration[]) => void;
-    const turnTrace = vi.fn(
-      () => new Promise<TranscriptIteration[]>((resolve) => {
-        finishTrace = resolve;
-      }),
-    );
-    renderSessionScreen({
-      session: live,
-      client: { cachedRunningTurn, transcript, turnTrace },
-      subscriptions: {
-        subscribeSession: (_sid: string, on: (event: Record<string, unknown>) => void) => {
-          listeners.add(on);
-          return () => listeners.delete(on);
-        },
-      },
-    });
-    expect(await screen.findByText('Still working.')).toBeInTheDocument();
-    await act(async () => {
-      for (const listener of listeners) {
-        listener({
-          type: 'subscription.ready',
-          session_id: 's1',
-          current_turn_id: 't-live',
-          is_live: true,
-          is_repair: true,
-        });
-      }
-    });
-    expect(transcript).toHaveBeenCalledWith('s1', expect.any(AbortSignal), undefined, true);
-    expect(turnTrace).toHaveBeenCalledWith('s1', 't-live', expect.any(AbortSignal));
-    act(() => {
-      for (const listener of listeners) {
-        listener({
-          type: 'content.block.delta',
-          session_id: 's1',
-          turn_id: 't-live',
-          seq: 9,
-          iteration: 8,
-          block_id: 't-live:assistant-prose:8',
-          field: 'markdown',
-          text: 'Newer live iteration.',
-          offset: 4,
-        });
-      }
-    });
-    expect(await screen.findByText('Newer live iteration.')).toBeInTheDocument();
-    await act(async () => {
-      finishTrace([
-        { position: 7, assistant_prose: 'Recovered iteration.', forms: [] },
-        { position: 8, assistant_prose: 'The ', forms: [] },
-      ]);
-    });
-    expect(await screen.findByText('Recovered iteration.')).toBeInTheDocument();
-    expect(screen.getByText('The Newer live iteration.')).toBeInTheDocument();
-    act(() => {
-      for (const listener of listeners) {
-        listener({
-          type: 'content.block.delta',
-          session_id: 's1',
-          turn_id: 't-live',
-          seq: 10,
-          iteration: 8,
-          block_id: 't-live:assistant-prose:8',
-          field: 'markdown',
-          text: ' Continued.',
-          offset: 4 + 'Newer live iteration.'.length,
-        });
-      }
-    });
-    expect(await screen.findByText('The Newer live iteration. Continued.')).toBeInTheDocument();
-  });
-
-  it('continues repaired iteration text from its full stream offset', async () => {
-    const listeners = new Set<(event: Record<string, unknown>) => void>();
-    renderSessionScreen({
-      session: live,
-      client: {
-        cachedRunningTurn,
-        turnTrace: async () => [{ position: 7, assistant_prose: 'abcdefg', forms: [] }],
-      },
-      subscriptions: {
-        subscribeSession: (_sid: string, on: (event: Record<string, unknown>) => void) => {
-          listeners.add(on);
-          return () => listeners.delete(on);
-        },
-      },
-    });
-    expect(await screen.findByText('Still working.')).toBeInTheDocument();
-    const emit = async (event: Record<string, unknown>) => {
-      await act(async () => {
-        for (const listener of listeners) listener({ session_id: 's1', ...event });
-      });
-    };
-    const delta = {
-      type: 'content.block.delta',
-      turn_id: 't-live',
-      iteration: 7,
-      block_id: 't-live:assistant-prose:7',
-      field: 'markdown',
-    };
-    await emit({ ...delta, seq: 2, offset: 4, text: 'efg' });
-    expect(await screen.findByText('efg')).toBeInTheDocument();
-    await emit({
-      type: 'subscription.ready',
-      current_turn_id: 't-live',
-      is_live: true,
-      is_repair: true,
-    });
-    expect(await screen.findByText('abcdefg')).toBeInTheDocument();
-    await emit({ ...delta, seq: 3, offset: 7, text: 'h' });
-    expect(screen.queryByText('abch')).not.toBeInTheDocument();
-    expect(await screen.findByText('abcdefgh')).toBeInTheDocument();
-  });
-
-  it('repairs a replay gap and accepts lower-sequence deltas for the same painted turn', async () => {
-    const listeners = new Set<(event: Record<string, unknown>) => void>();
-    renderSessionScreen({
-      session: live,
-      client: {
-        cachedRunningTurn: () => ({ ...cachedRunningTurn(), seq: 28 }),
-        turnTrace: async () => [{ position: 7, assistant_prose: 'Recovered', forms: [] }],
-      },
-      subscriptions: {
-        subscribeSession: (_sid: string, on: (event: Record<string, unknown>) => void) => {
-          listeners.add(on);
-          return () => listeners.delete(on);
-        },
-      },
-    });
-    expect(await screen.findByText('Still working.')).toBeInTheDocument();
-    const emit = async (event: Record<string, unknown>) => {
-      await act(async () => {
-        for (const listener of listeners) listener({ session_id: 's1', ...event });
-      });
-    };
-    await emit({ type: 'event.elided', reason: 'replay_unavailable', event_type: 'replay', cursor: 8 });
-    expect(await screen.findByText('Recovered')).toBeInTheDocument();
-    const delta = {
-      type: 'content.block.delta', turn_id: 't-live', iteration: 7,
-      block_id: 't-live:assistant-prose:7', field: 'markdown',
-    };
-    await emit({ ...delta, seq: 9, offset: 0, text: 'Rec' });
-    await emit({ ...delta, seq: 10, offset: 9, text: ' and continued.' });
-    expect(await screen.findByText('Recovered and continued.')).toBeInTheDocument();
-  });
-
-  it('retries a failed trace repair without a second repair frame', async () => {
-    const listeners = new Set<(event: Record<string, unknown>) => void>();
-    const turnTrace = vi.fn()
-      .mockRejectedValueOnce(new Error('temporary trace failure'))
-      .mockResolvedValue([{ position: 7, assistant_prose: 'Recovered on retry.', forms: [] }]);
-    renderSessionScreen({
-      session: live,
-      client: { cachedRunningTurn, turnTrace },
-      subscriptions: {
-        subscribeSession: (_sid: string, on: (event: Record<string, unknown>) => void) => {
-          listeners.add(on);
-          return () => listeners.delete(on);
-        },
-      },
-    });
-    expect(await screen.findByText('Still working.')).toBeInTheDocument();
-    await act(async () => {
-      for (const listener of listeners) {
-        listener({
-          type: 'subscription.ready',
-          session_id: 's1',
-          current_turn_id: 't-live',
-          is_live: true,
-          is_repair: true,
-        });
-      }
-    });
-    expect(await screen.findByText('Recovered on retry.', {}, { timeout: 2000 })).toBeInTheDocument();
-    expect(turnTrace).toHaveBeenCalledTimes(2);
   });
 
   it('keeps a queued draft in the tray when a late stop is refused', async () => {

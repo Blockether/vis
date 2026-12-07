@@ -316,6 +316,21 @@ async fn start(g: &Gateway, row: &Automation, run: &mut Run) -> Result<(), ApiEr
     Ok(())
 }
 
+const ASKED: &str = "The run asked for input. An automation cannot answer questions.";
+
+/// The run status for a turn that ended, and whether the turn asked for input.
+/// A turn that waits for an answer fails the run: nobody answers an automation, and a waiting run blocks its queue.
+fn outcome(turn: &Value) -> Option<(&'static str, bool)> {
+    match turn["status"].as_str()? {
+        "completed" => Some(("completed", false)),
+        "failed" => Some(("failed", false)),
+        "cancelled" => Some(("cancelled", false)),
+        "suspended" | "needs_input" => Some(("failed", true)),
+        _ if turn["is_needs_input"] == true => Some(("failed", true)),
+        _ => None,
+    }
+}
+
 async fn settle(g: &Gateway, run: &mut Run) -> Result<bool, ApiError> {
     let (Some(sid), Some(tid)) = (&run.session_id, &run.turn_id) else {
         return Ok(false);
@@ -328,15 +343,14 @@ async fn settle(g: &Gateway, run: &mut Run) -> Result<bool, ApiError> {
     else {
         return Ok(false);
     };
-    run.status = match turn["status"].as_str() {
-        Some("completed") => "completed",
-        Some("failed") => "failed",
-        Some("cancelled") => "cancelled",
-        _ => return Ok(false),
-    }
-    .into();
+    let Some((status, asked)) = outcome(&turn) else {
+        return Ok(false);
+    };
+    run.status = status.into();
     run.finished_at = Some(now(g));
-    if run.status == "completed" {
+    if asked {
+        run.error = Some(ASKED.into());
+    } else if run.status == "completed" {
         let answer = vis_codec::wire::text_projection(&turn["content"]);
         let answer = answer.trim();
         run.is_silent = answer.starts_with("[SILENT]");
@@ -345,4 +359,27 @@ async fn settle(g: &Gateway, run: &mut Run) -> Result<bool, ApiError> {
         run.error = text(&turn["error"]["message"]).or_else(|| text(&turn["error"]));
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_turn_that_asks_for_input_fails_the_run() {
+        assert_eq!(
+            outcome(&json!({"status":"suspended","is_needs_input":true})),
+            Some(("failed", true))
+        );
+        assert_eq!(
+            outcome(&json!({"status":"needs_input"})),
+            Some(("failed", true))
+        );
+        assert_eq!(
+            outcome(&json!({"status":"completed"})),
+            Some(("completed", false))
+        );
+        assert_eq!(outcome(&json!({"status":"streaming"})), None);
+    }
 }

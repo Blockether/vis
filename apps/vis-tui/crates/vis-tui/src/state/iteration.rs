@@ -424,6 +424,12 @@ struct LiveEntry {
 }
 
 impl Trace {
+    pub fn replace_open_step(&mut self, before: usize) {
+        self.entries
+            .retain(|position, entry| *position < before && entry.entry.done);
+        self.repaired.retain(|entry| entry.position < before);
+    }
+
     pub fn entries(&self) -> Vec<IterationEntry> {
         let mut out: BTreeMap<_, _> = self
             .repaired

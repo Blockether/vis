@@ -1,8 +1,8 @@
 // Called only for a message from the authenticated gateway's current window.
-export async function attachVoice(worker, core, source, port, { session, voice, ticket }, current) {
+export async function attachVoice(core, port, { session, voice, ticket }, current) {
   const refuse = () => { port.postMessage({ refused: true }); port.close(); };
   if (![session, voice, ticket].every(value => typeof value === "string" && value.length <= 80)) return refuse();
-  if (source.id !== current()) return refuse();
+  if (voice !== current()) return refuse();
   let end;
   const done = new Promise(resolve => { end = resolve; });
   let deadline = Date.now() + 15_000;
@@ -17,12 +17,12 @@ export async function attachVoice(worker, core, source, port, { session, voice, 
     if (event.type === "session.closed") end();
   };
   if (!core.voice_attach?.(session, voice, ticket, send)) return refuse();
-  const timer = setInterval(async () => {
-    if (Date.now() >= deadline || source.id !== current() || !await worker.clients.get(source.id)) end();
+  const timer = setInterval(() => {
+    if (Date.now() >= deadline || voice !== current()) end();
   }, 2_000);
   port.onmessageerror = end;
   port.onmessage = ({ data }) => {
-    if (!active || source.id !== current()) return end();
+    if (!active || voice !== current()) return end();
     const binary = data instanceof ArrayBuffer;
     if (inFlight >= 32 || (binary ? data.byteLength > 972 : typeof data !== "string" || data.length > 8192)) return end();
     if (!binary && data.startsWith("stopped:")) {

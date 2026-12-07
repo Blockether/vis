@@ -58,7 +58,7 @@ vis-agent decisions models download --model laya-typed-decisions --training
 The command prints the inference and training directories. It does not download or install Python dependencies.
 Install the training runtime while you have network access. Leave many gigabytes free for checkpoints,
 FP32 bundles, dependencies, and exports. Check licenses and provenance in
-[`THIRD_PARTY_MODELS.md`](https://github.com/Blockether/vis/blob/main/THIRD_PARTY_MODELS.md).
+[`THIRD_PARTY_MODELS.md`](https://github.com/Blockether/vis/blob/vis1/THIRD_PARTY_MODELS.md).
 
 Only the gateway needs the inference bundle. Remote clients need a
 [secured gateway](gateway-service.md#connect-from-another-machine).

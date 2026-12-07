@@ -287,16 +287,18 @@ fn reject_changed_or_reordered_shards() {
 
 #[cfg(test)]
 #[test]
-fn exact_source_covers_324_http_exchanges() {
+fn exact_source_covers_326_http_exchanges() {
     let suite = read_recordings(None).unwrap();
     assert_eq!(suite.version, 1);
-    assert_eq!(suite.exchanges.len(), 279);
-    assert_eq!(suite.exchanges.values().map(Vec::len).sum::<usize>(), 324);
+    assert_eq!(suite.exchanges.len(), 281);
+    assert_eq!(suite.exchanges.values().map(Vec::len).sum::<usize>(), 326);
+    assert_eq!(suite.exchanges["GET /v1/attach"].len(), 1);
+    assert_eq!(suite.exchanges["POST /v1/attach/:stream_id"].len(), 1);
     let workspace = Path::new("/tmp/vis-sdk-shadow/workspace");
     let ordered: Vec<_> = suite.replay_order().collect();
-    assert_eq!(ordered.len(), 279);
-    assert_eq!(ordered[277].0, "POST /v1/admin/drain");
-    assert_eq!(ordered[278].0, "POST /v1/admin/stop");
+    assert_eq!(ordered.len(), 281);
+    assert_eq!(ordered[279].0, "POST /v1/admin/drain");
+    assert_eq!(ordered[280].0, "POST /v1/admin/stop");
     for (route, exchanges) in ordered {
         let (method, _) = route.split_once(' ').unwrap();
         for case in exchanges {

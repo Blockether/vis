@@ -1,7 +1,7 @@
 //! The commands that this binary owns.
 use crate::{
     cli::{self, Parsed},
-    dev,
+    desktop, dev,
     install::{self, Choice},
     pathenv,
     paths::{self, Layout},
@@ -14,11 +14,15 @@ use crate::{
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    process::ExitCode,
 };
 
 /// Run a command of this binary. `None` when the engine owns the command.
-pub(crate) fn launcher(ctx: &Ctx, args: &[String]) -> Option<io::Result<()>> {
+pub(crate) fn launcher(ctx: &Ctx, args: &[String]) -> Option<io::Result<ExitCode>> {
     let (command, rest) = args.split_first()?;
+    if command == "desktop" {
+        return Some(desktop_command(ctx, rest));
+    }
     let (name, spec, help, run): (&str, cli::Spec, &str, Runner) = match command.as_str() {
         "install" => ("install", cli::INSTALL, cli::INSTALL_HELP, install),
         "update" | "upgrade" => ("update", cli::UPDATE, cli::UPDATE_HELP, update_command),
@@ -30,19 +34,31 @@ pub(crate) fn launcher(ctx: &Ctx, args: &[String]) -> Option<io::Result<()>> {
             cli::UNINSTALL_HELP,
             uninstall_command,
         ),
-        // The desktop app comes from the Vis releases, not from the gateway archive.
-        "desktop" => {
-            return Some(Err(fail(&[
-                "desktop: this vis-agent does not install the desktop app".to_owned(),
-                "Open the installed app, or start it with a local gateway: vis-agent gateway desktop -- <app>".to_owned(),
-            ])));
-        }
         _ => return None,
     };
     Some(
         parse(ctx, name, rest, spec, help)
-            .and_then(|parsed| parsed.map_or(Ok(()), |parsed| run(ctx, &parsed))),
+            .and_then(|parsed| parsed.map_or(Ok(()), |parsed| run(ctx, &parsed)))
+            .map(|()| ExitCode::SUCCESS),
     )
+}
+
+fn desktop_command(ctx: &Ctx, args: &[String]) -> io::Result<ExitCode> {
+    // `-v` is the short form of `--verbose`, as for the other commands.
+    let args: Vec<String> = args
+        .iter()
+        .map(|arg| {
+            if arg == "-v" {
+                "--verbose".to_owned()
+            } else {
+                arg.clone()
+            }
+        })
+        .collect();
+    parse(ctx, "desktop", &args, cli::DESKTOP, desktop::HELP)?
+        .map_or(Ok(ExitCode::SUCCESS), |parsed| {
+            desktop::run(ctx, &parsed, desktop::engine(&ctx.layout))
+        })
 }
 
 type Runner = fn(&Ctx, &Parsed) -> io::Result<()>;
@@ -148,6 +164,7 @@ fn run_choice(ctx: &Ctx, choice: &Choice) -> io::Result<()> {
         "installed the {} track (components: {})",
         choice.track, choice.components
     ));
+    desktop::after_update(ctx, choice.track, &choice.components);
     Ok(())
 }
 

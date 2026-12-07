@@ -180,7 +180,10 @@ fn delete<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
         let id = id.to_ascii_lowercase();
         let mut members = Vec::new();
         if recursive {
-            members = g.services().store.project_members(id.clone()).await?;
+            let store = &g.services().store;
+            members = store.project_members(id.clone()).await?;
+            let tree = store.session_delete_scope(members.clone()).await?;
+            let _fence = g.events().attach_delete_fence(&tree);
             for sid in &members {
                 sessions::delete_tree(g, sid.clone()).await?;
             }

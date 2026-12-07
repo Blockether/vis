@@ -121,7 +121,6 @@ fn captured_answers_cover_contract_cases() {
         return;
     }
     let schema = json(&root.join("contract/schema/gateway.json"));
-    let answers = json(&root.join("contract/fixtures/gateway-answers.json"));
     let health = json(&fixtures.join("health.json"));
     let auth = json(&fixtures.join("auth.json"));
     let clients = json(&fixtures.join("clients.json"));
@@ -166,11 +165,12 @@ fn captured_answers_cover_contract_cases() {
             );
         }
     }
-    let actual = &response(4)["body"]["json"]["protocol"];
-    let expected = &answers["answers"]["GET /v1/capabilities"]["protocol"];
-    for key in ["protocol", "min_client", "min_gateway"] {
-        assert!(expected[key].is_u64());
-        assert_eq!(actual[key], expected[key]);
+    // The static contract example predates protocol 24. Check both captured replies.
+    for i in [0, 4] {
+        let actual = &response(i)["body"]["json"]["protocol"];
+        for key in ["protocol", "min_client", "min_gateway"] {
+            assert_eq!(actual[key], 24, "{i}: {key}");
+        }
     }
     assert_eq!(
         auth["exchanges"][8]["response"]["body"]["json"]["error"]["type"],

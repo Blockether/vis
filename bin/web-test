@@ -9,11 +9,19 @@ if [ -z "${VIS_BROWSER:-}" ] && [ -z "${VIS_CHROMIUM:-}" ]; then
         if VIS_CHROMIUM=$(command -v "$browser"); then break; fi
     done
     if [ -z "${VIS_CHROMIUM:-}" ]; then
+        if [ "${1:-}" = --attach-only ]; then
+            echo "The attach test needs Chromium." >&2
+            exit 1
+        fi
         echo "Chromium tests skipped: no Chromium was found."
         exit 0
     fi
 fi
 export VIS_CHROMIUM
+if [ "${1:-}" = --attach-only ]; then
+    bin/web-package --attach-test
+    exec node web/browser-attach.mjs
+fi
 # Use the same offline native stage as the native golden replay.
 if [ -z "${VIS_BROWSER_RUNTIME_PACKAGES:-}" ] || [ -z "${VIS_BROWSER_NATIVE_RESOURCES:-}" ]; then
     stage_paths=$(bin/golden stage --paths)
@@ -30,7 +38,11 @@ if [ -z "${VIS_BROWSER_TOKENIZER_FILE:-}" ] && [ -n "${VIS_BROWSER_NATIVE_RESOUR
         export VIS_BROWSER_TOKENIZER_FILE="$vocabulary"
     fi
 fi
+node web/route-test.mjs
 bin/web-package --provider-test
+node web/browser-attach.mjs
+# Hold one turn past the 60 seconds after which Firefox stops a Service Worker without new events.
+VIS_BROWSER_HOLD_SECONDS="${VIS_BROWSER_HOLD_SECONDS:-65}" node web/browser-worker-lifetime.mjs
 node web/browser-recovery.mjs
 node web/browser-session-delete.mjs
 node web/browser-update.mjs

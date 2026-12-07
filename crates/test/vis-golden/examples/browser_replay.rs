@@ -33,7 +33,14 @@ fn main() -> Result<()> {
             if let Some(error) = reply["error"].as_str() {
                 return Err(error.to_owned().into());
             }
-            Ok(reply["reply"].clone())
+            let mut observed = reply["reply"].clone();
+            if let Some(body) = observed.get_mut("body")
+                && let Some(source) = body.get("json_source").and_then(Value::as_str)
+            {
+                let json = serde_json::from_str::<Value>(source)?;
+                *body = serde_json::json!({"json": json});
+            }
+            Ok(observed)
         },
     )?;
     eprintln!(

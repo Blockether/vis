@@ -178,10 +178,7 @@ impl Reducer {
             } else {
                 json!({"type":"prose","id":id,"markdown":""})
             };
-            events.push(Event::new(
-                "content.block.started",
-                json!({"turn_id":self.turn_id,"block":block}),
-            ));
+            events.push(self.event("content.block.started", json!({"block":block})));
         }
         events.push(self.event("content.block.delta", json!({"block_id":id,"text":text,"offset":offset,"field":if index == 1 { "text" } else { "markdown" }})));
         events
@@ -434,7 +431,7 @@ impl Reducer {
                 let block_id = format!("{}:{phase}:{}", self.turn_id, self.iteration);
                 closed.push(Event::new(
                     "content.block.completed",
-                    json!({"turn_id":self.turn_id,"block_id":block_id}),
+                    json!({"turn_id":self.turn_id,"block_id":block_id,"iteration":self.iteration}),
                 ));
             }
         }

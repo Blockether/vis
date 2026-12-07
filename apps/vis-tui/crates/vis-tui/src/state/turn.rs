@@ -4,7 +4,6 @@ use serde_json::{Value, json};
 pub(crate) const TERMINAL_GRACE_MS: u64 = 500;
 pub(crate) const CANCEL_RETRY_MS: u64 = 8000;
 pub(crate) const PROBE_ARM_MS: u64 = 10000;
-pub(crate) const PROBE_SPACING_MS: u64 = 5000;
 pub(crate) const STREAM_SILENCE_MS: u64 = 15000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -55,6 +54,8 @@ pub struct Turn {
     pub trace: Vec<IterationEntry>,
     /// Original turn metadata (usage, routing and additional display fields).
     pub wire: Value,
+    /// A terminal reply that waits for its stored result. Only paint reads it.
+    pub parked: bool,
 }
 
 impl Turn {
@@ -86,6 +87,7 @@ impl Turn {
             created_ms: row["created_at"].as_u64(),
             started_ms: row["started_at"].as_u64(),
             wire: row.clone(),
+            parked: false,
         }
     }
 
@@ -94,6 +96,22 @@ impl Turn {
             return a == b;
         }
         client_id.is_some_and(|id| self.client_id.as_deref() == Some(id))
+    }
+
+    /// The reference placeholder of a reply that has no stored result yet.
+    pub fn pending_notice(&self) -> Value {
+        let text = self.request.trim_start();
+        let bash = text
+            .strip_prefix('!')
+            .is_some_and(|tail| !tail.trim_start_matches('&').trim().is_empty());
+        let message = if bash {
+            "Running Bash command..."
+        } else if self.is_command() {
+            "Running command..."
+        } else {
+            "Sending request to provider..."
+        };
+        serde_json::json!({"id": "pending", "type": "notice", "code": "turn_pending", "message": message})
     }
 
     pub fn is_command(&self) -> bool {
@@ -211,11 +229,21 @@ pub struct ActiveTurn {
     pub turn: Turn,
     pub trace: Trace,
     pub generation: u64,
-    pub(crate) watching: bool,
-    pub(crate) direct_submit: bool,
     pub(crate) synced_start_ms: Option<u64>,
     pub local_started_ms: u64,
     pub last_probe_ms: Option<u64>,
     pub cancelling_since_ms: Option<u64>,
     pub needs_cancel: bool,
+}
+
+pub(crate) fn complete_trace(turn: &Value, trace: &Value) -> bool {
+    trace["iterations"].as_array().is_some_and(|rows| {
+        !rows.is_empty()
+            && turn["iteration_count"]
+                .as_u64()
+                .is_none_or(|n| rows.len() as u64 == n)
+            && rows.iter().enumerate().all(|(i, row)| {
+                row["position"].as_u64() == Some(i as u64 + 1) && row["is_partial"] != true
+            })
+    })
 }

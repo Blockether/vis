@@ -192,7 +192,7 @@ export async function openBrowser(home, url) {
           const bytes = await request("Runtime.callFunctionOn", {objectId: objects.objectId, returnByValue: true,
             functionDeclaration: "function () { return this.reduce((sum, memory) => sum + memory.buffer.byteLength, 0); }"});
           if (bytes.exceptionDetails) throw new Error("Could not sample Wasm memory.");
-          return {target: target.type, jsHeapBytes: usedSize, wasmBytes: bytes.result.value};
+          return {target: target.type, script: new URL(target.url).pathname, jsHeapBytes: usedSize, wasmBytes: bytes.result.value};
         } finally {
           await request("Runtime.releaseObjectGroup", {objectGroup: "vis-soak"});
           if (attached) await call("Target.detachFromTarget", {sessionId: session});
@@ -220,7 +220,11 @@ export async function openBrowser(home, url) {
       if (await evaluate(`location.href === ${JSON.stringify(url)} && document.readyState === 'complete'`)) {
         await call("ServiceWorker.enable", {}, sessionId);
         return { evaluate, close, observe, tab, memory, call: (method, params) => call(method, params, sessionId), version: version.product,
-          restartWorker: () => call("ServiceWorker.stopAllWorkers", {}, sessionId) };
+          restartRouter: () => call("ServiceWorker.stopAllWorkers", {}, sessionId),
+          restartWorker: async () => {
+            await evaluate("import('/page.js').then(page => page.stop())");
+            await call("ServiceWorker.stopAllWorkers", {}, sessionId);
+          } };
       }
       await sleep(50);
     }

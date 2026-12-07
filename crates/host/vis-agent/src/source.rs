@@ -11,6 +11,7 @@ use std::{
 };
 
 const DEFAULT_SLUG: &str = "Blockether/vis";
+const DESKTOP_SLUG: &str = "Blockether/vis";
 const TEXT_LIMIT: usize = 4 * 1024 * 1024;
 
 #[derive(Debug)]
@@ -33,16 +34,30 @@ fn slug_valid(slug: &str) -> bool {
 }
 
 impl Source {
+    /// The gateway releases: `VIS_AGENT_RELEASES`, else GitHub `VIS_REPO_SLUG`.
     pub(crate) fn new(env: &Env) -> io::Result<Self> {
-        if let Some(dir) = env.get("VIS_AGENT_RELEASES") {
+        Self::from_env(env, "VIS_AGENT_RELEASES", "VIS_REPO_SLUG", DEFAULT_SLUG)
+    }
+
+    /// The Vis releases with the desktop app: `VIS_DESKTOP_RELEASES`, else GitHub
+    /// `VIS_DESKTOP_REPO_SLUG`.
+    pub(crate) fn desktop(env: &Env) -> io::Result<Self> {
+        Self::from_env(
+            env,
+            "VIS_DESKTOP_RELEASES",
+            "VIS_DESKTOP_REPO_SLUG",
+            DESKTOP_SLUG,
+        )
+    }
+
+    fn from_env(env: &Env, folder: &str, slug_name: &str, default: &str) -> io::Result<Self> {
+        if let Some(dir) = env.get(folder) {
             return Ok(Self::Folder(PathBuf::from(dir)));
         }
-        let slug = env
-            .text("VIS_REPO_SLUG")
-            .unwrap_or_else(|| DEFAULT_SLUG.to_owned());
+        let slug = env.text(slug_name).unwrap_or_else(|| default.to_owned());
         if !slug_valid(&slug) {
             return Err(io::Error::other(format!(
-                "VIS_REPO_SLUG is not OWNER/REPO: {slug}"
+                "{slug_name} is not OWNER/REPO: {slug}"
             )));
         }
         let token = env.text("GH_TOKEN").or_else(|| env.text("GITHUB_TOKEN"));

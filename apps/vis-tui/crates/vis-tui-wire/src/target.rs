@@ -17,7 +17,6 @@ pub struct Target {
     port: u16,
     pub(crate) secret: Option<String>,
     pub(crate) local: bool,
-    auto_start: bool,
 }
 
 impl Target {
@@ -25,16 +24,14 @@ impl Target {
         let env_url = env::var("VIS_GATEWAY_URL").ok();
         let env_token = env::var("VIS_GATEWAY_TOKEN").ok();
         let marker = env::var("VIS_TUI_LOCAL_GATEWAY").ok();
-        let forwarded = env::var("VIS_TUI_FORWARD_TOKEN").ok();
-        let forwarded = forwarded
-            .as_deref()
-            .filter(|_| marker.as_ref().is_some_and(|s| !s.is_empty()) && marker == env_url);
-        Self::resolve(
-            url.or(env_url.as_deref()),
-            token.or(forwarded).or(env_token.as_deref()),
+        let selected = url.or(env_url.as_deref());
+        let token = token.or(inherited_token(
+            selected,
+            env_url.as_deref(),
             marker.as_deref(),
-            vis_home(),
-        )
+            env_token.as_deref(),
+        ));
+        Self::resolve(selected, token, marker.as_deref(), vis_home())
     }
 
     pub fn resolve(
@@ -105,7 +102,6 @@ impl Target {
             port,
             secret,
             local,
-            auto_start: url.is_none(),
         })
     }
 
@@ -115,10 +111,6 @@ impl Target {
     pub fn is_local(&self) -> bool {
         self.local
     }
-    pub fn wants_managed_launcher(&self) -> bool {
-        self.auto_start
-    }
-
     pub fn has_token(&self) -> bool {
         self.secret.is_some()
     }
@@ -127,28 +119,22 @@ impl Target {
     }
 }
 
-/// The same launcher entry as `bin/vis-agent tui`. It owns local daemon
-/// discovery, recovery and the parent lease; it passes connection data by env.
-pub fn managed_launch(
-    executable: &Path,
-    args: &[std::ffi::OsString],
-    token: Option<&str>,
-) -> std::process::Command {
-    let mut launch = std::process::Command::new("vis-agent");
-    launch.args(["gateway", "tui", "--"]).arg(executable);
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        if arg == "--gateway-token" {
-            args.next();
+fn inherited_token<'a>(
+    selected: Option<&str>,
+    url: Option<&str>,
+    marker: Option<&str>,
+    token: Option<&'a str>,
+) -> Option<&'a str> {
+    if marker.is_some_and(|value| !value.is_empty()) && marker == url {
+        // This credential belongs to the launcher URL, not a CLI override.
+        if selected.map(|url| url.trim().trim_end_matches('/')) == marker {
+            token
         } else {
-            launch.arg(arg);
+            None
         }
+    } else {
+        token
     }
-    launch.env_remove("VIS_TUI_FORWARD_TOKEN");
-    if let Some(token) = token {
-        launch.env("VIS_TUI_FORWARD_TOKEN", token);
-    }
-    launch
 }
 
 fn trimmed_token(value: Option<&str>) -> Option<String> {
@@ -167,22 +153,46 @@ fn token_file(home: &Path) -> Option<String> {
 }
 
 pub fn vis_home() -> PathBuf {
-    env::var_os("VIS_HOME")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(
-                env::var_os("HOME")
-                    .or_else(|| env::var_os("USERPROFILE"))
-                    .unwrap_or_default(),
-            )
-            .join(".vis")
-        })
+    let home = PathBuf::from(
+        env::var_os("HOME")
+            .or_else(|| env::var_os("USERPROFILE"))
+            .unwrap_or_default(),
+    );
+    let setting = env::var_os("VIS_HOME").map(PathBuf::from);
+    vis_home_at(
+        setting.as_deref(),
+        &home,
+        &env::current_dir().unwrap_or_default(),
+    )
+}
+
+fn vis_home_at(setting: Option<&Path>, home: &Path, cwd: &Path) -> PathBuf {
+    let Some(setting) = setting.filter(|setting| !setting.as_os_str().is_empty()) else {
+        return home.join(".vis");
+    };
+    if let Ok(suffix) = setting.strip_prefix("~") {
+        return home.join(suffix);
+    }
+    cwd.join(setting)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vis_home_expands_only_a_complete_tilde_and_resolves_relative_paths() {
+        let root = Path::new("/invocation");
+        let home = Path::new("/user");
+        let resolve = |value: Option<&str>| vis_home_at(value.map(Path::new), home, root);
+        assert_eq!(resolve(Some("~/.isolated")), home.join(".isolated"));
+        assert_eq!(resolve(Some("~")), home);
+        assert_eq!(resolve(Some("~another/vis")), root.join("~another/vis"));
+        assert_eq!(resolve(Some("data")), root.join("data"));
+        assert_eq!(resolve(Some("/data")), Path::new("/data"));
+        assert_eq!(resolve(Some("")), home.join(".vis"));
+        assert_eq!(resolve(None), home.join(".vis"));
+    }
 
     #[test]
     fn default_port_scheme_and_prefix_follow_reference() {
@@ -205,18 +215,19 @@ mod tests {
     }
 
     #[test]
-    fn managed_launch_does_not_pass_credentials_in_argv() {
-        let launch = managed_launch(
-            Path::new("/tmp/vis-tui"),
-            &["--gateway-token".into(), "test-value".into(), "-r".into()],
-            Some("test-value"),
-        );
-        assert_eq!(launch.get_program(), "vis-agent");
+    fn an_override_never_inherits_a_managed_gateway_token() {
+        let env = Some("http://127.0.0.1:7890");
+        let token = |selected, marker| inherited_token(selected, env, marker, Some("managed"));
+        assert_eq!(token(env, env), Some("managed"));
         assert_eq!(
-            launch.get_args().collect::<Vec<_>>(),
-            ["gateway", "tui", "--", "/tmp/vis-tui", "-r"]
+            token(Some(" http://127.0.0.1:7890/ "), env),
+            Some("managed")
         );
-        assert_eq!(launch.get_envs().next().unwrap().1.unwrap(), "test-value");
+        assert_eq!(token(Some("https://different.example"), env), None);
+        assert_eq!(
+            token(Some("https://different.example"), None),
+            Some("managed")
+        );
     }
 
     #[test]

@@ -8,8 +8,8 @@ from provider import HOLD, QUEUED, TEXT, TOOL
 ROOT = Path(__file__).resolve().parents[2]
 HEADERS = {
     "accept": "application/json", "accept-encoding": "identity",
-    "x-vis-protocol": "23", "x-vis-min-gateway-protocol": "22",
-    "x-vis-client": "vis-tui", "x-vis-client-version": "0.8.8",
+    "x-vis-protocol": "24", "x-vis-min-gateway-protocol": "24",
+    "x-vis-client": "vis-tui", "x-vis-client-version": "0.9.2",
     "x-vis-client-pid": "${client_pid}",
 }
 AUTH = {"authorization": "Bearer ${token}", "x-vis-gateway-secret": "${token}"}
@@ -75,7 +75,7 @@ def submit(text, name, key):
 
 
 def events(name, desired, alternatives=(), match=None):
-    exchange = get("/v1/events", query="sids=${session}:${cursor}&app_patches=elided&app_opens=summary",
+    exchange = get("/v1/events", query="sids=${session}:${cursor}",
                    until=[desired, *alternatives], event_match={"turn_id": "${" + name + "}", **(match or {})},
                    expect=200)
     return expect_value(exchange, "/body/stop_event", desired)
@@ -104,7 +104,7 @@ def fork_runtime_state():
 
 def turns():
     return plan([*two_turns(), get(SID + "/transcript", query="limit=10&attachments=descriptors"),
-                 get(SID + "/events-since", query="snapshot=true"),
+                 get(SID + "/events-since", query="tasks=true&cursor=0", expect=200),
                  get(SID + "/seq", capture={"cursor": "/seq"}, expect=200),
                  submit(HOLD, "held", "golden-held"),
                  events("held", "turn.progress", match={"progress": "provider-call"}),
@@ -113,6 +113,21 @@ def turns():
                  post(SID + "/turns/${held}/cancel", {}, expect=202),
                  events("held", "turn.cancelled", ("turn.failed", "turn.completed")),
                  settled("held"), settled("queued"), get(SID + "/transcript")], provider=True)
+
+
+def attach():
+    root = "/v1/attach"
+    ctl = root + "/${attach_stream}"
+    ready = get(root, until=["stream.ready"], expect=200)
+    ready["request"]["sse_keep_open"] = True
+    ready["capture"] = {"attach_stream": "/body/sse/0/data/json/stream_id"}
+    return plan([
+        create()[0], get(root, query="fleet=invalid", expect=400), ready,
+        post(ctl, {"attach": [{"session_id": "${session}", "attach_id": 1}]}, expect=200),
+        post(ctl, {"detach": ["${session}"]}, expect=200),
+        post(ctl, {"attach": [{"session_id": "${session}", "attach_id": 2}]}, expect=200),
+        post(ctl, {"oversize": " " * 65536}, expect=413),
+    ], provider=True, gated=True) | {"runtime_packages": True, "separate_home": True}
 
 
 def errors():
@@ -136,7 +151,7 @@ def area(path):
         return "sdk"
     if first in {"speech", "voice", "decisions"} or first == "sessions" and len(parts) > 2 and parts[2] in {"speech", "voice"}:
         return "media"
-    if first in {"events"} or first == "sessions" and len(parts) > 2 and parts[2] in {"events-since", "seq"}:
+    if first in {"attach", "events"} or first == "sessions" and len(parts) > 2 and parts[2] in {"events-since", "seq"}:
         return "events"
     if first in {"automations", "fs"} or first == "sessions" and len(parts) > 2 and parts[2] in {"fs", "tasks", "bash", "resources", "agents", "council"}:
         return "host"
@@ -159,8 +174,10 @@ def read_operation(route, mode):
     query = None
     until = None
     headers = None
-    if path == "/v1/events":
-        query, until = "scope=fleet&app_patches=elided&app_opens=summary", ["subscription.ready"]
+    if path == "/v1/attach":
+        query, until = "fleet=true", ["stream.ready"]
+    elif path == "/v1/events" and mode == "populated":
+        query, until = "sids=${session}:0", ["turn.completed"]
     elif path == "/v1/fs":
         query = "path=${workspace}"
     elif path.endswith(("/fs/file", "/fs/file/content")):
@@ -171,7 +188,10 @@ def read_operation(route, mode):
         headers = {"x-vis-client-id": "${sdk}"}
     if mode == "fresh":
         concrete = concrete.replace("${session}", MISSING).replace("${project}", MISSING).replace("${turn}", MISSING)
-    return get(concrete, query=query, headers=headers, until=until, contract=path)
+    exchange = get(concrete, query=query, headers=headers, until=until, contract=path)
+    if path == "/v1/attach":
+        exchange["capture"] = {"attach_stream": "/body/sse/0/data/json/stream_id"}
+    return exchange
 
 
 def routes():
@@ -193,6 +213,9 @@ def read_plans():
                                 capture={"project": "/id"})]
             if any("x-vis-client-id" in step["request"]["headers"] for step in steps):
                 prelude.append(post("/v1/clients", {"kind": SDK_KIND, "name": "golden-sdk"}, capture={"sdk": "/client_id"}))
+            if mode == "fresh" and group == "events":
+                steps.append(get("/v1/events", query=f"sids={MISSING}:0",
+                                 until=["session.deleted"], expect=200))
             result[f"read-{mode}-{group}"] = plan(prelude + steps, provider=(mode == "populated"))
     return result
 
@@ -349,6 +372,7 @@ def plans():
         "runtime-manuals": runtime_manuals(),
         "runtime-manual-search": plan([get("/docs/assets/search.json", expect=200)]),
         "turns": turns(),
+        "cover-attach": attach(),
         "session-fork-state": fork_runtime_state(),
         "errors": errors(),
         "provider-auth-refusals": provider_auth_refusals(),

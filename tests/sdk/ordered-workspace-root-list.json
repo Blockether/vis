@@ -1,0 +1,306 @@
+{
+  "headers": {
+    "x-vis-min-gateway-protocol": "22",
+    "x-vis-protocol": "23"
+  },
+  "steps": [
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "body": {
+          "name": "a",
+          "kind": "test"
+        },
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "authenticate": true,
+      "bind": {
+        "${a}": "/body/json/client_id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/fs/actions/mkdir",
+        "body": {
+          "path": "${workspace}",
+          "name": "root"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        }
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "body": {
+          "root": "${workspace}/root",
+          "title": "Local directory"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        }
+      },
+      "bind": {
+        "e90ac360-aa8d-4304-ae55-00585da64a9f": "/body/json/id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/e90ac360-aa8d-4304-ae55-00585da64a9f/workspace",
+        "headers": {
+          "x-vis-client-id": "${a}"
+        }
+      },
+      "bind": {
+        "/fixture/work": "/body/json/workspace/root"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/fs/actions/mkdir",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        },
+        "body": {
+          "path": "${workspace}",
+          "name": "gateway"
+        }
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/fs/actions/mkdir",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        },
+        "body": {
+          "path": "${workspace}/gateway",
+          "name": "item-0"
+        }
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/fs/actions/mkdir",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        },
+        "body": {
+          "path": "${workspace}/gateway",
+          "name": "item-1"
+        }
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/fs/actions/mkdir",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        },
+        "body": {
+          "path": "${workspace}/gateway",
+          "name": "item-2"
+        }
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/fs/actions/mkdir",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        },
+        "body": {
+          "path": "${workspace}",
+          "name": "native"
+        }
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/fs/actions/mkdir",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        },
+        "body": {
+          "path": "${workspace}/native",
+          "name": "item-0"
+        }
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/fs/actions/mkdir",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        },
+        "body": {
+          "path": "${workspace}/native",
+          "name": "item-1"
+        }
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/fs/actions/mkdir",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        },
+        "body": {
+          "path": "${workspace}",
+          "name": "project"
+        }
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/fs/actions/mkdir",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        },
+        "body": {
+          "path": "${workspace}",
+          "name": "python"
+        }
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/fs/actions/mkdir",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        },
+        "body": {
+          "path": "${workspace}/python",
+          "name": "item-0"
+        }
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/fs/actions/mkdir",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        },
+        "body": {
+          "path": "${workspace}/python",
+          "name": "item-1"
+        }
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/fs/actions/mkdir",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        },
+        "body": {
+          "path": "${workspace}/python",
+          "name": "item-2"
+        }
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/fs/actions/mkdir",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        },
+        "body": {
+          "path": "${workspace}/python",
+          "name": "item-3"
+        }
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/fs/actions/mkdir",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        },
+        "body": {
+          "path": "${workspace}/python",
+          "name": "item-4"
+        }
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/fs",
+      "index": 1,
+      "client": "${a}"
+    }
+  ]
+}

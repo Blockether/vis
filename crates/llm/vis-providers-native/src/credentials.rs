@@ -207,6 +207,16 @@ fn env_key(id: &str) -> Option<String> {
             .and_then(|s| clean(&s).map(str::to_owned))
     })
 }
+/// A static key, as in Vis `key_store/detect-key`: the environment wins over the saved file.
+fn static_key(
+    env: Option<String>,
+    saved: impl FnOnce() -> Result<Option<String>>,
+) -> Result<String> {
+    match env {
+        Some(key) => Ok(key),
+        None => saved()?.ok_or(CredentialError::Missing),
+    }
+}
 fn trust_builtin(entry: &ConfiguredProvider) -> bool {
     preset(&entry.id).is_some_and(|p| {
         entry
@@ -729,17 +739,9 @@ impl NativeCredentials {
                 ..Resolved::default()
             }
         } else {
-            let saved = if let Some(book) = auth::key_book(id) {
-                self.read_at(book.file)?.and_then(|bytes| book.read(&bytes))
-            } else {
-                None
-            };
+            let credential = static_key(env_key(id), || self.saved_key(id))?;
             Resolved {
-                credential: Some(
-                    saved
-                        .or_else(|| env_key(id))
-                        .ok_or(CredentialError::Missing)?,
-                ),
+                credential: Some(credential),
                 ..Resolved::default()
             }
         };
@@ -747,6 +749,15 @@ impl NativeCredentials {
             resolved.cloud_project = Some(self.cloud_project(&entry, &resolved).await?);
         }
         Ok(resolved)
+    }
+}
+impl NativeCredentials {
+    /// The key in the auth file of `id`, if the provider keeps one there.
+    fn saved_key(&self, id: &str) -> Result<Option<String>> {
+        let Some(book) = auth::key_book(id) else {
+            return Ok(None);
+        };
+        Ok(self.read_at(book.file)?.and_then(|bytes| book.read(&bytes)))
     }
 }
 impl Credentials for NativeCredentials {

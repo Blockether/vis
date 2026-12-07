@@ -254,7 +254,7 @@ mod tests {
 
     #[test]
     fn only_sdk_routes_and_protocol_headers_cross_the_pipe() {
-        let protocol = json!({"protocol":23,"min_gateway":22});
+        let protocol = json!({"protocol":24,"min_gateway":24});
         for path in ["/healthz", "/v1/events", "/v1/sessions?limit=1"] {
             assert!(request(&protocol, &json!({"route":path,"method":"GET"})).is_none());
         }
@@ -262,7 +262,7 @@ mod tests {
             "headers":{"authorization":"Bearer not-forwarded","x-vis-client-id":"owner","x-vis-protocol":"1"}});
         let request = request(&protocol, &frame).unwrap();
         assert_eq!(request.query_str("limit").as_deref(), Some("1"));
-        assert_eq!(request.headers.get("x-vis-protocol"), Some("23"));
+        assert_eq!(request.headers.get("x-vis-protocol"), Some("24"));
         assert_eq!(request.headers.get("x-vis-client-id"), Some("owner"));
         assert_eq!(request.headers.get("authorization"), None);
     }

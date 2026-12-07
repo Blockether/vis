@@ -95,6 +95,19 @@ pub fn json_str(value: &EngineValue) -> Result<String, Error> {
 }
 
 /// Write an already normalized value without sorting keys or rewriting them.
+/// Count canonical JSON bytes without storing a complete encoded copy.
+pub fn canonical_json_len(value: &Value) -> usize {
+    struct Count(usize);
+    impl Write for Count {
+        fn write_str(&mut self, text: &str) -> fmt::Result {
+            self.0 = self.0.saturating_add(text.len());
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    write_canonical(&mut count, value).map_or(usize::MAX, |()| count.0)
+}
+
 pub fn canonical_json_str(value: &Value) -> String {
     stringify(value, false, false)
 }

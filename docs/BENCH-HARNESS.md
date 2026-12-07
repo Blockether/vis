@@ -223,6 +223,40 @@ writes and, on tool turns, worker checkpoint catalog reads and writes. The Chat
 request body still grows with the context because the provider takes the whole
 request. These builds do not meet the 5 ms text and 15 ms tool CPU targets.
 
+### Package watch, plan reuse, journal files and checkpoint flush
+
+Four later changes cut the main process CPU of warm turns. Each build has
+the local generation 28 commits and the change in its row, plus the rows
+above it. Each row is the median of three interleaved 1,080-turn Micro
+runs, at turn 1,000. The one-minute load was 8.9–18.9.
+
+| Build | Text CPU (ms) | Tool CPU (ms) | Tool overhead (ms) |
+| --- | ---: | ---: | ---: |
+| Generation 28 base | 10.61 | 22.77 | 33.90 |
+| Watch verified packages | 7.87 | 12.41 | 26.66 |
+| Keep compiled SQL plans | 5.21 | 12.23 | 24.86 |
+| Keep open journal files | 5.63 | 12.64 | 24.16 |
+| Seal and flush checkpoints | 5.46 | 10.68 | 13.49 |
+
+The journal row is in the run noise. One continuous 5,080-turn run of each
+end build gave these CPU times:
+
+| Build | Workload | Turn 1,000 (ms) | Turn 5,000 (ms) | Slope per 100 turns | Load |
+| --- | --- | ---: | ---: | ---: | --- |
+| Generation 28 base | Text | 9.03 | 8.88 | +0.016 | 9.8–13.3 |
+| Generation 28 base | Tool | 21.34 | 20.61 | +0.029 | 6.3–11.3 |
+| All four changes | Text | 3.96 | 5.81 | +0.028 | 5.4–5.9 |
+| All four changes | Tool | 9.13 | 11.53 | +0.089 | 5.8–7.3 |
+
+The tool CPU is below the 15 ms target. The text CPU is near the 5 ms target
+but not always below it. There is no Full measurement of these changes.
+
+A kqueue vnode watch on each package entry replaces the metadata walk on
+macOS. Linux uses inotify. Windows still walks the metadata. A file event
+stream is not used on macOS: in a test with 80 in-place writes that kept the
+modification time, the stream missed 79 and the vnode watch missed none.
+The watch on 2,057 entries took 55.8 ms to start; a check took 0.1 ms.
+
 ### Settings and runtime package checks
 
 The next build resolves internal built-in settings without the settings

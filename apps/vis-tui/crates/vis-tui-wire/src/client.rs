@@ -29,6 +29,8 @@ pub enum Error {
         endpoint: String,
         reason: &'static str,
     },
+    #[error("could not read certificates from {0}")]
+    InvalidCa(&'static str),
     #[error("gateway is unavailable")]
     Unavailable,
     #[error("gateway protocol is incompatible")]
@@ -53,28 +55,49 @@ pub struct Client {
     http: reqwest::Client,
     target: Target,
     version: &'static str,
-    lease: OnceCell<String>,
+    lease: Mutex<Option<String>>,
+    lease_registration: tokio::sync::Mutex<()>,
     etags: Mutex<HashMap<Url, (HeaderValue, Value)>>,
     capabilities: OnceCell<Value>,
-    unanswered_creates: Mutex<HashMap<String, Value>>,
+    unanswered_creates: Mutex<HashMap<String, String>>,
 }
 
 impl Client {
     pub async fn connect(target: Target, version: &'static str) -> Result<Self, Error> {
         let mut headers = header::HeaderMap::new();
         headers.insert(header::ACCEPT, HeaderValue::from_static("application/json"));
-        let http = reqwest::Client::builder()
+        let mut http = reqwest::Client::builder()
             .default_headers(headers)
             .connect_timeout(Duration::from_secs(2))
             .http1_only()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|_| Error::Unavailable)?;
+            .redirect(reqwest::redirect::Policy::none());
+        if target.base_url().starts_with("https://") {
+            // Keep the system roots. These PEM files can add private roots.
+            let mut loaded = Vec::new();
+            for name in ["VIS_CA_CERT", "VIS_SYSTEM_CA_CERT", "SSL_CERT_FILE"] {
+                let Some(path) = std::env::var_os(name).filter(|path| !path.is_empty()) else {
+                    continue;
+                };
+                if loaded.contains(&path) {
+                    continue;
+                }
+                let pem = std::fs::read(&path).map_err(|_| Error::InvalidCa(name))?;
+                let roots = reqwest::Certificate::from_pem_bundle(&pem)
+                    .map_err(|_| Error::InvalidCa(name))?;
+                if roots.is_empty() {
+                    return Err(Error::InvalidCa(name));
+                }
+                http = http.tls_certs_merge(roots);
+                loaded.push(path);
+            }
+        }
+        let http = http.build().map_err(|_| Error::Unavailable)?;
         let client = Self {
             http,
             target,
             version,
-            lease: OnceCell::new(),
+            lease: Mutex::default(),
+            lease_registration: tokio::sync::Mutex::default(),
             etags: Mutex::default(),
             capabilities: OnceCell::new(),
             unanswered_creates: Mutex::default(),
@@ -128,7 +151,7 @@ impl Client {
                 .header("X-Vis-Client-Pid", std::process::id())
                 .header("Accept-Encoding", "identity");
         }
-        if let Some(id) = self.lease.get() {
+        if let Some(id) = self.lease.lock().unwrap().as_ref() {
             req = req.header("X-Vis-Client-Id", id);
         }
         req
@@ -248,35 +271,51 @@ impl Client {
         Ok(health)
     }
 
-    pub(crate) async fn ensure_lease(&self) -> Result<&str, Error> {
-        Ok(self
-            .lease
-            .get_or_try_init(|| async {
-                let body = ClientLeaseRequest {
-                    kind: Some("tui-client".into()),
-                    pid: self
-                        .target
-                        .is_local()
-                        .then(|| i64::from(std::process::id())),
-                    name: None,
-                };
-                let lease: ClientLease = self
-                    .json(
-                        self.request(Method::POST, "/v1/clients").json(&body),
-                        COLD_WAIT,
-                    )
-                    .await?;
-                if lease.client_id.is_empty() {
-                    return Err(Error::NoLease);
-                }
-                Ok(lease.client_id)
-            })
-            .await?)
+    pub(crate) async fn ensure_lease(&self) -> Result<(), Error> {
+        let _registration = self.lease_registration.lock().await;
+        if self.lease.lock().unwrap().is_some() {
+            return Ok(());
+        }
+        let body = ClientLeaseRequest {
+            kind: Some("tui-client".into()),
+            pid: self
+                .target
+                .is_local()
+                .then(|| i64::from(std::process::id())),
+            name: None,
+        };
+        let lease: ClientLease = self
+            .json(
+                self.request(Method::POST, "/v1/clients").json(&body),
+                COLD_WAIT,
+            )
+            .await?;
+        if lease.client_id.is_empty() {
+            return Err(Error::NoLease);
+        }
+        *self.lease.lock().unwrap() = Some(lease.client_id);
+        Ok(())
+    }
+
+    pub(crate) fn forget_unknown_lease(&self, response: &Response) -> bool {
+        let Some(rejected) = response
+            .headers()
+            .get(UNKNOWN_LEASE_HEADER)
+            .and_then(|header| header.to_str().ok())
+        else {
+            return false;
+        };
+        let mut lease = self.lease.lock().unwrap();
+        if lease.as_deref() == Some(rejected) {
+            *lease = None;
+        }
+        true
     }
 
     pub async fn release(&self) -> Result<(), Error> {
-        if let Some(id) = self.lease.get() {
-            let path = format!("/v1/clients/{}", encoded(id));
+        let lease = self.lease.lock().unwrap().clone();
+        if let Some(id) = lease {
+            let path = format!("/v1/clients/{}", encoded(&id));
             let _: ClientRelease = self
                 .json(self.request(Method::DELETE, &path), READ_WAIT)
                 .await?;
@@ -308,28 +347,32 @@ impl Client {
         &self,
         body: &SessionCreateRequest,
     ) -> Result<SessionCreated, Error> {
-        let mut body = serde_json::to_value(body).map_err(|_| Error::Decode)?;
-        let proposed = body
-            .as_object_mut()
-            .and_then(|object| object.remove("idempotency_key"));
-        let options = body.to_string();
+        serde_json::from_value(self.create_session_resuming(body).await?).map_err(|_| Error::Decode)
+    }
+
+    /// Keep the resume workspace and cursor in the create response.
+    pub async fn create_session_resuming(
+        &self,
+        body: &SessionCreateRequest,
+    ) -> Result<Value, Error> {
+        let mut body = body.clone();
+        let proposed = body.idempotency_key.take();
+        let options = serde_json::to_string(&body).map_err(|_| Error::Decode)?;
         let held = self
             .unanswered_creates
             .lock()
             .map_err(|_| Error::Decode)?
             .remove(&options);
-        if let Some(key) = held.or(proposed) {
-            body["idempotency_key"] = key;
-        }
+        body.idempotency_key = held.or(proposed);
         let req = self
             .request(Method::POST, "/v1/sessions?include=resume")
             .json(&body);
         let result = self.json(req, COLD_WAIT).await;
         if result.is_err()
-            && !body["idempotency_key"].is_null()
+            && let Some(key) = body.idempotency_key
             && let Ok(mut unanswered) = self.unanswered_creates.lock()
         {
-            unanswered.insert(options, body["idempotency_key"].clone());
+            unanswered.insert(options, key);
         }
         result
     }

@@ -1,6 +1,6 @@
 // Loopback provider and browser helpers for the hosting checks.
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { openBrowser } from "./chromium.mjs";
 import { listen, serveDemo, serveFull } from "./serve.mjs";
 import { hostingPolicy } from "./hosting-policy.mjs";
+
+// Follow the gateway protocol in the vendored contract, not a copied number.
+const contract = JSON.parse(await readFile(new URL("../contract/schema/gateway.json", import.meta.url), "utf8"));
+export const protocol = String(contract.$defs.handshake.properties.protocol.const);
 
 export async function until(read, description, ms = 10_000) {
   const deadline = performance.now() + ms;
@@ -61,7 +65,7 @@ export async function withHost(scenario, { full = false, assets } = {}) {
       m.start(${JSON.stringify(token)}, true, ${JSON.stringify(profile)})).then(() => null, error => error.code ?? error.message)`);
     const gateway = (path, method, data, tab = browser) => tab.evaluate(`(async () => {
       const response = await fetch(${JSON.stringify(path)}, { method: ${JSON.stringify(method)},
-        signal: AbortSignal.timeout(10000), headers: { authorization: 'Bearer ${token}', 'x-vis-protocol': '23',
+        signal: AbortSignal.timeout(10000), headers: { authorization: 'Bearer ${token}', 'x-vis-protocol': '${protocol}',
           'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(data))} });
       const text = await response.text();
       try { return [response.status, JSON.parse(text)]; } catch { return [response.status, text]; }
@@ -76,12 +80,22 @@ export async function withHost(scenario, { full = false, assets } = {}) {
       assert.equal(status, 202, JSON.stringify(row));
       return row.turn_id;
     };
-    const end = (sid, tid, status) => until(async () => {
-      const [code, row] = await gateway(`/v1/sessions/${sid}/turns/${tid}`);
-      if (code === 404) return false; // A queued turn can be absent until it starts.
-      assert.equal(code, 200, JSON.stringify(row));
-      return row.status === status && row;
-    }, `Turn ${tid} did not reach ${status}.`);
+    const end = async (sid, tid, status) => {
+      let last;
+      try {
+        return await until(async () => {
+          const [code, row] = await gateway(`/v1/sessions/${sid}/turns/${tid}`);
+          last = [code, row];
+          if (code === 404) return false; // A queued turn can be absent until it starts.
+          assert.equal(code, 200, JSON.stringify(row));
+          return row.status === status && row;
+        }, `Turn ${tid} did not reach ${status}.`);
+      } catch (error) {
+        const queue = await gateway(`/v1/sessions/${sid}/turns`).catch(String);
+        error.message += ` Last: ${JSON.stringify(last).slice(0, 2000)} Turns: ${JSON.stringify(queue).slice(0, 4000)}`;
+        throw error;
+      }
+    };
     const sql = (text, values = [], database = "sql", sid) => browser.evaluate(`(async () => {
       const { storagePort, connectStore } = await import('/storage.js');
       const store = connectStore(storagePort());

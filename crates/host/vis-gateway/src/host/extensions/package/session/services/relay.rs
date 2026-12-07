@@ -205,11 +205,10 @@ impl Relay {
         if hub.current_turn(sid).as_deref() != Some(&turn) {
             return;
         }
-        let mut events = hub.subscribe(
-            &[(sid.into(), gw.services().events.cursor(sid))],
-            false,
-            vis_events::Replay::Full,
+        let mut events = hub.subscribe_raw(
+            (sid.into(), gw.services().events.cursor(sid)),
             clock.wall_ms(),
+            None,
         );
         // A failed terminal write must not leave the form open indefinitely.
         let timeout = clock.sleep(30_000);
@@ -336,7 +335,7 @@ mod tests {
         store::{SessionFacts, Store, StoreFuture},
         testing::{CountedIds, InlineSpawner, ManualClock, ready},
     };
-    use vis_events::{Kind, Replay};
+    use vis_events::Kind;
 
     struct EmptyStore;
     impl Store for EmptyStore {
@@ -405,7 +404,7 @@ mod tests {
         hub.publish(Kind::TurnCancelled, sid, 1, terminal, true)
             .unwrap();
         ready(close);
-        let page = hub.since(sid, cursor, Replay::Full, 1).unwrap();
+        let page = hub.raw_since(sid, cursor, 1).unwrap();
         assert_eq!(page.events.len(), 3);
         assert_eq!(page.events[0]["type"], "turn.cancelled");
         for (closed, id) in page.events[1..].iter().zip([&input, &live["view_id"]]) {

@@ -1,5 +1,5 @@
 (ns café.éx)
-(defrecord ^java.util.Map Èléphant [x])
+(defrecord ^acme.util.Map Èléphant [x])
 (defn ^:dynamic λ [π] (Math/cos π))
 (¿foo   , ; breaks pending list head
   ^^? data)

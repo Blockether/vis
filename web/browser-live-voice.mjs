@@ -69,7 +69,7 @@ try {
     await start(${JSON.stringify(token)}, true, { id:'fixture', endpoint:new URL('/scripted',location.href).href,
       style:'chat', model:'fixture-chat', key:'local-fixture' });
     globalThis.api = async (path, method='GET', value) => {
-      const r = await fetch(path, { method, headers: { authorization: 'Bearer ${token}', 'x-vis-protocol':'23',
+      const r = await fetch(path, { method, headers: { authorization: 'Bearer ${token}', 'x-vis-protocol':'24',
         'content-type':'application/json' }, body: value === undefined ? undefined : JSON.stringify(value) });
       return [r.status, await r.json()];
     };
@@ -116,8 +116,8 @@ try {
       const timer = setTimeout(() => reject(new Error('No reply to the wrong window.')), 5000);
       port1.onmessage = ({ data }) => { clearTimeout(timer); port1.close(); resolve(data.refused === true); };
     });
-    navigator.serviceWorker.controller.postMessage({ type:'vis-voice-attach',
-      session:${JSON.stringify(sid)},voice:${JSON.stringify(lease.voice_session_id)},ticket:${JSON.stringify(lease.ticket)} },[port2]);
+    const { attachVoicePort } = await import('/page.js');
+    attachVoicePort({session:${JSON.stringify(sid)},voice:${JSON.stringify(lease.voice_session_id)},ticket:${JSON.stringify(lease.ticket)}},port2);
     return reply;
   })()`;
   assert.equal(await evaluate(`(async () => {
@@ -156,12 +156,12 @@ try {
       };
       return node;
     };
+    const { attachVoicePort } = await import('/page.js');
     function attach(ticket) {
       return new Promise(resolve => {
         const { port1,port2 } = new MessageChannel();
         port1.onmessage = ({ data }) => { port1.close(); resolve(data.refused === true); };
-        navigator.serviceWorker.controller.postMessage({ type:'vis-voice-attach', session:${JSON.stringify(sid)},
-          voice:lease.voice_session_id,ticket },[port2]);
+        attachVoicePort({session:${JSON.stringify(sid)},voice:lease.voice_session_id,ticket},port2);
       });
     }
     globalThis.tryVoiceTicket = attach;

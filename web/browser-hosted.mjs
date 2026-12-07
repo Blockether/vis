@@ -155,7 +155,7 @@ try {
   }
   browser = await openBrowser(home, app + "/");
   const evaluate = fn => browser.evaluate(`(${fn})()`);
-  const withHeaders = {"content-type":"application/json","x-vis-protocol":"23",authorization:`Bearer ${gatewayKey}`};
+  const withHeaders = {"content-type":"application/json","x-vis-protocol":"24",authorization:`Bearer ${gatewayKey}`};
   const profile = {id:"fixture",style:"chat",model:"fixture",endpoint:peer + "/v1"};
   const ask = async () => {
     const out = await browser.evaluate(`(async () => {
@@ -226,9 +226,10 @@ try {
     await wait(await submit(textPrompt),reply);
     const file = Buffer.from("Hosted attachment bytes.\n");
     await wait(await submit(toolPrompt,[{filename:"hosted.txt",media_type:"text/plain",base64:file.toString("base64")}]),"Native runtime result received.");
-    const viewTurn = await submit(viewPrompt);
+    // The page owns the gateway. An unplanned reload stops the open View turn.
+    const lostTurn = await submit(viewPrompt);
     const requests = `${sid}/views/input`;
-    const first = await until(()=>browserApi(requests,"GET",undefined,200),row=>row.requests?.length,"The runtime did not open an input View.");
+    const lost = await until(()=>browserApi(requests,"GET",undefined,200),row=>row.requests?.length,"The runtime did not open an input View.");
     await evaluate(() => {window.beforeHostedReload = true;});
     await browser.call("Page.reload");
     await until(()=>evaluate(() => document.readyState === "complete" && !window.beforeHostedReload).catch(()=>false),Boolean,"The page did not reload.");
@@ -238,8 +239,13 @@ try {
     const removed = await browserApi("/v1/providers/ollama","DELETE",undefined,200);
     assert.equal(removed.is_removed,true);
     assert.ok((await picker()).presets.some(row=>row.id === "ollama"));
-    const after = await browserApi(requests,"GET",undefined,200);
-    assert.equal(after.requests?.[0]?.id,first.requests[0].id);
+    await until(() => browserApi(`${sid}/turns/${lostTurn}`,"GET",undefined,200),detail=>detail.status === "cancelled","The reload did not settle the open View turn.");
+    assert.deepEqual((await browserApi(requests,"GET",undefined,200)).requests ?? [],[],"A stale input View survived the reload.");
+    const refused = await browserApi(`${sid}/views/${lost.requests[0].id}/actions`,"POST",{action:"submit",values:{answer:"late"}},404);
+    assert.ok(refused.error, JSON.stringify(refused));
+    await browserApi(`${sid}/resume-queue`,"POST",undefined,200);
+    const viewTurn = await submit(viewPrompt);
+    const first = await until(()=>browserApi(requests,"GET",undefined,200),row=>row.requests?.length,"The runtime did not open an input View after reload.");
     const action = await browserApi(`${sid}/views/${first.requests[0].id}/actions`,"POST",{
       action:"submit",values:{answer:"private fixture answer"},
     },200);
@@ -250,7 +256,8 @@ try {
     const restored = await native.json(`/v1/sessions/actions/import?root=${encodeURIComponent(native.workspace)}`,"POST",snapshot,{status:201});
     const dest = `/v1/sessions/${restored.id}`;
     const history = await native.json(dest + "/transcript");
-    assert.equal(history.turns.length,3);
+    assert.equal(history.turns.length,4);
+    assert.equal(history.turns[2].request,viewPrompt, JSON.stringify(history.turns[2]).slice(0,800));
     assert.doesNotMatch(JSON.stringify(history),/private fixture answer/);
     const filesPath = `${dest}/turns/${history.turns[1].turn_id}/attachments`;
     const {attachments} = await native.json(filesPath);
@@ -260,7 +267,7 @@ try {
     const continued = await native.json(dest + "/turns","POST",{request:finalPrompt},{status:202});
     await until(()=>native.json(`${dest}/turns/${continued.turn_id}`),detail=>
       detail.status === "completed" && JSON.stringify(detail.content).includes("Native continuation complete."),"The native turn did not finish.");
-    console.log(`${browser.version}: hosted sign-in, relay, native runtime tool, View across page reload, attachment, snapshot import and native continuation (${Date.now()-sentAt} ms)`);
+    console.log(`${browser.version}: hosted sign-in, relay, native runtime tool, View after an unplanned page reload, attachment, snapshot import and native continuation (${Date.now()-sentAt} ms)`);
     return;
   }
   await start({...profile,relay:"/broker/model"});

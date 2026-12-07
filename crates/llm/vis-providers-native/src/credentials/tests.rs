@@ -148,3 +148,17 @@ async fn copilot_caches_a_fake_keychain_hit_or_miss_without_saving_it() {
         assert!(fs::read_dir(home.path()).unwrap().next().is_none());
     }
 }
+
+#[test]
+fn an_environment_key_wins_over_the_saved_file() {
+    let saved = || Ok(Some("saved".to_owned()));
+    assert_eq!(
+        static_key(Some("env".into()), saved).ok().as_deref(),
+        Some("env")
+    );
+    assert_eq!(static_key(None, saved).ok().as_deref(), Some("saved"));
+    assert!(matches!(
+        static_key(None, || Ok(None)),
+        Err(CredentialError::Missing)
+    ));
+}

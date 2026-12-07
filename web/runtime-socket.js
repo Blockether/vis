@@ -33,7 +33,7 @@ export function runtimeWorkerLease(control, packaged = false) {
         port?.close();
         try { lifetime.postMessage(null); } finally { lifetime.close(); }
       }
-    }, true);
+    }, true, packaged ? 300_000 : 60_000);
     function attach(channel) {
       port = channel;
       port.onmessageerror = lease.close;
@@ -60,7 +60,7 @@ export function runtimeWorkerLease(control, packaged = false) {
 }
 
 // Both carriers use the same frame and host-call limits.
-function frames(send, disconnect, cancelEval = false) {
+function frames(send, disconnect, cancelEval = false, evalDeadline = 60_000) {
   let receive, closed = false, didOpen, failOpen;
   const ready = new Promise((resolve, reject) => { didOpen = resolve; failOpen = reject; });
   void ready.catch(() => {}); // The carrier can close before its first request.
@@ -123,7 +123,8 @@ function frames(send, disconnect, cancelEval = false) {
       const finish = callback => value => {
         receive = undefined; clearTimeout(timer); stop(); callback(value);
       };
-      const timer = setTimeout(close, 60_000);
+      // Use the native eval limit for a reviewed package. Other frames stay short.
+      const timer = setTimeout(close, block === undefined ? 60_000 : evalDeadline);
       receive = { accept:finish(resolve), fail:finish(reject), host, hostCalls:0, hostPending:false, stopped,
         id:frame.id, block, events:0, eventBytes:0 };
       try { send(text); } catch { close(); }

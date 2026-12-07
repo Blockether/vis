@@ -37,6 +37,10 @@ impl LiveCost {
         }
     }
 
+    pub(crate) fn forget(&mut self, sid: &str) {
+        self.0.retain(|(session, _, _)| session != sid);
+    }
+
     fn get(&self, sid: &str, tid: &str) -> Option<Spend> {
         self.0
             .iter()

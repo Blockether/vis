@@ -1,4 +1,5 @@
 use serde_json::Value;
+use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -38,14 +39,36 @@ fn captures_name_one_recording_commit() {
     if !dir.exists() {
         return;
     }
+    let manifest = dir.join("capture-provenance");
+    let retained = manifest.is_file().then(|| {
+        let manifest: Value = serde_json::from_slice(&fs::read(manifest).unwrap()).unwrap();
+        manifest
+    });
+    // The recording pin is in the provenance manifest. Without it, each capture names one commit.
+    let pinned = retained
+        .as_ref()
+        .and_then(|manifest| manifest["pin"].as_str().map(str::to_owned));
     let mut commits = BTreeSet::new();
     for file in fs::read_dir(dir).unwrap() {
         let path = file.unwrap().path();
         if path.extension().is_some_and(|ext| ext == "json") {
             let doc = fixture(&path);
-            let commit = doc["engine"]["commit"].as_str().unwrap().to_owned();
-            assert_eq!(doc["engine"]["build"], &commit[..12], "{}", path.display());
-            commits.insert(commit);
+            let captured = doc["engine"]["commit"].as_str().unwrap();
+            if pinned.as_deref().is_some_and(|commit| captured != commit) {
+                let manifest = retained.as_ref().unwrap();
+                let name = path.file_name().unwrap().to_str().unwrap();
+                let digest = Sha256::digest(fs::read(&path).unwrap());
+                assert_eq!(manifest["recorded_at"], captured, "{name}");
+                assert_eq!(manifest["sha256"][name], format!("{digest:x}"), "{name}");
+            } else if pinned.is_none() {
+                commits.insert(captured.to_owned());
+            }
+            assert_eq!(
+                doc["engine"]["build"],
+                &captured[..12],
+                "{}",
+                path.display()
+            );
         }
     }
     assert!(commits.len() <= 1, "{commits:?}");

@@ -11,6 +11,7 @@ mod relay;
 mod scratch;
 pub(super) mod settings;
 mod speech;
+mod ui_media;
 pub(super) use attachments::AttachmentAccess;
 pub(super) use bus::Bus;
 pub(super) use interactive::Interactive;
@@ -116,8 +117,10 @@ enum Service {
     HostEnv,
     Log,
     ContractProblems,
+    UiMedia,
     Caller,
     ContextProvider,
+    HookEnv,
     ProviderAuthPrint,
     SecretReveal,
     SecretForget,
@@ -147,10 +150,13 @@ impl Service {
             "host-env" => Self::HostEnv,
             "log" => Self::Log,
             "contract-problems" => Self::ContractProblems,
+            "ui-media" => Self::UiMedia,
             "caller" => Self::Caller,
             "model-list" => Self::Bus(bus::Door::ModelList),
             "notify" => Self::Bus(bus::Door::Notify),
             "context-provider" => Self::ContextProvider,
+            "context-detached" => Self::Bus(bus::Door::ContextDetached),
+            "hook-env" => Self::HookEnv,
             "provider-auth-print" => Self::ProviderAuthPrint,
             "tool-call" => Self::ToolCall,
             vis_guest::runtime::services::ACTIVITY_PUBLISH => {
@@ -166,6 +172,7 @@ impl Service {
             "bus-subscribe" => Self::Bus(bus::Door::Subscribe),
             "gateway-request" => Self::Bus(bus::Door::SdkRequest),
             "attachment-upload" => Self::Bus(bus::Door::AttachmentUpload),
+            "speech" => Self::Bus(bus::Door::SpeechWorkflow),
             _ => {
                 if let Some(door) = speech::Door::named(name) {
                     Self::Bus(bus::Door::Speech(door))
@@ -330,9 +337,13 @@ impl HostCalls for Services {
             Some(Service::Bus(bus::Door::GatewayStream(_))) => {
                 self.bus.as_ref().is_some_and(Bus::streams_enabled)
             }
-            Some(Service::Bus(bus::Door::Speech(_))) => {
-                self.bus.as_ref().is_some_and(Bus::speech_enabled)
-            }
+            Some(
+                Service::UiMedia | Service::Bus(bus::Door::Speech(_) | bus::Door::SpeechWorkflow),
+            ) => self
+                .bus
+                .as_ref()
+                .is_some_and(Bus::installed_services_enabled),
+            Some(Service::Bus(bus::Door::ContextDetached)) => true,
             Some(Service::Bus(_)) => self.bus.is_some(),
             Some(Service::ToolCall) => self.nested.is_some(),
             Some(Service::TempDir) => self.scratch.is_some(),
@@ -422,6 +433,16 @@ impl HostCalls for Services {
             );
         }
         if let Service::Bus(door) = service {
+            if matches!(door, bus::Door::ContextDetached)
+                && (!payload.is_null() || self.bus.is_none())
+            {
+                return payload
+                    .is_null()
+                    .then_some(HostResult::Value {
+                        value: Value::Bool(false),
+                    })
+                    .ok_or(HostFailure);
+            }
             return self.bus.as_ref().ok_or(HostFailure)?.call(
                 door,
                 request.active_block,
@@ -480,6 +501,29 @@ impl HostCalls for Services {
                 eprintln!("extension {:?} {level}: {message:?}", self.owner);
                 Value::Null
             }
+            Service::UiMedia => {
+                if !self
+                    .bus
+                    .as_ref()
+                    .is_some_and(Bus::installed_services_enabled)
+                {
+                    return Err(HostFailure);
+                }
+                let [rule, request] = payload.as_array().map(Vec::as_slice).ok_or(HostFailure)?
+                else {
+                    return Err(HostFailure);
+                };
+                match ui_media::reply(rule.as_str().ok_or(HostFailure)?, request) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        return Ok(HostResult::Error {
+                            error,
+                            error_data: None,
+                            cancelled: None,
+                        });
+                    }
+                }
+            }
             Service::ContractProblems => {
                 let [name, definition, value] =
                     payload.as_array().map(Vec::as_slice).ok_or(HostFailure)?
@@ -519,6 +563,10 @@ impl HostCalls for Services {
             Service::WorkspaceFiles => {
                 self.settings.as_ref().ok_or(HostFailure)?.files(&payload)?
             }
+            Service::HookEnv if payload.is_null() => hook_env(
+                self.caller.is_some(),
+                self.scratch.as_ref().map(scratch::Directories::root),
+            )?,
             Service::ContextProvider if payload.is_null() => {
                 json!(self.provider.get(Some(&request.active_block)))
             }
@@ -538,6 +586,16 @@ impl HostCalls for Services {
         };
         Ok(HostResult::Value { value })
     }
+}
+
+// The pinned host has no hook delta here: this gateway runs no package `before` hooks.
+// A session call sees its scratch directory, and a call without a session sees none.
+fn hook_env(session: bool, scratch: Option<&std::path::Path>) -> Result<Value, HostFailure> {
+    let Some(dir) = scratch.filter(|_| session) else {
+        return Ok(json!({}));
+    };
+    let dir = dir.to_str().ok_or(HostFailure)?;
+    Ok(json!({"TMPDIR": dir, "VIS_SESSION_TMPDIR": dir}))
 }
 
 #[cfg(test)]
@@ -626,6 +684,52 @@ mod tests {
         assert!(host.state_directory(json!({"path":"/outside"})).is_err());
         drop(host);
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn hook_env_names_the_session_scratch_directory() {
+        let dir = std::path::Path::new("/scratch/run");
+        for (session, scratch, expected) in [
+            (
+                true,
+                Some(dir),
+                json!({"TMPDIR":"/scratch/run","VIS_SESSION_TMPDIR":"/scratch/run"}),
+            ),
+            (false, Some(dir), json!({})),
+            (true, None, json!({})),
+        ] {
+            let result = hook_env(session, scratch).unwrap();
+            assert_eq!(result, expected);
+            assert_schema(
+                "extension-host",
+                "hook-env_service",
+                &json!({"payload": null, "result": result}),
+            );
+        }
+        assert!(matches!(Service::named("hook-env"), Some(Service::HookEnv)));
+    }
+
+    #[test]
+    fn context_detached_is_false_without_a_gateway() {
+        assert!(matches!(
+            Service::named("context-detached"),
+            Some(Service::Bus(bus::Door::ContextDetached))
+        ));
+        assert_schema(
+            "extension-host",
+            "context-detached_service",
+            &json!({"payload": null, "result": false}),
+        );
+    }
+
+    #[test]
+    fn installed_worker_accepts_the_ui_media_service_name() {
+        assert!(Service::named("ui-media").is_some());
+    }
+
+    #[test]
+    fn installed_worker_accepts_the_speech_service_name() {
+        assert!(Service::named("speech").is_some());
     }
 
     #[test]

@@ -36,6 +36,41 @@ pub struct LiveViewsState {
     pub now_ms: i64,
 }
 
+impl PanelState {
+    pub fn shown<'a>(&self, panes: &'a [Pane]) -> (Vec<String>, Vec<&'a Pane>) {
+        let open: Vec<_> = panes
+            .iter()
+            .filter(|p| p.placement() == "panel" && p.settlement.is_none())
+            .collect();
+        let owner = |pane: &Pane| layout::flat(&pane.view["extension"]);
+        let mut tabs = Vec::new();
+        for pane in &open {
+            let key = owner(pane);
+            if !tabs.contains(&key) {
+                tabs.push(key);
+            }
+        }
+        let tab = self
+            .tab
+            .as_ref()
+            .filter(|t| tabs.contains(t))
+            .or_else(|| tabs.first());
+        let shown = open
+            .into_iter()
+            .filter(|p| tabs.len() < 2 || tab.is_some_and(|t| owner(p) == *t))
+            .collect();
+        (tabs, shown)
+    }
+
+    pub fn selected<'a>(&self, shown: &[&'a Pane]) -> Option<&'a Pane> {
+        shown
+            .iter()
+            .copied()
+            .find(|p| self.selected.as_deref() == Some(p.id()))
+            .or_else(|| shown.first().copied())
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct PanelState {
     pub tab: Option<String>,
@@ -104,6 +139,20 @@ pub fn panel_geometry(cols: u16) -> PanelGeometry {
         docked,
         chat_cols: if docked { left } else { cols },
     }
+}
+
+pub(crate) fn selected_board_move(pane: &Pane, delta: isize) -> Option<Value> {
+    if pane.minimized || pane.settlement.is_some() {
+        return None;
+    }
+    model::walk(&pane.view["nodes"]).filter(|node| node["type"] == "board" && node["is_editable"] == true).find_map(|node| {
+        let item = node["selected_ids"].get(0)?.as_str()?;
+        let column = model::items(&node["issues"]).iter().find(|issue| issue["id"] == item)?["column"].as_str()?;
+        let columns = model::items(&node["columns"]);
+        let current = columns.iter().position(|c| c["id"] == column)?;
+        let target = columns.get(current.checked_add_signed(delta)?)?["id"].as_str()?;
+        Some(serde_json::json!({"action":"move", "node_id":node["id"], "item_id":item, "column":target, "index":0}))
+    })
 }
 
 impl Pane {

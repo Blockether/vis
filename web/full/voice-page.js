@@ -1,12 +1,11 @@
 import { readWav } from "./wave.js";
+import { attachVoicePort } from "./page.js";
 
 // Call from a user action so that microphone permission and audio playback can start.
 export async function connectVoice(lease, { stream, context, onEvent = () => {} } = {}) {
   const ownsAudio = !context;
   const sid = /^\/v1\/sessions\/([a-f0-9-]+)\/voice\/live\/([a-f0-9-]+)\/media$/.exec(lease.media_path ?? "");
   if (!sid || sid[2] !== lease.voice_session_id) throw new Error("Invalid live voice lease.");
-  const controller = navigator.serviceWorker.controller;
-  if (!controller) throw new Error("Start the browser gateway first.");
   const { port1: port, port2: peer } = new MessageChannel();
   const tracks = () => stream?.getTracks() ?? [];
   let capture, source, mute, audio, heartbeat, timeout, state = lease.state, id = 0, closed = false, capturing = false;
@@ -28,7 +27,6 @@ export async function connectVoice(lease, { stream, context, onEvent = () => {} 
     clearInterval(heartbeat);
     clearTimeout(timeout);
     removeEventListener("pagehide", onHide);
-    navigator.serviceWorker.removeEventListener("controllerchange", onHide);
     stopAudio();
     port.close();
     capture?.port.close();
@@ -81,7 +79,6 @@ export async function connectVoice(lease, { stream, context, onEvent = () => {} 
     mute.gain.value = 0;
     source.connect(capture).connect(mute).connect(context.destination);
     addEventListener("pagehide", onHide, { once: true });
-    navigator.serviceWorker.addEventListener("controllerchange", onHide, { once: true });
     await new Promise((resolve, reject) => {
       timeout = setTimeout(() => reject(new Error("The live voice page could not attach.")), 5_000);
       port.onmessageerror = onHide;
@@ -117,7 +114,7 @@ export async function connectVoice(lease, { stream, context, onEvent = () => {} 
         }
         onEvent(event);
       };
-      controller.postMessage({ type: "vis-voice-attach", session: sid[1], voice: sid[2], ticket: lease.ticket }, [peer]);
+      attachVoicePort({session: sid[1], voice: sid[2], ticket: lease.ticket}, peer);
     });
   } catch (error) {
     close(false);

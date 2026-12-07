@@ -11,6 +11,12 @@ pub struct TeamState {
 }
 
 impl TeamState {
+    pub fn begin_attach(&mut self, changed_epoch: bool) {
+        if changed_epoch {
+            *self = Self::default();
+        }
+    }
+
     pub fn ready(&mut self, event: &Value) {
         self.agents = array(&event["agents"])
             .into_iter()
@@ -81,6 +87,13 @@ pub struct TaskState {
 }
 
 impl TaskState {
+    pub fn begin_attach(&mut self, changed_epoch: bool) {
+        if changed_epoch {
+            *self = Self::default();
+        }
+        self.staged = Some(BTreeMap::new());
+    }
+
     pub fn ready(&mut self, id: &str, event: &Value, rewind: bool) {
         if !event["tasks"].is_array() {
             if rewind {
@@ -88,9 +101,7 @@ impl TaskState {
             }
             return;
         }
-        let seq = event["tasks_seq"]
-            .as_i64()
-            .or_else(|| event["cursor"].as_i64());
+        let seq = event["tasks_seq"].as_i64();
         if !rewind && self.staged.is_none() && seq < self.seq {
             return;
         }
@@ -116,11 +127,10 @@ impl TaskState {
         let Some(id) = string(&task["id"]).filter(|_| task["session_id"] == session_id) else {
             return;
         };
-        if let Some(staged) = &mut self.staged {
-            if staged.get(&id).is_none_or(|(last, ..)| seq > *last) {
-                staged.insert(id, (seq, ended, task));
-            }
-            return;
+        if let Some(staged) = &mut self.staged
+            && staged.get(&id).is_none_or(|(last, ..)| seq > *last)
+        {
+            staged.insert(id.clone(), (seq, ended, task.clone()));
         }
         if self.seq.is_some_and(|last| seq <= last) {
             return;

@@ -51,7 +51,7 @@ async function checkDelivery() {
   await browser.evaluate(`import('/page.js').then(m => m.start('wake-fixture',true))`);
   const result = await browser.evaluate(`(async () => {
     const request = async (path, method = 'GET') => {
-      const response = await fetch(path, { method, headers: { authorization: 'Bearer wake-fixture', 'x-vis-protocol': '23' } });
+      const response = await fetch(path, { method, headers: { authorization: 'Bearer wake-fixture', 'x-vis-protocol': '24' } });
       return [response.status, await response.json()];
     };
     return Promise.all([request('/v1/capabilities'), request('/v1/devices'),

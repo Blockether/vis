@@ -357,6 +357,10 @@ fn streamed_turn_persists_before_terminal_and_uses_utf16() {
             "context.updated"
         ]
     );
+    for index in [2, 9] {
+        assert_eq!(events[index].payload["iteration"], 1);
+        assert_event(&events[index], index);
+    }
     assert_eq!(events[3].payload["text"], " a😀");
     assert_eq!(events[4].payload["offset"], 4);
     assert_eq!(events[5].payload["offset"], 5);
@@ -367,6 +371,27 @@ fn streamed_turn_persists_before_terminal_and_uses_utf16() {
         order.iter().position(|v| *v == "store.end")
             < order.iter().position(|v| *v == "turn.completed")
     );
+}
+
+#[test]
+fn a_streamed_answer_has_one_delta_per_nonempty_provider_chunk() {
+    let answer = "word. ".repeat(300);
+    let mut frames: Vec<_> = (0..300).map(|_| delta("word. ")).collect();
+    frames.push(finish(parts(&answer), FinishReason::Stop));
+    let host = Scripted::new(vec![Script::Frames(frames)]);
+    let result =
+        terminal(run_ready(run_turn(host.ports(&Snapshot), plan(), &Cancel::default())).unwrap());
+    assert_eq!(result.content[0]["markdown"], answer.trim_end());
+    let events = host.events.borrow();
+    let deltas: Vec<_> = events
+        .iter()
+        .filter(|event| event.kind == "content.block.delta")
+        .collect();
+    let (end, chunks) = deltas.split_last().unwrap();
+    assert_eq!(chunks.len(), 300);
+    assert!(chunks.iter().all(|event| event.payload["text"] == "word. "));
+    assert_eq!(end.payload["text"], "");
+    assert_eq!(end.payload["offset"], answer.len());
 }
 
 // A stream replay after output.
@@ -1054,10 +1079,10 @@ fn runtime_label_reaches_running_events_and_the_saved_form() {
         )])
     };
     for language in [expected["display_language"].as_str(), None] {
-        let host = Scripted::new(vec![first(), reply("done")]);
+        let mut host = Scripted::new(vec![first(), reply("done")]);
+        host.display = Some("set\n".into());
         host.results.borrow_mut().push_back(ToolResult {
             stdout: Some(raw.clone()),
-            display_code: Some("set\n".to_owned()),
             is_repaired: true,
             ..ToolResult::default()
         });
@@ -1088,10 +1113,10 @@ fn runtime_label_reaches_running_events_and_the_saved_form() {
                 json!([{"kind":"code","source":"set"}])
             );
             check_language(payload);
+            assert_eq!(payload["display_code"], "set\n");
             if kind == "block.output" {
                 assert_eq!(payload["llm_model"], "model");
                 assert_eq!(payload["stdout"], raw.trim_end());
-                assert_eq!(payload["display_code"], "set\n");
                 assert_eq!(payload["is_repaired"], true);
                 assert_eq!(payload["is_timeout"], false);
             }

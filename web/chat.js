@@ -1,4 +1,4 @@
-import { start } from "./page.js";
+import { openEvents, start } from "./page.js";
 import * as host from "./config.js";
 import { forgetCredential, loadCredential, saveCredential } from "./credentials.js";
 
@@ -29,8 +29,9 @@ export function attachChat(token) {
     return selected;
   }
   async function call(path, method = "GET", body, accept = "application/json") {
-    const response = await fetch(path,{method,signal:AbortSignal.timeout(180_000),
-      headers:{authorization:`Bearer ${token}`,"x-vis-protocol":"23",accept,
+    const open = accept === "text/event-stream" ? openEvents : fetch;
+    const response = await open(path,{method,signal:AbortSignal.timeout(180_000),
+      headers:{authorization:`Bearer ${token}`,"x-vis-protocol":"24",accept,
         ...(body === undefined ? {} : {"content-type":"application/json"})},
       body:body === undefined ? undefined : JSON.stringify(body)});
     if (!response.ok) throw new Error(`Gateway returned HTTP ${response.status}.`);
@@ -105,7 +106,8 @@ export function attachChat(token) {
       activeTurn = encodeURIComponent(turn_id);
       cancel.disabled = false;
       const stream = await call(`/v1/events?sids=${encodeURIComponent(sid)}&replay=full`,"GET",undefined,"text/event-stream");
-      const terminal = await waitForTurn(stream.body, turn_id);
+      const readTurn = async () => (await (await call(`${base}/turns/${activeTurn}`)).json()).status;
+      const terminal = await waitForTurn(stream.body, turn_id, readTurn);
       await refreshTranscript();
       status.textContent = terminal;
       chat.elements.request.value = "";
@@ -119,7 +121,7 @@ export function attachChat(token) {
   };
 }
 
-async function waitForTurn(body,id) {
+export async function waitForTurn(body, id, readTurn) {
   const reader = body.pipeThrough(new TextDecoderStream()).getReader();
   try {
     let buffer = "";
@@ -133,6 +135,10 @@ async function waitForTurn(body,id) {
         if (!line) continue;
         const event = JSON.parse(line.slice(6));
         if (event.turn_id === id && ["turn.completed","turn.failed","turn.cancelled"].includes(event.type)) return event.type;
+        if (event.type === "event.elided" && event.event_type === "replay") {
+          const status = await readTurn();
+          if (["completed", "failed", "cancelled", "suspended", "error", "sent"].includes(status)) return `turn.${status}`;
+        }
       }
       if (buffer.length > 1024 * 1024) throw new Error("The event is too large.");
     }

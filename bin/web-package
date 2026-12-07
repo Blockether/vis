@@ -15,10 +15,18 @@ if [ "${1:-}" = "--full" ]; then
     shift
 fi
 case "$#:${1:-}" in
-    0:|1:--provider-test) ;;
-    *) echo "Use: bin/web-package [--full] [--provider-test]" >&2; exit 2 ;;
+    0:|1:--provider-test|1:--attach-test) ;;
+    *) echo "Use: bin/web-package [--full] [--provider-test|--attach-test]" >&2; exit 2 ;;
 esac
 OUT=${VIS_WEB_PACKAGE_OUT:-$OUT}
+# The heap census is a soak diagnostic. Keep it out of the release directories.
+if [ "${VIS_WEB_HEAP_CENSUS:-0}" = 1 ]; then
+    if [ -z "${VIS_WEB_PACKAGE_OUT:-}" ]; then
+        echo "Set VIS_WEB_PACKAGE_OUT for a heap census package." >&2
+        exit 2
+    fi
+    turn_features=$turn_features,heap-census
+fi
 VERSION=0.2.130
 if [ "$(wasm-bindgen --version 2>/dev/null || true)" = "wasm-bindgen $VERSION" ]; then
     BINDGEN=wasm-bindgen
@@ -67,6 +75,9 @@ rm "$OUT"/pkg/vis_wasm_bg.wasm "$SPLIT"/vis_wasm.named.wasm
 VIS_BUILD_JOBS="$JOBS" bin/build --release --target wasm32-unknown-unknown -p vis-wasm --example browser_storage
 "$BINDGEN" --target web --out-dir "$OUT"/pkg \
     target/wasm32-unknown-unknown/release/examples/browser_storage.wasm
+if [ "${1:-}" = "--attach-test" ]; then
+    exec bin/web-storage-package "$OUT"
+fi
 VIS_BUILD_JOBS="$JOBS" bin/build --release --target wasm32-unknown-unknown -p vis-wasm \
     --features browser-yaml --example browser_yaml
 "$BINDGEN" --target web --out-dir "$OUT"/pkg \

@@ -36,7 +36,7 @@ try {
   const token = randomUUID();
   await browser.evaluate(`(async () => {
     await import('/page.js').then(m => m.start(${JSON.stringify(token)}, true));
-    const headers = {authorization: ${JSON.stringify(`Bearer ${token}`)}, 'x-vis-protocol': '23'};
+    const headers = {authorization: ${JSON.stringify(`Bearer ${token}`)}, 'x-vis-protocol': '24'};
     globalThis.read = (path, accept) => fetch(path, { headers: {...headers, ...(accept ? {accept} : {})}, cache: 'no-store' });
     globalThis.receipt = async path => {
       const response = await read(path);

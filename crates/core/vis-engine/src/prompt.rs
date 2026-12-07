@@ -117,6 +117,8 @@ pub struct PromptInput {
     pub guidance: Vec<Guidance>,
     pub added_roots: Vec<GuidanceIndex>,
     pub extension_projects: Vec<GuidanceIndex>,
+    /// Disk-only guidance facts of the other filesystem roots, for request health.
+    pub root_inventory: Vec<Value>,
     pub extensions: Vec<Extension>,
     pub standing_context: Option<String>,
     pub standing_baseline: Option<crate::context::Fields>,

@@ -1496,8 +1496,6 @@ export interface PushDeviceInput {
   bundle_id?: string;
 }
 
-/** One SSE event as delivered by GET /v1/events?sids=… */
-
 export type JsonValue =
   | string
   | number
@@ -1609,6 +1607,8 @@ export interface TranscriptIteration {
   id?: string;
   position?: number;
   thinking?: string;
+  /** Some live data is unavailable until the stored step is ready. */
+  partial?: boolean;
   assistant_prose?: string;
   presentation_content?: ContentBlock[];
   answer?: string;
@@ -1680,7 +1680,7 @@ export interface TranscriptTurn {
   iterations_offset?: number;
   iterations_total?: number;
   trace_revision?: string;
-  /** The subagents that this turn started, in the row shape of the `subscription.ready` agents. Absent without subagents. */
+  /** The subagents that this turn started, in the row shape of the session detail agents. Absent without subagents. */
   agents?: Subagent[];
   /** The stored clock of the team of this turn. Absent without subagents. */
   team_clock?: TeamClock;
@@ -1796,8 +1796,6 @@ export interface SseEvent {
   reason?: string;
   /** `turn.queued.moved` only: queued turn IDs in their new order. */
   queue?: string[];
-  /** The ready snapshot was read after a stream gap, not after a new subscription. */
-  is_repair?: boolean;
   extension_wait?: ExtensionWait;
   transcription?: RecordingTranscription;
   type: string;
@@ -1808,25 +1806,31 @@ export interface SseEvent {
   seq?: number;
   /** Gateway epoch sampled when this event was emitted. */
   ts?: number;
-  /**
-   * The turn the daemon is running for this session, and its required liveness verdict.
-   *
-   * On `subscription.ready` this is the state at the moment the daemon accepted the
-   * (re)subscribe, before any replay: it lets a reconnecting screen decide whether the
-   * turn it paints is still real without a round trip. On a fleet `session.status` frame
-   * it is the same verdict for a session nobody has opened.
-   */
   current_turn_id?: string | null;
   is_live?: boolean;
   /** `session.status` only: the run is PARKED on an unanswered human-input request. */
   is_awaiting_input?: boolean;
   /** `session.status` only: HOW MANY requests are open, so a badge can count down. */
   awaiting_input_count?: number;
-  /**
-   * `subscription.ready` only: newest 1-based iteration in the replay that
-   * follows this control frame. The UI paints this head before backfilling.
-   */
-  latest_iteration?: number;
-  audit_after_ms?: number;
   [k: string]: unknown;
+}
+
+export interface AttachedTurn {
+  turn_id: string;
+  iteration: number;
+  is_truncated: boolean;
+  frames: SseEvent[];
+}
+
+export interface SessionAttached extends SseEvent {
+  type: 'session.attached';
+  session_id: string;
+  attach_id: number;
+  epoch: string;
+  seq: number;
+  reset: boolean;
+  server_time_ms?: number;
+  is_live: boolean;
+  missed?: SseEvent[];
+  turn: AttachedTurn | null;
 }

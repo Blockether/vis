@@ -162,12 +162,18 @@ class Session:
                                           timeout=REQUEST_SECONDS)
         with closing(conn):
             headers = dict(self.client.headers, Accept="text/event-stream", Connection="close")
-            conn.request("GET", f"/v1/events?sids={self.sid}:{self.cursor}&replay=full", headers=headers)
+            conn.request("GET", "/v1/attach", headers=headers)
             with closing(conn.getresponse()) as reply:
                 if reply.status != 200 or "text/event-stream" not in reply.headers.get("Content-Type", ""):
-                    raise RuntimeError(f"Subscribe to {self.sid}: HTTP {reply.status}: {reply.read(4096)!r}")
+                    raise RuntimeError(f"Open attach for {self.sid}: HTTP {reply.status}: {reply.read(4096)!r}")
                 events = frames(reply)
-                stream_until(events, lambda event: event["type"] == "subscription.ready")
+                ready = stream_until(events, lambda event: event["type"] == "stream.ready")
+                control = self.client.call(f"/v1/attach/{ready['stream_id']}", {
+                    "attach": [{"session_id": self.sid, "attach_id": 1}],
+                })
+                if control["attached"] != [{"session_id": self.sid, "attach_id": 1}]:
+                    raise RuntimeError(f"Cannot attach session {self.sid}: {control}.")
+                stream_until(events, lambda event: event["type"] == "session.attached")
                 yield with_terminals(events)
 
     def flush_streams(self, *streams):

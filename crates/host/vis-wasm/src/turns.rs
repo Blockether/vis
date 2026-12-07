@@ -31,7 +31,7 @@ use vis_core::{
     agents::ParentContext,
     council,
     ports::{Clock, Random},
-    services::{ApiFuture, Services},
+    services::{ApiFuture, Events as _, Services},
     store::{SessionFacts, Store},
     turns::{Call, Drain, Operation, Turns},
 };
@@ -80,6 +80,7 @@ impl BrowserTurnHost {
             active.cancel.stop();
         }
         self.sessions.borrow_mut().remove(sid);
+        self.store.cost.borrow_mut().forget(sid);
         if let Some(runtime) = &self.runtime {
             runtime.release_session(sid);
         }
@@ -121,6 +122,7 @@ impl FirstEvent {
 }
 
 struct Active {
+    turn_id: String,
     cancel: Rc<Cancel>,
     can_park: bool,
     first: Rc<FirstEvent>,
@@ -441,7 +443,13 @@ impl BrowserTurns {
                     value.iteration_count,
                     value.content,
                 ),
-                Ok(RunResult::Parked { iterations, .. }) => (Landing::Shutdown, iterations, vec![]),
+                Ok(RunResult::Parked { iterations, .. }) => {
+                    let hub = host.0.events.hub();
+                    if let Some(start) = hub.turn_start_seq(&sid, &id) {
+                        hub.park_attach_turn(&sid, &id, start);
+                    }
+                    (Landing::Shutdown, iterations, vec![])
+                }
                 Err(_) => (Landing::Failed, 0, vec![]),
             };
             if let Some(team) = &policy.team {
@@ -481,6 +489,7 @@ impl BrowserTurns {
         let cancel = Rc::new(Cancel::default());
         let first = Rc::new(FirstEvent::default());
         let active = Active {
+            turn_id: turn.turn_id.clone(),
             cancel: cancel.clone(),
             can_park: self.profile().is_some() && restart::plain(&turn),
             first: first.clone(),
@@ -880,6 +889,15 @@ impl driver::Store for TurnStore<'_> {
 impl driver::Events for BrowserTurns {
     fn emit<'a>(&'a self, run: &'a Run, event: Event) -> LocalFuture<'a, Result<(), RunError>> {
         Box::pin(async move {
+            if !self
+                .0
+                .running
+                .borrow()
+                .get(&run.session_id)
+                .is_some_and(|active| active.turn_id == run.turn_id)
+            {
+                return Err(RunError::StaleRun);
+            }
             let is_start = event.kind == "turn.started";
             let result = self.publish(&run.session_id, event).await;
             if is_start && let Some(active) = self.0.running.borrow().get(&run.session_id) {

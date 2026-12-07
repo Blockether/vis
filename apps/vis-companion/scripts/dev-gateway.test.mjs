@@ -18,8 +18,17 @@ function registryDir() {
 }
 
 function writeRegistry(dir, name, fields) {
-  const entry = `{:db ${JSON.stringify(fields.db)}, :created-at ${fields.createdAt}, :pid ${fields.pid}, :port ${fields.port}, :host ${JSON.stringify(fields.host)}, :secret ${JSON.stringify(fields.secret)}}`;
-  writeFileSync(join(dir, `${name}.edn`), entry);
+  const entry = JSON.stringify({
+    db: fields.db,
+    created_at: fields.createdAt,
+    pid: fields.pid,
+    port: fields.port,
+    host: fields.host,
+    secret: fields.secret,
+  });
+  writeFileSync(join(dir, `${name}.json`), entry);
+  // The boot record next to an entry is not an entry.
+  writeFileSync(join(dir, `${name}.boot.json`), '{}');
 }
 
 afterEach(() => {

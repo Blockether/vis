@@ -9,6 +9,7 @@
 mod archive;
 mod cli;
 mod commands;
+mod desktop;
 mod dev;
 mod forward;
 mod http;
@@ -63,10 +64,7 @@ pub fn main(engine: Engine, edition: &'static str) -> ExitCode {
         layout,
         edition,
     };
-    let result = commands::launcher(&ctx, &args).map_or_else(
-        || launch(&ctx, &args, engine),
-        |result| result.map(|()| ExitCode::SUCCESS),
-    );
+    let result = commands::launcher(&ctx, &args).unwrap_or_else(|| launch(&ctx, &args, engine));
     result.unwrap_or_else(|error| {
         ui::report(&ctx.env, &error);
         ExitCode::from(1)

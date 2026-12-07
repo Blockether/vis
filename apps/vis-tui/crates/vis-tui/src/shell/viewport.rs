@@ -60,9 +60,21 @@ impl Bar {
         row == self.thumb
     }
 
-    pub(crate) fn position(&self, row: u16) -> usize {
+    pub(crate) fn grip(&self, row: u16) -> u16 {
+        // The thumb is one cell, so the center and any point on it are zero.
+        if self.is_thumb(row) {
+            row - self.thumb
+        } else {
+            0
+        }
+    }
+
+    pub(crate) fn position(&self, row: u16, grip: u16) -> usize {
         let last = self.track.height - 1;
-        let offset = row.saturating_sub(self.track.y).min(last);
+        let offset = row
+            .saturating_sub(self.track.y)
+            .saturating_sub(grip)
+            .min(last);
         (f64::from(offset) / f64::from(last) * self.bottom as f64).round() as usize
     }
 }
@@ -122,8 +134,8 @@ mod tests {
         assert!(bar.is_thumb(panel.bottom() - 1));
         assert!(bar.owns(panel.right() - 4, panel.y));
         assert!(!bar.owns(panel.right() - 5, panel.y));
-        assert_eq!(bar.position(0), 0);
-        assert_eq!(bar.position(panel.bottom()), state.bottom());
+        assert_eq!(bar.position(0, 0), 0);
+        assert_eq!(bar.position(panel.bottom(), 0), state.bottom());
         transcript::update(&mut state, TranscriptMsg::ScrollTo(0));
         assert!(Bar::new(panel, &state).unwrap().is_thumb(panel.y));
     }

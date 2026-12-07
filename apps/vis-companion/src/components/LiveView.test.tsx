@@ -3,6 +3,7 @@
 // case here renders the ENGINE's own fixture — the same file
 // that the gateway tests assert is the engine's projection of a view —
 // and reads the document that landed.
+import { attached } from '../lib/attach-test-fixture';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LiveView as LiveViewList, LiveViewPanel } from './LiveView';
@@ -600,6 +601,7 @@ describe('what a run says about its own layout', () => {
       subscribeConnection: () => () => undefined,
       subscribeSession: (_sid: string, listener: (event: SseEvent) => void) => {
         receive = listener;
+        listener?.(attached(_sid));
         return () => undefined;
       },
     } as unknown as SessionSubscriptionHub;
@@ -642,6 +644,7 @@ describe('what a run says about its own layout', () => {
       subscribeConnection: () => () => undefined,
       subscribeSession: (_sid: string, listener: (event: SseEvent) => void) => {
         receive = listener;
+        listener?.(attached(_sid));
         return () => undefined;
       },
     } as unknown as SessionSubscriptionHub;
@@ -683,6 +686,7 @@ describe('what a run says about its own layout', () => {
       subscribeConnection: () => () => undefined,
       subscribeSession: (_sid: string, listener: (event: SseEvent) => void) => {
         receive = listener;
+        listener?.(attached(_sid));
         return () => undefined;
       },
     } as unknown as SessionSubscriptionHub;
@@ -715,6 +719,7 @@ describe('what a run says about its own layout', () => {
     const subscriptions = {
       subscribeSession: (_sid: string, listener: typeof receive) => {
         receive = listener;
+        listener?.(attached(_sid));
         return () => undefined;
       },
     } as unknown as SessionSubscriptionHub;
@@ -738,11 +743,11 @@ describe('what a run says about its own layout', () => {
     }
   });
 
-  it('bounds filed-record retries and spends a scheduled retry on ready', async () => {
+  it('bounds filed-record retries and spends a scheduled retry on attach', async () => {
     let receive: (event: SseEvent) => void = () => {};
     const client = { liveViews: async () => [opened()] } as unknown as GatewayClient;
     const subscriptions = {
-      subscribeSession: (_sid: string, listener: typeof receive) => { receive = listener; return () => {}; },
+      subscribeSession: (_sid: string, listener: typeof receive) => { receive = listener; listener(attached(_sid)); return () => {}; },
     } as unknown as SessionSubscriptionHub;
     const onRecordFiled = vi.fn(async () => false);
     function Probe() {
@@ -757,7 +762,7 @@ describe('what a run says about its own layout', () => {
       await act(async () => receive(close));
       expect(onRecordFiled).toHaveBeenCalledTimes(1);
       await act(() => vi.advanceTimersByTimeAsync(100));
-      await act(async () => receive({ type: 'subscription.ready', cursor: 11 }));
+      await act(async () => receive(attached('session-1', { seq: 11, reset: false })));
       expect(onRecordFiled).toHaveBeenCalledTimes(2);
       await act(() => vi.advanceTimersByTimeAsync(150));
       expect(onRecordFiled).toHaveBeenCalledTimes(2);
@@ -765,7 +770,7 @@ describe('what a run says about its own layout', () => {
       expect(onRecordFiled).toHaveBeenCalledTimes(3);
       await act(() => vi.advanceTimersByTimeAsync(7_000));
       expect(onRecordFiled).toHaveBeenCalledTimes(5);
-      await act(async () => receive({ type: 'subscription.ready', cursor: 11 }));
+      await act(async () => receive(attached('session-1', { seq: 11, reset: false })));
       await act(() => vi.advanceTimersByTimeAsync(8_000));
       expect(onRecordFiled).toHaveBeenCalledTimes(5);
     } finally {
@@ -786,6 +791,7 @@ describe('what a run says about its own layout', () => {
       subscribeConnection: () => () => undefined,
       subscribeSession: (_sid: string, listener: (event: SseEvent) => void) => {
         receive = listener;
+        listener?.(attached(_sid));
         return () => undefined;
       },
     } as unknown as SessionSubscriptionHub;
@@ -810,44 +816,6 @@ describe('what a run says about its own layout', () => {
     expect(liveViews).toHaveBeenCalledTimes(2);
   });
 
-  it('waits for the initial ready and joins reconnect markers while a view list is in flight', async () => {
-    const running = opened();
-    const resolve: Array<(views: LiveView[]) => void> = [];
-    const liveViews = vi.fn(() => new Promise<LiveView[]>((done) => resolve.push(done)));
-    const client = { liveViews } as unknown as GatewayClient;
-    let receive: ((event: SseEvent) => void) | undefined;
-    const hub = {
-      subscribeSession: (_sid: string, listener: typeof receive, options: { onAwaitReady: () => void }) => {
-        receive = listener;
-        options.onAwaitReady();
-        return () => undefined;
-      },
-    } as unknown as SessionSubscriptionHub;
-    function Probe() {
-      const views = useLiveViews(client, hub, 'session-1');
-      return <span>{views[0]?.seq ?? 'none'}</span>;
-    }
-    render(<Probe />);
-    expect(liveViews).not.toHaveBeenCalled();
-    act(() => receive?.({ type: 'subscription.ready' }));
-    expect(liveViews).toHaveBeenCalledTimes(1);
-    await act(async () => resolve[0]([running]));
-    expect(screen.getByText('0')).toBeVisible();
-
-    act(() => {
-      receive?.({ type: 'subscription.ready' });
-      receive?.({ type: 'event.elided', event_type: 'replay' });
-      receive?.({ type: 'subscription.ready' });
-      receive?.({ type: 'subscription.ready', is_repair: true });
-    });
-    expect(liveViews).toHaveBeenCalledTimes(2);
-    await act(async () => resolve[1]([]));
-    expect(screen.getByText('0')).toBeVisible();
-    expect(liveViews).toHaveBeenCalledTimes(3);
-    await act(async () => resolve[2]([{ ...running, seq: 2 }]));
-    expect(screen.getByText('2')).toBeVisible();
-  });
-
   it('replaces a view with its reconnect snapshot', async () => {
     let reconnect: ((event: SseEvent) => void) | null = null;
     const running = opened();
@@ -860,6 +828,7 @@ describe('what a run says about its own layout', () => {
     const subscriptions = {
       subscribeSession: (_sid: string, listener: (event: SseEvent) => void) => {
         reconnect = listener;
+        listener?.(attached(_sid));
         return () => undefined;
       },
     } as unknown as SessionSubscriptionHub;
@@ -871,7 +840,7 @@ describe('what a run says about its own layout', () => {
 
     render(<Probe />);
     await waitFor(() => expect(screen.getByText('0')).toBeVisible());
-    act(() => reconnect?.({ type: 'subscription.ready' }));
+    act(() => reconnect?.(attached('session-1')));
     await waitFor(() => expect(screen.getByText('2')).toBeVisible());
     expect(liveViews).toHaveBeenCalledTimes(2);
   });
@@ -902,6 +871,7 @@ describe('what a run says about its own layout', () => {
         subscribeConnection: () => () => undefined,
         subscribeSession: (_sid: string, listener: (event: SseEvent) => void) => {
           receive = listener;
+          listener?.(attached(_sid));
           return () => undefined;
         },
       } as unknown as SessionSubscriptionHub;
@@ -1026,11 +996,10 @@ it('submits only the values in the nearest layout', async () => {
   await waitFor(() => expect(onSubmit).toHaveBeenCalledWith('submit', { inside: 'sent' }));
 });
 
-it('keeps the successful view-list read when the reconnect follow-up fails', async () => {
+it('ignores a view list from an attach that reset', async () => {
   const running = opened();
-  let finish: (rows: LiveView[]) => void = () => {};
-  const pending = new Promise<LiveView[]>((resolve) => { finish = resolve; });
-  const liveViews = vi.fn().mockReturnValueOnce(pending).mockRejectedValueOnce(new Error('offline'));
+  const resolvers: ((rows: LiveView[]) => void)[] = [];
+  const liveViews = vi.fn(() => new Promise<LiveView[]>((resolve) => resolvers.push(resolve)));
   const client = { liveViews } as unknown as GatewayClient;
   let receive: (event: SseEvent) => void = () => {};
   const hub = {
@@ -1041,60 +1010,19 @@ it('keeps the successful view-list read when the reconnect follow-up fails', asy
     return <span>{views[0]?.title ?? 'No views'}</span>;
   }
   render(<Probe />);
-  act(() => receive({ type: 'subscription.ready' }));
-  await act(async () => finish([running]));
-  expect(liveViews).toHaveBeenCalledTimes(2);
-  expect(screen.getByText(running.title)).toBeVisible();
-});
-
-it('refreshes views when the ordinary ready frame is elided and repaired', async () => {
-  const running = opened();
-  const liveViews = vi.fn().mockResolvedValueOnce([running]).mockResolvedValueOnce([{ ...running, title: 'After reconnect' }]);
-  const client = { liveViews } as unknown as GatewayClient;
-  let receive: (event: SseEvent) => void = () => {};
-  const hub = {
-    subscribeSession: (_sid: string, listener: typeof receive) => { receive = listener; return () => {}; },
-  } as unknown as SessionSubscriptionHub;
-  function Probe() {
-    const views = useLiveViews(client, hub, 'session-1');
-    return <span>{views[0]?.title ?? 'No views'}</span>;
-  }
-  render(<Probe />);
-  await screen.findByText(running.title);
-  await act(async () => {
-    receive({ type: 'event.elided', session_id: 'session-1', seq: 3, cursor: 3,
-      event_type: 'subscription.ready', reason: 'frame_size' });
-    receive({ type: 'subscription.ready', session_id: 'session-1', is_repair: true, cursor: 4 });
-  });
-  expect(liveViews).toHaveBeenCalledTimes(2);
-});
-
-it('folds only events newer than the cursor of a view-list read', async () => {
-  const running = opened();
-  const liveViews = vi.fn<() => Promise<LiveView[]>>();
-  let finish: (rows: LiveView[]) => void = () => {};
-  liveViews.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
-  const client = { liveViews } as unknown as GatewayClient;
-  let receive: (event: SseEvent) => void = () => {};
-  const hub = {
-    subscribeSession: (_sid: string, listener: typeof receive, options: { onAwaitReady: () => void }) => {
-      receive = listener;
-      options.onAwaitReady();
-      return () => {};
-    },
-  } as unknown as SessionSubscriptionHub;
-  function Probe() {
-    const views = useLiveViews(client, hub, 'session-1');
-    return <span>{views[0]?.title ?? 'No views'}</span>;
-  }
-  const close = { type: 'view.close', kind: 'live', view_id: running.id };
-  render(<Probe />);
-  act(() => receive({ type: 'subscription.ready', cursor: 9 }));
-  act(() => receive({ ...close, seq: 9 }));
-  await act(async () => finish([running]));
-  expect(screen.getByText(running.title)).toBeVisible();
-  act(() => receive({ ...close, seq: 8 }));
-  expect(screen.getByText(running.title)).toBeVisible();
-  act(() => receive({ ...close, seq: 10 }));
+  expect(liveViews).not.toHaveBeenCalled();
+  act(() => receive(attached('session-1', { seq: 9 })));
+  act(() => receive(attached('session-1', { seq: 10, reset: false })));
+  expect(liveViews).toHaveBeenCalledOnce();
+  act(() => receive(attached('session-1', { seq: 11 })));
+  await act(async () => resolvers[0]([running]));
   expect(screen.getByText('No views')).toBeVisible();
+  await act(async () => resolvers[1]([{ ...running, title: 'After reset' }]));
+  expect(screen.getByText('After reset')).toBeVisible();
+  act(() => receive(attached('session-1', { seq: 12, reset: false })));
+  expect(screen.getByText('After reset')).toBeVisible();
+  expect(liveViews).toHaveBeenCalledTimes(2);
+  act(() => receive(attached('session-1', { seq: 13 })));
+  expect(screen.getByText('No views')).toBeVisible();
+  expect(liveViews).toHaveBeenCalledTimes(3);
 });

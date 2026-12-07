@@ -1,13 +1,18 @@
 use crate::{
-    Event, Fields, Kind, Limits, Page, ReadyMetadata, Replay, fleet_ready,
+    Event, Fields, Kind, Limits, Page, ReadyMetadata,
     replay::{Plan, Session},
 };
 use serde_json::{Value, json};
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, VecDeque},
     rc::{Rc, Weak},
     task::{Context, Poll, Waker},
+};
+
+pub(crate) mod attach;
+pub use attach::{
+    AttachControl, AttachDeleteFence, AttachError, AttachGeneration, AttachHandle, Attachment,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,10 +23,10 @@ pub enum SequenceError {
 
 /// The session owner calls `ensure_session` on read/create and `forget` on delete.
 /// The event owner calls `publish` or `publish_reserved` with a canonical payload.
-#[derive(Debug)]
+#[derive(Clone)]
 pub struct Hub {
     limits: Limits,
-    state: RefCell<State>,
+    state: Rc<RefCell<State>>,
 }
 
 #[derive(Debug, Default)]
@@ -30,6 +35,15 @@ struct State {
     fleet_seq: u64,
     subscribers: Vec<Weak<RefCell<Queue>>>,
     held_notices: HashMap<String, Vec<Fields>>,
+    attach: HashMap<String, Weak<RefCell<attach::AttachQueue>>>,
+    attach_epoch: Option<Rc<str>>,
+    fenced: HashMap<String, usize>,
+}
+
+impl std::fmt::Debug for Hub {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("Hub").finish_non_exhaustive()
+    }
 }
 
 impl Default for Hub {
@@ -43,18 +57,20 @@ impl Hub {
         limits.page_count = limits.page_count.max(1);
         Self {
             limits,
-            state: RefCell::default(),
+            state: Rc::default(),
         }
     }
 
     /// Seed a new session from its journal high-water. After a restart the
     /// ring has no older data, so a client below this floor must repair.
     pub fn ensure_session(&self, sid: &str, high_water: u64) {
-        self.state
-            .borrow_mut()
-            .sessions
-            .entry(sid.into())
-            .or_insert_with(|| Session::seeded(high_water));
+        let mut state = self.state.borrow_mut();
+        if !state.fenced.contains_key(sid) {
+            state
+                .sessions
+                .entry(sid.into())
+                .or_insert_with(|| Session::seeded(high_water));
+        }
     }
 
     pub fn set_metadata(&self, sid: &str, metadata: ReadyMetadata) -> bool {
@@ -81,20 +97,24 @@ impl Hub {
         let mut state = self.state.borrow_mut();
         state.sessions.remove(sid);
         state.held_notices.remove(sid);
+        let wakes = Self::forget_attach(&mut state, sid);
+        drop(state);
+        wake(wakes);
     }
 
     /// Hold a session notice until a live client opens this session.
     /// A live subscriber gets the notice now instead.
     pub fn hold_notice(&self, sid: &str, notice: Fields) -> Option<Fields> {
         let mut state = self.state.borrow_mut();
-        if state
-            .subscribers
-            .iter()
-            .filter_map(Weak::upgrade)
-            .any(|queue| {
-                let queue = queue.borrow();
-                !queue.closed && queue.sids.contains(sid)
-            })
+        if Self::has_attach_watcher(&state, sid)
+            || state
+                .subscribers
+                .iter()
+                .filter_map(Weak::upgrade)
+                .any(|queue| {
+                    let queue = queue.borrow();
+                    !queue.closed && queue.sid == sid
+                })
         {
             return Some(notice);
         }
@@ -134,18 +154,29 @@ impl Hub {
         self.state.borrow().sessions.get(sid)?.turn_start_seq(id)
     }
 
+    /// Drop the open step only if it still belongs to the captured publisher.
+    pub fn park_attach_turn(&self, sid: &str, turn: &str, start_seq: u64) {
+        let mut state = self.state.borrow_mut();
+        if let Some(session) = state.sessions.get_mut(sid) {
+            session.park_turn(turn, start_seq);
+        }
+    }
+
+    /// Park the open step of a turn that has a recorded start.
+    pub fn park_started_attach_turn(&self, sid: &str, turn: &str) {
+        if let Some(start) = self.turn_start_seq(sid, turn) {
+            self.park_attach_turn(sid, turn, start);
+        }
+    }
+
     pub fn floor(&self, sid: &str) -> Option<u64> {
         Some(self.state.borrow().sessions.get(sid)?.floor)
     }
 
-    pub fn since(&self, sid: &str, cursor: i64, replay: Replay, ts: u64) -> Option<Page> {
+    /// Read one unfiltered page with a gap at the storage boundary, without a rewind field.
+    pub fn raw_since(&self, sid: &str, cursor: i64, ts: u64) -> Option<Page> {
         let state = self.state.borrow();
-        Some(
-            state
-                .sessions
-                .get(sid)?
-                .since(sid, cursor, replay, ts, self.limits),
-        )
+        Some(state.sessions.get(sid)?.since(sid, cursor, ts, self.limits))
     }
 
     pub fn tasks_since(&self, sid: &str, cursor: i64, ts: u64) -> Option<Page> {
@@ -156,11 +187,6 @@ impl Hub {
                 .get(sid)?
                 .tasks_since(sid, cursor, ts, self.limits),
         )
-    }
-
-    pub fn snapshot(&self, sid: &str, ts: u64) -> Option<Page> {
-        let state = self.state.borrow();
-        Some(state.sessions.get(sid)?.snapshot(sid, ts))
     }
 
     pub fn publish(
@@ -209,7 +235,18 @@ impl Hub {
                 return Err(SequenceError::NotIncreasing);
             }
             session.accept(event.clone(), store, self.limits);
-            self.offer(&mut state, &Message::Session(event.clone()))
+            let retained_size = session.last_size(event.seq());
+            let reference = (!state.attach.is_empty()
+                && retained_size.unwrap_or_else(|| crate::attach::bytes(event.as_wire()))
+                    > attach::LIVE_REFERENCE_BYTES)
+                .then(|| event.replay_elision());
+            let message = Message::Session(event.clone());
+            let mut wakes = self.offer(&mut state, &event);
+            wakes.extend(Self::offer_attach(&mut state, &message, reference.as_ref()));
+            if event.kind() == Some(Kind::SessionDeleted) {
+                state.held_notices.remove(event.sid());
+            }
+            wakes
         };
         wake(wakes);
         Ok(event)
@@ -258,7 +295,8 @@ impl Hub {
             fields.insert("ts".into(), json!(ts));
             fields.insert("scope".into(), json!("fleet"));
             crate::event::hash_map_order(&mut fields);
-            self.offer(&mut state, &Message::Fleet(Rc::new(Value::Object(fields))))
+            let message = Message::Fleet(Rc::new(Value::Object(fields)));
+            Self::offer_attach(&mut state, &message, None)
         };
         wake(wakes);
         Ok(())
@@ -269,30 +307,22 @@ impl Hub {
     }
 
     pub fn has_fleet_subscriber(&self) -> bool {
-        self.state
-            .borrow()
-            .subscribers
-            .iter()
-            .filter_map(Weak::upgrade)
-            .any(|queue| {
-                let queue = queue.borrow();
-                queue.fleet && !queue.closed
-            })
+        Self::has_attach_fleet(&self.state.borrow())
     }
 
-    fn offer(&self, state: &mut State, message: &Message) -> Vec<Waker> {
+    fn offer(&self, state: &mut State, event: &Rc<Event>) -> Vec<Waker> {
         let mut wakes = Vec::new();
         state.subscribers.retain(|weak| {
             let Some(queue) = weak.upgrade() else {
                 return false;
             };
             let mut queue = queue.borrow_mut();
-            if queue.accepts(message) {
+            if queue.sid == event.sid() {
                 if queue.pending.len() >= self.limits.queue_count {
                     queue.closed = true;
                     queue.pending.clear();
                 } else {
-                    queue.pending.push_back(message.clone());
+                    queue.pending.push_back(event.clone());
                 }
                 wakes.extend(queue.waker.take());
             }
@@ -301,57 +331,39 @@ impl Hub {
         wakes
     }
 
-    pub fn subscribe(
+    pub fn subscribe_raw(
         &self,
-        pairs: &[(String, i64)],
-        fleet: bool,
-        replay: Replay,
-        ts: u64,
-    ) -> Subscription {
-        self.subscribe_client(pairs, fleet, replay, ts, None)
-    }
-
-    pub fn subscribe_client(
-        &self,
-        pairs: &[(String, i64)],
-        fleet: bool,
-        replay: Replay,
+        (sid, cursor): (String, i64),
         ts: u64,
         client_id: Option<&str>,
     ) -> Subscription {
         let mut state = self.state.borrow_mut();
-        let mut sids = HashSet::new();
-        let opens = pairs
-            .iter()
-            .map(|(sid, cursor)| match state.sessions.get(sid) {
-                Some(session) => {
-                    sids.insert(sid.clone());
-                    Open::Replay(session.plan(sid, *cursor, replay, ts, self.limits))
-                }
-                None => Open::Deleted(Event::new(
-                    Kind::SessionDeleted,
-                    sid,
-                    ((*cursor).max(0) as u64).saturating_add(1),
-                    ts,
-                    Fields::new(),
-                )),
-            })
-            .collect();
+        let open = match state.sessions.get(&sid) {
+            Some(session) => Open::Replay(session.plan(&sid, cursor, ts, self.limits)),
+            None => Open::Deleted(Event::new(
+                Kind::SessionDeleted,
+                &sid,
+                u64::try_from(cursor).unwrap_or_default().saturating_add(1),
+                ts,
+                Fields::new(),
+            )),
+        };
+        let known = matches!(open, Open::Replay(_));
         let queue = Rc::new(RefCell::new(Queue {
-            sids,
-            fleet,
+            sid,
             client_id: client_id.map(str::to_owned),
             ..Queue::default()
         }));
         state.subscribers.retain(|w| w.strong_count() > 0);
+        // Track the lease even for a missing session until its final frame is sent.
         state.subscribers.push(Rc::downgrade(&queue));
         Subscription {
             queue,
-            opens,
-            pending: VecDeque::new(),
-            last: HashMap::new(),
+            open: Some(open),
+            replay: VecDeque::new(),
+            last: 0,
             limits: self.limits,
-            ready_fleet: fleet.then(|| fleet_ready(ts)),
+            missing: !known,
         }
     }
 
@@ -378,13 +390,17 @@ impl Hub {
             .values()
             .filter(|session| session.current_turn().is_some())
             .count();
-        (subscriptions, running)
+        (
+            subscriptions.saturating_add(Self::attach_count(&state)),
+            running,
+        )
     }
 
     /// Wake and close all streams that belong to a released client lease.
     pub fn release_client(&self, id: &str) {
-        let mut wakes = Vec::new();
-        self.state.borrow_mut().subscribers.retain(|weak| {
+        let mut state = self.state.borrow_mut();
+        let mut wakes = Self::release_attach(&mut state, id);
+        state.subscribers.retain(|weak| {
             let Some(queue) = weak.upgrade() else {
                 return false;
             };
@@ -396,7 +412,22 @@ impl Hub {
             }
             !queue.closed
         });
+        drop(state);
         wake(wakes);
+    }
+
+    pub(crate) fn attach_range(
+        &self,
+        sid: &str,
+        after: u64,
+        head: u64,
+        limit: usize,
+    ) -> Option<Vec<Rc<Event>>> {
+        self.state
+            .borrow()
+            .sessions
+            .get(sid)?
+            .attach_range(after, head, limit)
     }
 }
 
@@ -414,21 +445,11 @@ enum Message {
 
 #[derive(Debug, Default)]
 struct Queue {
-    pending: VecDeque<Message>,
-    sids: HashSet<String>,
-    fleet: bool,
+    pending: VecDeque<Rc<Event>>,
+    sid: String,
     client_id: Option<String>,
     closed: bool,
     waker: Option<Waker>,
-}
-
-impl Queue {
-    fn accepts(&self, message: &Message) -> bool {
-        match message {
-            Message::Session(event) => self.sids.contains(event.sid()),
-            Message::Fleet(_) => self.fleet,
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -441,29 +462,20 @@ enum Open {
 #[derive(Debug)]
 pub struct Subscription {
     queue: Rc<RefCell<Queue>>,
-    opens: VecDeque<Open>,
-    pending: VecDeque<Message>,
-    last: HashMap<String, u64>,
+    open: Option<Open>,
+    replay: VecDeque<Rc<Event>>,
+    last: u64,
     limits: Limits,
-    ready_fleet: Option<Value>,
+    missing: bool,
 }
 
 impl Subscription {
-    fn dedup(&mut self, message: Message) -> Option<Value> {
-        match message {
-            Message::Fleet(value) => Some((*value).clone()),
-            Message::Session(event) => {
-                if self
-                    .last
-                    .get(event.sid())
-                    .is_some_and(|seq| *seq >= event.seq())
-                {
-                    return None;
-                }
-                self.last.insert(event.sid().into(), event.seq());
-                Some(event.as_wire().clone())
-            }
+    fn dedup(&mut self, event: &Event) -> Option<Value> {
+        if event.seq() <= self.last {
+            return None;
         }
+        self.last = event.seq();
+        Some(event.as_wire().clone())
     }
 
     pub fn poll_event(&mut self, cx: &mut Context<'_>, ts: u64) -> Poll<Option<Value>> {
@@ -471,25 +483,25 @@ impl Subscription {
             if self.queue.borrow().closed {
                 return Poll::Ready(None);
             }
-            if let Some(message) = self.pending.pop_front() {
-                if let Some(event) = self.dedup(message) {
+            if let Some(event) = self.replay.pop_front() {
+                if let Some(event) = self.dedup(&event) {
                     return Poll::Ready(Some(event));
                 }
                 continue;
             }
-            if let Some(open) = self.opens.pop_front() {
+            if let Some(open) = self.open.take() {
                 if let Some(event) = self.poll_open(open, ts) {
                     return Poll::Ready(Some(event));
                 }
                 continue;
             }
-            if let Some(ready) = self.ready_fleet.take() {
-                return Poll::Ready(Some(ready));
+            if self.missing {
+                return Poll::Ready(None);
             }
-            let message = {
+            let event = {
                 let mut queue = self.queue.borrow_mut();
                 match queue.pending.pop_front() {
-                    Some(message) => message,
+                    Some(event) => event,
                     None => {
                         if queue
                             .waker
@@ -502,7 +514,7 @@ impl Subscription {
                     }
                 }
             };
-            if let Some(event) = self.dedup(message) {
+            if let Some(event) = self.dedup(&event) {
                 return Poll::Ready(Some(event));
             }
         }
@@ -510,31 +522,27 @@ impl Subscription {
 
     fn poll_open(&mut self, open: Open, ts: u64) -> Option<Value> {
         match open {
-            Open::Deleted(event) => self.dedup(Message::Session(Rc::new(event))),
+            Open::Deleted(event) => {
+                self.queue.borrow_mut().closed = true;
+                Some(event.into_wire())
+            }
             Open::Replay(mut plan) => {
-                self.last.insert(plan.sid.clone(), plan.cursor);
+                self.last = plan.cursor;
                 let ready = std::mem::take(&mut plan.ready);
-                self.opens.push_front(Open::Continuation(plan));
+                self.open = Some(Open::Continuation(plan));
                 Some(ready)
             }
             Open::Continuation(mut plan) => {
                 if let Some(gap) = plan.gap.take() {
-                    self.last.insert(plan.sid.clone(), gap.seq());
-                    self.opens.push_front(Open::Continuation(plan));
+                    self.last = gap.seq();
                     return Some(gap.into_wire());
                 }
                 let page = plan.pages.pop_front()?;
                 let Some(frames) = page.read(self.limits) else {
-                    return self.dedup(Message::Session(Rc::new(Event::gap(
-                        &plan.sid,
-                        plan.through,
-                        ts,
-                        false,
-                    ))));
+                    return self.dedup(&Event::gap(&plan.sid, plan.through, ts));
                 };
-                self.pending
-                    .extend(frames.into_iter().map(Message::Session));
-                self.opens.push_front(Open::Continuation(plan));
+                self.replay.extend(frames);
+                self.open = Some(Open::Continuation(plan));
                 None
             }
         }

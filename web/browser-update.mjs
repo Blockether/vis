@@ -7,6 +7,7 @@ import { until, withHost } from "./holding-fixture.mjs";
 const full = process.argv.includes("--full");
 const root = new URL(full ? "../target/web-full/" : "../target/web/", import.meta.url);
 const entry = await readFile(new URL("turn-worker.js", root), "utf8");
+const router = await readFile(new URL("router.js", root), "utf8");
 const storageEntry = await readFile(new URL("storage-worker.js", root), "utf8");
 async function releases(group, file) {
   const original = await readFile(new URL(`${group}/${file}`, root));
@@ -71,12 +72,17 @@ await withHost(async ({ browser, address, token, calls, waiting, start, gateway,
       "The owner did not reload.");
     assert.equal(await start(), null);
     assert.deepEqual(received, [modules[0].url, modules[1].url, modules[1].url, modules[2].url]);
-    assert.deepEqual(storageReceived, stores.map(row => row.url));
+    assert.deepEqual(storageReceived, [stores[0].url, stores[1].url, stores[2].url]);
     await end(sid, parked, "completed");
     assert.equal(calls.get(parkPrompt), 2);
   } finally { await keeper.close(); }
   console.log(`${browser.version}: ${full ? "vis" : "vis-micro"}: 4 update cases passed (finish old turn, reject stale Wasm, restore session, park with another tab open)`);
 }, { full, assets(req, res) {
+  if (req.url === "/router.js") {
+    res.writeHead(200, {"content-type":"text/javascript", "cache-control":"no-store"});
+    res.end(`${router}\n// Router fixture build ${version}\n`);
+    return true;
+  }
   if (req.url === "/turn-worker.js") {
     res.writeHead(200, {"content-type":"text/javascript", "cache-control":"no-store"});
     assert.ok(entry.includes(pin(modules[0])));

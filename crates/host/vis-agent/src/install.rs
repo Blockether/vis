@@ -430,9 +430,6 @@ fn components(
             ));
         }
     }
-    if track::has_component(&choice.components, "desktop") {
-        ctx.warn("the desktop component is not part of a gateway release; it was skipped");
-    }
     Ok(())
 }
 

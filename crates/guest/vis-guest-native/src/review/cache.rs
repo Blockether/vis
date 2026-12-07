@@ -4,17 +4,67 @@ use super::{MAX_ENTRIES, NAME, Package, manifest_bytes, mark, sha256_hex};
 
 #[cfg(target_os = "macos")]
 mod darwin;
+mod watch;
 use std::{
     fs::{self, File, Metadata, OpenOptions},
     io,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::Mutex,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 #[derive(Debug, Default)]
-pub(crate) struct Cache(Mutex<Option<(String, Fingerprint)>>);
+pub(crate) struct Cache(Mutex<Option<Verified>>);
+
+/// After a second event, use the metadata check for this long before a new
+/// watch starts. Each start opens every entry.
+const REARM_DELAY: Duration = Duration::from_secs(30);
+
+#[derive(Debug)]
+struct Verified {
+    digest: String,
+    stamp: Fingerprint,
+    watch: Option<watch::Watch>,
+    fired: Option<Instant>,
+}
+
+impl Verified {
+    fn new(digest: String, stamp: Fingerprint) -> Self {
+        let watch = watch::Watch::arm(&stamp.entries);
+        Self {
+            digest,
+            stamp,
+            watch,
+            fired: None,
+        }
+    }
+
+    /// True if the watch saw no change and the root path still names the
+    /// watched directory. A rename of a parent directory sends no event.
+    fn quiet(&self, root: &Path) -> bool {
+        self.watch.as_ref().is_some_and(watch::Watch::quiet)
+            && root_metadata(root).is_some_and(|meta| {
+                self.stamp
+                    .entries
+                    .first()
+                    .is_some_and(|(path, entry)| path == root && *entry == Entry::from(&meta))
+            })
+    }
+
+    /// Start a new watch after the metadata check found no change. The first
+    /// read of a file can change only its access time, so the first event
+    /// starts a new watch at once. Later events wait for `REARM_DELAY`.
+    fn rearm(&mut self) {
+        let recent = self.fired.is_some_and(|at| at.elapsed() < REARM_DELAY);
+        if self.watch.take().is_some() {
+            self.fired = Some(Instant::now());
+        }
+        if !recent {
+            self.watch = watch::Watch::arm(&self.stamp.entries);
+        }
+    }
+}
 
 #[derive(Debug, Eq, PartialEq)]
 struct Fingerprint {
@@ -58,10 +108,17 @@ impl Cache {
             .0
             .lock()
             .map_err(|_| io::Error::other("Runtime review failed."))?;
-        if cached.as_ref().is_some_and(|(key, verified)| {
-            key == digest && verified.manifest == package.manifest_sha256 && unchanged(verified)
-        }) {
-            return mark(store, &package.marker(store, ".sha256")?, digest);
+        if let Some(verified) = cached.as_mut()
+            && verified.digest == digest
+            && verified.stamp.manifest == package.manifest_sha256
+        {
+            if verified.quiet(package.root()) {
+                return mark(store, &package.marker(store, ".sha256")?, digest);
+            }
+            if unchanged(&verified.stamp) {
+                verified.rearm();
+                return mark(store, &package.marker(store, ".sha256")?, digest);
+            }
         }
         *cached = None;
         let before = stamp().filter(|v| v.manifest == package.manifest_sha256);
@@ -69,7 +126,7 @@ impl Cache {
         if let Some(before) = before
             && stamp().as_ref() == Some(&before)
         {
-            *cached = Some((digest.to_owned(), before));
+            *cached = Some(Verified::new(digest.to_owned(), before));
         }
         Ok(())
     }
@@ -363,5 +420,71 @@ mod tests {
         fs::write(marker, "wrong digest").unwrap();
         assert!(admit().is_err());
         assert_eq!(HASHES.load(Ordering::Relaxed), hashes);
+    }
+
+    #[test]
+    fn a_quiet_watch_skips_the_metadata_walk_until_an_edit() {
+        let home = PrivateDir::make(&std::env::temp_dir()).unwrap();
+        let store = home.path().canonicalize().unwrap().join("runtimes");
+        let root = store.join("example/1.0.0");
+        fs::create_dir_all(root.join("bin")).unwrap();
+        let data = root.join("bin/example");
+        fs::write(&data, b"original").unwrap();
+        let descriptor = &load_fixture("runtime-package")["valid"]["An extension role with terminal grants"]
+            ["value"];
+        fs::write(root.join(NAME), serde_json::to_vec(descriptor).unwrap()).unwrap();
+        let package = Package::read_at(&root, Target::LinuxArm64).unwrap();
+        let digest = package.review_and_pin(&store).unwrap();
+        let stamp = || {
+            scan(
+                &root,
+                &fs::metadata(&root).ok()?,
+                SystemTime::now() + Duration::from_secs(2),
+            )
+        };
+        let matches = |old: &Fingerprint| {
+            same_entries(
+                &root,
+                &fs::metadata(&root).unwrap(),
+                old,
+                SystemTime::now() + Duration::from_secs(2),
+            )
+        };
+        let cache = &package.verified;
+        cache
+            .verify_with(&package, &store, &digest, matches, stamp)
+            .unwrap();
+        let watched = cache.0.lock().unwrap().as_ref().unwrap().watch.is_some();
+        if !watched {
+            return; // This temporary volume or host has no watch.
+        }
+        for _ in 0..3 {
+            cache
+                .verify_with(
+                    &package,
+                    &store,
+                    &digest,
+                    |_| panic!("a quiet watch must not walk the package"),
+                    || panic!("a quiet watch must not scan the package"),
+                )
+                .unwrap();
+        }
+
+        // Change the bytes in place and keep the old modification time.
+        let mtime = fs::metadata(&data).unwrap().modified().unwrap();
+        let mut file = OpenOptions::new().write(true).open(&data).unwrap();
+        std::io::Write::write_all(&mut file, b"Original").unwrap();
+        file.set_times(FileTimes::new().set_modified(mtime))
+            .unwrap();
+        assert!(
+            cache
+                .verify_with(&package, &store, &digest, matches, stamp)
+                .is_err()
+        );
+        drop(file);
+        fs::write(&data, b"original").unwrap();
+        cache
+            .verify_with(&package, &store, &digest, matches, stamp)
+            .unwrap();
     }
 }

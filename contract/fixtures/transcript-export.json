@@ -1,5 +1,5 @@
 {
-  "description": "The JSON document of an HTML transcript export (gateway/transcript_export.lua): a leader, its subagent and the subagent of that subagent. The engine writes these keys and the Companion export page reads them. The steps of each turn are not in the document: `iterations_chunk` names the chunk element of the page that holds them as raw DEFLATE in base64. The bytes of a request image are not in the document either: its `chunk` names the chunk element that holds them in base64. `chunks` holds the text of each chunk element, keyed by its id.",
+  "description": "The JSON document of an HTML transcript export (crates/core/vis-core/src/routes/transcripts/export.rs): a leader, its subagent and the subagent of that subagent. The engine writes these keys and the Companion export page reads them. The steps of each turn are not in the document: `iterations_chunk` names the chunk element of the page that holds them as raw DEFLATE in base64. The bytes of a request image are not in the document either: its `chunk` names the chunk element that holds them in base64. `chunks` holds the text of each chunk element, keyed by its id.",
   "export": {
     "session": {
       "id": "lead",

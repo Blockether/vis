@@ -31,6 +31,8 @@ full = []
 browser-test = ["dep:vis-engine"]
 browser-yaml = ["vis-config/browser-yaml"]
 browser-turns = ["dep:vis-engine", "dep:vis-model", "dep:vis-guest"]
+# Test-only heap census route for the browser soak. Never in a release package.
+heap-census = []
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 futures-core = { version = "0.3", default-features = false }

@@ -15,7 +15,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":23,\"min_client\":23,\"min_gateway\":22,\"version\":\"dev\",\"build\":\"9bdc4a585809\"},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"secret_match\":false,\"id\":\"f18a2536d95b2007\",\"require_token\":false,\"pid\":30969,\"clients\":0,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"ok\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":17385,\"db\":\"\\/tmp\\/tuidiff-slice\\/empty.7LO0yR\\/vis.mdb\",\"client_registrations_total\":0}"
+        "data": "{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":24,\"min_client\":24,\"min_gateway\":24,\"version\":\"dev\",\"build\":\"4a21d371e1d3\"},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"secret_match\":false,\"id\":\"e6bc7e8d6a22b12a\",\"require_token\":false,\"pid\":1492,\"clients\":0,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"ok\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":17451,\"db\":\"\\/private\\/tmp\\/tuidiff-attach\\/target\\/attach-proof\\/engine.bC6V3W\\/vis.mdb\",\"client_registrations_total\":0}"
       }
     },
     {
@@ -33,7 +33,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"client_id\":\"e8ea52b0-e427-466d-872f-145ab45a4e2b\",\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":23,\"min_client\":23,\"min_gateway\":22,\"version\":\"dev\",\"build\":\"9bdc4a585809\"},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"id\":\"f18a2536d95b2007\",\"require_token\":false,\"pid\":30969,\"clients\":1,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":1,\"client_leases_reaped_total\":0,\"port\":17385,\"db\":\"\\/tmp\\/tuidiff-slice\\/empty.7LO0yR\\/vis.mdb\",\"client_registrations_total\":1},\"extensions\":{\"stage\":\"idle\",\"packages\":[]}}"
+        "data": "{\"client_id\":\"7f9fa1db-6952-4c3b-9a63-ccffa0461e3a\",\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":24,\"min_client\":24,\"min_gateway\":24,\"version\":\"dev\",\"build\":\"4a21d371e1d3\"},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"id\":\"e6bc7e8d6a22b12a\",\"require_token\":false,\"pid\":1492,\"clients\":1,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":1,\"client_leases_reaped_total\":0,\"port\":17451,\"db\":\"\\/private\\/tmp\\/tuidiff-attach\\/target\\/attach-proof\\/engine.bC6V3W\\/vis.mdb\",\"client_registrations_total\":1},\"extensions\":{\"stage\":\"idle\",\"packages\":[]}}"
       }
     },
     {
@@ -84,8 +84,26 @@
     },
     {
       "request": {
+        "method": "POST",
+        "path": "/v1/projects/actions/ensure",
+        "body": "{\"name\":\"project\",\"root\":\"/private/tmp/tuidiff-slice/project\"}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace_root\":\"\\/private\\/tmp\\/tuidiff-slice\\/project\",\"session_count\":0,\"id\":\"62dd1c2c-4d41-4d25-8cd7-ee0b589bfb89\",\"owner_id\":\"local\",\"position\":0,\"name\":\"project\",\"archived_at\":null,\"created_at\":1796535177515,\"color\":null}"
+      }
+    },
+    {
+      "request": {
         "method": "GET",
-        "path": "/v1/events",
+        "path": "/v1/attach",
         "query": [
           [
             "app_opens",
@@ -96,8 +114,8 @@
             "elided"
           ],
           [
-            "scope",
-            "fleet"
+            "fleet",
+            "true"
           ]
         ]
       },
@@ -117,36 +135,18 @@
         "chunks": [
           {
             "at_ms": 0,
-            "data": "event: subscription.ready\n"
+            "data": "event: stream.ready\n"
           },
           {
             "at_ms": 0,
-            "data": "data: {\"schema\":1,\"type\":\"subscription.ready\",\"scope\":\"fleet\",\"seq\":0,\"ts\":1796514912563}\n"
+            "data": "data: {\"epoch\":\"bfbefe8c-0c66-4c2a-9892-b34df4317f2b\",\"max_sessions\":32,\"server_time_ms\":1796535177528,\"stream_id\":\"fixture-stream-5\",\"type\":\"stream.ready\"}\n"
           },
           {
-            "at_ms": 0,
+            "at_ms": 1,
             "data": "\n"
           }
         ],
         "closed": false
-      }
-    },
-    {
-      "request": {
-        "method": "POST",
-        "path": "/v1/projects/actions/ensure",
-        "body": "{\"name\":\"project\",\"root\":\"/private/tmp/tuidiff-slice/project\"}"
-      },
-      "response": {
-        "status": 200,
-        "headers": [
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "type": "http",
-        "data": "{\"workspace_root\":\"\\/private\\/tmp\\/tuidiff-slice\\/project\",\"session_count\":0,\"id\":\"daded57d-22bb-4b05-8bac-647aac93b0ac\",\"owner_id\":\"local\",\"position\":0,\"name\":\"project\",\"archived_at\":null,\"created_at\":1796514912536,\"color\":null}"
       }
     },
     {
@@ -179,6 +179,37 @@
     {
       "request": {
         "method": "GET",
+        "path": "/v1/sessions",
+        "query": [
+          [
+            "project_id",
+            "62dd1c2c-4d41-4d25-8cd7-ee0b589bfb89"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "etag",
+            "W/\"16abc060317526aab709e2d15db12bb2\""
+          ],
+          [
+            "cache-control",
+            "no-cache"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"total\":0,\"after\":null,\"sessions\":[],\"root\":null,\"next_cursor\":null,\"limit\":null,\"overview\":{\"projects\":[{\"unread_count\":0,\"awaiting_count\":0,\"session_count\":0,\"live_count\":0,\"root\":\"\\/private\\/tmp\\/tuidiff-slice\\/project\",\"name\":\"project\",\"project_id\":\"62dd1c2c-4d41-4d25-8cd7-ee0b589bfb89\",\"stopped_count\":0,\"last_activity_ms\":0}],\"project_count\":1,\"session_count\":0,\"live_count\":0,\"awaiting_count\":0,\"unread_count\":0,\"stopped_count\":0,\"server_time_ms\":1796535177556},\"awaiting\":[],\"has_more\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
         "path": "/v1/projects",
         "query": [
           [
@@ -200,38 +231,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"projects\":[{\"workspace_root\":\"\\/private\\/tmp\\/tuidiff-slice\\/project\",\"session_count\":0,\"id\":\"daded57d-22bb-4b05-8bac-647aac93b0ac\",\"owner_id\":\"local\",\"position\":0,\"name\":\"project\",\"archived_at\":null,\"created_at\":1796514912536,\"color\":null}],\"session_groups\":[]}"
-      }
-    },
-    {
-      "request": {
-        "method": "GET",
-        "path": "/v1/sessions",
-        "query": [
-          [
-            "project_id",
-            "daded57d-22bb-4b05-8bac-647aac93b0ac"
-          ]
-        ]
-      },
-      "response": {
-        "status": 200,
-        "headers": [
-          [
-            "etag",
-            "W/\"6416bd417b303eb6e21f8c4fed430c07\""
-          ],
-          [
-            "cache-control",
-            "no-cache"
-          ],
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "type": "http",
-        "data": "{\"total\":0,\"after\":null,\"sessions\":[],\"root\":null,\"next_cursor\":null,\"limit\":null,\"overview\":{\"projects\":[{\"unread_count\":0,\"awaiting_count\":0,\"session_count\":0,\"live_count\":0,\"root\":\"\\/private\\/tmp\\/tuidiff-slice\\/project\",\"name\":\"project\",\"project_id\":\"daded57d-22bb-4b05-8bac-647aac93b0ac\",\"stopped_count\":0,\"last_activity_ms\":0}],\"project_count\":1,\"session_count\":0,\"live_count\":0,\"awaiting_count\":0,\"unread_count\":0,\"stopped_count\":0,\"server_time_ms\":1796514912784},\"awaiting\":[],\"has_more\":false}"
+        "data": "{\"projects\":[{\"workspace_root\":\"\\/private\\/tmp\\/tuidiff-slice\\/project\",\"session_count\":0,\"id\":\"62dd1c2c-4d41-4d25-8cd7-ee0b589bfb89\",\"owner_id\":\"local\",\"position\":0,\"name\":\"project\",\"archived_at\":null,\"created_at\":1796535177515,\"color\":null}],\"session_groups\":[]}"
       }
     },
     {
@@ -250,7 +250,7 @@
         "headers": [
           [
             "etag",
-            "W/\"920740c5e7abd6effb8f7d591834edfb\""
+            "W/\"7cea3197cc3bf391563f17565b4b9329\""
           ],
           [
             "cache-control",
@@ -262,7 +262,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"total\":0,\"after\":null,\"sessions\":[],\"root\":null,\"next_cursor\":null,\"limit\":15,\"overview\":{\"projects\":[{\"unread_count\":0,\"awaiting_count\":0,\"session_count\":0,\"live_count\":0,\"root\":\"\\/private\\/tmp\\/tuidiff-slice\\/project\",\"name\":\"project\",\"project_id\":\"daded57d-22bb-4b05-8bac-647aac93b0ac\",\"stopped_count\":0,\"last_activity_ms\":0}],\"project_count\":1,\"session_count\":0,\"live_count\":0,\"awaiting_count\":0,\"unread_count\":0,\"stopped_count\":0,\"server_time_ms\":1796514912800},\"awaiting\":[],\"has_more\":false,\"session_groups\":[]}"
+        "data": "{\"total\":0,\"after\":null,\"sessions\":[],\"root\":null,\"next_cursor\":null,\"limit\":15,\"overview\":{\"projects\":[{\"unread_count\":0,\"awaiting_count\":0,\"session_count\":0,\"live_count\":0,\"root\":\"\\/private\\/tmp\\/tuidiff-slice\\/project\",\"name\":\"project\",\"project_id\":\"62dd1c2c-4d41-4d25-8cd7-ee0b589bfb89\",\"stopped_count\":0,\"last_activity_ms\":0}],\"project_count\":1,\"session_count\":0,\"live_count\":0,\"awaiting_count\":0,\"unread_count\":0,\"stopped_count\":0,\"server_time_ms\":1796535177565},\"awaiting\":[],\"has_more\":false,\"session_groups\":[]}"
       }
     },
     {
@@ -298,7 +298,7 @@
             "resume"
           ]
         ],
-        "body": "{\"channel\":\"tui\",\"idempotency_key\":\"tui:b63baa4b-402b-403f-9edd-c4ea7488d910\",\"root\":\"/private/tmp/tuidiff-slice/project\"}"
+        "body": "{\"channel\":\"tui\",\"idempotency_key\":\"tui:dd749cdc-f91f-42e8-b55d-32d8a473b74b\",\"root\":\"/private/tmp/tuidiff-slice/project\"}"
       },
       "response": {
         "status": 503,
@@ -417,13 +417,13 @@
           ]
         ],
         "type": "http",
-        "data": "{\"scope\":\"global\",\"target_id\":null,\"label\":\"Global\",\"revision\":\"460bba8fcc83a55f040da067c4ef411a765b829e0db53fa73cee0b2c19bec612\",\"lineage\":[{\"scope\":\"global\",\"label\":\"Machine\"}],\"groups\":[{\"id\":\"general\",\"title\":\"General\",\"toggles\":[{\"own_value\":null,\"is_override\":false,\"label\":\"Agent name\",\"inherited_source\":\"default\",\"id\":\"agent_name\",\"applies\":\"next_turn\",\"value\":\"Vis\",\"scopes\":[\"global\"],\"max_length\":80,\"inherited_value\":\"Vis\",\"type\":\"string\",\"description\":\"Shared by all clients of this gateway. Overrides project names.\",\"editor\":\"text\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Council\",\"children\":[{\"own_value\":null,\"is_override\":false,\"label\":\"Subagents\",\"parent\":\"council\",\"children\":[{\"own_value\":null,\"is_override\":false,\"label\":\"Subagent models\",\"parent\":\"subagents\",\"inherited_source\":\"default\",\"id\":\"subagent_models\",\"applies\":\"next_turn\",\"value\":[],\"scopes\":[\"global\",\"project\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":[],\"source\":\"default\",\"type\":\"object\",\"description\":\"The models that subagents can use. The first is the default. The next ones take over when a model fails. Empty uses the model of the agent.\",\"editor\":\"models\"}],\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"subagents\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let an agent start helper agents. Off stops all of them.\",\"editor\":\"switch\"}],\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"council\",\"applies\":\"next_turn\",\"scopes\":[\"global\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Exchange messages between the sessions of one project.\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Session snapshot limit\",\"inherited_source\":\"default\",\"id\":\"session_snapshot_limit\",\"applies\":\"next_turn\",\"value\":\"1_gib\",\"scopes\":[\"global\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":\"1_gib\",\"choices\":[\"256_mib\",\"512_mib\",\"1_gib\"],\"source\":\"default\",\"type\":\"enum\",\"description\":\"Largest session snapshot that this machine exports or restores.\",\"editor\":\"select\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Turn resume limit\",\"inherited_source\":\"default\",\"id\":\"turn_resume_limit\",\"applies\":\"next_turn\",\"value\":\"8 hours\",\"scopes\":[\"global\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":\"8 hours\",\"choices\":[\"1 hour\",\"4 hours\",\"8 hours\",\"24 hours\",\"no limit\"],\"source\":\"default\",\"type\":\"enum\",\"description\":\"Continue a turn in a new gateway until the turn is older than this. An older turn ends as interrupted.\",\"editor\":\"select\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Sounds\",\"children\":[{\"own_value\":null,\"is_override\":false,\"label\":\"Sound preset\",\"parent\":\"sounds\",\"inherited_source\":\"default\",\"id\":\"sound_presets\",\"applies\":\"immediate\",\"editor_options\":{\"slots\":[{\"id\":\"finish\",\"label\":\"Finish\",\"description\":\"A turn completed.\"},{\"id\":\"input\",\"label\":\"Question\",\"description\":\"Vis waits for your answer.\"},{\"id\":\"error\",\"label\":\"Error\",\"description\":\"A turn failed or stopped.\"}],\"builtin\":[{\"id\":\"classic\",\"label\":\"Classic\"},{\"id\":\"glass\",\"label\":\"Glass\"},{\"id\":\"soft\",\"label\":\"Soft\"},{\"id\":\"minimal\",\"label\":\"Minimal\"},{\"id\":\"bright\",\"label\":\"Bright\"}],\"is_previewable\":true,\"max_custom\":50},\"value\":{\"active\":\"classic\",\"custom\":[]},\"scopes\":[\"global\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":{\"active\":\"classic\",\"custom\":[]},\"source\":\"default\",\"type\":\"object\",\"description\":\"The preset that plays. Add your own preset to mix built-in sounds and your own files.\",\"editor\":\"presets\"}],\"inherited_source\":\"default\",\"enabled\":false,\"id\":\"sounds\",\"applies\":\"immediate\",\"scopes\":[\"global\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":false,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Play a sound on the gateway machine when a turn ends or Vis waits for you. Subagents are silent.\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Voice model memory limit\",\"inherited_source\":\"default\",\"id\":\"speech_model_memory\",\"applies\":\"next_turn\",\"value\":\"4 GB\",\"scopes\":[\"global\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":\"4 GB\",\"choices\":[\"2 GB\",\"4 GB\",\"8 GB\",\"16 GB\",\"no limit\"],\"source\":\"default\",\"type\":\"enum\",\"description\":\"Unload the least recently used voice model when the loaded voice models are larger than this.\",\"editor\":\"select\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Preload the voice model\",\"inherited_source\":\"default\",\"enabled\":false,\"id\":\"speech_preload_model\",\"applies\":\"next_turn\",\"scopes\":[\"global\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":false,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Load the installed transcription model at startup so the first recording is fast.\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Transcribe attached recordings\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"audio_transcribe_attachments\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Transcribe attached voice recordings locally and give the model the words.\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Unload idle voice models\",\"inherited_source\":\"default\",\"id\":\"speech_model_idle_unload\",\"applies\":\"next_turn\",\"value\":\"5 minutes\",\"scopes\":[\"global\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":\"5 minutes\",\"choices\":[\"1 minute\",\"5 minutes\",\"15 minutes\",\"never\"],\"source\":\"default\",\"type\":\"enum\",\"description\":\"Unload a voice model that nothing used for this time. The next use loads it again.\",\"editor\":\"select\"}]},{\"id\":\"providers\",\"title\":\"Providers\",\"toggles\":[{\"own_value\":null,\"is_override\":false,\"label\":\"Automatic provider fallback\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"provider_fallback\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Rescue a failed turn on another provider or model. Off keeps the session on the picked one.\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Describe images for blind models\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"vision_fallback_describe\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Describe attached images with a vision model when the active model cannot see.\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Automatic refusal fallback\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"refusal_fallback\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let the provider answer a declined request with its fallback model.\",\"editor\":\"switch\"}]},{\"id\":\"permissions\",\"title\":\"Permissions\",\"toggles\":[{\"own_value\":null,\"is_override\":false,\"label\":\"Workspace paths\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/workspace\\/properties\\/filesystem\",\"id\":\"workspace_filesystem\",\"applies\":\"next_turn\",\"value\":[],\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"inherited_value\":[],\"source\":\"default\",\"type\":\"array\",\"description\":\"Folders that Vis can use besides the current project.\",\"editor\":\"paths\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Process jail\",\"children\":[{\"own_value\":null,\"is_override\":false,\"label\":\"Filesystem access\",\"parent\":\"jail_enabled\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/jail\\/properties\\/filesystem\",\"id\":\"jail_filesystem\",\"applies\":\"next_turn\",\"value\":{},\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"inherited_value\":{},\"source\":\"default\",\"type\":\"object\",\"editor\":\"filesystem\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Network access\",\"parent\":\"jail_enabled\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/jail\\/properties\\/network\",\"id\":\"jail_network\",\"applies\":\"next_turn\",\"value\":{},\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"inherited_value\":{},\"source\":\"default\",\"type\":\"object\",\"editor\":\"network\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Denied executables\",\"parent\":\"jail_enabled\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/jail\\/properties\\/deny_exec\",\"id\":\"jail_deny_exec\",\"applies\":\"next_turn\",\"value\":[],\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"inherited_value\":[],\"source\":\"default\",\"type\":\"array\",\"editor\":\"list\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Keychain access\",\"parent\":\"jail_enabled\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/jail\\/properties\\/keychain\",\"enabled\":false,\"id\":\"jail_keychain\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"inherited_value\":false,\"source\":\"default\",\"type\":\"boolean\",\"editor\":\"switch\"}],\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/jail\\/properties\\/enabled\",\"enabled\":false,\"id\":\"jail_enabled\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"inherited_value\":false,\"source\":\"default\",\"type\":\"boolean\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Allowed tools\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/tools\\/properties\\/allow\",\"id\":\"tools_allow\",\"applies\":\"next_call\",\"value\":[],\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"inherited_value\":[],\"source\":\"default\",\"type\":\"array\",\"suggestions\":[],\"description\":\"Only these tools of each extension in the list stay on. Lists of wider scopes also apply.\",\"editor\":\"tools\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Turned-off tools\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/tools\\/properties\\/deny\",\"id\":\"tools_deny\",\"applies\":\"next_call\",\"value\":[],\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"inherited_value\":[],\"source\":\"default\",\"type\":\"array\",\"suggestions\":[],\"description\":\"These tools are off. Lists of wider scopes also apply.\",\"editor\":\"tools\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Bash commands\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"bash\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Expose the Python `bash` verb. Model commands run inside the OS jail.\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Session introspection\",\"inherited_source\":\"default\",\"enabled\":false,\"id\":\"introspection\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":false,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let the agent read its own session history and gateway event journals.\",\"editor\":\"switch\"}]},{\"id\":\"tools\",\"title\":\"Tools\",\"toggles\":[{\"own_value\":null,\"is_override\":false,\"label\":\"cua-driver\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"skills_ad59a33f0110059a1d3bfb8b6da279620e72c31cf19cbb1e2b8dd19e1e67cc7c\",\"applies\":\"next_call\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"editor\":\"switch\"}]}]}"
+        "data": "{\"scope\":\"global\",\"target_id\":null,\"label\":\"Global\",\"revision\":\"db893af6ddf162d6def16dd833b866efba8ebeddd63bddaef68b8c88f93e576f\",\"lineage\":[{\"scope\":\"global\",\"label\":\"Machine\"}],\"groups\":[{\"id\":\"general\",\"title\":\"General\",\"toggles\":[{\"own_value\":null,\"is_override\":false,\"label\":\"Agent name\",\"inherited_source\":\"default\",\"id\":\"agent_name\",\"applies\":\"next_turn\",\"value\":\"Vis\",\"scopes\":[\"global\"],\"max_length\":80,\"inherited_value\":\"Vis\",\"type\":\"string\",\"description\":\"Shared by all clients of this gateway. Overrides project names.\",\"editor\":\"text\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Council\",\"children\":[{\"own_value\":null,\"is_override\":false,\"label\":\"Subagents\",\"parent\":\"council\",\"children\":[{\"own_value\":null,\"is_override\":false,\"label\":\"Subagent models\",\"parent\":\"subagents\",\"inherited_source\":\"default\",\"id\":\"subagent_models\",\"applies\":\"next_turn\",\"value\":[],\"scopes\":[\"global\",\"project\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":[],\"source\":\"default\",\"type\":\"object\",\"description\":\"The models that subagents can use. The first is the default. The next ones take over when a model fails. Empty uses the model of the agent.\",\"editor\":\"models\"}],\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"subagents\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let an agent start helper agents. Off stops all of them.\",\"editor\":\"switch\"}],\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"council\",\"applies\":\"next_turn\",\"scopes\":[\"global\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Exchange messages between the sessions of one project.\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Session snapshot limit\",\"inherited_source\":\"default\",\"id\":\"session_snapshot_limit\",\"applies\":\"next_turn\",\"value\":\"1_gib\",\"scopes\":[\"global\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":\"1_gib\",\"choices\":[\"256_mib\",\"512_mib\",\"1_gib\"],\"source\":\"default\",\"type\":\"enum\",\"description\":\"Largest session snapshot that this machine exports or restores.\",\"editor\":\"select\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Turn resume limit\",\"inherited_source\":\"default\",\"id\":\"turn_resume_limit\",\"applies\":\"next_turn\",\"value\":\"8 hours\",\"scopes\":[\"global\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":\"8 hours\",\"choices\":[\"1 hour\",\"4 hours\",\"8 hours\",\"24 hours\",\"no limit\"],\"source\":\"default\",\"type\":\"enum\",\"description\":\"Continue a turn in a new gateway until the turn is older than this. An older turn ends as interrupted.\",\"editor\":\"select\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Sounds\",\"children\":[{\"own_value\":null,\"is_override\":false,\"label\":\"Sound preset\",\"parent\":\"sounds\",\"inherited_source\":\"default\",\"id\":\"sound_presets\",\"applies\":\"immediate\",\"editor_options\":{\"slots\":[{\"id\":\"finish\",\"label\":\"Finish\",\"description\":\"A turn completed.\"},{\"id\":\"input\",\"label\":\"Question\",\"description\":\"Vis waits for your answer.\"},{\"id\":\"error\",\"label\":\"Error\",\"description\":\"A turn failed or stopped.\"}],\"builtin\":[{\"id\":\"classic\",\"label\":\"Classic\"},{\"id\":\"glass\",\"label\":\"Glass\"},{\"id\":\"soft\",\"label\":\"Soft\"},{\"id\":\"minimal\",\"label\":\"Minimal\"},{\"id\":\"bright\",\"label\":\"Bright\"}],\"is_previewable\":true,\"max_custom\":50},\"value\":{\"active\":\"classic\",\"custom\":[]},\"scopes\":[\"global\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":{\"active\":\"classic\",\"custom\":[]},\"source\":\"default\",\"type\":\"object\",\"description\":\"The preset that plays. Add your own preset to mix built-in sounds and your own files.\",\"editor\":\"presets\"}],\"inherited_source\":\"default\",\"enabled\":false,\"id\":\"sounds\",\"applies\":\"immediate\",\"scopes\":[\"global\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":false,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Play a sound on the gateway machine when a turn ends or Vis waits for you. Subagents are silent.\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Voice model memory limit\",\"inherited_source\":\"default\",\"id\":\"speech_model_memory\",\"applies\":\"next_turn\",\"value\":\"4 GB\",\"scopes\":[\"global\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":\"4 GB\",\"choices\":[\"2 GB\",\"4 GB\",\"8 GB\",\"16 GB\",\"no limit\"],\"source\":\"default\",\"type\":\"enum\",\"description\":\"Unload the least recently used voice model when the loaded voice models are larger than this.\",\"editor\":\"select\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Preload the voice model\",\"inherited_source\":\"default\",\"enabled\":false,\"id\":\"speech_preload_model\",\"applies\":\"next_turn\",\"scopes\":[\"global\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":false,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Load the installed transcription model at startup so the first recording is fast.\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Transcribe attached recordings\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"audio_transcribe_attachments\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Transcribe attached voice recordings locally and give the model the words.\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Unload idle voice models\",\"inherited_source\":\"default\",\"id\":\"speech_model_idle_unload\",\"applies\":\"next_turn\",\"value\":\"5 minutes\",\"scopes\":[\"global\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":\"5 minutes\",\"choices\":[\"1 minute\",\"5 minutes\",\"15 minutes\",\"never\"],\"source\":\"default\",\"type\":\"enum\",\"description\":\"Unload a voice model that nothing used for this time. The next use loads it again.\",\"editor\":\"select\"}]},{\"id\":\"providers\",\"title\":\"Providers\",\"toggles\":[{\"own_value\":null,\"is_override\":false,\"label\":\"Automatic provider fallback\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"provider_fallback\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Rescue a failed turn on another provider or model. Off keeps the session on the picked one.\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Describe images for blind models\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"vision_fallback_describe\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Describe attached images with a vision model when the active model cannot see.\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Automatic refusal fallback\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"refusal_fallback\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let the provider answer a declined request with its fallback model.\",\"editor\":\"switch\"}]},{\"id\":\"permissions\",\"title\":\"Permissions\",\"toggles\":[{\"own_value\":null,\"is_override\":false,\"label\":\"Workspace paths\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/workspace\\/properties\\/filesystem\",\"id\":\"workspace_filesystem\",\"applies\":\"next_turn\",\"value\":[],\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"inherited_value\":[],\"source\":\"default\",\"type\":\"array\",\"description\":\"Folders that Vis can use besides the current project.\",\"editor\":\"paths\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Process jail\",\"children\":[{\"own_value\":null,\"is_override\":false,\"label\":\"Filesystem access\",\"parent\":\"jail_enabled\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/jail\\/properties\\/filesystem\",\"id\":\"jail_filesystem\",\"applies\":\"next_turn\",\"value\":{},\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"inherited_value\":{},\"source\":\"default\",\"type\":\"object\",\"editor\":\"filesystem\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Network access\",\"parent\":\"jail_enabled\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/jail\\/properties\\/network\",\"id\":\"jail_network\",\"applies\":\"next_turn\",\"value\":{},\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"inherited_value\":{},\"source\":\"default\",\"type\":\"object\",\"editor\":\"network\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Denied executables\",\"parent\":\"jail_enabled\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/jail\\/properties\\/deny_exec\",\"id\":\"jail_deny_exec\",\"applies\":\"next_turn\",\"value\":[],\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"inherited_value\":[],\"source\":\"default\",\"type\":\"array\",\"editor\":\"list\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Keychain access\",\"parent\":\"jail_enabled\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/jail\\/properties\\/keychain\",\"enabled\":false,\"id\":\"jail_keychain\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"inherited_value\":false,\"source\":\"default\",\"type\":\"boolean\",\"editor\":\"switch\"}],\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/jail\\/properties\\/enabled\",\"enabled\":false,\"id\":\"jail_enabled\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"inherited_value\":false,\"source\":\"default\",\"type\":\"boolean\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Allowed tools\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/tools\\/properties\\/allow\",\"id\":\"tools_allow\",\"applies\":\"next_call\",\"value\":[],\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"inherited_value\":[],\"source\":\"default\",\"type\":\"array\",\"suggestions\":[],\"description\":\"Only these tools of each extension in the list stay on. Lists of wider scopes also apply.\",\"editor\":\"tools\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Turned-off tools\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/tools\\/properties\\/deny\",\"id\":\"tools_deny\",\"applies\":\"next_call\",\"value\":[],\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"inherited_value\":[],\"source\":\"default\",\"type\":\"array\",\"suggestions\":[],\"description\":\"These tools are off. Lists of wider scopes also apply.\",\"editor\":\"tools\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Bash commands\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"bash\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Expose the Python `bash` verb. Model commands run inside the OS jail.\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Session introspection\",\"inherited_source\":\"default\",\"enabled\":false,\"id\":\"introspection\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":false,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let the agent read its own session history and gateway event journals.\",\"editor\":\"switch\"}]},{\"id\":\"tools\",\"title\":\"Tools\",\"toggles\":[{\"own_value\":null,\"is_override\":false,\"label\":\"cua-driver\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"skills_ad59a33f0110059a1d3bfb8b6da279620e72c31cf19cbb1e2b8dd19e1e67cc7c\",\"applies\":\"next_call\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"editor\":\"switch\"}]}]}"
       }
     },
     {
       "request": {
         "method": "DELETE",
-        "path": "/v1/clients/e8ea52b0-e427-466d-872f-145ab45a4e2b"
+        "path": "/v1/clients/7f9fa1db-6952-4c3b-9a63-ccffa0461e3a"
       },
       "response": {
         "status": 200,
@@ -434,7 +434,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"released\":true,\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":23,\"min_client\":23,\"min_gateway\":22,\"version\":\"dev\",\"build\":\"9bdc4a585809\"},\"sse_clients\":1,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":1,\"id\":\"f18a2536d95b2007\",\"require_token\":false,\"pid\":30969,\"clients\":1,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":17385,\"db\":\"\\/tmp\\/tuidiff-slice\\/empty.7LO0yR\\/vis.mdb\",\"client_registrations_total\":1}}"
+        "data": "{\"released\":true,\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":24,\"min_client\":24,\"min_gateway\":24,\"version\":\"dev\",\"build\":\"4a21d371e1d3\"},\"sse_clients\":1,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":1,\"id\":\"e6bc7e8d6a22b12a\",\"require_token\":false,\"pid\":1492,\"clients\":1,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":17451,\"db\":\"\\/private\\/tmp\\/tuidiff-attach\\/target\\/attach-proof\\/engine.bC6V3W\\/vis.mdb\",\"client_registrations_total\":1}}"
       }
     }
   ]

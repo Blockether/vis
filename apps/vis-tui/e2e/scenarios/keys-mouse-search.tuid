@@ -1,0 +1,26 @@
+# Paste into conversation search, then use its hit regions.
+wait-text "Sample result" 120000
+wait-idle 500
+keys C-x b f
+wait-idle 500
+paste "sample"
+wait-idle 1000
+snap search-by-paste
+keys "sample"
+wait-idle 500
+wait-text "1/2" 10000
+snap find-matches
+mouse click 7 111
+mouse move 36 1
+wait-idle 500
+wait-text "2/2" 10000
+snap find-next
+mouse click 7 107
+mouse move 36 1
+wait-idle 500
+wait-text "1/2" 10000
+snap find-previous
+mouse click 7 115
+mouse move 36 1
+wait-idle 500
+snap find-closed

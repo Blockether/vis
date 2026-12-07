@@ -1,0 +1,11 @@
+# Send the terminal dark report, then the light report while the draft is live.
+wait-text "Scratch pad" 120000
+wait-idle 700
+paste "Draft through theme changes"
+wait-text "Draft through theme changes" 15000
+send-hex 1b 5b 3f 39 39 37 3b 31 6e
+wait-idle 750
+snap terminal-dark-report
+send-hex 1b 5b 3f 39 39 37 3b 32 6e
+wait-idle 750
+snap terminal-light-report

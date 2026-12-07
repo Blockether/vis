@@ -17,6 +17,10 @@ static DOCUMENTS: LazyLock<Map<String, Value>> = LazyLock::new(|| {
     serde_json::from_slice(&body).expect("valid generated contract schema JSON")
 });
 
+pub(super) fn document(name: &str) -> Option<&'static Value> {
+    DOCUMENTS.get(name)
+}
+
 fn table() -> &'static Value {
     &DOCUMENTS["common"]["x-vis-error-messages"]
 }
@@ -88,7 +92,7 @@ fn references<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
     }
 }
 
-fn render(template: &str, values: &Map<String, Value>) -> String {
+pub(super) fn render(template: &str, values: &Map<String, Value>) -> String {
     let mut out = String::new();
     let mut rest = template;
     while let Some((head, tail)) = rest.split_once('{') {

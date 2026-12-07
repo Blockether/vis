@@ -7,7 +7,7 @@ export function closeStorage() {
   owner = undefined;
 }
 
-// The page owns the dedicated worker. Each Service Worker generation receives
+// The page owns the database worker. Each gateway instance receives
 // a new port. Do not retry writes with an unknown outcome across generations.
 export function storagePort() {
   if (!owner) {

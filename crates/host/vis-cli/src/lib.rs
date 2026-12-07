@@ -405,7 +405,7 @@ fn parse_command(args: &[String], run: Vec<String>) -> Command {
             "mcp",
             "add" | "add-json" | "list" | "get" | "remove" | "test" | "enable" | "disable"
             | "start" | "kill" | "auth-start" | "auth-complete" | "auth-poll" | "auth-cancel"
-            | "auth-logout",
+            | "auth-logout" | "serve",
         ]
         | ["decisions", "models", "status"]
         | ["speech", "models", "status" | "download"]

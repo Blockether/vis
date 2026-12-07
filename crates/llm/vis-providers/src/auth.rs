@@ -783,10 +783,28 @@ pub struct CopilotOAuth {
     pub oauth_token: String,
     #[serde(alias = "refresh-token")]
     pub refresh_token: Option<String>,
-    #[serde(default, alias = "account-type")]
+    #[serde(default, alias = "account-type", deserialize_with = "lenient_account")]
     pub account_type: AccountType,
-    #[serde(alias = "created-at")]
+    #[serde(default, alias = "created-at")]
     pub created_at: i64,
+}
+
+/// As in Vis, an account type that is not known reads as no account type, so the
+/// saved sign-in stays usable. Case does not matter.
+fn lenient_account<'de, D: serde::Deserializer<'de>>(d: D) -> Result<AccountType, D::Error> {
+    let value = Option::<Value>::deserialize(d)?;
+    Ok(
+        match value
+            .as_ref()
+            .and_then(Value::as_str)
+            .map(|s| s.trim().to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("business") => AccountType::Business,
+            Some("enterprise") => AccountType::Enterprise,
+            _ => AccountType::Individual,
+        },
+    )
 }
 impl fmt::Debug for CopilotOAuth {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

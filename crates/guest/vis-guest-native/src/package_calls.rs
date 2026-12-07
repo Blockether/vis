@@ -50,7 +50,7 @@ pub(crate) fn arguments(
             (vec![Value::Object(input)], None)
         }
         "list_attachments" => (vec![take(&mut payload, "filename")], None),
-        "__vis_get_attachment__" | "__vis_read_attachment__" => (
+        "__vis_get_attachment__" | "__vis_read_attachment__" | "__vis_reinspect_attachment__" => (
             vec![
                 take(&mut payload, "target"),
                 take(&mut payload, "version"),
@@ -72,7 +72,9 @@ pub(crate) fn result(name: Option<&str>, value: Value) -> Option<Value> {
                 None => Some(decoded),
             }
         }
-        Some("__vis_get_attachment__" | "__vis_read_attachment__") if value.is_object() => Some(
+        Some(
+            "__vis_get_attachment__" | "__vis_read_attachment__" | "__vis_reinspect_attachment__",
+        ) if value.is_object() => Some(
             json!({"__vis_file_error__":{"kind": value["version_error"], "message": value["message"]}}),
         ),
         Some("__vis_get_attachment__") => serde_json::from_str(value.as_str()?).ok(),
@@ -108,5 +110,24 @@ mod tests {
         assert_eq!(door, Some("__vis_read_attachment__"));
         assert_eq!(args, vec![json!("a"), json!(-1), json!(true)]);
         assert_eq!(result(door, json!("eA==")), Some(json!("eA==")));
+    }
+
+    #[test]
+    fn show_attachment_is_a_bound_session_file_service() {
+        assert!(
+            file_bindings()
+                .iter()
+                .any(|b| b.tool == "session.show_attachment")
+        );
+        let options = Object::from_iter([("target".into(), json!("a.png"))]);
+        let (door, args, _) = arguments("session.show_attachment", options).unwrap();
+        assert_eq!(door, Some("__vis_reinspect_attachment__"));
+        assert_eq!(args, vec![json!("a.png"), Value::Null, json!(true)]);
+        assert_eq!(
+            result(door, json!({"version_error":"ValueError","message":"bad"})),
+            Some(json!({"__vis_file_error__":{"kind":"ValueError","message":"bad"}}))
+        );
+        let row = json!(["id", "a.png", "image/png", 3]);
+        assert_eq!(result(door, row.clone()), Some(row));
     }
 }

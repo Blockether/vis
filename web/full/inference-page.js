@@ -27,16 +27,10 @@ function openWorker() {
 }
 
 // A port is private to the tab and the authenticated gateway generation.
-export function inferencePort() {
-  const { port1, port2 } = new MessageChannel();
+export function inferencePeer(port1, closed) {
   peers.add(port1);
   port1.onmessage = ({ data: { id, op, args, bytes, close } }) => {
-    if (close) {
-      port1.close();
-      peers.delete(port1);
-      for (const [key, request] of pending) if (request.port === port1) pending.delete(key);
-      return;
-    }
+    if (close) return closed();
     if (!worker) {
       const data = JSON.parse(args);
       const model = () => status(data);
@@ -70,7 +64,11 @@ export function inferencePort() {
       port1.postMessage({ id });
     }
   };
-  return port2;
+  return () => {
+    port1.close();
+    peers.delete(port1);
+    for (const [key, request] of pending) if (request.port === port1) pending.delete(key);
+  };
 }
 
 addEventListener("pagehide", () => {

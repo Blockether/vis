@@ -184,7 +184,7 @@ fn gateway_for_host(host: vis_providers_native::NativeProviders) -> Gateway {
 
 async fn send(g: &Gateway, method: &str, path: String, body: Value, status: u16) -> Value {
     let mut request = Request::new(method, &path).with_body(body.to_string().into_bytes());
-    request.headers.insert("x-vis-protocol", "23");
+    request.headers.insert("x-vis-protocol", "24");
     request
         .headers
         .insert("authorization", "Bearer fixture-gateway");

@@ -2,7 +2,7 @@
 # check it against the SHA256SUMS of that release, then run `vis-agent install`
 # with the arguments of this script.
 #
-#   irm https://raw.githubusercontent.com/Blockether/vis/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/Blockether/vis/vis1/install.ps1 | iex
 #   & ([scriptblock]::Create((irm .../install.ps1))) --track beta
 #
 # VIS_AGENT_TAG selects a release (vX.Y.Z or beta-<commit>) for this binary.
@@ -12,8 +12,10 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
+    # The process jail has no Windows ARM64 build. Windows on ARM64 runs the x64
+    # build through its x64 emulation.
     'X64' { $target = 'x86_64-pc-windows-msvc' }
-    'Arm64' { $target = 'aarch64-pc-windows-msvc' }
+    'Arm64' { $target = 'x86_64-pc-windows-msvc' }
     default { throw "install.ps1: no Vis release for Windows $_" }
 }
 $asset = "vis-agent-$target.exe"

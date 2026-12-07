@@ -39,7 +39,7 @@ fn setup_with(services: vis_core::services::Services) -> (Gateway, Rc<ManualCloc
 
 fn get(target: &str, headers: &[(&str, &str)]) -> Request {
     let mut request = Request::new("GET", target);
-    request.headers.insert("x-vis-protocol", "23");
+    request.headers.insert("x-vis-protocol", "24");
     for (name, value) in headers {
         request.headers.insert(name, *value);
     }
@@ -117,66 +117,69 @@ fn emit(gw: &Gateway, sid: &str) {
 #[test]
 fn releasing_a_client_closes_only_its_event_streams() {
     let (gw, _) = setup();
+    gw.events().ensure_session(A, 0);
+    let path = format!("/v1/events?sids={A}");
     let mut request = Request::new("POST", "/v1/clients");
-    request.headers.insert("x-vis-protocol", "23");
+    request.headers.insert("x-vis-protocol", "24");
     let lease = json_body(ready(gw.handle(request)));
     let id = lease["client_id"].as_str().unwrap();
-    let mut owned = open(ready(
-        gw.handle(get("/v1/events?scope=fleet", &[("x-vis-client-id", id)])),
-    ));
-    let mut anonymous = open(ready(gw.handle(get("/v1/events?scope=fleet", &[]))));
+    let mut owned = open(ready(gw.handle(get(&path, &[("x-vis-client-id", id)]))));
+    let mut anonymous = open(ready(gw.handle(get(&path, &[]))));
     frame(&mut owned);
     frame(&mut anonymous);
     assert!(poll(&mut owned).is_pending());
     let mut request = Request::new("DELETE", &format!("/v1/clients/{id}"));
-    request.headers.insert("x-vis-protocol", "23");
+    request.headers.insert("x-vis-protocol", "24");
     assert_eq!(ready(gw.handle(request)).status, 200);
     assert_eq!(poll(&mut owned), Poll::Ready(None));
     assert!(poll(&mut anonymous).is_pending());
 }
 
 #[test]
-fn last_event_id_resumes_one_session_but_not_a_mux() {
+fn raw_cursor_requires_one_sid_and_a_nonnegative_cursor() {
     let (gw, _) = setup();
-    for sid in [A, B] {
-        emit(&gw, sid);
-        emit(&gw, sid);
-    }
+    emit(&gw, A);
+    emit(&gw, A);
     let mut one = open(ready(gw.handle(get(
-        &format!("/v1/events?sids={A}:0,{A}:0"),
+        &format!("/v1/events?sids={A}:0&replay=full"),
         &[("Last-Event-ID", " 1 ")],
     ))));
-    let (id, ready) = frame(&mut one);
+    let (id, ready_frame) = frame(&mut one);
     assert_eq!(id, "1");
-    assert_eq!(ready["cursor"], 1);
+    assert_eq!(ready_frame["cursor"], 1);
+    for key in [
+        "tasks",
+        "tasks_seq",
+        "latest_iteration",
+        "agents",
+        "team_clocks",
+        "agent_name",
+    ] {
+        assert!(ready_frame.get(key).is_none(), "{key}");
+    }
     assert_eq!(frame(&mut one).0, "2");
     assert!(poll(&mut one).is_pending());
 
-    let mut both = open(vis_core::testing::ready(gw.handle(get(
-        &format!("/v1/events?sids={A}:1,invalid,{B}:0&scope=both"),
-        &[("Last-Event-ID", "2")],
-    ))));
-    for (sid, id) in [(A, "1"), (A, "2"), (B, "0"), (B, "1"), (B, "2")] {
-        let (got, data) = frame(&mut both);
-        assert_eq!((got.as_str(), data["session_id"].as_str()), (id, Some(sid)));
+    for query in [
+        format!("sids={A}:0,{A}:0"),
+        format!("sids={A}:1,{B}:0"),
+        format!("sids={A}:-1"),
+        format!("sids={A}:bad"),
+        format!("sids={A}&replay=settled"),
+        format!("sids={A}&scope=both"),
+        format!("sids={A}&session={A}"),
+        "scope=fleet".into(),
+    ] {
+        let response = ready(gw.handle(get(&format!("/v1/events?{query}"), &[])));
+        assert_eq!(response.status, 400, "{query}");
+        assert_schema("gateway", "error_response", &json_body(response));
     }
-    let (id, ready) = frame(&mut both);
-    assert!(id.is_empty());
-    assert_eq!(ready["scope"], "fleet");
-    assert_schema(
-        "gateway.json",
-        "session_status_payload",
-        &json!({"is_live":false,"is_awaiting_input":false,"awaiting_input_count":0,"current_turn_id":null}),
-    );
-    gw.events()
-        .publish_fleet(Kind::SessionDeleted, Some(B), 10_000, Fields::new())
-        .unwrap();
-    assert_eq!(frame(&mut both).0, "");
-    assert!(poll(&mut both).is_pending());
+    let request = get(&format!("/v1/events?sids={A}"), &[("Last-Event-ID", "-1")]);
+    assert_eq!(ready(gw.handle(request)).status, 400);
 }
 
 #[test]
-fn ahead_cursor_gets_ready_and_reset_then_live_and_heartbeat() {
+fn ahead_cursor_gets_ready_and_gap_then_live_and_heartbeat() {
     let (gw, clock) = setup();
     emit(&gw, A);
     let mut stream = open(ready(
@@ -185,7 +188,7 @@ fn ahead_cursor_gets_ready_and_reset_then_live_and_heartbeat() {
     assert_eq!(frame(&mut stream).1["cursor"], 1);
     let (id, gap) = frame(&mut stream);
     assert_eq!(id, "1");
-    assert_eq!(gap["cursor"], 1);
+    assert!(gap.get("cursor").is_none());
     assert_eq!(gap["event_type"], "replay");
     assert_eq!(gap["reason"], "replay_unavailable");
     assert!(poll(&mut stream).is_pending());
@@ -198,7 +201,7 @@ fn ahead_cursor_gets_ready_and_reset_then_live_and_heartbeat() {
 }
 
 #[test]
-fn json_repair_reports_gap_and_snapshot_takes_precedence() {
+fn raw_pages_refuse_snapshot_and_keep_task_repair() {
     let (gw, _) = setup();
     gw.events().ensure_session(A, 0);
     let path = format!("/v1/sessions/{A}/events-since");
@@ -214,25 +217,32 @@ fn json_repair_reports_gap_and_snapshot_takes_precedence() {
     ));
     assert_schema("gateway.json", "session_events", &gap);
     assert_eq!(gap["cursor"], 1);
-    assert_eq!(gap["events"][0]["cursor"], 1);
-    let snapshot = json_body(ready(
-        gw.handle(get(&format!("{path}?snapshot=true&tasks=true"), &[])),
-    ));
-    assert_schema("gateway.json", "session_events", &snapshot);
-    assert_eq!(snapshot["events"][0]["tasks_seq"], 1);
-    assert_eq!(snapshot["events"][0]["cursor"], 1);
-    assert_eq!(snapshot["events"][0]["audit_after_ms"], 300_000);
+    assert!(gap["events"][0].get("cursor").is_none());
+    for query in [
+        "snapshot=true&tasks=true",
+        "snapshot=false",
+        "cursor=-1",
+        "replay=settled",
+    ] {
+        assert_eq!(
+            ready(gw.handle(get(&format!("{path}?{query}"), &[]))).status,
+            400,
+            "{query}"
+        );
+    }
     let task_gap = json_body(ready(
-        gw.handle(get(&format!("{path}?tasks=true&cursor=9"), &[])),
+        gw.handle(get(&format!("{path}?tasks=true&cursor=-1"), &[])),
     ));
     assert_schema("gateway.json", "session_events", &task_gap);
     assert_eq!(task_gap["events"][0]["tasks"], json!([]));
 }
 
 #[test]
-fn fleet_missing_session_and_seq_match_recorded_answers() {
-    let fixtures: Value =
-        serde_json::from_str(include_str!("../../../../tests/golden/m1.json")).unwrap();
+fn raw_missing_session_and_seq_match_recorded_answers() {
+    let fixtures: Value = serde_json::from_str(include_str!(
+        "../../../../tests/golden/read-fresh-events.json"
+    ))
+    .unwrap();
     let answers = fixtures["exchanges"].as_array().unwrap();
     let recorded = |path: &str, query: &str| {
         answers
@@ -251,31 +261,27 @@ fn fleet_missing_session_and_seq_match_recorded_answers() {
     assert_schema("gateway.json", "session_seq", &seq);
     assert_eq!(
         seq,
-        recorded("/v1/sessions/${session}/seq", "")["response"]["body"]["json"]
+        recorded("/v1/sessions/00000000-0000-4000-8000-000000000033/seq", "")["response"]["body"]["json"]
     );
-    for (query, expected) in [
-        (format!("sids={A}:0"), "sids="),
-        ("scope=fleet".into(), "scope=fleet"),
-    ] {
-        let mut stream = open(ready(gw.handle(get(&format!("/v1/events?{query}"), &[]))));
-        let raw = String::from_utf8(bytes(&mut stream)).unwrap();
-        let fields: Vec<_> = raw
-            .lines()
-            .take_while(|line| !line.starts_with("data:"))
-            .collect();
-        let data = raw
-            .lines()
-            .find_map(|line| line.strip_prefix("data: "))
-            .unwrap();
-        let mut data: Value = serde_json::from_str(data).unwrap();
-        data["ts"] = json!("<timestamp-ms>");
-        if data.get("session_id").is_some() {
-            data["session_id"] = json!("<uuid-4>");
-        }
-        let golden = &recorded("/v1/events", expected)["response"]["body"]["sse"][0];
-        assert_eq!(json!(fields), golden["fields"]);
-        assert_eq!(data, golden["data"]["json"]);
-    }
+    let mut stream = open(ready(
+        gw.handle(get(&format!("/v1/events?sids={A}:0"), &[])),
+    ));
+    let word = String::from_utf8(bytes(&mut stream)).unwrap();
+    let fields: Vec<_> = word
+        .lines()
+        .take_while(|line| !line.starts_with("data:"))
+        .collect();
+    let data = word
+        .lines()
+        .find_map(|line| line.strip_prefix("data: "))
+        .unwrap();
+    let mut data: Value = serde_json::from_str(data).unwrap();
+    data["ts"] = json!("<timestamp-ms>");
+    data["session_id"] = json!("<uuid-3>");
+    let golden = &recorded("/v1/events", "sids=")["response"]["body"]["sse"][0];
+    assert_eq!(json!(fields), golden["fields"]);
+    assert_eq!(data, golden["data"]["json"]);
+    assert_eq!(poll(&mut stream), Poll::Ready(None));
 }
 
 #[test]
@@ -296,14 +302,14 @@ fn missing_event_resources_report_public_errors() {
     let mut register = Request::new("POST", "/v1/clients")
         .owned_stdio()
         .with_body(br#"{"name":"sdk"}"#.to_vec());
-    register.headers.insert("x-vis-protocol", "23");
+    register.headers.insert("x-vis-protocol", "24");
     let response = ready(gw.handle(register));
     assert_eq!(response.status, 200);
     let lease = json_body(response);
     let client_id = lease["client_id"].as_str().unwrap();
     for method in ["GET", "DELETE"] {
         let mut request = Request::new(method, &path);
-        request.headers.insert("x-vis-protocol", "23");
+        request.headers.insert("x-vis-protocol", "24");
         request.headers.insert("x-vis-client-id", client_id);
         let response = ready(gw.handle(request));
         assert_eq!(response.status, 404);
@@ -539,7 +545,7 @@ fn sdk_topic_stream_shares_the_lease_bus_with_publish() {
             if path == "/v1/clients" {
                 r = r.owned_stdio();
             }
-            r.headers.insert("x-vis-protocol", "23");
+            r.headers.insert("x-vis-protocol", "24");
             r.headers.insert("content-type", "application/json");
             if let Some(id) = lease {
                 r.headers.insert("x-vis-client-id", id);
@@ -611,7 +617,7 @@ fn sdk_subscriptions_are_lease_scoped() {
             let mut r = Request::new(method, path)
                 .owned_stdio()
                 .with_body(serde_json::to_vec(&body).unwrap());
-            r.headers.insert("x-vis-protocol", "23");
+            r.headers.insert("x-vis-protocol", "24");
             if let Some(id) = lease {
                 r.headers.insert("x-vis-client-id", id);
             }
@@ -834,3 +840,6 @@ fn a_closed_extension_call_stops_delivery_before_host_cleanup() {
     );
     assert!(extension_signal(&gateway, owner, json!({"op":"poll","id":receipt["id"]})).is_err());
 }
+
+#[path = "events/attach.rs"]
+mod attach;

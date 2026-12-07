@@ -1,625 +1,3 @@
-                        "description": "An extension manages this provider."
-                      },
-                      "4XX":
-                      {
-                        "$ref": "#/components/responses/error"
-                      },
-                      "5XX":
-                      {
-                        "$ref": "#/components/responses/error"
-                      },
-                      "default":
-                      {
-                        "$ref": "#/components/responses/error"
-                      }
-                    },
-                    "tags": ["Providers"],
-                    "summary": "Remove a provider",
-                    "parameters": [
-                      {
-                        "$ref": "#/components/parameters/client_protocol"
-                      },
-                      {
-                        "$ref": "#/components/parameters/minimum_gateway_protocol"
-                      }],
-                    "description": "Removes one provider and its stored credential, then returns the fleet with `is_removed`. Removing a provider that does not exist succeeds and reports `is_removed` true. A provider that an extension manages is refused with 409 and is left unchanged."
-                  },
-                  "parameters": [
-                    {
-                      "schema":
-                      {
-                        "type": "string"
-                      },
-                      "name": "provider-id",
-                      "required": true,
-                      "description": "The provider id.",
-                      "in": "path"
-                    }]
-                },
-                "/v1/apps/{view-id}/events":
-                {
-                  "parameters": [
-                    {
-                      "schema":
-                      {
-                        "type": "string"
-                      },
-                      "name": "view-id",
-                      "required": true,
-                      "description": "The view id.",
-                      "in": "path"
-                    }],
-                  "get":
-                  {
-                    "x-vis-audience": "sdk",
-                    "operationId": "get_v1_apps_view_id_events",
-                    "responses":
-                    {
-                      "404":
-                      {
-                        "content":
-                        {
-                          "application/json":
-                          {
-                            "schema":
-                            {
-                              "$ref": "#/components/schemas/error_response"
-                            }
-                          }
-                        },
-                        "description": "The caller has no view with this ID in this scope."
-                      },
-                      "426":
-                      {
-                        "$ref": "#/components/responses/incompatible_protocol"
-                      },
-                      "400":
-                      {
-                        "content":
-                        {
-                          "application/json":
-                          {
-                            "schema":
-                            {
-                              "$ref": "#/components/schemas/error_response"
-                            }
-                          }
-                        },
-                        "description": "The view operation or its arguments are invalid."
-                      },
-                      "200":
-                      {
-                        "content":
-                        {
-                          "application/json":
-                          {
-                            "schema":
-                            {
-                              "$ref": "#/components/schemas/sdk_view_events"
-                            }
-                          },
-                          "text/event-stream":
-                          {
-                            "schema":
-                            {
-                              "type": "string"
-                            }
-                          }
-                        },
-                        "description": "A JSON result with events and a cursor, or a stream of `view.event` frames."
-                      },
-                      "403":
-                      {
-                        "content":
-                        {
-                          "application/json":
-                          {
-                            "schema":
-                            {
-                              "$ref": "#/components/schemas/error_response"
-                            }
-                          }
-                        },
-                        "description": "The request has no SDK caller identity."
-                      },
-                      "4XX":
-                      {
-                        "$ref": "#/components/responses/error"
-                      },
-                      "5XX":
-                      {
-                        "$ref": "#/components/responses/error"
-                      },
-                      "default":
-                      {
-                        "$ref": "#/components/responses/error"
-                      }
-                    },
-                    "tags": ["Apps"],
-                    "summary": "Read global app events",
-                    "parameters": [
-                      {
-                        "schema":
-                        {
-                          "minimum": 0,
-                          "type": "integer"
-                        },
-                        "name": "after",
-                        "description": "Return events with a cursor greater than this value; the default is 0.",
-                        "in": "query"
-                      },
-                      {
-                        "schema":
-                        {
-                          "minimum": 0,
-                          "type": "integer"
-                        },
-                        "name": "wait_ms",
-                        "description": "In JSON mode, wait up to this many milliseconds for events, with a limit of 30,000 and a default of 0.",
-                        "in": "query"
-                      },
-                      {
-                        "schema":
-                        {
-                          "type": "boolean"
-                        },
-                        "name": "include_validations",
-                        "description": "Include private validation requests when true; the default is false.",
-                        "in": "query"
-                      },
-                      {
-                        "$ref": "#/components/parameters/client_protocol"
-                      },
-                      {
-                        "$ref": "#/components/parameters/minimum_gateway_protocol"
-                      }],
-                    "description": "Read events for a global app that belongs to the caller. Send `Accept: text/event-stream` for a stream of `view.event` frames that ends when the view closes; otherwise the call returns a JSON result with a cursor. Reading a submission event can mark the submission as delivered."
-                  }
-                },
-                "/v1/sessions/{sid}/speech/jobs/{job-id}":
-                {
-                  "delete":
-                  {
-                    "x-vis-audience": "sdk",
-                    "operationId": "delete_v1_sessions_sid_speech_jobs_job_id",
-                    "responses":
-                    {
-                      "426":
-                      {
-                        "$ref": "#/components/responses/incompatible_protocol"
-                      },
-                      "200":
-                      {
-                        "content":
-                        {
-                          "application/json":
-                          {
-                            "schema":
-                            {
-                              "$ref": "#/components/schemas/forgotten"
-                            }
-                          }
-                        },
-                        "description": "The job is forgotten."
-                      },
-                      "4XX":
-                      {
-                        "$ref": "#/components/responses/error"
-                      },
-                      "5XX":
-                      {
-                        "$ref": "#/components/responses/error"
-                      },
-                      "default":
-                      {
-                        "$ref": "#/components/responses/error"
-                      }
-                    },
-                    "tags": ["Speech"],
-                    "summary": "Forget a speech job of a session",
-                    "parameters": [
-                      {
-                        "$ref": "#/components/parameters/client_protocol"
-                      },
-                      {
-                        "$ref": "#/components/parameters/minimum_gateway_protocol"
-                      }],
-                    "description": "Forgets the synthesis job and deletes its audio file. An id that no job uses answers 200 as well, so a repeat is harmless. A job of the transcription direction answers 404."
-                  },
-                  "parameters": [
-                    {
-                      "schema":
-                      {
-                        "type": "string"
-                      },
-                      "name": "sid",
-                      "required": true,
-                      "description": "The session id.",
-                      "in": "path"
-                    },
-                    {
-                      "schema":
-                      {
-                        "type": "string"
-                      },
-                      "name": "job-id",
-                      "required": true,
-                      "description": "The job id.",
-                      "in": "path"
-                    }],
-                  "get":
-                  {
-                    "x-vis-audience": "sdk",
-                    "operationId": "get_v1_sessions_sid_speech_jobs_job_id",
-                    "responses":
-                    {
-                      "426":
-                      {
-                        "$ref": "#/components/responses/incompatible_protocol"
-                      },
-                      "200":
-                      {
-                        "content":
-                        {
-                          "application/json":
-                          {
-                            "schema":
-                            {
-                              "$ref": "#/components/schemas/voice_job"
-                            }
-                          }
-                        },
-                        "description": "The job."
-                      },
-                      "4XX":
-                      {
-                        "$ref": "#/components/responses/error"
-                      },
-                      "5XX":
-                      {
-                        "$ref": "#/components/responses/error"
-                      },
-                      "default":
-                      {
-                        "$ref": "#/components/responses/error"
-                      }
-                    },
-                    "tags": ["Speech"],
-                    "summary": "Read a speech job of a session",
-                    "parameters": [
-                      {
-                        "$ref": "#/components/parameters/client_protocol"
-                      },
-                      {
-                        "$ref": "#/components/parameters/minimum_gateway_protocol"
-                      }],
-                    "description": "Returns one synthesis job: its engine, phase, progress, completion, and its text and audio once they exist. Answers 404 for an id no job uses, and for a job of the transcription direction."
-                  }
-                },
-                "/v1/sessions/{sid}/council/wake":
-                {
-                  "post":
-                  {
-                    "x-vis-audience": "sdk",
-                    "operationId": "post_v1_sessions_sid_council_wake",
-                    "responses":
-                    {
-                      "426":
-                      {
-                        "$ref": "#/components/responses/incompatible_protocol"
-                      },
-                      "200":
-                      {
-                        "content":
-                        {
-                          "application/json":
-                          {
-                            "schema":
-                            {
-                              "$ref": "#/components/schemas/council_entry"
-                            }
-                          }
-                        },
-                        "description": "The Council entry that carries the ping."
-                      },
-                      "4XX":
-                      {
-                        "$ref": "#/components/responses/error"
-                      },
-                      "5XX":
-                      {
-                        "$ref": "#/components/responses/error"
-                      },
-                      "default":
-                      {
-                        "$ref": "#/components/responses/error"
-                      }
-                    },
-                    "tags": ["Council"],
-                    "summary": "Wake the bound session through Council",
-                    "requestBody":
-                    {
-                      "content":
-                      {
-                        "application/json":
-                        {
-                          "schema":
-                          {
-                            "$ref": "#/components/schemas/schema.council/$defs/wake"
-                          }
-                        }
-                      },
-                      "required": true
-                    },
-                    "parameters": [
-                      {
-                        "$ref": "#/components/parameters/client_protocol"
-                      },
-                      {
-                        "$ref": "#/components/parameters/minimum_gateway_protocol"
-                      }],
-                    "description": "Publish a Council entry that pings this session. If the session is idle, start a Council turn; if it is active, deliver the ping to the active turn."
-                  },
-                  "parameters": [
-                    {
-                      "schema":
-                      {
-                        "type": "string"
-                      },
-                      "name": "sid",
-                      "required": true,
-                      "description": "The session id.",
-                      "in": "path"
-                    }]
-                },
-                "/v1/sessions/{sid}/resources/stop":
-                {
-                  "post":
-                  {
-                    "x-vis-audience": "sdk",
-                    "operationId": "post_v1_sessions_sid_resources_stop",
-                    "responses":
-                    {
-                      "426":
-                      {
-                        "$ref": "#/components/responses/incompatible_protocol"
-                      },
-                      "200":
-                      {
-                        "content":
-                        {
-                          "application/json":
-                          {
-                            "schema":
-                            {
-                              "$ref": "#/components/schemas/session_resource_stop"
-                            }
-                          }
-                        },
-                        "description": "The stop result for the resource ID."
-                      },
-                      "4XX":
-                      {
-                        "$ref": "#/components/responses/error"
-                      },
-                      "5XX":
-                      {
-                        "$ref": "#/components/responses/error"
-                      },
-                      "default":
-                      {
-                        "$ref": "#/components/responses/error"
-                      }
-                    },
-                    "tags": ["Resources"],
-                    "summary": "Stop a session resource",
-                    "parameters": [
-                      {
-                        "schema":
-                        {
-                          "type": "string"
-                        },
-                        "name": "rid",
-                        "required": true,
-                        "description": "The resource ID within this session.",
-                        "in": "query"
-                      },
-                      {
-                        "$ref": "#/components/parameters/client_protocol"
-                      },
-                      {
-                        "$ref": "#/components/parameters/minimum_gateway_protocol"
-                      }],
-                    "description": "Stop a managed resource in this session and remove its registration if the stop succeeds. An unknown resource, a resource without a stop operation, or a stop failure gives a result in the response body."
-                  },
-                  "parameters": [
-                    {
-                      "schema":
-                      {
-                        "type": "string"
-                      },
-                      "name": "sid",
-                      "required": true,
-                      "description": "The session id.",
-                      "in": "path"
-                    }]
-                },
-                "/v1/sessions/{sid}/council":
-                {
-                  "parameters": [
-                    {
-                      "schema":
-                      {
-                        "type": "string"
-                      },
-                      "name": "sid",
-                      "required": true,
-                      "description": "The session id.",
-                      "in": "path"
-                    }],
-                  "get":
-                  {
-                    "x-vis-audience": "sdk",
-                    "operationId": "get_v1_sessions_sid_council",
-                    "responses":
-                    {
-                      "426":
-                      {
-                        "$ref": "#/components/responses/incompatible_protocol"
-                      },
-                      "200":
-                      {
-                        "content":
-                        {
-                          "application/json":
-                          {
-                            "schema":
-                            {
-                              "$ref": "#/components/schemas/council_binding"
-                            }
-                          }
-                        },
-                        "description": "The Council binding."
-                      },
-                      "4XX":
-                      {
-                        "$ref": "#/components/responses/error"
-                      },
-                      "5XX":
-                      {
-                        "$ref": "#/components/responses/error"
-                      },
-                      "default":
-                      {
-                        "$ref": "#/components/responses/error"
-                      }
-                    },
-                    "tags": ["Council"],
-                    "summary": "Read the session\u2019s Council binding",
-                    "parameters": [
-                      {
-                        "schema":
-                        {
-                          "minLength": 1,
-                          "type": "string"
-                        },
-                        "name": "group_id",
-                        "description": "The Council group to read. The default is the session\u2019s default group.",
-                        "in": "query"
-                      },
-                      {
-                        "$ref": "#/components/parameters/client_protocol"
-                      },
-                      {
-                        "$ref": "#/components/parameters/minimum_gateway_protocol"
-                      }],
-                    "description": "Read the session\u2019s default Council group and current activation ID."
-                  }
-                },
-                "/v1/automations/{automation-id}/secrets":
-                {
-                  "post":
-                  {
-                    "x-vis-audience": "sdk",
-                    "operationId": "post_v1_automations_automation_id_secrets",
-                    "responses":
-                    {
-                      "426":
-                      {
-                        "$ref": "#/components/responses/incompatible_protocol"
-                      },
-                      "200":
-                      {
-                        "content":
-                        {
-                          "application/json":
-                          {
-                            "schema":
-                            {
-                              "$ref": "#/components/schemas/automations_secret_created"
-                            }
-                          }
-                        },
-                        "description": "The new secret and its kind."
-                      },
-                      "4XX":
-                      {
-                        "$ref": "#/components/responses/error"
-                      },
-                      "5XX":
-                      {
-                        "$ref": "#/components/responses/error"
-                      },
-                      "default":
-                      {
-                        "$ref": "#/components/responses/error"
-                      }
-                    },
-                    "tags": ["Automations"],
-                    "summary": "Replace an automation secret",
-                    "requestBody":
-                    {
-                      "content":
-                      {
-                        "application/json":
-                        {
-                          "schema":
-                          {
-                            "$ref": "#/components/schemas/automations_secret_request"
-                          }
-                        }
-                      },
-                      "required": true
-                    },
-                    "parameters": [
-                      {
-                        "$ref": "#/components/parameters/client_protocol"
-                      },
-                      {
-                        "$ref": "#/components/parameters/minimum_gateway_protocol"
-                      }],
-                    "description": "Creates or replaces the webhook secret or the callback secret of the automation, and answers it once. The body names `kind`: `webhook` or `callback`. Answers 400 for another kind and 404 for an id no automation uses."
-                  },
-                  "parameters": [
-                    {
-                      "schema":
-                      {
-                        "type": "string"
-                      },
-                      "name": "automation-id",
-                      "required": true,
-                      "description": "The automation id.",
-                      "in": "path"
-                    }]
-                },
-                "/v1/sessions/{sid}/views/live/{view-id}/watch":
-                {
-                  "post":
-                  {
-                    "x-vis-audience": "sdk",
-                    "operationId": "post_v1_sessions_sid_views_live_view_id_watch",
-                    "responses":
-                    {
-                      "426":
-                      {
-                        "$ref": "#/components/responses/incompatible_protocol"
-                      },
-                      "200":
-                      {
-                        "content":
-                        {
-                          "application/json":
-                          {
-                            "schema":
-                            {
-                              "$ref": "#/components/schemas/sdk_view_watch_reply"
-                            }
-                          }
-                        },
-                        "description": "A watch ID, or the readiness and any final result if the view is already ready."
-                      },
-                      "4XX":
-                      {
                         "$ref": "#/components/responses/error"
                       },
                       "5XX":
@@ -1606,6 +984,20 @@
                       {
                         "$ref": "#/components/responses/incompatible_protocol"
                       },
+                      "400":
+                      {
+                        "content":
+                        {
+                          "text/event-stream":
+                          {
+                            "schema":
+                            {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "description": "The stream parameters are not valid."
+                      },
                       "200":
                       {
                         "content":
@@ -1642,38 +1034,27 @@
                           "type": "string"
                         },
                         "name": "sids",
-                        "description": "The sessions to carry, as `sid` or `sid:cursor`, separated by commas.",
+                        "description": "One session id, with an optional nonnegative cursor: `sid` or `sid:cursor`.",
                         "in": "query"
                       },
                       {
                         "schema":
                         {
-                          "type": "string",
-                          "enum": ["fleet","both","global","session"]
-                        },
-                        "name": "scope",
-                        "description": "The feed to carry: `session` for the named sessions, `fleet` for the fleet alone, `both` for both.",
-                        "in": "query"
-                      },
-                      {
-                        "schema":
-                        {
-                          "const": "elided",
+                          "const": "full",
                           "type": "string"
                         },
-                        "name": "app_patches",
-                        "description": "Send `elided` to drop the payload of a large app patch.",
+                        "name": "replay",
+                        "description": "Return all stored events after the cursor.",
                         "in": "query"
                       },
                       {
                         "schema":
                         {
-                          "const": "summary",
                           "type": "string"
                         },
-                        "name": "app_opens",
-                        "description": "Send `summary` to reduce the event of a large app to its summary.",
-                        "in": "query"
+                        "name": "Last-Event-ID",
+                        "description": "An integer here takes precedence over the query cursor.",
+                        "in": "header"
                       },
                       {
                         "schema":
@@ -1687,11 +1068,21 @@
                       {
                         "schema":
                         {
+                          "type": "string",
+                          "enum": ["global","session"]
+                        },
+                        "name": "scope",
+                        "description": "Scope of a bus subscription. Only used with `topic`.",
+                        "in": "query"
+                      },
+                      {
+                        "schema":
+                        {
                           "minLength": 1,
                           "type": "string"
                         },
                         "name": "session",
-                        "description": "One session to carry, as a single id.",
+                        "description": "Session of a bus subscription. Only used with `topic`.",
                         "in": "query"
                       },
                       {
@@ -1700,7 +1091,7 @@
                       {
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
-                    "description": "Opens one server-sent event stream. `sids` carries several sessions on that stream, each with its own cursor. `scope=both` adds the machine-wide status changes, and `scope=fleet` carries the fleet feed alone. `topic` selects one event-bus pattern instead. The stream stays open until the client closes it."
+                    "description": "Streams the stored events of one session, then its live events. A cursor outside the stored range sends a gap marker at the head. Set `topic` instead of `sids` to stream signals from the event bus."
                   }
                 },
                 "/v1/sessions/{sid}/fs/actions/read":
@@ -7395,6 +6786,87 @@
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
                     "description": "Read the readiness of a watch on a global app. The call can wait up to 30 seconds; it returns an empty object if the watch stays pending. A readiness result consumes the watch."
+                  }
+                },
+                "/v1/attach":
+                {
+                  "get":
+                  {
+                    "x-vis-audience": "sdk",
+                    "operationId": "get_v1_attach",
+                    "responses":
+                    {
+                      "426":
+                      {
+                        "$ref": "#/components/responses/incompatible_protocol"
+                      },
+                      "200":
+                      {
+                        "content":
+                        {
+                          "text/event-stream":
+                          {
+                            "schema":
+                            {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "description": "One server-sent event stream."
+                      },
+                      "4XX":
+                      {
+                        "$ref": "#/components/responses/error"
+                      },
+                      "5XX":
+                      {
+                        "$ref": "#/components/responses/error"
+                      },
+                      "default":
+                      {
+                        "$ref": "#/components/responses/error"
+                      }
+                    },
+                    "tags": ["Events"],
+                    "summary": "Open an attachment stream",
+                    "parameters": [
+                      {
+                        "schema":
+                        {
+                          "type": "boolean",
+                          "default": false
+                        },
+                        "name": "fleet",
+                        "description": "Also send machine-wide events.",
+                        "in": "query"
+                      },
+                      {
+                        "schema":
+                        {
+                          "const": "elided",
+                          "type": "string"
+                        },
+                        "name": "app_patches",
+                        "description": "Send `elided` to drop the payload of a large app patch.",
+                        "in": "query"
+                      },
+                      {
+                        "schema":
+                        {
+                          "const": "summary",
+                          "type": "string"
+                        },
+                        "name": "app_opens",
+                        "description": "Send `summary` to reduce the event of a large app to its summary.",
+                        "in": "query"
+                      },
+                      {
+                        "$ref": "#/components/parameters/client_protocol"
+                      },
+                      {
+                        "$ref": "#/components/parameters/minimum_gateway_protocol"
+                      }],
+                    "description": "Sends stream.ready, then events for the sessions that this client attaches."
                   }
                 },
                 "/v1/sessions/{sid}/bash/{bash-id}":
@@ -14102,6 +13574,20 @@
                       {
                         "$ref": "#/components/responses/incompatible_protocol"
                       },
+                      "400":
+                      {
+                        "content":
+                        {
+                          "application/json":
+                          {
+                            "schema":
+                            {
+                              "$ref": "#/components/schemas/error_response"
+                            }
+                          }
+                        },
+                        "description": "The cursor or replay parameters are not valid."
+                      },
                       "200":
                       {
                         "content":
@@ -14137,15 +13623,6 @@
                         {
                           "type": "boolean"
                         },
-                        "name": "snapshot",
-                        "description": "Set to `true` to return the current subscription state without replay.",
-                        "in": "query"
-                      },
-                      {
-                        "schema":
-                        {
-                          "type": "boolean"
-                        },
                         "name": "tasks",
                         "description": "Set to `true` to replay Task events instead of the full session stream.",
                         "in": "query"
@@ -14157,17 +13634,6 @@
                         },
                         "name": "cursor",
                         "description": "The sequence number of the last event the client has seen.",
-                        "in": "query"
-                      },
-                      {
-                        "schema":
-                        {
-                          "type": "string",
-                          "default": "settled",
-                          "enum": ["full","settled"]
-                        },
-                        "name": "replay",
-                        "description": "Use `full` for every stored frame or `settled` for lifecycle frames of turns that have finished.",
                         "in": "query"
                       },
                       {
@@ -14185,7 +13651,7 @@
                       {
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
-                    "description": "Read a page of session events after a cursor, or request the current subscription state without replay. If `Last-Event-ID` is an integer, use it instead of `cursor`. If neither value is an integer, replay from 0. The next request can use the returned cursor."
+                    "description": "Read all stored event types after a cursor. An integer `Last-Event-ID` takes precedence over `cursor`. The default cursor is 0. Use the returned cursor to read the next page. Only the Task feed accepts a negative cursor."
                   }
                 },
                 "/v1/mcp/servers/{name}":
@@ -21492,6 +20958,138 @@
                     "description": "Read one entry in the Council group. An entry outside that group returns 404."
                   }
                 },
+                "/v1/attach/{stream_id}":
+                {
+                  "post":
+                  {
+                    "x-vis-audience": "sdk",
+                    "operationId": "post_v1_attach_stream_id",
+                    "responses":
+                    {
+                      "413":
+                      {
+                        "content":
+                        {
+                          "application/json":
+                          {
+                            "schema":
+                            {
+                              "$ref": "#/components/schemas/error_response"
+                            }
+                          }
+                        },
+                        "description": "The request exceeds the attachment control body limit."
+                      },
+                      "404":
+                      {
+                        "content":
+                        {
+                          "application/json":
+                          {
+                            "schema":
+                            {
+                              "$ref": "#/components/schemas/error_response"
+                            }
+                          }
+                        },
+                        "description": "The attachment stream is closed or unknown."
+                      },
+                      "426":
+                      {
+                        "$ref": "#/components/responses/incompatible_protocol"
+                      },
+                      "400":
+                      {
+                        "content":
+                        {
+                          "application/json":
+                          {
+                            "schema":
+                            {
+                              "$ref": "#/components/schemas/error_response"
+                            }
+                          }
+                        },
+                        "description": "The body or an attach id is not valid."
+                      },
+                      "200":
+                      {
+                        "content":
+                        {
+                          "application/json":
+                          {
+                            "schema":
+                            {
+                              "$ref": "#/components/schemas/attach_response"
+                            }
+                          }
+                        },
+                        "description": "The sessions attached, detached or not found."
+                      },
+                      "409":
+                      {
+                        "content":
+                        {
+                          "application/json":
+                          {
+                            "schema":
+                            {
+                              "$ref": "#/components/schemas/error_response"
+                            }
+                          }
+                        },
+                        "description": "The request exceeds the session limit of the stream."
+                      },
+                      "4XX":
+                      {
+                        "$ref": "#/components/responses/error"
+                      },
+                      "5XX":
+                      {
+                        "$ref": "#/components/responses/error"
+                      },
+                      "default":
+                      {
+                        "$ref": "#/components/responses/error"
+                      }
+                    },
+                    "tags": ["Events"],
+                    "summary": "Change the sessions on an attachment stream",
+                    "requestBody":
+                    {
+                      "content":
+                      {
+                        "application/json":
+                        {
+                          "schema":
+                          {
+                            "$ref": "#/components/schemas/attach_request"
+                          }
+                        }
+                      },
+                      "required": true
+                    },
+                    "parameters": [
+                      {
+                        "$ref": "#/components/parameters/client_protocol"
+                      },
+                      {
+                        "$ref": "#/components/parameters/minimum_gateway_protocol"
+                      }],
+                    "description": "Detaches the listed sessions first. Then attaches each requested session in order."
+                  },
+                  "parameters": [
+                    {
+                      "schema":
+                      {
+                        "type": "string"
+                      },
+                      "name": "stream_id",
+                      "required": true,
+                      "description": "The private id sent in stream.ready.",
+                      "in": "path"
+                    }]
+                },
                 "/v1/mcp/servers/{name}/actions/start":
                 {
                   "post":
@@ -22997,6 +22595,31 @@
                     "required": ["node_id","body"],
                     "type": "object",
                     "additionalProperties": false
+                  },
+                  "task_baseline":
+                  {
+                    "properties":
+                    {
+                      "tasks":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/schema.task"
+                        },
+                        "type": "array"
+                      },
+                      "tasks_seq":
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/subscription_ready"
+                      }],
+                    "required": ["tasks","tasks_seq"],
+                    "type": "object"
                   },
                   "council_members":
                   {
@@ -25270,12 +24893,12 @@
                     {
                       "protocol":
                       {
-                        "const": 23,
+                        "const": 24,
                         "type": "integer"
                       },
                       "min_client":
                       {
-                        "const": 23,
+                        "const": 24,
                         "type": "integer"
                       },
                       "build":
@@ -25288,7 +24911,7 @@
                       },
                       "min_gateway":
                       {
-                        "const": 22,
+                        "const": 24,
                         "type": "integer"
                       }
                     },
@@ -25445,6 +25068,400 @@
                     {
                       "started_at":
                       {
+                        "maximum": 9223372036854775807,
                         "minimum": 0,
                         "type": "integer"
                       },
+                      "idempotency_key":
+                      {
+                        "minLength": 1,
+                        "maxLength": 1024,
+                        "type": "string",
+                        "description": "A stored turn with a key above this limit omits the key from the start event only."
+                      },
+                      "position":
+                      {
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "council":
+                      {
+                        "anyOf": [
+                          {
+                            "$ref": "#/components/schemas/turn_council"
+                          },
+                          {
+                            "type": "null"
+                          }]
+                      },
+                      "resumed":
+                      {
+                        "type": "boolean"
+                      },
+                      "request":
+                      {
+                        "type": ["string","null"]
+                      },
+                      "request_kind":
+                      {
+                        "minLength": 1,
+                        "maxLength": 1024,
+                        "type": "string"
+                      },
+                      "display_request":
+                      {
+                        "type": ["string","null"]
+                      },
+                      "is_queued":
+                      {
+                        "type": "boolean"
+                      },
+                      "created_at":
+                      {
+                        "maximum": 9223372036854775807,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "turn_id":
+                      {
+                        "minLength": 1,
+                        "maxLength": 1024,
+                        "type": "string"
+                      },
+                      "attachments":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/turn_start_data",
+                          "type": "object"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": ["turn_id"],
+                    "type": "object",
+                    "additionalProperties": false,
+                    "description": "The payload of turn.started."
+                  },
+                  "capability_speech":
+                  {
+                    "properties":
+                    {
+                      "transport":
+                      {
+                        "const": "audio/wav"
+                      },
+                      "selected":
+                      {
+                        "type": ["string","null"]
+                      },
+                      "engines":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/capability_speech_engine"
+                        },
+                        "type": "array"
+                      },
+                      "progress":
+                      {
+                        "const": "sse"
+                      },
+                      "is_async":
+                      {
+                        "type": "boolean"
+                      },
+                      "model":
+                      {
+                        "$ref": "#/components/schemas/capability_speech_model"
+                      },
+                      "synthesis":
+                      {
+                        "const": "gateway-local"
+                      },
+                      "inline_max_chars":
+                      {
+                        "type": "integer"
+                      },
+                      "max_chars":
+                      {
+                        "type": "integer"
+                      },
+                      "progress_event":
+                      {
+                        "const": "speech.job"
+                      },
+                      "is_enabled":
+                      {
+                        "type": "boolean"
+                      },
+                      "phases":
+                      {
+                        "items":
+                        {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": ["is_enabled","synthesis","transport","is_async","progress","phases","model","selected","progress_event","inline_max_chars","max_chars","engines"],
+                    "type": "object"
+                  },
+                  "sdk_fs_count":
+                  {
+                    "properties":
+                    {
+                      "value":
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": ["value"],
+                    "type": "object",
+                    "additionalProperties": false
+                  },
+                  "schema.automations":
+                  {
+                    "$comment": "Automations start turns from schedules, manual runs and signed webhooks. All times are Unix milliseconds. The gateway shows a secret only once, when it creates or rotates the secret. The server checks UTF-8 budgets, cron syntax and time zones separately.",
+                    "x-vis-limits":
+                    {
+                      "extension_run_timeout_ms": 10800000,
+                      "webhook_skew_seconds": 300,
+                      "prompt_bytes": 16384,
+                      "callback_attempts": 6,
+                      "callback_timeout_ms": 10000,
+                      "every_seconds_min": 60,
+                      "webhook_requests_per_minute": 30,
+                      "automations": 256,
+                      "runs_kept": 200,
+                      "triggers": 8,
+                      "webhook_value_bytes": 4000,
+                      "concurrent_runs": 4,
+                      "webhook_body_bytes": 1048576,
+                      "queued_runs": 8
+                    },
+                    "$ref": "#/components/schemas/schema.automations/$defs/automation",
+                    "$defs":
+                    {
+                      "callback":
+                      {
+                        "properties":
+                        {
+                          "url":
+                          {
+                            "maxLength": 2048,
+                            "pattern": "^https?://",
+                            "type": "string",
+                            "format": "uri"
+                          },
+                          "events":
+                          {
+                            "minItems": 1,
+                            "items":
+                            {
+                              "$ref": "#/components/schemas/schema.automations/$defs/run_event_type"
+                            },
+                            "type": "array",
+                            "uniqueItems": true
+                          }
+                        },
+                        "required": ["url"],
+                        "type": "object",
+                        "additionalProperties": false,
+                        "description": "POST each run event to this URL, signed as Standard Webhooks with the callback secret. Without events, all events are sent."
+                      },
+                      "new_target":
+                      {
+                        "properties":
+                        {
+                          "group_id":
+                          {
+                            "minLength": 1,
+                            "maxLength": 128,
+                            "type": "string"
+                          },
+                          "root":
+                          {
+                            "minLength": 1,
+                            "maxLength": 4096,
+                            "type": "string"
+                          },
+                          "mode":
+                          {
+                            "const": "new"
+                          }
+                        },
+                        "required": ["mode"],
+                        "type": "object",
+                        "additionalProperties": false,
+                        "description": "Start a new session for each run and keep it."
+                      },
+                      "automation_list":
+                      {
+                        "properties":
+                        {
+                          "automations":
+                          {
+                            "items":
+                            {
+                              "$ref": "#/components/schemas/schema.automations/$defs/automation"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "required": ["automations"],
+                        "type": "object",
+                        "additionalProperties": false
+                      },
+                      "run_status":
+                      {
+                        "enum": ["queued","running","completed","failed","cancelled","skipped","unknown"]
+                      },
+                      "automation":
+                      {
+                        "properties":
+                        {
+                          "owner":
+                          {
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/schema.automations/$defs/automation_owner"
+                              },
+                              {
+                                "type": "null"
+                              }]
+                          },
+                          "model":
+                          {
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/schema.automations/$defs/model_pin"
+                              },
+                              {
+                                "type": "null"
+                              }]
+                          },
+                          "delivery":
+                          {
+                            "$ref": "#/components/schemas/schema.automations/$defs/delivery"
+                          },
+                          "deliver_only":
+                          {
+                            "type": "boolean"
+                          },
+                          "last_run":
+                          {
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/schema.automations/$defs/run"
+                              },
+                              {
+                                "type": "null"
+                              }]
+                          },
+                          "next_run_at":
+                          {
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/schema.automations/$defs/timestamp"
+                              },
+                              {
+                                "type": "null"
+                              }]
+                          },
+                          "enabled":
+                          {
+                            "type": "boolean"
+                          },
+                          "id":
+                          {
+                            "$ref": "#/components/schemas/schema.automations/$defs/automation_id"
+                          },
+                          "name":
+                          {
+                            "$ref": "#/components/schemas/schema.automations/$defs/name"
+                          },
+                          "updated_at":
+                          {
+                            "$ref": "#/components/schemas/schema.automations/$defs/timestamp"
+                          },
+                          "prompt":
+                          {
+                            "$ref": "#/components/schemas/schema.automations/$defs/prompt"
+                          },
+                          "triggers":
+                          {
+                            "maxItems": 8,
+                            "minItems": 1,
+                            "items":
+                            {
+                              "$ref": "#/components/schemas/schema.automations/$defs/trigger"
+                            },
+                            "type": "array"
+                          },
+                          "target":
+                          {
+                            "$ref": "#/components/schemas/schema.automations/$defs/target"
+                          },
+                          "created_at":
+                          {
+                            "$ref": "#/components/schemas/schema.automations/$defs/timestamp"
+                          },
+                          "webhook":
+                          {
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/schema.automations/$defs/webhook_endpoint"
+                              },
+                              {
+                                "type": "null"
+                              }]
+                          },
+                          "secrets":
+                          {
+                            "$ref": "#/components/schemas/schema.automations/$defs/secrets_state"
+                          }
+                        },
+                        "required": ["id","name","enabled","triggers","prompt","target","delivery","model","deliver_only","created_at","updated_at","next_run_at","webhook","secrets","owner","last_run"],
+                        "type": "object",
+                        "additionalProperties": false
+                      },
+                      "run_list":
+                      {
+                        "properties":
+                        {
+                          "runs":
+                          {
+                            "items":
+                            {
+                              "$ref": "#/components/schemas/schema.automations/$defs/run"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "required": ["runs"],
+                        "type": "object",
+                        "additionalProperties": false
+                      },
+                      "webhook_trigger":
+                      {
+                        "properties":
+                        {
+                          "filters":
+                          {
+                            "maxItems": 16,
+                            "items":
+                            {
+                              "$ref": "#/components/schemas/schema.automations/$defs/webhook_filter"
+                            },
+                            "type": "array"
+                          },
+                          "signature":
+                          {
+                            "enum": ["github","standard","generic","token"]
+                          },
+                          "events":
+                          {
+                            "maxItems": 32,
+                            "items":

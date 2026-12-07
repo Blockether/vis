@@ -13,6 +13,10 @@ use std::{collections::BTreeMap, io::Write};
 struct Plan {
     #[serde(default)]
     headers: BTreeMap<String, String>,
+    // The recordings predate the current protocol. This replaces only the
+    // protocol values that a request already sends.
+    #[serde(default)]
+    protocol: Option<String>,
     steps: Vec<Step>,
 }
 
@@ -24,6 +28,7 @@ enum Step {
         status: u16,
         #[serde(default)]
         authenticate: bool,
+        settled: Option<Settled>,
         #[serde(default)]
         bind: BTreeMap<String, Binding>,
     },
@@ -34,6 +39,13 @@ enum Step {
         #[serde(default)]
         bind: BTreeMap<String, Binding>,
     },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Settled {
+    pointer: String,
+    value: Value,
 }
 
 #[derive(Deserialize)]
@@ -131,11 +143,19 @@ fn render(
     req: &mut Request,
     values: &BTreeMap<String, String>,
     headers: &BTreeMap<String, String>,
+    protocol: Option<&str>,
 ) {
     for (name, value) in headers {
         req.headers
             .entry(name.clone())
             .or_insert_with(|| value.clone());
+    }
+    if let Some(protocol) = protocol {
+        for name in ["x-vis-protocol", "x-vis-min-gateway-protocol"] {
+            if let Some(value) = req.headers.get_mut(name) {
+                protocol.clone_into(value);
+            }
+        }
     }
     req.path = replace_text(&req.path, values);
     if let Some(query) = req.query.as_mut() {
@@ -149,6 +169,26 @@ fn render(
     }
     req.headers
         .insert("accept-encoding".into(), "identity".into());
+}
+
+fn wait_for_setup(
+    request: &Request,
+    status: u16,
+    check: &Settled,
+    send: &mut impl FnMut(&Request) -> std::io::Result<Reply>,
+) -> Result<Option<Reply>> {
+    let pointer = check
+        .pointer
+        .strip_prefix("/body")
+        .ok_or("invalid body pointer")?;
+    for _ in 0..60 {
+        let reply = send(request)?;
+        if reply.status != status || reply.body.pointer(pointer) == Some(&check.value) {
+            return Ok(Some(reply));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    Ok(None)
 }
 
 pub(super) fn run(
@@ -182,6 +222,15 @@ fn execute(
     let plan: Plan = serde_json::from_slice(plan)?;
     let mut cases = 0;
     for step in &plan.steps {
+        if let Step::Setup {
+            request,
+            settled: Some(check),
+            ..
+        } = step
+            && (request.method != "GET" || !check.pointer.starts_with("/body/"))
+        {
+            return Err("A settled check requires a GET and a body pointer.".into());
+        }
         let bindings = match step {
             Step::Setup { bind, .. } => bind,
             Step::Exchange {
@@ -216,16 +265,30 @@ fn execute(
                 mut request,
                 status,
                 authenticate,
+                settled,
                 bind: bindings,
             } => {
-                render(&mut request, &values, &plan.headers);
+                render(
+                    &mut request,
+                    &values,
+                    &plan.headers,
+                    plan.protocol.as_deref(),
+                );
                 if authenticate {
                     request
                         .headers
                         .insert("x-vis-gateway-secret".into(), token.into());
                 }
                 let method = &request.method;
-                let reply = send(&request)?;
+                let reply = if let Some(check) = settled.as_ref() {
+                    wait_for_setup(&request, status, check, &mut send)?
+                } else {
+                    Some(send(&request)?)
+                };
+                let Some(reply) = reply else {
+                    writeln!(out, "blocked setup {method}: the reply did not settle")?;
+                    break;
+                };
                 if reply.status != status {
                     writeln!(
                         out,
@@ -247,7 +310,7 @@ fn execute(
             } => {
                 let (case, method) = find(suite, &route, index)?;
                 let mut req = request(&method, case, options.workspace)?;
-                render(&mut req, &values, &plan.headers);
+                render(&mut req, &values, &plan.headers, plan.protocol.as_deref());
                 if let Some(client) = client {
                     let Some(id) = values.get(&client) else {
                         writeln!(out, "blocked client {route} #{index}: no live lease")?;
@@ -410,6 +473,70 @@ mod tests {
         let wrong_owner = demo(201, "sdk-lease/another");
         assert!(wrong_owner.contains("at /body/json/owner"));
         assert!(wrong_owner.ends_with("1 match, 1 diff, 0 blocked\n"));
+    }
+
+    #[test]
+    fn plan_protocol_replaces_only_sent_protocol_headers() {
+        let mut req: Request = serde_json::from_value(json!({"method":"GET","path":"/v1/x",
+            "headers":{"x-vis-protocol":"23","x-vis-min-gateway-protocol":"22","x-vis-client":"sdk"}}))
+        .unwrap();
+        render(&mut req, &BTreeMap::new(), &BTreeMap::new(), Some("24"));
+        assert_eq!(req.headers["x-vis-protocol"], "24");
+        assert_eq!(req.headers["x-vis-min-gateway-protocol"], "24");
+        assert_eq!(req.headers["x-vis-client"], "sdk");
+        let mut bare: Request =
+            serde_json::from_value(json!({"method":"GET","path":"/v1/x"})).unwrap();
+        render(&mut bare, &BTreeMap::new(), &BTreeMap::new(), Some("24"));
+        assert!(!bare.headers.contains_key("x-vis-protocol"));
+    }
+
+    #[test]
+    fn setup_read_waits_for_the_recorded_state() {
+        let suite: Suite = serde_json::from_value(json!({
+            "version": 1,
+            "exchanges": {"GET /turn": [{
+                "request": {"path":"/turn", "headers":{}},
+                "response": {"status":200, "headers":{}, "body":{"json":{"status":"completed"}}}
+            }]}
+        }))
+        .unwrap();
+        let plan = serde_json::to_vec(&json!({"steps":[
+            {"kind":"setup", "status":200, "request":{"method":"GET", "path":"/turn"},
+             "settled":{"pointer":"/body/json/status", "value":"completed"}},
+            {"kind":"exchange", "route":"GET /turn", "index":1}
+        ]}))
+        .unwrap();
+        let options = Options {
+            base_url: "http://127.0.0.1:7010",
+            shadow_home: Path::new("/shadow"),
+            workspace: Path::new("/shadow/workspace"),
+            token_file: None,
+        };
+        let mut states = ["queued", "completed", "completed"].into_iter();
+        let mut log = Vec::new();
+        execute(
+            &suite,
+            &plan,
+            &options,
+            7010,
+            "test-local-token",
+            |request| {
+                assert_eq!(request.method, "GET");
+                Ok(Reply {
+                    status: 200,
+                    headers: BTreeMap::new(),
+                    body: json!({"json":{"status":states.next().unwrap()}}),
+                })
+            },
+            &mut log,
+        )
+        .unwrap();
+        assert_eq!(states.next(), None);
+        assert!(
+            String::from_utf8(log)
+                .unwrap()
+                .ends_with("1 match, 0 diff, 0 blocked\n")
+        );
     }
 
     #[test]

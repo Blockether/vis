@@ -36,7 +36,7 @@ def request(host, method, path, body=None, lease=None, expected=200):
     headers = {
         "authorization": f"Bearer {token}", "accept": "application/json",
         "content-type": "application/json", "x-vis-client": "vis-tui", "x-vis-client-version": "0.9.2",
-        "x-vis-protocol": "23", "x-vis-min-gateway-protocol": "22",
+        "x-vis-protocol": "24", "x-vis-min-gateway-protocol": "24",
     }
     if lease is not None:
         headers["x-vis-client-id"] = lease

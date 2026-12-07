@@ -28,7 +28,9 @@ pub(super) enum Door {
     AttachmentUpload,
     ModelList,
     Notify,
+    ContextDetached,
     Speech(speech::Door),
+    SpeechWorkflow,
     GatewayStream(gateway_stream::Door),
 }
 
@@ -59,7 +61,7 @@ pub(in super::super) struct Bus {
     call_owned: Arc<AtomicBool>,
     peer_closed: Arc<AtomicBool>,
     gateway_stream: Arc<AtomicBool>,
-    speech: bool,
+    installed_services: bool,
 }
 
 impl Bus {
@@ -68,7 +70,7 @@ impl Bus {
         name: String,
         peer: String,
         session: Option<String>,
-        speech: bool,
+        installed_services: bool,
         shell: ExtensionShell,
     ) -> Self {
         // The worker pump admits no more than eight callbacks per active call.
@@ -105,6 +107,17 @@ impl Bus {
                 let (binding, streams) = (binding.clone(), streams.clone());
                 // A long poll does not block a publish, a close, or call cleanup.
                 crate::server::spawn_local(Box::pin(async move {
+                    if matches!(request.door, Door::SpeechWorkflow) {
+                        // Let the workflow delete its job after cancellation.
+                        let reply = speech::workflow::call(
+                            &gateway,
+                            &request.payload,
+                            Some(&request.cancel),
+                        )
+                        .await;
+                        let _ = request.reply.send(reply);
+                        return;
+                    }
                     let result = async {
                         let Binding {
                             name,
@@ -119,6 +132,12 @@ impl Bus {
                                     .call(&gateway, scope?, request.call?, door, request.payload)
                                     .await,
                             );
+                        }
+                        if let Door::ContextDetached = request.door {
+                            let detached = scope.is_some_and(|sid| gateway.team().is_detached(sid));
+                            return Some(HostResult::Value {
+                                value: Value::Bool(detached),
+                            });
                         }
                         if let Door::Speech(door) = request.door {
                             return Some(door.call(&gateway, scope, request.payload).await);
@@ -212,7 +231,7 @@ impl Bus {
             call_owned: Arc::new(AtomicBool::new(false)),
             peer_closed: Arc::new(AtomicBool::new(false)),
             gateway_stream: Arc::new(AtomicBool::new(false)),
-            speech,
+            installed_services,
         }
     }
 
@@ -228,8 +247,8 @@ impl Bus {
         self.gateway_stream.load(Ordering::Acquire)
     }
 
-    pub(super) fn speech_enabled(&self) -> bool {
-        self.speech
+    pub(super) fn installed_services_enabled(&self) -> bool {
+        self.installed_services
     }
 
     pub(super) fn close(&self, call: Option<CallId>) {
@@ -249,7 +268,8 @@ impl Bus {
         let (reply, result) = oneshot::channel();
         let stream = matches!(door, Door::GatewayStream(_));
         if (stream && !self.streams_enabled())
-            || (matches!(door, Door::Speech(_)) && !self.speech_enabled())
+            || (matches!(door, Door::Speech(_) | Door::SpeechWorkflow)
+                && !self.installed_services_enabled())
         {
             return Err(HostFailure);
         }

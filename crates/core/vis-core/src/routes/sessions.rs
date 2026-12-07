@@ -520,7 +520,10 @@ fn delete<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
 }
 
 pub(super) async fn delete_tree(g: &Gateway, id: String) -> Result<(), ApiError> {
-    let deleted = g.services().store.session_delete(id).await?;
+    let store = &g.services().store;
+    let roots = store.session_delete_scope(vec![id.clone()]).await?;
+    let _fence = g.events().attach_delete_fence(&roots);
+    let deleted = store.session_delete(id).await?;
     g.services().events.deleted(&deleted).await;
     for id in deleted {
         g.services().client_extensions.detach_session(&id);
@@ -1286,6 +1289,10 @@ pub(super) fn usage_metrics(mut usage: Value) -> Value {
 }
 
 fn health_metrics(health: &mut Value) {
+    // The cache status belongs to turn utilization, not to request health.
+    if let Some(map) = health.as_object_mut() {
+        map.remove("prompt_cache");
+    }
     let input = health["last_request_tokens"].as_i64().unwrap_or_default();
     let budget = health["budget_tokens"].as_i64().unwrap_or_default();
     let at = |key| health[key].as_i64().is_some_and(|n| input >= n);
@@ -1338,5 +1345,23 @@ fn health_metrics(health: &mut Value) {
             .count();
         health["root_count"] = json!(len);
         health["estimated_root_count"] = json!(ready);
+    }
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::*;
+
+    #[test]
+    fn usage_health_has_roots_and_no_cache_status() {
+        let usage = usage_metrics(json!({"health":{
+            "last_request_tokens":30,"budget_tokens":100,"reminder_tokens":75,
+            "model_input_limit":200,"prompt_cache":{"kind":"provider-prompt-cache"},
+            "roots":[{"path":"/a","guidance":{"status":"missing"}},
+                     {"path":"/b","guidance":{"status":"available","tokens":3}}]}}));
+        let health = &usage["health"];
+        assert!(health.get("prompt_cache").is_none());
+        assert_eq!(health["root_count"], 2);
+        assert_eq!(health["estimated_root_count"], 1);
     }
 }

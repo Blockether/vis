@@ -15,11 +15,16 @@ extern "C" {
     fn random_bytes(bytes: &mut [u8]) -> Result<(), JsValue>;
 }
 
-struct Timer(i32);
+struct Timer {
+    id: i32,
+    resolve: Function,
+}
 
 impl Drop for Timer {
     fn drop(&mut self) {
-        clear_timeout(self.0);
+        clear_timeout(self.id);
+        // Settle a cancelled sleep so JsFuture releases its callbacks.
+        let _ = self.resolve.call0(&JsValue::UNDEFINED);
     }
 }
 
@@ -40,7 +45,10 @@ impl Clock for BrowserClock {
                 let delay = ms.min(i32::MAX as u64) as i32;
                 let mut timer = None;
                 let promise = Promise::new(&mut |resolve, _| {
-                    timer = Some(Timer(set_timeout(&resolve, delay)));
+                    timer = Some(Timer {
+                        id: set_timeout(&resolve, delay),
+                        resolve,
+                    });
                 });
                 let _ = JsFuture::from(promise).await;
                 drop(timer);

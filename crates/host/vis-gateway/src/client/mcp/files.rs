@@ -188,12 +188,16 @@ impl Files {
     }
 
     /// Does `scope` itself define `name`? For `project`, only `.mcp.json` counts.
+    /// `user` is `~/.vis/config.yml` and the `state.yml` of the gateway.
     pub(super) fn defines(&self, scope: &str, name: &str) -> io::Result<bool> {
+        let servers =
+            |config: &Config, tier| has(at(at(config.layer(tier), "mcp"), "servers"), name);
         Ok(match scope {
-            "local" => has(
-                at(at(self.config()?.layer(Tier::Overlay), "mcp"), "servers"),
-                name,
-            ),
+            "local" => servers(&self.config()?, Tier::Overlay),
+            "user" => {
+                let config = self.config()?;
+                servers(&config, Tier::GlobalYaml) || servers(&config, Tier::State)
+            }
             _ => has(at(&self.mcp_json()?, "mcpServers"), name),
         })
     }

@@ -29,6 +29,10 @@ impl Directories {
         }
     }
 
+    pub(super) fn root(&self) -> &std::path::Path {
+        &self.root
+    }
+
     pub(super) fn open(
         &self,
         call: CallId,

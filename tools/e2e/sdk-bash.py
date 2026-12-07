@@ -32,8 +32,8 @@ def open_events(host, sid, *, timeout=5):
         "accept": "text/event-stream",
         "x-vis-client": "vis-tui",
         "x-vis-client-version": "0.9.2",
-        "x-vis-protocol": "23",
-        "x-vis-min-gateway-protocol": "22",
+        "x-vis-protocol": "24",
+        "x-vis-min-gateway-protocol": "24",
     })
     return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=timeout)
 
@@ -126,11 +126,13 @@ def check(host, workspace, binary, outside):
     assert [item["id"] for item in host.send(tasks)["tasks"]] == [row["id"]]
     saved = host.send(task)["task"]
     assert saved["state"] == "done"
+    # Protocol 24 sends Task rows only on the Task polling page. A negative cursor reads the baseline.
+    ready = host.send(f"/v1/sessions/{sid}/events-since?tasks=true&cursor=-1")["events"][0]
+    assert ready["type"] == "subscription.ready" and ready["tasks"] == [saved], ready
+    seq = host.send(f"/v1/sessions/{sid}/seq")["seq"]
+    assert ready["tasks_seq"] == seq, ready
     with open_events(host, sid) as events:
-        ready = first_frame(events)
-        assert ready["type"] == "subscription.ready" and ready["tasks"] == [saved], ready
-        seq = host.send(f"/v1/sessions/{sid}/seq")["seq"]
-        assert ready["tasks_seq"] == seq, ready
+        assert first_frame(events)["type"] == "subscription.ready"
         # Open streams count in addition to the three named leases.
         extra = host.send("/v1/clients", {"name": "inspect-sdk"})
         assert extra["status"]["clients"] == 4, extra
@@ -138,9 +140,8 @@ def check(host, workspace, binary, outside):
     assert host.send(f"{task}/log") == {"lines": ["confined-sdk"]}
     assert host.send(f"{task}/acknowledge", {}) == {"acknowledged": True}
     assert host.send(tasks) == {"tasks": []}
-    with open_events(host, sid) as events:
-        ready = first_frame(events)
-        assert ready["tasks"] == [], ready
+    ready = host.send(f"/v1/sessions/{sid}/events-since?tasks=true&cursor=-1")["events"][0]
+    assert ready["tasks"] == [], ready
     check_bridge(host, workspace, binary, path, first)
     bg = host.send(path, {**body, "id": "sdk-background", "command": "sleep 30"}, lease=other)
     assert bg["id"] == "t4", bg

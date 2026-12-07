@@ -212,7 +212,15 @@ fn delete<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
             Some("delete") => true,
             _ => return Err(invalid("sessions must be detach or delete")),
         };
-        let removed = g.services().store.group_delete(id, delete).await?;
+        let store = &g.services().store;
+        let _fence = if delete {
+            let roots = store.group_members(id.clone()).await?;
+            let tree = store.session_delete_scope(roots).await?;
+            Some(g.events().attach_delete_fence(&tree))
+        } else {
+            None
+        };
+        let removed = store.group_delete(id, delete).await?;
         g.services()
             .events
             .deleted(&removed.deleted_session_ids)

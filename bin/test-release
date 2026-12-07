@@ -316,7 +316,7 @@ class ReleaseTest(unittest.TestCase):
         case = object.__new__(case_type)
         with patch.dict(case_type.tui.__wrapped__.__globals__, {"Terminal": lambda _: object()}), \
              patch("pty.fork", return_value=(100, 4)), patch("fcntl.ioctl"), \
-             patch("os.close"), patch("os.waitid", return_value=object()), \
+             patch("os.close"), patch("os.waitid", return_value=object(), create=True), \
              patch("os.waitpid", return_value=(100, 0)), patch("os.killpg") as stop:
             with case.tui():
                 pass
@@ -332,7 +332,7 @@ class ReleaseTest(unittest.TestCase):
             with self.subTest(state=state), \
                  patch.dict(case_type.tui.__wrapped__.__globals__, {"Terminal": lambda _: object()}), \
                  patch("pty.fork", return_value=(100, 4)), patch("fcntl.ioctl"), \
-                 patch("os.close"), patch("os.waitid", return_value=object()), \
+                 patch("os.close"), patch("os.waitid", return_value=object(), create=True), \
                  patch("sys.platform", "darwin"), \
                  patch("os.waitpid", return_value=(100, 0)) as reap, \
                  patch("os.killpg", side_effect=PermissionError()) as stop, \
@@ -358,7 +358,7 @@ class ReleaseTest(unittest.TestCase):
              patch.dict(main.__globals__, {"stage": lambda *_: cache}):
             with self.assertRaises(FileNotFoundError) as error:
                 main()
-        self.assertEqual(Path(error.exception.filename), cache.resolve() / "voice-samples/kristin.wav")
+        self.assertEqual(Path(error.exception.filename).resolve(), (cache / "voice-samples/kristin.wav").resolve())
 
     @unittest.skipUnless(os.name == "posix", "Managed TUI uses a POSIX PTY.")
     def test_tui_cleanup_after_registry_removal_checks_daemon_identity(self):
@@ -386,7 +386,7 @@ class ReleaseTest(unittest.TestCase):
         def run(*command, **kwargs):
             if command == ("rustc", "-Vv"):
                 return f"release: {pinned}\nhost: aarch64-apple-darwin\n"
-            if command == ("bash", "bin/build", "--release-std", target):
+            if command == (RELEASE["BASH"], "bin/build", "--release-std", target):
                 return "small\n"
             if command[1] == "status":
                 return ""
@@ -424,11 +424,12 @@ class ReleaseTest(unittest.TestCase):
         ):
             with self.subTest(target=target, override=override):
                 output = subprocess.check_output(
-                    ["bash", str(build), "--release-std", target],
+                    [RELEASE["BASH"], str(build), "--release-std", target],
                     env=dict(os.environ, VIS_RELEASE_STD=override), text=True,
                 )
                 self.assertEqual(output.strip(), expected)
 
+    @unittest.skipIf(os.name == "nt", "macOS signing is a shell script")
     def test_signing_skips_without_an_identity(self):
         signer = Path(__file__).with_name("sign-macos-release")
         env = dict(os.environ, VIS_MACOS_SIGNING_IDENTITY="")
@@ -549,7 +550,7 @@ def smoke(args, bundle, manifest):
             if entry["id"] == default_runtime:
                 run_checked("runtime package", "node", tools / "runtime-packages.mjs", binary, bundle, package, proofs)
                 found = True
-            elif desc["language"] == "clojure":
+            elif desc["language"] == "clojure":  # a Lisp guest runtime
                 lisp_sessions.append(entry["id"])
         if not found:
             failures.append("missing default session package")

@@ -44,7 +44,7 @@ fn send_json(
 ) -> serde_json::Value {
     let body = data.to_string();
     let req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nX-Vis-Protocol: 23\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nX-Vis-Protocol: 24\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );
     let wire = exchange(port, req.as_bytes());
@@ -444,7 +444,7 @@ fn micro_starts_on_its_assigned_port_and_cleans_up_on_term() {
     );
     let refused = exchange(port, b"POST /v1/clients HTTP/1.1\r\nHost: localhost\r\nExpect: 100-continue\r\nContent-Length: 100\r\nConnection: close\r\n\r\n");
     assert!(refused.starts_with("HTTP/1.1 426 Upgrade Required\r\n"));
-    let lease = exchange(port, b"POST /v1/clients HTTP/1.1\r\nHost: localhost\r\nX-Vis-Protocol: 23\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n2\r\n{}\r\n0\r\n\r\n");
+    let lease = exchange(port, b"POST /v1/clients HTTP/1.1\r\nHost: localhost\r\nX-Vis-Protocol: 24\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n2\r\n{}\r\n0\r\n\r\n");
     assert!(lease.starts_with("HTTP/1.1 200 OK\r\n"));
     assert!(
         serde_json::from_str::<serde_json::Value>(lease.split_once("\r\n\r\n").unwrap().1).unwrap()
@@ -468,7 +468,7 @@ fn micro_starts_on_its_assigned_port_and_cleans_up_on_term() {
         exercise_speech_cli(&test.root, port);
     }
     for (body, expected) in [("{}", 200), (r#"{"timeout_ms":-1}"#, 400)] {
-        let wire = exchange(port, format!("POST /v1/admin/drain HTTP/1.1\r\nHost: localhost\r\nX-Vis-Protocol: 23\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+        let wire = exchange(port, format!("POST /v1/admin/drain HTTP/1.1\r\nHost: localhost\r\nX-Vis-Protocol: 24\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
         assert!(wire.starts_with(&format!("HTTP/1.1 {expected} ")), "{wire}");
         let data = serde_json::from_str(wire.split_once("\r\n\r\n").unwrap().1).unwrap();
         if expected == 200 {
@@ -711,7 +711,7 @@ fn launcher_retries_a_missed_probe_without_spawning() {
                 (
                     200,
                     serde_json::json!({"status":"ok", "pid":pid, "db":db, "secret_match":true,
-                    "protocol":{"protocol":23,"min_client":22}}),
+                    "protocol":{"protocol":24,"min_client":24,"min_gateway":24}}),
                 )
             } else {
                 (
@@ -1042,6 +1042,27 @@ fn cli_settings_mcp_files_and_print_checks_follow_vis() {
     assert!(
         ok(&["mcp", "remove", "web"]).starts_with("Removed MCP server web from project config\n")
     );
+    // An unscoped remove looks in the local, project and user files, as in Vis.
+    fs::write(
+        state.join("config.yml"),
+        "mcp:\n  servers:\n    demo:\n      transport: stdio\n      command: npx\n",
+    )
+    .unwrap();
+    let (code, _, stderr) = run(&["mcp", "remove", "demo"]);
+    assert_eq!(code, Some(2));
+    assert_eq!(
+        stderr,
+        "vis-agent: MCP server \"demo\" exists in multiple scopes:\n  - Local config (private to you in this project)\n  - User config (available in all your projects)\n\nTo remove from a specific scope, use:\n  vis-agent mcp remove \"demo\" -s local\n  vis-agent mcp remove \"demo\" -s user\n"
+    );
+    fs::remove_file(state.join("config.yml")).unwrap();
+    let (code, _, stderr) = run(&["mcp", "remove", "absent"]);
+    assert_eq!(
+        (code, stderr.as_str()),
+        (
+            Some(2),
+            "vis-agent: No MCP server found with name: \"absent\"\n"
+        )
+    );
     assert!(
         ok(&["mcp", "remove", "demo", "-s", "local"])
             .starts_with("Removed MCP server demo from local config\n")
@@ -1139,4 +1160,45 @@ fn cli_settings_mcp_files_and_print_checks_follow_vis() {
         ok(&["--gateway", &gateway, "sessions"]),
         "No sessions found.\n"
     );
+
+    // `mcp serve` lists the tool of the selected runtime and answers on stdout only.
+    let mut serve = cli(&test.root)
+        .current_dir(&workspace)
+        .env("VIS_GATEWAY_RESOURCES", &test.root)
+        .args(["--gateway", &gateway, "mcp", "serve"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let input = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"other","arguments":{"code":"1"}}}"#,
+    ];
+    serve
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(format!("{}\n", input.join("\n")).as_bytes())
+        .unwrap();
+    let output = serve.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let lines: Vec<serde_json::Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert_eq!(lines[0]["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(
+        lines[1]["result"]["tools"][0]["name"],
+        manifest["session"]["tool"]["name"]
+    );
+    assert_eq!(
+        lines[1]["result"]["tools"][0]["inputSchema"]["required"],
+        serde_json::json!(["code"])
+    );
+    assert_eq!(lines[2]["error"]["code"], -32602);
 }

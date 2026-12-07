@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { attached } from '../lib/attach-test-fixture';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import fixture from '../../../../contract/fixtures/view.json';
@@ -42,11 +43,8 @@ function deferredResponse() {
   return { promise, resolve };
 }
 
-const hubs = new Set<SessionSubscriptionHub>();
 afterEach(() => {
   cleanup();
-  for (const hub of hubs) hub.dispose();
-  hubs.clear();
   vi.unstubAllGlobals();
 });
 
@@ -63,18 +61,21 @@ function harness() {
     else return new Response(null, { status: 404 });
     return reply.promise;
   }));
-  let deliver!: (event: SseEvent) => void;
-  vi.spyOn(client, 'streamSessionEvents').mockImplementation((_cursors, receive) => {
-    deliver = receive;
-    return () => {};
-  });
-  const subscriptions = new SessionSubscriptionHub(client);
-  hubs.add(subscriptions);
+  const listeners = new Map<(event: SseEvent) => void, string>();
+  const subscriptions = {
+    subscribeSession: (sid: string, receive: (event: SseEvent) => void) => {
+      listeners.set(receive, sid);
+      return () => { listeners.delete(receive); };
+    },
+  } as unknown as SessionSubscriptionHub;
+  const deliver = (event: SseEvent) => {
+    for (const [receive, sid] of listeners) if (!event.session_id || sid === event.session_id) receive(event);
+  };
   return {
     reads, posts,
     prompt: (sid = leader) => <HumanInputPrompt client={client} subscriptions={subscriptions} sid={sid} />,
     emit: (...events: SseEvent[]) => act(async () => { for (const event of events) deliver(event); }),
-    reconnect: () => act(async () => deliver({ type: 'subscription.ready', session_id: leader, is_live: false, cursor: 0 })),
+    reconnect: () => act(async () => deliver(attached(leader))),
   };
 }
 
@@ -124,11 +125,10 @@ it('does not resurrect a form when an older list response finishes after a recon
   await h.reconnect();
   await h.reconnect();
   await h.reconnect();
-  expect(h.reads).toHaveLength(1);
+  expect(h.reads).toHaveLength(3);
   await act(async () => h.reads[0].resolve({ requests: [question(1)] }));
   expect(screen.queryByRole('dialog')).toBeNull();
-  expect(h.reads).toHaveLength(2);
-  await act(async () => h.reads[1].resolve({ requests: [] }));
+  await act(async () => h.reads[2].resolve({ requests: [] }));
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
@@ -164,6 +164,7 @@ it('keeps a child question through terminal frames and restores it without secre
   view.rerender(h.prompt('other-session'));
   expect(screen.queryByRole('dialog')).toBeNull();
   view.rerender(h.prompt());
+  await h.reconnect();
   await act(async () => h.reads[1].resolve({ requests: [request] }));
   expectQuestion(1);
   expect(answer()).toHaveValue('Ada');
@@ -171,6 +172,7 @@ it('keeps a child question through terminal frames and restores it without secre
   expect(code()).toHaveValue('');
   view.unmount();
   render(h.prompt());
+  await h.reconnect();
   await act(async () => h.reads[2].resolve({ requests: [request] }));
   expectQuestion(1);
 });

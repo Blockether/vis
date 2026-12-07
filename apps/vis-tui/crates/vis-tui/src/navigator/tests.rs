@@ -26,8 +26,21 @@ fn fleet_safety_poll_waits_for_a_ready_sidebar_and_reads_on_draft_changes() {
         )
     };
     assert!(poll(&mut rail, 0, &[]).is_empty());
-    rail.open = true;
-    assert_eq!(poll(&mut rail, 1_000, &[]).len(), 2);
+    rail.now_ms = 1_000;
+    assert_eq!(
+        update(
+            &mut rail,
+            NavigatorMsg::Open {
+                focused: true,
+                height: 24,
+            },
+        )
+        .len(),
+        2
+    );
+    rail.loading = false;
+    assert!(poll(&mut rail, 1_500, &[]).is_empty());
+    rail.loading = true;
     assert!(poll(&mut rail, 2_000, &["s1"]).is_empty());
     rail.loading = false;
     let effects = poll(&mut rail, 3_000, &["s1"]);
@@ -37,6 +50,22 @@ fn fleet_safety_poll_waits_for_a_ready_sidebar_and_reads_on_draft_changes() {
     rail.loading = false;
     assert!(poll(&mut rail, 62_999, &["s1"]).is_empty());
     assert_eq!(poll(&mut rail, 63_000, &["s1"]).len(), 2);
+}
+
+#[test]
+fn failed_project_load_shows_retry_and_keeps_rows() {
+    let mut rail = NavigatorState {
+        loading: true,
+        projects: vec![serde_json::json!({"id":"saved"})],
+        ..NavigatorState::default()
+    };
+    update(
+        &mut rail,
+        NavigatorMsg::Wire(Reply::Projects, Err("gateway HTTP 502".into())),
+    );
+    assert!(!rail.loading);
+    assert_eq!(rail.error.as_deref(), Some("Load failed · r retry"));
+    assert_eq!(rail.projects[0]["id"], "saved");
 }
 
 #[derive(Deserialize)]
@@ -87,6 +116,7 @@ fn key(name: &str) -> KeyEvent {
             "page-up" => KeyCode::PageUp,
             "page-down" => KeyCode::PageDown,
             "escape" => KeyCode::Esc,
+            "backspace" => KeyCode::Backspace,
             "space" => KeyCode::Char(' '),
             ch if ch.chars().count() == 1 => KeyCode::Char(ch.chars().next().unwrap()),
             _ => panic!("unknown key {name}"),
@@ -282,7 +312,15 @@ fn dialog_buffer(
             h
         );
         terminal
-            .draw(|frame| metrics::render(area, frame.buffer_mut(), &state, palette))
+            .draw(|frame| {
+                metrics::render(
+                    area,
+                    frame.buffer_mut(),
+                    &state,
+                    usize::from(area.width.saturating_sub(3)),
+                    palette,
+                )
+            })
             .unwrap();
         terminal.backend().buffer().clone()
     }
@@ -502,6 +540,24 @@ fn search_reads_one_bounded_gateway_result_and_pages_locally() {
         NavigatorMsg::Wire(reply.clone(), Ok(json!({"sessions":rows}))),
     );
     assert!(state.search.as_ref().unwrap().rows.is_empty());
+}
+
+#[test]
+fn copy_on_the_focused_saved_row_uses_the_marked_session_id() {
+    let mut state = at_rail();
+    state.expanded.insert("a".into());
+    state.pages = Some(BTreeMap::from([(
+        "a".into(),
+        ProjectPage {
+            sessions: vec![serde_json::json!({"id":"saved", "title":"Saved session"})],
+            ..ProjectPage::default()
+        },
+    )]));
+    send_key(&mut state, KeyCode::End);
+    assert!(matches!(
+        send_key(&mut state, KeyCode::Char('y')).as_slice(),
+        [Effect::Copy(text)] if text == "vis_session_id#saved"
+    ));
 }
 
 #[test]
@@ -970,4 +1026,35 @@ fn workspace_paths_use_explicit_context_and_include_the_leaf() {
     assert!(roots[0].ends_with("project/new/leaf"));
     assert!(roots[1].ends_with("project/new"));
     assert!(roots[2].ends_with("project"));
+}
+
+#[test]
+fn a_query_search_shows_no_page_label_above_the_kept_rows() {
+    use serde_json::json;
+    let sessions = vec![
+        json!({"id":"a", "title":"Audit the sample", "project_id":"p"}),
+        json!({"id":"b", "title":"Scratch pad", "project_id":"p"}),
+    ];
+    let mut state = browser::BrowserState::seed(sessions, Vec::new(), BTreeMap::new());
+    browser_messages(&mut state, browser::BrowserMsg::Open { active: None });
+    let area = Rect::new(0, 0, 120, 30);
+    let border = |state: &browser::BrowserState| {
+        let mut buffer = ratatui::buffer::Buffer::empty(area);
+        browser::render(area, &mut buffer, state, &GoldenPalette(BTreeMap::new()));
+        (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    // The query reply has not arrived.
+    let effects = browser::update(&mut state, browser::BrowserMsg::Key(key("A")));
+    assert!(!effects.is_empty() && state.loading);
+    assert!(!border(&state).contains("Loading"), "{}", border(&state));
+    // An empty query loads a page again, as in the reference.
+    browser::update(&mut state, browser::BrowserMsg::Key(key("backspace")));
+    assert!(border(&state).contains("Loading more sessions…"));
 }

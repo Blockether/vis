@@ -3,7 +3,7 @@
 ## Origin and files
 
 Serve `vis-micro` and `vis` at `/` on different HTTPS origins. Each origin
-has its own Service Worker, gateway and private file store (OPFS). Use HTTP
+has its own HTTP router, gateway and private file store (OPFS). Use HTTP
 only on loopback for tests. The Service Worker scope includes `/v1/`. Do not
 forward unmatched `/v1/` requests to another gateway. Do not serve other
 applications or third-party scripts on these origins.
@@ -169,9 +169,30 @@ profile and `resumeScope`. A turn that has not saved a model step can park
 and resume with the same ID; its provider request can run again. A killed
 worker cannot run a drain. On reopen a new worker marks old attempts
 interrupted, reports the affected turn as cancelled, and holds its queue
-until explicitly resumed. If just the document reloads and the worker is
-still active, the same profile can reconnect without restarting the turn.
-The gateway does not replay tool side effects.
+until explicitly resumed. The page owns the gateway worker. An unplanned
+reload closes this worker. The gateway does not replay tool side effects.
+
+The Service Worker is the HTTP router. It can stop when idle and find the
+same gateway worker on the next request. While it has an open HTTP request,
+the owner page sends a message every ten seconds. This keeps the router
+active on browsers that stop idle Service Workers. The timer stops after
+the last request ends.
+
+Firefox gives the router 30 seconds (`dom.serviceWorkers.idle_timeout`)
+after each Fetch event or message from a window. When that time ends with
+open work, it gives 30 more seconds (`dom.serviceWorkers.idle_extended_timeout`)
+and then stops the router. An open `respondWith` or response stream does not
+extend this time. Without new events, a stream stops after about 60 seconds.
+Each message from the owner page sets the first time again.
+
+A browser can still stop the router, for example when the operator updates
+or stops it. A Fetch response from that router can end even though the
+gateway is still active. In the owner page, use `openEvents(path, options)`
+from `page.js` to keep the same event reader through a router stop. It takes
+the same options as Fetch and accepts only a same-origin `GET /v1/events`
+request. To close a Fetch event stream, abort its signal. Firefox does not
+send a body cancel to the router, and a new router cannot activate while
+the old one has an open request.
 
 For a planned worker update, call `start(token, true, provider, port,
 {update: true})` from the owner. A new installed worker waits. The old one
@@ -180,8 +201,7 @@ The page reopens the same OPFS database with the new storage worker. Pass a
 fresh port if the provider uses an approved runtime package or local Worker.
 If handoff does not finish in time, retry after the active work settles or use a
 planned drain and reload. When upgrading from a release that does not support
-this handoff, close its tabs first. The browser does not guarantee a service
-worker will stay alive in a closed tab.
+this handoff, close its tabs first. Keep the owner page open while a turn runs.
 
 | Code | Where it is reported | What to do |
 | --- | --- | --- |

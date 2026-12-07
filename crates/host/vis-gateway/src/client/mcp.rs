@@ -7,12 +7,16 @@ use std::{io, time::Duration};
 use vis_cli::{Arguments, Globals, Output};
 
 mod files;
+mod serve;
 mod words;
 use words::Words;
 
 const SERVERS: &str = "/v1/mcp/servers";
 
 pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Result<Output> {
+    if op == "serve" {
+        return serve::run(globals, args);
+    }
     if matches!(op, "add" | "add-json" | "list" | "get" | "remove" | "test") {
         return manage(globals, op, args);
     }
@@ -170,8 +174,55 @@ fn added(op: &str, name: &str, scope: &str, spec: &Value) -> String {
     }
 }
 
+/// The scope names of `claude mcp`.
+fn scope_label(scope: &str) -> &'static str {
+    match scope {
+        "local" => "Local config (private to you in this project)",
+        "project" => "Project config (shared via .mcp.json)",
+        _ => "User config (available in all your projects)",
+    }
+}
+
+/// The file scope of an unscoped remove. `None` means the gateway removes a user server.
+fn unscoped(files: &files::Files, name: &str) -> io::Result<Option<&'static str>> {
+    // As in Vis: look in the local, project and user files together.
+    let mut found: Vec<&str> = Vec::new();
+    for scope in ["local", "project", "user"] {
+        let defined =
+            files.defines(scope, name)? || (scope == "project" && files.in_project_yaml(name)?);
+        if defined {
+            found.push(scope);
+        }
+    }
+    match found.as_slice() {
+        [] => Err(argument(&format!(
+            "No MCP server found with name: \"{name}\""
+        ))),
+        // The gateway owns the user scope and prints the result.
+        ["user"] => Ok(None),
+        ["project"] if !files.defines("project", name)? => Err(argument(&format!(
+            "MCP server {name} is declared in vis.yml; edit it there."
+        ))),
+        [scope] => Ok(Some(*scope)),
+        _ => {
+            let labels: String = found
+                .iter()
+                .map(|scope| format!("  - {}\n", scope_label(scope)))
+                .collect();
+            let commands: Vec<String> = found
+                .iter()
+                .map(|scope| format!("  vis-agent mcp remove \"{name}\" -s {scope}"))
+                .collect();
+            Err(argument(&format!(
+                "MCP server \"{name}\" exists in multiple scopes:\n{labels}\nTo remove from a specific scope, use:\n{}",
+                commands.join("\n")
+            )))
+        }
+    }
+}
+
 /// Add or remove a server in `.vis/config.yml` (`local`) or `.mcp.json` (`project`).
-/// An unscoped remove first looks in these two files, as `claude mcp remove` does.
+/// An unscoped remove looks in the local, project and user files, as Vis does.
 /// `None` means that the gateway owns the change.
 fn file_scope(
     globals: &Globals,
@@ -216,20 +267,9 @@ fn file_scope(
         }
         scope
     } else {
-        let mut found: Vec<&str> = Vec::new();
-        for scope in file_scopes {
-            if files.defines(scope, name)? {
-                found.push(scope);
-            }
-        }
-        match found.as_slice() {
-            [] => return Ok(None),
-            [scope] => *scope,
-            _ => {
-                return Err(argument(&format!(
-                    "MCP server \"{name}\" exists in multiple scopes:\n  - Local config (private to you in this project)\n  - Project config (shared via .mcp.json)\n\nTo remove from a specific scope, use:\n  vis-agent mcp remove \"{name}\" -s local\n  vis-agent mcp remove \"{name}\" -s project"
-                )));
-            }
+        match unscoped(&files, name)? {
+            Some(scope) => scope,
+            None => return Ok(None),
         }
     };
     let file = files.write(scope, name, None)?;

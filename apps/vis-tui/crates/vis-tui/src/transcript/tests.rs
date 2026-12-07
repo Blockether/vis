@@ -1,4 +1,7 @@
 use super::*;
+#[path = "../../tests/support/activity_fixture.rs"]
+mod activity_fixture;
+use activity_fixture::gallery_body;
 use ratatui::{Terminal, backend::TestBackend, style::Color};
 use serde_json::json;
 use std::{
@@ -23,75 +26,6 @@ impl Palette for GridPalette {
 
 fn gallery_fixture(name: &str) -> Value {
     read_value(&path(&format!("../../../../contract/fixtures/{name}.json")))
-}
-
-fn activity_bubble(family: &str, input: &Value) -> Bubble {
-    let mut bubble = Bubble::assistant(family, "");
-    let trace = if family == "nesting" {
-        input["format_activity_args"][1].clone()
-    } else {
-        let entries = input.as_array().unwrap();
-        let mut rows: Vec<_> = entries
-            .iter()
-            .flat_map(|x| list(&x["projection"], "rows"))
-            .cloned()
-            .collect();
-        for (i, row) in rows.iter_mut().enumerate() {
-            row["sequence"] = json!(i + 1);
-        }
-        let code = entries
-            .iter()
-            .map(|x| {
-                if family == "shell" {
-                    format!(
-                        "run({})",
-                        serde_json::to_string(text(x, "command")).unwrap()
-                    )
-                } else {
-                    format!("{}(...)", text(x, "operation"))
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        json!([{"forms":[{"code":code,"stdout":"","duration_ms":1200,"activity":{"state":"succeeded","rows":rows}}]}])
-    };
-    bubble.iterations = trace.as_array().unwrap().clone();
-    bubble
-}
-
-fn gallery_body(
-    family: &str,
-    id: &str,
-    input: &Value,
-    area: Rect,
-    b: &mut Buffer,
-    palette: &dyn Palette,
-) {
-    let mut folds = Disclosure::default();
-    if id.ends_with("-open") || family == "nesting" {
-        folds.set_all(true);
-    } else {
-        folds.set(format!("{family}:1:digest"), true);
-        folds.set(format!("{family}:1:1:#band"), true);
-        if family == "shell" {
-            let first = &input[0]["projection"]["rows"][0];
-            folds.set(format!("shell:1:1:{}#group", text(first, "id")), true);
-        }
-    }
-    let answer_band = palette.color("answer-bg") != palette.color("terminal-bg");
-    let rows = bubble::layout(
-        &activity_bubble(family, input),
-        usize::from(area.width) - 4,
-        &folds,
-        answer_band,
-    );
-    let mut p = Painter::new(area, b, palette);
-    for y in 0..usize::from(area.height) {
-        p.fill(0, y, usize::from(area.width), PAPER);
-    }
-    for (i, row) in rows.iter().enumerate() {
-        p.row(1, i + 2, row);
-    }
 }
 
 fn compare_cases(ids: &[&str], family: &str) {
@@ -464,7 +398,7 @@ fn golden_bubble_grids() {
                             row.render(Rect::new(2, i as u16, cols as u16, 1), b, &palette);
                         }
                     } else {
-                        let rows = bubble::layout(&bubble, cols, &folds, answer_band);
+                        let rows = bubble::layout(&bubble, cols, &folds, answer_band, false);
                         for (i, row) in rows.iter().enumerate() {
                             p.row_at_time(1, i + 2, row, now);
                         }
@@ -529,6 +463,8 @@ fn session(id: &str) -> SessionState {
         status: "idle".into(),
         live: false,
         modified_at: None,
+        created_at: None,
+        favorite_rank: None,
         runtime_id: None,
     })
 }
@@ -566,7 +502,7 @@ fn live_and_retained_forms_keep_emission_order_and_show_silent_code() {
         bubble.iterations = vec![super::projection::iteration(entry)];
         let mut folds = Disclosure::default();
         folds.set_all(true);
-        let body = bubble::layout(&bubble, 80, &folds, false)
+        let body = bubble::layout(&bubble, 80, &folds, false, false)
             .iter()
             .map(Row::text)
             .collect::<Vec<_>>()
@@ -578,7 +514,7 @@ fn live_and_retained_forms_keep_emission_order_and_show_silent_code() {
         single.forms = vec![entry.forms[1].clone()];
         bubble.iterations = vec![super::projection::iteration(&single)];
         assert!(
-            bubble::layout(&bubble, 80, &folds, false)
+            bubble::layout(&bubble, 80, &folds, false, false)
                 .iter()
                 .map(Row::text)
                 .any(|line| line.contains(sources[1]))
@@ -741,14 +677,15 @@ fn activity_page_replaces_a_window_but_not_a_newer_snapshot() {
         [Effect::ReadActivity {
             id: id.into(),
             after: 1,
-            revision: Some(4)
+            revision: Some(4),
+            query: None,
         }]
     );
     assert!(update(&mut state, activate(next_target.clone())).is_empty());
-    state.fail_activity_page(id, 1, Some(4));
+    state.fail_activity_page(id, 1, Some(4), None);
     assert_eq!(update(&mut state, activate(next_target)).len(), 1);
-    assert!(!state.apply_activity_page(&page(1, None, 3, &rows[1])));
-    assert!(state.apply_activity_page(&next));
+    assert!(!state.apply_activity_page(&page(1, None, 3, &rows[1]), None));
+    assert!(state.apply_activity_page(&next, None));
     update(&mut state, replace(bubble.clone()));
     assert_eq!(
         state.messages()[0].iterations[0]["forms"][0]["activity"],
@@ -778,7 +715,7 @@ fn activity_page_replaces_a_window_but_not_a_newer_snapshot() {
         state.messages()[0].iterations[0]["forms"][0]["activity"],
         newer
     );
-    assert!(!state.apply_activity_page(&next));
+    assert!(!state.apply_activity_page(&next, None));
 }
 
 #[test]
@@ -815,6 +752,37 @@ fn progress_clock_changes_the_last_row_without_rebuilding_the_trace() {
 }
 
 #[test]
+fn live_body_throttle_keeps_the_spinner_fresh_and_expires() {
+    use super::{LiveBodyThrottle, status::LiveProgress, throttle_ms};
+    use std::sync::Arc;
+    assert_eq!(throttle_ms(None), 150);
+    assert_eq!(throttle_ms(Some(" bad ")), 150);
+    assert_eq!(throttle_ms(Some(" -1 ")), 0);
+    assert_eq!(throttle_ms(Some(" 90 ")), 90);
+    let mut throttle = LiveBodyThrottle::default();
+    let live = |body, steps| {
+        let mut bubble = Bubble::assistant("turn", "");
+        bubble.iterations.push(serde_json::json!({"body":body}));
+        let mut progress = LiveProgress::default();
+        progress.steps = steps;
+        bubble.progress = Some(Arc::new(progress));
+        bubble
+    };
+    let mut first = [live("one", 1)];
+    throttle.apply(100, 150, &[], &mut first);
+    let mut early = [live("two", 2)];
+    throttle.apply(110, 150, &first, &mut early);
+    assert_eq!(first[0].iterations, early[0].iterations);
+    assert_eq!(early[0].progress.as_ref().unwrap().steps, 2);
+    let mut late = [live("two", 2)];
+    throttle.apply(250, 150, &early, &mut late);
+    assert_ne!(first[0].iterations, late[0].iterations);
+    let mut unthrottled = [live("three", 3)];
+    throttle.apply(251, 0, &late, &mut unthrottled);
+    assert_ne!(late[0].iterations, unthrottled[0].iterations);
+}
+
+#[test]
 fn image_fences_paint_file_cards_in_text_terminals() {
     use super::{
         Target,
@@ -829,4 +797,46 @@ fn image_fences_paint_file_cards_in_text_terminals() {
     assert!(rows[1].text().ends_with("Open  │"));
     assert!(matches!(&rows[1].hits[..], [(_, _, Target::Path(name))] if name == "/tmp/sample.png"));
     assert!(!rows.iter().any(|row| row.text().contains("/tmp/")));
+}
+
+#[test]
+fn text_picture_card_does_not_expand_user_padding() {
+    let source = "Keep this picture and make a note\n\n````vis-image\n[Image #1: saved.png]\n/tmp/saved.png\nimage/png\n3x2\n72B\n````";
+    let bubble = Bubble::user("user", source);
+    let rows = bubble::layout(&bubble, 60, &Disclosure::default(), false, false);
+    let top = rows.iter().find(|row| row.text().contains('┌')).unwrap();
+    assert!(matches!(top.fill, Some((2, 60, _))));
+    assert_eq!(rows[1].fill.map(|(_, width, _)| width), Some(38));
+
+    let bubble = Bubble::user("user", source.replace(" and make a note", ""));
+    let rows = bubble::layout(&bubble, 60, &Disclosure::default(), false, false);
+    assert_eq!(rows[1].fill.map(|(_, width, _)| width), Some(31));
+}
+
+#[test]
+fn only_an_admitted_picture_path_uses_the_picture_opener() {
+    use super::{Effect, Target, saved_picture::Picture};
+
+    let mut state = TranscriptState::default();
+    let admitted = std::path::PathBuf::from("/cache/known/picture.png");
+    state.picture_pending = Some("known".into());
+    assert!(state.save_picture(
+        "known".into(),
+        Some(Picture {
+            path: admitted.clone(),
+            mime: "image/png".into(),
+            dimensions: None,
+            bytes: 72,
+        }),
+    ));
+    let click = |p: &str| TranscriptMsg::Activate(Target::Path(p.into()));
+    assert_eq!(
+        update(&mut state, click(admitted.to_str().unwrap())),
+        vec![Effect::OpenSavedPicture(admitted)],
+    );
+    let other = "/cache/other/picture.png";
+    assert_eq!(
+        update(&mut state, click(other)),
+        vec![Effect::OpenPath(other.into())],
+    );
 }

@@ -792,10 +792,7 @@ describe('a Python evaluation without detected Activity', () => {
       <AssistantMessage
         turn={turnWith({
           source: 'walk_the_tree()',
-          error: {
-            message: 'java.lang.InterruptedException',
-            trace: 'java.lang.InterruptedException: FutureTask/awaitDone',
-          },
+          error: { type: 'vis/interrupted', message: 'interrupted' },
           duration_ms: 29,
         })}
       />,
@@ -996,7 +993,7 @@ describe('Activity follows the combined Python source', () => {
     const painted = renderOpenSteps(
       <AssistantMessage
         turn={turnOf([
-          { source: 'first_form()', error: 'java.lang.InterruptedException', duration_ms: 29 },
+          { source: 'first_form()', error: { type: 'vis/interrupted' }, duration_ms: 29 },
           { source: 'second_form()', stdout: 'second result\n' },
           { source: 'third_form()', error: { message: 'actual failure' }, duration_ms: 12 },
         ])}

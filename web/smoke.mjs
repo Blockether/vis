@@ -23,10 +23,20 @@ config.set_openapi_loader(async (_etag, size) => {
   return bad ? new Uint8Array(size) : await readFile(asset);
 });
 const gateway = createGateway(config);
-const headers = { authorization: `Bearer ${token}`, "content-type": "application/json", "x-vis-protocol": "23" };
+const headers = { authorization: `Bearer ${token}`, "content-type": "application/json", "x-vis-protocol": "24" };
 const encoding = new TextEncoder();
 const decoder = new TextDecoder();
 const origin = "http://127.0.0.1:8096";
+const { waitForTurn } = await import("./chat.js");
+const gap = encoderFrame({ type: "event.elided", event_type: "replay", seq: 100 });
+let canonicalReads = 0;
+const reply = await waitForTurn(new Blob([gap]).stream(), "missed", async () => {
+  canonicalReads++;
+  return "completed";
+});
+assert.equal(reply, "turn.completed");
+assert.equal(canonicalReads, 1);
+function encoderFrame(value) { return encoding.encode(`data: ${JSON.stringify(value)}\n\n`); }
 const send = (target, options) => answer(gateway, new Request(`${origin}${target}`, options), body_limit(), () => {});
 
 // The worker module keeps the same VISJ1 and schema APIs off the boot path.
@@ -45,17 +55,27 @@ assert.equal(health.status, 200);
 assert.equal((await health.json()).require_token, true);
 assert.equal((await send("/readyz", { headers })).status, 200);
 assert.equal((await send("/v1/settings", { method: "OPTIONS" })).status, 204);
-const feed = await send("/v1/events?scope=fleet", { headers });
-assert.equal(feed.status, 200);
-await feed.body.cancel();
 await gateway.automation_tick();
 assert.equal(routeLoads, 0, "Boot requests and the timer do not load the route module.");
+const attach = await send("/v1/attach?fleet=true", { headers });
+assert.equal(attach.status, 200);
+assert.equal(attach.headers.get("content-type"), "text/event-stream");
+assert.equal(routeLoads, 1, "Attach loads the route module.");
+const attachReader = attach.body.getReader();
+const hello = decoder.decode((await attachReader.read()).value);
+const helloData = JSON.parse(hello.split("\n").find(line => line.startsWith("data: ")).slice(6));
+assert.equal(helloData.type, "stream.ready");
+assert.match(helloData.stream_id, /^[A-Za-z0-9_-]{22}$/);
+const control = () => send(`/v1/attach/${helloData.stream_id}`, { method: "POST", headers, body: "{}" });
+assert.deepEqual(await (await control()).json(), { attached: [], detached: [], missing: [] });
+await attachReader.cancel();
+assert.equal((await control()).status, 404);
 assert.equal((await send("/v1/settings", { headers })).status, 200);
-assert.equal(routeLoads, 1, "The first Settings read loads the route module.");
+assert.equal(routeLoads, 1, "Settings reuse the route module.");
 
 let reads = 0;
 const read = () => { reads++; return Promise.resolve(encoding.encode('{"kind":"tui-client"}')); };
-const refused = await gateway.handle("POST", "/v1/clients", ["x-vis-protocol", "23"], read);
+const refused = await gateway.handle("POST", "/v1/clients", ["x-vis-protocol", "24"], read);
 assert.equal(refused.status, 401);
 refused.free();
 assert.equal(reads, 0, "auth must run before reading the body");

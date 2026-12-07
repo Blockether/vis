@@ -43,6 +43,13 @@ impl Env {
         }
     }
 
+    /// True when the name is set, also to a blank value.
+    pub(crate) fn is_set(&self, name: &str) -> bool {
+        self.fixed
+            .as_ref()
+            .map_or_else(|| env::var_os(name).is_some(), |map| map.contains_key(name))
+    }
+
     pub(crate) fn text(&self, name: &str) -> Option<String> {
         self.get(name)
             .map(|value| value.to_string_lossy().trim().to_owned())

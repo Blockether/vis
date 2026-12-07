@@ -192,12 +192,8 @@ impl Event {
         Self(Value::Object(marker))
     }
 
-    pub fn gap(sid: &str, seq: u64, ts: u64, reset: bool) -> Self {
-        let mut event = Self::stamp("replay", sid, seq, ts, Fields::new()).replay_elision();
-        if reset {
-            event.0["cursor"] = json!(seq);
-        }
-        event
+    pub fn gap(sid: &str, seq: u64, ts: u64) -> Self {
+        Self::stamp("replay", sid, seq, ts, Fields::new()).replay_elision()
     }
 }
 
@@ -214,50 +210,19 @@ pub struct ReadyMetadata {
     pub tasks: Option<(u64, Vec<Value>)>,
 }
 
-#[derive(Debug)]
-pub struct Ready<'a> {
-    pub sid: &'a str,
-    pub cursor: u64,
-    pub turn_id: Option<&'a str>,
-    pub live: bool,
-    pub ts: u64,
-    pub latest_iteration: Option<u64>,
-    pub metadata: &'a ReadyMetadata,
-}
-
-impl Ready<'_> {
-    pub fn into_wire(self) -> Value {
-        let mut out = json!({
-            "type": Kind::SubscriptionReady.name(), "session_id": self.sid,
-            "cursor": self.cursor, "audit_after_ms": AUDIT_AFTER_MS,
-            "current_turn_id": self.turn_id, "is_live": self.live,
-            "server_time_ms": self.ts, "goal": self.metadata.goal,
-        });
-        if let Some(name) = &self.metadata.agent_name {
-            out["agent_name"] = json!(name);
-        }
-        if let Some(n) = self.latest_iteration {
-            out["latest_iteration"] = json!(n);
-        }
-        if !self.metadata.agents.is_empty() {
-            out["agents"] = json!(self.metadata.agents);
-        }
-        if !self.metadata.team_clocks.is_empty() {
-            out["team_clocks"] = json!(self.metadata.team_clocks);
-        }
-        if let Some((seq, tasks)) = &self.metadata.tasks {
-            out["tasks_seq"] = json!(seq);
-            out["tasks"] = json!(tasks);
-        }
-        if let Some(fields) = out.as_object_mut() {
-            hash_map_order(fields);
-        }
-        out
-    }
-}
-
-pub fn fleet_ready(ts: u64) -> Value {
-    json!({"schema": 1, "type": Kind::SubscriptionReady.name(), "scope": "fleet", "seq": 0, "ts": ts})
+pub(crate) fn raw_ready(
+    sid: &str,
+    cursor: u64,
+    ts: u64,
+    turn: Option<&str>,
+    goal: &Value,
+) -> Value {
+    json!({
+        "type": Kind::SubscriptionReady.name(), "session_id": sid,
+        "cursor": cursor, "audit_after_ms": AUDIT_AFTER_MS,
+        "current_turn_id": turn, "is_live": turn.is_some(),
+        "server_time_ms": ts, "goal": goal,
+    })
 }
 
 // A stored string map becomes a hash trie after eight entries. Its sequence

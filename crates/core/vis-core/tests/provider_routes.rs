@@ -139,7 +139,7 @@ fn gateway() -> (Gateway, Rc<Host>) {
 
 fn request(method: &str, path: &str, body: Value) -> Request {
     let mut request = Request::new(method, path).with_body(body.to_string().into_bytes());
-    request.headers.insert("x-vis-protocol", "23");
+    request.headers.insert("x-vis-protocol", "24");
     request
 }
 

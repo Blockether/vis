@@ -1,4 +1,9 @@
 {
+  "headers": {
+    "x-vis-min-gateway-protocol": "22",
+    "x-vis-protocol": "23"
+  },
+  "protocol": "24",
   "steps": [
     {
       "kind": "exchange",
@@ -18,9 +23,5 @@
       "route": "GET /v1/projects/:pid",
       "index": 1
     }
-  ],
-  "headers": {
-    "x-vis-min-gateway-protocol": "22",
-    "x-vis-protocol": "23"
-  }
+  ]
 }

@@ -1,4 +1,69 @@
-import { storagePort } from "./storage.js";
+import { closeStorage, storagePort } from "./storage.js";
+import { remoteResponse } from "./route.js";
+
+const workers = navigator.serviceWorker;
+let engine, alive, release, pulse, pending = 0;
+
+workers?.addEventListener("message", ({source, data, ports:[port]}) => {
+  if (!port || source !== workers.controller || data?.type !== "vis-route") return;
+  if (engine) engine.postMessage({...data, http:true}, [port]);
+  else { port.postMessage({ready:false}); port.close(); }
+});
+
+function stopEngine() {
+  alive?.abort();
+  engine?.terminate();
+  engine = undefined;
+  clearInterval(pulse);
+  pulse = undefined;
+  pending = 0;
+}
+
+/** Close the gateway that belongs to this page. */
+export function stop() {
+  stopEngine();
+  closeStorage();
+  release?.();
+  release = undefined;
+}
+
+async function acquire(durable) {
+  await new Promise((resolve, reject) => {
+    void navigator.locks.request("vis-gateway-owner", {ifAvailable:true}, lock => {
+      if (!lock) return reject(problem(durable ? "store-busy" : "gateway-busy", "Another page owns the gateway."));
+      return new Promise(done => { release = done; resolve(); });
+    }).catch(reject);
+  });
+}
+
+/** Open an event stream from this page's gateway without crossing the HTTP router. */
+export function openEvents(path, options) {
+  const signal = engine && AbortSignal.any([alive.signal, ...(options?.signal ? [options.signal] : [])]);
+  const request = new Request(new URL(path, location.href), {...options, ...(signal ? {signal} : {})});
+  const url = new URL(request.url);
+  if (url.origin !== location.origin || url.pathname !== "/v1/events" || request.method !== "GET") {
+    throw new TypeError("Select the local gateway event stream.");
+  }
+  if (!engine) return fetch(request);
+  const {port1, port2} = new MessageChannel();
+  engine.postMessage({type:"vis-route", samePage:true}, [port2]);
+  return remoteResponse(port1, request);
+}
+
+function openEngine(script) {
+  const worker = new Worker(script, {type:"module"});
+  worker.onmessage = ({data}) => {
+    if (worker !== engine) return;
+    pending += data;
+    if (pending && pulse === undefined) {
+      pulse = setInterval(() => workers.controller?.postMessage({type:"vis-pulse"}), 10_000);
+    } else if (!pending) {
+      clearInterval(pulse);
+      pulse = undefined;
+    }
+  };
+  return worker;
+}
 
 function problem(code, message) {
   return Object.assign(new Error(message), { code });
@@ -23,7 +88,14 @@ function send(worker, data, ports = [], timeout = 10_000) {
 
 /** Drain or park active turns before the caller reloads the document. */
 export async function prepareReload(token, options) {
-  return (await import("./page-update.js")).prepareReload(send, problem, token, options);
+  return (await import("./page-update.js")).prepareReload(handoff, problem, token, options);
+}
+
+function handoff(token) {
+  const target = engine ?? workers.controller;
+  if (target && (engine || !target.scriptURL.endsWith("/router.js"))) {
+    return send(target, {type:"vis-handoff", token}, [], 30_000);
+  }
 }
 
 /** Start the gateway for this tab. The update option checks for a new build. */
@@ -32,13 +104,21 @@ export async function start(token, durable = false, provider, runtimePort, { upd
     throw new Error("Select one Worker or remote session runtime.");
   }
   if (provider && !durable) throw new Error("Browser turns need durable storage.");
-  const workers = navigator.serviceWorker;
-  const script = new URL(provider ? "/turn-worker.js" : "/worker.js", location.href).href;
-  const registration = await workers.register(script, { type: "module", updateViaCache: "none" });
+  const first = !release;
+  if (first) await acquire(durable);
+  try { await launch(token, durable, provider, runtimePort, update); }
+  catch (error) { if (first) stop(); throw error; }
+}
+
+let script;
+async function launch(token, durable, provider, runtimePort, update) {
+  const engineScript = provider ? "/turn-worker.js" : "/worker.js";
+  const router = new URL("/router.js", location.href).href;
+  const registration = await workers.register(router, { type: "module", updateViaCache: "none" });
   const next = workers.controller && (update || registration.installing || registration.waiting)
-    ? await (await import("./page-update.js")).requestUpdate(workers, registration, script, token, send, update)
+    ? await (await import("./page-update.js")).requestUpdate(registration, router, () => handoff(token), update)
     : undefined;
-  if (workers.controller?.scriptURL !== script || (next && workers.controller !== next)) {
+  if (workers.controller?.scriptURL !== router || (next && workers.controller !== next)) {
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => finish(new Error("The gateway worker did not activate.")), 10_000);
       function finish(error) {
@@ -48,16 +128,25 @@ export async function start(token, durable = false, provider, runtimePort, { upd
         else resolve(undefined);
       }
       function check() {
-        if (workers.controller?.scriptURL === script && (!next || workers.controller === next)) finish();
+        if (workers.controller?.scriptURL === router && (!next || workers.controller === next)) finish();
       }
       workers.addEventListener("controllerchange", check);
       // A restored registration can already be active before this document is controlled.
-      if (registration.active?.scriptURL === script) registration.active.postMessage({type:"vis-claim"});
+      if (registration.active?.scriptURL === router) registration.active.postMessage({type:"vis-claim"});
       check();
     });
   }
-  if (next && durable) await (await import("./page-update.js")).rotateStore(problem);
+  if (engine && (next || engineScript !== script)) {
+    if (!next) await handoff(token);
+    stopEngine();
+    if (durable) await (await import("./page-update.js")).rotateStore(problem);
+  }
+  if (!engine) {
+    alive = new AbortController();
+    engine = openEngine(engineScript);
+    script = engineScript;
+  }
   const ports = durable ? [storagePort()] : [];
   if (runtimePort) ports.push(runtimePort);
-  await send(workers.controller, { type: "vis-start", token, provider }, ports);
+  await send(engine, { type: "vis-start", token, provider }, ports);
 }

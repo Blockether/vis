@@ -140,8 +140,9 @@ private stage, set `VIS_BROWSER_RUNTIME_PACKAGES` to the home that contains
 `runtimes/`, `VIS_BROWSER_NATIVE_RESOURCES` to the `resources/` directory,
 and `VIS_BROWSER_SNAPSHOT_NATIVE` to the `vis-micro` path. The fixture checks
 the text reply, the real jailed
-tool, the View across a page reload, the attachment and snapshot transfer,
-and a new turn on native Vis.
+tool, a View turn that an unplanned page reload cancels, a new View after
+the reload, the attachment and snapshot transfer, and a new turn on native
+Vis. The page owns the gateway, so a reload stops its open turn.
 
 ## Native host capabilities
 

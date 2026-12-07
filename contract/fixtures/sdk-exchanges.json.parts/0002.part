@@ -1,390 +1,3 @@
-                      "idempotency_key":
-                      {
-                        "minLength": 1,
-                        "type": "string"
-                      },
-                      "position":
-                      {
-                        "minimum": 1,
-                        "type": "integer"
-                      },
-                      "council":
-                      {
-                        "anyOf": [
-                          {
-                            "$ref": "#/components/schemas/turn_council"
-                          },
-                          {
-                            "type": "null"
-                          }]
-                      },
-                      "resumed":
-                      {
-                        "type": "boolean"
-                      },
-                      "request":
-                      {
-                        "type": ["string","null"]
-                      },
-                      "request_kind":
-                      {
-                        "minLength": 1,
-                        "type": "string"
-                      },
-                      "display_request":
-                      {
-                        "type": ["string","null"]
-                      },
-                      "is_queued":
-                      {
-                        "type": "boolean"
-                      },
-                      "created_at":
-                      {
-                        "minimum": 0,
-                        "type": "integer"
-                      },
-                      "turn_id":
-                      {
-                        "minLength": 1,
-                        "type": "string"
-                      },
-                      "attachments":
-                      {
-                        "items":
-                        {
-                          "type": "object"
-                        },
-                        "type": "array"
-                      }
-                    },
-                    "required": ["turn_id"],
-                    "type": "object",
-                    "additionalProperties": false,
-                    "description": "The payload of turn.started."
-                  },
-                  "capability_speech":
-                  {
-                    "properties":
-                    {
-                      "transport":
-                      {
-                        "const": "audio/wav"
-                      },
-                      "selected":
-                      {
-                        "type": ["string","null"]
-                      },
-                      "engines":
-                      {
-                        "items":
-                        {
-                          "$ref": "#/components/schemas/capability_speech_engine"
-                        },
-                        "type": "array"
-                      },
-                      "progress":
-                      {
-                        "const": "sse"
-                      },
-                      "is_async":
-                      {
-                        "type": "boolean"
-                      },
-                      "model":
-                      {
-                        "$ref": "#/components/schemas/capability_speech_model"
-                      },
-                      "synthesis":
-                      {
-                        "const": "gateway-local"
-                      },
-                      "inline_max_chars":
-                      {
-                        "type": "integer"
-                      },
-                      "max_chars":
-                      {
-                        "type": "integer"
-                      },
-                      "progress_event":
-                      {
-                        "const": "speech.job"
-                      },
-                      "is_enabled":
-                      {
-                        "type": "boolean"
-                      },
-                      "phases":
-                      {
-                        "items":
-                        {
-                          "type": "string"
-                        },
-                        "type": "array"
-                      }
-                    },
-                    "required": ["is_enabled","synthesis","transport","is_async","progress","phases","model","selected","progress_event","inline_max_chars","max_chars","engines"],
-                    "type": "object"
-                  },
-                  "sdk_fs_count":
-                  {
-                    "properties":
-                    {
-                      "value":
-                      {
-                        "minimum": 0,
-                        "type": "integer"
-                      }
-                    },
-                    "required": ["value"],
-                    "type": "object",
-                    "additionalProperties": false
-                  },
-                  "schema.automations":
-                  {
-                    "$comment": "Automations start turns from schedules, manual runs and signed webhooks. All times are Unix milliseconds. The gateway shows a secret only once, when it creates or rotates the secret. The server checks UTF-8 budgets, cron syntax and time zones separately.",
-                    "x-vis-limits":
-                    {
-                      "extension_run_timeout_ms": 10800000,
-                      "webhook_skew_seconds": 300,
-                      "prompt_bytes": 16384,
-                      "callback_attempts": 6,
-                      "callback_timeout_ms": 10000,
-                      "every_seconds_min": 60,
-                      "webhook_requests_per_minute": 30,
-                      "automations": 256,
-                      "runs_kept": 200,
-                      "triggers": 8,
-                      "webhook_value_bytes": 4000,
-                      "concurrent_runs": 4,
-                      "webhook_body_bytes": 1048576,
-                      "queued_runs": 8
-                    },
-                    "$ref": "#/components/schemas/schema.automations/$defs/automation",
-                    "$defs":
-                    {
-                      "callback":
-                      {
-                        "properties":
-                        {
-                          "url":
-                          {
-                            "maxLength": 2048,
-                            "pattern": "^https?://",
-                            "type": "string",
-                            "format": "uri"
-                          },
-                          "events":
-                          {
-                            "minItems": 1,
-                            "items":
-                            {
-                              "$ref": "#/components/schemas/schema.automations/$defs/run_event_type"
-                            },
-                            "type": "array",
-                            "uniqueItems": true
-                          }
-                        },
-                        "required": ["url"],
-                        "type": "object",
-                        "additionalProperties": false,
-                        "description": "POST each run event to this URL, signed as Standard Webhooks with the callback secret. Without events, all events are sent."
-                      },
-                      "new_target":
-                      {
-                        "properties":
-                        {
-                          "group_id":
-                          {
-                            "minLength": 1,
-                            "maxLength": 128,
-                            "type": "string"
-                          },
-                          "root":
-                          {
-                            "minLength": 1,
-                            "maxLength": 4096,
-                            "type": "string"
-                          },
-                          "mode":
-                          {
-                            "const": "new"
-                          }
-                        },
-                        "required": ["mode"],
-                        "type": "object",
-                        "additionalProperties": false,
-                        "description": "Start a new session for each run and keep it."
-                      },
-                      "automation_list":
-                      {
-                        "properties":
-                        {
-                          "automations":
-                          {
-                            "items":
-                            {
-                              "$ref": "#/components/schemas/schema.automations/$defs/automation"
-                            },
-                            "type": "array"
-                          }
-                        },
-                        "required": ["automations"],
-                        "type": "object",
-                        "additionalProperties": false
-                      },
-                      "run_status":
-                      {
-                        "enum": ["queued","running","completed","failed","cancelled","skipped","unknown"]
-                      },
-                      "automation":
-                      {
-                        "properties":
-                        {
-                          "owner":
-                          {
-                            "anyOf": [
-                              {
-                                "$ref": "#/components/schemas/schema.automations/$defs/automation_owner"
-                              },
-                              {
-                                "type": "null"
-                              }]
-                          },
-                          "model":
-                          {
-                            "anyOf": [
-                              {
-                                "$ref": "#/components/schemas/schema.automations/$defs/model_pin"
-                              },
-                              {
-                                "type": "null"
-                              }]
-                          },
-                          "delivery":
-                          {
-                            "$ref": "#/components/schemas/schema.automations/$defs/delivery"
-                          },
-                          "deliver_only":
-                          {
-                            "type": "boolean"
-                          },
-                          "last_run":
-                          {
-                            "anyOf": [
-                              {
-                                "$ref": "#/components/schemas/schema.automations/$defs/run"
-                              },
-                              {
-                                "type": "null"
-                              }]
-                          },
-                          "next_run_at":
-                          {
-                            "anyOf": [
-                              {
-                                "$ref": "#/components/schemas/schema.automations/$defs/timestamp"
-                              },
-                              {
-                                "type": "null"
-                              }]
-                          },
-                          "enabled":
-                          {
-                            "type": "boolean"
-                          },
-                          "id":
-                          {
-                            "$ref": "#/components/schemas/schema.automations/$defs/automation_id"
-                          },
-                          "name":
-                          {
-                            "$ref": "#/components/schemas/schema.automations/$defs/name"
-                          },
-                          "updated_at":
-                          {
-                            "$ref": "#/components/schemas/schema.automations/$defs/timestamp"
-                          },
-                          "prompt":
-                          {
-                            "$ref": "#/components/schemas/schema.automations/$defs/prompt"
-                          },
-                          "triggers":
-                          {
-                            "maxItems": 8,
-                            "minItems": 1,
-                            "items":
-                            {
-                              "$ref": "#/components/schemas/schema.automations/$defs/trigger"
-                            },
-                            "type": "array"
-                          },
-                          "target":
-                          {
-                            "$ref": "#/components/schemas/schema.automations/$defs/target"
-                          },
-                          "created_at":
-                          {
-                            "$ref": "#/components/schemas/schema.automations/$defs/timestamp"
-                          },
-                          "webhook":
-                          {
-                            "anyOf": [
-                              {
-                                "$ref": "#/components/schemas/schema.automations/$defs/webhook_endpoint"
-                              },
-                              {
-                                "type": "null"
-                              }]
-                          },
-                          "secrets":
-                          {
-                            "$ref": "#/components/schemas/schema.automations/$defs/secrets_state"
-                          }
-                        },
-                        "required": ["id","name","enabled","triggers","prompt","target","delivery","model","deliver_only","created_at","updated_at","next_run_at","webhook","secrets","owner","last_run"],
-                        "type": "object",
-                        "additionalProperties": false
-                      },
-                      "run_list":
-                      {
-                        "properties":
-                        {
-                          "runs":
-                          {
-                            "items":
-                            {
-                              "$ref": "#/components/schemas/schema.automations/$defs/run"
-                            },
-                            "type": "array"
-                          }
-                        },
-                        "required": ["runs"],
-                        "type": "object",
-                        "additionalProperties": false
-                      },
-                      "webhook_trigger":
-                      {
-                        "properties":
-                        {
-                          "filters":
-                          {
-                            "maxItems": 16,
-                            "items":
-                            {
-                              "$ref": "#/components/schemas/schema.automations/$defs/webhook_filter"
-                            },
-                            "type": "array"
-                          },
-                          "signature":
-                          {
-                            "enum": ["github","standard","generic","token"]
-                          },
-                          "events":
-                          {
-                            "maxItems": 32,
-                            "items":
                             {
                               "minLength": 1,
                               "maxLength": 128,
@@ -1118,6 +731,38 @@
                       }],
                     "description": "The answer to one MCP request of a hosted MCP App view: the raw MCP result, or a JSON-RPC error that the host gives to the view."
                   },
+                  "attach_entry":
+                  {
+                    "properties":
+                    {
+                      "epoch":
+                      {
+                        "$ref": "#/components/schemas/attach_epoch"
+                      },
+                      "after":
+                      {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "attach_id":
+                      {
+                        "$ref": "#/components/schemas/attach_id"
+                      },
+                      "session_id":
+                      {
+                        "$ref": "#/components/schemas/attach_session_id"
+                      }
+                    },
+                    "required": ["session_id","attach_id"],
+                    "type": "object",
+                    "additionalProperties": false,
+                    "dependentRequired":
+                    {
+                      "epoch": ["after"],
+                      "after": ["epoch"]
+                    }
+                  },
                   "turn_queue_edit":
                   {
                     "properties":
@@ -1130,6 +775,7 @@
                       },
                       "request":
                       {
+                        "$ref": "#/components/schemas/turn_started_payload/properties/request",
                         "type": "string"
                       },
                       "deliver":
@@ -1348,6 +994,12 @@
                     "required": ["model_ref"],
                     "type": "object"
                   },
+                  "attach_id":
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
                   "file_open":
                   {
                     "properties":
@@ -1372,6 +1024,7 @@
                       "author_session_id":
                       {
                         "minLength": 1,
+                        "maxLength": 1024,
                         "type": "string"
                       },
                       "reply_required":
@@ -1393,19 +1046,26 @@
                       },
                       "content":
                       {
+                        "maxLength": 1048576,
                         "type": "string"
                       },
                       "title":
                       {
+                        "maxLength": 1048576,
                         "type": ["string","null"]
                       },
                       "source":
                       {
+                        "maxLength": 1024,
                         "type": "string"
                       }
                     },
                     "required": ["entry_id","thread_id","author_session_id","source","content"],
                     "type": "object",
+                    "additionalProperties":
+                    {
+                      "$ref": "#/components/schemas/turn_start_data"
+                    },
                     "description": "One Council entry that a turn took."
                   },
                   "client_call_attachments":
@@ -1420,6 +1080,11 @@
                     "type": "array",
                     "uniqueItems": true,
                     "description": "Staged upload IDs from the same session, in publication order."
+                  },
+                  "attach_epoch":
+                  {
+                    "minLength": 1,
+                    "type": "string"
                   },
                   "decision_model":
                   {
@@ -1670,7 +1335,7 @@
                       },
                       "idempotency_key":
                       {
-                        "type": "string"
+                        "$ref": "#/components/schemas/turn_started_payload/properties/idempotency_key"
                       },
                       "provider":
                       {
@@ -1686,10 +1351,12 @@
                       },
                       "request":
                       {
+                        "$ref": "#/components/schemas/turn_started_payload/properties/request",
                         "type": "string"
                       },
                       "display_request":
                       {
+                        "$ref": "#/components/schemas/turn_started_payload/properties/display_request",
                         "type": "string"
                       },
                       "reasoning_default":
@@ -1708,11 +1375,7 @@
                       },
                       "attachments":
                       {
-                        "items":
-                        {
-                          "type": "object"
-                        },
-                        "type": "array"
+                        "$ref": "#/components/schemas/turn_started_payload/properties/attachments"
                       }
                     },
                     "type": "object"
@@ -1918,6 +1581,39 @@
                         "description": "The status of a sign-in step, with the poll message and the sign-in lines."
                       }],
                     "description": "A provider sign-in step. `auth/start` answers the flow; `auth/poll` answers its verdict; `auth/complete`, `auth/cancel` and `logout` answer only a status."
+                  },
+                  "attach_turn":
+                  {
+                    "properties":
+                    {
+                      "frames":
+                      {
+                        "maxItems": 512,
+                        "minItems": 1,
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/session_event"
+                        },
+                        "type": "array"
+                      },
+                      "iteration":
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "turn_id":
+                      {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "is_truncated":
+                      {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": ["turn_id","iteration","is_truncated","frames"],
+                    "type": "object",
+                    "additionalProperties": false
                   },
                   "sdk_view_watch_reply":
                   {
@@ -5517,7 +5213,7 @@
                               "$ref": "#/components/schemas/session_event"
                             },
                             {
-                              "$ref": "#/components/schemas/subscription_ready"
+                              "$ref": "#/components/schemas/task_baseline"
                             }]
                         },
                         "type": "array"
@@ -5670,6 +5366,10 @@
                         "const": "session.agent_name_updated"
                       },
                       {
+                        "x-vis-payload": "session_attached_payload",
+                        "const": "session.attached"
+                      },
+                      {
                         "x-vis-payload": "session_created_payload",
                         "const": "session.created"
                       },
@@ -5677,6 +5377,10 @@
                         "x-vis-payload": "session_deleted_payload",
                         "const": "session.deleted",
                         "x-vis-turn-wait-end": "session-deleted"
+                      },
+                      {
+                        "x-vis-payload": "session_detail_payload",
+                        "const": "session.detail"
                       },
                       {
                         "x-vis-payload": "session_goal_updated_payload",
@@ -5711,6 +5415,10 @@
                       {
                         "x-vis-payload": "speech_invalidated_payload",
                         "const": "speech.invalidated"
+                      },
+                      {
+                        "x-vis-payload": "stream_ready_payload",
+                        "const": "stream.ready"
                       },
                       {
                         "x-vis-payload": "subscription_ready_payload",
@@ -5841,11 +5549,13 @@
                     {
                       "seq":
                       {
+                        "maximum": 9223372036854775807,
                         "minimum": 0,
                         "type": "integer"
                       },
                       "ts":
                       {
+                        "maximum": 9223372036854775807,
                         "minimum": 0,
                         "type": "integer"
                       },
@@ -5861,6 +5571,7 @@
                       "session_id":
                       {
                         "minLength": 1,
+                        "maxLength": 1024,
                         "type": "string"
                       }
                     },
@@ -6341,42 +6052,41 @@
                     },
                     "title": "Inert Python extension symbol description"
                   },
+                  "stream_ready":
+                  {
+                    "properties":
+                    {
+                      "epoch":
+                      {
+                        "$ref": "#/components/schemas/attach_epoch"
+                      },
+                      "stream_id":
+                      {
+                        "$ref": "#/components/schemas/attach_stream_id"
+                      },
+                      "max_sessions":
+                      {
+                        "const": 32,
+                        "type": "integer"
+                      },
+                      "type":
+                      {
+                        "const": "stream.ready"
+                      },
+                      "server_time_ms":
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": ["type","stream_id","epoch","server_time_ms","max_sessions"],
+                    "type": "object",
+                    "additionalProperties": false
+                  },
                   "subscription_ready_payload":
                   {
                     "properties":
                     {
-                      "tasks":
-                      {
-                        "items":
-                        {
-                          "$ref": "#/components/schemas/schema.task"
-                        },
-                        "type": "array",
-                        "description": "All session Task rows at tasks_seq. Ignore older Task events after this snapshot."
-                      },
-                      "agents":
-                      {
-                        "items":
-                        {
-                          "$ref": "#/components/schemas/schema.agents/$defs/agent"
-                        },
-                        "type": "array",
-                        "description": "Since protocol 22: the team rows of the session at the time of this frame. For a leader, each child that it started. For a subagent, each member of its team. Absent when the session has no team. A client replaces its team rows with these rows, then applies each session.team_updated after this frame."
-                      },
-                      "latest_iteration":
-                      {
-                        "minimum": 0,
-                        "type": "integer"
-                      },
-                      "team_clocks":
-                      {
-                        "items":
-                        {
-                          "$ref": "#/components/schemas/schema.agents/$defs/team_clock"
-                        },
-                        "type": "array",
-                        "description": "The stored clock of each team of the session at the time of this frame: for a leader, one for each leader turn in which a child worked. For a subagent, the clock of its team. Absent when the session has no team. A client replaces its clocks with these clocks, then applies the team_clocks of each session.team_updated after this frame."
-                      },
                       "current_turn_id":
                       {
                         "type": ["string","null"]
@@ -6386,26 +6096,16 @@
                         "minimum": 0,
                         "type": "integer"
                       },
-                      "tasks_seq":
-                      {
-                        "minimum": 0,
-                        "type": "integer",
-                        "description": "Sequence of the Task snapshot, independent of the replay cursor."
-                      },
                       "server_time_ms":
                       {
                         "minimum": 0,
                         "type": "integer"
                       },
-                      "agent_name":
-                      {
-                        "type": "string"
-                      },
                       "audit_after_ms":
                       {
                         "const": 300000,
                         "type": "integer",
-                        "description": "Time before the next session metadata audit while this stream is current. The cursor covers replay. A gap, a state disagreement, or app resume requires immediate reconciliation. After an unavailable read, double the disconnected delay up to this value. This field is absent on older gateways; use the legacy live delay then."
+                        "description": "Time between session metadata checks."
                       },
                       "is_live":
                       {
@@ -6424,12 +6124,7 @@
                     },
                     "required": ["cursor","current_turn_id","is_live","server_time_ms","goal"],
                     "type": "object",
-                    "description": "The payload of subscription.ready: the fields after type and session_id.",
-                    "dependentRequired":
-                    {
-                      "tasks": ["tasks_seq"],
-                      "tasks_seq": ["tasks"]
-                    }
+                    "description": "The payload of subscription.ready: the fields after type and session_id."
                   },
                   "schema.runtime":
                   {
@@ -8874,6 +8569,12 @@
                     "required": ["status","engine"],
                     "type": "object"
                   },
+                  "attach_session_id":
+                  {
+                    "pattern": "^[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{12}$",
+                    "type": "string",
+                    "format": "uuid"
+                  },
                   "turn_queued_deleted_payload":
                   {
                     "properties":
@@ -8945,6 +8646,23 @@
                     },
                     "required": ["marker","reason"],
                     "type": "object"
+                  },
+                  "attach_selector":
+                  {
+                    "properties":
+                    {
+                      "attach_id":
+                      {
+                        "$ref": "#/components/schemas/attach_id"
+                      },
+                      "session_id":
+                      {
+                        "$ref": "#/components/schemas/attach_session_id"
+                      }
+                    },
+                    "required": ["session_id","attach_id"],
+                    "type": "object",
+                    "additionalProperties": false
                   },
                   "decision_models":
                   {
@@ -9106,6 +8824,138 @@
                     "additionalProperties": false,
                     "description": "The answer to a live voice close."
                   },
+                  "session_detail":
+                  {
+                    "properties":
+                    {
+                      "attach_id":
+                      {
+                        "$ref": "#/components/schemas/attach_id"
+                      },
+                      "tasks":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/schema.task"
+                        },
+                        "type": "array",
+                        "description": "All session Task rows at tasks_seq. Ignore older Task events after this snapshot."
+                      },
+                      "agents":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/schema.agents/$defs/agent"
+                        },
+                        "type": "array",
+                        "description": "Since protocol 22: the team rows of the session at the time of this frame. For a leader, each child that it started. For a subagent, each member of its team. Absent when the session has no team. A client replaces its team rows with these rows, then applies each session.team_updated after this frame."
+                      },
+                      "team_clocks":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/schema.agents/$defs/team_clock"
+                        },
+                        "type": "array",
+                        "description": "The stored clock of each team of the session at the time of this frame: for a leader, one for each leader turn in which a child worked. For a subagent, the clock of its team. Absent when the session has no team. A client replaces its clocks with these clocks, then applies the team_clocks of each session.team_updated after this frame."
+                      },
+                      "type":
+                      {
+                        "const": "session.detail"
+                      },
+                      "tasks_seq":
+                      {
+                        "minimum": 0,
+                        "type": "integer",
+                        "description": "Sequence of the Task snapshot, independent of the replay cursor."
+                      },
+                      "agent_name":
+                      {
+                        "type": "string"
+                      },
+                      "session_id":
+                      {
+                        "$ref": "#/components/schemas/attach_session_id"
+                      },
+                      "goal":
+                      {
+                        "anyOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "$ref": "#/components/schemas/session_goal"
+                          }]
+                      }
+                    },
+                    "required": ["type","session_id","attach_id","goal","tasks","tasks_seq","agents","team_clocks"],
+                    "type": "object",
+                    "additionalProperties": false
+                  },
+                  "session_detail_payload":
+                  {
+                    "properties":
+                    {
+                      "attach_id":
+                      {
+                        "$ref": "#/components/schemas/attach_id"
+                      },
+                      "tasks":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/schema.task"
+                        },
+                        "type": "array",
+                        "description": "All session Task rows at tasks_seq. Ignore older Task events after this snapshot."
+                      },
+                      "agents":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/schema.agents/$defs/agent"
+                        },
+                        "type": "array",
+                        "description": "Since protocol 22: the team rows of the session at the time of this frame. For a leader, each child that it started. For a subagent, each member of its team. Absent when the session has no team. A client replaces its team rows with these rows, then applies each session.team_updated after this frame."
+                      },
+                      "team_clocks":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/schema.agents/$defs/team_clock"
+                        },
+                        "type": "array",
+                        "description": "The stored clock of each team of the session at the time of this frame: for a leader, one for each leader turn in which a child worked. For a subagent, the clock of its team. Absent when the session has no team. A client replaces its clocks with these clocks, then applies the team_clocks of each session.team_updated after this frame."
+                      },
+                      "tasks_seq":
+                      {
+                        "minimum": 0,
+                        "type": "integer",
+                        "description": "Sequence of the Task snapshot, independent of the replay cursor."
+                      },
+                      "agent_name":
+                      {
+                        "type": "string"
+                      },
+                      "session_id":
+                      {
+                        "$ref": "#/components/schemas/attach_session_id"
+                      },
+                      "goal":
+                      {
+                        "anyOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "$ref": "#/components/schemas/session_goal"
+                          }]
+                      }
+                    },
+                    "required": ["session_id","attach_id","goal","tasks","tasks_seq","agents","team_clocks"],
+                    "type": "object",
+                    "additionalProperties": false
+                  },
                   "content_block_started_payload":
                   {
                     "properties":
@@ -9139,6 +8989,23 @@
                     "type": "object",
                     "additionalProperties": false,
                     "description": "The payload of content.block.started: a new block of the turn. A presentation block arrives complete and names its iteration."
+                  },
+                  "turn_start_data":
+                  {
+                    "maxLength": 134217728,
+                    "items":
+                    {
+                      "$ref": "#/components/schemas/turn_start_data"
+                    },
+                    "propertyNames":
+                    {
+                      "maxLength": 1024
+                    },
+                    "additionalProperties":
+                    {
+                      "$ref": "#/components/schemas/turn_start_data"
+                    },
+                    "description": "Bound nested metadata and allow inline bytes in the turn request. The start event omits base64 data."
                   },
                   "preview_image_bytes":
                   {
@@ -19309,6 +19176,31 @@
                         "x-vis-direction": "transcribe"
                       }]
                   },
+                  "attach_request":
+                  {
+                    "properties":
+                    {
+                      "detach":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/attach_session_id"
+                        },
+                        "type": "array"
+                      },
+                      "attach":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/attach_entry"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [],
+                    "type": "object",
+                    "additionalProperties": false
+                  },
                   "router_patch":
                   {
                     "oneOf": [
@@ -22304,12 +22196,6 @@
                       {
                         "type": "string"
                       },
-                      "cursor":
-                      {
-                        "minimum": 0,
-                        "type": "integer",
-                        "description": "If present, reset to this cursor. An omitted subscription.ready frame or a replay gap can set it."
-                      },
                       "scope":
                       {
                         "const": "fleet"
@@ -22747,6 +22633,11 @@
                     "required": ["is_forgotten"],
                     "type": "object"
                   },
+                  "attach_stream_id":
+                  {
+                    "minLength": 1,
+                    "type": "string"
+                  },
                   "transcript":
                   {
                     "properties":
@@ -22857,3 +22748,146 @@
                   {
                     "properties":
                     {
+                      "is_opt_in":
+                      {
+                        "type": "boolean"
+                      },
+                      "is_sample_ready":
+                      {
+                        "type": "boolean"
+                      },
+                      "license":
+                      {
+                        "type": "string"
+                      },
+                      "model":
+                      {
+                        "$ref": "#/components/schemas/capability_speech_model"
+                      },
+                      "is_sample_preparable":
+                      {
+                        "type": "boolean"
+                      },
+                      "source_url":
+                      {
+                        "type": "string"
+                      },
+                      "label":
+                      {
+                        "type": "string"
+                      },
+                      "clip_text":
+                      {
+                        "type": "string"
+                      },
+                      "id":
+                      {
+                        "type": "string"
+                      },
+                      "notice":
+                      {
+                        "type": "string"
+                      },
+                      "is_imported":
+                      {
+                        "type": "boolean"
+                      },
+                      "language":
+                      {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["id","label"],
+                    "type": "object"
+                  },
+                  "session_archive_request":
+                  {
+                    "properties":
+                    {
+                      "root":
+                      {
+                        "type": "string"
+                      },
+                      "ids":
+                      {
+                        "items":
+                        {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "dry_run":
+                      {
+                        "type": "boolean"
+                      },
+                      "project_id":
+                      {
+                        "type": "string"
+                      },
+                      "loose":
+                      {
+                        "type": "boolean"
+                      }
+                    },
+                    "anyOf": [
+                      {
+                        "required": ["root"]
+                      },
+                      {
+                        "required": ["project_id"]
+                      },
+                      {
+                        "required": ["ids"]
+                      }],
+                    "type": "object"
+                  },
+                  "task_log":
+                  {
+                    "$ref": "#/components/schemas/schema.task/$defs/log"
+                  },
+                  "project_create":
+                  {
+                    "properties":
+                    {
+                      "root":
+                      {
+                        "type": "string"
+                      },
+                      "owner_id":
+                      {
+                        "type": "string"
+                      },
+                      "name":
+                      {
+                        "type": "string"
+                      },
+                      "color":
+                      {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["name"],
+                    "type": "object"
+                  },
+                  "provider_limits":
+                  {
+                    "properties":
+                    {
+                      "report":
+                      {
+                        "$ref": "#/components/schemas/schema.provider/$defs/report"
+                      }
+                    },
+                    "required": ["report"],
+                    "type": "object"
+                  },
+                  "push_event_type":
+                  {
+                    "enum": ["turn.end"]
+                  },
+                  "voice_playback_payload":
+                  {
+                    "properties":
+                    {
+                      "voice_session_id":
+                      {

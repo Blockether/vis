@@ -1,4 +1,5 @@
 mod clock;
+mod frames;
 mod gateway;
 mod grid;
 mod script;
@@ -9,10 +10,12 @@ use std::collections::{BTreeMap, VecDeque};
 use std::{env, path::Path};
 
 const USAGE: &str = "Usage:
-  tuidiff run --cols C --rows R --script FILE --out DIR [--theme dark|light] [--cwd DIR] [--env K=V]... -- COMMAND...
+  tuidiff run --cols C --rows R --script FILE --out DIR [--theme dark|light] [--cwd DIR] [--raw FILE] [--env K=V]... -- COMMAND...
   tuidiff compare DIR_A DIR_B
+  tuidiff frames RAW [--cells N] [--list] [--check steady|resize]
+  tuidiff screens RAW --cols C --rows R
   tuidiff gateway record --origin URL --token TOKEN --out FILE --port P
-  tuidiff gateway replay FILE --port P [--timing]";
+  tuidiff gateway replay FILE --port P [--timing] [--workspace DIR]";
 
 fn options(
     mut args: VecDeque<String>,
@@ -46,7 +49,7 @@ fn run(args: Vec<String>) -> Result<()> {
     let opts = options(
         args[..split].iter().cloned().collect(),
         &[
-            "--cols", "--rows", "--script", "--out", "--env", "--theme", "--cwd",
+            "--cols", "--rows", "--script", "--out", "--env", "--theme", "--cwd", "--raw",
         ],
         &["--env"],
     )?;
@@ -85,7 +88,12 @@ fn run(args: Vec<String>) -> Result<()> {
     }
     let cwd = get("--cwd").map(Path::new);
     let mut terminal = terminal::Terminal::spawn(cols, rows, theme, command, &vars, cwd)?;
-    script.execute(&mut terminal, out, clock.as_mut())
+    if let Some(path) = get("--raw") {
+        terminal.capture_raw(Path::new(path))?;
+    }
+    let result = script.execute(&mut terminal, out, clock.as_mut());
+    let flush = terminal.flush_raw();
+    result.and(flush)
 }
 
 fn gateway(mut args: VecDeque<String>) -> Result<()> {
@@ -107,11 +115,17 @@ fn gateway(mut args: VecDeque<String>) -> Result<()> {
         }
         Some("replay") => {
             let path = args.pop_front().context("missing world file")?;
-            let opts = options(args, &["--port", "--timing"], &[])?;
+            let opts = options(args, &["--port", "--timing", "--workspace"], &[])?;
             let port = opts.get("--port").context("missing --port")?[0]
                 .parse()
                 .context("invalid port")?;
-            gateway::replay(port, path.as_ref(), opts.contains_key("--timing"))
+            let workspace = opts.get("--workspace").map(|values| values[0].as_str());
+            gateway::replay(
+                port,
+                path.as_ref(),
+                opts.contains_key("--timing"),
+                workspace,
+            )
         }
         _ => bail!("expected gateway record or replay\n{USAGE}"),
     }
@@ -122,6 +136,33 @@ fn dispatch(mut args: VecDeque<String>) -> Result<()> {
         Some("run") => run(args.into()),
         Some("compare") if args.len() == 2 => grid::compare(args[0].as_ref(), args[1].as_ref()),
         Some("gateway") => gateway(args),
+        Some("screens") => {
+            let path = args.pop_front().context("missing raw file")?;
+            let opts = options(args, &["--cols", "--rows"], &[])?;
+            let get = |key| -> Result<u16> {
+                opts.get(key).with_context(|| format!("missing {key}"))?[0]
+                    .parse()
+                    .with_context(|| format!("invalid {key}"))
+            };
+            frames::screens(path.as_ref(), get("--cols")?, get("--rows")?)
+        }
+        Some("frames") => {
+            let path = args.pop_front().context("missing raw file")?;
+            let list = args.iter().any(|a| a == "--list");
+            args.retain(|a| a != "--list");
+            let opts = options(args, &["--cells", "--check"], &[])?;
+            let cells = match opts.get("--cells") {
+                Some(values) => values[0].parse().context("invalid cell count")?,
+                None => 0,
+            };
+            let check = match opts.get("--check").map(|values| values[0].as_str()) {
+                None => frames::Check::None,
+                Some("steady") => frames::Check::Steady,
+                Some("resize") => frames::Check::Resize,
+                Some(other) => bail!("unknown check {other}"),
+            };
+            frames::command(path.as_ref(), cells, list, check)
+        }
         Some("--help" | "-h") => {
             println!("{USAGE}");
             Ok(())

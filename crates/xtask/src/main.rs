@@ -12,6 +12,7 @@ use std::process::ExitCode;
 
 use serde_json::Value;
 
+mod attach;
 mod complexity;
 mod config_schema;
 mod extension_schema;
@@ -42,13 +43,7 @@ fn main() -> ExitCode {
             "usage: xtask gen [--check] | compat | runtime-names [--lower] | lint-ratchet [--lower] [--target <triple>] | complexity [--lower | --json] | check-layout | manual <out-dir>",
         )),
     };
-    result.map_or_else(
-        |error| {
-            eprintln!("{error}");
-            ExitCode::FAILURE
-        },
-        |()| ExitCode::SUCCESS,
-    )
+    result.map_or_else(|error| fail(&error), |()| ExitCode::SUCCESS)
 }
 
 /// Every contract schema by its file name, for the `contract-problems` extension service.
@@ -69,17 +64,30 @@ fn contract_documents(root: &Path) -> Vec<u8> {
     serde_json::to_vec(&documents).expect("encode contract schemas")
 }
 
+fn fail(error: &std::io::Error) -> ExitCode {
+    eprintln!("{error}");
+    ExitCode::FAILURE
+}
+
 fn pack(data: &[u8]) -> Vec<u8> {
     zstd::bulk::compress(data, 19).expect("compress generated asset")
 }
 
 fn run(root: &Path, check: bool) -> ExitCode {
     let schema = openapi::read_schema(root, "gateway");
+    let attach_limits = match attach::limits(&schema) {
+        Ok(limits) => limits,
+        Err(error) => return fail(&error),
+    };
     let openapi = openapi::generate(root, &schema);
     let etag = vis_codec::etag::strong_etag(openapi.as_bytes());
     let store_asset =
         |path: &str| pack(&std::fs::read(root.join(path)).expect("read asset source"));
     let outputs: Vec<(PathBuf, Vec<u8>)> = vec![
+        (
+            root.join("crates/core/vis-events/src/attach_limits.rs"),
+            attach_limits.into_bytes(),
+        ),
         (
             root.join("crates/core/vis-contract/src/routes_gen.rs"),
             routes(&schema).into_bytes(),

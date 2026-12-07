@@ -11,7 +11,6 @@ use std::{
 use tokio::time::{Instant, sleep_until, timeout};
 use vis_codec::storage::base64_encode;
 use vis_core::{Gateway, events::ByteStream, ports::LocalBoxFuture};
-use vis_events::Replay;
 use vis_guest::{CallId, HostResult};
 
 const MAX_STREAMS: usize = 4;
@@ -199,11 +198,8 @@ impl Streams {
         door: Door,
         payload: Value,
     ) -> HostResult {
-        self.command(call, door, payload, |cursor, replay| async move {
-            match gateway
-                .extension_session_stream(session, cursor, replay)
-                .await
-            {
+        self.command(call, door, payload, |cursor| async move {
+            match gateway.extension_session_stream(session, cursor).await {
                 Ok(stream) => (200, "text/event-stream", Source::Events(stream)),
                 Err(error) => (
                     error.status,
@@ -220,7 +216,7 @@ impl Streams {
         call: CallId,
         door: Door,
         payload: Value,
-        source: impl FnOnce(i64, Replay) -> F,
+        source: impl FnOnce(i64) -> F,
     ) -> HostResult {
         let Some(fields) = payload.as_object() else {
             return door.invalid();
@@ -228,18 +224,17 @@ impl Streams {
         match door {
             Door::Open => {
                 let mut cursor = 0;
-                let mut replay = Replay::Settled;
                 for (key, val) in fields {
                     match key.as_str() {
                         "cursor" => match val.as_u64().filter(|n| *n <= MAX_ID) {
                             Some(n) => cursor = n as i64,
                             None => return door.invalid(),
                         },
-                        "replay" if val == "full" => replay = Replay::Full,
+                        "replay" if val == "full" => (),
                         _ => return door.invalid(),
                     }
                 }
-                self.open(call, source(cursor, replay)).await
+                self.open(call, source(cursor)).await
             }
             door => {
                 let Some(id) = fields
@@ -413,7 +408,7 @@ mod tests {
                 call,
                 Door::named(&service).unwrap(),
                 payload,
-                |cursor, _| async move {
+                |cursor| async move {
                     assert_eq!(cursor, expected_cursor);
                     (200, "text/event-stream", Source::Script(VecDeque::new()))
                 },

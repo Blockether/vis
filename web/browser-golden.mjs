@@ -114,7 +114,12 @@ async function fetchReply(request, redirect = "manual", release) {
     body = {snapshot:{version:head.getUint32(8),manifest}};
   } else {
     const text = await response.text();
-    body = text ? (type === "application/json" || type?.endsWith("+json") ? { json: JSON.parse(text) } : { text }) : { empty: true };
+    if (text && type === "application/json" && request.path === "/openapi.json") {
+      // The public schema has integer bounds outside the JavaScript safe range.
+      body = { json_source: text };
+    } else {
+      body = text ? (type === "application/json" || type?.endsWith("+json") ? { json: JSON.parse(text) } : { text }) : { empty: true };
+    }
   }
   return { status: response.status, type: response.type, redirected: response.redirected,
     url: response.url, headers: [...response.headers], body };
@@ -222,7 +227,7 @@ async function verifyCors(browser, core, origin) {
     const port = await listen(peer, 0);
     const response = await browser.evaluate(`(${fetchReply.toString()})({
       method: 'GET', path: 'http://127.0.0.1:${port}/openapi.json', headers: {
-        authorization: 'Bearer ${token}', 'x-vis-protocol': '23', 'accept-encoding': 'identity'
+        authorization: 'Bearer ${token}', 'x-vis-protocol': '24', 'accept-encoding': 'identity'
       }
     }, 'follow')`);
     assert.equal(response.status, 200);
@@ -238,7 +243,7 @@ async function verifyCors(browser, core, origin) {
     const actual = seen.at(-1).headers;
     assert.equal(actual.origin, origin);
     assert.equal(actual.authorization, `Bearer ${token}`);
-    assert.equal(actual["x-vis-protocol"], "23");
+    assert.equal(actual["x-vis-protocol"], "24");
     assert.notEqual(actual["accept-encoding"], "identity");
     const visible = new Map(response.headers);
     assert.ok(visible.get("etag"));

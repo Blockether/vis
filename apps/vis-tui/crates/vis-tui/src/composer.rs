@@ -39,6 +39,7 @@ pub struct ComposerState {
     pub paste_counter: u64,
     pub image_counter: u64,
     pub attachment_focus: Option<usize>,
+    pub attachment_index: usize,
     pub turn_running: bool,
     prefix: Option<Option<Group>>,
     pub selected_suggestion: usize,
@@ -154,6 +155,7 @@ impl ComposerState {
         self.paste_counter = 0;
         self.image_counter = 0;
         self.attachment_focus = None;
+        self.attachment_index = 0;
         self.prefix = None;
         self.selected_suggestion = 0;
         self.files = None;
@@ -271,6 +273,9 @@ impl ComposerState {
     }
 
     fn normalize_rail(&mut self) {
+        self.attachment_index = self
+            .attachment_index
+            .min(self.attachments.len().saturating_sub(1));
         self.attachment_focus = self.attachment_focus.and_then(|i| {
             self.attachments
                 .len()
@@ -343,7 +348,8 @@ pub fn update(state: &mut ComposerState, msg: ComposerMsg) -> Vec<ComposerEffect
         ComposerMsg::RemoveAttachment(id) => state.remove_attachment(&id),
         ComposerMsg::FocusAttachments => {
             if !state.attachments.is_empty() {
-                state.attachment_focus = Some(0);
+                state.attachment_focus =
+                    Some(state.attachment_index.min(state.attachments.len() - 1));
             }
         }
         ComposerMsg::AcceptSuggestion(index) => state.apply_suggestion(index),
@@ -390,15 +396,15 @@ fn key_event(state: &mut ComposerState, key: KeyEvent, effects: &mut Vec<Compose
     if let Some(index) = state.attachment_focus {
         match key.code {
             _ if abort => state.attachment_focus = None,
-            K::Left | K::Up | K::BackTab => {
-                state.attachment_focus = Some(
-                    index
-                        .checked_sub(1)
-                        .unwrap_or_else(|| state.attachments.len().saturating_sub(1)),
-                )
+            K::Left | K::Up => {
+                state.attachment_index = index
+                    .checked_sub(1)
+                    .unwrap_or_else(|| state.attachments.len().saturating_sub(1));
+                state.attachment_focus = Some(state.attachment_index);
             }
             K::Right | K::Down | K::Tab => {
-                state.attachment_focus = Some((index + 1) % state.attachments.len().max(1))
+                state.attachment_index = (index + 1) % state.attachments.len().max(1);
+                state.attachment_focus = Some(state.attachment_index);
             }
             K::Enter => {
                 if let Some(a) = state.attachments.get(index) {
@@ -410,9 +416,7 @@ fn key_event(state: &mut ComposerState, key: KeyEvent, effects: &mut Vec<Compose
                     state.remove_attachment(&a.id.clone());
                 }
             }
-            _ => {
-                state.attachment_focus = None;
-            }
+            _ => {}
         }
         return;
     }
@@ -428,8 +432,10 @@ fn key_event(state: &mut ComposerState, key: KeyEvent, effects: &mut Vec<Compose
         }
         return;
     }
-    if matches!(key.code, K::Enter | K::Tab | K::BackTab | K::Up | K::Down)
-        && !ctrl
+    if matches!(
+        key.code,
+        K::Enter | K::Tab | K::BackTab | K::Up | K::Down | K::PageUp | K::PageDown
+    ) && !ctrl
         && !alt
         && (!shift || key.code == K::BackTab)
     {
@@ -437,12 +443,21 @@ fn key_event(state: &mut ComposerState, key: KeyEvent, effects: &mut Vec<Compose
         if !suggestions.is_empty() {
             let selected = suggest::clamp(state.selected_suggestion, 0, suggestions.len());
             match key.code {
-                K::Enter | K::Tab => state.apply_suggestion(selected),
+                K::Enter | K::Tab => {
+                    state.apply_suggestion(selected);
+                    if key.code == K::Enter && suggestions[selected].path.is_none() {
+                        effects.push(E::Submit(state.submit()));
+                    }
+                }
                 K::Up | K::BackTab => {
                     state.selected_suggestion = suggest::clamp(selected, -1, suggestions.len())
                 }
                 K::Down => {
                     state.selected_suggestion = suggest::clamp(selected, 1, suggestions.len())
+                }
+                K::PageUp | K::PageDown => {
+                    let delta = if key.code == K::PageUp { -6 } else { 6 };
+                    state.selected_suggestion = suggest::clamp(selected, delta, suggestions.len());
                 }
                 _ => (),
             }
@@ -590,13 +605,7 @@ fn prefix_key(
         }
     }
     if let Some(binding) = c.and_then(|c| state.keymap().lookup(group, c)) {
-        if binding.action == Action::Verb("focus-attachments".to_owned()) {
-            if !state.attachments.is_empty() {
-                state.attachment_focus = Some(0);
-            }
-        } else {
-            effects.push(E::Action(binding.action.clone()));
-        }
+        effects.push(E::Action(binding.action.clone()));
     } else if builtin("extensions")
         && let Some(g) = c.and_then(|c| state.keymap().subgroup(c))
     {

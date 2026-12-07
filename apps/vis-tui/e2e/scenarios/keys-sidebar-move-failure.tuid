@@ -1,0 +1,24 @@
+# Keep the picker open while one of the selected sessions goes away.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys C-x b w
+wait-text "Audit the sample" 15000
+keys Home G
+wait-text "New group" 15000
+keys "Review group" Enter
+wait-text "Group colour" 15000
+keys Down Enter
+wait-text "Review group" 15000
+sleep 4500
+keys End " " Up " " m
+wait-text "Move sessions to group" 15000
+wait-idle 500
+snap move-pending
+sleep 4500
+keys Enter
+wait-text "Could not move 1 of 2 sessions" 15000
+sleep 2500
+wait-text "Scratch pad" 15000
+keys Home
+wait-idle 500
+snap move-partial-failure

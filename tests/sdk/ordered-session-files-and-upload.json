@@ -3,6 +3,7 @@
     "x-vis-min-gateway-protocol": "22",
     "x-vis-protocol": "23"
   },
+  "protocol": "24",
   "steps": [
     {
       "kind": "setup",
@@ -28,9 +29,25 @@
       "status": 201,
       "request": {
         "method": "POST",
+        "path": "/v1/fs/actions/mkdir",
+        "body": {
+          "path": "${workspace}",
+          "name": "root"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        }
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
         "path": "/v1/sessions",
         "body": {
-          "root": "${workspace}",
+          "root": "${workspace}/root",
           "title": "File content"
         },
         "headers": {
@@ -40,6 +57,20 @@
       },
       "bind": {
         "d536af21-a8e8-4439-88fb-674b0dae223b": "/body/json/id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/d536af21-a8e8-4439-88fb-674b0dae223b/workspace",
+        "headers": {
+          "x-vis-client-id": "${a}"
+        }
+      },
+      "bind": {
+        "/fixture/work": "/body/json/workspace/root"
       }
     },
     {

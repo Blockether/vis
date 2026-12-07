@@ -192,3 +192,9 @@ pub const AGENT_CHECKPOINT_HEX: &str =
 pub const AGENT_PUBLICATIONS_HEX: &str = "SELECT hex(council_publications) AS ref_hex FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY position";
 
 pub const NEXT_TASK_NUMBER: &str = "UPDATE session_soul SET host_task_number=max(host_task_number+1,?2) WHERE id=?1 RETURNING host_task_number";
+
+/// Descendants of every root in the JSON array, including the roots.
+pub(crate) const SESSION_DELETE_SCOPE: &str = "WITH RECURSIVE tree(id) AS (
+    SELECT s.id FROM session_soul s JOIN json_each(?1) root ON root.value=s.id UNION
+    SELECT s.id FROM tree t JOIN session_state st ON st.session_soul_id=t.id
+    JOIN session_soul s ON s.parent_state_id=st.id) SELECT id FROM tree";

@@ -53,7 +53,7 @@ export async function nativeFixture(home, {binary, packages, runtime, endpoint, 
   async function request(path, method = "GET", body, {status, sdk = false, signal} = {}) {
     const bytes = Buffer.isBuffer(body);
     const reply = await fetch(base + path,{method,signal:signal ? AbortSignal.any([signal,AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000),
-      redirect:"error",headers:{authorization:`Bearer ${token}`,"x-vis-protocol":"23",
+      redirect:"error",headers:{authorization:`Bearer ${token}`,"x-vis-protocol":"24",
         ...(sdk ? {"x-vis-client-id":lease} : {}),
         ...(body===undefined ? {} : {"content-type":bytes ? "application/octet-stream" : "application/json"})},
       body:bytes || body===undefined ? body : JSON.stringify(body)});

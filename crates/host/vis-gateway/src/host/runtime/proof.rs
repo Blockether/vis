@@ -344,7 +344,7 @@ ext.expose(greet, name="greet")
     );
     async fn call(g: &Gateway, method: &str, path: &str, lease: &str, body: Value) -> (u16, Value) {
         let mut req = Request::new(method, path).with_body(serde_json::to_vec(&body).unwrap());
-        req.headers.insert("x-vis-protocol", "23");
+        req.headers.insert("x-vis-protocol", "24");
         req.headers
             .insert("authorization", "Bearer extension-conflict-test");
         if !lease.is_empty() {

@@ -333,7 +333,9 @@ fn sse_repair_markers_keep_routing_identity() {
     .unwrap();
     let event = sse_event(&fleet.bytes);
     assert_eq!(event.id, "");
-    assert_eq!(wire::parse_json(&event.data).unwrap()["cursor"], 7);
+    let body = wire::parse_json(&event.data).unwrap();
+    assert_eq!(body["seq"], 7);
+    assert!(body.get("cursor").is_none());
     for name in ["voice.job", "speech.job"] {
         let bytes = sse::encode_job_frame(name, &json!({"id":"job-1","is_done":true,"text":large}))
             .unwrap();

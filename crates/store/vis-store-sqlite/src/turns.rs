@@ -285,13 +285,48 @@ fn full_turns(db: &Connection, sql: &str, params: impl rusqlite::Params) -> Resu
     Ok(turns)
 }
 
+/// The newest turn IDs of a session, oldest first, along its branch chain.
+fn recent_turn_ids(db: &Connection, id: &str, limit: i64) -> Result<Vec<String>> {
+    let mut turns = Vec::new();
+    let mut remaining = limit.max(0);
+    let mut state = one(db, sql::LATEST_STATE, [id], |r| r.get::<_, String>(0))?;
+    while let Some(current) = state.filter(|_| remaining > 0) {
+        let chunk = rows(
+            db,
+            "SELECT q.id FROM session_turn_soul q WHERE q.session_state_id=?1
+             AND EXISTS (SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id=q.id)
+             ORDER BY q.position DESC LIMIT ?2",
+            params![&current, remaining],
+            |r| r.get::<_, String>(0),
+        )?;
+        remaining = remaining.saturating_sub(i64::try_from(chunk.len()).unwrap_or(i64::MAX));
+        turns.extend(chunk);
+        if remaining == 0 {
+            break;
+        }
+        state = one(
+            db,
+            "SELECT parent_state_id FROM session_state WHERE id=?1",
+            [&current],
+            |r| r.get(0),
+        )?
+        .flatten();
+    }
+    turns.reverse();
+    Ok(turns)
+}
+
+const ACTIVE_TURN: &str = "SELECT 1
+    FROM session_turn_state r INDEXED BY idx_session_turn_state_running
+    CROSS JOIN session_turn_soul q ON q.id=r.session_turn_soul_id
+    CROSS JOIN session_state x ON x.id=q.session_state_id
+    WHERE r.status='running' AND x.session_soul_id=?1
+      AND NOT EXISTS (SELECT 1 FROM session_turn_state s
+          WHERE s.session_turn_soul_id=r.session_turn_soul_id AND s.version>r.version)
+    LIMIT 1";
+
 pub(crate) fn require_idle(db: &Connection, session: &str) -> Result<()> {
-    let active = one(
-        db,
-        "SELECT 1 FROM session_state x JOIN session_turn_soul q ON x.id=q.session_state_id JOIN session_turn_state s ON s.id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1) WHERE x.session_soul_id=?1 AND s.status='running' LIMIT 1",
-        [session],
-        |r| r.get::<_, i64>(0),
-    )?;
+    let active = one(db, ACTIVE_TURN, [session], |r| r.get::<_, i64>(0))?;
     if active.is_some() {
         return Err(Error::Invalid("turn-already-running"));
     }
@@ -444,6 +479,11 @@ impl SqliteStore {
             }
             Ok(result)
         })
+    }
+
+    /// Read the transcript tail without counting all of its turns.
+    pub fn session_recent_turn_ids(&self, id: &str, limit: i64) -> Result<Vec<String>> {
+        self.read(|db| recent_turn_ids(db, id, limit))
     }
 
     pub fn session_turn_window(
@@ -758,5 +798,40 @@ mod prompt_queries {
             500
         );
         assert_eq!(early, measure());
+    }
+
+    #[test]
+    fn idle_check_skips_settled_turns_and_older_running_attempts() {
+        let store = SqliteStore::memory().unwrap();
+        store.write(|db| {
+            db.execute_batch(
+                "INSERT INTO session_soul(id,created_at) VALUES('session',0);
+                INSERT INTO workspace(id,repo_id,root,created_at) VALUES('work','repo','/',0);
+                INSERT INTO session_state(id,session_soul_id,workspace_id,version,created_at)
+                VALUES('branch','session','work',0,0);
+                INSERT INTO session_turn_soul(id,session_state_id,position,created_at)
+                VALUES('retried','branch',1,0);
+                INSERT INTO session_turn_state(id,session_turn_soul_id,version,status,created_at)
+                VALUES('older','retried',0,'running',0),('current','retried',1,'done',0);",
+            )?;
+            let vm_steps = |db: &Connection| -> Result<i32> {
+                let mut stmt = db.prepare(ACTIVE_TURN)?;
+                assert!(!stmt.exists(["session"])?);
+                Ok(stmt.get_status(VmStep))
+            };
+            let before = vm_steps(db)?;
+            db.execute_batch(
+                "WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i+1 FROM n WHERE i<600)
+                INSERT INTO session_turn_soul(id,session_state_id,position,created_at)
+                SELECT 'turn-'||i,'branch',i,0 FROM n;
+                INSERT INTO session_turn_state(id,session_turn_soul_id,version,status,created_at)
+                SELECT 'settled-'||position,id,0,'done',0 FROM session_turn_soul WHERE position>=2;",
+            )?;
+            assert_eq!(before, vm_steps(db)?);
+            require_idle(db, "session")?;
+            db.execute("UPDATE session_turn_state SET status='running' WHERE id='current'", [])?;
+            assert!(matches!(require_idle(db, "session"), Err(Error::Invalid("turn-already-running"))));
+            Ok(())
+        }).unwrap();
     }
 }

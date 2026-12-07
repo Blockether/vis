@@ -80,16 +80,18 @@ impl FileJournal {
         let output = dir.clone();
         tokio::spawn(async move {
             let mut batch = Vec::with_capacity(WRITER_BATCH);
+            let mut open = Appenders::default();
             while queue.recv_many(&mut batch, WRITER_BATCH).await != 0 {
                 let output = output.clone();
                 let producer = producer.clone();
-                batch = task::spawn_blocking(move || {
+                (batch, open) = task::spawn_blocking(move || {
                     for work in batch.drain(..) {
                         match work {
                             WriteWork::Row(row) => {
-                                let written =
-                                    write_event(&output, &row.event, &producer, pid, row.stored)
-                                        .is_ok();
+                                let written = write_event(
+                                    &output, &row.event, &producer, pid, row.stored, &mut open,
+                                )
+                                .is_ok();
                                 if let Some(gateway) = output.parent() {
                                     markers::update(gateway, &row.event, pid, written, pid_alive);
                                 }
@@ -98,14 +100,15 @@ impl FileJournal {
                                 }
                             }
                             WriteWork::Forget(sid, done) => {
+                                open.forget(&sid);
                                 let _ = done.send(remove_session(&output, &sid));
                             }
                         }
                     }
-                    batch
+                    (batch, open)
                 })
                 .await
-                .unwrap_or_else(|_| Vec::with_capacity(WRITER_BATCH));
+                .unwrap_or_else(|_| (Vec::with_capacity(WRITER_BATCH), Appenders::default()));
             }
         });
         Self {
@@ -154,6 +157,25 @@ impl FileJournal {
         .await
     }
 
+    /// Look up a large frame after it leaves the in-memory ring. A blocked
+    /// read keeps its slot until the blocking closure returns.
+    pub fn attach_reader(&self) -> vis_events::AttachReader {
+        let dir = self.dir.clone();
+        std::rc::Rc::new(move |read, permit| {
+            // Snapshots use the complete rows in the in-memory ring.
+            let vis_events::AttachRead::Reference { sid, seq } = read else {
+                return None;
+            };
+            let dir = dir.clone();
+            Some(Box::pin(async move {
+                task::spawn_blocking(move || read_reference(&dir, &sid, seq, &permit))
+                    .await
+                    .ok()
+                    .flatten()
+            }))
+        })
+    }
+
     pub async fn sessions(&self) -> Result<Vec<String>, JournalError> {
         let dir = self.dir.clone();
         blocking(move || {
@@ -189,6 +211,39 @@ impl FileJournal {
             .map_err(|e| JournalError(e.to_string()))?
             .map_err(|e| JournalError(e.to_string()))
     }
+}
+
+/// Find one journal row of a session. Stop when the permit is cancelled.
+fn read_reference(
+    dir: &Path,
+    sid: &str,
+    seq: u64,
+    permit: &vis_events::AttachReadPermit,
+) -> Option<Vec<Event>> {
+    if permit.cancelled() {
+        return None;
+    }
+    let base = session_base(dir, sid).ok()?;
+    let file = File::open(base.with_extension("ndjson")).ok()?;
+    let size = file.metadata().ok()?.len();
+    if size > MAX_JOURNAL_BYTES || permit.cancelled() {
+        return None;
+    }
+    let mut reader = BufReader::new(file.take(size));
+    let mut line = Vec::new();
+    while !permit.cancelled() {
+        line.clear();
+        if reader.read_until(b'\n', &mut line).ok()? == 0 || !line.ends_with(b"\n") {
+            break;
+        }
+        if let Some(record) = JournalRecord::from_line(&line)
+            && record.event.seq() == seq
+            && record.event.sid() == sid
+        {
+            return Some(vec![record.event]);
+        }
+    }
+    None
 }
 
 impl Journal for FileJournal {
@@ -417,20 +472,93 @@ fn read_open_snapshot(
     Ok(JournalSnapshot::new(identity, bytes))
 }
 
+/// Journal files that the writer task keeps open between rows. Only that task
+/// appends to a journal, so a file with the expected length and a name can
+/// take the next row without a new open and a tail check.
+#[derive(Debug, Default)]
+struct Appenders(HashMap<String, Appender>);
+
+#[derive(Debug)]
+#[cfg_attr(
+    not(unix),
+    expect(dead_code, reason = "only Unix reports a removed open file")
+)]
+struct Appender {
+    file: File,
+    len: u64,
+}
+
+/// Open journals kept by the writer task. Older sessions open their file again.
+const APPENDERS: usize = 32;
+
+impl Appenders {
+    fn forget(&mut self, sid: &str) {
+        self.0.remove(sid);
+    }
+
+    /// Append to a kept file. Return `None` if the file must be opened again.
+    #[cfg(unix)]
+    fn append(&mut self, sid: &str, row: &[u8]) -> Option<io::Result<()>> {
+        use std::os::unix::fs::{FileExt, MetadataExt};
+        let kept = self.0.get_mut(sid)?;
+        let current = kept.file.metadata().ok().filter(|meta| {
+            // A removed or replaced journal has no name. Another writer changes the length.
+            meta.nlink() != 0 && meta.len() == kept.len && kept.len <= MAX_JOURNAL_BYTES
+        });
+        let Some(end) = current
+            .and_then(|_| u64::try_from(row.len()).ok())
+            .and_then(|row| kept.len.checked_add(row))
+        else {
+            self.0.remove(sid);
+            return None;
+        };
+        let result = kept.file.write_all_at(row, kept.len);
+        if result.is_ok() {
+            kept.len = end;
+        } else {
+            self.0.remove(sid);
+        }
+        Some(result)
+    }
+
+    #[cfg(not(unix))]
+    fn append(&mut self, _: &str, _: &[u8]) -> Option<io::Result<()>> {
+        // `keep` stores no appender on this platform.
+        debug_assert!(self.0.is_empty());
+        None
+    }
+
+    fn keep(&mut self, sid: &str, file: File, len: u64) {
+        if !cfg!(unix) {
+            return;
+        }
+        if self.0.len() >= APPENDERS && !self.0.contains_key(sid) {
+            self.0.clear();
+        }
+        self.0.insert(sid.to_owned(), Appender { file, len });
+    }
+}
+
 fn write_event(
     dir: &Path,
     event: &Event,
     producer: &str,
     pid: i64,
     stored: bool,
+    open: &mut Appenders,
 ) -> io::Result<()> {
     let base = session_base(dir, event.sid())?;
-    fs::create_dir_all(dir)?;
-    let file = base.with_extension("ndjson");
     let row = JournalRecord::encode(event, producer, pid, stored);
     if event.name() == "turn.started" {
-        return rotate(&file, &[], &row);
+        open.forget(event.sid());
+        fs::create_dir_all(dir)?;
+        return rotate(&base.with_extension("ndjson"), &[], &row);
     }
+    if let Some(result) = open.append(event.sid(), &row) {
+        return result;
+    }
+    fs::create_dir_all(dir)?;
+    let file = base.with_extension("ndjson");
     let mut handle = OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -451,7 +579,14 @@ fn write_event(
         handle.set_len(complete)?;
     }
     handle.seek(SeekFrom::Start(complete))?;
-    handle.write_all(&row)
+    handle.write_all(&row)?;
+    if let Some(end) = u64::try_from(row.len())
+        .ok()
+        .and_then(|row| complete.checked_add(row))
+    {
+        open.keep(event.sid(), handle, end);
+    }
+    Ok(())
 }
 
 fn complete_length(file: &mut File, len: u64) -> io::Result<u64> {

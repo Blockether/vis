@@ -6,31 +6,31 @@
   Y├──────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
    │ >                                                                                                            │
   │├──────────────────────────────────────────────────────────────────┬───────────────────────────────────────────┤
-   │ 12-06 01:55 / IDLE / Review set 24                             │ │ Report review                             │
-   │ 12-06 01:55 / IDLE / Review set 23                             │ │                                           │
-  V│ 12-06 01:55 / IDLE / Review set 22                             │ │ You  12-06 01:55                          │
-   │ 12-06 01:55 / IDLE / Review set 21                             │ │ Check the sample reports.                 │
-  T│ 12-06 01:55 / IDLE / Review set 20                             │ │                                           │
-   │ 12-06 01:55 / IDLE / Review set 19                             │ │ Vis                                       │
-   │ 12-06 01:55 / IDLE / Review set 18                             │ │ The sample reports are ready for review.  │
-   │ 12-06 01:55 / IDLE / Review set 17                             │ │                                           │
-   │ 12-06 01:55 / IDLE / Review set 16                             │ │                                           │
-   │ 12-06 01:55 / IDLE / Review set 15                             │ │                                           │
-   │ 12-06 01:55 / IDLE / Review set 14                             │ │                                           │
-   │ 12-06 01:55 / IDLE / Review set 13                             │ │                                           │
-   │ 12-06 01:55 / IDLE / Review set 12                             │ │                                           │
-   │ 12-06 01:55 / IDLE / Review set 11                             │ │                                           │
-   │ 12-06 01:55 / IDLE / Review set 10                             │ │                                           │
-   │ 12-06 01:55 / IDLE / Review set 09                             │ │                                           │
-   │ 12-06 01:55 / IDLE / Review set 08                             │ │                                           │
-   │ 12-06 01:55 / IDLE / Review set 07                             │ │                                           │
-   │ 12-06 01:55 / IDLE / Review set 06                             │ │                                           │
-   │ 12-06 01:55 / IDLE / Review set 05                             │ │                                           │
-   │ 12-06 01:55 / IDLE / Review set 04                             │ │                                           │
-   │ 12-06 01:55 / IDLE / Review set 03                             │ │                                           │
-   │ 12-06 01:55 / IDLE / Review set 02                             │ │                                           │
- ┌─│ 12-06 01:55 / IDLE / Review set 01                             │ │                                           │  ─┐
- │ │ 12-06 01:55 / IDLE / Report review                             █ │                                           │   │
+   │ 12-06 05:36 / IDLE / Review set 24                             │ │ Report review                             │
+   │ 12-06 05:36 / IDLE / Review set 23                             │ │                                           │
+  V│ 12-06 05:36 / IDLE / Review set 22                             │ │ You  12-06 05:36                          │
+   │ 12-06 05:36 / IDLE / Review set 21                             │ │ Check the sample reports.                 │
+  T│ 12-06 05:36 / IDLE / Review set 20                             │ │                                           │
+   │ 12-06 05:36 / IDLE / Review set 19                             │ │ Vis                                       │
+   │ 12-06 05:36 / IDLE / Review set 18                             │ │ The sample reports are ready for review.  │
+   │ 12-06 05:36 / IDLE / Review set 17                             │ │                                           │
+   │ 12-06 05:36 / IDLE / Review set 16                             │ │                                           │
+   │ 12-06 05:36 / IDLE / Review set 15                             │ │                                           │
+   │ 12-06 05:36 / IDLE / Review set 14                             │ │                                           │
+   │ 12-06 05:36 / IDLE / Review set 13                             │ │                                           │
+   │ 12-06 05:36 / IDLE / Review set 12                             │ │                                           │
+   │ 12-06 05:36 / IDLE / Review set 11                             │ │                                           │
+   │ 12-06 05:36 / IDLE / Review set 10                             │ │                                           │
+   │ 12-06 05:36 / IDLE / Review set 09                             │ │                                           │
+   │ 12-06 05:36 / IDLE / Review set 08                             │ │                                           │
+   │ 12-06 05:36 / IDLE / Review set 07                             │ │                                           │
+   │ 12-06 05:36 / IDLE / Review set 06                             │ │                                           │
+   │ 12-06 05:36 / IDLE / Review set 05                             │ │                                           │
+   │ 12-06 05:36 / IDLE / Review set 04                             │ │                                           │
+   │ 12-06 05:36 / IDLE / Review set 03                             │ │                                           │
+   │ 12-06 05:36 / IDLE / Review set 02                             │ │                                           │
+ ┌─│ 12-06 05:36 / IDLE / Review set 01                             │ │                                           │  ─┐
+ │ │ 12-06 05:36 / IDLE / Report review                             █ │                                           │   │
  └─├──────────────────────────────────────────────────────────────────┴───────────────────────────────────────────┤  ─┘
    │ ↑/↓ move  ·  Enter open  ·  C-n new  ·  C-f fork  ·  C-s star  ·  C-d delete  ·  C-x export  ·  C-b project  │
 ───└──────────────────────────────────────────────────────────────────────────────────────────────────────────────┘  ───

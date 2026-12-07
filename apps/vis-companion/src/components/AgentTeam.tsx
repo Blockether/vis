@@ -943,9 +943,9 @@ const NO_SUBSCRIPTION = () => () => {};
 
 /**
  * One reader for a session's subagents. It reads nothing from the gateway. The
- * `subscription.ready` frame of each stream connect gives the whole team of `sid`, and each
+ * `session.detail` frame of each stream connect gives the whole team of `sid`, and each
  * `session.team_updated` after it changes rows; the session hub keeps both. Before the first
- * ready frame, the last team that this device knew stands in. The rows of the transcript turns
+ * detail frame, the last team that this device knew stands in. The rows of the transcript turns
  * (`stored`) are under them, so a team of an older turn still shows. A newer source replaces
  * the row of an older one. `clocks` has the stored clock of each team by leader turn: the clocks
  * of the transcript turns (`storedTimes`), then the clocks of the stream over them. The row of a

@@ -7,9 +7,9 @@
     Container_Boundary(c1, "Internet Banking") {
         Container(spa, "Single-Page App", "JavaScript, Angular", "Provides all the Internet banking functionality to customers via their web browser")
         Container_Ext(mobile_app, "Mobile App", "C#, Xamarin", "Provides a limited subset of the Internet banking functionality to customers via their mobile device")
-        Container(web_app, "Web Application", "Java, Spring MVC", "Delivers the static content and the Internet banking SPA")
+        Container(web_app, "Web Application", "Rust, Axum, HTTP", "Delivers the static content and the Internet banking SPA")
         ContainerDb(database, "Database", "SQL Database", "Stores user registration information, hashed auth credentials, access logs, etc.")
-        ContainerDb_Ext(backend_api, "API Application", "Java, Docker Container", "Provides Internet banking functionality via API")
+        ContainerDb_Ext(backend_api, "API Application", "Rust, Docker Container", "Provides Internet banking functionality via API")
 
     }
 

@@ -1,0 +1,95 @@
+# Open scoped settings and the two focused global views.
+clock 1796527200000
+wait-text "Scratch pad" 120000
+wait-idle 650
+keys C-x p
+wait-text "Command Palette" 15000
+keys "Session settings"
+wait-text "Settings for this session only" 15000
+wait-idle 500
+keys Enter
+wait-text "Session settings:" 15000
+wait-idle 650
+snap palette-session-settings
+keys Esc
+wait-idle 650
+paste "/session-settings "
+keys Enter
+wait-text "Session settings:" 15000
+wait-idle 650
+snap slash-session-settings
+keys Esc
+wait-idle 650
+paste "/project-settings "
+keys Enter
+wait-text "Project settings: Sample project" 15000
+wait-idle 650
+snap slash-project-settings
+keys Esc
+wait-idle 650
+paste "/group-settings "
+keys Enter
+wait-text "This session has no group" 15000
+tick 250
+snap slash-group-settings-no-group
+tick 10001
+wait-gone "This session has no group" 15000
+wait-idle 650
+paste "/providers "
+keys Enter
+wait-text "No providers yet" 15000
+wait-idle 650
+snap slash-providers
+keys Esc
+wait-idle 650
+paste "/mcp "
+keys Enter
+wait-text "MCP servers" 15000
+wait-idle 650
+snap slash-mcp
+keys Esc
+wait-idle 650
+keys C-x p
+wait-text "Command Palette" 15000
+keys "Project settings"
+wait-text "Settings for this project" 15000
+wait-idle 500
+keys Enter
+wait-text "Project settings: Sample project" 15000
+wait-idle 650
+snap palette-project
+keys Esc
+wait-idle 650
+keys C-x p
+wait-text "Command Palette" 15000
+keys "Group settings"
+wait-text "Settings for this session group" 15000
+wait-idle 500
+keys Enter
+wait-text "This session has no group" 15000
+tick 250
+snap palette-group-no-group
+tick 10001
+wait-gone "This session has no group" 15000
+wait-idle 650
+keys C-x p
+wait-text "Command Palette" 15000
+keys "Providers"
+wait-text "Add model providers and sign in" 15000
+wait-idle 500
+keys Enter
+wait-text "No providers yet" 15000
+wait-idle 650
+snap palette-providers
+keys Esc
+wait-idle 650
+keys C-x p
+wait-text "Command Palette" 15000
+keys "MCP Servers"
+wait-text "Add, start and stop MCP servers" 15000
+wait-idle 500
+keys Enter
+wait-text "MCP servers" 15000
+wait-idle 650
+snap palette-mcp
+keys Esc

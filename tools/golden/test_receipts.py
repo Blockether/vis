@@ -63,7 +63,7 @@ class ReceiptTest(unittest.TestCase):
 
     def test_sdk_report_counts_and_rejects_missing_or_duplicate_cases(self):
         suite = ET.Element("testsuite")
-        for index in range(64):
+        for index in range(65):
             case = ET.SubElement(suite, "testcase", {
                 "classname": "tests.test_engine" if index < 30 else "tests.test_local",
                 "name": f"test_{index}",
@@ -74,11 +74,11 @@ class ReceiptTest(unittest.TestCase):
             report = Path(temp) / "report.xml"
             ET.ElementTree(suite).write(report)
             result = RECEIPTS["sdk_results"](report)
-            self.assertEqual(result["counts"], {"pass": 62, "error": 0, "failure": 1, "skipped": 1})
-            self.assertEqual(result["tests"]["tests.test_local::test_63"], "failure")
+            self.assertEqual(result["counts"], {"pass": 63, "error": 0, "failure": 1, "skipped": 1})
+            self.assertEqual(result["tests"]["tests.test_local::test_64"], "failure")
             suite.remove(case)
             ET.ElementTree(suite).write(report)
-            with self.assertRaisesRegex(ValueError, "all 64 tests"):
+            with self.assertRaisesRegex(ValueError, "all 65 tests"):
                 RECEIPTS["sdk_results"](report)
             suite.append(suite[0])
             ET.ElementTree(suite).write(report)

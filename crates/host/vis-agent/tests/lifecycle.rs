@@ -90,6 +90,8 @@ impl World {
             .env("USERPROFILE", self.home())
             .env("LOCALAPPDATA", self.root.join("local"))
             .env("VIS_AGENT_RELEASES", &self.releases)
+            .env("VIS_DESKTOP_RELEASES", self.root.join("desktop-releases"))
+            .env("VIS_APPLICATIONS_DIR", self.root.join("apps"))
             .env("SHELL", "/bin/bash")
             .env_remove("VIS_HOME")
             .env_remove("VIS_INSTALL_DIR")
@@ -440,7 +442,7 @@ fn keep_data_uninstall_and_a_fresh_path_entry() {
     }
 }
 
-/// The dev track builds `main` with Cargo. A local Git repository with a small
+/// The dev track builds `vis1` with Cargo. A local Git repository with a small
 /// `vis-agent` package stands in for the gateway source.
 #[test]
 fn dev_track_builds_from_source() {
@@ -475,7 +477,7 @@ fn dev_track_builds_from_source() {
             .unwrap();
         assert!(status.success(), "git {args:?}");
     };
-    git(&["init", "-q", "-b", "main"]);
+    git(&["init", "-q", "-b", "vis1"]);
     assert!(
         Command::new("cargo")
             .arg("generate-lockfile")
@@ -525,4 +527,163 @@ fn dev_track_builds_from_source() {
     // The command is now the dev build; the bootstrap switches back.
     world.ok(&bootstrap, &["rollback"]);
     assert_eq!(world.command_marker(), "0.1.0");
+}
+
+/// The asset platform of this computer, as the Vis releases name it.
+#[cfg(unix)]
+fn desktop_platform() -> (&'static str, &'static str) {
+    if cfg!(target_os = "macos") {
+        ("macos-universal", "dmg")
+    } else if cfg!(target_arch = "aarch64") {
+        ("linux-arm64", "AppImage")
+    } else {
+        ("linux-x64", "AppImage")
+    }
+}
+
+#[cfg(unix)]
+impl World {
+    /// Publish a fake desktop release `v<version>` of the Vis repository.
+    fn desktop_release(&self, version: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let (platform, extension) = desktop_platform();
+        let out = self
+            .root
+            .join("desktop-releases")
+            .join(format!("v{version}"));
+        fs::create_dir_all(&out).unwrap();
+        let asset = out.join(format!("vis-companion-{version}-{platform}.{extension}"));
+        // The app writes its arguments to VIS_TEST_MARKER and stops.
+        let script = format!("#!/bin/sh\necho \"desktop {version} $*\" > \"$VIS_TEST_MARKER\"\n");
+        if extension == "dmg" {
+            let stage = self.root.join("stage").join(format!("desktop-{version}"));
+            let macos = stage.join("Vis.app/Contents/MacOS");
+            fs::create_dir_all(&macos).unwrap();
+            fs::write(macos.join("pake-vis"), &script).unwrap();
+            fs::set_permissions(macos.join("pake-vis"), fs::Permissions::from_mode(0o755)).unwrap();
+            fs::write(
+                stage.join("Vis.app/Contents/Info.plist"),
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\
+                 <key>CFBundleIdentifier</key><string>com.blockether.viscompanion.desktop</string>\
+                 <key>CFBundleExecutable</key><string>pake-vis</string></dict></plist>\n",
+            )
+            .unwrap();
+            let status = Command::new("hdiutil")
+                .args([
+                    "create",
+                    "-quiet",
+                    "-ov",
+                    "-format",
+                    "UDZO",
+                    "-volname",
+                    "Vis",
+                    "-srcfolder",
+                ])
+                .arg(&stage)
+                .arg(&asset)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        } else {
+            fs::write(&asset, &script).unwrap();
+        }
+        let name = asset.file_name().unwrap().to_string_lossy().into_owned();
+        fs::write(
+            out.join("SHA256SUMS"),
+            format!("{}  {name}\n", sha256(&asset)),
+        )
+        .unwrap();
+        fs::write(
+            self.root.join("desktop-releases/latest"),
+            format!("v{version}\n"),
+        )
+        .unwrap();
+        out
+    }
+
+    fn desktop_dir(&self) -> PathBuf {
+        self.vis_home()
+            .join("install/desktop")
+            .join(desktop_platform().0)
+    }
+
+    fn desktop_current(&self) -> String {
+        fs::read_to_string(self.desktop_dir().join("current"))
+            .unwrap()
+            .trim()
+            .to_owned()
+    }
+}
+
+/// The desktop component: install with the engine, refresh on update, refuse a bad
+/// checksum, open the app, and uninstall the Applications copy.
+#[cfg(unix)]
+#[test]
+fn desktop_component_installs_updates_and_opens() {
+    let world = World::new("desktop");
+    let bootstrap = PathBuf::from(env!("CARGO_BIN_EXE_vis-agent"));
+    world.release("v0.1.0", "0.1.0", COMMIT_A, "release");
+    fs::write(world.releases.join("latest"), "v0.1.0\n").unwrap();
+    fs::create_dir_all(world.root.join("apps")).unwrap();
+    world.desktop_release("0.9.1");
+    let text = world.ok(
+        &bootstrap,
+        &["install", "--components", "desktop", "--no-modify-path"],
+    );
+    assert!(text.contains("installed the desktop app: 0.9.1"), "{text}");
+    assert_eq!(world.desktop_current(), "0.9.1");
+    let mac = cfg!(target_os = "macos");
+    if mac {
+        assert!(
+            world
+                .root
+                .join("apps/Vis.app/Contents/MacOS/pake-vis")
+                .is_file()
+        );
+    }
+
+    // An engine update refreshes the app, also when the engine is current.
+    world.desktop_release("0.9.2");
+    let text = world.ok(&world.command(), &["update"]);
+    assert!(
+        text.contains("updated the desktop app: 0.9.1 -> 0.9.2"),
+        "{text}"
+    );
+    assert_eq!(world.desktop_current(), "0.9.2");
+
+    // A changed download is refused and the installed app stays.
+    let bad = world.desktop_release("0.9.3");
+    let sums = bad.join("SHA256SUMS");
+    let line = fs::read_to_string(&sums).unwrap();
+    fs::write(&sums, format!("{}{}", "0".repeat(64), &line[64..])).unwrap();
+    let text = world.ok(&world.command(), &["update"]);
+    assert!(text.contains("checksum mismatch"), "{text}");
+    assert!(text.contains("kept the installed app 0.9.2"), "{text}");
+    assert_eq!(world.desktop_current(), "0.9.2");
+
+    // Opening the app prunes the older version. Only the AppImage runs here:
+    // on macOS `open` would start a real app session.
+    if !mac {
+        let marker = world.root.join("marker");
+        let output = Command::new(world.command())
+            .args(["desktop", "--no-gateway"])
+            .env("HOME", world.home())
+            .env("VIS_DESKTOP_RELEASES", world.root.join("desktop-releases"))
+            .env("VIS_TEST_MARKER", &marker)
+            .env_remove("VIS_HOME")
+            .env_remove("VIS_GATEWAY_URL")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(fs::read_to_string(&marker).unwrap().trim(), "desktop 0.9.2");
+        assert!(!world.desktop_dir().join("0.9.1").exists());
+    }
+
+    world.ok(&world.command(), &["uninstall", "--yes"]);
+    assert!(!world.vis_home().exists());
+    assert!(!world.root.join("apps/Vis.app").exists());
 }

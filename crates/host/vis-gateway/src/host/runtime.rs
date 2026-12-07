@@ -656,7 +656,6 @@ impl Installed {
             live: live.clone(),
             folds: Rc::clone(&folds),
             bound_tools: RefCell::default(),
-            display_checked: Cell::new(false),
             fold_count: Rc::default(),
         };
         if let Some(pin) = migration {
@@ -814,8 +813,6 @@ pub(super) struct LazyWorker {
     folds: Rc<RefCell<Vec<vis_engine::fold::Intent>>>,
     fold_count: Rc<Cell<u64>>,
     bound_tools: RefCell<Object>,
-    /// The running worker already formatted the display copy of the next block.
-    display_checked: Cell<bool>,
 }
 
 impl Drop for LazyWorker {
@@ -846,20 +843,31 @@ impl Tools for LazyWorker {
     fn display_source(&self, call: &Invocation) -> LocalFuture<'_, Option<String>> {
         let source = call.source.clone();
         Box::pin(async move {
+            if source.len() > 1_048_576 {
+                return None;
+            }
             let slot = self.worker.lock().await;
-            let (worker, _) = slot.as_ref().filter(|(worker, _)| !worker.is_stopped())?;
-            worker
-                .package_capabilities()
-                .filter(|cap| cap.supports(runtime::FORMAT_SOURCE) && source.len() <= 1_048_576)?;
-            self.display_checked.set(true);
-            let reply = worker
-                .worker()
-                .request(Operation::FormatSource {
-                    source: source.clone(),
-                })
-                .await
-                .ok()?;
-            format_display_code(&source, reply)
+            if let Some((worker, _)) = slot.as_ref().filter(|(worker, _)| !worker.is_stopped()) {
+                worker
+                    .package_capabilities()
+                    .filter(|cap| cap.supports(runtime::FORMAT_SOURCE))?;
+                let reply = worker
+                    .worker()
+                    .request(Operation::FormatSource {
+                        source: source.clone(),
+                    })
+                    .await
+                    .ok()?;
+                return format_display_code(&source, reply);
+            }
+            drop(slot);
+            format::package_display(
+                &self.home,
+                &self.resources,
+                Arc::clone(&self.package),
+                source,
+            )
+            .await
         })
     }
     fn run(&self, call: Invocation) -> LocalFuture<'_, ToolResult> {
@@ -927,12 +935,6 @@ impl LazyWorker {
                     return Ok(failed(fault.message));
                 }
             }
-            let display_source = worker
-                .package_capabilities()
-                .filter(|cap| {
-                    cap.supports(runtime::FORMAT_SOURCE) && call.source.len() <= 1_048_576
-                })
-                .map(|_| call.source.clone());
             if let Some(cap) = worker.package_capabilities()
                 && cap.supports(runtime::SESSION_CONTEXT)
                 && let Err(error) = self.refresh_session_context(worker, &call).await
@@ -948,20 +950,6 @@ impl LazyWorker {
             result.fold_count = self.fold_count.replace(0);
             self.extensions.clear_activity();
             drop(owner);
-            // A cold worker did not format the block before it ran. Do it here.
-            if !self.display_checked.replace(false)
-                && !result.fatal
-                && result.display_code.is_none()
-                && let Some(source) = display_source
-            {
-                result.display_code = format::package_display(
-                    &self.home,
-                    &self.resources,
-                    Arc::clone(&self.package),
-                    source,
-                )
-                .await;
-            }
             if !result.fatal
                 && let (Some(format), Some(cap)) =
                     (self.state_format(), worker.package_capabilities())

@@ -17,16 +17,17 @@ use std::{
     task::{Context, Poll},
 };
 use vis_codec::sse;
-use vis_events::{
-    JobKind, Replay, Sleep, Sse, StreamClock, StreamOptions, session_cursors, session_id,
-    since_cursor,
-};
+use vis_events::{JobKind, Sleep, Sse, StreamClock, StreamOptions, session_id, since_cursor};
 
+mod attach;
 mod signals;
+
 pub use signals::ExtensionSignalOwner;
 pub(crate) use signals::Subscriptions;
 
 pub(crate) const ROUTES: &[(Method, &str, Handler)] = &[
+    (Method::Get, "/v1/attach", attach::open),
+    (Method::Post, "/v1/attach/:stream_id", attach::control),
     (Method::Get, "/v1/events", events),
     (Method::Post, "/v1/notifications", signals::notify),
     (Method::Get, "/v1/sessions/:sid/events-since", events_since),
@@ -150,6 +151,10 @@ impl StreamClock for EventClock {
         self.0.wall_ms()
     }
 
+    fn monotonic_ms(&self) -> u64 {
+        self.0.monotonic_ms()
+    }
+
     fn sleep(&self, ms: u64) -> Sleep {
         let clock = self.0.clone();
         let until = clock.monotonic_ms().saturating_add(ms);
@@ -158,14 +163,6 @@ impl StreamClock for EventClock {
                 .sleep(until.saturating_sub(clock.monotonic_ms()))
                 .await
         })
-    }
-}
-
-fn replay(request: &Request) -> Replay {
-    if request.query_str("replay").as_deref() == Some("full") {
-        Replay::Full
-    } else {
-        Replay::Settled
     }
 }
 
@@ -181,6 +178,29 @@ fn raw_query(request: &Request, name: &str) -> Option<String> {
                 .then(|| crate::http::decode(value, true))
                 .flatten()
         })
+}
+
+fn raw_cursor(request: &Request) -> Option<(String, i64)> {
+    let target = request.query_str("sids")?;
+    let (sid, after) = target
+        .split_once(':')
+        .map_or((target.as_str(), None), |(sid, after)| (sid, Some(after)));
+    if sid.len() != 36 || !sid.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+        return None;
+    }
+    let sid = session_id(sid)?;
+    if after.is_some_and(|value| {
+        let digits = value.strip_prefix('-').unwrap_or(value);
+        digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit())
+    }) {
+        return None;
+    }
+    let after = request
+        .headers
+        .get("last-event-id")
+        .and_then(|value| value.trim().parse::<i64>().ok())
+        .or_else(|| after.map_or(Some(0), |value| value.parse().ok()))?;
+    (after >= 0).then_some((sid, after))
 }
 
 pub(super) fn no_caller() -> ApiError {
@@ -199,7 +219,6 @@ impl Gateway {
         &self,
         sid: &str,
         cursor: i64,
-        replay: Replay,
     ) -> Result<ByteStream, ApiError> {
         if !self.services().events.load_session(sid).await? {
             return Err(unknown_session(Some(sid)));
@@ -207,9 +226,9 @@ impl Gateway {
         let clock = Rc::new(EventClock(self.ports().clock.clone()));
         let subscription =
             self.events()
-                .subscribe(&[(sid.to_owned(), cursor)], false, replay, clock.wall_ms());
+                .subscribe_raw((sid.to_owned(), cursor), clock.wall_ms(), None);
         self.flush_session_notices(sid, clock.wall_ms()).await?;
-        Ok(Box::pin(Sse::new(subscription, clock)))
+        Ok(Box::pin(Sse::raw(subscription, clock)))
     }
 
     async fn flush_session_notices(&self, sid: &str, stamp: u64) -> Result<(), ApiError> {
@@ -255,49 +274,37 @@ pub fn events<'a>(
                 "The host needs a topic",
             ));
         }
-        let scope = request.query_str("scope");
-        let fleet_only = scope.as_deref() == Some("fleet");
-        let fleet = fleet_only || scope.as_deref() == Some("both");
-        let pairs = if fleet_only {
-            Vec::new()
-        } else {
-            session_cursors(
-                request.query_str("sids").as_deref(),
-                request.headers.get("last-event-id"),
-            )
-        };
-        if !fleet_only && pairs.is_empty() {
-            return Err(ApiError::new(400, "bad-request", "no valid sids"));
+        if request.query_raw("scope").is_some()
+            || request.query_raw("session").is_some()
+            || request
+                .query_str("replay")
+                .is_some_and(|value| value != "full")
+        {
+            return Err(ApiError::new(
+                400,
+                "bad-request",
+                "Only one raw session stream is supported.",
+            ));
         }
-        for (sid, _) in &pairs {
-            if !gw.services().events.load_session(sid).await? {
-                gw.events().forget(sid);
-            }
+        let (sid, cursor) = raw_cursor(request).ok_or_else(|| {
+            ApiError::new(
+                400,
+                "bad-request",
+                "Supply one session id and a nonnegative cursor.",
+            )
+        })?;
+        let service = &gw.services().events;
+        if !service.load_session(&sid).await? {
+            gw.events().forget(&sid);
         }
         let clock = Rc::new(EventClock(gw.ports().clock.clone()));
-        let producers = gw.services().events.sources();
-        let registry = gw.views().clone();
         let stamp = clock.wall_ms();
-        let subscription = gw.events().subscribe_client(
-            &pairs,
-            fleet,
-            replay(request),
-            stamp,
-            request.headers.get("x-vis-client-id"),
-        );
-        for (sid, _) in &pairs {
-            gw.flush_session_notices(sid, stamp).await?;
-        }
-        let mut stream = Sse::new(subscription, clock).with_options(
-            StreamOptions {
-                fleet_only,
-                elide_app_patches: request.query_str("app_patches").as_deref() == Some("elided"),
-                summarize_app_opens: request.query_str("app_opens").as_deref() == Some("summary"),
-            },
-            Rc::new(move |sid, id| {
-                registry.is_app(sid, id) || producers.as_ref().is_some_and(|p| p.is_app(sid, id))
-            }),
-        );
+        let client = request.headers.get("x-vis-client-id");
+        let subscription = gw
+            .events()
+            .subscribe_raw((sid.clone(), cursor), stamp, client);
+        gw.flush_session_notices(&sid, stamp).await?;
+        let mut stream = Sse::raw(subscription, clock);
         if ["cf-ray", "cf-connecting-ip", "x-forwarded-for", "via"]
             .iter()
             .any(|name| request.headers.get(name).is_some())
@@ -315,10 +322,26 @@ pub fn events_since<'a>(
 ) -> LocalBoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
         let sid = parse_path_sid(params.get("sid"))?;
-        let snapshot = request.query_str("snapshot").as_deref() == Some("true");
         let tasks = request.query_str("tasks").as_deref() == Some("true");
+        let cursor = since_cursor(
+            request.headers.get("last-event-id"),
+            raw_query(request, "cursor").as_deref(),
+        );
+        if request.query_raw("snapshot").is_some()
+            || (!tasks
+                && (cursor < 0
+                    || request
+                        .query_str("replay")
+                        .is_some_and(|value| value != "full")))
+        {
+            return Err(ApiError::new(
+                400,
+                "bad-request",
+                "The replay parameters are not valid.",
+            ));
+        }
         let service = &gw.services().events;
-        let known = if snapshot || tasks {
+        let known = if tasks {
             service.load_session(&sid).await?
         } else {
             service.session_exists(&sid).await?
@@ -327,22 +350,14 @@ pub fn events_since<'a>(
             return Err(unknown_session(params.get("sid")));
         }
         let ts = gw.ports().clock.wall_ms();
-        let cursor = since_cursor(
-            request.headers.get("last-event-id"),
-            raw_query(request, "cursor").as_deref(),
-        );
-        let page = if snapshot {
-            gw.events().snapshot(&sid, ts)
-        } else if tasks {
+        let page = if tasks {
             gw.events().tasks_since(&sid, cursor, ts)
         } else {
-            gw.events()
-                .since(&sid, cursor, replay(request), ts)
-                .or_else(|| {
-                    let empty = vis_events::Hub::default();
-                    empty.ensure_session(&sid, 0);
-                    empty.since(&sid, cursor, replay(request), ts)
-                })
+            gw.events().raw_since(&sid, cursor, ts).or_else(|| {
+                let empty = vis_events::Hub::default();
+                empty.ensure_session(&sid, 0);
+                empty.raw_since(&sid, cursor, ts)
+            })
         }
         .ok_or_else(|| unknown_session(params.get("sid")))?;
         let bytes = vis_codec::wire::canonical_json_str(&page.into_wire()).into_bytes();
@@ -755,5 +770,29 @@ impl Stream for GzipStream {
         let bytes = self.compress(next.as_deref().unwrap_or_default(), next.is_none());
         self.ended |= bytes.is_none();
         Poll::Ready(bytes)
+    }
+}
+
+#[cfg(test)]
+mod raw_tests {
+    use super::*;
+
+    #[test]
+    fn raw_cursor_requires_one_sid_and_a_nonnegative_cursor() {
+        let sid = "00000000-0000-0000-0000-000000000001";
+        let request = |target: &str| Request::new("GET", &format!("/v1/events?{target}"));
+        let mut valid = request(&format!("sids={sid}:-1"));
+        assert_eq!(raw_cursor(&valid), None);
+        valid.headers.insert("last-event-id", " 4 ");
+        assert_eq!(raw_cursor(&valid), Some((sid.into(), 4)));
+        for query in [
+            "".to_owned(),
+            format!("sids={sid},{sid}"),
+            format!("sids={sid}:bad"),
+        ] {
+            let mut invalid = request(&query);
+            invalid.headers.insert("last-event-id", "4");
+            assert_eq!(raw_cursor(&invalid), None);
+        }
     }
 }

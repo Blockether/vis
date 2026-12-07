@@ -27,10 +27,10 @@ Install a release on the computer that runs the agent. The Python SDK can downlo
 for a private client, but a service needs its own installation:
 
 ```bash
-python3 install.sh --edition vis-micro
+curl -fsSL https://raw.githubusercontent.com/Blockether/vis/vis1/install.sh | sh
 ```
 
-The installer puts `vis-agent` and its runtime in `~/.local/bin`. Add that directory to `PATH`
+The installer puts the `vis-agent` command in `~/.local/bin` and the runtime in `~/.vis/install`. Add that directory to `PATH`
 if needed and run `vis-agent --version`. To check platform support,
 prerequisites, and editions, read [Runtime distributions](distributions.md).
 

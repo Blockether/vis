@@ -303,6 +303,19 @@ fn estimate(bytes: usize) -> u64 {
     bytes.div_ceil(4) as u64
 }
 
+/// The byte estimate of one text that is not sent, such as root guidance on disk.
+pub fn estimate_text(text: &str) -> u64 {
+    estimate(text.len())
+}
+
+/// Add the disk-only guidance facts of the other filesystem roots, like the
+/// pinned request health. The usage route derives the two root counts.
+pub fn add_roots(health: &mut Value, roots: &[Value]) {
+    if let Some(map) = health.as_object_mut() {
+        map.insert("roots".into(), Value::Array(roots.to_vec()));
+    }
+}
+
 #[derive(Default)]
 struct Breakdown<'a>(Vec<(&'a str, Option<&'a str>, u64)>);
 

@@ -18,6 +18,9 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+# On Windows, CreateProcess finds the WSL bash in System32 before PATH. Use the bash of PATH (Git Bash).
+BASH = shutil.which("bash") or "bash"
+
 ROOT = Path(__file__).resolve().parents[1]
 JAIL_PIN = json.loads((ROOT / "contract/engine/resources/vis-jail/release.json").read_bytes())
 JAIL_TAG = JAIL_PIN["tag"]
@@ -239,7 +242,7 @@ def pack(root, output, epoch):
 
 def build(edition, target, env):
     # One binary per edition: the engine with the installer, update and uninstall.
-    command = ["bash", "bin/build", "--release", "--target", target,
+    command = [BASH, "bin/build", "--release", "--target", target,
                "-p", "vis-agent", "--bin", "vis-agent", "--no-default-features"]
     if edition == "vis":
         command += ["--features", "full"]
@@ -261,7 +264,7 @@ def web_assets(work, version, commit, epoch, env, manual):
     for edition, features in (("vis-micro", ()), ("vis", ("--full",))):
         root = work / f"{edition}-web"
         web_env = dict(env, CARGO_TARGET_DIR=str(ROOT / "target"), VIS_WEB_PACKAGE_OUT=str(root))
-        run("bash", "bin/web-package", *features, env=web_env)
+        run(BASH, "bin/web-package", *features, env=web_env)
         run("node", "web/sizes.mjs", *features, env=web_env)
         shutil.copyfile(ROOT / "LICENSE", root / "LICENSE")
         write_manifest(root, WEB_TARGET, edition, version, commit, [], [], False)
@@ -349,7 +352,7 @@ def release(args):
             web = web_assets(Path(temporary), version, commit, epoch, env, args.manual_dir)
             finish_release(web, out, native=False, stub=False, web=web)
         return
-    std = run("bash", "bin/build", "--release-std", target, env=env, capture_output=True).strip()
+    std = run(BASH, "bin/build", "--release-std", target, env=env, capture_output=True).strip()
     windows = target.endswith("-msvc")
     extension = ".zip" if windows else ".tar.gz"
     stamp = "beta" if "-" in version else "release"
@@ -423,6 +426,7 @@ WINDOWS_UNAVAILABLE = {
     "2ea8cee9476c0f87f0632877d89680ec9f102860",
     "80581e8a231e17f119458072c9b145c9e56cfd36",
     "be8e61a401e1a87328a4e2f62e946ba91dadcd94",
+    "a614f98d5887e043ff3a93e7665cd504ce96e46f",
 }
 ID = re.compile(r"[a-z][a-z0-9-]{0,39}\Z")
 RUNTIME_VERSION = re.compile(r"[^/\\:\x00-\x1f\x7f]{1,80}\Z")
@@ -468,7 +472,7 @@ def prepare_runtime(work, url, revision, target):
         env = dict(os.environ)
         env.pop("CARGO_TARGET_DIR", None)
         env["CARGO_BUILD_JOBS"] = os.getenv("VIS_BUILD_JOBS", "2")
-        sp.run(["bash", shell_path(source / "build-package"), target, shell_path(stage)],
+        sp.run([BASH, shell_path(source / "build-package"), target, shell_path(stage)],
                cwd=source, env=env, check=True)
         if runtime_git("git", "-C", source, "status", "--porcelain", "--untracked-files=no"):
             raise ValueError("The runtime build changed its tracked source.")

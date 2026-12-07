@@ -1,0 +1,14 @@
+# Use C-n in the navigator to create a session in the active group.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys M-S-Down
+wait-text "C-n new" 15000
+wait-text "Audit the sample" 15000
+wait-idle 500
+keys C-n
+wait-text "Untitled" 15000
+wait-text "#63e2fd8e" 15000
+wait-gone "Starting session"
+wait-gone "Limits: loading…" 15000
+wait-idle 500
+snap new-session

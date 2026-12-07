@@ -164,7 +164,7 @@ def request(host, path, body=None, *, method=None, content="application/json", e
     headers = {
         "Accept-Encoding": "identity", "Content-Type": content, "Authorization": f"Bearer {token}",
         "X-Vis-Client": "vis-tui", "X-Vis-Client-Version": "0.9.2",
-        "X-Vis-Protocol": "23", "X-Vis-Min-Gateway-Protocol": "22",
+        "X-Vis-Protocol": "24", "X-Vis-Min-Gateway-Protocol": "24",
     }
     if origin:
         headers["Origin"] = origin

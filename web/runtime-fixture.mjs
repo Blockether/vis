@@ -50,7 +50,7 @@ export function addRuntimeFixture(server, expectedOrigin, golden = false, native
             assert.equal(req.role,"session");
             value = {protocol_version:1,capabilities:["session_context",
               ...(native ? ["browser_direct_context"] : []),
-              ...(!golden ? ["browser_input_views","browser_council","browser_goals"] : [])]};
+              ...(golden ? ["format_source"] : ["browser_input_views","browser_council","browser_goals"])]};
           } else if (req.op === "bind_data") {
             assert.deepEqual(Object.keys(req.slots),["session_context"]);
             const {session,filesystem_roots} = req.slots.session_context;
@@ -64,6 +64,9 @@ export function addRuntimeFixture(server, expectedOrigin, golden = false, native
             value = {};
           } else if (req.op === "bind_tools") {
             assert.deepEqual(req.add,[]); assert.deepEqual(req.remove,[]); value = [];
+          } else if (req.op === "format_source" && golden) {
+            assert.equal(req.source,"print(6 * 7)");
+            value = {source: req.source + "\n"};
           } else if (req.op === "eval") {
             if (req.source === "hold fixture runtime") continue;
             if (req.source === "open fixture input") {

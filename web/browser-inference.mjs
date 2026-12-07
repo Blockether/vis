@@ -106,7 +106,7 @@ async function test(manifest) {
     const boot = () => browser.evaluate(`(async () => {
       window.call = (path, method = "GET", body, mime = "application/json", auth = true) => fetch(path, {
         method, headers: { ...(auth ? {authorization: ${JSON.stringify(`Bearer ${token}`)}} : {}),
-          "x-vis-protocol": "23", "content-type": mime }, cache: "no-store", body: body === undefined ? undefined :
+          "x-vis-protocol": "24", "content-type": mime }, cache: "no-store", body: body === undefined ? undefined :
           mime === "application/json" ? JSON.stringify(body) : body,
       });
       window.reply = async (...args) => { const result = await call(...args); return [result.status, await result.json()]; };

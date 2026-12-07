@@ -204,6 +204,32 @@ impl BrowserEvents {
         lock
     }
 
+    async fn clear_parked_step(&self, sid: &str) -> Result<(), ApiError> {
+        let Some(turn) = self.hub.current_turn(sid) else {
+            return Ok(());
+        };
+        let Some(start) = self.hub.turn_start_seq(sid, &turn) else {
+            return Ok(());
+        };
+        // Browser bookmarks have no process owner. Native checkpoints also
+        // mark the publisher that has stopped, without clearing a live owner.
+        let rows = self.journal.0.queries(&[statement(
+            "WITH bookmark AS (
+                SELECT owner_pid, json_extract(vis_doc(payload), '$.value') AS doc
+                FROM gateway_pending_turn WHERE session_id=?1 AND turn_id=?2 AND kind='parked'
+            ) SELECT 1 AS parked FROM bookmark WHERE
+                (owner_pid IS NULL AND json_valid(doc) AND json_extract(doc, '$.format')='browser-text-park-1')
+                OR (CASE WHEN json_valid(doc) THEN
+                    json_extract(doc, '$.publisher_parked')=1 OR
+                    json_extract(doc, '$.value.object.\"publisher-parked?\"')=1 ELSE 0 END)",
+            json!([sid, turn]),
+        )]).await?;
+        if rows[0][0]["parked"] == 1 {
+            self.hub.park_attach_turn(sid, &turn, start);
+        }
+        Ok(())
+    }
+
     async fn hydrate(&self, sid: &str) -> Result<(), JournalError> {
         if self.hub.head(sid).is_some() {
             return Ok(());
@@ -397,6 +423,68 @@ impl Events for BrowserEvents {
             }
             .map_err(|_| ApiError::new(500, "internal-error", "The event sequence is unavailable."))
         })
+    }
+
+    fn load_attach<'a>(&'a self, sid: &'a str) -> ApiFuture<'a, bool> {
+        Box::pin(async move {
+            if self.hub.attach_fenced(sid) || !self.load_session(sid).await? {
+                return Ok(false);
+            }
+            self.clear_parked_step(sid).await?;
+            if self.journal.0.session_get(sid.into()).await?.is_none() {
+                self.hub.forget(sid);
+                return Ok(false);
+            }
+            Ok(!self.hub.attach_fenced(sid))
+        })
+    }
+
+    fn attach_reader(&self) -> Option<vis_events::AttachReader> {
+        let journal = self.journal.clone();
+        Some(Rc::new(move |read, permit| {
+            // The ring already holds complete snapshot rows, not disk descriptors.
+            let vis_events::AttachRead::Reference { sid, seq } = read else {
+                return None;
+            };
+            let journal = journal.clone();
+            let slot = Rc::new(RefCell::new((None, None::<std::task::Waker>)));
+            let result = slot.clone();
+            // Dropping the wait does not stop an OPFS call. Keep the permit
+            // here until the worker replies, even if the client detaches.
+            wasm_bindgen_futures::spawn_local(async move {
+                let rows = if permit.cancelled() {
+                    None
+                } else {
+                    journal.call(&sid, &[statement(
+                        "SELECT row FROM event_row WHERE sid=?1 AND seq=?2 AND length(CAST(row AS BLOB))<=?3",
+                        json!([sid,seq,WINDOW_BYTES]),
+                    )]).await.ok()
+                };
+                let event = rows
+                    .filter(|_| !permit.cancelled())
+                    .and_then(|rows| {
+                        JournalRecord::from_line(rows[0][0]["row"].as_str()?.as_bytes())
+                    })
+                    .map(|record| vec![record.event]);
+                let waker = {
+                    let mut done = result.borrow_mut();
+                    done.0 = Some(event);
+                    done.1.take()
+                };
+                if let Some(waker) = waker {
+                    waker.wake();
+                }
+            });
+            Some(Box::pin(std::future::poll_fn(move |cx| {
+                let mut state = slot.borrow_mut();
+                if let Some(rows) = state.0.take() {
+                    std::task::Poll::Ready(rows)
+                } else {
+                    state.1 = Some(cx.waker().clone());
+                    std::task::Poll::Pending
+                }
+            })))
+        }))
     }
 
     fn load_session<'a>(&'a self, sid: &'a str) -> ApiFuture<'a, bool> {

@@ -113,6 +113,30 @@ fn refuses_schema_without_modifying_file() {
 }
 
 #[test]
+fn newest_row_lookups_keep_their_compiled_plan() {
+    use rusqlite::StatementStatus;
+
+    let db = configure(Connection::open_in_memory().unwrap()).unwrap();
+    db.execute_batch(
+        "CREATE TABLE step(owner TEXT NOT NULL, position INTEGER NOT NULL);
+         CREATE INDEX step_owner ON step(owner, position);
+         INSERT INTO step VALUES('a',1),('a',2),('b',1);",
+    )
+    .unwrap();
+    for sql in [
+        "SELECT coalesce(max(position),0) FROM step WHERE owner=?1",
+        "SELECT coalesce((SELECT position FROM step WHERE owner=?1 ORDER BY position DESC LIMIT 1),0)",
+    ] {
+        for owner in ["a", "b", "a", "c"] {
+            let mut stmt = db.prepare_cached(sql).unwrap();
+            stmt.query_row([owner], |r| r.get::<_, i64>(0)).unwrap();
+        }
+        let stmt = db.prepare_cached(sql).unwrap();
+        assert_eq!(stmt.get_status(StatementStatus::RePrepare), 0, "{sql}");
+    }
+}
+
+#[test]
 fn memory_stores_are_isolated_and_not_wal() {
     let store = SqliteStore::memory().unwrap();
     assert_eq!(store.store_version().unwrap(), None);

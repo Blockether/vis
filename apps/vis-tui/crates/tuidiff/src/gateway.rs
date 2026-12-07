@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use reqwest::{Url, blocking::Client, header};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs,
     io::{self, BufRead, BufReader, Cursor, Read},
     path::{Path, PathBuf},
@@ -80,7 +80,14 @@ impl Bytes {
 }
 
 impl Key {
+    fn attach_control(&self) -> bool {
+        self.method == "POST" && self.path.starts_with("/v1/attach/")
+    }
+
     fn triggers_stream(&self) -> bool {
+        if self.attach_control() {
+            return true;
+        }
         let Some(tail) = self.path.strip_prefix("/v1/sessions/") else {
             return false;
         };
@@ -197,6 +204,10 @@ struct Exchange {
     request: Key,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     trigger: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    from_step: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    after_step: Option<u32>,
     response: Reply,
 }
 
@@ -206,9 +217,46 @@ struct World {
     exchanges: Vec<Exchange>,
 }
 
+/// The project root that a world recorded, from its project or session creation body.
+fn recorded_root(world: &World) -> Option<String> {
+    world.exchanges.iter().find_map(|exchange| {
+        let request = &exchange.request;
+        if request.method != "POST"
+            || !matches!(
+                request.path.as_str(),
+                "/v1/projects/actions/ensure" | "/v1/sessions"
+            )
+        {
+            return None;
+        }
+        let body: serde_json::Value = serde_json::from_slice(request.body.as_slice()).ok()?;
+        Some(body.get("root")?.as_str()?.to_owned())
+    })
+}
+
+/// Use `live` in place of the recorded project root in every request and response.
+/// A client sends its canonical working directory, which differs between hosts.
+fn rewrite_root(text: String, world: &World, live: &str) -> Result<String> {
+    ensure!(
+        !live.contains(['"', '\\']) && !live.chars().any(char::is_control),
+        "workspace path cannot be stored in JSON text: {live}"
+    );
+    let Some(old) = recorded_root(world).filter(|old| old != live && !old.is_empty()) else {
+        return Ok(text);
+    };
+    Ok(text
+        .replace(&old, live)
+        .replace(&old.replace('/', "\\/"), &live.replace('/', "\\/")))
+}
+
 impl World {
-    fn read(path: &Path) -> Result<Self> {
-        let world: World = serde_json::from_slice(&fs::read(path)?)?;
+    /// Parse a world. With `workspace`, replace its recorded project root first.
+    fn parse(text: &str, workspace: Option<&str>) -> Result<Self> {
+        let mut world: World = serde_json::from_str(text)?;
+        if let Some(live) = workspace {
+            let rewritten = rewrite_root(text.to_owned(), &world, live)?;
+            world = serde_json::from_str(&rewritten)?;
+        }
         ensure!(
             world.format == FORMAT,
             "unsupported world format {}",
@@ -281,31 +329,13 @@ fn serve(port: u16, handle: impl Fn(Request) + Send + Sync + 'static) -> Result<
     Ok(())
 }
 
-fn handle(
-    mut request: Request,
-    replay: bool,
-    f: impl FnOnce(Incoming) -> Result<(Reply, Box<dyn Read + Send>)>,
-) {
+fn handle(mut request: Request, f: impl FnOnce(Incoming) -> Result<(Reply, Box<dyn Read + Send>)>) {
     let result = Incoming::read(&mut request).and_then(f);
     let result = match result {
         Ok((reply, reader)) => match reply.body {
-            Body::Sse { .. } => stream(request, reply.status, reply.headers, reader, replay),
-            Body::Http { data } if replay => {
-                replay_http(request, reply.status, reply.headers, data.as_slice())
-            }
+            Body::Sse { .. } => stream(request, reply.status, reply.headers, reader),
             Body::Http { data } => {
-                let headers = reply
-                    .headers
-                    .into_iter()
-                    .filter_map(|(name, value)| Header::from_bytes(name, value).ok())
-                    .collect();
-                request.respond(Response::new(
-                    StatusCode(reply.status),
-                    headers,
-                    reader,
-                    Some(data.as_slice().len()),
-                    None,
-                ))
+                reply_http(request, reply.status, reply.headers, data.as_slice())
             }
         },
         Err(err) => {
@@ -318,9 +348,8 @@ fn handle(
     }
 }
 
-// Do not reuse a replay connection for concurrent reads and an open stream.
-// The recorder forwards to a gateway, which does not have this constraint.
-fn replay_http(
+// Do not reuse a connection for concurrent reads and an open stream.
+fn reply_http(
     request: Request,
     status: u16,
     headers: Vec<(String, String)>,
@@ -362,16 +391,12 @@ fn stream(
     status: u16,
     headers: Vec<(String, String)>,
     mut reader: Box<dyn Read + Send>,
-    replay: bool,
 ) -> io::Result<()> {
     let mut writer = request.into_writer();
     write!(
         writer,
-        "HTTP/1.1 {status} \r\nTransfer-Encoding: chunked\r\n"
+        "HTTP/1.1 {status} \r\nTransfer-Encoding: chunked\r\nConnection: close\r\n"
     )?;
-    if replay {
-        writer.write_all(b"Connection: close\r\n")?;
-    }
     write_headers(&mut writer, headers)?;
     writer.flush()?;
     let mut buf = [0; 8192];
@@ -391,6 +416,7 @@ struct Recording {
     path: PathBuf,
     world: World,
     trigger: Option<(u64, Instant)>,
+    capabilities: HashMap<String, String>,
 }
 
 type Recorder = Arc<Mutex<Recording>>;
@@ -433,6 +459,7 @@ impl Read for SseRecord {
         }
         self.closed = line.is_empty();
         extend_record(&self.record, |record| {
+            let stored = fixture_frame(&line, self.index, &mut record.capabilities);
             let (after_request, anchor) = record
                 .trigger
                 .map_or((None, self.started), |(id, at)| (Some(id), at));
@@ -445,7 +472,7 @@ impl Read for SseRecord {
                         after_request,
                         after_step: None,
                         at_ms: u64::try_from(anchor.elapsed().as_millis()).unwrap_or(u64::MAX),
-                        data: line.clone().into(),
+                        data: stored.into(),
                     });
                 }
             }
@@ -455,8 +482,24 @@ impl Read for SseRecord {
     }
 }
 
+// Keep the real capability in memory. Persist only the matching fixture ID.
+fn fixture_frame(line: &[u8], index: usize, capabilities: &mut HashMap<String, String>) -> Vec<u8> {
+    if let Some(data) = line.strip_prefix(b"data:")
+        && let Ok(mut frame) = serde_json::from_slice::<serde_json::Value>(data)
+        && frame["type"] == "stream.ready"
+        && let Some(capability) = frame["stream_id"].as_str()
+    {
+        let fixture_id = format!("fixture-stream-{index}");
+        capabilities.insert(capability.to_owned(), fixture_id.clone());
+        frame["stream_id"] = fixture_id.into();
+        format!("data: {frame}\n").into_bytes()
+    } else {
+        line.to_vec()
+    }
+}
+
 fn forward(
-    incoming: Incoming,
+    mut incoming: Incoming,
     origin: &Url,
     token: &header::HeaderValue,
     client: &Client,
@@ -465,6 +508,21 @@ fn forward(
     let mut url = origin.clone();
     url.set_path(incoming.url.path());
     url.set_query(incoming.url.query());
+    if incoming.key.attach_control() {
+        let state = record
+            .lock()
+            .map_err(|_| anyhow::anyhow!("recording lock failed"))?;
+        let suffix = incoming
+            .key
+            .path
+            .strip_prefix("/v1/attach/")
+            .unwrap_or_default();
+        let key = state
+            .capabilities
+            .get(suffix)
+            .map_or("unknown-stream", String::as_str);
+        incoming.key.path = format!("/v1/attach/{key}");
+    }
     let mut req = client
         .request(incoming.key.method.parse::<reqwest::Method>()?, url)
         .header(header::AUTHORIZATION, token.clone());
@@ -522,6 +580,8 @@ fn forward(
             record.world.exchanges.push(Exchange {
                 request: incoming.key,
                 trigger,
+                from_step: None,
+                after_step: None,
                 response: reply.clone(),
             })
         })?;
@@ -541,6 +601,8 @@ fn forward(
         record.world.exchanges.push(Exchange {
             request: incoming.key,
             trigger,
+            from_step: None,
+            after_step: None,
             response: reply.clone(),
         });
     })?;
@@ -585,9 +647,10 @@ pub fn record(port: u16, origin: &str, token: &str, path: &Path) -> Result<()> {
         path: path.to_owned(),
         world: state,
         trigger: None,
+        capabilities: HashMap::new(),
     }));
     serve(port, move |request| {
-        handle(request, false, |req| {
+        handle(request, |req| {
             forward(req, &origin, &token, &client, &record)
         })
     })
@@ -713,16 +776,27 @@ impl Read for SseReplay {
 struct Captured {
     reply: Reply,
     trigger: Option<u64>,
+    after_step: Option<u32>,
     retry_key: Option<String>,
 }
 
 struct Replies {
     items: Vec<Captured>,
     used: usize,
+    stages: BTreeMap<u32, Captured>,
 }
 
 impl Replies {
-    fn next(&mut self, method: &str) -> Option<Captured> {
+    fn next(&mut self, method: &str, gates: Option<&Path>) -> Option<Captured> {
+        if let Some(gate) = gates
+            && let Some((_, answer)) = self
+                .stages
+                .iter()
+                .rev()
+                .find(|(step, _)| gate.join(step.to_string()).is_file())
+        {
+            return Some(answer.clone());
+        }
         if let Some(item) = self.items.get(self.used) {
             self.used += 1;
             Some(item.clone())
@@ -734,16 +808,30 @@ impl Replies {
     }
 }
 
-pub fn replay(port: u16, path: &Path, timing: bool) -> Result<()> {
-    let World { exchanges, .. } =
-        World::read(path).with_context(|| format!("read {}", path.display()))?;
+fn wait_reply_step(root: &Path, step: u32) -> Result<()> {
+    let path = root.join(step.to_string());
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !path.is_file() {
+        ensure!(Instant::now() < deadline, "waiting for replay step {step}");
+        thread::sleep(Duration::from_millis(10));
+    }
+    Ok(())
+}
+
+pub fn replay(port: u16, path: &Path, timing: bool, workspace: Option<&str>) -> Result<()> {
+    let World { exchanges, .. } = fs::read_to_string(path)
+        .map_err(anyhow::Error::from)
+        .and_then(|text| World::parse(&text, workspace))
+        .with_context(|| format!("read {}", path.display()))?;
     let gates =
         std::env::var_os("TUIDIFF_GATE_DIR").map(|path| Arc::<Path>::from(PathBuf::from(path)));
     ensure!(
         gates.is_some()
-            || !exchanges.iter().any(|e| matches!(&e.response.body,
-                Body::Sse { chunks, .. } if chunks.iter().any(|c| c.after_step.is_some())
-            )),
+            || !exchanges.iter().any(|e| e.from_step.is_some()
+                || e.after_step.is_some()
+                || matches!(&e.response.body,
+                    Body::Sse { chunks, .. } if chunks.iter().any(|c| c.after_step.is_some())
+                )),
         "this replay world needs TUIDIFF_GATE_DIR"
     );
     let workspaces = exchanges
@@ -760,34 +848,48 @@ pub fn replay(port: u16, path: &Path, timing: bool) -> Result<()> {
     let mut map = HashMap::<Key, Replies>::new();
     for exchange in exchanges {
         let retry_key = exchange.trigger.and_then(|_| exchange.request.retry_key());
-        map.entry(exchange.request.for_replay(&workspaces))
+        let answers = map
+            .entry(exchange.request.for_replay(&workspaces))
             .or_insert_with(|| Replies {
                 items: vec![],
                 used: 0,
-            })
-            .items
-            .push(Captured {
-                reply: exchange.response,
-                trigger: exchange.trigger,
-                retry_key,
+                stages: BTreeMap::new(),
             });
+        let answer = Captured {
+            reply: exchange.response,
+            trigger: exchange.trigger,
+            after_step: exchange.after_step,
+            retry_key,
+        };
+        if let Some(step) = exchange.from_step {
+            ensure!(
+                answers.stages.insert(step, answer).is_none(),
+                "duplicate replay step {step}"
+            );
+        } else {
+            answers.items.push(answer);
+        }
     }
     let map = Mutex::new(map);
     let timeline = Arc::new(ReplayTimeline::default());
     serve(port, move |request| {
-        handle(request, true, |req| {
+        handle(request, |req| {
             let live_key = req.key.retry_key();
             let key = req.key.for_replay(&workspaces);
             let Captured {
                 mut reply,
                 trigger,
+                after_step,
                 retry_key,
             } = map
                 .lock()
                 .map_err(|_| anyhow::anyhow!("replay lock failed"))?
                 .get_mut(&key)
-                .and_then(|item| item.next(&key.method))
+                .and_then(|item| item.next(&key.method, gates.as_deref()))
                 .with_context(|| format!("not recorded: {} {}", key.method, key.path))?;
+            if let Some(step) = after_step {
+                wait_reply_step(gates.as_deref().context("missing TUIDIFF_GATE_DIR")?, step)?;
+            }
             if let Some(id) = trigger {
                 timeline.trigger(id, retry_key, live_key);
             }
@@ -837,6 +939,91 @@ fn canonical(value: serde_json::Value) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_uses_the_live_workspace_for_the_recorded_project_root() {
+        let ensure = serde_json::json!({"name":"project","root":"/private/tmp/w/project"});
+        let world = serde_json::json!({
+            "format": FORMAT,
+            "exchanges": [{
+                "request": {"method":"POST","path":"/v1/projects/actions/ensure",
+                            "body": ensure.to_string()},
+                "response": {"status":200,"headers":[],"type":"http",
+                             "data":"{\"root\":\"/private/tmp/w/project/a.png\"}"}
+            }]
+        })
+        .to_string();
+        let parsed = World::parse(&world, Some("/tmp/live/project")).unwrap();
+        let exchange = &parsed.exchanges[0];
+        let body: serde_json::Value =
+            serde_json::from_slice(exchange.request.body.as_slice()).unwrap();
+        assert_eq!(body["root"], "/tmp/live/project");
+        let Body::Http { data } = &exchange.response.body else {
+            panic!("http body")
+        };
+        assert_eq!(data.as_slice(), br#"{"root":"/tmp/live/project/a.png"}"#);
+        assert!(World::parse(&world, Some("/tmp/\"quoted")).is_err());
+        let same = World::parse(&world, None).unwrap();
+        assert_eq!(
+            recorded_root(&same).as_deref(),
+            Some("/private/tmp/w/project")
+        );
+    }
+
+    #[test]
+    fn reads_change_when_the_scenario_releases_a_step() {
+        let gates = tempfile::tempdir().unwrap();
+        let answer = |status| Captured {
+            reply: Reply {
+                status,
+                headers: Vec::new(),
+                body: Body::Http {
+                    data: Bytes::Text("{}".to_owned()),
+                },
+            },
+            trigger: None,
+            after_step: None,
+            retry_key: None,
+        };
+        let mut replies = Replies {
+            items: vec![answer(202)],
+            used: 0,
+            stages: BTreeMap::from([(1, answer(200)), (2, answer(204))]),
+        };
+        let stage = Some(gates.path());
+        assert_eq!(replies.next("GET", stage).unwrap().reply.status, 202);
+        assert_eq!(replies.next("GET", stage).unwrap().reply.status, 202);
+        fs::write(gates.path().join("1"), "").unwrap();
+        assert_eq!(replies.next("GET", stage).unwrap().reply.status, 200);
+        fs::write(gates.path().join("2"), "").unwrap();
+        assert_eq!(replies.next("GET", stage).unwrap().reply.status, 204);
+    }
+
+    #[test]
+    fn records_a_fixture_stream_id_instead_of_the_capability() {
+        let mut capabilities = HashMap::new();
+        let stored = fixture_frame(
+            br#"data: {"type":"stream.ready","epoch":"example","stream_id":"example-capability"}"#,
+            4,
+            &mut capabilities,
+        );
+        let data: serde_json::Value = serde_json::from_slice(&stored[5..]).unwrap();
+        assert_eq!(data["stream_id"], "fixture-stream-4");
+        assert_eq!(capabilities["example-capability"], "fixture-stream-4");
+        assert_eq!(
+            fixture_frame(b": ping\r\n", 4, &mut capabilities),
+            b": ping\r\n"
+        );
+        assert!(
+            Key::new(
+                "POST",
+                &Url::parse("http://localhost/v1/attach/fixture-stream-4").unwrap(),
+                b"{}",
+                &[]
+            )
+            .triggers_stream()
+        );
+    }
 
     #[test]
     fn matches_query_and_object_body_without_losing_repeated_values() {

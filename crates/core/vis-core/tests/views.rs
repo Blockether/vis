@@ -46,7 +46,7 @@ fn setup_clock(clock: Rc<ManualClock>) -> Gateway {
 
 fn request(method: &str, path: &str, lease: &str, body: Value) -> Request {
     let mut req = Request::new(method, path).with_body(serde_json::to_vec(&body).unwrap());
-    req.headers.insert("x-vis-protocol", "23");
+    req.headers.insert("x-vis-protocol", "24");
     req.headers.insert("authorization", "Bearer test-token");
     if !lease.is_empty() {
         req.headers.insert("x-vis-client-id", lease);
@@ -660,12 +660,7 @@ fn a_retired_worker_closes_only_its_inline_views() {
     drop(first);
     ready(worker.close_inline(&g, sid)).unwrap();
     ready(worker.close_inline(&g, sid)).unwrap();
-    let page = g
-        .services()
-        .events
-        .hub()
-        .since(sid, cursor, vis_events::Replay::Full, 1)
-        .unwrap();
+    let page = g.services().events.hub().raw_since(sid, cursor, 1).unwrap();
     let closes: Vec<_> = page
         .events
         .iter()

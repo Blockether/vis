@@ -360,7 +360,7 @@ async function start(style, relay = undefined, runtime = undefined, extensions =
       control = window.fixtureRuntime.port;
     }
     await import('/page.js').then(m => m.start(${JSON.stringify(token)}, true, ${JSON.stringify(config)}, control));
-    const headers = { authorization: 'Bearer ${token}', 'x-vis-protocol':'23' };
+    const headers = { authorization: 'Bearer ${token}', 'x-vis-protocol':'24' };
     window.call = (path, method, data, extra = {}) => fetch(path,{method,signal:AbortSignal.timeout(10000),
       headers:{...headers,...(data === undefined ? {} : {'content-type':'application/json'}),...extra},
       body:data === undefined ? undefined : JSON.stringify(data)});
@@ -581,12 +581,13 @@ try {
       assert.equal(receipt.turn_id,tid);
       assert.equal(receipt.status,"completed");
       const cursor = `/v1/sessions/${sid}/events-since?cursor=0`;
-      for (const [mode, count] of [["full", 1], ["settled", 0]]) {
-        const [status, page] = await gateway(`${cursor}&replay=${mode}`);
-        assert.equal(status, 200, JSON.stringify(page));
-        assert.equal(page.events.filter(event => event.type === "chunk.response-parse"
-          && event.turn_id === tid).length, count, `Parse event after restart (${mode})`);
-      }
+      const [replayStatus, page] = await gateway(`${cursor}&replay=full`);
+      assert.equal(replayStatus, 200, JSON.stringify(page));
+      assert.equal(page.events.filter(event => event.type === "chunk.response-parse"
+        && event.turn_id === tid).length, 1, "The raw log retains the parse event after restart.");
+      const [refused, error] = await gateway(`${cursor}&replay=settled`);
+      assert.equal(refused, 400, JSON.stringify(error));
+      assert.equal(error.error.type, "bad-request");
       const [code, {usage}] = await gateway(`/v1/sessions/${sid}/usage`);
       assert.equal(code,200);
       assert.equal(usage.turn_count,1);

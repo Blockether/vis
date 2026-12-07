@@ -34,51 +34,61 @@ To use models, read [Decision models](decision-models.md) and [Speech](speech.md
 
 ## Install Vis
 
-On a supported Linux or macOS host, run the installer with Python 3:
+On macOS or Linux, run the install script:
 
 ```bash
-python3 install.sh --edition vis-micro
+curl -fsSL https://raw.githubusercontent.com/Blockether/vis/vis1/install.sh | sh
 ```
 
-The installer downloads the release archive for your host, checks its SHA-256, and puts the
-`vis-agent` command in `~/.local/bin`. The gateway, sandbox, and runtime packages go in a release
-directory under `~/.local/bin/.vis-native-bundles`. On Debian or Ubuntu, install `libasound2` or
-its `libasound2t64` replacement before you run the TUI.
+On Windows, run the script in PowerShell:
 
-| Option | Environment variable | Meaning |
-| --- | --- | --- |
-| `--edition vis-micro` or `--edition vis` | | Edition to install. The default is `vis-micro`. |
-| `--version X.Y.Z` | `VIS_AGENT_VERSION` | Exact release to install. The default is the latest release. |
-| `--sha256 HASH` | `VIS_AGENT_SHA256` | Expected SHA-256 of the gateway archive. |
-| `--install-dir PATH` | `VIS_INSTALL_DIR` | Command directory. The default is `~/.local/bin`. |
-| `--restart` | | Switch an idle managed gateway of this Vis home to the new release. |
-| `--rollback` | | Select the previous release. |
-| `ARCHIVE` | | A local archive or an HTTPS release asset to install instead of a download. |
+```powershell
+irm https://raw.githubusercontent.com/Blockether/vis/vis1/install.ps1 | iex
+```
 
-On Windows, extract the `.zip` archive of your edition into a folder and run
-`vis-agent-native.exe` from that folder.
+The script downloads the `vis-agent` binary of the newest release and checks it against the
+`SHA256SUMS` of that release. Then it runs `vis-agent install` with the arguments that you give
+the script. The command goes in `~/.local/bin`, or in `%LOCALAPPDATA%\Vis\bin` on Windows. On Debian
+or Ubuntu, install `libasound2` or its `libasound2t64` replacement before you run the TUI.
+
+To give options to the script, add them after `sh -s --`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Blockether/vis/vis1/install.sh | sh -s -- --edition vis
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--edition vis-micro` or `--edition vis` | Edition to install. The default is `vis-micro`. |
+| `--track release`, `beta`, or `dev` | Build line to follow. The default is `release`. |
+| `--version vX.Y.Z` | Exact release to install. |
+| `--components tui,web,desktop`, `all`, or `none` | Optional parts to install. |
+| `--runtimes all`, `none`, or runtime IDs | Guest runtime packages to install. |
+| `--install-dir PATH` | Command directory. `VIS_INSTALL_DIR` sets the same value. |
+| `--no-modify-path` | Do not add the command directory to `PATH`. |
+| `--keep-gateway` | Keep a running managed gateway on its build. |
+
+`VIS_AGENT_TAG` selects the release of the downloaded `vis-agent` binary. You can also download a
+`vis-agent-<target>` binary yourself and run `vis-agent install`.
 
 ### Pin an exact version
 
-Use `--version` or `VIS_AGENT_VERSION` to install the release that you tested:
+Use `--version` to install the release that you tested:
 
 ```bash
-python3 install.sh --edition vis --version 1.2.3
-# The same with an environment variable:
-VIS_AGENT_VERSION=1.2.3 python3 install.sh --edition vis
+curl -fsSL https://raw.githubusercontent.com/Blockether/vis/vis1/install.sh | sh -s -- --version v1.2.3
 ```
 
-Use `1.2.3` or `v1.2.3`. The installer stops if the release or the archive for your platform is
-missing.
+The installer stops if the release or the archive for your platform is missing.
 
 ### Verify what you download
 
 Each release publishes the SHA-256 of its archives in `SHA256SUMS`. Each archive also holds a
-manifest with the size and SHA-256 of each file. The installer checks the archive before it
-unpacks it. A mismatch leaves the installed release in place.
+manifest with the target, the edition, the version, the commit, and the size and SHA-256 of each
+file. `vis-agent` checks the archive and the manifest before it selects the build. A mismatch
+leaves the installed build in place.
 
-GitHub serves `SHA256SUMS` with the assets, so keep trusted hashes in your CI repository and pass
-one with `--sha256`. To check an archive yourself, put it and `SHA256SUMS` in the same directory:
+To check an archive yourself, put it and `SHA256SUMS` in the same directory:
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
@@ -88,28 +98,36 @@ On macOS, use `shasum -a 256 --check --ignore-missing SHA256SUMS`.
 
 ## Update Vis
 
-Run the installer again with the same `--install-dir` and `VIS_HOME`. Each installation goes in
-a new release directory and then becomes the selected release. Versions share configuration,
-sessions, and extensions.
+Run `vis-agent update` to install the newest build of your track. The update also replaces the
+`vis-agent` command. Builds share configuration, sessions, and extensions.
 
-A running managed gateway keeps its release. Add `--restart` to stop an idle managed gateway and
-start the new release on the same port and database. A busy gateway or one that you started
-yourself keeps running.
+Before it switches the build, the update stops an idle managed gateway. A busy gateway or one that
+you started yourself keeps running. Add `--keep-gateway` to keep the managed gateway on its build.
+
+To choose a build, use `vis-agent switch`:
+
+```bash
+vis-agent switch list      # installed build, tracks, and published versions
+vis-agent switch release   # newest stable release
+vis-agent switch v1.2.3    # one release
+```
+
+The `dev` track builds the `vis1` branch with Cargo. It needs Git and Cargo.
 
 ### Go back to the previous release
 
 ```bash
-python3 install.sh --rollback
+vis-agent rollback
 ```
 
-The installer selects the previous release directory. It downloads nothing.
+`vis-agent rollback` selects the previous build. It downloads nothing.
 
 ### How you learn that a newer version is running
 
 Your TUI can stay open through an update, and your gateway can run on another computer. If the
 versions differ, the terminal client prints one line per run, the TUI adds a header notice, and
-`vis-agent gateway status` names both versions. You can keep working or update the machine with
-the older release.
+`vis-agent gateway status` names both versions. You can keep working or run `vis-agent update`
+on the machine with the older release.
 
 ## Terminal gateway lifecycle
 
@@ -218,40 +236,48 @@ For another machine, use its URL and bearer token. See
 
 ## Uninstall Vis
 
-Stop the gateway with `vis-agent gateway stop`. Then remove the `vis-agent` command and the
-`.vis-native-bundles` directory from the install directory.
+Run `vis-agent uninstall`. Add `--dry-run` to see the list of files first.
 
-`~/.vis` holds your sessions, settings, and provider credentials. Copy it first if you need that
-data, then remove it. Use your package manager to remove a desktop app that you installed from a
-`.deb` or `.msi`. If you set up a gateway service, disable it and remove its unit file, because
-it fails on the next start.
+```bash
+vis-agent uninstall --dry-run
+vis-agent uninstall --yes
+```
+
+The command stops the gateway and removes the command, the installed builds, and the desktop app
+copies. It also removes `~/.vis`, which holds your sessions, settings, and provider credentials.
+Add `--keep-data` to remove only `~/.vis/install`. The command removes the `PATH` line only if
+`vis-agent install` added it. If you set up a gateway service, disable it and remove its unit
+file, because it fails on the next start.
 
 ## Files
 
 | Path | Contents |
 |---|---|
-| `~/.local/bin/vis-agent` | Command that starts the selected release |
-| `~/.local/bin/.vis-native-bundles/release.<id>/` | One installed release |
-| `<release>/vis-agent-native` | Gateway executable |
-| `<release>/vis-agent-native.build` | Version, commit, track, and build time |
-| `<release>/vis-jail/` | Sandbox library for this platform |
-| `<release>/runtimes/` | Bundled guest runtime packages |
-| `<release>/inference/` | Local inference libraries, `vis` only |
-| `<release>/manifest.json` | Size and SHA-256 of each file |
+| `~/.local/bin/vis-agent` | Command that starts the selected build |
+| `~/.vis/install/install.json` | Command path, edition, and the `PATH` entry that the installer added |
+| `~/.vis/install/track` | `release`, `beta`, or `dev` |
+| `~/.vis/install/selected` | Selected build and the rollback build |
+| `~/.vis/install/bundles/<tag>.<edition>.<id>/` | One installed build |
+| `<build>/vis-jail/` | Sandbox library for this platform |
+| `<build>/runtimes/` | Bundled guest runtime packages |
+| `<build>/inference/` | Local inference libraries, `vis` only |
+| `<build>/manifest.json` | Size and SHA-256 of each file |
 
-`vis-agent --version` prints the version. `VIS_HOME` overrides `~/.vis`.
+`vis-agent --version` prints the version. `VIS_HOME` overrides `~/.vis`. On Windows, the state is
+in `%LOCALAPPDATA%\Vis\install`.
 
 ## Release archives
 
 ```text
+vis-agent-<target>
 vis-micro-<version>-<target>.tar.gz
 vis-<version>-<target>.tar.gz
 SHA256SUMS
 ```
 
 Windows archives use `.zip`. `<target>` is a Rust target, for example `aarch64-apple-darwin`
-or `x86_64-unknown-linux-gnu`. Linux archives need glibc 2.35 or newer. The terminal client ships
-in its own `vis-tui-<platform>.tar.gz` archive.
+or `x86_64-unknown-linux-gnu`. Linux archives need glibc 2.35 or newer. Each archive holds the
+terminal client.
 
 ## See also
 

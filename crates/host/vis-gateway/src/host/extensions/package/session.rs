@@ -119,6 +119,42 @@ struct Export {
     worker: usize,
     target: String,
     declaration: Value,
+    /// The runtime name of a loose tool with a declared signature, such as `search/pages`.
+    binding: Option<String>,
+}
+
+/// A loose tool with a declared callable contract binds with that signature. The runtime
+/// reads `group/id` as a namespace path; other tools keep a flat name.
+fn declared_binding(loose: bool, group: Option<&str>, id: &str, tool: &Value) -> Option<String> {
+    if !loose || !tool["contract"].is_object() {
+        return None;
+    }
+    Some(
+        group
+            .map_or_else(|| id.into(), |group| format!("{group}/{id}"))
+            .replace('-', "_"),
+    )
+}
+
+/// The call contract that the runtime binds for one tool.
+fn binding_contract(row: &Value, declared: bool) -> Object {
+    if !declared {
+        return Object::from_iter([("parameters".into(), row["parameters"].clone())]);
+    }
+    let keys = ["name", "required", "kind", "has_default", "default_is_none"];
+    let parameters = items(row.pointer("/contract/parameters").unwrap_or(&Value::Null))
+        .map(|parameter| {
+            Value::Object(
+                keys.iter()
+                    .filter_map(|key| Some(((*key).into(), parameter.get(*key)?.clone())))
+                    .collect(),
+            )
+        })
+        .collect();
+    Object::from_iter([
+        ("declared_signature".into(), Value::Bool(true)),
+        ("parameters".into(), Value::Array(parameters)),
+    ])
 }
 
 fn items(value: &Value) -> impl Iterator<Item = &Value> {
@@ -212,9 +248,12 @@ pub(in crate::host) fn directories(
     let global = env::var_os("VIS_EXTENSIONS_DIR")
         .filter(|p| !p.is_empty())
         .map_or_else(|| home.join("extensions"), |p| expand(p.as_ref(), user));
+    // As in Vis, a workspace whose `.vis` is the Vis home has no project scope.
+    let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let project = workspace
+        .filter(|root| real(&root.join(".vis")) != real(home))
         .map(|root| root.join(".vis/extensions"))
-        .filter(|p| p != &global);
+        .filter(|p| real(p) != real(&global));
     [("global", Some(global)), ("project", project)]
         .into_iter()
         .filter_map(|(scope, path)| Some((scope, path?)))
@@ -934,10 +973,12 @@ impl Extensions {
             {
                 continue;
             }
+            let binding = declared_binding(loose, group, id, tool);
             tools.entry(public).or_insert_with(|| Export {
                 worker: index,
                 target,
                 declaration: tool.clone(),
+                binding,
             });
         }
         let callback = decl["prompt"].is_object() && bound.bound.iter().any(|id| id == "prompt");
@@ -957,8 +998,8 @@ impl Extensions {
         self.tools.iter().map(|(name, export)| {
             let row = &export.declaration;
             ToolBinding {
-                tool: name.clone(),
-                contract: Object::from_iter([("parameters".into(), row["parameters"].clone())]),
+                tool: export.binding.clone().unwrap_or_else(|| name.clone()),
+                contract: binding_contract(row, export.binding.is_some()),
                 summary: row["doc"].as_str().unwrap_or_default().into(),
                 public_contract: public_contract(row),
             }
@@ -968,8 +1009,7 @@ impl Extensions {
     pub(in crate::host) fn description(&self, text: &mut String) {
         use std::fmt::Write as _;
         for tool in self.declarations().filter(|tool| {
-            self.tools
-                .get(&tool.tool)
+            self.export(&tool.tool)
                 .is_none_or(|export| export.declaration["hidden"] != true)
         }) {
             let _ = write!(text, "\n\nCall {} in a session block", tool.tool);
@@ -1055,8 +1095,16 @@ impl Extensions {
         value.as_str().filter(|s| !s.is_empty()).map(str::to_owned)
     }
 
+    fn export(&self, name: &str) -> Option<&Export> {
+        self.tools.get(name).or_else(|| {
+            self.tools
+                .values()
+                .find(|export| export.binding.as_deref() == Some(name))
+        })
+    }
+
     pub(in crate::host) fn contains(&self, name: &str) -> bool {
-        self.tools.contains_key(name)
+        self.export(name).is_some()
     }
 
     pub(in crate::host) async fn call(
@@ -1072,7 +1120,7 @@ impl Extensions {
                 "This extension tool is not available.",
             )
         };
-        let export = self.tools.get(name).ok_or_else(unavailable)?;
+        let export = self.export(name).ok_or_else(unavailable)?;
         nested::invoke(
             self.workers.get(export.worker).ok_or_else(unavailable)?,
             export,
@@ -1181,6 +1229,24 @@ fn matches_type(ty: &Value, value: &Value) -> bool {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn a_workspace_whose_vis_folder_is_the_home_loads_each_extension_once() {
+        let root = env::temp_dir().join(format!("vis-scope-{}", std::process::id()));
+        let home = root.join("home");
+        let workspace = root.join("workspace");
+        std::fs::create_dir_all(home.join("extensions")).unwrap();
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::os::unix::fs::symlink(&home, workspace.join(".vis")).unwrap();
+        let scopes: Vec<_> = directories(&home, &root, Some(&workspace))
+            .map(|(scope, _)| scope)
+            .collect();
+        std::fs::remove_dir_all(&root).unwrap();
+        if env::var_os("VIS_EXTENSIONS_DIR").is_none() {
+            assert_eq!(scopes, ["global"]);
+        }
+    }
+
     #[test]
     fn an_extension_shell_gets_the_declared_grants_without_the_workspace() {
         let declaration = json!({"grants":[
@@ -1198,6 +1264,41 @@ mod tests {
         assert_eq!(shell.read, ["/opt/jdk"]);
         assert_eq!(shell.read_write, ["/home/u/cache"]);
         assert_eq!(shell.scratch, "/tmp/w");
+    }
+
+    #[test]
+    fn a_loose_group_tool_binds_its_declared_signature_by_group_and_id() {
+        let parameter = json!({"name":"limit","kind":"positional_only","required":false,
+            "has_default":true,"default_is_none":false,"default_source":"10",
+            "type":{"kind":"scalar","name":"int"}});
+        let contract = json!({"version":1,"name":"search.pages","tag":"observation",
+            "description":"Read pages.","signature":"(limit=10, /)","parameters":[parameter]});
+        let tool = json!({"id":"pages","doc":"Read pages.",
+            "parameters":[{"name":"limit","required":false}],"result":true,"contract":contract});
+        let binding = declared_binding(true, Some("search"), "pages", &tool);
+        assert_eq!(binding.as_deref(), Some("search/pages"));
+        assert_eq!(
+            declared_binding(true, None, "pages", &tool).as_deref(),
+            Some("pages")
+        );
+        assert_eq!(
+            declared_binding(false, Some("search"), "pages", &tool),
+            None
+        );
+        let plain = json!({"id":"pages","parameters":[]});
+        assert_eq!(
+            declared_binding(true, Some("search"), "pages", &plain),
+            None
+        );
+        assert_eq!(
+            Value::Object(binding_contract(&tool, true)),
+            json!({"declared_signature":true,"parameters":[{"name":"limit","required":false,
+                "kind":"positional_only","has_default":true,"default_is_none":false}]})
+        );
+        assert_eq!(
+            Value::Object(binding_contract(&tool, false)),
+            json!({"parameters":[{"name":"limit","required":false}]})
+        );
     }
 
     #[test]

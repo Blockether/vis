@@ -3,9 +3,12 @@
 mod activity;
 mod activity_copy;
 mod activity_pages;
+mod artifact;
 mod bubble;
 mod document;
 mod find;
+mod images;
+use crate::media::native::InlineImage;
 mod model;
 mod paint;
 mod projection;
@@ -14,6 +17,8 @@ pub mod rich;
 mod scroll;
 mod selection;
 mod status;
+
+use crate::media::saved_picture;
 
 pub use find::{Find, render_bar, render_latest};
 pub use scroll::Scroll;
@@ -30,7 +35,7 @@ use ratatui::{
     style::Modifier,
 };
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 use vis_tui_theme::Palette;
 use vis_tui_wire::model::Session;
 
@@ -194,13 +199,24 @@ pub enum FindAction {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Toggle(String),
-    Copy(String),
+    Copy(Arc<str>),
     CopyActivity(String),
     Link {
         url: String,
         user: bool,
     },
     Path(String),
+    Table {
+        title: Arc<str>,
+        csv: Arc<str>,
+    },
+    Artifact(Value),
+    LiveArtifact {
+        value: Value,
+        receipt: bool,
+    },
+    ActivitySearch(String),
+    ClearActivitySearch(String),
     ActivityPage {
         id: String,
         after: u64,
@@ -256,6 +272,10 @@ pub enum TranscriptMsg {
     Clock(u64),
     Settle,
     Activate(Target),
+    SearchActivity {
+        id: String,
+        query: String,
+    },
     SetAll(bool),
     OpenFind,
     FindQuery(String),
@@ -282,10 +302,16 @@ pub enum Effect {
         user: bool,
     },
     OpenPath(String),
+    OpenTable {
+        title: Arc<str>,
+        csv: Arc<str>,
+    },
+    OpenSavedPicture(std::path::PathBuf),
     ReadActivity {
         id: String,
         after: u64,
         revision: Option<u64>,
+        query: Option<String>,
     },
     Fork {
         session: String,
@@ -299,12 +325,15 @@ pub struct TranscriptState {
     lines: Document,
     session: Option<(String, u64)>,
     pages: activity_pages::ActivityWindows,
+    saved_pictures: BTreeMap<String, Option<saved_picture::Picture>>,
+    picture_pending: Option<String>,
     pub time_offset: Option<time::UtcOffset>,
     pub show_thinking: bool,
     reading_older: bool,
     cols: usize,
     rows: usize,
     answer_band: bool,
+    native: bool,
     clock_ms: u64,
     has_older: bool,
     read_in_flight: bool,
@@ -312,12 +341,114 @@ pub struct TranscriptState {
     pub scroll: Scroll,
     pub find: Find,
     pub selection: Option<Selection>,
+    line_selection: Option<std::ops::Range<usize>>,
+    live_body: LiveBodyThrottle,
+}
+
+#[derive(Default)]
+struct LiveBodyThrottle {
+    current: Option<(String, u64)>,
+}
+
+fn throttle_ms(value: Option<&str>) -> u64 {
+    value
+        .and_then(|value| value.trim().parse::<i64>().ok())
+        .unwrap_or(150)
+        .max(0) as u64
+}
+
+impl LiveBodyThrottle {
+    fn apply(&mut self, now: u64, interval: u64, old: &[Bubble], projected: &mut [Bubble]) {
+        let Some(next) = projected
+            .iter_mut()
+            .rev()
+            .find(|row| row.progress.is_some())
+        else {
+            self.current = None;
+            return;
+        };
+        let previous = old
+            .iter()
+            .rev()
+            .find(|row| row.id == next.id && row.progress.is_some());
+        if let Some((id, at)) = &self.current
+            && id == &next.id
+            && let Some(previous) = previous
+        {
+            if previous.iterations == next.iterations {
+                return;
+            }
+            if now > *at && now - *at < interval {
+                next.iterations.clone_from(&previous.iterations);
+                return;
+            }
+        }
+        self.current = Some((next.id.clone(), now));
+    }
+}
+
+fn live_body_throttle() -> u64 {
+    static THROTTLE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *THROTTLE
+        .get_or_init(|| throttle_ms(std::env::var("VIS_LIVE_BODY_THROTTLE_MS").ok().as_deref()))
 }
 
 impl TranscriptState {
+    pub fn set_native_images(&mut self, native: bool) {
+        if self.native != native {
+            self.native = native;
+            self.layout(None, true);
+        }
+    }
+
     pub fn messages(&self) -> &[Bubble] {
         &self.messages
     }
+    pub fn next_visible_picture(
+        &mut self,
+        session: &SessionState,
+    ) -> Option<saved_picture::Request> {
+        if self.rows == 0 || self.picture_pending.is_some() {
+            return None;
+        }
+        let top = self.scroll.displayed(self.bottom());
+        let (first, _) = self.lines.bubble_at(top)?;
+        let (last, _) = self.lines.bubble_at(top + self.rows - 1)?;
+        let mut requests = self
+            .messages
+            .get(first..=last)?
+            .iter()
+            .rev()
+            .filter_map(|bubble| {
+                let id = bubble.id.strip_suffix(":user")?;
+                session
+                    .turns
+                    .iter()
+                    .find(|turn| turn.id.as_deref() == Some(id))
+                    .map(|turn| (id, &turn.attachments))
+            })
+            .flat_map(|(id, rows)| {
+                rows.iter()
+                    .filter_map(move |row| saved_picture::Request::from_row(&session.id, id, row))
+            });
+        let request = requests.find(|request| !self.saved_pictures.contains_key(&request.id))?;
+        self.picture_pending = Some(request.id.clone());
+        Some(request)
+    }
+
+    pub fn save_picture(&mut self, id: String, picture: Option<saved_picture::Picture>) -> bool {
+        if self.picture_pending.as_deref() != Some(&id) {
+            return false;
+        }
+        self.picture_pending = None;
+        self.saved_pictures.insert(id, picture);
+        true
+    }
+
+    pub(crate) fn saved_picture(&self, id: &str) -> Option<&saved_picture::Picture> {
+        self.saved_pictures.get(id)?.as_ref()
+    }
+
     pub fn line_count(&self) -> usize {
         self.lines.len()
     }
@@ -340,6 +471,92 @@ impl TranscriptState {
             col: usize::from(pos.x.saturating_sub(area.x)).saturating_sub(1),
         }
     }
+    /// Copy source text, not the terminal's wrapping or padding.
+    pub fn copy_bubble(&self, point: Point) -> Option<String> {
+        let (index, _) = self.lines.bubble_at(point.row)?;
+        let bubble = self.messages.get(index)?;
+        // The last row is the separator, not part of the bubble.
+        if self.lines.get(point.row + 1).is_none()
+            || self.lines.start(index + 1) == Some(point.row + 1)
+            || self.lines.get(point.row).is_none()
+            || point.col >= self.cols.saturating_sub(4)
+        {
+            return None;
+        }
+        if !bubble.iterations.is_empty() {
+            let text = bubble::copy_trace(bubble, self.cols);
+            return (!text.trim().is_empty()).then(|| clean_copied_text(&text));
+        }
+        let source = if bubble.role == Role::User {
+            bubble.council["content"].as_str().unwrap_or(&bubble.text)
+        } else {
+            &bubble.text
+        };
+        (!source.trim().is_empty()).then(|| clean_copied_text(source))
+    }
+
+    fn select_line(&mut self, point: Point) {
+        let Some(hit) = self.lines.get(point.row) else {
+            return;
+        };
+        let (left, width) = (usize::from(hit.selection.0), usize::from(hit.selection.1));
+        let cols = left..left + width;
+        if !cols.contains(&point.col) {
+            return;
+        }
+        // Rebuild wrap groups from adjacent visible text.
+        let continues = |a, b| {
+            let (Some(a), Some(b)) = (self.lines.get(a), self.lines.get(b)) else {
+                return false;
+            };
+            if a.selection != hit.selection || b.selection != hit.selection {
+                return false;
+            }
+            let tail = take_columns(&a.text(), left, cols.end);
+            let head = take_columns(&b.text(), left, cols.end);
+            !head.is_empty()
+                && !tail.is_empty()
+                && vis_tui_text::width(&tail)
+                    + 1
+                    + vis_tui_text::width(head.split(' ').next().unwrap_or_default())
+                    > width
+        };
+        let top = self.scroll.displayed(self.bottom());
+        let after = top.saturating_add(self.rows);
+        let mut start = point.row;
+        let mut end = point.row;
+        while start > top && continues(start - 1, start) {
+            start -= 1;
+        }
+        while end + 1 < after && continues(end, end + 1) {
+            end += 1;
+        }
+        self.selection = Some(Selection {
+            anchor: Point {
+                row: start,
+                col: cols.start,
+            },
+            focus: Point {
+                row: end,
+                col: cols.end - 1,
+            },
+        });
+        self.line_selection = Some(cols);
+    }
+
+    fn selection_range(&self, row: usize, columns: usize) -> Option<std::ops::Range<usize>> {
+        let mut range = self.selection?.range(row, columns)?;
+        let (left, width) = self.lines.get(row)?.selection;
+        let left = usize::from(left);
+        range.start = range.start.max(left);
+        range.end = range.end.min(left + usize::from(width));
+        if let Some(cols) = &self.line_selection {
+            range.start = range.start.max(cols.start);
+            range.end = range.end.min(cols.end);
+        }
+        (!range.is_empty()).then_some(range)
+    }
+
     pub fn copy_selection(&self) -> Option<String> {
         let selection = self.selection?;
         let (lo, hi) = selection.ordered();
@@ -349,7 +566,7 @@ impl TranscriptState {
             .lines
             .window(start..end)
             .filter_map(|(i, row)| {
-                let range = selection.range(i, self.cols.saturating_sub(4))?;
+                let range = self.selection_range(i, self.cols.saturating_sub(4))?;
                 Some(take_columns(&row.text(), range.start, range.end))
             })
             .collect::<Vec<_>>()
@@ -371,6 +588,7 @@ impl TranscriptState {
             self.cols,
             &self.folds,
             self.answer_band,
+            self.native,
         );
         if self.find.active {
             self.find.recompute(self.lines.rows());
@@ -402,6 +620,7 @@ impl TranscriptState {
                 cols: self.cols,
                 rows: self.rows,
                 answer_band: self.answer_band,
+                native: self.native,
                 clock_ms: self.clock_ms,
                 time_offset: self.time_offset,
                 show_thinking: self.show_thinking,
@@ -412,8 +631,16 @@ impl TranscriptState {
             session,
             self.time_offset.unwrap_or(time::UtcOffset::UTC),
             self.show_thinking,
+            &self.saved_pictures,
         );
+        let mut effects = self.pages.walk(&mut bubbles);
         self.pages.overlay(&mut bubbles);
+        self.live_body.apply(
+            self.clock_ms,
+            live_body_throttle(),
+            &self.messages,
+            &mut bubbles,
+        );
         let previous = self.messages.first().map(|b| b.id.as_str());
         let added = previous
             .and_then(|id| bubbles.iter().position(|b| b.id == id))
@@ -439,21 +666,56 @@ impl TranscriptState {
         if !self.has_older {
             self.scroll.no_older();
         }
-        self.older().into_iter().collect()
+        effects.extend(self.older());
+        effects
     }
-    /// Apply the requested explicit Activity window and keep the transcript anchor.
-    pub fn apply_activity_page(&mut self, page: &Value) -> bool {
+
+    pub fn continue_activity_walk(&mut self, id: &str, page: &Value) -> Option<Effect> {
+        self.pages.continue_walk(id, page)
+    }
+
+    /// Apply a completed read and keep the transcript anchor.
+    pub fn apply_activity_page(&mut self, page: &Value, query: Option<&str>) -> bool {
         let mut bubbles = self.messages.clone();
-        if !self.pages.replace(page, &mut bubbles) {
+        if !self.pages.replace(page, query, &mut bubbles) {
             return false;
         }
+        self.pages.mark(&mut bubbles);
         self.layout(Some(bubbles), true);
         true
     }
 
     /// Let the same visible page control retry if its read failed.
-    pub fn fail_activity_page(&mut self, id: &str, after: u64, revision: Option<u64>) {
-        self.pages.fail(id, after, revision);
+    pub fn fail_activity_page(
+        &mut self,
+        id: &str,
+        after: u64,
+        revision: Option<u64>,
+        query: Option<&str>,
+    ) -> bool {
+        self.pages.fail(id, after, revision, query)
+    }
+
+    fn read_activity(
+        &mut self,
+        id: String,
+        after: u64,
+        revision: Option<u64>,
+        query: Option<String>,
+    ) -> Option<Effect> {
+        if query.is_none()
+            && let Some(retry) = self.pages.retry(&id, after, revision)
+        {
+            return Some(retry);
+        }
+        self.pages
+            .request(&id, after, revision, query.clone())
+            .then_some(Effect::ReadActivity {
+                id,
+                after,
+                revision,
+                query,
+            })
     }
 
     fn apply_prepend(&mut self, delta: usize) {
@@ -497,7 +759,7 @@ impl TranscriptState {
     }
     fn find_move(&mut self, action: FindAction) {
         match action {
-            FindAction::Close => self.find.active = false,
+            FindAction::Close => self.find = Find::default(),
             FindAction::Case => {
                 self.find.case_sensitive = !self.find.case_sensitive;
                 self.find.index = 0;
@@ -587,6 +849,7 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
         TranscriptMsg::Clock(now_ms) => state.clock_ms = now_ms,
         TranscriptMsg::Settle => state.scroll.settle(),
         TranscriptMsg::SetAll(value) => {
+            state.scroll.park(bottom);
             state.folds.set_all(value);
             state.layout(None, true);
         }
@@ -602,6 +865,7 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
         }
         TranscriptMsg::Find(action) => state.find_move(action),
         TranscriptMsg::BeginSelection(point) => {
+            state.line_selection = None;
             state.selection = Some(Selection {
                 anchor: point,
                 focus: point,
@@ -612,31 +876,29 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
                 sel.focus = point;
             }
         }
-        TranscriptMsg::SelectLine(point) => {
-            if let Some(row) = state.lines.get(point.row) {
-                let size = vis_tui_text::width(&row.text());
-                if point.col < size {
-                    state.selection = Some(Selection {
-                        anchor: Point {
-                            row: point.row,
-                            col: 0,
-                        },
-                        focus: Point {
-                            row: point.row,
-                            col: size - 1,
-                        },
-                    });
-                }
-            }
-        }
+        TranscriptMsg::SelectLine(point) => state.select_line(point),
         TranscriptMsg::EndSelection => {
-            if let Some(text) = state.copy_selection().filter(|s| !s.is_empty()) {
+            if state.selection.is_some_and(|s| s.anchor != s.focus)
+                && let Some(text) = state.copy_selection().filter(|s| !s.trim().is_empty())
+            {
                 effects.push(Effect::Copy(text));
             }
+            state.selection = None;
+            state.line_selection = None;
         }
-        TranscriptMsg::ClearSelection => state.selection = None,
+        TranscriptMsg::ClearSelection => {
+            state.selection = None;
+            state.line_selection = None;
+        }
+        TranscriptMsg::SearchActivity { id, query } => {
+            let query = query.trim();
+            if !query.is_empty() {
+                effects.extend(state.read_activity(id, 0, None, Some(query.into())));
+            }
+        }
         TranscriptMsg::Activate(target) => match target {
             Target::Toggle(key) => {
+                state.scroll.park(bottom);
                 let value = !state.folds.open(&key, false);
                 state.folds.set(key, value);
                 state.layout(None, true);
@@ -648,19 +910,32 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
                 }
             }
             Target::Link { url, user } => effects.push(Effect::OpenLink { url, user }),
-            Target::Path(path) => effects.push(Effect::OpenPath(path)),
+            Target::Path(path) => {
+                // A downloaded picture is outside the workspace. Only its admitted path
+                // may use the picture opener. Other transcript paths keep the workspace check.
+                let requested = std::path::Path::new(&path);
+                let saved = state
+                    .saved_pictures
+                    .values()
+                    .flatten()
+                    .find(|p| p.path == requested);
+                effects.push(match saved {
+                    Some(picture) => Effect::OpenSavedPicture(picture.path.clone()),
+                    None => Effect::OpenPath(path),
+                });
+            }
+            Target::ActivitySearch(_) | Target::Artifact(_) | Target::LiveArtifact { .. } => {}
+            Target::ClearActivitySearch(id) => {
+                effects.extend(state.read_activity(id, 0, None, None))
+            }
+            Target::Table { title, csv } => effects.push(Effect::OpenTable { title, csv }),
             Target::ActivityPage {
                 id,
                 after,
                 revision,
             } => {
-                if state.pages.request(&id, after, revision) {
-                    effects.push(Effect::ReadActivity {
-                        id,
-                        after,
-                        revision,
-                    });
-                }
+                let query = state.pages.query(&id);
+                effects.extend(state.read_activity(id, after, revision, query));
             }
             Target::Fork { session, turn } => effects.push(Effect::Fork { session, turn }),
             Target::Find(action) => state.find_move(action),
@@ -674,6 +949,74 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
 fn visible(state: &TranscriptState) -> impl Iterator<Item = (usize, &Row)> {
     let top = state.scroll.displayed(state.bottom());
     state.lines.window(top..top.saturating_add(state.rows))
+}
+
+/// Use the same row window and left margin as the cell painter.
+pub fn inline_images(area: Rect, state: &TranscriptState) -> Vec<InlineImage> {
+    let mut images: Vec<InlineImage> = Vec::new();
+    for (screen, (doc, entry)) in visible(state).take(usize::from(area.height)).enumerate() {
+        let Some(row) = &entry.image else { continue };
+        let col = area.x + 1 + row.col as u16;
+        if col.saturating_add(row.image.cols) > area.right() {
+            continue;
+        }
+        if let Some(last) = images.last_mut()
+            && std::sync::Arc::ptr_eq(&last.source, &row.image)
+        {
+            last.rows += 1;
+        } else {
+            let Some((at, _)) = state.lines.bubble_at(doc) else {
+                continue;
+            };
+            images.push(InlineImage {
+                source: row.image.clone(),
+                col,
+                row: area.y + screen as u16,
+                top: row.index,
+                rows: 1,
+                bubble: state.messages[at].id.clone(),
+            });
+        }
+    }
+    images
+}
+
+/// A transcript excerpt with two leading rows and no live scroll controls.
+/// Development galleries use the same layout and painter as the full transcript.
+#[doc(hidden)]
+pub fn render_excerpt(
+    area: Rect,
+    buffer: &mut Buffer,
+    bubble: &Bubble,
+    disclosure: &Disclosure,
+    palette: &dyn Palette,
+) {
+    let answer_band = palette.color("answer-bg") != palette.color("terminal-bg");
+    let rows = bubble::layout(
+        bubble,
+        usize::from(area.width).saturating_sub(4),
+        disclosure,
+        answer_band,
+        false,
+    );
+    let mut painter = Painter::new(area, buffer, palette);
+    for y in 0..usize::from(area.height) {
+        painter.fill(
+            usize::from(area.x),
+            usize::from(area.y) + y,
+            usize::from(area.width),
+            PAPER,
+        );
+    }
+    for (i, row) in rows.iter().enumerate() {
+        painter.visible_row(
+            usize::from(area.x) + 1,
+            usize::from(area.y) + i + 2,
+            row,
+            0,
+            false,
+        );
+    }
 }
 
 pub fn render(area: Rect, buffer: &mut Buffer, state: &TranscriptState, palette: &dyn Palette) {
@@ -704,11 +1047,14 @@ fn render_view(
         painter.fill(usize::from(area.x), y + row, usize::from(area.width), PAPER);
     }
     for (screen, (doc, row)) in visible(state).enumerate() {
-        Painter::new(area, buffer, palette).row_at_time(x, y + screen, row, state.clock_ms);
-        if let Some(range) = state
-            .selection
-            .and_then(|s| s.range(doc, usize::from(area.width).saturating_sub(4)))
-        {
+        Painter::new(area, buffer, palette).visible_row(
+            x,
+            y + screen,
+            row,
+            state.clock_ms,
+            screen == 0 && doc > 0,
+        );
+        if let Some(range) = state.selection_range(doc, usize::from(area.width).saturating_sub(4)) {
             for col in range {
                 if let Some(cell) = buffer.cell_mut((x as u16 + col as u16, area.y + screen as u16))
                 {
@@ -719,19 +1065,29 @@ fn render_view(
     }
     if state.find.active {
         let top = state.scroll.displayed(state.bottom());
-        for (i, (point, w)) in state.find.matches.iter().enumerate() {
+        let active = state
+            .find
+            .matches
+            .get(state.find.index)
+            .and_then(|(point, _)| state.lines.bubble_at(point.row).map(|(bubble, _)| bubble));
+        for (point, w) in &state.find.matches {
             if point.row < top || point.row - top >= usize::from(area.height) {
                 continue;
             }
-            let selected = state.find.index == i;
+            let current = state
+                .lines
+                .bubble_at(point.row)
+                .is_some_and(|(bubble, _)| active == Some(bubble));
             for c in point.col..point.col.saturating_add(*w) {
                 if let Some(cell) = buffer.cell_mut(((x + c) as u16, (y + point.row - top) as u16))
                 {
-                    if selected {
-                        cell.fg = palette.color("dialog-bg").unwrap_or_default();
-                        cell.bg = palette
-                            .color("header-active-tab-accent")
-                            .unwrap_or_default();
+                    if current {
+                        if let Some(bg) = palette.color("header-active-tab-accent") {
+                            cell.bg = bg;
+                        }
+                        if let Some(fg) = palette.color("dialog-bg") {
+                            cell.fg = fg;
+                        }
                     } else {
                         cell.modifier.insert(Modifier::REVERSED);
                     }

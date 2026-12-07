@@ -62,7 +62,7 @@ Press Escape to [open the stop confirmation](#interruption).
 You need the GitHub CLI, a signed-in account, and a working directory in the target repository.
 Put the example in a trusted extension module. Register `watch_run` with `ext.tool` and call it
 with the numeric Actions `run_id`. The function returns the view's receipt, not a GitHub run object.
-For typed results and error handling, see the [GitHub extension](https://github.com/Blockether/vis/blob/main/.vis/extensions/gh.py).
+For typed results and error handling, see the [GitHub extension](https://github.com/Blockether/vis/blob/vis1/.vis/extensions/gh.py).
 
 ```python
 import json

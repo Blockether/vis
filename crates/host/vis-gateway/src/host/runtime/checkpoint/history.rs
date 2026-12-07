@@ -6,12 +6,13 @@ use crate::compat::{
     fs::{DirBuilderExt, OpenOptionsExt},
     libc,
 };
+use serde_json::Value;
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, BufReader, Read, Seek, Write},
     path::{Path, PathBuf},
 };
 use vis_codec::id::is_uuid;
@@ -19,12 +20,131 @@ use vis_guest::runtime::FRAME_BYTES;
 
 const KEEP_TURNS: usize = 8;
 const CATALOG_BYTES: u64 = 4 * 1024 * 1024;
+const PRUNE_BATCH: usize = 64;
+const UUID_BYTES: usize = 36;
+
+// Keep the catalog bounded. Only the catalog decides how much of the prune
+// log is committed. A failed publication can leave bytes after that point.
+enum Pruned {
+    Journal {
+        count: u64,
+        pending: BTreeSet<String>,
+    },
+    Inline(BTreeSet<String>),
+}
+
+impl Default for Pruned {
+    fn default() -> Self {
+        Self::Inline(BTreeSet::new())
+    }
+}
+
+impl Pruned {
+    fn decode(value: Value) -> Result<Self, serde_json::Error> {
+        if value.get(0).is_some_and(Value::is_number) {
+            let (count, pending) = serde_json::from_value(value)?;
+            Ok(Self::Journal { count, pending })
+        } else {
+            serde_json::from_value(value).map(Self::Inline)
+        }
+    }
+
+    fn count(&self) -> u64 {
+        match self {
+            Self::Inline(_) => 0,
+            Self::Journal { count, .. } => *count,
+        }
+    }
+
+    fn pending_mut(&mut self) -> &mut BTreeSet<String> {
+        match self {
+            Self::Inline(ids) | Self::Journal { pending: ids, .. } => ids,
+        }
+    }
+
+    fn pending(&self) -> &BTreeSet<String> {
+        match self {
+            Self::Inline(ids) | Self::Journal { pending: ids, .. } => ids,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.count() == 0 && self.pending().is_empty()
+    }
+
+    fn offset(&self) -> io::Result<u64> {
+        self.count()
+            .checked_mul(u64::try_from(UUID_BYTES).unwrap_or(u64::MAX))
+            .ok_or_else(|| io::Error::other("Invalid checkpoint prune log length."))
+    }
+
+    fn flush(&mut self, dir: &Path) -> io::Result<()> {
+        if self.pending().len() < PRUNE_BATCH {
+            return Ok(());
+        }
+        let offset = self.offset()?;
+        let count = u64::try_from(self.pending().len())
+            .ok()
+            .and_then(|pending| self.count().checked_add(pending))
+            .ok_or_else(|| io::Error::other("Invalid checkpoint prune log length."))?;
+        let mut file = OpenOptions::new()
+            .create(offset == 0)
+            .write(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .mode(0o600)
+            .open(dir.join("pruned"))?;
+        let info = file.metadata()?;
+        if !info.is_file() || info.len() < offset {
+            return Err(io::Error::other("Invalid checkpoint prune log."));
+        }
+        let bytes: Vec<_> = self.pending().iter().flat_map(|id| id.bytes()).collect();
+        file.seek(io::SeekFrom::Start(offset))?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        *self = Self::Journal {
+            count,
+            pending: BTreeSet::new(),
+        };
+        Ok(())
+    }
+
+    fn contains_any(&self, dir: &Path, turns: &[(String, String)]) -> io::Result<bool> {
+        if turns.iter().any(|(turn, _)| self.pending().contains(turn)) {
+            return Ok(true);
+        }
+        if turns.is_empty() || self.count() == 0 {
+            return Ok(false);
+        }
+        let turns: BTreeSet<_> = turns.iter().map(|(turn, _)| turn.as_bytes()).collect();
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(dir.join("pruned"))?;
+        let info = file.metadata()?;
+        let offset = self.offset()?;
+        if !info.is_file() || info.len() < offset {
+            return Err(io::Error::other("Invalid checkpoint prune log."));
+        }
+        let mut id = [0; UUID_BYTES];
+        let mut reader = BufReader::new(file);
+        for _ in 0..self.count() {
+            reader.read_exact(&mut id)?;
+            if !std::str::from_utf8(&id).is_ok_and(is_uuid) {
+                return Err(io::Error::other("Invalid checkpoint prune log."));
+            }
+            if turns.contains(id.as_slice()) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
 
 #[derive(Default)]
 struct Catalog {
     live: Option<String>,
     turns: BTreeMap<String, String>,
-    pruned: BTreeSet<String>,
+    pruned: Pruned,
     unknown_prefix: bool,
 }
 
@@ -65,12 +185,16 @@ impl Catalog {
         if !info.is_file() || info.len() > CATALOG_BYTES {
             return Err(io::Error::other("Invalid checkpoint catalog."));
         }
-        let (live, turns, pruned, unknown_prefix) =
-            serde_json::from_reader(file.take(CATALOG_BYTES))?;
+        let mut bytes = Vec::with_capacity(usize::try_from(info.len()).unwrap_or_default());
+        file.take(CATALOG_BYTES + 1).read_to_end(&mut bytes)?;
+        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > CATALOG_BYTES {
+            return Err(io::Error::other("Invalid checkpoint catalog."));
+        }
+        let (live, turns, pruned, unknown_prefix) = serde_json::from_slice(&bytes)?;
         let catalog = Self {
             live,
             turns,
-            pruned,
+            pruned: Pruned::decode(pruned)?,
             unknown_prefix,
         };
         if catalog.turns.len() > KEEP_TURNS
@@ -78,7 +202,7 @@ impl Catalog {
             || !catalog
                 .turns
                 .keys()
-                .chain(&catalog.pruned)
+                .chain(catalog.pruned.pending())
                 .all(|id| is_uuid(id))
         {
             return Err(io::Error::other("Invalid checkpoint catalog references."));
@@ -88,16 +212,25 @@ impl Catalog {
 
     fn write(&self, path: &Path) -> io::Result<()> {
         let target = path.join("catalog.json");
-        let data =
-            serde_json::to_vec(&(&self.live, &self.turns, &self.pruned, self.unknown_prefix))?;
-        if data.len() as u64 > CATALOG_BYTES {
+        let data = match &self.pruned {
+            Pruned::Inline(pruned) => {
+                serde_json::to_vec(&(&self.live, &self.turns, pruned, self.unknown_prefix))
+            }
+            Pruned::Journal { count, pending } => serde_json::to_vec(&(
+                &self.live,
+                &self.turns,
+                (count, pending),
+                self.unknown_prefix,
+            )),
+        }?;
+        if u64::try_from(data.len()).unwrap_or(u64::MAX) > CATALOG_BYTES {
             return Err(io::Error::other(
                 "The checkpoint catalog exceeds its limit.",
             ));
         }
         let (stage, mut file) = temp(&target)?;
         file.write_all(&data)?;
-        file.sync_all()?;
+        super::flush(&file)?;
         drop(file);
         fs::rename(&stage.0, target)
     }
@@ -147,7 +280,7 @@ pub(super) fn publish(
         if !is_uuid(&turn) {
             return Err(io::Error::other("Invalid checkpoint turn ID."));
         }
-        catalog.pruned.remove(&turn);
+        catalog.pruned.pending_mut().remove(&turn);
         if catalog.turns.insert(turn.clone(), id.into()).is_none() {
             let keep = recent
                 .iter()
@@ -158,12 +291,13 @@ pub(super) fn publish(
             catalog.turns.retain(|turn, _| {
                 let retain = keep.contains(turn);
                 if !retain {
-                    catalog.pruned.insert(turn.clone());
+                    catalog.pruned.pending_mut().insert(turn.clone());
                 }
                 retain
             });
         }
     }
+    catalog.pruned.flush(&dir)?;
     catalog.live = Some(id.into());
     let revision = dir.join(id);
     fs::rename(&stage.0, &revision)?;
@@ -236,7 +370,7 @@ fn copy_sealed(path: &Path, to: &Path, runtime_id: &str) -> io::Result<()> {
         {
             return Err(io::Error::other("Cannot copy the complete checkpoint."));
         }
-        output.sync_all()?;
+        super::flush(&output)?;
     }
     Ok(())
 }
@@ -268,7 +402,7 @@ pub(crate) fn fork_state(
                 after = turns.get(i + 1..).unwrap_or_default();
             }
         }
-        if after.iter().any(|(old, _)| source.pruned.contains(old)) {
+        if source.pruned.contains_any(&dir, after)? {
             return Err(io::Error::other("The checkpoint revision was pruned."));
         }
         if whole && source.turns.is_empty() && source.pruned.is_empty() {
@@ -361,6 +495,52 @@ mod tests {
         writeln!(file, "{}", vis_codec::etag::sha256_hex(&[number])).unwrap();
         file.write_all(&[number]).unwrap();
         stage
+    }
+
+    #[test]
+    fn compact_prune_log_keeps_old_prefixes_and_ignores_uncommitted_bytes() {
+        let home = std::env::temp_dir().join(id());
+        fs::DirBuilder::new().mode(0o700).create(&home).unwrap();
+        let _cleanup = ForkState(Some(home.clone()));
+        let parent = id();
+        let from = target(&home, &parent).unwrap();
+        let dir = from.with_extension("history");
+        fs::create_dir(&dir).unwrap();
+        let format = StateFormat {
+            runtime_id: "test".into(),
+            format_id: "test-seal".into(),
+            format_version: std::num::NonZeroU64::MIN,
+        };
+        let old: BTreeSet<_> = (0..PRUNE_BATCH).map(|_| id()).collect();
+        // A catalog from before the compact log has its pruned IDs in an array.
+        let legacy = serde_json::json!([null, {}, old, false]);
+        fs::write(dir.join("catalog.json"), legacy.to_string()).unwrap();
+        let current = id();
+        publish(
+            &from,
+            &home.join("legacy"),
+            write_revision(&from, &format, 42),
+            Some(current.clone()),
+            std::slice::from_ref(&current),
+        )
+        .unwrap();
+        let catalog = Catalog::read(&dir).unwrap().unwrap();
+        assert_eq!(catalog.pruned.count(), PRUNE_BATCH as u64);
+        assert!(catalog.pruned.pending().is_empty());
+        assert!(fs::metadata(dir.join("catalog.json")).unwrap().len() < 384);
+
+        let before = id();
+        OpenOptions::new()
+            .append(true)
+            .open(dir.join("pruned"))
+            .unwrap()
+            .write_all(before.as_bytes())
+            .unwrap();
+        let mut remap = vec![(before, id()), (old.first().unwrap().clone(), id())];
+        assert!(fork_state(&home, &parent, &id(), "test", &remap[..1], false).is_ok());
+        assert!(fork_state(&home, &parent, &id(), "test", &remap, false).is_err());
+        remap.push((current, id()));
+        assert!(fork_state(&home, &parent, &id(), "test", &remap, true).is_ok());
     }
 
     #[test]

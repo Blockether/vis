@@ -3,7 +3,7 @@
 The shards in `contract/fixtures/sdk-exchanges.json.parts/` contain the
 recorded SDK exchanges. `bin/split-fixtures` makes the shards from a
 large fixture. The replay tool checks their order, size and SHA-256 before
-it reads the 324 exchanges.
+it reads the 326 exchanges.
 
 Build `vis-golden`, then run `tools/e2e/sdk-recordings.py`. The report uses a
 fresh loopback `vis-micro` with no installed runtimes or providers. The

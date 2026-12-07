@@ -305,7 +305,7 @@ async fn prove_relay() {
     };
     async fn request(gateway: &Gateway, method: &str, path: &str, payload: Value) -> Value {
         let mut req = Request::new(method, path).with_body(serde_json::to_vec(&payload).unwrap());
-        req.headers.insert("x-vis-protocol", "23");
+        req.headers.insert("x-vis-protocol", "24");
         req.headers.insert("authorization", "Bearer relay-test");
         let response = gateway.handle(req).await;
         let Body::Bytes(bytes) = response.body else {

@@ -3,12 +3,12 @@
 ────────────────────────────────────────────────────────────│   • Read sample · card
                                                             │     ← Plan (next)
                                                             │
-  You                           06/12/2026, 02:11:37 / T1   │
+  You                           06/12/2026, 05:36:13 / T1   │
                                                             │
   │ Open the board.                                         │
                                                             │
                                                             │
-  Vis   06/12/2026, 02:11:37 / T1 /  Fork from this turn    │
+  Vis   06/12/2026, 05:36:13 / T1 /  Fork from this turn    │
                                                             │
   The report board is ready.                                │
                                                             │

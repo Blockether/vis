@@ -22,8 +22,8 @@ const listReads = (requests: { path: string }[]) =>
   ).length;
 
 /**
- * A hub whose fleet stream is delivering: the frames the gateway sends on
- * `GET /v1/events?scope=fleet`, and the streaming state the list paces itself by.
+ * A test hub for fleet events from `GET /v1/attach?fleet=true`.
+ * The list uses the stream status to set its refresh rate.
  */
 function fleetHub() {
   let deliver: ((event: SseEvent) => void) | null = null;
@@ -194,7 +194,7 @@ describe('a session list carried by the fleet stream', () => {
     await settle(200);
     await fleet.streaming(false);
     view.setRows(0, []);
-    await fleet.emit({ type: 'subscription.ready', scope: 'fleet' });
+    await fleet.emit({ type: 'stream.ready' });
     await settle(200);
     expect(screen.queryByText('First')).toBeNull();
   });
@@ -522,7 +522,7 @@ describe('a session list carried by the fleet stream', () => {
 
   // A long-running goal must not stay IDLE because its start crossed a list read
   // or happened while the fleet connection was down.
-  it.each(['connection', 'ready'])('refreshes current status on fleet %s', async (signal) => {
+  it('refreshes current status when the fleet stream is ready', async () => {
     const fleet = fleetHub();
     const row = listSession({ id: 's1', title: 'First', live: false, goal: STORY_GOAL });
     const view = renderSessionsScreen({
@@ -533,11 +533,11 @@ describe('a session list carried by the fleet stream', () => {
     fleet.hub.gatewayUrl = view.conns[0]!.url;
     await settle(200);
     expect(screen.queryByText('LIVE')).toBeNull();
-    if (signal === 'connection') await fleet.streaming(false);
+    await fleet.streaming(false);
     view.setRows(0, [{ ...row, live: true, current_turn_id: 'goal-turn' }]);
     const read = listReads(view.requests);
-    if (signal === 'connection') await fleet.streaming(true);
-    else await fleet.emit({ type: 'subscription.ready', scope: 'fleet' });
+    await fleet.streaming(true);
+    await fleet.emit({ type: 'stream.ready' });
     await settle(200);
     expect(listReads(view.requests)).toBeGreaterThan(read);
     expect(screen.getByText('LIVE')).toBeVisible();
@@ -558,7 +558,7 @@ describe('a session list carried by the fleet stream', () => {
       [{ ...row, live: true }],
       new URL('http://gateway.example.com/v1/sessions'),
     );
-    await fleet.emit({ type: 'subscription.ready', scope: 'fleet' });
+    await fleet.emit({ type: 'stream.ready' });
     await settle(200);
     expect(screen.getByText('LIVE')).toBeVisible();
     view.releasePages();
@@ -589,6 +589,7 @@ describe('a session list carried by the fleet stream', () => {
     // A stream that starts again can have missed frames: that still reads the window.
     await fleet.streaming(false);
     await fleet.streaming(true);
+    await fleet.emit({ type: 'stream.ready' });
     await settle(1_000);
     expect(listReads(view.requests)).toBe(before + 2);
   });
@@ -825,7 +826,7 @@ describe('a session list carried by the fleet stream', () => {
     view.holdList();
     await settle(5_000);
     // A frame on the stream asks for the window while that poll is still open.
-    await fleet.emit({ type: 'subscription.ready', scope: 'fleet' } as SseEvent);
+    await fleet.emit({ type: 'stream.ready' } as SseEvent);
     await settle(200);
     view.releaseList();
     await settle(0);

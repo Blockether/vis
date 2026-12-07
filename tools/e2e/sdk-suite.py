@@ -15,6 +15,8 @@ import time
 from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools/golden"))
+from sdk_cases import PINNED_SDK_TESTS
 
 SAFE_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 TEMP_ROOT = Path("/tmp")
@@ -153,6 +155,7 @@ def run_suite(stage, pin, name, binary, quick):
 
 def check_compat(report, status, pin):
     expected_failures = {}
+    expected_cases = PINNED_SDK_TESTS
     if status != bool(expected_failures):
         print(f"Expected {len(expected_failures)} SDK failures; pytest exited with {status}.", file=sys.stderr)
         return 1
@@ -163,9 +166,9 @@ def check_compat(report, status, pin):
         return 1
     names = {(case.attrib.get("classname"), case.attrib.get("name")) for case in cases}
     files = {"tests.test_engine", "tests.test_local"}
-    if (len(cases) != 64 or len(names) != 64
-            or any(file not in files or not name for file, name in names)):
-        print("Expected 64 distinct SDK tests.", file=sys.stderr)
+    if (len(cases) != expected_cases or len(names) != expected_cases
+            or {file for file, _ in names} != files or any(not name for _, name in names)):
+        print(f"Expected {expected_cases} distinct SDK tests.", file=sys.stderr)
         return 1
     matched = set()
     differs = []
@@ -189,7 +192,7 @@ def check_compat(report, status, pin):
         for name in sorted(set(differs) | (expected_failures.keys() - matched)):
             print(f"  {name}", file=sys.stderr)
         return 1
-    print(f"SDK results: {64 - len(matched)} passes, {len(matched)} known failures, no skips.")
+    print(f"SDK results: {expected_cases - len(matched)} passes, {len(matched)} known failures, no skips.")
     return 0
 
 

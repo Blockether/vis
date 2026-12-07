@@ -87,6 +87,7 @@ pub struct HostOptions {
     /// A pane-local band. The anchor row is in physical terminal coordinates.
     pub region: Option<Region>,
     pub close_hover: bool,
+    pub shadow_ink: Option<Color>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -242,7 +243,9 @@ pub(super) fn render_host_with_ink(
     let border = p.ink("dialog-border", "dialog-bg");
     let initial = Style::default().fg(ink).bg(p.color("dialog-bg"));
     if options.chrome == Chrome::Boxed {
-        let shadow = Style::default().fg(ink).bg(p.color("dialog-shadow"));
+        let shadow = Style::default()
+            .fg(options.shadow_ink.unwrap_or(ink))
+            .bg(p.color("dialog-shadow"));
         if options.region.is_some() {
             let backdrop = Style::default().bg(p.color("terminal-bg"));
             p.fill(Rect::new(b.right(), b.top(), 2, 1), " ", backdrop);

@@ -1,0 +1,2 @@
+# A missing prefix prints a diagnostic after releasing the terminal.
+wait-exit 2 120000

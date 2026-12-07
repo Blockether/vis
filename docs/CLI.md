@@ -67,7 +67,8 @@ syntax. `Raw` commands preserve the exact arguments for their owner to parse.
 | `decisions models status`, `download` | Native | `status` reads the gateway. `download` installs a pinned bundle locally with `vis`; `vis-micro` exits 2 with a local model error. |
 | `extension list`, `install`, `remove`, `sync`, `versions`, `update`, `rollback` | Native package store on macOS and Linux | Extension package host |
 | `mcp add`, `add-json`, `get`, `list`, `remove`, `test` | Native. `local` writes `.vis/config.yml` and `project` writes `.mcp.json`, as `claude mcp` does; the other scopes use the gateway | MCP host |
-| `mcp add-from-claude-desktop`, `serve` | Not implemented | MCP host |
+| `mcp serve` | Native: MCP over stdio with the tool of the selected runtime; each call runs a block in one session (`POST /v1/sessions/:sid/run`) | MCP host |
+| `mcp add-from-claude-desktop` | Not implemented | MCP host |
 | `mcp enable`, `disable`, `start`, `kill`, `auth-start`, `auth-complete`, `auth-poll`, `auth-cancel`, `auth-logout` | Native client over HTTP | MCP host |
 
 Use `extension install SOURCE --trust --save` to save a Git commit or a local
@@ -187,6 +188,6 @@ Batch Parakeet, Piper and Pocket have a Sherpa path. The direct decision runner 
   gateway's connection state and do not print secret values. They do not
   check each server again. `add`, `add-json` and
   `remove` edit the local and project files without the gateway. The CLI does
-  not import Claude Desktop settings or serve MCP over stdio.
+  not import Claude Desktop settings.
 - Dynamic channel/extension help, the provider status help section, live
   request lease replay and long remote heartbeats are not available.

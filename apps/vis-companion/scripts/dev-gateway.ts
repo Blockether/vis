@@ -16,46 +16,29 @@ interface DiscoveryOptions {
   probeGateway?: (connection: DevGatewayConnection) => boolean | Promise<boolean>;
 }
 
-function patternKey(key: string): string {
-  return key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function ednString(source: string, key: string): string | null {
-  const match = source.match(
-    new RegExp(`:${patternKey(key)}\\s+("(?:\\\\.|[^"\\\\])*")(?=\\s|,|\\})`, 'u'),
-  );
-  if (!match) return null;
-  try {
-    const value: unknown = JSON.parse(match[1]);
-    return typeof value === 'string' ? value : null;
-  } catch {
-    return null;
-  }
-}
-
-function ednInteger(source: string, key: string): number | null {
-  const match = source.match(new RegExp(`:${patternKey(key)}\\s+(-?\\d+)(?=\\s|,|\\})`, 'u'));
-  if (!match) return null;
-  const value = Number(match[1]);
-  return Number.isSafeInteger(value) ? value : null;
-}
-
 function browserHost(host: string): string {
   if (host === '0.0.0.0' || host === 'localhost') return '127.0.0.1';
   if (host === '::') return '[::1]';
   return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
 }
 
+/** One `<key>.json` entry that the gateway writes: host, port, secret and created_at. */
 function registryEntry(source: string): RegistryEntry | null {
-  const host = ednString(source, 'host');
-  const token = ednString(source, 'secret');
-  const port = ednInteger(source, 'port');
-  const createdAt = ednInteger(source, 'created-at');
-  if (!host || !token || !port || port > 65_535 || createdAt === null) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(source);
+  } catch {
+    return null;
+  }
+  if (!value || typeof value !== 'object') return null;
+  const { host, port, secret, created_at: createdAt } = value as Record<string, unknown>;
+  if (typeof host !== 'string' || !host || typeof secret !== 'string' || !secret) return null;
+  if (!Number.isSafeInteger(port) || (port as number) < 1 || (port as number) > 65_535) return null;
+  if (!Number.isSafeInteger(createdAt)) return null;
   return {
-    url: `http://${browserHost(host)}:${port}`,
-    token,
-    createdAt,
+    url: `http://${browserHost(host)}:${port as number}`,
+    token: secret,
+    createdAt: createdAt as number,
   };
 }
 
@@ -79,7 +62,9 @@ export async function discoverDevGatewayConnections(
   const probeGateway = options.probeGateway ?? gatewayResponds;
   let filenames: string[];
   try {
-    filenames = readdirSync(directory).filter((name) => name.endsWith('.edn'));
+    filenames = readdirSync(directory).filter(
+      (name) => name.endsWith('.json') && !name.endsWith('.boot.json'),
+    );
   } catch {
     return [];
   }

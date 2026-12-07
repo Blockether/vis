@@ -3,7 +3,7 @@
 use crate::{
     Client, Error,
     client::{READ_WAIT, encoded},
-    model::{Session, SessionList},
+    model::{ACTIVITY_PAGE_ROWS, Session, SessionList},
 };
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -184,15 +184,20 @@ impl Client {
         activity: &str,
         after: u64,
         revision: Option<u64>,
+        query: Option<&str>,
     ) -> Result<Value, Error> {
         let mut req = self
             .request(
                 Method::GET,
                 &path(sid, &format!("/activity/{}", encoded(activity))),
             )
-            .query(&[("after", after)]);
+            .query(&[("after", after)])
+            .query(&[("limit", ACTIVITY_PAGE_ROWS)]);
         if let Some(revision) = revision {
             req = req.query(&[("revision", revision)]);
+        }
+        if let Some(query) = query {
+            req = req.query(&[("q", query)]);
         }
         self.json(req, READ_WAIT).await
     }
@@ -299,6 +304,28 @@ impl Client {
         Ok((summary, data))
     }
 
+    pub async fn resolve_saved_session_id(&self, id: &str) -> Result<Option<String>, Error> {
+        let id = id.trim();
+        match id.chars().count() {
+            0 => Ok(None),
+            36 => Ok(Some(id.into())),
+            _ => {
+                let request = self
+                    .request(Method::GET, "/v1/sessions")
+                    .query(&[("limit", "2"), ("id_prefix", id)]);
+                let page: SessionList = self.json(request, READ_WAIT).await?;
+                Ok((page.sessions.len() == 1).then(|| page.sessions[0].id.clone()))
+            }
+        }
+    }
+
+    pub async fn set_saved_session_tools(&self, id: &str, tools: &[String]) -> Result<(), Error> {
+        let req = self
+            .request(Method::PATCH, &path(id, ""))
+            .json(&serde_json::json!({"tools": tools}));
+        self.json::<Value>(req, READ_WAIT).await.map(|_| ())
+    }
+
     pub async fn state_recent_sessions(&self) -> Result<SessionList, Error> {
         let req = self
             .request(Method::GET, "/v1/sessions/actions/search")
@@ -309,14 +336,14 @@ impl Client {
     pub async fn state_transcript(
         &self,
         id: &str,
-        offset: u64,
+        offset: Option<u64>,
         limit: u64,
     ) -> Result<Value, Error> {
         let mut req = self
             .request(Method::GET, &path(id, "/transcript"))
             .query(&[("limit", limit)])
             .query(&[("attachments", "descriptors")]);
-        if offset != 0 {
+        if let Some(offset) = offset {
             req = req.query(&[("offset", offset)]);
         }
         self.json(req, READ_WAIT).await
@@ -329,15 +356,12 @@ impl Client {
         self.json(req, READ_WAIT).await
     }
 
-    pub async fn state_ready(&self, id: &str) -> Result<Value, Error> {
-        let data: Value = self
-            .json(
-                self.request(Method::GET, &path(id, "/events-since"))
-                    .query(&[("snapshot", true)]),
-                READ_WAIT,
-            )
-            .await?;
-        Ok(data["events"][0].clone())
+    pub async fn state_app_summaries(&self, id: &str) -> Result<Value, Error> {
+        let req = self
+            .request(Method::GET, &path(id, "/views/live"))
+            .query(&[("placement", "attachment"), ("summary", "true")]);
+        let data: Value = self.json(req, READ_WAIT).await?;
+        Ok(data["views"].clone())
     }
 
     pub async fn state_views(&self, id: &str, input: bool) -> Result<Value, Error> {

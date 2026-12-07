@@ -78,7 +78,7 @@ def run(host, workspace):
         headers = {
             "authorization": "Bearer " + (host.home / "gateway.token").read_text().strip(),
             "x-vis-client": "vis-tui", "x-vis-client-version": "0.9.2",
-            "x-vis-protocol": "23", "x-vis-min-gateway-protocol": "22",
+            "x-vis-protocol": "24", "x-vis-min-gateway-protocol": "24",
         }
         client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with client.open(urllib.request.Request(host.url + path, headers=headers), timeout=5) as response:

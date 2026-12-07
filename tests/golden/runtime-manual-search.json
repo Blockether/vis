@@ -1,11 +1,11 @@
 {
   "format": 1,
   "engine": {
-    "build": "5cfd5c3e384a",
-    "commit": "5cfd5c3e384a48f8ecee9da551a8ceb111bc3116",
-    "min_client": 23,
-    "min_gateway": 22,
-    "protocol": 23,
+    "build": "933c7ef1842a",
+    "commit": "933c7ef1842aeb4a6e240afa77d8e766e08e2572",
+    "min_client": 24,
+    "min_gateway": 24,
+    "protocol": 24,
     "version": "dev"
   },
   "require_token": false,
@@ -20,10 +20,10 @@
           "authorization": "Bearer ${token}",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "${client_pid}",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "${token}",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         }
       },
       "expect": {
@@ -36,10 +36,10 @@
           "authorization": "Bearer <token>",
           "x-vis-client": "vis-tui",
           "x-vis-client-pid": "<pid-1>",
-          "x-vis-client-version": "0.8.8",
+          "x-vis-client-version": "0.9.2",
           "x-vis-gateway-secret": "<token>",
-          "x-vis-min-gateway-protocol": "22",
-          "x-vis-protocol": "23"
+          "x-vis-min-gateway-protocol": "24",
+          "x-vis-protocol": "24"
         },
         "method": "GET",
         "path": "/docs/assets/search.json"
@@ -4567,7 +4567,7 @@
                 "heading": "When to use",
                 "href": "/docs/sessions-api#when-to-use",
                 "section": "Reference",
-                "text": "When to use Your client needs a live voice lease or admission receipts. Use live voice sessions. Your program must start work and wait for the answer. Create a session. Then send a message and wait. Your program must show progress while Vis works. Follow progress. Your program must show running Tasks or stop one Task. Track Tasks. A turn waits for a person. Answer a form. A session must stop using some tools, or use them again. Change the tools of a session. Your terminal client must know the keys that extensions add. Read the key bindings. A session must use a cheaper or stronger model. Choose the model of a session. A session must work in another directory. Change the directory of a session. Your program must stop work or change waiting messages. Queue and cancel messages. Your program must find, copy, or sort saved sessions. Find a saved session, fork a session, or organize sessions into groups. Your program needs a checked answer in a fixed shape. Run a task and read a typed answer. Your program needs the files that the agent made. Read the files of a turn. Your program must keep a record of the work. Export a session or read Activity history. A session must move to another gateway, or you need a full backup. Save and restore a session snapshot. Your program must own an app that people use in the session. Run an app from a program. To learn what a session is and how to use it in the terminal or the app, read Sessions.",
+                "text": "When to use Your client needs a live voice lease or admission receipts. Use live voice sessions. Your program must start work and wait for the answer. Create a session. Then send a message and wait. Your program must show progress while Vis works. Follow progress. Your client must show the live state of open sessions. Attach to live sessions. Your program must show running Tasks or stop one Task. Track Tasks. A turn waits for a person. Answer a form. A session must stop using some tools, or use them again. Change the tools of a session. Your terminal client must know the keys that extensions add. Read the key bindings. A session must use a cheaper or stronger model. Choose the model of a session. A session must work in another directory. Change the directory of a session. Your program must stop work or change waiting messages. Queue and cancel messages. Your program must find, copy, or sort saved sessions. Find a saved session, fork a session, or organize sessions into groups. Your program needs a checked answer in a fixed shape. Run a task and read a typed answer. Your program needs the files that the agent made. Read the files of a turn. Your program must keep a record of the work. Export a session or read Activity history. A session must move to another gateway, or you need a full backup. Save and restore a session snapshot. Your program must own an app that people use in the session. Run an app from a program. To learn what a session is and how to use it in the terminal or the app, read Sessions.",
                 "title": "Sessions API"
               },
               {
@@ -4686,7 +4686,14 @@
                 "heading": "Follow progress",
                 "href": "/docs/sessions-api#follow-progress",
                 "section": "Reference",
-                "text": "Follow progress Pass the session and the handle from Session.send. The stream stays open after a turn ends. Stop when a turn.completed, turn.failed, or turn.cancelled event matches your turn ID. Close the stream when you stop reading. Closing it does not cancel work. # progress.py from contextlib import closing def watch_turn(session, turn): terminal = {&quot;turn.completed&quot;, &quot;turn.failed&quot;, &quot;turn.cancelled&quot;, &quot;turn.suspended&quot;} with closing(session.events(cursor=turn.cursor, idle_timeout=30)) as events: for event in events: print(event.type) if event.turn_id == turn.id and event.type in terminal: break return turn.wait(timeout=300) Session.events replays events after a cursor. If you only need the result, use Session.run without an event loop in your script.",
+                "text": "Follow progress Pass the session and the handle from Session.send. The stream stays open after a turn ends. Stop when a turn.completed, turn.failed, or turn.cancelled event matches your turn ID. Close the stream when you stop reading. Closing it does not cancel work. # progress.py from contextlib import closing def watch_turn(session, turn): terminal = {&quot;turn.completed&quot;, &quot;turn.failed&quot;, &quot;turn.cancelled&quot;, &quot;turn.suspended&quot;} with closing(session.events(cursor=turn.cursor, idle_timeout=30)) as events: for event in events: print(event.type) if event.turn_id == turn.id and event.type in terminal: break return turn.wait(timeout=300) Session.events follows the raw event log of one session. If you only need the result, use Session.run without an event loop in your script.",
+                "title": "Sessions API"
+              },
+              {
+                "heading": "Read the raw event log over HTTP",
+                "href": "/docs/sessions-api#read-the-raw-event-log-over-http",
+                "section": "Reference",
+                "text": "Read the raw event log over HTTP Use GET /v1/events?sids=<sid>:<cursor> for one session. The cursor is a nonnegative integer and defaults to 0 when you give only the session ID. An integer Last-Event-ID header takes precedence. replay=full is the only replay option. The gateway sends subscription.ready, then all stored events after the cursor, then live events. If the cursor is outside the stored range, subscription.ready gives the current head as cursor. Next comes event.elided with event_type set to replay, reason set to replay_unavailable, and seq set to the head. The gateway also sends this gap marker if a stored event is unreadable. On a gap, read the stored state that your program needs. For a one-shot turn, read GET /v1/sessions/:sid/seq before you submit the turn. Follow events from that sequence number. If you see a gap, read the stored turn row.",
                 "title": "Sessions API"
               },
               {
@@ -4714,7 +4721,28 @@
                 "heading": "Follow Task events",
                 "href": "/docs/sessions-api#follow-task-events",
                 "section": "Reference",
-                "text": "Follow Task events Follow the session event stream to keep a running list. On subscription.ready with tasks, replace that session's list with those rows and save tasks_seq. Ignore Task events with seq at or before tasks_seq. Keep using cursor to replay other events. Read tasks, tasks_seq, and task from event.data, and seq from event.seq. Apply each task row in seq order: Event Update to a running list task.started Add the row task.updated Replace the row task.ended Remove the row A stop request sets cancel_reason in task.updated while the Task is still running. Read the final state from task.ended.",
+                "text": "Follow Task events To follow the full Task list, read tasks and tasks_seq from session.detail on the attachment stream. Replace the list at tasks_seq and ignore older Task events. Apply each later task row in seq order: Event Update to a running list task.started Add the row task.updated Replace the row task.ended Remove the row A stop request sets cancel_reason in task.updated while the Task is still running. Read the final state from task.ended. For polling, use GET /v1/sessions/:sid/events-since?tasks=true&cursor=-1 to read a Task baseline. The baseline record gives tasks and tasks_seq. Use the response's cursor to poll for Task ends. Without tasks=true, the route reads all stored event types and requires a nonnegative cursor.",
+                "title": "Sessions API"
+              },
+              {
+                "heading": "Attach to live sessions",
+                "href": "/docs/sessions-api#attach-to-live-sessions",
+                "section": "Reference",
+                "text": "Attach to live sessions The terminal and Companion use one server-sent event stream per client. Open GET /v1/attach and wait for stream.ready. The frame gives stream_id, epoch, server_time_ms, and max_sessions. The gateway allows 32 sessions per stream. The stream requires gateway protocol 24. A gateway rejects an incompatible client with 426. Query field Value fleet Set to true to receive machine-wide updates such as session status. The default is false. app_patches Set to elided to omit the payload of a large app patch. app_opens Set to summary to receive only the summary of a large app.",
+                "title": "Sessions API"
+              },
+              {
+                "heading": "Change the sessions on the stream",
+                "href": "/docs/sessions-api#change-the-sessions-on-the-stream",
+                "section": "Reference",
+                "text": "Change the sessions on the stream Send POST /v1/attach/:stream_id with the ID from stream.ready. Authenticate the request and keep the ID secret. The ID is valid only while the stream stays open. If the opener has a client ID, the control request must use that client ID. Field Value detach Session IDs to remove. The gateway applies these first. attach Objects with session_id and a positive attach_id. Put the open session first. after, epoch Optional pair in each attach object. Send them only if you have a complete snapshot and have applied live events through after. Use a new attach_id greater than every ID already used on this stream. Sending the current ID again for the same attached session does nothing. Omit a list if you have no changes for it. Keep the body at or below 64 KiB. Do not list a session twice in attach or in both lists. The gateway validates the request before it applies the changes. Status Result 200 attached lists session and attach ID pairs. detached and missing list session IDs. 400 The request is invalid. 404 The stream is closed or unknown. Open a new stream. 409 The request exceeds max_sessions from stream.ready.",
+                "title": "Sessions API"
+              },
+              {
+                "heading": "Apply the snapshot and live events",
+                "href": "/docs/sessions-api#apply-the-snapshot-and-live-events",
+                "section": "Reference",
+                "text": "Apply the snapshot and live events session.attached gives the snapshot at seq before the gateway sends later live events. turn is null if no turn runs. Otherwise turn.frames holds the state of the open iteration. Apply those frames without sounds, notifications, or navigation. Keep earlier iterations that you already have. After the first render, read missing earlier iterations from GET /v1/sessions/:sid/turns/:tid/trace. If turn.is_truncated is true, the snapshot omits some data. A large turn start can omit parts of the request. Read the stored turn for the full request. A long text field keeps its newest text until iteration.completed supplies the full text. The gateway sets reset:false only when epoch matches and after is in the stored range. The missed events must be readable and fit the limits of 512 events and 2 MiB. The whole encoded snapshot must also fit in 1 MiB. missed gives events in order and excludes turn stream frames such as content deltas. Apply missed as live events before you apply the open iteration. On reset:true, missed is absent. Clear the live state, apply the snapshot, and start separate reads for session metadata, queue, transcript tail, views, forms, and the open app. Use each record's revision to merge the answer with live updates. On a live event.elided with reason frame_size, read the affected record, such as the stored turn or view. Drop live frames for a detached session or one waiting for its snapshot, except session.deleted. Accept session.attached and session.detail only for the current attach_id. After the snapshot, ignore live session events at or below the last applied seq. Do not apply this rule to fleet events or attachment frames. session.detail arrives separately with the goal, Tasks, and team. Live events can arrive before it. Use tasks_seq and the team clocks to keep newer updates. After a disconnect, open a new stream and attach the sessions you still need. Put the open session first and send after and epoch for sessions with complete state. Keep those values in memory. Companion keeps the open session and up to seven recent sessions attached. It detaches a recent session after five minutes idle. The terminal keeps the current tab and recent open tabs attached, up to max_sessions. Both clients use fleet events for other sessions.",
                 "title": "Sessions API"
               },
               {
@@ -4987,7 +5015,7 @@
                 "heading": "Read the goal state",
                 "href": "/docs/project-instructions-api#read-the-goal-state",
                 "section": "Reference",
-                "text": "Read the goal state goal = session.read().goal_state if goal: print(goal[&quot;status&quot;], goal[&quot;iterations_used&quot;], goal[&quot;iteration_budget&quot;]) session.read() returns a Session with goal_state. If the session has no goal, goal_state is None. The subscription.ready event includes goal even when the session is idle. The goal has no reason text. Read the turn's final reply for the evidence or blocker. Field Value status active, paused, blocked, budget_limited, complete, cancelled, or cleared. The apps show budget_limited as &quot;iteration-limit reached&quot; and hide cleared goals. iteration_budget A positive integer, or None in Python and null in JSON. iterations_used Zero or more. tokens_used Measured input, output, and cached input tokens. Vis records these counts but does not use them to limit work. time_used_ms Active time up to updated_at. While the goal is active, elapsed time in milliseconds is time_used_ms + max(0, now - updated_at).",
+                "text": "Read the goal state goal = session.read().goal_state if goal: print(goal[&quot;status&quot;], goal[&quot;iterations_used&quot;], goal[&quot;iteration_budget&quot;]) session.read() returns a Session with goal_state. If the session has no goal, goal_state is None. The raw log includes goal in subscription.ready. The attachment stream sends goal in session.detail. Both include it when the session is idle. The goal has no reason text. Read the turn's final reply for the evidence or blocker. Field Value status active, paused, blocked, budget_limited, complete, cancelled, or cleared. The apps show budget_limited as &quot;iteration-limit reached&quot; and hide cleared goals. iteration_budget A positive integer, or None in Python and null in JSON. iterations_used Zero or more. tokens_used Measured input, output, and cached input tokens. Vis records these counts but does not use them to limit work. time_used_ms Active time up to updated_at. While the goal is active, elapsed time in milliseconds is time_used_ms + max(0, now - updated_at).",
                 "title": "Project instructions API"
               },
               {

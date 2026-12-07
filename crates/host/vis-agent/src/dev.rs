@@ -19,7 +19,7 @@ use std::{
 
 const GATEWAY_REPO: &str = "https://github.com/Blockether/vis.git";
 const VIS_REPO: &str = "https://github.com/Blockether/vis.git";
-const BRANCH: &str = "main";
+const BRANCH: &str = "vis1";
 
 fn run(ctx: &Ctx, command: &mut Command, what: &str) -> io::Result<()> {
     let status = command.stdin(Stdio::null()).status().map_err(|error| {

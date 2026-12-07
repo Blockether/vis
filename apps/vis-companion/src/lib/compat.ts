@@ -16,7 +16,7 @@
 import gatewaySchema from '../../../../contract/schema/gateway.json';
 import type { GatewayHealth, GatewayProtocol } from './types';
 
-/** Protocol 20 removes the Council Rooms routes and settings. */
+/** Read the protocol from the same contract as the engine. */
 export const APP_PROTOCOL = gatewaySchema.$defs.handshake.properties.protocol.const;
 
 /** Read the gateway floor from the same contract as the engine. */

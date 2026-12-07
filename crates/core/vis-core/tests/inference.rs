@@ -123,7 +123,7 @@ fn stub() -> Gateway {
 }
 
 fn request(method: &str, path: &str) -> Request {
-    header(Request::new(method, path), "x-vis-protocol", "23")
+    header(Request::new(method, path), "x-vis-protocol", "24")
 }
 
 fn header(mut req: Request, key: &str, val: &str) -> Request {

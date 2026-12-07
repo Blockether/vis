@@ -1,10 +1,46 @@
 //! Terminal column measures for the Vis cell model.
 
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    sync::atomic::{AtomicU8, Ordering},
+};
 use unicode_segmentation::UnicodeSegmentation;
 mod codepoint;
 
 pub const TAB_WIDTH: usize = 4;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum WidthMode {
+    #[default]
+    Unicode,
+    Wcwidth,
+    Wide,
+}
+
+static MODE: AtomicU8 = AtomicU8::new(0);
+
+/// The TUI sets this once after it probes the terminal, before it draws a frame.
+pub fn set_width_mode(mode: WidthMode) {
+    MODE.store(mode as u8, Ordering::Relaxed);
+}
+
+fn width_mode() -> WidthMode {
+    match MODE.load(Ordering::Relaxed) {
+        1 => WidthMode::Wcwidth,
+        2 => WidthMode::Wide,
+        _ => WidthMode::Unicode,
+    }
+}
+
+/// A painted grapheme takes one or two terminal cells.
+pub fn cell_width(symbol: &str) -> usize {
+    if symbol.is_ascii() {
+        symbol.len().clamp(1, 2)
+    } else {
+        cluster_width(symbol, width_mode()).clamp(1, 2)
+    }
+}
 
 pub fn is_inline_sentinel(ch: char) -> bool {
     matches!(ch, '\u{e110}'..='\u{e11b}')
@@ -12,19 +48,20 @@ pub fn is_inline_sentinel(ch: char) -> bool {
 
 /// Iterate through cell strings and column widths. Each non-directive cell is one or two columns.
 pub fn graphemes(text: &str) -> impl Iterator<Item = (&str, usize)> {
-    measured(text).map(|(_, text, cols)| (text, cols))
+    measured(text).map(|(_, text, cols)| (text, cols.min(2)))
 }
 
 fn cells(text: &str, measure: bool) -> impl DoubleEndedIterator<Item = (usize, &str, usize)> {
     // The paint measure counts CR and LF separately, even in a non-ASCII string.
     let separate_crlf = measure || text.is_ascii();
+    let mode = width_mode();
     text.grapheme_indices(true).flat_map(move |(offset, g)| {
         if g == "\r\n" && separate_crlf {
             [(offset, "\r", 1), (offset + 1, "\n", 1)]
                 .into_iter()
                 .take(2)
         } else {
-            [(offset, cluster_width(g)), (0, 0)]
+            [(offset, cluster_width(g, mode)), (0, 0)]
                 .map(|(i, w)| (i, g, w))
                 .into_iter()
                 .take(1)
@@ -32,7 +69,7 @@ fn cells(text: &str, measure: bool) -> impl DoubleEndedIterator<Item = (usize, &
     })
 }
 
-fn cluster_width(g: &str) -> usize {
+fn cluster_width(g: &str, mode: WidthMode) -> usize {
     let mut chars = g.chars();
     let first = chars.next().expect("Nonempty cluster");
     let second = chars.next();
@@ -43,6 +80,16 @@ fn cluster_width(g: &str) -> usize {
         return 1;
     }
     let mut cols = codepoint::width(first);
+    if mode == WidthMode::Wcwidth {
+        // Take the initial character's width, then add the East Asian
+        // widths of the rest. Variation selectors and combining marks add zero.
+        cols += second
+            .into_iter()
+            .chain(chars)
+            .map(codepoint::width)
+            .sum::<usize>();
+        return cols.max(1);
+    }
     let mut mark = false;
     let regional = matches!(first, '\u{1f1e6}'..='\u{1f1ff}');
     for ch in second.into_iter().chain(chars) {
@@ -55,7 +102,9 @@ fn cluster_width(g: &str) -> usize {
         }
         if cols == 0 {
             cols = w;
-        } else if matches!(ch, '\u{0e33}' | '\u{0eb3}') {
+        } else if (mode == WidthMode::Wide && !codepoint::zero_in_grapheme(ch))
+            || matches!(ch, '\u{0e33}' | '\u{0eb3}')
+        {
             return 2;
         } else if mark && matches!(ch, '\u{0915}'..='\u{0939}' | '\u{0958}'..='\u{095f}') {
             if ch != '\u{0930}' {

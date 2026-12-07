@@ -129,6 +129,54 @@ fn header(mut file: impl Write, format: &StateFormat, chunked: bool) -> io::Resu
     Ok(bytes.len() as u64)
 }
 
+/// Flush a checkpoint file as the SQLite store flushes its files: `fsync`,
+/// not the full device cache flush (`F_FULLFSYNC`) of `sync_all` on Apple
+/// systems. The seal finds a torn file.
+pub(super) fn flush(file: &File) -> io::Result<()> {
+    #[cfg(target_vendor = "apple")]
+    {
+        use std::os::fd::AsRawFd;
+        loop {
+            // SAFETY: The descriptor stays open for the life of `file`.
+            if unsafe { libc::fsync(file.as_raw_fd()) } == 0 {
+                return Ok(());
+            }
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
+            }
+        }
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    file.sync_all()
+}
+
+/// Hash the state bytes as they are written, so capture does not read them again.
+struct Sealing<'a> {
+    file: &'a mut File,
+    hash: Sha256Hex,
+    len: u64,
+}
+
+impl Write for Sealing<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let n = self.file.write(bytes)?;
+        let written = bytes.get(..n).unwrap_or_default();
+        self.len = self
+            .len
+            .saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
+        if self.len > u64::from(STATE_BYTES) {
+            return Err(io::Error::other("The stored checkpoint exceeds its limit."));
+        }
+        self.hash.update(written);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
 fn hash(file: &mut File) -> io::Result<String> {
     let mut input = file.take(STATE_BYTES as u64 + 1);
     let mut hash = Sha256Hex::default();
@@ -156,8 +204,13 @@ async fn capture(
     let chunked = capabilities.supports(CHUNKED_SESSION);
     let offset = header(&mut file, format, chunked)?;
     file.write_all(&[0; 65])?;
+    let mut sealing = Sealing {
+        file: &mut file,
+        hash: Sha256Hex::default(),
+        len: 0,
+    };
     if chunked {
-        transfer::capture(worker, capabilities, &mut file)
+        transfer::capture(worker, capabilities, &mut sealing)
             .await
             .map_err(|fault| io::Error::other(fault.message))?;
     } else {
@@ -166,18 +219,17 @@ async fn capture(
             .await
             .map_err(|fault| io::Error::other(fault.message))?;
         serde_json::to_writer(
-            &mut file,
+            &mut sealing,
             &Restore {
                 source: captured.source,
                 values: captured.values,
             },
         )?;
     }
-    file.seek(io::SeekFrom::Start(offset + 65))?;
-    let digest = hash(&mut file)?;
+    let digest = sealing.hash.finish();
     file.seek(io::SeekFrom::Start(offset))?;
     writeln!(file, "{digest}")?;
-    file.sync_all()?;
+    flush(&file)?;
     Ok(stage)
 }
 

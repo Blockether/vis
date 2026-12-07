@@ -247,3 +247,71 @@ fn key_books_match_recorded_credential_bytes() {
     let book = pass.update_from_env(&book, "three", 43).unwrap();
     assert_eq!(book, expected.next().unwrap().as_bytes());
 }
+
+/// The key sets that Vis writes to each auth file, so a sign-in survives the upgrade.
+#[test]
+fn vis_auth_files_read_after_the_upgrade() {
+    use vis_providers::auth::CopilotOAuth;
+    let copilot = |text: &str| CopilotOAuth::read_file(text.as_bytes()).unwrap();
+    let full = copilot(
+        r#"{"oauth_token":"gho_x","refresh_token":null,"account_type":"business","created_at":1700000000000}"#,
+    );
+    assert_eq!(full.account_type, AccountType::Business);
+    assert_eq!(full.created_at, 1_700_000_000_000);
+    // Vis reads a missing creation time and an unknown account type as absent.
+    let edited = copilot(r#"{"oauth_token":"gho_x","account_type":"Personal"}"#);
+    assert_eq!(edited.account_type, AccountType::Individual);
+    assert_eq!(
+        copilot(r#"{"oauth-token":"gho_x","account-type":"Enterprise"}"#).account_type,
+        AccountType::Enterprise
+    );
+    for (adapter, account_key, account) in [
+        (OAuth::Anthropic, "account_uuid", None),
+        (OAuth::Codex, "account_id", Some("acct")),
+        (OAuth::Antigravity, "email", Some("me@example.test")),
+    ] {
+        let file = json!({"access_token":"a","refresh_token":"r","expires_at_ms":1_700_000_000_000_i64,
+            account_key:account,"saved_at_ms":1,"saved_at":1});
+        let token = OAuthToken::read_file(adapter, file.to_string().as_bytes()).unwrap();
+        assert_eq!(
+            (
+                token.access_token.as_str(),
+                token.refresh_token.as_str(),
+                token.expires_at_ms
+            ),
+            ("a", "r", 1_700_000_000_000),
+            "{}",
+            adapter.file()
+        );
+    }
+    for (provider, file) in [
+        (
+            "zai-coding-plan",
+            r#"{"coding":{"api_key":"k1","saved_at":1},"pass":{"api_key":"k2"}}"#,
+        ),
+        (
+            "zai",
+            r#"{"coding":{"api_key":"k1"},"pass":{"api_key":"k2","saved_at":1}}"#,
+        ),
+        (
+            "alibaba-token-plan",
+            r#"{"token":{"api_key":"k2","saved_at":1,"from":"cli"}}"#,
+        ),
+        ("openrouter", r#"{"api_key":"k2","saved_at":1}"#),
+        (
+            "opencode-go",
+            r#"{"api_key":"k2","saved_at":1,"from":"cli"}"#,
+        ),
+    ] {
+        let expected = if provider == "zai-coding-plan" {
+            "k1"
+        } else {
+            "k2"
+        };
+        assert_eq!(
+            key_book(provider).unwrap().read(file.as_bytes()).as_deref(),
+            Some(expected),
+            "{provider}"
+        );
+    }
+}

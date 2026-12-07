@@ -1,0 +1,5 @@
+# A new gateway has no saved session and no provider. Use marks that show at each size.
+wait-text "Search settings" 120000
+wait-text "Add provider" 30000
+wait-idle 1000
+snap startup-empty

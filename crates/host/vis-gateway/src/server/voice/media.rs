@@ -27,7 +27,7 @@ use vis_core::{
     voice_pcm::{FRAME_SAMPLES as MAX_FRAME, decode as decode_pcm},
     voice_session::{Control, ControlError, parse_control},
 };
-use vis_events::{Kind, Replay};
+use vis_events::Kind;
 
 const MAX_SAMPLES: u32 = 720_000;
 const MAX_INPUTS: usize = 2;
@@ -779,11 +779,10 @@ pub(super) async fn run(
     let (mut read, mut write) = tokio::io::split(io);
     let mut subscription = {
         let events = &gateway.services().events;
-        events.hub().subscribe(
-            &[(lease.sid.clone(), events.cursor(&lease.sid))],
-            false,
-            Replay::Full,
+        events.hub().subscribe_raw(
+            (lease.sid.clone(), events.cursor(&lease.sid)),
             gateway.ports().clock.wall_ms(),
+            None,
         )
     };
     let mut media = Media {

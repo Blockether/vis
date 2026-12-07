@@ -474,6 +474,11 @@ impl BrowserGateway {
                 request = request.with_body_reader(Box::pin(read_body(read)));
             }
         }
+        // Test-only census route. A release package does not have the feature.
+        #[cfg(feature = "heap-census")]
+        if request.method == "GET" && request.path == "/v1/admin/heap-census" {
+            return Ok(BrowserReply(Response::json(200, &crate::census::sample())));
+        }
         // The browser cannot inspect PIDs. Only reap leases without a PID.
         self.0
             .release_lease_resources(self.0.reap_leases(&|_| true))

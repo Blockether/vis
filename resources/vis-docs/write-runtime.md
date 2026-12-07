@@ -59,7 +59,7 @@ links in its path. This makes the example launcher part of the package, not a co
 
 ## Descriptor fields
 
-The [descriptor schema](https://github.com/Blockether/vis/blob/main/contract/schema/runtime-package.json)
+The [descriptor schema](https://github.com/Blockether/vis/blob/vis1/contract/schema/runtime-package.json)
 sets the allowed fields and their limits.
 
 | Field | Value |
@@ -106,7 +106,7 @@ client. Send UTF-8 JSON with one object per line on the socket, not on standard 
 A request has an `id` and `op`. Its reply uses the same `id` and has either `value` or `error`.
 Each side has its own request ID sequence.
 
-The [protocol schema](https://github.com/Blockether/vis/blob/main/contract/schema/runtime-protocol.json)
+The [protocol schema](https://github.com/Blockether/vis/blob/vis1/contract/schema/runtime-protocol.json)
 defines the message fields. The next examples show traffic from the Echo test. The test binds
 `echo_text` as a host tool. The examples replace block UUIDs with fixed IDs and omit unrelated tool bindings.
 

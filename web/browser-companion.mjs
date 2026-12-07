@@ -135,13 +135,13 @@ try {
   const sid = await browser.evaluate(`(async () => {
     await (${start});
     const response = await fetch('/v1/sessions', {method: 'POST', headers: {
-      authorization: 'Bearer ${token}', 'x-vis-protocol': '23', 'content-type': 'application/json',
+      authorization: 'Bearer ${token}', 'x-vis-protocol': '24', 'content-type': 'application/json',
     }, body: JSON.stringify({title: ${JSON.stringify(title)}, root: '/workspace'})});
     if (response.status !== 201) throw new Error(await response.text());
     return (await response.json()).id;
   })()`);
   await browser.call("Page.navigate", {url:`${origin}/companion`});
-  await waitFor("location.pathname === '/companion' && view.fixtureResponses && view.navigator.serviceWorker.controller?.scriptURL.endsWith('/turn-worker.js')", "Control the Companion document");
+  await waitFor("location.pathname === '/companion' && view.fixtureResponses && view.navigator.serviceWorker.controller?.scriptURL.endsWith('/router.js')", "Control the Companion document");
   await click(select('[aria-label="Open preferences"]'), "Open Companion settings");
   const dialog = '[role="dialog"]';
   await click(select(`${dialog} [aria-label="Add a machine"]`), "Open the pairing form");
@@ -195,7 +195,7 @@ try {
     "The attachment upload returned 201");
   const stored = await browser.evaluate(`(async () => {
     const path = '/v1/sessions/'+${JSON.stringify(fresh)};
-    const get = path => fetch(path,{headers:{authorization:'Bearer ${token}','x-vis-protocol':'23'}});
+    const get = path => fetch(path,{headers:{authorization:'Bearer ${token}','x-vis-protocol':'24'}});
     const {turns} = await (await get(path+'/transcript')).json();
     const turn = turns.find(row => row.request === 'Ask for the Companion fixture input.');
     if (!turn) throw new Error("The submitted turn is missing.");

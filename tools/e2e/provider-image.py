@@ -96,7 +96,7 @@ def check(args):
 
                 def fetch(owner):
                     request = Request(f"{host.url}/v1/sessions/{owner}/{endpoint}", headers={
-                        "authorization": f"Bearer {token}", "x-vis-protocol": "23",
+                        "authorization": f"Bearer {token}", "x-vis-protocol": "24",
                     })
                     return client.open(request, timeout=5)
 

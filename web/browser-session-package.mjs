@@ -39,7 +39,7 @@ const cases = {
 };
 const sdkTests = process.env.VIS_BROWSER_PACKAGE_SDK_TESTS === "1";
 const engineTests = process.env.VIS_BROWSER_PACKAGE_ENGINE_TESTS === "1";
-const eventDeadlineMs = engineTests ? 110_000 : 75_000;
+const eventDeadlineMs = sdkTests ? 180_000 : engineTests ? 110_000 : 75_000;
 const enginePart = process.env.VIS_BROWSER_PACKAGE_ENGINE_PART;
 assert.ok(!enginePart || ["test_engine", "test_local"].includes(enginePart));
 if (sdkTests || engineTests) {
@@ -107,7 +107,7 @@ try {
     window.runtime = profile;
     window.call = async (path, method, data) => {
       const response = await fetch(path, { method, signal: AbortSignal.timeout(20000),
-        headers: { authorization: ${JSON.stringify("Bearer " + token)}, 'x-vis-protocol': '23', 'content-type': 'application/json' },
+        headers: { authorization: ${JSON.stringify("Bearer " + token)}, 'x-vis-protocol': '24', 'content-type': 'application/json' },
         body: data === undefined ? undefined : JSON.stringify(data) });
       return [response.status, await response.json()];
     };
@@ -116,7 +116,7 @@ try {
       let reader;
       try {
         const response = await fetch('/v1/events?sids=' + sid + '&replay=full', { signal: AbortSignal.timeout(${eventDeadlineMs}),
-          headers: { authorization: ${JSON.stringify("Bearer " + token)}, 'x-vis-protocol': '23', accept: 'text/event-stream' } });
+          headers: { authorization: ${JSON.stringify("Bearer " + token)}, 'x-vis-protocol': '24', accept: 'text/event-stream' } });
         reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
         let buffer = '';
         for (;;) {

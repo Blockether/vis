@@ -3,6 +3,7 @@ import argparse
 from collections import defaultdict
 from dataclasses import dataclass
 import gzip
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -12,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SPEC = ROOT / "crates/core/vis-core/src/routes/openapi.gen.json.gz"
 FIXTURES = ROOT / "tests/golden"
 EXCEPTIONS = FIXTURES / "uncovered"
+PROVENANCE = FIXTURES / "capture-provenance"
 DOC = ROOT / "docs/GOLDEN.md"
 START = "<!-- golden-coverage:start -->"
 END = "<!-- golden-coverage:end -->"
@@ -99,16 +101,32 @@ class Inventory:
             raise ValueError("add recordings or reasons for: " + ", ".join(unlisted))
 
 
+def verified_capture(path, pin, provenance):
+    raw = path.read_bytes()
+    fixture = json.loads(raw)
+    commit = fixture.get("engine", {}).get("commit")
+    if commit != pin:
+        approved = (provenance.get("pin") == pin
+                    and provenance.get("recorded_at") == commit
+                    and provenance.get("sha256", {}).get(path.name) == hashlib.sha256(raw).hexdigest())
+        if not approved:
+            raise ValueError(f"{path.name} does not name the recording pin of capture-provenance")
+    return fixture
+
+
 def inventory():
     with gzip.open(SPEC, "rt", encoding="utf-8") as source:
         data = Inventory(json.load(source))
+    provenance = json.loads(PROVENANCE.read_bytes()) if PROVENANCE.is_file() else {}
+    pin = provenance.get("pin")
     commits = set()
     for path in sorted(FIXTURES.glob("*.json")):
-        fixture = json.loads(path.read_text(encoding="utf-8"))
-        # One recording set: each capture names the same recording commit.
-        commits.add(fixture.get("engine", {}).get("commit"))
-        if len(commits) != 1:
-            raise ValueError(f"{path.name} names a different recording commit")
+        fixture = verified_capture(path, pin, provenance) if pin else json.loads(path.read_text(encoding="utf-8"))
+        if not pin:
+            # One recording set: each capture names the same recording commit.
+            commits.add(fixture.get("engine", {}).get("commit"))
+            if len(commits) != 1:
+                raise ValueError(f"{path.name} names a different recording commit")
         for exchange in fixture["exchanges"]:
             data.record(path.stem, exchange)
     return data

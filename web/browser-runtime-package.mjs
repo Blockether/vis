@@ -229,7 +229,7 @@ try {
     };
     window.call = async (path, method, data) => {
       const response = await fetch(path,{method,signal:AbortSignal.timeout(10000),
-        headers:{authorization:${JSON.stringify("Bearer " + token)},'x-vis-protocol':'23','content-type':'application/json'},
+        headers:{authorization:${JSON.stringify("Bearer " + token)},'x-vis-protocol':'24','content-type':'application/json'},
         body:data === undefined ? undefined : JSON.stringify(data)});
       return [response.status,response.status === 204 ? null : await response.json()];
     };
@@ -299,7 +299,7 @@ try {
   assert.equal(forbidden,0,"The isolated worker contacted the test server.");
   const terminal = (turn, sid = session.id) => evalPage(`
     const response = await fetch('/v1/events?sids=${sid}&replay=full',{signal:AbortSignal.timeout(15000),
-      headers:{authorization:${JSON.stringify("Bearer " + token)},'x-vis-protocol':'23',accept:'text/event-stream'}});
+      headers:{authorization:${JSON.stringify("Bearer " + token)},'x-vis-protocol':'24',accept:'text/event-stream'}});
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = '';
     try {

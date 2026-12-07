@@ -1,0 +1,22 @@
+# Paste into a real app field and save the complete text.
+wait-text "Scratch pad" 120000
+wait-text "1 app" 20000
+sleep 500
+keys C-x b o
+wait-text "Contact card" 15000
+keys Enter
+wait-text "Contact handle" 15000
+sleep 500
+snap app-field
+keys Enter
+wait-text "Value" 15000
+sleep 500
+snap app-editor
+paste "reader@example.test"
+wait-text "reader@example.test" 10000
+sleep 500
+snap app-pasted
+keys Enter
+wait-text "┃reader@example.test" 15000
+sleep 500
+snap app-saved
