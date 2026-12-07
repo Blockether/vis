@@ -31,15 +31,15 @@ The desktop and phone apps connect to this engine without running it. For Python
 ### Get the desktop app
 
 Choose Windows x64, universal macOS, or Linux x64. For Linux ARM64,
-[download the AppImage](https://github.com/Blockether/vis/releases/download/v0.10.4/vis-companion-0.10.4-linux-arm64.AppImage).
+[download the AppImage](https://github.com/Blockether/vis/releases/download/v0.10.5/vis-companion-0.10.5-linux-arm64.AppImage).
 The [latest GitHub release](https://github.com/Blockether/vis/releases/latest) lists all packages.
 
 <div class="store-links" aria-label="Download the desktop app">
-<a class="store-windows" href="https://github.com/Blockether/vis/releases/download/v0.10.4/vis-companion-0.10.4-windows-x64.msi"><img src="assets/install-windows.png" alt="Download Vis for Windows x64" width="224" height="56"></a>
+<a class="store-windows" href="https://github.com/Blockether/vis/releases/download/v0.10.5/vis-companion-0.10.5-windows-x64.msi"><img src="assets/install-windows.png" alt="Download Vis for Windows x64" width="224" height="56"></a>
 <span aria-hidden="true">&nbsp;&nbsp;</span>
-<a class="store-macos" href="https://github.com/Blockether/vis/releases/download/v0.10.4/vis-companion-0.10.4-macos-universal.dmg"><img src="assets/install-macos.png" alt="Download Vis for macOS" width="224" height="56"></a>
+<a class="store-macos" href="https://github.com/Blockether/vis/releases/download/v0.10.5/vis-companion-0.10.5-macos-universal.dmg"><img src="assets/install-macos.png" alt="Download Vis for macOS" width="224" height="56"></a>
 <span aria-hidden="true">&nbsp;&nbsp;</span>
-<a class="store-linux" href="https://github.com/Blockether/vis/releases/download/v0.10.4/vis-companion-0.10.4-linux-x64.AppImage"><img src="assets/install-linux.png" alt="Download Vis for Linux x64" width="224" height="56"></a>
+<a class="store-linux" href="https://github.com/Blockether/vis/releases/download/v0.10.5/vis-companion-0.10.5-linux-x64.AppImage"><img src="assets/install-linux.png" alt="Download Vis for Linux x64" width="224" height="56"></a>
 </div>
 
 Install and open Vis, then [connect the desktop app](#connect-the-desktop-app). For installation

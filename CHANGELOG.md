@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.10.5] - 2026-12-07
+
+### Added
+
+- Contract: a runtime package can give commands for native Windows on Arm (`windows-arm64`).
+
+### Changed
+
+- Release: the macOS release checks run on the local Mac. Hosted macOS runners did not start in time.
+- Release: the live cold Maven install test runs on main pushes, not in the release check. It failed the v0.10.4 release check once, so v0.10.4 was not published.
+
 ## [v0.10.4] - 2026-12-07
 
 ### Fixed
