@@ -93,10 +93,6 @@ impl ConfigFiles for NativeConfigFiles {
         self.parse_cached(text, vis_config::yaml::read)
     }
 
-    fn format(&self, value: &serde_json::Value) -> String {
-        vis_config::yaml::write(value)
-    }
-
     fn env(&self, name: &str) -> Option<String> {
         env::var(name).ok()
     }

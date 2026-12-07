@@ -1,4 +1,4 @@
-//! Turn logic shared by native and browser hosts.
+//! Turn logic of the gateway.
 pub mod cache;
 pub mod context;
 pub mod council;

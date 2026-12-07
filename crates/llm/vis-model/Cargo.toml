@@ -15,8 +15,5 @@ vis-codec = { path = "../../core/vis-codec" }
 vis-engine = { path = "../../core/vis-engine" }
 vis-providers = { path = "../vis-providers" }
 
-[package.metadata.vis]
-wasm = true
-
 [lints]
 workspace = true

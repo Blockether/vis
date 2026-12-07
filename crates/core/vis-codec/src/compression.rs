@@ -41,17 +41,9 @@ pub fn compress(data: &[u8]) -> Result<Vec<u8>, Error> {
             limit: MAX_EXPANDED_BYTES,
         });
     }
-    #[cfg(all(feature = "zstd-c", not(target_arch = "wasm32")))]
-    {
-        zstd::bulk::compress(data, 3).map_err(|_| Error::Compress)
-    }
-    #[cfg(not(all(feature = "zstd-c", not(target_arch = "wasm32"))))]
-    {
-        compress_rust(data)
-    }
+    compress_rust(data)
 }
 
-#[cfg(any(test, not(all(feature = "zstd-c", not(target_arch = "wasm32")))))]
 fn compress_rust(data: &[u8]) -> Result<Vec<u8>, Error> {
     use ruzstd::encoding::{CompressionLevel, compress_to_vec};
     let mut frame = compress_to_vec(data, CompressionLevel::Fastest);

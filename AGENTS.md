@@ -10,11 +10,12 @@ Only decisions that the code cannot show. Contracts live in code and schemas, in
 - `contract/` owns shared wire keys, vocabulary, bounds, fixtures and engine resources. No second
   catalog in a client. A change in `contract/` changes the gateway, the terminal client, the
   Companion and the SDK in the same work.
-- `vis-contract`, `vis-core` and each crate that they use compile to `wasm32-unknown-unknown`: no
-  sockets, files, threads, process calls or clocks there. Hosts (`vis-gateway`, `vis-wasm`) supply I/O.
+- `vis-contract`, `vis-core` and each crate that they use get sockets, files, threads, process
+  calls and clocks from the host (`vis-gateway`) through ports. Tests supply other ports.
+- There is no browser edition of the gateway. The gateway serves the Companion web build at `/`.
 - One package gives two release binaries: `vis-micro` (no local inference, no decision models, no ASR,
   no TTS) and `vis` (feature `full`).
-- Size is a feature. A new dependency needs a row in `docs/deps/<crate>.md`: reason, Wasm state, size cost.
+- Size is a feature. A new dependency needs a row in `docs/deps/<crate>.md`: reason and size cost.
 - The terminal client is a gateway client over HTTP and SSE. It links no gateway crate.
 - Guest runtimes, `vis-jail` and the SDK live in their own repositories. `contract/engine/runtimes.lock`
   pins the runtime packages. A runtime ID is an open string. Runtime-specific text stays in the
@@ -52,7 +53,7 @@ Only decisions that the code cannot show. Contracts live in code and schemas, in
 ## Commands
 - Quick check -> `cargo check --locked -j2 -p vis-gateway` (or `-p vis-core`).
 - Terminal client -> `cargo test --locked -j2 -p vis-tui`; end-to-end replay: `apps/vis-tui/e2e/candidate.sh`.
-- Final word -> `VIS_BUILD_JOBS=2 bin/check`: format, Clippy, tests, both release binaries, Wasm, sizes.
+- Final word -> `VIS_BUILD_JOBS=2 bin/check`: format, Clippy, tests, both release binaries, sizes.
 - Golden replay -> `bin/golden stage`, then `bin/golden test target/release/vis-micro`
   (`docs/GOLDEN.md`).
 - Manual -> `bin/golden stage-docs` renders `resources/vis-docs` into `target/manual/$(bin/manual-id)`.

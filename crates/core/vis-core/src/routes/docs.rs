@@ -2,12 +2,10 @@ pub(super) const ROUTES: super::Area = &[(crate::Method::Get, "/openapi.json", o
 
 use crate::{ApiError, Gateway, Params, Request, Response, coding, ports::LocalBoxFuture};
 
-// Refer only to the length on WASM. The compiler does not link the asset bytes.
-const LEN: usize = include_bytes!("openapi.gen.json.gz").len();
 const ETAG: &str = include_str!("openapi-etag.gen.txt");
 
 pub(super) fn openapi<'a>(
-    gateway: &'a Gateway,
+    _: &'a Gateway,
     request: &'a Request,
     _: Params<'a>,
 ) -> LocalBoxFuture<'a, Result<Response, ApiError>> {
@@ -16,7 +14,7 @@ pub(super) fn openapi<'a>(
             Response::empty(304)
         } else {
             let gzip = coding::request_accepts_gzip(request);
-            let mut answer = Response::bytes(200, "application/json", asset(gateway, gzip).await?);
+            let mut answer = Response::bytes(200, "application/json", embedded(gzip)?);
             if gzip {
                 answer.headers.insert("content-encoding", "gzip");
                 answer.headers.insert("vary", "Accept-Encoding");
@@ -37,25 +35,6 @@ fn unavailable() -> ApiError {
     )
 }
 
-async fn asset(gateway: &Gateway, compressed: bool) -> Result<Vec<u8>, ApiError> {
-    if let Some(loader) = &gateway.services().openapi {
-        let gzip = loader.load(ETAG, LEN).await?;
-        if gzip.len() != LEN {
-            return Err(unavailable());
-        }
-        let identity = coding::inflate(&gzip).map_err(|_| unavailable())?;
-        if vis_codec::etag::strong_etag(&identity) != ETAG {
-            return Err(unavailable());
-        }
-        return Ok(if compressed { gzip } else { identity });
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    return embedded(compressed);
-    #[cfg(target_arch = "wasm32")]
-    Err(unavailable())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 fn embedded(compressed: bool) -> Result<Vec<u8>, ApiError> {
     use std::sync::OnceLock;
     static IDENTITY: OnceLock<Option<Vec<u8>>> = OnceLock::new();
@@ -78,7 +57,7 @@ fn embedded(compressed: bool) -> Result<Vec<u8>, ApiError> {
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 #[test]
 fn native_openapi_matches_the_generated_gzip() {
     let gzip = embedded(true).unwrap();

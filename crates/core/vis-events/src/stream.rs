@@ -88,7 +88,7 @@ impl<T> Sse<T> {
     }
 }
 
-// Keep the Attach writer out of the eager raw event stream in Wasm.
+// A source of stream values: a session subscription or an Attach reader.
 trait Source: Sized {
     fn poll_value(stream: &mut Sse<Self>, cx: &mut Context<'_>, now: u64) -> Poll<Option<Value>>;
     fn frame_elided(&mut self) {}

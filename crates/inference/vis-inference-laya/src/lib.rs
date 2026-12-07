@@ -34,8 +34,6 @@ pub struct Prepared {
 
 impl Encoder {
     pub fn new(config: &[u8], tokenizer: &[u8]) -> Result<Self, Error> {
-        #[cfg(target_arch = "wasm32")]
-        tokenizers::utils::parallelism::set_parallelism(false);
         let config: Value = serde_json::from_slice(config).map_err(|_| Error::InvalidBundle)?;
         let max = config["max_len"]
             .as_u64()

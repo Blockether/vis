@@ -159,11 +159,6 @@ pub trait Events {
     fn queued(&self, _session: &str) -> Value {
         json!([])
     }
-    fn queue_view<'a>(&'a self, session: &'a str) -> ApiFuture<'a, Value> {
-        Box::pin(async move {
-            Ok(json!({"turns":self.queued(session),"queue_paused":self.queue_paused(session)}))
-        })
-    }
     fn deleted<'a>(&'a self, sessions: &'a [String]) -> LocalBoxFuture<'a, ()> {
         Box::pin(async move {
             for session in sessions {
@@ -758,11 +753,6 @@ impl Default for Configuration {
     }
 }
 
-/// The browser loads the generated OpenAPI asset only when a route needs it.
-pub trait OpenApiAsset {
-    fn load(&self, etag: &'static str, size: usize) -> ApiFuture<'_, Vec<u8>>;
-}
-
 pub struct Services {
     pub configuration: Configuration,
     pub store: Rc<dyn Store>,
@@ -778,7 +768,6 @@ pub struct Services {
     pub decision_registry: Option<Rc<dyn DecisionRegistry>>,
     pub voice_media: Option<Rc<dyn VoiceMedia>>,
     pub views: Rc<dyn crate::views::ViewHost>,
-    pub openapi: Option<Rc<dyn OpenApiAsset>>,
     pub devices: Option<Rc<dyn crate::devices::Devices>>,
     pub automation_io: Option<Rc<dyn crate::automation::AutomationIo>>,
     pub council: Rc<dyn crate::council::Host>,
@@ -813,7 +802,6 @@ impl Default for Services {
             decision_registry: None,
             voice_media: None,
             views: Rc::new(crate::views::Offline),
-            openapi: None,
             devices: None,
             automation_io: None,
             council: Rc::new(crate::council::Offline),

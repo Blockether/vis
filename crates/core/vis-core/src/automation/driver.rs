@@ -25,19 +25,7 @@ pub struct SchedulerPass {
 }
 
 impl Scheduler {
-    /// Continue the due scan after the last completed pass saved by the host.
-    pub fn from_checkpoint(previous: i64) -> Self {
-        Self {
-            previous: Some(previous),
-        }
-    }
-
-    /// The last completed pass. The host can save it across a restart.
-    pub fn checkpoint(&self) -> Option<i64> {
-        self.previous
-    }
-
-    /// A native loop or a browser timer calls this with no overlapping pass.
+    /// The host loop calls this with no overlapping pass.
     pub async fn pass(&mut self, g: &Gateway) -> Result<SchedulerPass, ApiError> {
         let at = now(g);
         let from = self.previous.unwrap_or(at);

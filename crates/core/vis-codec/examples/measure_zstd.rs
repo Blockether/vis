@@ -1,4 +1,4 @@
-//! Measure the selected encoder on the same JSON sample with either feature set.
+//! Measure the Zstandard encoder on a JSON sample.
 use std::{env, fs, hint::black_box, time::Instant};
 use vis_codec::compression::{compress, decompress};
 

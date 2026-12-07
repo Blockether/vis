@@ -39,18 +39,6 @@ bin/build "$@"
 printf '%s\n' cargo build -j2 --locked "$@" > "$TMP/expected"
 diff -u "$TMP/expected" "$TRACE"
 : > "$TRACE"
-step='Wasm debug command'
-bin/build --locked --target wasm32-unknown-unknown -p vis-wasm
-printf '%s\n' cargo build -j2 --locked --target wasm32-unknown-unknown -p vis-wasm > "$TMP/expected"
-diff -u "$TMP/expected" "$TRACE"
-: > "$TRACE"
-step='Wasm small std command'
-VIS_RELEASE_STD=small bin/build --release --target wasm32-unknown-unknown -p vis-wasm
-printf '%s\n' cargo "+$NIGHTLY" build -j2 -Zpanic-immediate-abort \
-    -Zbuild-std=std,panic_abort -Zbuild-std-features=optimize_for_size \
-    --locked --release --target wasm32-unknown-unknown -p vis-wasm > "$TMP/expected"
-diff -u "$TMP/expected" "$TRACE"
-: > "$TRACE"
 step='small std refuses a host build without --target'
 status=0
 VIS_RELEASE_STD=small bin/build "$@" || status=$?
@@ -61,7 +49,7 @@ for target in aarch64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linu
     test "$(bin/build --release-std "$target")" = small
     test "$(VIS_RELEASE_STD=stable bin/build --release-std "$target")" = stable
 done
-for target in x86_64-pc-windows-msvc aarch64-unknown-linux-musl x86_64-unknown-linux-musl wasm32-unknown-unknown; do
+for target in x86_64-pc-windows-msvc aarch64-unknown-linux-musl x86_64-unknown-linux-musl; do
     test "$(bin/build --release-std "$target")" = stable
 done
 target=aarch64-apple-darwin

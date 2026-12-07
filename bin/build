@@ -86,10 +86,6 @@ case "$std" in
                     if [ -z "${CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS:-}" ]; then
                         export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="$mac_outline $(release_source_paths)"
                     fi ;;
-                wasm32-unknown-unknown)
-                    if [ -z "${CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS:-}" ]; then
-                        export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="$(release_source_paths)"
-                    fi ;;
                 aarch64-unknown-linux-gnu)
                     if [ -z "${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS:-}" ]; then
                         linux_release_flags "$(rustc --print sysroot)" "$stable_target"
@@ -116,28 +112,20 @@ case "$std" in
             echo "build: install $nightly with rust-src (see docs/RELEASE.md)" >&2
             exit 2
         fi
-        panic_flag=
-        unset VIS_SMALL_STD
-        if [ "$target" = wasm32-unknown-unknown ]; then
-            export CARGO_PROFILE_RELEASE_PANIC=immediate-abort
-            export CARGO_ENCODED_RUSTFLAGS=-Zlocation-detail=none
-            panic_flag=-Zpanic-immediate-abort
-        else
-            export CARGO_PROFILE_RELEASE_PANIC=abort
-            export CARGO_ENCODED_RUSTFLAGS=-Zlocation-detail=file
-            if [ "$target" = aarch64-apple-darwin ]; then
-                # Use the pinned linker to fold identical functions.
-                CARGO_ENCODED_RUSTFLAGS=$(printf '%s\037%s\037%s\037%s\037%s\037%s' \
-                    "$CARGO_ENCODED_RUSTFLAGS" "$mac_outline" \
-                    -Zunstable-options -Clinker-features=+lld \
-                    -Clink-self-contained=+linker -Clink-arg=-Wl,--icf=safe)
-            elif [ "$target" = aarch64-unknown-linux-gnu ] ||
-                [ "$target" = x86_64-unknown-linux-gnu ]; then
-                linux_release_flags "$sysroot" "$target"
-            fi
-            export VIS_SMALL_STD=1
+        export CARGO_PROFILE_RELEASE_PANIC=abort
+        export CARGO_ENCODED_RUSTFLAGS=-Zlocation-detail=file
+        if [ "$target" = aarch64-apple-darwin ]; then
+            # Use the pinned linker to fold identical functions.
+            CARGO_ENCODED_RUSTFLAGS=$(printf '%s\037%s\037%s\037%s\037%s\037%s' \
+                "$CARGO_ENCODED_RUSTFLAGS" "$mac_outline" \
+                -Zunstable-options -Clinker-features=+lld \
+                -Clink-self-contained=+linker -Clink-arg=-Wl,--icf=safe)
+        elif [ "$target" = aarch64-unknown-linux-gnu ] ||
+            [ "$target" = x86_64-unknown-linux-gnu ]; then
+            linux_release_flags "$sysroot" "$target"
         fi
+        export VIS_SMALL_STD=1
         echo 'build: cargo nightly with a size-optimized standard library' >&2
-        exec cargo "+$nightly" build -j"$jobs" $panic_flag \
+        exec cargo "+$nightly" build -j"$jobs" \
             -Zbuild-std=std,panic_abort -Zbuild-std-features=optimize_for_size "$@" ;;
 esac

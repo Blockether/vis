@@ -1,4 +1,4 @@
-//! Workspace commands shared by the browser and native turn hosts.
+//! Workspace commands of the turn host.
 
 use crate::{
     ApiError, Gateway,
@@ -124,10 +124,6 @@ pub fn show_root(root: Option<&str>) -> String {
         "**Root: {}**\n\n/cd <path> to work in a different directory.",
         root.unwrap_or("(none)")
     )
-}
-
-pub fn audit_forms(position: u64, request: &str) -> Value {
-    json!([{"scope":format!("t{position}/i1/f1"),"tag":"user-slash","src":request}])
 }
 
 pub fn progress(turn_id: &str, position: Option<u64>, created_at: u64, command: &str) -> Value {

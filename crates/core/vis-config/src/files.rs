@@ -153,13 +153,13 @@ impl fmt::Debug for FileEdit {
 pub trait ConfigFiles {
     fn read(&self, paths: ConfigPaths) -> ConfigFuture<'_, FileSet>;
     fn write(&self, paths: ConfigPaths, expected: FileSet, edit: FileEdit) -> ConfigFuture<'_, ()>;
-    /// Decode configuration text. Hosts that admit authored YAML supply a YAML codec.
+    /// Decode configuration text as YAML.
     fn parse(&self, text: &str) -> Option<Value> {
-        serde_json::from_str(text).ok().filter(Value::is_object)
+        crate::yaml::read(text)
     }
-    /// Encode a state file. JSON is a valid YAML representation.
+    /// Encode a state file as YAML.
     fn format(&self, value: &Value) -> String {
-        value.to_string()
+        crate::yaml::write(value)
     }
     fn env(&self, _name: &str) -> Option<String> {
         None
@@ -195,14 +195,6 @@ impl ConfigFiles for MemoryConfigFiles {
             }
             Ok(())
         })
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    fn parse(&self, text: &str) -> Option<Value> {
-        crate::yaml::read(text)
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    fn format(&self, value: &Value) -> String {
-        crate::yaml::write(value)
     }
     fn env(&self, name: &str) -> Option<String> {
         self.environment.borrow().get(name).cloned()

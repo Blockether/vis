@@ -14,24 +14,18 @@ serde_json = { version = "1", features = ["arbitrary_precision"] }
 vis-core = { path = "../../core/vis-core" }
 vis-guest = { path = "../../guest/vis-guest" }
 
-[features]
-native = ["dep:ignore", "dep:rustix", "dep:uds_windows", "dep:windows-sys"]
-
 [target.'cfg(any(unix, windows))'.dependencies]
-ignore = { version = "0.4", optional = true }
+ignore = "0.4"
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["event", "fs", "process", "termios"], optional = true }
+rustix = { version = "1", features = ["event", "fs", "process", "termios"] }
 
 [target.'cfg(windows)'.dependencies]
-uds_windows = { version = "1.2", optional = true }
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO"], optional = true }
+uds_windows = "1.2"
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO"] }
 
 [dev-dependencies]
 vis-testkit = { path = "../../test/vis-testkit" }
-
-[package.metadata.vis]
-wasm = true
 
 [lints]
 workspace = true

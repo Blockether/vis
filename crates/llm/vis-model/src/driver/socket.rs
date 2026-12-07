@@ -78,7 +78,7 @@ impl ModelDriver {
     ) -> Option<Result<FinalResponse, Failed>> {
         let port = self.0.socket.as_ref()?.as_ref();
         let session = call.run.session_id.as_str();
-        if !port.can_set_headers() || self.0.sockets.borrow().disabled.contains(session) {
+        if self.0.sockets.borrow().disabled.contains(session) {
             return None;
         }
         let mut replayed = false;

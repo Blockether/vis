@@ -23,26 +23,6 @@ pub type JournalFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, JournalErr
 
 pub type JournalReceipt = JournalFuture<'static, bool>;
 
-/// The host serializes reserve, fan-out and queue admission for a session.
-/// Wait for a write receipt after releasing the session lock.
-pub trait Journal {
-    fn high_water<'a>(&'a self, sid: &'a str) -> JournalFuture<'a, u64>;
-    fn reserve<'a>(&'a self, sid: &'a str, previous: u64) -> JournalFuture<'a, u64>;
-    /// A transient write can drop on a full queue. The receipt confirms close, not fsync.
-    fn submit(&self, event: Event, stored: bool) -> JournalFuture<'_, Option<JournalReceipt>>;
-    fn append(&self, event: Event, stored: bool) -> JournalFuture<'_, bool> {
-        let admitted = self.submit(event, stored);
-        Box::pin(async move {
-            match admitted.await? {
-                Some(receipt) => receipt.await,
-                None => Ok(false),
-            }
-        })
-    }
-    /// Read complete rows as one generation. See `JournalSnapshot::after`.
-    fn read<'a>(&'a self, sid: &'a str) -> JournalFuture<'a, JournalSnapshot>;
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct JournalRecord {
     pub event: Event,

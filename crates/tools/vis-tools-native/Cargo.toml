@@ -21,7 +21,7 @@ vis-guest = { path = "../../guest/vis-guest" }
 vis-guest-native = { path = "../../guest/vis-guest-native" }
 vis-jail-native = { path = "../../guest/vis-jail-native" }
 vis-policy = { path = "../../core/vis-policy" }
-vis-tools = { path = "../vis-tools", features = ["native"] }
+vis-tools = { path = "../vis-tools" }
 
 [dev-dependencies]
 vis-providers = { path = "../../llm/vis-providers" }

@@ -6,7 +6,7 @@ use std::{
 };
 use vis_events::{
     Event, Kind,
-    journal::{Journal, JournalCursor, JournalRecord, MAX_JOURNAL_BYTES},
+    journal::{JournalCursor, JournalRecord, MAX_JOURNAL_BYTES},
 };
 use vis_events_native::FileJournal;
 use vis_testkit::assert_schema;

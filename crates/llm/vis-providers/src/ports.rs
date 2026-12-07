@@ -100,9 +100,7 @@ pub trait TokenizerPort {
     fn count(&self, encoding: &str, text: &str) -> Option<u64>;
 }
 
-/// The host declares if it can set headers for a provider connection.
 pub trait WebSocketPort {
-    fn can_set_headers(&self) -> bool;
     fn connect(
         &self,
         url: String,

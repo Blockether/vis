@@ -76,7 +76,7 @@ impl HttpMcp {
     }
 
     /// The caller resolves the definition and supplies credentials only for the
-    /// configured server origin. Browser hosts can supply their own HTTP port.
+    /// configured server origin.
     pub async fn connect(&self, definition: &Definition) -> Result<Rc<dyn Connection>, ApiError> {
         self.connect_for(definition, None).await
     }

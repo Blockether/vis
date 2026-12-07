@@ -1053,7 +1053,6 @@
     "bin/stage-inference": 1,
     "bin/stage-linux-jail-test": 1,
     "bin/test-release": 2,
-    "bin/web-split": 1,
     "crates/core/vis-config/src/builtins.json": 1,
     "crates/core/vis-config/tests/config.rs": 10,
     "crates/guest/vis-jail-native/tests/real_jail.rs": 1,
@@ -1272,7 +1271,6 @@
     "tools/golden/subagents-idle.json": 1,
     "tools/golden/view-input-receipt.json": 1,
     "tools/golden/view-live-owner.json": 1,
-    "vis.yml": 2,
-    "web/smoke.mjs": 1
+    "vis.yml": 2
   }
 }

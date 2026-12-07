@@ -11,7 +11,6 @@ targets = [
     "aarch64-pc-windows-msvc",
     "x86_64-pc-windows-gnullvm",
     "aarch64-pc-windows-gnullvm",
-    "wasm32-unknown-unknown",
 ]
 
 [advisories]

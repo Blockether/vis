@@ -21,7 +21,7 @@ use vis_core::{
 };
 use vis_events::{
     Event, Fields, FleetSnapshot, Hub, Kind, ReadyMetadata,
-    journal::{Journal, JournalCursor, JournalError, JournalRecord},
+    journal::{JournalCursor, JournalError, JournalRecord},
 };
 use vis_events_native::{FileJournal, FileStamp};
 

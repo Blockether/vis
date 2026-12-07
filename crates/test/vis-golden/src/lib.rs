@@ -963,21 +963,7 @@ fn retired_stream_comparison_keeps_lease_and_total_checks() {
 
 /// Replay one fixture. `w` gets one line per exchange; transport failures are diffs.
 pub fn replay(file: &Path, options: &Options<'_>, w: impl io::Write) -> Result<Summary> {
-    replay_using(file, options, w, None, Run::send)
-}
-
-/// Replay through a supplied transport (for example browser Fetch). The callback
-/// gets the rendered request and returns a reply in the golden fixture shape.
-/// Interpolation, captures, normalization and comparisons are the same as for HTTP.
-pub fn replay_with(
-    file: &Path,
-    options: &Options<'_>,
-    w: impl io::Write,
-    mut send: impl FnMut(Value) -> Result<Value>,
-) -> Result<Summary> {
-    replay_using(file, options, w, None, |_, req| {
-        send(serde_json::to_value(req)?)
-    })
+    replay_using(file, options, w, None)
 }
 
 /// Replay an edition-specific set. Other replies use the pinned recording.
@@ -987,7 +973,7 @@ pub fn replay_micro(
     w: impl io::Write,
     micro: &Micro,
 ) -> Result<Summary> {
-    replay_using(file, options, w, Some(micro), Run::send)
+    replay_using(file, options, w, Some(micro))
 }
 
 fn replay_using(
@@ -995,7 +981,6 @@ fn replay_using(
     options: &Options<'_>,
     mut w: impl io::Write,
     micro: Option<&Micro>,
-    mut send: impl FnMut(&mut Run, &Request) -> Result<Value>,
 ) -> Result<Summary> {
     let mut fixture = load(file)?;
     let absent = match micro {
@@ -1028,7 +1013,7 @@ fn replay_using(
         let path = &exchange.step.request.path;
         // Observe the request before the response, in the same order as during record.
         let _ = run.sample(&req)?;
-        match send(&mut run, &req) {
+        match run.send(&req) {
             Ok(mut actual) => {
                 let binding = run.capture(&exchange.step, &actual);
                 let selected = exchange.step.select_response(&mut actual);

@@ -9,76 +9,6 @@ import subprocess
 import sys
 
 
-class Wasm:
-    def __init__(self, data):
-        self.data = data
-        self.pos = 0
-
-    def take(self, n):
-        start = self.pos
-        self.pos += n
-        if self.pos > len(self.data):
-            raise ValueError("Invalid WASM section length")
-        return self.data[start:self.pos]
-
-    def number(self):
-        value = 0
-        for shift in range(0, 35, 7):
-            b = self.take(1)[0]
-            value |= (b & 127) << shift
-            if b < 128:
-                return value
-        raise ValueError("Invalid WASM u32")
-
-    def name(self):
-        return self.take(self.number()).decode()
-
-    def done(self):
-        return self.pos == len(self.data)
-
-
-def wasm_symbols(data, tools):
-    root = Wasm(data)
-    if root.take(8) != b"\x00asm\x01\x00\x00\x00":
-        raise ValueError("Invalid WASM header")
-    names = {}
-    sizes = []
-    imported = 0
-    sections = []
-    while not root.done():
-        kind = root.take(1)[0]
-        payload = root.take(root.number())
-        section = Wasm(payload)
-        label = section.name() if kind == 0 else str(kind)
-        sections.append((len(payload), label))
-        if kind == 0 and label == "name":
-            while not section.done():
-                subsection = section.take(1)[0]
-                entries = Wasm(section.take(section.number()))
-                if subsection == 1:
-                    names = {entries.number(): entries.name() for _ in range(entries.number())}
-        if kind == 2:
-            # Rust's gateway imports functions only. Count them to offset the name indices.
-            imported = section.number()
-            for _ in range(imported):
-                section.name()
-                section.name()
-                if section.take(1) != b"\x00":
-                    raise ValueError("Expected function-only WASM imports")
-                section.number()
-        if kind == 10:
-            for _ in range(section.number()):
-                size = section.number()
-                section.take(size)
-                sizes.append(size)
-    if not names:
-        raise ValueError("WASM has no names. Build with CARGO_PROFILE_RELEASE_STRIP=none.")
-    symbols = [names.get(i + imported, "(unnamed)") for i in range(len(sizes))]
-    symbols = subprocess.run([tools + "llvm-cxxfilt"], input="\n".join(symbols),
-                             text=True, capture_output=True, check=True).stdout.splitlines()
-    return list(zip(sizes, symbols)), sections
-
-
 def macho_data(path, tools, data, symbols, assets):
     if data[:4] != b"\xcf\xfa\xed\xfe":
         raise ValueError("Constant attribution needs a thin 64-bit Mach-O file.")
@@ -165,11 +95,7 @@ def family(symbol, sqlite):
 
 def output(path, tools, limit, sqlite, assets, constants):
     data = path.read_bytes()
-    if data.startswith(b"\x00asm"):
-        symbols, sections = wasm_symbols(data, tools)
-        tables = []
-    else:
-        symbols, sections, tables = native_symbols(path, tools, data, assets, constants)
+    symbols, sections, tables = native_symbols(path, tools, data, assets, constants)
     crates, families = defaultdict(int), defaultdict(int)
     for size, name in symbols:
         crate, group = family(name, sqlite)
@@ -187,7 +113,7 @@ def output(path, tools, limit, sqlite, assets, constants):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("artifacts", nargs="+", type=Path, help="Unstripped native or WASM files")
+    parser.add_argument("artifacts", nargs="+", type=Path, help="Unstripped native files")
     parser.add_argument("--llvm-prefix", default="", help="Path prefix for LLVM tools, including / if a directory")
     parser.add_argument("--limit", type=int, default=20, help="Rows to print per table")
     parser.add_argument("--sqlite-archive", type=Path, help="Bundled libsqlite3.a of the same build")

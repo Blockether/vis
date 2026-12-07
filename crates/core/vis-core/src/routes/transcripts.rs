@@ -177,7 +177,11 @@ pub(super) fn list_turns<'a>(
             .ok_or_else(|| not_found("session", &raw))?;
         let id = facts.session.id;
         if req.query_raw("status").as_deref() == Some("queued") {
-            return answer(200, g.services().events.queue_view(&id).await?);
+            let events = &g.services().events;
+            return answer(
+                200,
+                json!({"turns":events.queued(&id),"queue_paused":events.queue_paused(&id)}),
+            );
         }
         answer(
             200,

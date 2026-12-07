@@ -13,8 +13,5 @@ serde_json = "1"
 [dev-dependencies]
 vis-testkit = { path = "../../test/vis-testkit" }
 
-[package.metadata.vis]
-wasm = true
-
 [lints]
 workspace = true

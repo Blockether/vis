@@ -47,7 +47,6 @@ jobs:
       - run: cargo deny --locked check
       - run: cargo shear
       - run: cargo hack check --locked -j2 --each-feature -p vis-gateway
-      - run: cargo hack check --locked -j2 --each-feature -p vis-wasm --target wasm32-unknown-unknown
   vis-agent:
     name: vis-agent install, update and uninstall (${{ matrix.name }})
     strategy:
@@ -230,16 +229,6 @@ jobs:
       - name: Make /private/tmp for the recorded terminal worlds
         run: sudo mkdir -p /private/tmp && sudo chmod 1777 /private/tmp
       - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Install Chromium for the browser tests
-        run: |
-          # Google Chrome has no Linux arm64 build. Use the pinned Playwright Chromium.
-          npx -y playwright@1.65.2 install --with-deps chromium
-          chromium=$(find ~/.cache/ms-playwright -path '*chrome-linux*' -name chrome -type f -perm -u+x | head -n1)
-          test -x "$chromium"
-          echo "VIS_CHROMIUM=$chromium" >> "$GITHUB_ENV"
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
@@ -256,13 +245,11 @@ jobs:
           rm "$RUNNER_TEMP/llvm-mingw.tar.xz"
           echo "$RUNNER_TEMP/$LLVM_MINGW/bin" >> "$GITHUB_PATH"
           rustup target add x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm
-      - run: bin/setup-binaryen
       - run: tools/check-build
       - name: Remove old stages that the Rust cache can restore
         run: |
           rm -rf target/golden-runtime target/golden-packages target/manual target/sdk-suite \
-            target/inference target/cover-assets target/web target/web-split target/web-full \
-            target/web-full-split
+            target/inference target/cover-assets
       - name: Restore the inference archives
         id: inference
         uses: actions/cache/restore@v6
@@ -308,7 +295,6 @@ jobs:
           fi
           unshare --user --map-root-user --mount true
       - run: VIS_BUILD_JOBS=2 bin/check
-      - run: node web/sizes.mjs --storage
   linux-jail:
     name: Linux jail and gateway (${{ matrix.runner }})
     strategy:

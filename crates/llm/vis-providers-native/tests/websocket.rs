@@ -90,7 +90,6 @@ async fn handshake_headers_frames_and_abort() {
         ..CanonicalRequest::default()
     };
     let transport = NativeWebSocket::default();
-    assert!(transport.can_set_headers());
     let first = CodexSocketRequest::new(&request, &facts, 1).unwrap();
     let mut lease = transport
         .connect(first.url().into(), first.headers().clone())

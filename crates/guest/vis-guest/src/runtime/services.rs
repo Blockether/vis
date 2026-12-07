@@ -95,30 +95,6 @@ pub fn file_bindings() -> Vec<ToolBinding> {
         .collect()
 }
 
-pub const SESSION_SETTING: &str = "session.setting";
-pub const SESSION_READ: &str = "session.read";
-pub const SESSION_LIVE: &str = "session.live";
-
-pub fn read_bindings() -> [ToolBinding; 2] {
-    [
-        binding(
-            SESSION_SETTING,
-            &["id"],
-            &[],
-            "Read a public setting of this session.",
-        ),
-        binding(SESSION_READ, &[], &[], "Read metadata of this session."),
-    ]
-}
-
-pub fn live_binding() -> ToolBinding {
-    binding(
-        SESSION_LIVE,
-        &["request"],
-        &[],
-        "Open or change an inline View of this session.",
-    )
-}
 pub fn activity_presentation(value: &Value) -> bool {
     let text = |value: &Value| value.as_str().is_some_and(|s| s.len() <= 16_384);
     value.as_object().is_some_and(|row| {
@@ -144,15 +120,6 @@ pub fn activity_presentation(value: &Value) -> bool {
 
 pub const ACTIVITY_PUBLISH: &str = "activity-publish";
 
-pub fn activity_binding() -> ToolBinding {
-    binding(
-        ACTIVITY_PUBLISH,
-        &["presentation"],
-        &[],
-        "Publish an Activity of the active block.",
-    )
-}
-
 type CouncilRead = (
     &'static str,
     &'static [&'static str],
@@ -174,15 +141,4 @@ pub fn council_read_options(name: &str) -> Option<&'static [&'static str]> {
     COUNCIL_READS
         .iter()
         .find_map(|&(service, _, optional)| (name == service).then_some(optional))
-}
-
-pub fn council_read_bindings() -> impl Iterator<Item = ToolBinding> {
-    COUNCIL_READS.iter().map(|&(name, required, optional)| {
-        binding(
-            name,
-            required,
-            optional,
-            "Read Council data of this session.",
-        )
-    })
 }

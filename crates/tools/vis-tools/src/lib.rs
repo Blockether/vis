@@ -10,7 +10,7 @@ mod search;
 mod shell;
 mod shell_log;
 
-#[cfg(all(feature = "native", any(unix, windows), not(target_arch = "wasm32")))]
+#[cfg(any(unix, windows))]
 pub mod native;
 
 pub use attachments::{ATTACHMENT_LIMIT, AttachmentData, AttachmentDraft, Attachments, MediaInfo};
@@ -523,7 +523,7 @@ mod shell_tests;
 #[cfg(test)]
 mod attachment_tests;
 
-#[cfg(all(test, feature = "native", unix, not(target_arch = "wasm32")))]
+#[cfg(all(test, unix))]
 mod native_tests;
 
 impl Drop for Tools<'_> {

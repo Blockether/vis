@@ -44,56 +44,6 @@ class ReleaseTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "regular files"):
                 stage(manual, bundle, "abc")
 
-    def test_web_checks_module_pair_and_inference_edition(self):
-        root = self.work
-        boot, routes = b"wasm boot fixture", b"wasm routes fixture"
-        # The splitter names the pair before its final optimization.
-        stamp = RELEASE["hashlib"].sha256(b"unoptimized module pair").hexdigest()
-        for name, data in {
-            "index.html": b"<title>Vis</title>", "worker.js": b"// fixture", "LICENSE": b"license",
-            "turns/vis_wasm_bg.wasm": b"turns fixture", f"pkg/boot-{stamp}.wasm": boot,
-            f"pkg/routes-{stamp}.wasm": routes,
-            "pkg/boot-assets.js": f'export const boot = "boot-{stamp}.wasm";\n'
-                                  f'export const routes = "routes-{stamp}.wasm";\n'.encode(),
-        }.items():
-            file = root / name
-            file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_bytes(data)
-        manifest = {"edition": "vis-micro", "runtimes": [], "unavailable_runtimes": [], "inference_stub": False}
-        check = RELEASE["check_web"]
-        with self.assertRaisesRegex(ValueError, "incomplete"):
-            check(root, manifest)
-        for name in ("SOURCE", "index.html", "assets/search.json"):
-            file = root / "vis-docs" / name
-            file.parent.mkdir(parents=True, exist_ok=True)
-            file.touch()
-        check(root, manifest)
-        (root / "inference-worker.js").touch()
-        with self.assertRaisesRegex(ValueError, "cannot include inference"):
-            check(root, manifest)
-        (root / "inference-worker.js").unlink()
-        full = {**manifest, "edition": "vis"}
-        for name in (
-            "inference-worker.js", "inference/manifest.json", "inference/ort/LICENSE",
-            "inference/espeak/LICENSE", "inference/decisions/browser_decisions_bg.wasm",
-            "decision-body.js", "decision-registry.js", "gliner.js",
-        ):
-            file = root / name
-            file.parent.mkdir(parents=True, exist_ok=True)
-            file.touch()
-        with self.assertRaisesRegex(ValueError, "incomplete"):
-            check(root, full)
-        (root / "inference/gliner-pin.js").touch()
-        check(root, full)
-        other = "1" * 64
-        (root / f"pkg/routes-{other}.wasm").write_bytes(routes)
-        (root / "pkg/boot-assets.js").write_text(
-            f'export const boot = "boot-{stamp}.wasm";\n'
-            f'export const routes = "routes-{other}.wasm";\n'
-        )
-        with self.assertRaisesRegex(ValueError, "module pair"):
-            check(root, full)
-
     def test_jail_checks_the_archive_hash_before_extraction(self):
         name = "vis-jail-linux-arm64.tar.gz"
         cache = self.work / RELEASE["JAIL_TAG"]
@@ -449,7 +399,6 @@ class ReleaseTest(unittest.TestCase):
         for target, override, expected in (
             ("aarch64-apple-darwin", "auto", "small"),
             ("x86_64-pc-windows-msvc", "auto", "stable"),
-            ("wasm32-unknown-unknown", "auto", "stable"),
             ("aarch64-apple-darwin", "stable", "stable"),
         ):
             with self.subTest(target=target, override=override):
@@ -527,10 +476,6 @@ def verify(archive, root):
     if files:
         raise ValueError(f"The archive manifest omits: {', '.join(files)}")
     target = manifest["target"]
-    if target == RELEASE["WEB_TARGET"]:
-        RELEASE["check_web"](root, manifest)
-        print(f"{archive.name}: checksums and web file manifest passed", flush=True)
-        return manifest
     if target not in RELEASE["TARGETS"]:
         raise ValueError("Unknown release target.")
     expected = {(repo, sha) for _, repo, sha in RELEASE["runtime_pins"]()}
@@ -643,7 +588,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="vis-release-test-") as temporary:
         bundle = Path(temporary).resolve()
         manifest = verify(args.archive, bundle)
-        if not args.verify_only and manifest["target"] != RELEASE["WEB_TARGET"]:
+        if not args.verify_only:
             smoke(args, bundle, manifest)
 
 

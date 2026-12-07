@@ -167,9 +167,6 @@ impl Drop for Writer {
 }
 
 impl WebSocketPort for NativeWebSocket {
-    fn can_set_headers(&self) -> bool {
-        true
-    }
     fn connect(
         &self,
         url: String,

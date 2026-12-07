@@ -15,14 +15,11 @@ serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 futures-core = { version = "0.3", default-features = false }
+jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 
 [dev-dependencies]
-jiff = { version = "1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 vis-testkit = { path = "../../test/vis-testkit" }
 jsonschema = { version = "0.46", default-features = false }
-
-[package.metadata.vis]
-wasm = true
 
 [lints]
 workspace = true

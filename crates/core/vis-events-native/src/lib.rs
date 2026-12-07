@@ -20,7 +20,7 @@ use tokio::{
 use vis_events::{
     Event,
     journal::{
-        Journal, JournalError, JournalFuture, JournalReceipt, JournalRecord, JournalSnapshot,
+        JournalError, JournalFuture, JournalReceipt, JournalRecord, JournalSnapshot,
         MAX_JOURNAL_BYTES, RESERVATION_COUNT, WRITE_TIMEOUT_MS, WRITER_CAPACITY,
     },
     session_id,
@@ -246,8 +246,10 @@ fn read_reference(
     None
 }
 
-impl Journal for FileJournal {
-    fn high_water<'a>(&'a self, sid: &'a str) -> JournalFuture<'a, u64> {
+/// The host serializes reserve, fan-out and queue admission for a session.
+/// Wait for a write receipt after releasing the session lock.
+impl FileJournal {
+    pub fn high_water<'a>(&'a self, sid: &'a str) -> JournalFuture<'a, u64> {
         let dir = self.dir.clone();
         let sid = sid.to_owned();
         blocking(move || {
@@ -258,7 +260,7 @@ impl Journal for FileJournal {
         })
     }
 
-    fn reserve<'a>(&'a self, sid: &'a str, previous: u64) -> JournalFuture<'a, u64> {
+    pub fn reserve<'a>(&'a self, sid: &'a str, previous: u64) -> JournalFuture<'a, u64> {
         // A hit needs no file I/O. If a refill owns the lock, wait off the gateway thread.
         if let Ok(next) = next_after(previous)
             && let Ok(ranges) = self.ranges.try_lock()
@@ -304,7 +306,8 @@ impl Journal for FileJournal {
         })
     }
 
-    fn submit(&self, event: Event, stored: bool) -> JournalFuture<'_, Option<JournalReceipt>> {
+    /// A transient write can drop on a full queue. The receipt confirms close, not fsync.
+    pub fn submit(&self, event: Event, stored: bool) -> JournalFuture<'_, Option<JournalReceipt>> {
         if !stored {
             let _ = self.writer.try_send(WriteWork::Row(WriteRow {
                 event,
@@ -343,7 +346,18 @@ impl Journal for FileJournal {
         })
     }
 
-    fn read<'a>(&'a self, sid: &'a str) -> JournalFuture<'a, JournalSnapshot> {
+    pub fn append(&self, event: Event, stored: bool) -> JournalFuture<'_, bool> {
+        let admitted = self.submit(event, stored);
+        Box::pin(async move {
+            match admitted.await? {
+                Some(receipt) => receipt.await,
+                None => Ok(false),
+            }
+        })
+    }
+
+    /// Read complete rows as one generation. See `JournalSnapshot::after`.
+    pub fn read<'a>(&'a self, sid: &'a str) -> JournalFuture<'a, JournalSnapshot> {
         let dir = self.dir.clone();
         let sid = sid.to_owned();
         blocking(move || read_snapshot(&session_base(&dir, &sid)?))

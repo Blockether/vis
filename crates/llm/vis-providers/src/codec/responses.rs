@@ -317,7 +317,6 @@ impl core::fmt::Debug for CodexCursor {
 }
 
 impl CodexSocketRequest {
-    /// A browser host must first check `WebSocketPort::can_set_headers`.
     pub fn new(request: &CanonicalRequest, facts: &ProviderFacts, generation: u64) -> Option<Self> {
         if !facts.codex && facts.provider != "openai-codex" {
             return None;

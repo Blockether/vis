@@ -251,66 +251,14 @@ def build(edition, target, env):
     return Path(env["CARGO_TARGET_DIR"]) / target / "release" / ("vis-agent" + suffix)
 
 
-WEB_TARGET = "wasm32-unknown-unknown"
-
-
-def web_assets(work, version, commit, epoch, env, manual):
-    pin = manual_id()
-    source = manual or ROOT / "target/manual" / pin
-    if not (source / "SOURCE").is_file():
-        raise ValueError("Stage the manual in target/manual or give --manual-dir.")
-    env = dict(env, VIS_WEB_MANUAL_DIR=str(source.absolute()))
-    assets = []
-    for edition, features in (("vis-micro", ()), ("vis", ("--full",))):
-        root = work / f"{edition}-web"
-        web_env = dict(env, CARGO_TARGET_DIR=str(ROOT / "target"), VIS_WEB_PACKAGE_OUT=str(root))
-        run(BASH, "bin/web-package", *features, env=web_env)
-        run("node", "web/sizes.mjs", *features, env=web_env)
-        shutil.copyfile(ROOT / "LICENSE", root / "LICENSE")
-        write_manifest(root, WEB_TARGET, edition, version, commit, [], [], False)
-        output = work / f"{edition}-{version}-web.tar.gz"
-        pack(root, output, epoch)
-        print(f"{output.name}: {output.stat().st_size} bytes", flush=True)
-        assets.append(output)
-    return assets
-
-
-def check_web(root, manifest):
-    edition = manifest["edition"]
-    if edition not in ("vis", "vis-micro") or manifest["runtimes"] or manifest["unavailable_runtimes"] or manifest["inference_stub"]:
-        raise ValueError("Invalid web edition manifest.")
-    files = {path.relative_to(root).as_posix() for path in bundle_files(root)}
-    required = {"index.html", "LICENSE", "worker.js", "pkg/boot-assets.js", "turns/vis_wasm_bg.wasm"}
-    required |= {"vis-docs/SOURCE", "vis-docs/index.html", "vis-docs/assets/search.json"}
-    if edition == "vis":
-        required |= {"inference-worker.js", "inference/manifest.json", "inference/ort/LICENSE",
-                     "inference/espeak/LICENSE", "inference/decisions/browser_decisions_bg.wasm",
-                     "decision-body.js", "decision-registry.js", "gliner.js", "inference/gliner-pin.js"}
-    elif any(path.startswith("inference/") or path.startswith("inference-") for path in files):
-        raise ValueError("Web vis-micro cannot include inference assets.")
-    if not required <= files:
-        raise ValueError("The web bundle is incomplete.")
-    boot = (root / "pkg/boot-assets.js").read_text()
-    # The splitter names the pair before its final optimization. The file
-    # manifest checks the SHA-256 of each optimized module.
-    stamps = set()
-    for label in ("boot", "routes"):
-        match = re.search(rf'export const {label} = "({label}-[0-9a-f]{{64}}\.wasm)";', boot)
-        if not match or f"pkg/{match[1]}" not in files:
-            raise ValueError(f"Missing web {label} module.")
-        stamps.add(match[1][len(label) + 1:-5])
-    if len(stamps) != 1:
-        raise ValueError("The web module pair has different stamps.")
-
-
-def finish_release(assets, out, *, native, stub, web=()):
+def finish_release(assets, out, *, native, stub):
     sums = assets[0].with_name("SHA256SUMS")
     sums.write_bytes("".join(f"{sha256(path)}  {path.name}\n" for path in sorted(assets)).encode())
     for asset in assets:
         if asset.name.startswith("vis-agent-"):
             continue
-        if asset in web or not stub:
-            mode = "--text-only" if native and asset not in web else "--verify-only"
+        if not stub:
+            mode = "--text-only" if native else "--verify-only"
             run(sys.executable, ROOT / "bin/test-release", asset, mode)
     for asset in [*assets, sums]:
         asset.replace(out / asset.name)
@@ -335,16 +283,10 @@ def release_version(given, environ):
 
 def release(args):
     target = args.target
-    web_only = getattr(args, "web_only", False)
-    with_web = getattr(args, "with_web", False)
-    if web_only and (args.micro_only or args.inference_stub):
-        raise ValueError("Web-only archives do not take native edition options.")
-    if getattr(args, "micro_only", False) and with_web:
-        raise ValueError("Use --with-web with both native editions.")
     if args.inference_stub and os.getenv("GITHUB_ACTIONS") == "true":
         raise ValueError("GitHub Actions cannot build an inference stub release.")
     editions = ("vis-micro",) if args.micro_only else ("vis-micro", "vis")
-    if "vis" in editions and not web_only and not args.inference_stub and not (ROOT / "bin/stage-inference").is_file():
+    if "vis" in editions and not args.inference_stub and not (ROOT / "bin/stage-inference").is_file():
         raise ValueError("Missing bin/stage-inference. Use --inference-stub only for a local test.")
     version = release_version(args.version, os.environ)
     if not VERSION.fullmatch(version):
@@ -352,7 +294,7 @@ def release(args):
     toolchain = re.search(r'^channel = "([^"]+)"', (ROOT / "rust-toolchain.toml").read_text(), re.M)[1]
     rust = run("rustc", "-Vv", capture_output=True)
     native = f"host: {target}" in rust.splitlines()
-    if f"release: {toolchain}" not in rust.splitlines() or not (native or args.cross or web_only):
+    if f"release: {toolchain}" not in rust.splitlines() or not (native or args.cross):
         raise ValueError(f"Use Rust {toolchain} on a native {target} host or supply --cross.")
     if not args.inference_stub and run("git", "status", "--porcelain", capture_output=True):
         raise ValueError("Build a release from a clean checkout.")
@@ -362,13 +304,6 @@ def release(args):
     target_dir = Path(os.getenv("CARGO_TARGET_DIR", "target"))
     env = dict(os.environ, VIS_VERSION=version, VIS_BUILD_ID=commit,
                CARGO_TARGET_DIR=str((ROOT / target_dir).resolve()))
-    if web_only:
-        out = args.output.resolve() / WEB_TARGET
-        out.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="stage-", dir=out) as temporary:
-            web = web_assets(Path(temporary), version, commit, epoch, env, args.manual_dir)
-            finish_release(web, out, native=False, stub=False, web=web)
-        return
     std = run(BASH, "bin/build", "--release-std", target, env=env, capture_output=True).strip()
     windows = target.endswith("-msvc")
     extension = ".zip" if windows else ".tar.gz"
@@ -429,8 +364,7 @@ def release(args):
             print(f"{asset.name}: {asset.stat().st_size} bytes (executable: {size})", flush=True)
             assets.append(asset)
         assets.append(standalone)
-        web = web_assets(work, version, commit, epoch, env, args.manual_dir) if with_web else []
-        finish_release([*assets, *web], out, native=native, stub=args.inference_stub, web=web)
+        finish_release(assets, out, native=native, stub=args.inference_stub)
 
 
 RUNTIME_LOCK = ROOT / "contract/engine/runtimes.lock"
@@ -611,9 +545,6 @@ def main():
     parser.add_argument("--version", default=os.getenv("VIS_RELEASE_VERSION"))
     parser.add_argument("--output", type=Path, default=ROOT / "target/release-artifacts")
     parser.add_argument("--cross", action="store_true", help="Use an installed cross toolchain; verify the archive on a target host.")
-    web = parser.add_mutually_exclusive_group()
-    web.add_argument("--with-web", action="store_true", help="Add both web editions to the native checksum manifest.")
-    web.add_argument("--web-only", action="store_true", help="Build only the two web editions.")
     parser.add_argument("--manual-dir", type=Path, help="staged manual directory with a SOURCE file")
     parser.add_argument("--tui", type=Path, default=os.getenv("VIS_RELEASE_TUI") or None,
                         help="vis-tui binary for this target; each native archive includes it")

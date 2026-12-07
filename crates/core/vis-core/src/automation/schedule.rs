@@ -146,48 +146,36 @@ impl Cron {
     }
 }
 
-/// The time zone rules of the host. vis-core carries no time zone database: the
-/// native gateway fills these rules from its database, and a host without
-/// rules (the browser) accepts only fixed offsets.
-#[derive(Clone, Copy, Debug)]
-pub struct ZoneRules {
-    /// The UTC offset of zone `name` at instant `ms`, in milliseconds, or
-    /// `None` when the zone is not known.
-    pub offset_ms: fn(name: &str, ms: i64) -> Option<i64>,
-    /// The name of the zone of the system.
-    pub system: fn() -> Option<String>,
-}
-
-static RULES: std::sync::OnceLock<ZoneRules> = std::sync::OnceLock::new();
-
-/// Install the time zone rules of the host once.
-pub fn install_zone_rules(rules: ZoneRules) {
-    let _ = RULES.set(rules);
+/// The UTC offset of zone `name` at instant `ms`, in milliseconds, or `None`
+/// when the zone is not known.
+fn zone_offset_ms(name: &str, ms: i64) -> Option<i64> {
+    let zone = jiff::tz::TimeZone::get(name).ok()?;
+    let at = jiff::Timestamp::from_millisecond(ms).ok()?;
+    i64::from(zone.to_offset(at).seconds()).checked_mul(1000)
 }
 
 const DAY_MS: i64 = 86_400_000;
 
-/// The time zone of a cron trigger: a fixed offset, or a named zone of the host rules.
+/// The time zone of a cron trigger: a fixed offset, or a named zone of the time zone database.
 #[derive(Clone, Debug)]
 pub enum Zone {
     Fixed(i64),
-    Named(ZoneRules, String),
+    Named(String),
 }
 
 impl Zone {
     /// The zone for `name`. As in Vis, a blank name is the zone of the system.
     pub fn parse(name: &str) -> Result<Self, String> {
-        let rules = RULES.get().copied();
         if name.trim().is_empty() {
-            return Ok(rules
-                .and_then(|r| Some(Self::Named(r, (r.system)()?)))
-                .unwrap_or(Self::Fixed(0)));
+            // A system zone without a name is UTC.
+            return Ok(jiff::tz::TimeZone::system()
+                .iana_name()
+                .map_or(Self::Fixed(0), |name| Self::Named(name.to_owned())));
         }
         offset(name).map(Self::Fixed).or_else(|error| {
             let name = name.trim();
-            rules
-                .filter(|r| (r.offset_ms)(name, 0).is_some())
-                .map(|r| Self::Named(r, name.to_owned()))
+            zone_offset_ms(name, 0)
+                .map(|_| Self::Named(name.to_owned()))
                 .ok_or(error)
         })
     }
@@ -195,7 +183,7 @@ impl Zone {
     fn offset_at(&self, ms: i64) -> Option<i64> {
         match self {
             Self::Fixed(offset) => Some(*offset),
-            Self::Named(rules, name) => (rules.offset_ms)(name, ms),
+            Self::Named(name) => zone_offset_ms(name, ms),
         }
     }
 
@@ -363,18 +351,8 @@ mod tests {
         text.parse::<jiff::Timestamp>().unwrap().as_millisecond()
     }
 
-    fn jiff_offset(name: &str, ms: i64) -> Option<i64> {
-        let zone = jiff::tz::TimeZone::get(name).ok()?;
-        let at = jiff::Timestamp::from_millisecond(ms).ok()?;
-        Some(i64::from(zone.to_offset(at).seconds()) * 1000)
-    }
-
     #[test]
     fn a_stored_warsaw_automation_fires_at_local_time_across_daylight_saving() {
-        install_zone_rules(ZoneRules {
-            offset_ms: jiff_offset,
-            system: || None,
-        });
         let warsaw = json!({"kind":"cron","expression":"30 2 * * *","timezone":"Europe/Warsaw"});
         let next = |from: &str| next_fire(&warsaw, 0, at(from)).unwrap();
         // Winter (+01:00) and summer (+02:00) local 02:30.

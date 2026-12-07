@@ -17,8 +17,5 @@ vis-providers = { path = "../../llm/vis-providers" }
 [dev-dependencies]
 vis-testkit = { path = "../../test/vis-testkit" }
 
-[package.metadata.vis]
-wasm = true
-
 [lints]
 workspace = true

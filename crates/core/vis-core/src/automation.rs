@@ -1,4 +1,4 @@
-//! Automation records and scheduling shared by native and browser hosts.
+//! Automation records and scheduling.
 mod activation;
 mod delivery;
 mod driver;

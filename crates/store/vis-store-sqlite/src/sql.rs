@@ -1,14 +1,9 @@
-//! Statements shared by the native SQLite store and the browser host.
+//! SQL statements of the SQLite store.
 
-/// The generation of the vendored `schema.sql`. The browser store uses it as it is.
+/// The generation of the vendored `schema.sql`.
 pub(crate) const GENERATION: i64 = 28;
-/// The one older generation that both stores upgrade in place, like Vis.
+/// The one older generation that the store upgrades in place, like Vis.
 pub(crate) const UPGRADES_FROM: i64 = 27;
-#[cfg(target_arch = "wasm32")]
-pub const SCHEMA: &str = include_str!("../../../../contract/engine/resources/db/sqlite/schema.sql");
-/// The browser store applies the same generation 27 to 28 upgrade as the native store.
-#[cfg(target_arch = "wasm32")]
-pub const UPGRADE: &str = include_str!("turn_stats_28.sql");
 pub const CHAIN: &str = "WITH RECURSIVE chain(id,parent_state_id,depth) AS (
     SELECT id,parent_state_id,0 FROM session_state WHERE id=(SELECT id FROM session_state WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1)
     UNION ALL SELECT s.id,s.parent_state_id,c.depth+1 FROM chain c JOIN session_state s ON s.id=c.parent_state_id)";
@@ -141,26 +136,7 @@ pub const COUNCIL_PINGS: &str =
 pub const COUNCIL_DELIVER_ONE: &str = "UPDATE council_ping SET state='delivered' WHERE recipient_sid=?1 AND entry_id=?2 AND state='pending'";
 pub const COUNCIL_SKIP_WAKE: &str = "UPDATE council_ping SET activation_id='council-wake',state=CASE WHEN ?3 THEN 'unavailable' ELSE state END WHERE entry_id=?1 AND recipient_sid=?2 AND activation_id='council-dispatch' AND state='pending'";
 
-#[cfg(target_arch = "wasm32")]
-pub const COUNCIL_SOURCE_STATE: &str = "SELECT id AS session_state_id FROM session_state WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1";
 pub const COUNCIL_SOURCE_TURN: &str = "SELECT t.id AS session_turn_soul_id,t.session_state_id,(SELECT s.id FROM session_turn_state s WHERE s.session_turn_soul_id=t.id ORDER BY s.version DESC LIMIT 1) AS session_turn_state_id FROM session_turn_soul t JOIN session_state ss ON ss.id=t.session_state_id WHERE ss.session_soul_id=?1 AND (t.id=?2 OR (?2 IS NULL AND t.session_state_id=?3 AND t.position=?4))";
-#[cfg(target_arch = "wasm32")]
-pub const COUNCIL_BROWSER_PING_ADD: &str = "INSERT INTO council_ping(entry_id,group_id,recipient_sid,activation_id) SELECT id,group_id,?3,?4 FROM council_entry WHERE author_sid=?1 AND idempotency_key=?2";
-#[cfg(target_arch = "wasm32")]
-pub const COUNCIL_BROWSER_REPLIED: &str = "UPDATE council_ping SET state='replied',reply_entry_id=(SELECT id FROM council_entry WHERE author_sid=?2 AND idempotency_key=?3) WHERE entry_id=?1 AND recipient_sid=?2 AND reply_entry_id IS NULL";
-
-#[cfg(target_arch = "wasm32")]
-pub fn council_browser_rows(sql: &str) -> String {
-    format!("SELECT entry.*,vis_text(entry.content) AS text,hex(entry.source_ref) AS ref_hex,
-        (SELECT coalesce(json_group_array(json_object('session_id',recipient_sid,'state',state,'reply_entry_id',reply_entry_id)),'[]')
-         FROM (SELECT * FROM council_ping WHERE entry_id=entry.id ORDER BY recipient_sid)) AS replies_json
-        FROM ({sql}) entry")
-}
-
-#[cfg(target_arch = "wasm32")]
-pub fn council_browser_add() -> String {
-    COUNCIL_ADD.replace("?5,?6,?7,?8,?9,?10", "unhex(?5),?6,?7,(SELECT entry_id FROM council_ping WHERE entry_id=?8 AND recipient_sid=?2 AND reply_entry_id IS NULL),?9,unhex(?10)")
-}
 
 pub const AGENT_INFO: &str = "SELECT * FROM session_agent WHERE session_id=?1";
 pub const AGENT_LIST: &str = "SELECT * FROM session_agent WHERE ?1 IS NULL OR leader_id=?1 ORDER BY created_at,ordinal,session_id";
@@ -178,23 +154,7 @@ pub const AGENT_TIMELINE: &str = "SELECT q.id AS turn_id,q.created_at,t.id AS st
 pub const AGENT_TIMELINE_STEPS: &str = "SELECT i.created_at,i.finished_at,vis_text(i.llm_assistant_prose) AS note,i.council_publications FROM session_turn_iteration i WHERE i.session_turn_state_id=?1 ORDER BY i.position";
 pub const AGENT_ANSWER: &str = "SELECT vis_text(t.content_json) AS answer FROM session_state st JOIN session_turn_soul q ON q.session_state_id=st.id JOIN session_turn_state t ON t.session_turn_soul_id=q.id WHERE st.session_soul_id=?1 AND q.position>?2 ORDER BY st.version DESC,q.position DESC,t.version DESC LIMIT 1";
 
-#[cfg(target_arch = "wasm32")]
-pub const AGENT_CLAIM: &str = "UPDATE session_agent SET iterations_used=iterations_used+1,status='running',claimed_at=?2,started_at=coalesce(started_at,?2)
-    WHERE session_id=?1 AND status IN ('queued','running') AND iterations_used<iteration_budget RETURNING session_id";
-#[cfg(target_arch = "wasm32")]
-pub const AGENT_RESUME: &str = "UPDATE session_agent SET status='queued',resumed_turns=?2,resumed_at=?3,
-    runs=json_insert(coalesce(runs,'[]'),'$[#]',json_object('start',coalesce(started_at,resumed_at,created_at),'end',finished_at,'status',status,'outcome',outcome)),
-    started_at=NULL,finished_at=NULL,result=NULL,outcome=NULL WHERE session_id=?1 AND status IN ('completed','failed','cancelled','budget_limited') AND iterations_used<iteration_budget";
-#[cfg(target_arch = "wasm32")]
-pub const AGENT_PATCH: &str = "UPDATE session_agent SET status=coalesce(?2,status),result=CASE WHEN ?3 THEN ?4 ELSE result END,outcome=CASE WHEN ?5 THEN ?6 ELSE outcome END,
-    files=CASE WHEN ?7 THEN json_set(coalesce(?8,'{}'),'$.spawn_files',coalesce(files -> '$.spawn_files',json(files),'null')) ELSE files END,
-    finished_at=CASE WHEN ?2 IN ('completed','failed','cancelled','budget_limited','blocked') THEN coalesce(finished_at,?9) ELSE finished_at END WHERE session_id=?1";
 pub const AGENT_SPAWN_KEY: &str = "SELECT * FROM session_agent WHERE parent_id=?1 AND spawn_key=?2";
-#[cfg(target_arch = "wasm32")]
-pub const AGENT_CHECKPOINT_HEX: &str =
-    "SELECT hex(checkpoint) AS ref_hex FROM session_agent WHERE session_id=?1";
-#[cfg(target_arch = "wasm32")]
-pub const AGENT_PUBLICATIONS_HEX: &str = "SELECT hex(council_publications) AS ref_hex FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY position";
 
 pub const NEXT_TASK_NUMBER: &str = "UPDATE session_soul SET host_task_number=max(host_task_number+1,?2) WHERE id=?1 RETURNING host_task_number";
 

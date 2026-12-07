@@ -607,8 +607,7 @@ pub(crate) fn id(gw: &Gateway) -> Result<String, ApiError> {
 }
 
 /// Publish `view.open`. An opened app carries the surfaces that the settings of
-/// the person give it. A separate function keeps the settings read out of the
-/// browser boot module, which publishes other View events.
+/// the person give it.
 async fn publish_opened(gw: &Gateway, entry: &Entry, view: Value) -> Result<(), ApiError> {
     let view = gw.views().shown_one(gw, view).await;
     publish(gw, entry, Kind::ViewOpen, json!({"view":view})).await

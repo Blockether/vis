@@ -1,5 +1,5 @@
 #!/bin/sh
-# The final word before a push: format, lint, tests, both release binaries, wasm, sizes.
+# The final word before a push: format, lint, tests, both release binaries, sizes.
 set -eu
 cd "$(dirname "$0")/.."
 case "$#:${1:-}" in
@@ -54,7 +54,6 @@ no_local_inference() {
     fi
 }
 no_local_inference -p vis-gateway
-no_local_inference -p vis-wasm --target wasm32-unknown-unknown
 full_graph=$(cargo tree -e normal,features -p vis-gateway --no-default-features --features full)
 printf '%s\n' "$full_graph" | grep -q 'ort feature "load-dynamic"'
 if printf '%s\n' "$full_graph" | grep -Eq 'ort(-sys)? feature "(download-binaries|copy-dylibs)"'; then
@@ -133,27 +132,3 @@ if command -v rustup >/dev/null 2>&1; then
     done
 fi
 
-# Each crate that must run in a browser builds for wasm: `[package.metadata.vis] wasm = true`.
-WASM=""
-for manifest in crates/*/*/Cargo.toml crates/xtask/Cargo.toml; do
-    if grep -q '^wasm = true' "$manifest"; then WASM="$WASM -p $(basename "$(dirname "$manifest")")"; fi
-done
-# shellcheck disable=SC2086
-VIS_BUILD_JOBS="$JOBS" bin/build --release --target wasm32-unknown-unknown $WASM
-cargo clippy -j"$JOBS" --release --target wasm32-unknown-unknown -p vis-wasm --lib --example browser_storage -- -D warnings
-cargo clippy -j"$JOBS" --release --target wasm32-unknown-unknown -p vis-wasm --lib --features browser-turns -- -D warnings
-cargo clippy -j"$JOBS" --release --target wasm32-unknown-unknown -p vis-wasm --lib --features browser-turns,full -- -D warnings
-cargo clippy -j"$JOBS" --release --target wasm32-unknown-unknown -p vis-inference-laya \
-    --features browser-probe --example browser_decisions -- -D warnings
-# The Chromium fixtures are examples: CI builds them, so check them here too.
-cargo check -j"$JOBS" --target wasm32-unknown-unknown -p vis-wasm --features browser-test --examples
-VIS_BUILD_JOBS="$JOBS" bin/web-package
-node web/smoke.mjs
-node web/sizes.mjs
-VIS_BROWSER_SNAPSHOT_NATIVE="$native_release/vis-micro" VIS_BUILD_JOBS="$JOBS" bin/web-test
-if VIS_WEB_INFERENCE_TEST_MODEL= VIS_BUILD_JOBS="$JOBS" bin/web-test-inference; then
-    :
-else
-    code=$?
-    [ "$code" -eq 77 ] && [ "${VIS_GOLDEN_REQUIRE_INFERENCE:-0}" != 1 ] || exit "$code"
-fi

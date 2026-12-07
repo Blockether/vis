@@ -6,7 +6,6 @@ mod patterns;
 mod providers;
 mod schema;
 pub mod settings;
-#[cfg(any(not(target_arch = "wasm32"), feature = "browser-yaml"))]
 pub mod yaml;
 
 pub use files::{

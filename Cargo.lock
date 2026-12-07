@@ -1636,7 +1636,6 @@ checksum = "379ed44bd4e16d3926160e2b3a78b79ca0952ef5c037f124f554842ba272ef92"
 dependencies = [
  "jiff-core",
  "jiff-static",
- "jiff-tzdb",
  "jiff-tzdb-platform",
  "log",
  "portable-atomic",
@@ -4261,7 +4260,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "vis-contract",
- "zstd",
 ]
 
 [[package]]
@@ -4339,7 +4337,6 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
- "jiff",
  "libc",
  "md5",
  "qrcode",
@@ -4427,7 +4424,6 @@ dependencies = [
  "serde_json",
  "tokenizers",
  "vis-core",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -4708,26 +4704,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
-]
-
-[[package]]
-name = "vis-wasm"
-version = "1.0.0-dev"
-dependencies = [
- "futures-core",
- "futures-util",
- "js-sys",
- "serde_json",
- "vis-codec",
- "vis-config",
- "vis-core",
- "vis-engine",
- "vis-events",
- "vis-guest",
- "vis-model",
- "vis-providers",
- "wasm-bindgen",
- "wasm-bindgen-futures",
 ]
 
 [[package]]

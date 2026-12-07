@@ -1,4 +1,4 @@
-//! JSON Schema 2020-12 validation for the native and browser hosts.
+//! JSON Schema 2020-12 validation for the gateway.
 //!
 //! This crate does not fetch references. Identifiers name resources in the
 //! supplied document or the bundled meta-schema. The default asserts formats,

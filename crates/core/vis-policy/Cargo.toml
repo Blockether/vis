@@ -9,8 +9,5 @@ publish.workspace = true
 [dependencies]
 regex-lite = "0.1.9"
 
-[package.metadata.vis]
-wasm = true
-
 [lints]
 workspace = true

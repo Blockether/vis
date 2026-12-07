@@ -152,7 +152,7 @@ pub(crate) fn check(root: &Path, args: &[&str]) -> io::Result<()> {
 }
 
 fn target_os(triple: &str) -> &'static str {
-    ["linux", "windows", "android", "ios", "freebsd", "wasm32"]
+    ["linux", "windows", "android", "ios", "freebsd"]
         .into_iter()
         .find(|os| triple.contains(os))
         .unwrap_or(if triple.contains("apple-darwin") {

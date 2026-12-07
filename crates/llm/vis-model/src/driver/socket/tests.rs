@@ -113,9 +113,6 @@ impl SocketSender for ReplyTo {
     }
 }
 impl WebSocketPort for Mock {
-    fn can_set_headers(&self) -> bool {
-        true
-    }
     fn connect(
         &self,
         _: String,
