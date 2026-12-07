@@ -38,6 +38,24 @@ client registration when needed. The SDK-owned subprocess calls `ENGINE stdio` w
 stdin and stdout. It can multiplex requests and event streams on that pipe.
 There is no HTTP listener for `stdio`.
 
+## Shell completion
+
+`vis-agent completion SHELL` writes a script for bash, zsh, fish or
+PowerShell. The script sends the words before the cursor to
+`vis-agent __complete WORD... =CURRENT` and shows the lines that it gets
+back (`VALUE<TAB>DESCRIPTION`; `!files` or `!dirs` asks for paths). The
+candidates come from the command specifications. Session IDs come from the
+local store, provider IDs from the presets, runtime IDs from the installed
+runtime packages. The binary opens no network connection for completion, and
+an error gives no candidates.
+
+`vis-agent install` and `update` write the scripts: bash in
+`$XDG_DATA_HOME/bash-completion/completions`, zsh in `~/.zfunc` with a marked
+`fpath` block in `.zshrc`, fish in `$XDG_CONFIG_HOME/fish/completions`, and
+on Windows a script in `$VIS_HOME/completion` that a marked block in each
+PowerShell profile loads. `--no-modify-path` keeps the profiles unchanged.
+`uninstall` removes the scripts and the blocks.
+
 ## Command state
 
 A command that is not available returns exit **2** and writes only
@@ -48,6 +66,7 @@ syntax. `Raw` commands preserve the exact arguments for their owner to parse.
 | Command | State | Owner |
 | --- | --- | --- |
 | `help`, `version` and flag aliases | Static text for the command tree | CLI |
+| `completion bash\|zsh\|fish\|powershell`, `__complete` | The script asks the binary for candidates. Not in the help, so the help stays as in Vis | CLI; dynamic values from the host |
 | `gateway start` | Native foreground daemon | Host |
 | `gateway status`, `gateway stop [--if-idle]` | Native discovery and HTTP; no signal escalation | Host |
 | `gateway tui`, `gateway desktop` | Raw argv; discover, start, lease, run child | Host |
@@ -60,7 +79,7 @@ syntax. `Raw` commands preserve the exact arguments for their owner to parse.
 | `python` | Raw; not implemented | Native guest host |
 | `channels` and extension-contributed commands | Dynamic registration not implemented | Extension registry |
 | `providers list`, `status`, `limits`, `auth`, `logout` | Call the gateway provider routes; needs a provider host | Providers |
-| `sessions` (lists), `sessions list`, `show`, `fork`, `delete`, `search`, `export`, `import` | Native history and gateway operations; output format differs | Sessions and store |
+| `sessions` (lists), `sessions list`, `show`, `fork`, `delete`, `search`, `export`, `import` | Native history and gateway operations; the tables of Vis | Sessions and store |
 | `projects` (lists), `projects list`, `delete` | Native history and gateway delete | Projects and store |
 | `automations` (lists), `automations list`, `show`, `create`, `run`, `pause`, `resume`, `delete` | Native client over HTTP; see [Automations](AUTOMATION.md) | Automations |
 | `speech models status`, `download`, `licenses`; `speech voices`, `import`, `forget`, `say`, `transcribe` | Native | Batch on an inference gateway. `licenses` is local to `vis`. In `vis-micro`, the gateway commands show the gateway's typed absence, and `licenses` exits 2 with a local model error. |
