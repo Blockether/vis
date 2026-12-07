@@ -443,6 +443,20 @@ session that the boot creates. Native keeps the same row: the native test
 bytes for 841 sessions. The browser `/metrics` reply showed the same two
 numbers after the same 840 cycles and warm-up.
 
+Firefox 159.0 and WebKit 27.2 ran the same census on the shared-worker
+gateway. They gave the same live byte and block changes as
+Chrome: +34,976, +35,168 and +10,080 bytes, with +280 blocks in each batch.
+Both micro runs ended at 2,818,048 bytes of Wasm memory and both full runs
+at 2,883,584. In each run the memory grew by one page in batch
+2 and stayed flat in batch 3.
+
+In Firefox, an aborted provider Fetch rejects, but its HTTP/1.1 connection
+stays open. After six cancelled turns the soak had no free connection to
+the provider fixture, and the next turn stayed in `streaming`. The soak
+now closes a held fixture reply after the cancel. This is also the result
+on `bee60d51`, before the shared worker. A small page that aborts the same
+Fetch from a Worker does close the connection, so the cause is not known.
+
 The same census on `ff7c906e`, before `049fb7ab`, kept 215,062 bytes and
 7,784 blocks in the first batch. The largest classes were 1,960 blocks of
 40 bytes (seven per cycle), 1,120 blocks of 32 bytes (one per turn), 790

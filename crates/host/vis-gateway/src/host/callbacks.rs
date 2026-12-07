@@ -101,6 +101,10 @@ pub(super) struct Bindings {
     pub task_door: bool,
     pub fold: Option<FoldBinding>,
     pub mcp: Option<Vec<SettingOwner>>,
+    /// The MCP roots of the session, each `{"uri","name"}`.
+    pub mcp_roots: Vec<Value>,
+    /// The model of the turn, for an MCP sampling request.
+    pub mcp_sampling: Option<Rc<super::mcp::SamplingModel>>,
     pub installed: Option<Rc<super::extensions::Installed>>,
     pub handles: Rc<TaskHandles>,
     pub ticker: Option<TaskTicker>,
@@ -519,6 +523,8 @@ async fn dispatch(
                 sid,
                 activation,
                 cancel,
+                roots: &bindings.mcp_roots,
+                model: bindings.mcp_sampling.as_deref(),
             };
             return super::mcp::guest_call(&gw.services().mcp, owners, args, context).await;
         }

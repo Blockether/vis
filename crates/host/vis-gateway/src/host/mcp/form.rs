@@ -1,7 +1,7 @@
-//! Bind form elicitation to the calling turn, not to the server connection.
+//! Bind form elicitation, sampling and roots to the calling turn, not to the server connection.
 
 use serde_json::{Map, Value, json};
-use std::rc::Weak;
+use std::{fmt::Write as _, path::Path, rc::Weak};
 use tokio::sync::oneshot;
 use vis_core::{Gateway, mcp::CallInput, services::ApiFuture, views::Owner};
 use vis_guest_native::CallbackCancel;
@@ -11,6 +11,10 @@ pub(in crate::host) struct FormContext<'a> {
     pub sid: &'a str,
     pub activation: &'a str,
     pub cancel: &'a CallbackCancel,
+    /// The MCP roots of the session, from [`session_roots`].
+    pub roots: &'a [Value],
+    /// The model of the calling turn, for a sampling request.
+    pub model: Option<&'a super::sampling::Model>,
 }
 
 pub(super) struct Form<'a> {
@@ -24,58 +28,101 @@ impl<'a> Form<'a> {
     }
 }
 
+impl Form<'_> {
+    /// Show the View `body` to the person of the calling turn. `None` when the
+    /// turn ends or the View closes without an answer.
+    async fn ask(&self, body: Value) -> Option<Value> {
+        let gateway = self.context.gateway.clone();
+        let sid = self.context.sid.to_owned();
+        let activation = self.context.activation.to_owned();
+        let cancel = self.context.cancel.clone();
+        let (send, answer) = oneshot::channel();
+        // A dropped request closes this View even if the caller is no
+        // longer polling the MCP future.
+        crate::server::spawn_local(Box::pin(show(gateway, sid, activation, cancel, body, send)));
+        answer.await.ok()?.ok()
+    }
+}
+
+type Answer = Result<Value, vis_core::ApiError>;
+
+/// Show `body` while the turn `activation` of `sid` is active and send the
+/// answer. A closed `send` closes the View.
+async fn show(
+    gateway: Weak<Gateway>,
+    sid: String,
+    activation: String,
+    cancel: CallbackCancel,
+    body: Value,
+    mut send: oneshot::Sender<Answer>,
+) {
+    let views = gateway
+        .upgrade()
+        .filter(|gw| gw.services().turns.active_activation(&sid, &activation))
+        .map(|gw| gw.views().clone());
+    if let Some(views) = views.filter(|_| !cancel.is_cancelled() && !send.is_closed()) {
+        let result = views
+            .ask_input(
+                gateway.clone(),
+                &sid,
+                Owner::Guest,
+                body,
+                Box::pin(async {
+                    tokio::select! {
+                        () = send.closed() => (),
+                        () = super::super::callbacks::cancelled(&cancel) => (),
+                    }
+                }),
+            )
+            .await;
+        if gateway
+            .upgrade()
+            .is_some_and(|gw| gw.services().turns.active_activation(&sid, &activation))
+            && !cancel.is_cancelled()
+        {
+            let _ = send.send(result);
+        }
+    }
+}
+
 impl CallInput for Form<'_> {
+    fn roots(&self) -> Option<Vec<Value>> {
+        Some(self.context.roots.to_vec())
+    }
+
     fn form(&self, params: Value) -> ApiFuture<'_, Value> {
         Box::pin(async move {
-            let gateway = self.context.gateway.clone();
-            let sid = self.context.sid.to_owned();
-            let activation = self.context.activation.to_owned();
-            let cancel = self.context.cancel.clone();
             let Some((body, properties)) = request(self.server, &params) else {
                 return Ok(json!({"action":"cancel"}));
             };
-            let (mut send, answer) = oneshot::channel();
-            // A dropped request closes this View even if the caller is no
-            // longer polling the MCP future.
-            crate::server::spawn_local(Box::pin(async move {
-                let views = gateway
-                    .upgrade()
-                    .filter(|gw| gw.services().turns.active_activation(&sid, &activation))
-                    .map(|gw| gw.views().clone());
-                if let Some(views) = views.filter(|_| !cancel.is_cancelled() && !send.is_closed()) {
-                    let result = views
-                        .ask_input(
-                            gateway.clone(),
-                            &sid,
-                            Owner::Guest,
-                            body,
-                            Box::pin(async {
-                                tokio::select! {
-                                    () = send.closed() => (),
-                                    () = super::super::callbacks::cancelled(&cancel) => (),
-                                }
-                            }),
-                        )
-                        .await;
-                    if gateway
-                        .upgrade()
-                        .is_some_and(|gw| gw.services().turns.active_activation(&sid, &activation))
-                        && !cancel.is_cancelled()
-                    {
-                        let _ = send.send(result);
-                    }
-                }
-            }));
-            match answer.await {
-                Ok(Ok(value)) if value["is_submitted"] == true => {
+            match self.ask(body).await {
+                Some(value) if value["is_submitted"] == true => {
                     let content = content(&properties, &value["values"]);
                     Ok(
                         json!({"action":if content.is_some() { "accept" } else { "cancel" },"content":content}),
                     )
                 }
-                Ok(Ok(value)) if value["reason"] == "cancelled" => Ok(json!({"action":"decline"})),
+                Some(value) if value["reason"] == "cancelled" => Ok(json!({"action":"decline"})),
                 _ => Ok(json!({"action":"cancel"})),
             }
+        })
+    }
+
+    /// Without a model the request is refused, and the person is not asked.
+    fn sample(&self, params: Value) -> ApiFuture<'_, Value> {
+        Box::pin(async move {
+            let Some(model) = self.context.model else {
+                return Ok(Value::Null);
+            };
+            let request = super::sampling::Request::of(&params);
+            let allowed = self
+                .ask(request.view(self.server))
+                .await
+                .is_some_and(|value| value.get("is_submitted") == Some(&Value::Bool(true)));
+            if !allowed || request.is_empty() {
+                return Ok(Value::Null);
+            }
+            Ok(model.answer(&request).await.unwrap_or_default())
         })
     }
 }
@@ -226,4 +273,89 @@ fn content(properties: &Map<String, Value>, values: &Value) -> Option<Value> {
         content.insert(key.clone(), value);
     }
     Some(Value::Object(content))
+}
+
+/// The MCP roots of a session: the workspace root, then each filesystem root
+/// that a search covers. Each is a `file` URI with the name of its directory.
+pub(in crate::host) fn session_roots(
+    workspace: Option<&Path>,
+    policy: &vis_policy::Policy,
+) -> Vec<Value> {
+    let searched = policy
+        .read_write
+        .iter()
+        .chain(&policy.read_only)
+        .filter(|path| !policy.no_search.contains(path));
+    let mut paths: Vec<&Path> = Vec::new();
+    for path in workspace.into_iter().chain(searched.map(|p| p.as_path())) {
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    paths
+        .into_iter()
+        .map(|path| {
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            json!({"uri":file_uri(path),"name":name})
+        })
+        .collect()
+}
+
+/// A `file` URI without a trailing slash, with each byte outside the path
+/// characters of RFC 2396 percent-encoded.
+fn file_uri(path: &Path) -> String {
+    let text = path.to_string_lossy().replace('\\', "/");
+    let mut uri = String::from("file://");
+    if !text.starts_with('/') {
+        uri.push('/');
+    }
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()/:@&=+$,;".contains(&byte) {
+            uri.push(char::from(byte));
+        } else {
+            let _ = write!(uri, "%{byte:02X}");
+        }
+    }
+    while uri.len() > "file:///".len() && uri.ends_with('/') {
+        uri.pop();
+    }
+    uri
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn session_roots_list_the_workspace_then_each_searched_root_once() {
+        let policy = vis_policy::Policy {
+            read_write: vec![PathBuf::from("/work/app"), PathBuf::from("/data/hidden")],
+            read_only: vec![
+                PathBuf::from("/books/my notes"),
+                PathBuf::from("/data/hidden"),
+            ],
+            no_search: vec![PathBuf::from("/data/hidden")],
+            ..vis_policy::Policy::default()
+        };
+        assert_eq!(
+            session_roots(Some(Path::new("/work/app")), &policy),
+            [
+                json!({"uri":"file:///work/app","name":"app"}),
+                json!({"uri":"file:///books/my%20notes","name":"my notes"}),
+            ]
+        );
+        assert_eq!(
+            session_roots(Some(Path::new("/books/my notes")), &policy)[1],
+            json!({"uri":"file:///work/app","name":"app"})
+        );
+        assert_eq!(file_uri(Path::new("/")), "file:///");
+        assert_eq!(
+            file_uri(Path::new("/z/\u{e9}t\u{e9}/")),
+            "file:///z/%C3%A9t%C3%A9"
+        );
+    }
 }

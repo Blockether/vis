@@ -1,8 +1,8 @@
 //! MCP newline frames over an admitted, confined child pipe.
 
 use super::{
-    Rpc, WIRE_LIMIT, connect_initialized, connected, deadline, initialize_parameters, invalid,
-    limit, read_catalog, stateless, unsolicited,
+    Features, Rpc, WIRE_LIMIT, connect_initialized, connected, deadline, initialize_parameters,
+    invalid, limit, read_catalog, stateless, unsolicited,
 };
 use serde_json::Value;
 use std::{
@@ -13,7 +13,7 @@ use std::{
 };
 use vis_core::{
     ApiError,
-    mcp::{Connection, Definition, fault, rpc},
+    mcp::{CallInput, Connection, Definition, fault, rpc},
     ports::{Clock, Spawner},
     services::ApiFuture,
 };
@@ -71,10 +71,12 @@ impl StdioMcp {
             .as_u64()
             .unwrap_or(30_000)
             .max(1);
+        let features = Features::new(&definition.spec, self.clock.clone());
         let child = deadline(&*self.clock, timeout, self.jail.open(definition)).await?;
         let mut wire = Wire {
             child,
             buffered: Vec::new(),
+            features: features.clone(),
         };
         let (modern, info) = wire.negotiate(&*self.clock, timeout).await?;
         let client = Rc::new(StdioRpc {
@@ -82,6 +84,7 @@ impl StdioMcp {
             clock: self.clock.clone(),
             timeout,
             modern,
+            features,
             id: Cell::new(2),
             slot: Rc::new(Slot::new(wire)),
         });
@@ -104,6 +107,7 @@ struct StdioRpc {
     clock: Rc<dyn Clock>,
     timeout: u64,
     modern: bool,
+    features: Rc<Features>,
     id: Cell<u64>,
     slot: Rc<Slot>,
 }
@@ -180,7 +184,7 @@ async fn listen(slot: Rc<Slot>, clock: Rc<dyn Clock>, timeout: u64) {
             .await
         };
         let ok = match frame {
-            Some(Ok(frame)) => match unsolicited(&frame) {
+            Some(Ok(frame)) => match unsolicited(&frame, &wire.features) {
                 Some(reply) => deadline(&*clock, timeout, Box::pin(wire.write(&reply)))
                     .await
                     .is_ok(),
@@ -203,11 +207,16 @@ async fn listen(slot: Rc<Slot>, clock: Rc<dyn Clock>, timeout: u64) {
 struct Wire {
     child: Box<dyn ChildPipe>,
     buffered: Vec<u8>,
+    features: Rc<Features>,
 }
 
 impl Wire {
     async fn negotiate(&mut self, clock: &dyn Clock, ms: u64) -> Result<(bool, Value), ApiError> {
-        let discover = rpc::request(1, stateless::DISCOVER, stateless::annotate(Value::Null)?);
+        let discover = rpc::request(
+            1,
+            stateless::DISCOVER,
+            stateless::annotate(Value::Null, &self.features)?,
+        );
         deadline(clock, ms, Box::pin(self.write(&discover))).await?;
         let first = deadline(clock, ms.min(1000), Box::pin(self.response())).await;
         let pending = match first {
@@ -221,7 +230,7 @@ impl Wire {
             Err(e) => return Err(e),
             Ok(_) => return Err(invalid()),
         };
-        let init = rpc::request(2, "initialize", initialize_parameters());
+        let init = rpc::request(2, "initialize", initialize_parameters(&self.features));
         deadline(clock, ms, Box::pin(self.write(&init))).await?;
         deadline(clock, ms, Box::pin(self.select_era(clock, pending))).await
     }
@@ -262,7 +271,7 @@ impl Wire {
             {
                 return Ok((id, rpc::response(&frame, id)));
             }
-            if let Some(reply) = unsolicited(&frame) {
+            if let Some(reply) = unsolicited(&frame, &self.features) {
                 self.write(&reply).await?;
             }
         }
@@ -299,7 +308,14 @@ impl Wire {
         self.child.write(bytes).await
     }
 
-    async fn reply(&mut self, id: Option<u64>, modern: bool) -> Result<Value, ApiError> {
+    /// Read the reply `id`. The calling turn answers a person input that comes
+    /// before it.
+    async fn reply(
+        &mut self,
+        id: Option<u64>,
+        modern: bool,
+        input: Option<&dyn CallInput>,
+    ) -> Result<Value, ApiError> {
         let Some(id) = id else {
             return Ok(Value::Null);
         };
@@ -308,7 +324,16 @@ impl Wire {
             if frame["id"].as_u64() == Some(id) && frame.get("method").is_none() {
                 return rpc::response(&frame, id);
             }
-            if !modern && let Some(reply) = unsolicited(&frame) {
+            if modern {
+                continue;
+            }
+            let reply = match input {
+                Some(input) if self.features.person_input(&frame) => {
+                    Some(crate::features::answer(input, frame).await)
+                }
+                _ => unsolicited(&frame, &self.features),
+            };
+            if let Some(reply) = reply {
                 self.write(&reply).await?;
             }
         }
@@ -324,6 +349,9 @@ fn discovery(reply: Result<Value, ApiError>) -> Result<Option<Value>, ApiError> 
 }
 
 impl Rpc for StdioRpc {
+    fn features(&self) -> &Features {
+        &self.features
+    }
     fn is_closed(&self) -> bool {
         self.slot.closed.get()
     }
@@ -337,8 +365,34 @@ impl Rpc for StdioRpc {
         self.modern.then_some(&self.client)
     }
     fn send<'a>(&'a self, method: &'a str, params: Value, answer: bool) -> ApiFuture<'a, Value> {
+        self.request(method, params, answer, None)
+    }
+    fn send_with_input<'a>(
+        &'a self,
+        method: &'a str,
+        params: Value,
+        input: Option<&'a dyn CallInput>,
+    ) -> ApiFuture<'a, Value> {
+        self.request(method, params, true, input)
+    }
+}
+
+impl StdioRpc {
+    fn request<'a>(
+        &'a self,
+        method: &'a str,
+        params: Value,
+        answer: bool,
+        input: Option<&'a dyn CallInput>,
+    ) -> ApiFuture<'a, Value> {
         Box::pin(async move {
-            let (id, frame) = crate::frame(&self.id, self.modern, method, params, answer)?;
+            let (id, frame) = crate::frame(
+                &self.id,
+                self.modern.then_some(&*self.features),
+                method,
+                params,
+                answer,
+            )?;
             let unavailable = || {
                 fault(
                     503,
@@ -381,7 +435,7 @@ impl Rpc for StdioRpc {
                     // On drop, a fully written task poll or update can leave its
                     // reply behind. A later request reads only its own reply ID.
                     lease.reusable = self.modern && matches!(method, "tasks/get" | "tasks/update");
-                    wire.reply(id, self.modern).await
+                    wire.reply(id, self.modern, input).await
                 }),
             )
             .await;

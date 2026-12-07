@@ -20,6 +20,8 @@ pub struct Scheduler {
 pub struct SchedulerPass {
     pub sleep_ms: u64,
     pub keep_awake: bool,
+    /// A run executes now. On macOS the host keeps the system awake meanwhile.
+    pub running: bool,
 }
 
 impl Scheduler {
@@ -55,7 +57,8 @@ impl Scheduler {
             let mut running = false;
             for mut run in runs.iter().filter(|r| r.status == "running").cloned() {
                 let expected = run.status.clone();
-                if settle(g, &mut run).await? {
+                if let Some(stalled) = settle(g, &mut run).await? {
+                    retry(g, &row, &mut run, stalled).await?;
                     finish(g, &row, run, expected).await?;
                 } else {
                     running = true;
@@ -132,6 +135,7 @@ impl Scheduler {
         Ok(SchedulerPass {
             sleep_ms: wait as u64,
             keep_awake: has_work || next.is_some(),
+            running: active > 0,
         })
     }
 }
@@ -316,6 +320,54 @@ async fn start(g: &Gateway, row: &Automation, run: &mut Run) -> Result<(), ApiEr
     Ok(())
 }
 
+const RETRY: &str = ":retry";
+
+/// As in Vis (`retry?`): a temporary run of a prompt automation whose turn stalled
+/// before the model gets one retry. A retry is never retried again.
+fn retries(row: &Automation, run: &Run) -> bool {
+    row.definition
+        .get("target")
+        .and_then(|t| t.get("mode"))
+        .and_then(Value::as_str)
+        == Some("temporary")
+        && row.owner.is_none()
+        && !run.trigger_key.ends_with(RETRY)
+}
+
+/// Queue the one retry of a `stalled` run and link it in the reason of `failed`.
+async fn retry(
+    g: &Gateway,
+    row: &Automation,
+    failed: &mut Run,
+    stalled: bool,
+) -> Result<(), ApiError> {
+    if !stalled || !retries(row, failed) {
+        return Ok(());
+    }
+    let at = now(g);
+    let queued = Run {
+        id: crate::automation::id(g)?,
+        automation_id: row.id.clone(),
+        automation_name: Some(row.name.clone()),
+        trigger_kind: failed.trigger_kind.clone(),
+        trigger_key: format!("{}{RETRY}", failed.trigger_key),
+        status: "queued".into(),
+        reason: Some(format!(
+            "Retry of run {}: the turn stopped before it reached the model.",
+            failed.id
+        )),
+        request: failed.request.clone(),
+        scheduled_at: failed.scheduled_at,
+        created_at: at,
+        ..Run::default()
+    };
+    if let Some(queued) = g.services().store.automation_claim(queued).await? {
+        failed.reason = Some(format!("Retried as run {}", queued.id));
+        delivery::status(g, &queued);
+    }
+    Ok(())
+}
+
 const ASKED: &str = "The run asked for input. An automation cannot answer questions.";
 
 /// The run status for a turn that ended, and whether the turn asked for input.
@@ -331,9 +383,11 @@ fn outcome(turn: &Value) -> Option<(&'static str, bool)> {
     }
 }
 
-async fn settle(g: &Gateway, run: &mut Run) -> Result<bool, ApiError> {
+/// Settle a run whose turn ended. `Some(true)` means the turn stalled before it
+/// reached the model (`turn_stalled`), so nothing ran.
+async fn settle(g: &Gateway, run: &mut Run) -> Result<Option<bool>, ApiError> {
     let (Some(sid), Some(tid)) = (&run.session_id, &run.turn_id) else {
-        return Ok(false);
+        return Ok(None);
     };
     let Some(turn) = g
         .services()
@@ -341,10 +395,10 @@ async fn settle(g: &Gateway, run: &mut Run) -> Result<bool, ApiError> {
         .session_turn(sid.clone(), tid.clone())
         .await?
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let Some((status, asked)) = outcome(&turn) else {
-        return Ok(false);
+        return Ok(None);
     };
     run.status = status.into();
     run.finished_at = Some(now(g));
@@ -358,13 +412,51 @@ async fn settle(g: &Gateway, run: &mut Run) -> Result<bool, ApiError> {
     } else {
         run.error = text(&turn["error"]["message"]).or_else(|| text(&turn["error"]));
     }
-    Ok(true)
+    let stalled = run.status == "failed"
+        && turn
+            .get("content")
+            .and_then(Value::as_array)
+            .is_some_and(|blocks| {
+                blocks
+                    .iter()
+                    .any(|b| b.get("code").and_then(Value::as_str) == Some("turn_stalled"))
+            });
+    Ok(Some(stalled))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::automation::Owner;
     use serde_json::json;
+
+    #[test]
+    fn only_a_temporary_prompt_run_gets_one_retry() {
+        let row = |mode: &str, owner: Option<Owner>| Automation {
+            id: "a".into(),
+            name: "a".into(),
+            enabled: true,
+            definition: json!({"target":{"mode":mode}}),
+            webhook_secret: None,
+            callback_secret: None,
+            created_at: 0,
+            updated_at: 0,
+            owner,
+        };
+        let run = |key: &str| Run {
+            trigger_key: key.into(),
+            ..Run::default()
+        };
+        assert!(retries(&row("temporary", None), &run("cron:1")));
+        assert!(!retries(&row("temporary", None), &run("cron:1:retry")));
+        assert!(!retries(&row("persistent", None), &run("cron:1")));
+        let owner = Owner {
+            extension: "e".into(),
+            key: "k".into(),
+            root: "/".into(),
+        };
+        assert!(!retries(&row("temporary", Some(owner)), &run("cron:1")));
+    }
 
     #[test]
     fn a_turn_that_asks_for_input_fails_the_run() {

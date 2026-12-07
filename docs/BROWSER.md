@@ -63,12 +63,15 @@ it preserves pending turns and holds their queue. `POST
 One page at a time owns the SQLite OPFS handles. A second page receives
 `store-busy`. Clear site data only to remove all local state.
 
-The page owns the worker that runs the Wasm gateway. A small Service Worker
-routes HTTP requests to that worker. It can stop while idle and find the
-same gateway on the next request. Use `openEvents(path, options)` from
-`page.js` in the owner page for an event stream that does not cross the
-HTTP router. It takes the same GET headers and signal as `fetch` and returns
-a `Response`. Closing or reloading the owner page stops the gateway.
+The page starts the worker that runs the Wasm gateway. Where the browser
+has `SharedWorker`, this is a shared worker with a name for each tab. A small
+Service Worker routes HTTP requests to that worker. It can stop while idle
+and find the same gateway on the next request. Use `openEvents(path, options)`
+from `page.js` in the owner page for a `GET /v1/events` or `GET /v1/attach`
+stream that does not cross the HTTP router. It takes the same GET headers and
+signal as `fetch` and returns a `Response`. Send attach controls with
+`fetch`. `stop()` closes the gateway. For what a reload keeps, see
+[hosting](WEB-HOSTING.md#startup-reload-and-limits).
 
 The boot module handles authentication, health, readiness, and SSE attach.
 The first request to a cold route, such as the session list, Settings, or admin

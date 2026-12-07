@@ -12,7 +12,7 @@ thread_local! {
     clippy::expect_used,
     reason = "the View rules are embedded at build time"
 )]
-fn contract<T>(read: impl FnOnce(&Value) -> T) -> T {
+pub(super) fn contract<T>(read: impl FnOnce(&Value) -> T) -> T {
     VIEW.with(|schema| {
         read(schema.get_or_init(|| {
             let bytes = vis_codec::compression::decompress(
@@ -90,7 +90,7 @@ fn locate<'a>(nodes: &'a mut Vec<Value>, id: &str) -> Option<(&'a mut Vec<Value>
 
 // Check the node catalog itself. Semantic rules such as canvas references need a
 // second pass because the JSON shape cannot express them.
-fn definition_ok(rule: &Value, value: &Value, defs: &Value) -> bool {
+pub(super) fn definition_ok(rule: &Value, value: &Value, defs: &Value) -> bool {
     if let Some(check) = rule.as_bool() {
         return check;
     }
@@ -328,20 +328,118 @@ fn shape(n: &Value, ids: &mut HashSet<String>) -> Result<(), String> {
         ));
     }
     if !matches("component", n) {
-        return Err(format!(
-            "node {id}: its fields do not match type {}",
-            n["type"]
-        ));
+        let lines = super::faults::node_lines(n);
+        if !lines.is_empty() {
+            return Err(super::faults::node_text(id, &lines));
+        }
     }
     if let Some(children) = n["children"].as_array() {
         for child in children {
             shape(child, ids)?;
         }
     }
+    if !matches("component", n) {
+        return Err(format!(
+            "node {id}: its fields do not match type {}",
+            n["type"]
+        ));
+    }
     if n["type"] == "canvas" {
         canvas_shape(n, id)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub(super) fn live_defaults(n: &mut Value) {
+    defaults(n, true);
+}
+
+/// Each map item of a list takes the defaults of its
+/// item form, and a link whose target has a scheme is a `url` link.
+fn fill_items(node: &mut serde_json::Map<String, Value>, fields: &serde_json::Map<String, Value>) {
+    for (key, spec) in fields {
+        let Some(name) = spec
+            .pointer("/items/$ref")
+            .and_then(Value::as_str)
+            .and_then(|r| r.strip_prefix("#/$defs/"))
+        else {
+            continue;
+        };
+        let Some(form) = contract(|defs| defs.get(name).cloned()) else {
+            continue;
+        };
+        let Some(items) = node.get_mut(key).and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for item in items.iter_mut().filter_map(Value::as_object_mut) {
+            filled_defaults(item, &form);
+            if key == "links"
+                && item
+                    .get("target")
+                    .and_then(Value::as_str)
+                    .is_some_and(url_target)
+            {
+                item.entry("target_kind").or_insert_with(|| json!("url"));
+            }
+        }
+    }
+}
+
+fn input_names(m: &mut serde_json::Map<String, Value>) {
+    for (lhs, rhs) in [("id", "name"), ("name", "id"), ("label", "id")] {
+        if let Some(other) = m.get(rhs).cloned() {
+            m.entry(lhs).or_insert(other);
+        }
+    }
+}
+
+/// True when the target starts with a URL scheme.
+fn url_target(target: &str) -> bool {
+    target.split_once(':').is_some_and(|(scheme, _)| {
+        scheme
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
+    })
+}
+
+/// The default of each required key that is left
+/// out, then each key that `x-vis-fill` fills.
+fn filled_defaults(item: &mut serde_json::Map<String, Value>, form: &Value) {
+    let Some(properties) = form.get("properties").and_then(Value::as_object) else {
+        return;
+    };
+    for key in form
+        .get("required")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(key) = key.as_str()
+            && let Some(default) = properties.get(key).and_then(|rule| rule.get("default"))
+        {
+            item.entry(key).or_insert_with(|| default.clone());
+        }
+    }
+    let mut keys: Vec<&String> = properties.keys().collect();
+    keys.sort();
+    for key in keys {
+        let rule = properties.get(key).unwrap_or(&Value::Null);
+        let fill = rule.get("x-vis-fill");
+        let value = if fill == Some(&Value::Bool(true)) {
+            rule.get("default").cloned()
+        } else {
+            fill.and_then(Value::as_str)
+                .and_then(|source| item.get(source).cloned())
+        };
+        if let Some(value) = value {
+            item.entry(key.clone()).or_insert(value);
+        }
+    }
 }
 
 fn defaults(n: &mut Value, live: bool) {
@@ -370,6 +468,11 @@ fn defaults(n: &mut Value, live: bool) {
             .cloned()
     }) && let Some(fields) = rule["properties"].as_object()
     {
+        // A variant with `is_secret` is an input, named and labelled by its id.
+        if fields.contains_key("is_secret") {
+            input_names(m);
+        }
+        fill_items(m, fields);
         for (key, spec) in fields {
             // The clients use the button default when the wire omits it.
             if t == "button" && key == "variant" {

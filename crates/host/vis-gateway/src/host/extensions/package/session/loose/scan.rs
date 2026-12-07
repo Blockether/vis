@@ -1,6 +1,7 @@
 //! Resolve loose source names without executing runtime code.
 
 use super::*;
+use crate::host::extensions::package::legacy;
 use crate::server::Canonical;
 use std::{io::Read, path::Component};
 use vis_config::Tier;
@@ -179,7 +180,10 @@ pub(super) fn scan(
     let mut candidates = Vec::new();
     let mut expanded = Vec::new();
     let mut failed = Vec::new();
+    let catalog = home.join("extension-approvals");
+    let mut moved = BTreeSet::new();
     for (layer, directory) in directories(home, user, workspace) {
+        moved.append(&mut legacy::moved_roots(&catalog, &directory));
         let project = layer == "project";
         if !(if project { realm.project } else { realm.global }) {
             continue;
@@ -241,6 +245,8 @@ pub(super) fn scan(
             continue;
         }
         match read(&path, user, home, project) {
+            // A migrated package loads from the runtime store only.
+            Ok(source) if moved.contains(&source.directory) => (),
             Ok(source) if total + source.bytes.len() <= MAX_BYTES => {
                 total += source.bytes.len();
                 inputs.push(source);
@@ -294,5 +300,47 @@ mod tests {
             failed[0].label(),
             local.join("big.py").display().to_string()
         );
+    }
+
+    #[test]
+    fn a_migrated_old_link_is_not_loaded_again() {
+        let base = env::temp_dir().canonical().unwrap().join(format!(
+            "vis-scan-{}",
+            crate::server::NativeRandom.uuid().unwrap()
+        ));
+        let (home, user, workspace) = (base.join("home"), base.join("user"), base.join("project"));
+        let local = workspace.join(".vis/extensions");
+        let source = base.join("source");
+        for dir in [&home, &user, &local.join("hello"), &source] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(source.join("extension.py"), "pass\n").unwrap();
+        symlink(&source, local.join("hello/1.0.0")).unwrap();
+        symlink("1.0.0", local.join("hello/current")).unwrap();
+        let discovery: Discovery = serde_json::from_value(json!({"include": ["*.py"]})).unwrap();
+        let mut config = [Value::Null, Value::Null, Value::Null, Value::Null];
+        let glob = local.join("*/current/extension.py");
+        config[Tier::ProjectYaml as usize] = json!({"extensions": {"old": {"source": glob}}});
+        let realm = ConfigSources {
+            global: false,
+            project: true,
+        };
+        let count = || {
+            scan(&home, &user, Some(&workspace), realm, &config, &discovery)
+                .0
+                .len()
+        };
+        assert_eq!(count(), 1);
+        let catalog = home.join("extension-approvals");
+        fs::create_dir(&catalog).unwrap();
+        let key = vis_codec::wire::ordered_json_str(&json!([local, "hello"]));
+        fs::write(
+            catalog.join(format!("{}.migration", sha256_hex(key.as_bytes()))),
+            r#"{"runtime_id":"test","project_path":""}"#,
+        )
+        .unwrap();
+        let moved = count();
+        let _ = fs::remove_dir_all(&base);
+        assert_eq!(moved, 0);
     }
 }

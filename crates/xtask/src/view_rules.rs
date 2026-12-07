@@ -2,7 +2,7 @@
 
 use serde_json::{Map, Value};
 
-pub(crate) fn generate(schema: &Value) -> Vec<u8> {
+pub(crate) fn generate(schema: &Value, common: &Value) -> Vec<u8> {
     let source = &schema["$defs"];
     let mut used = Map::new();
     for name in [
@@ -19,6 +19,13 @@ pub(crate) fn generate(schema: &Value) -> Vec<u8> {
     ] {
         keep(name, source, &mut used);
     }
+    // The fault line templates of the contract, for the node refusal text.
+    let mut messages = common["x-vis-error-messages"].clone();
+    if let Some(table) = messages.as_object_mut() {
+        table.remove("description");
+        table.remove("rules");
+    }
+    used.insert("$messages".into(), messages);
     let mut compact = Value::Object(used);
     compact.sort_all_objects();
     serde_json::to_vec(&compact).expect("encode View rules")
@@ -86,6 +93,7 @@ fn rule_keys(rule: &Value, source: &Value, used: &mut Map<String, Value>) -> Val
                     | "required"
                     | "type"
                     | "uniqueItems"
+                    | "x-vis-fill"
                     | "x-vis-patch-targets" => value.clone(),
                     _ => return None,
                 };

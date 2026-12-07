@@ -86,9 +86,19 @@ pub struct Catalog {
     pub needs_auth: bool,
 }
 
-/// Form input for one MCP call. The connection does not keep this port.
+/// Input for one MCP call. The connection does not keep this port.
 pub trait CallInput {
     fn form(&self, params: Value) -> ApiFuture<'_, Value>;
+    /// The MCP roots of the calling session, each `{"uri","name"}`. `None`
+    /// keeps the roots that the connection has.
+    fn roots(&self) -> Option<Vec<Value>> {
+        None
+    }
+    /// The result of `sampling/createMessage`, or `Value::Null` when the
+    /// person refuses the request or no model can answer it.
+    fn sample(&self, _params: Value) -> ApiFuture<'_, Value> {
+        Box::pin(async { Ok(Value::Null) })
+    }
 }
 
 pub trait Connection {

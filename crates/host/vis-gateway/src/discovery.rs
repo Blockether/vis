@@ -214,6 +214,70 @@ pub(crate) fn pid_alive(pid: i64) -> bool {
 #[cfg(windows)]
 pub(crate) use vis_jail_native::pid_alive;
 
+/// The start time of process `pid` in Unix milliseconds, when the system tells it.
+/// A different start time shows that the system reused a process ID.
+#[cfg(target_os = "linux")]
+pub(crate) fn pid_started_ms(pid: i64) -> Option<i64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The command name can hold spaces and parentheses; field 22 is the start time.
+    let rest = stat.get(stat.rfind(')')?.checked_add(2)?..)?;
+    let ticks: i64 = rest.split(' ').nth(19)?.parse().ok()?;
+    let boot: i64 = std::fs::read_to_string("/proc/stat")
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix("btime "))?
+        .trim()
+        .parse()
+        .ok()?;
+    // SAFETY: sysconf reads a system constant and has no other effect.
+    let hz = i64::from(i32::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok()?);
+    boot.checked_mul(1000)?
+        .checked_add(ticks.checked_mul(1000)?.checked_div(hz)?)
+}
+
+/// The start time of process `pid` in Unix milliseconds, when the system tells it.
+/// A different start time shows that the system reused a process ID.
+#[cfg(target_os = "macos")]
+pub(crate) fn pid_started_ms(pid: i64) -> Option<i64> {
+    let pid = libc::c_int::try_from(pid).ok()?;
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
+    let size = libc::c_int::try_from(size_of::<libc::proc_bsdinfo>()).ok()?;
+    // SAFETY: the buffer has the size that PROC_PIDTBSDINFO writes, and the call
+    // writes at most `size` bytes into it.
+    let written = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if written != size {
+        return None;
+    }
+    // SAFETY: proc_pidinfo filled the whole structure, as `written` shows.
+    let info = unsafe { info.assume_init() };
+    let seconds = i64::try_from(info.pbi_start_tvsec).ok()?;
+    let micros = i64::try_from(info.pbi_start_tvusec).ok()?;
+    seconds.checked_mul(1000)?.checked_add(micros / 1000)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub(crate) fn pid_started_ms(_pid: i64) -> Option<i64> {
+    None
+}
+
+/// Is the process that claimed work still the same running process? As in Vis
+/// (`owner-alive?`), an unknown start time on either side does not count against it.
+pub(crate) fn owner_alive(pid: i64, started_at: Option<i64>) -> bool {
+    pid_alive(pid)
+        && match (started_at, pid_started_ms(pid)) {
+            (Some(saved), Some(now)) => saved == now,
+            _ => true,
+        }
+}
+
 #[cfg(not(any(unix, windows)))]
 compile_error!("This platform does not provide native gateway process observation");
 
@@ -329,4 +393,30 @@ fn endpoint_listening(value: &Value) -> bool {
     (host, port).to_socket_addrs().is_ok_and(|mut addrs| {
         addrs.any(|addr| TcpStream::connect_timeout(&addr, Duration::from_millis(400)).is_ok())
     })
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod owner_tests {
+    use super::*;
+
+    #[test]
+    fn a_reused_process_id_is_not_the_owner() {
+        let pid = i64::from(std::process::id());
+        let started = pid_started_ms(pid).expect("own start time");
+        assert_eq!(pid_started_ms(pid), Some(started));
+        let now = i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap();
+        assert!(
+            started <= now && started > now - 86_400_000,
+            "{started} {now}"
+        );
+        assert!(owner_alive(pid, Some(started)));
+        assert!(owner_alive(pid, None));
+        assert!(!owner_alive(pid, Some(started - 1000)));
+    }
 }

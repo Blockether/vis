@@ -267,6 +267,41 @@ pub(crate) async fn effective_setting(
     ))
 }
 
+/// Read the global values of settings that the gateway registered at run time.
+pub(crate) async fn global_values(
+    gateway: &Gateway,
+    specs: &[vis_config::SettingSpec],
+) -> Result<BTreeMap<String, Value>, ApiError> {
+    if specs.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let target = target(gateway, "global", None).await?;
+    let inputs = SettingInputs::read(gateway, &target).await?;
+    let project = inputs.config.project_raw();
+    let layers = inputs.layers(&target, &project);
+    Ok(specs
+        .iter()
+        .map(|spec| {
+            let row = ToggleRow::resolve(spec.clone(), &layers, usize::MAX);
+            (spec.id.clone(), row.current().value.clone())
+        })
+        .collect())
+}
+
+/// Built-in specs first, then app specs, then host specs. An id takes its first spec.
+fn catalog_specs(
+    apps: Vec<vis_config::SettingSpec>,
+    host: Vec<vis_config::SettingSpec>,
+) -> Vec<vis_config::SettingSpec> {
+    let mut specs = settings::builtins().to_vec();
+    for spec in apps.into_iter().chain(host) {
+        if specs.iter().all(|known| known.id != spec.id) {
+            specs.push(spec);
+        }
+    }
+    specs
+}
+
 struct SettingInputs {
     config: Config,
     sources: ConfigSources,
@@ -456,12 +491,7 @@ impl Resolved {
                 .iter()
                 .rposition(|l| l.scope == target.scope)
                 .unwrap_or(usize::MAX);
-            let builtins = settings::builtins();
-            let specs = builtins.iter().cloned().chain(
-                host.specs
-                    .into_iter()
-                    .filter(|spec| builtins.iter().all(|builtin| builtin.id != spec.id)),
-            );
+            let specs = catalog_specs(g.views().app_settings(), host.specs).into_iter();
             let toggles: Vec<_> = specs
                 .map(|spec| {
                     let spec = inputs.with_default(&target, spec);

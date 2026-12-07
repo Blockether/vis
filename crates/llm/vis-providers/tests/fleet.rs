@@ -457,3 +457,24 @@ fn a_refused_usage_check_backs_off_behind_the_last_good_report() {
     assert_eq!(failed.expires_at_ms, LIMITS_FRESH_MS);
     assert_eq!(failed.last_good, Some(good.clone()));
 }
+
+#[test]
+fn router_options_set_the_circuit_breaker_as_in_vis() {
+    use vis_providers::router::Breaker;
+    let breaker = Breaker::default().overlay(&json!({
+        "failure_threshold": 2, "recovery_ms": 1000, "cooldown_ms": 5000,
+        "window_ms": 100, "max_wait_ms": 7
+    }));
+    assert_eq!(breaker.max_wait_ms, 7);
+    let mut h = Health::new(breaker);
+    h.transient_failure("p", 0);
+    h.transient_failure("p", 200);
+    assert_eq!(h.admission("p", 201, true), Admission::Ready);
+    h.transient_failure("p", 250);
+    assert_eq!(h.admission("p", 251, true), Admission::WaitUntil(1250));
+    let mut h = Health::new(breaker);
+    h.rate_limited("p", 0, 10);
+    h.rate_limited("p", 1, 10);
+    assert_eq!(h.admission("p", 2, true), Admission::WaitUntil(5001));
+    assert_eq!(Breaker::default().overlay(&json!({})), Breaker::default());
+}

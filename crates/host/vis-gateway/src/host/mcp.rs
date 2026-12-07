@@ -41,7 +41,18 @@ mod form;
     ),
     all(windows, target_arch = "x86_64")
 ))]
-pub(super) use form::FormContext;
+mod sampling;
+#[cfg(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, target_arch = "x86_64")
+))]
+pub(super) use {
+    form::{FormContext, session_roots},
+    sampling::Model as SamplingModel,
+};
 mod login;
 
 use serde_json::{Value, json};
@@ -149,22 +160,58 @@ impl Host {
         Ok((config, tier))
     }
 
-    fn resolve_credential(&self, value: &mut Value) {
-        if let Some(text) = value.as_str()
-            && let Some(name) = text.strip_prefix("${").and_then(|s| s.strip_suffix('}'))
-            && !name.is_empty()
-            && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-            && let Some(secret) = self.configuration.files.env(name)
-        {
-            *value = secret.into();
+    /// As Vis (`deep-interpolate`): replace each `${NAME}` in every string of the
+    /// definition with the environment value. An unknown name stays as written.
+    fn expand(&self, value: &mut Value) {
+        match value {
+            Value::String(text) => {
+                if let Some(next) = interpolate(text, |name| self.configuration.files.env(name)) {
+                    *text = next;
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(|v| self.expand(v)),
+            Value::Object(fields) => fields.values_mut().for_each(|v| self.expand(v)),
+            Value::Null | Value::Bool(_) | Value::Number(_) => {}
         }
     }
 
+    /// Connect with the saved token `access`: as a bearer token, or with a DPoP
+    /// proof for each request when the token is bound to a key.
+    async fn connect_token(
+        &self,
+        owner: &SettingOwner,
+        server: &Definition,
+        access: &str,
+    ) -> Result<Rc<dyn Connection>, ApiError> {
+        match self.login.binding(owner, server, access).await {
+            login::Binding::Bearer => self.http.connect_for(server, Some(access)).await,
+            login::Binding::Bound(prover) => self.http.connect_bound(server, access, prover).await,
+            login::Binding::Broken => self.http.connect(server).await,
+        }
+    }
+
+    /// A new token from the grant without a person of `server`, if it has one.
+    async fn machine_grant(&self, owner: &SettingOwner, server: &Definition) -> Option<String> {
+        login::machine(server)?;
+        self.login.grant(owner, server, &self.http).await.ok()
+    }
+
     async fn resolve_client_secret(&self, owner: &SettingOwner, server: &mut Definition) {
-        if server.spec["auth"]["client_secret"].as_str().is_some() {
-            if *owner == SettingOwner::Global {
-                self.resolve_credential(&mut server.spec["auth"]["client_secret"]);
+        if *owner == SettingOwner::Global
+            && let Some(auth) = server.spec.get_mut("auth").and_then(Value::as_object_mut)
+        {
+            for key in [
+                "private_key",
+                "assertion",
+                "idp_client_secret",
+                "idp_id_token",
+            ] {
+                if let Some(value) = auth.get_mut(key) {
+                    self.expand(value);
+                }
             }
+        }
+        if server.spec["auth"]["client_secret"].as_str().is_some() {
             return;
         }
         let Some(path) = self.secret_path(owner, &server.name, &server.spec) else {
@@ -191,6 +238,37 @@ impl Host {
                 .join(format!("{key}.client-secret.json")),
         )
     }
+}
+
+/// The text with each `${NAME}` replaced by `lookup(NAME)`, or `None` when nothing
+/// changed. NAME is `[A-Za-z_][A-Za-z0-9_]*`; an unknown name stays as written.
+fn interpolate(text: &str, lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = text;
+    let mut changed = false;
+    while let Some(start) = rest.find("${") {
+        let (before, tail) = rest.split_at(start);
+        out.push_str(before);
+        let body = tail.get(2..).unwrap_or_default();
+        let name_end = body.find('}');
+        let name = name_end.and_then(|end| body.get(..end)).filter(|name| {
+            let mut bytes = name.bytes();
+            bytes
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == b'_')
+                && bytes.all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        });
+        if let Some((name, value)) = name.and_then(|name| Some((name, lookup(name)?))) {
+            out.push_str(&value);
+            changed = true;
+            rest = body.get(name.len().saturating_add(1)..).unwrap_or_default();
+        } else {
+            out.push_str("${");
+            rest = body;
+        }
+    }
+    out.push_str(rest);
+    changed.then_some(out)
 }
 
 fn credential_scope(owner: &SettingOwner) -> [&str; 2] {
@@ -258,26 +336,28 @@ impl mcp::Host for Host {
         mut server: Definition,
     ) -> ApiFuture<'_, Rc<dyn Connection>> {
         Box::pin(async move {
-            if owner == SettingOwner::Global {
-                // Resolve only credential fields and only from a machine definition.
-                for key in ["headers", "env"] {
-                    if let Some(fields) = server.spec.get_mut(key).and_then(Value::as_object_mut) {
-                        for value in fields.values_mut() {
-                            self.resolve_credential(value);
-                        }
-                    }
-                }
-            }
+            self.expand(&mut server.spec);
             if server.spec["transport"] != "stdio" {
                 self.resolve_client_secret(&owner, &mut server).await;
                 let Some(access) = self.login.bearer(&owner, &server, None).await else {
-                    return self.http.connect(&server).await;
+                    let conn = self.http.connect(&server).await?;
+                    // A refusal proves that the server wants a token.
+                    if conn.catalog().needs_auth
+                        && let Some(next) = self.machine_grant(&owner, &server).await
+                    {
+                        return self.connect_token(&owner, &server, &next).await;
+                    }
+                    return Ok(conn);
                 };
-                let conn = self.http.connect_for(&server, Some(&access)).await?;
-                if conn.catalog().needs_auth
-                    && let Some(next) = self.login.bearer(&owner, &server, Some(&access)).await
-                {
-                    return self.http.connect_for(&server, Some(&next)).await;
+                let conn = self.connect_token(&owner, &server, &access).await?;
+                if conn.catalog().needs_auth {
+                    let next = match self.login.bearer(&owner, &server, Some(&access)).await {
+                        Some(next) => Some(next),
+                        None => self.machine_grant(&owner, &server).await,
+                    };
+                    if let Some(next) = next {
+                        return self.connect_token(&owner, &server, &next).await;
+                    }
                 }
                 return Ok(conn);
             }
@@ -638,6 +718,22 @@ fn put_server(raw: &mut Value, name: String, server: Option<Value>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_var_in_a_string_expands_as_in_vis() {
+        let env = |name: &str| (name == "TOKEN" || name == "_HOST").then(|| format!("<{name}>"));
+        assert_eq!(
+            interpolate("Bearer ${TOKEN}", env).as_deref(),
+            Some("Bearer <TOKEN>")
+        );
+        assert_eq!(
+            interpolate("https://${_HOST}/a?k=${TOKEN}&${MISSING}", env).as_deref(),
+            Some("https://<_HOST>/a?k=<TOKEN>&${MISSING}")
+        );
+        assert_eq!(interpolate("${1X} ${} ${TOKEN", env), None);
+        assert_eq!(interpolate("$${TOKEN}}", env).as_deref(), Some("$<TOKEN>}"));
+        assert_eq!(interpolate("plain", env), None);
+    }
 
     #[test]
     fn a_server_write_over_a_bad_state_file_does_not_panic() {

@@ -114,7 +114,10 @@ fn run(root: &Path, check: bool) -> ExitCode {
         ),
         (
             root.join("crates/core/vis-core/src/views/rules.gen.json.zst"),
-            pack(&view_rules::generate(&openapi::read_schema(root, "view"))),
+            pack(&view_rules::generate(
+                &openapi::read_schema(root, "view"),
+                &openapi::read_schema(root, "common"),
+            )),
         ),
         (
             root.join(

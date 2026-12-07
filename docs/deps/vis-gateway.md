@@ -13,9 +13,10 @@
 | `hyper-util` | Adapt Tokio sockets for Hyper | Host only | Adapter only |
 | `http-body-util` | Collect HTTP request frames | Host only | Body helpers only |
 | `getrandom` | Get random bytes for credentials and leases | Host only | System random source |
-| `ring` | Sign VAPID tokens, bind live voice tickets, and encrypt browser push records | Host only | Already in the TLS graph; see the native Web Push row in [Size](../SIZE.md) |
+| `ring` | Sign VAPID tokens, bind live voice tickets, encrypt browser push records, and sign MCP DPoP proofs and client assertions (ES256, RS256) | Host only | Already in the TLS graph; see the native Web Push row in [Size](../SIZE.md) |
 | `md5` | Make the stable UUID v3 presentation IDs of the recorded golden exchanges; not used for authentication | `vis` only | Not in `vis-micro` or Wasm; part of the full voice size result in [Inference](../subsystems/inference.md) |
 | `vis-testkit` | Check route answers with the contract | Tests only | No release cost |
+| `qrcode` | Encode the terminal QR code of the Companion pairing link, the same matrix as ZXing in the pinned gateway | Host only | No default features and no dependencies; not measured alone |
 | `serde_json` | Read and write the shared discovery record without a host-specific format | Yes | Shares the core's existing JSON dependency |
 | `libc` | Use POSIX record file locks, local PID checks, and interface addresses | Unix host only | POSIX calls only; already a Tokio dependency |
 | `vis-events` | Session and fleet event hub | Yes | Shared with `vis-core` |

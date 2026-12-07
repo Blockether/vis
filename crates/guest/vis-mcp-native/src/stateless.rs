@@ -1,6 +1,10 @@
 //! Request facts shared by stateless transports.
 
-use super::{Rpc, invalid, limit};
+use super::{
+    Rpc,
+    features::{self, Features},
+    invalid, limit,
+};
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeSet, rc::Rc};
 use vis_core::{
@@ -18,7 +22,7 @@ pub(super) fn supported(info: &Value) -> bool {
         .is_some_and(|versions| versions.iter().any(|v| v == VERSION))
 }
 
-pub(super) fn annotate(mut params: Value) -> Result<Value, ApiError> {
+pub(super) fn annotate(mut params: Value, features: &Features) -> Result<Value, ApiError> {
     if params.is_null() {
         params = json!({});
     }
@@ -27,9 +31,16 @@ pub(super) fn annotate(mut params: Value) -> Result<Value, ApiError> {
         "io.modelcontextprotocol/protocolVersion".into(),
         VERSION.into(),
     );
+    let mut capabilities = features.capabilities();
+    if let Some(fields) = capabilities.as_object_mut() {
+        fields.insert(
+            "extensions".into(),
+            json!({"io.modelcontextprotocol/tasks":{}}),
+        );
+    }
     meta.insert(
         "io.modelcontextprotocol/clientCapabilities".into(),
-        json!({"elicitation":{"form":{}},"extensions":{"io.modelcontextprotocol/tasks":{}}}),
+        capabilities,
     );
     meta.insert(
         "io.modelcontextprotocol/clientInfo".into(),
@@ -62,6 +73,7 @@ impl Client {
         let mut sent = params.clone();
         let mut input = Input {
             port: input,
+            features: rpc.features(),
             left: 32,
         };
         let task = loop {
@@ -174,6 +186,7 @@ impl Client {
 
 struct Input<'a> {
     port: Option<&'a dyn CallInput>,
+    features: &'a Features,
     left: usize,
 }
 
@@ -193,10 +206,12 @@ impl Input<'_> {
             .filter(|(id, _)| !answered.contains(*id))
             .collect();
         self.left = self.left.checked_sub(requests.len()).ok_or_else(limit)?;
-        if requests
-            .iter()
-            .any(|(_, request)| request["method"] != "elicitation/create")
-        {
+        if requests.iter().any(|(_, request)| {
+            !request
+                .get("method")
+                .and_then(Value::as_str)
+                .is_some_and(|method| self.features.declares(method))
+        }) {
             return Err(fault(
                 400,
                 "mcp/protocol",
@@ -205,6 +220,18 @@ impl Input<'_> {
         }
         for (id, request) in requests {
             let params = &request["params"];
+            match request.get("method").and_then(Value::as_str) {
+                Some(features::ROOTS) => {
+                    let roots = self.features.read_roots().ok_or_else(invalid)?;
+                    responses.insert(id.clone(), roots);
+                    continue;
+                }
+                Some(features::SAMPLING) => {
+                    responses.insert(id.clone(), self.sample(params).await?);
+                    continue;
+                }
+                _ => (),
+            }
             let answer = match self.port {
                 Some(port)
                     if params.is_object()
@@ -224,6 +251,26 @@ impl Input<'_> {
             responses.insert(id.clone(), reply);
         }
         Ok(responses)
+    }
+}
+
+impl Input<'_> {
+    /// A refused sampling request has no result in this protocol, so it ends
+    /// the call.
+    async fn sample(&self, params: &Value) -> Result<Value, ApiError> {
+        let result = match self.port {
+            Some(port) if params.is_object() => port.sample(params.clone()).await?,
+            _ => Value::Null,
+        };
+        if result.is_object() {
+            Ok(result)
+        } else {
+            Err(fault(
+                400,
+                "mcp/input-refused",
+                "MCP server asked for a model answer, and the person refused it.",
+            ))
+        }
     }
 }
 

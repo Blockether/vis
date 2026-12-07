@@ -52,11 +52,23 @@ export function registerGateway(openGateway, bodyLimit) {
     } finally { clearTimeout(timer); }
   }
 
-  worker.addEventListener("message", event => {
+  // A dedicated worker has one page. A shared worker gets a port for each page.
+  if ("onconnect" in worker) {
+    worker.addEventListener("connect", ({ports: [page]}) => {
+      page.onmessage = event => receive(event, page);
+    });
+  } else worker.addEventListener("message", event => receive(event, worker));
+
+  function receive(event, peer) {
+    if (event.data?.type === "vis-close") {
+      // Only the page that started this gateway can stop a shared instance.
+      if (token === undefined || event.data.token === token) worker.close();
+      return;
+    }
     const { ports: [reply, storage, runtime], data } = event;
     if (!reply) return;
     if (data?.type === "vis-route") {
-      reply.onmessage = ({ data: request }) => { void route(reply, request, data); };
+      reply.onmessage = ({ data: request }) => { void route(reply, request, data, peer); };
       if (data.http) reply.postMessage({ ready: true });
       return;
     }
@@ -139,14 +151,14 @@ export function registerGateway(openGateway, bodyLimit) {
         reply.close();
       }
     })();
-  });
+  }
 
-  async function route(port, message, routeInfo) {
+  async function route(port, message, routeInfo, peer) {
     const controller = new AbortController();
     let timer;
     let settled = false;
     let sent = false;
-    if (routeInfo.http) self.postMessage(1);
+    if (routeInfo.http) peer.postMessage(1);
     function lease() {
       clearTimeout(timer);
       if (routeInfo.http && !settled) timer = setTimeout(() => controller.abort(), 30_000);
@@ -154,7 +166,7 @@ export function registerGateway(openGateway, bodyLimit) {
     function close() {
       try { port.postMessage({end: true}); } finally {
         port.close();
-        if (routeInfo.http) self.postMessage(-1);
+        if (routeInfo.http) peer.postMessage(-1);
       }
     }
     const settle = () => {

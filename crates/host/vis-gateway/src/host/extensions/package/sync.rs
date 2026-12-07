@@ -80,7 +80,13 @@ impl Sync<'_> {
         Ok(())
     }
 
-    fn scope(&mut self, scope: &str, destination: &Path, specs: &Declarations) -> io::Result<()> {
+    fn scope(
+        &mut self,
+        scope: &str,
+        destination: &Path,
+        root: Option<&Path>,
+        specs: &Declarations,
+    ) -> io::Result<()> {
         let store = self.store(destination);
         if !self.dry && store.try_exists()? {
             real_dir(&store)?;
@@ -93,8 +99,9 @@ impl Sync<'_> {
             }
         }
         let active: BTreeMap<_, _> = installed(&store)?.into_iter().collect();
+        let pending = self.legacy(scope, destination, root, specs);
         for (name, spec) in specs {
-            if is_glob(spec) {
+            if is_glob(spec) || pending.contains(name) {
                 continue;
             }
             let before = active.get(name).map(String::as_str);
@@ -133,6 +140,44 @@ impl Sync<'_> {
         Ok(())
     }
 
+    /// Migrate old package links first. Return the names that sync must not reconcile.
+    fn legacy(
+        &mut self,
+        scope: &str,
+        destination: &Path,
+        root: Option<&Path>,
+        specs: &Declarations,
+    ) -> std::collections::BTreeSet<String> {
+        let entries = self
+            .host
+            .runtime
+            .descriptor()
+            .discovery
+            .as_ref()
+            .and_then(|d| d.directory_entries.clone())
+            .unwrap_or_default();
+        let legacy = legacy::Scope {
+            id: self.id(),
+            entries: &entries,
+            catalog: self.host.catalog,
+            directory: destination,
+            root,
+            user: self.host.user,
+            dry: self.dry,
+        };
+        let pending = legacy.pending();
+        for row in legacy.migrate_all(specs, &*self) {
+            self.row(
+                scope,
+                &row.name,
+                row.status,
+                row.version.as_deref(),
+                row.error.as_deref(),
+            );
+        }
+        pending
+    }
+
     fn row(
         &mut self,
         scope: &str,
@@ -141,7 +186,7 @@ impl Sync<'_> {
         version: Option<&str>,
         error: Option<&str>,
     ) {
-        self.count += usize::from(!matches!(status, "pruned" | "would-prune"));
+        self.count += usize::from(!matches!(status, "pruned" | "would-prune" | "legacy"));
         self.failed += usize::from(status == "failed");
         let _ = write!(self.out, "{scope}  {name}  {status}");
         if let Some(version) = version {
@@ -226,6 +271,37 @@ impl Sync<'_> {
             },
             options,
         )
+    }
+}
+
+impl legacy::Installer for Sync<'_> {
+    fn checkout(
+        &self,
+        repository: &center::Repository,
+        revision: &str,
+    ) -> io::Result<(Scratch, PathBuf)> {
+        repository.checkout(revision)
+    }
+
+    fn install(
+        &self,
+        store: &Path,
+        project: &Path,
+        git: Option<(&center::Repository, &str)>,
+        managed: bool,
+        cutover: legacy::Cutover<'_>,
+    ) -> io::Result<()> {
+        let options = InstallOptions {
+            git: git.map(|(repository, revision)| GitOrigin {
+                repository,
+                revision,
+                approved: None,
+            }),
+            managed,
+            legacy: Some(cutover),
+            ..InstallOptions::default()
+        };
+        self.host.install_with(store, project, options).map(drop)
     }
 }
 
@@ -364,10 +440,10 @@ pub(super) fn run(
     };
     let plan = Plan::new(sync.host.home, cwd, global, config);
     if !args.flag("project") {
-        sync.scope("global", &plan.global, &plan.persisted)?;
+        sync.scope("global", &plan.global, None, &plan.persisted)?;
     }
     if !args.flag("global") && !plan.alias {
-        sync.scope("project", &plan.project, &plan.overlay)?;
+        sync.scope("project", &plan.project, Some(cwd), &plan.overlay)?;
     }
     let (verb, suffix) = if sync.dry {
         ("Checked", "")

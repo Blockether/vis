@@ -246,25 +246,106 @@ struct ProviderHealth {
     auth_strikes: u32,
 }
 
-#[derive(Debug, Default)]
-pub struct Health(BTreeMap<String, ProviderHealth>);
+/// The circuit breaker options of the `router:` config block, with the defaults of
+/// Vis (`svar` `router-default-opts`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Breaker {
+    /// Failures in the window before the circuit opens.
+    pub failure_threshold: usize,
+    /// How long an open circuit stays open after transient failures.
+    pub recovery_ms: u64,
+    /// How long an open circuit stays open after rate limits.
+    pub cooldown_ms: u64,
+    /// The time that a failure counts against the provider.
+    pub window_ms: u64,
+    /// The longest wait for a cooling provider with no other route.
+    pub max_wait_ms: u64,
+}
 
-fn prune(times: &mut VecDeque<u64>, now: u64) {
+impl Default for Breaker {
+    fn default() -> Self {
+        Self {
+            failure_threshold: 5,
+            recovery_ms: HEALTH_WINDOW_MS,
+            cooldown_ms: HEALTH_WINDOW_MS,
+            window_ms: HEALTH_WINDOW_MS,
+            max_wait_ms: MAX_ROUTE_WAIT_MS,
+        }
+    }
+}
+
+impl Breaker {
+    /// Read the validated `router:` block. Absent keys keep their defaults.
+    #[must_use]
+    pub fn overlay(mut self, router: &Value) -> Self {
+        let number = |key: &str| router.get(key).and_then(Value::as_u64).filter(|n| *n > 0);
+        if let Some(n) = number("failure_threshold").and_then(|n| usize::try_from(n).ok()) {
+            self.failure_threshold = n;
+        }
+        for (key, slot) in [
+            ("recovery_ms", &mut self.recovery_ms),
+            ("cooldown_ms", &mut self.cooldown_ms),
+            ("window_ms", &mut self.window_ms),
+            ("max_wait_ms", &mut self.max_wait_ms),
+        ] {
+            if let Some(n) = number(key) {
+                *slot = n;
+            }
+        }
+        self
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Health {
+    providers: BTreeMap<String, ProviderHealth>,
+    breaker: Breaker,
+}
+
+fn prune(times: &mut VecDeque<u64>, now: u64, window: u64) {
     while times
         .front()
-        .is_some_and(|time| time.saturating_add(HEALTH_WINDOW_MS) <= now)
+        .is_some_and(|time| time.saturating_add(window) <= now)
     {
         times.pop_front();
     }
 }
 
 impl Health {
+    pub fn new(breaker: Breaker) -> Self {
+        Self {
+            providers: BTreeMap::new(),
+            breaker,
+        }
+    }
+
+    pub fn breaker(&self) -> Breaker {
+        self.breaker
+    }
+
     fn entry(&mut self, provider: &str) -> &mut ProviderHealth {
-        self.0.entry(provider.into()).or_default()
+        self.providers.entry(provider.into()).or_default()
+    }
+
+    /// Count one failure; open the circuit for `open_ms` at the threshold or after a trial.
+    fn failure(&mut self, provider: &str, now: u64, open_ms: u64) {
+        let Breaker {
+            failure_threshold,
+            window_ms,
+            ..
+        } = self.breaker;
+        let p = self.entry(provider);
+        prune(&mut p.recent, now, window_ms);
+        p.recent.push_back(now);
+        if p.trial || p.recent.len() >= failure_threshold {
+            p.opened_until = Some(now.saturating_add(open_ms));
+            p.trial = false;
+            p.recent.clear();
+        }
     }
 
     pub fn admission(&self, provider: &str, now: u64, enforce_auth: bool) -> Admission {
-        let Some(p) = self.0.get(provider) else {
+        let Some(p) = self.providers.get(provider) else {
             return Admission::Ready;
         };
         let limit = p
@@ -292,23 +373,19 @@ impl Health {
     }
 
     pub fn release(&mut self, provider: &str) {
-        if let Some(p) = self.0.get_mut(provider) {
+        if let Some(p) = self.providers.get_mut(provider) {
             p.trial = false;
         }
     }
 
     pub fn transient_failure(&mut self, provider: &str, now: u64) {
-        let p = self.entry(provider);
-        prune(&mut p.recent, now);
-        p.recent.push_back(now);
-        if p.trial || p.recent.len() >= 5 {
-            p.opened_until = Some(now.saturating_add(HEALTH_WINDOW_MS));
-            p.trial = false;
-            p.recent.clear();
-        }
+        self.failure(provider, now, self.breaker.recovery_ms);
     }
 
+    /// A rate limit waits for its delay and, as in Vis, counts toward the circuit
+    /// with the cooldown time.
     pub fn rate_limited(&mut self, provider: &str, now: u64, delay: u64) {
+        self.failure(provider, now, self.breaker.cooldown_ms);
         let p = self.entry(provider);
         p.limited_until = p.limited_until.max(now.saturating_add(delay));
         p.trial = false;
@@ -327,7 +404,7 @@ impl Health {
 
     pub fn grant_forced_refresh(&mut self, provider: &str, now: u64) -> bool {
         let p = self.entry(provider);
-        prune(&mut p.forced_refreshes, now);
+        prune(&mut p.forced_refreshes, now, HEALTH_WINDOW_MS);
         if p.forced_refreshes.len() >= 6 {
             return false;
         }
@@ -339,7 +416,7 @@ impl Health {
         self.entry(provider).refreshed_at = Some(now);
     }
     pub fn propagation(&self, provider: &str, now: u64) -> bool {
-        self.0
+        self.providers
             .get(provider)
             .and_then(|p| p.refreshed_at)
             .is_some_and(|at| now.saturating_sub(at) < AUTH_PROPAGATION_MS)

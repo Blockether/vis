@@ -575,6 +575,54 @@ fn strings(value: &Value) -> Option<Value> {
         )
     })
 }
+/// The Vis server spec of one Claude Code server entry (`.mcp.json` or Claude
+/// Desktop), or none when the entry names no transport of Vis. `type` defaults
+/// to stdio for a `command` and to Streamable HTTP for a `url`. The spec is not
+/// validated.
+fn claude_spec(entry: &Value) -> Option<Value> {
+    let transport = match entry["type"].as_str() {
+        Some("stdio") => "stdio",
+        Some("http") => "streamable_http",
+        Some("sse") => "sse",
+        None if !entry["command"].is_null() => "stdio",
+        None if !entry["url"].is_null() => "streamable_http",
+        _ => return None,
+    };
+    let mut spec = json!({"transport":transport});
+    if transport == "stdio" {
+        spec["command"] = entry["command"].clone();
+        if let Some(args) = entry["args"].as_array().filter(|a| !a.is_empty()) {
+            spec["args"] = json!(args.iter().map(scalar).collect::<Vec<_>>());
+        }
+        if let Some(env) = strings(&entry["env"]) {
+            spec["env"] = env;
+        }
+    } else {
+        spec["url"] = entry["url"].clone();
+        if let Some(headers) = strings(&entry["headers"]) {
+            spec["headers"] = headers;
+        }
+        if let Some(client) = entry["oauth"].get("clientId") {
+            spec["auth"]["client_id"] = json!(scalar(client));
+        }
+        if let Some(port) = entry["oauth"].get("callbackPort") {
+            spec["auth"]["callback_port"] = port.clone();
+        }
+    }
+    Some(spec)
+}
+
+/// [`claude_spec`] after the `${NAME:-default}` values of `entry` are expanded
+/// from the environment of `host`.
+pub fn mcp_json_spec(entry: &Value, host: &dyn ConfigFiles) -> Option<Value> {
+    if !entry.is_object() {
+        return None;
+    }
+    let mut entry = entry.clone();
+    expand(&mut entry, host, true);
+    claude_spec(&entry)
+}
+
 fn merge_mcp(project: &mut Value, text: &str, host: &dyn ConfigFiles) {
     let Ok::<Value, _>(mut document) = serde_json::from_str(text) else {
         return;
@@ -585,35 +633,9 @@ fn merge_mcp(project: &mut Value, text: &str, host: &dyn ConfigFiles) {
     };
     let mut shared = Map::new();
     for (name, entry) in entries {
-        let transport = match entry["type"].as_str() {
-            Some("stdio") => "stdio",
-            Some("http") => "streamable_http",
-            Some("sse") => "sse",
-            None if !entry["command"].is_null() => "stdio",
-            None if !entry["url"].is_null() => "streamable_http",
-            _ => continue,
+        let Some(spec) = claude_spec(entry) else {
+            continue;
         };
-        let mut spec = json!({"transport":transport});
-        if transport == "stdio" {
-            spec["command"] = entry["command"].clone();
-            if let Some(args) = entry["args"].as_array().filter(|a| !a.is_empty()) {
-                spec["args"] = json!(args.iter().map(scalar).collect::<Vec<_>>());
-            }
-            if let Some(env) = strings(&entry["env"]) {
-                spec["env"] = env;
-            }
-        } else {
-            spec["url"] = entry["url"].clone();
-            if let Some(headers) = strings(&entry["headers"]) {
-                spec["headers"] = headers;
-            }
-            if let Some(client) = entry["oauth"].get("clientId") {
-                spec["auth"]["client_id"] = json!(scalar(client));
-            }
-            if let Some(port) = entry["oauth"].get("callbackPort") {
-                spec["auth"]["callback_port"] = port.clone();
-            }
-        }
         if validate(&json!({"mcp":{"servers":{name:spec}}})).is_ok() {
             shared.insert(name.clone(), spec);
         }

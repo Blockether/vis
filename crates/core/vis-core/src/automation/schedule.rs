@@ -106,38 +106,100 @@ impl Cron {
         })
     }
 
-    pub fn after(&self, ms: i64, offset: i64) -> Option<i64> {
+    /// The first fire time strictly after `ms` in `zone`: local times in a gap fire at the end of the gap, and a
+    /// repeated local time fires once, at its earlier instant.
+    pub fn after(&self, ms: i64, zone: &Zone) -> Option<i64> {
         let matches = |field: usize, n: i64| {
             self.bits
                 .get(field)
                 .is_some_and(|bits| bits & (1_u64 << n) != 0)
         };
-        let local = ms.checked_add(offset)?;
+        let local = zone.local(ms)?;
         let first = local.div_euclid(DAY);
         let start = local.rem_euclid(DAY) / MINUTE;
-        for day in first..first + 5 * 366 {
+        for day in first..first.checked_add(5 * 366)? {
             let (month, date) = month_date(day);
             let a = matches(2, date);
             let b = matches(4, (day + 4).rem_euclid(7));
             if !matches(3, month) || !if self.either_day { a || b } else { a && b } {
                 continue;
             }
-            let minute = if day == first { start + 1 } else { 0 };
+            let minute = if day == first { start } else { 0 };
             for hour in minute / 60..24 {
                 if !matches(1, hour) {
                     continue;
                 }
                 for min in (minute - hour * 60).max(0)..60 {
-                    if matches(0, min) {
-                        return day
-                            .checked_mul(DAY)?
-                            .checked_add((hour * 60 + min) * MINUTE)?
-                            .checked_sub(offset);
+                    if !matches(0, min) {
+                        continue;
+                    }
+                    let wall = day
+                        .checked_mul(DAY)?
+                        .checked_add((hour * 60 + min) * MINUTE)?;
+                    if let Some(at) = zone.instant(wall).filter(|at| *at > ms) {
+                        return Some(at);
                     }
                 }
             }
         }
         None
+    }
+}
+
+/// The time zone of a cron trigger: a fixed offset, or a named zone with its rules.
+#[derive(Clone, Debug)]
+pub enum Zone {
+    Fixed(i64),
+    Named(jiff::tz::TimeZone),
+}
+
+impl Zone {
+    /// The zone for `name`. As in Vis, a blank name is the zone of the system.
+    pub fn parse(name: &str) -> Result<Self, String> {
+        if name.trim().is_empty() {
+            return Ok(Self::Named(jiff::tz::TimeZone::system()));
+        }
+        offset(name).map(Self::Fixed).or_else(|error| {
+            jiff::tz::TimeZone::get(name.trim())
+                .map(Self::Named)
+                .map_err(|_| error)
+        })
+    }
+
+    /// The local wall time of instant `ms`, in milliseconds from the Unix epoch.
+    fn local(&self, ms: i64) -> Option<i64> {
+        match self {
+            Self::Fixed(offset) => ms.checked_add(*offset),
+            Self::Named(tz) => {
+                let at = jiff::Timestamp::from_millisecond(ms).ok()?;
+                let seconds = i64::from(tz.to_offset(at).seconds());
+                ms.checked_add(seconds.checked_mul(1000)?)
+            }
+        }
+    }
+
+    /// The instant of local wall time `wall`. A gap gives the instant of its
+    /// transition; a repeated time gives its earlier instant.
+    fn instant(&self, wall: i64) -> Option<i64> {
+        use jiff::tz::AmbiguousOffset;
+        let tz = match self {
+            Self::Fixed(offset) => return wall.checked_sub(*offset),
+            Self::Named(tz) => tz,
+        };
+        let civil =
+            jiff::tz::Offset::UTC.to_datetime(jiff::Timestamp::from_millisecond(wall).ok()?);
+        let at = |offset: jiff::tz::Offset| {
+            wall.checked_sub(i64::from(offset.seconds()).checked_mul(1000)?)
+        };
+        match tz.to_ambiguous_timestamp(civil).offset() {
+            AmbiguousOffset::Unambiguous { offset } => at(offset),
+            AmbiguousOffset::Fold { before, .. } => at(before),
+            AmbiguousOffset::Gap { before, .. } => {
+                let inside = jiff::Timestamp::from_millisecond(at(before)?).ok()?;
+                let transition = tz.preceding(inside).next()?;
+                Some(transition.timestamp().as_millisecond())
+            }
+        }
     }
 }
 
@@ -189,7 +251,7 @@ pub fn next_fire(trigger: &Value, anchor: i64, from: i64) -> Result<Option<i64>,
     Ok(match trigger["kind"].as_str().unwrap_or_default() {
         "cron" => Cron::parse(trigger["expression"].as_str().unwrap_or_default())?.after(
             from,
-            offset(trigger["timezone"].as_str().unwrap_or_default())?,
+            &Zone::parse(trigger["timezone"].as_str().unwrap_or_default())?,
         ),
         "every" => trigger["seconds"].as_i64().and_then(|secs| {
             let duration = secs.checked_mul(1000).filter(|n| *n > 0)?;
@@ -242,17 +304,66 @@ mod tests {
     #[test]
     fn leap_day_and_weekday_alias() {
         let c = Cron::parse("0 0 29 FEB *").unwrap();
-        assert_eq!(c.after(1_640_995_200_000, 0), Some(1_709_164_800_000));
+        assert_eq!(
+            c.after(1_640_995_200_000, &Zone::Fixed(0)),
+            Some(1_709_164_800_000)
+        );
         assert_eq!(Cron::parse("@weekly"), Cron::parse("0 0 * * 7"));
         assert!(
             Cron::parse("*/0 0 * * *")
                 .unwrap_err()
                 .contains("must be positive")
         );
-        assert_eq!(Cron::parse("0 0 31 FEB *").unwrap().after(0, 0), None);
         assert_eq!(
-            Cron::parse("@daily").unwrap().after(0, 60 * MINUTE),
+            Cron::parse("0 0 31 FEB *")
+                .unwrap()
+                .after(0, &Zone::Fixed(0)),
+            None
+        );
+        assert_eq!(
+            Cron::parse("@daily")
+                .unwrap()
+                .after(0, &Zone::Fixed(60 * MINUTE)),
             Some(23 * 60 * MINUTE)
+        );
+    }
+
+    fn at(text: &str) -> i64 {
+        text.parse::<jiff::Timestamp>().unwrap().as_millisecond()
+    }
+
+    #[test]
+    fn a_stored_warsaw_automation_fires_at_local_time_across_daylight_saving() {
+        let warsaw = json!({"kind":"cron","expression":"30 2 * * *","timezone":"Europe/Warsaw"});
+        let next = |from: &str| next_fire(&warsaw, 0, at(from)).unwrap();
+        // Winter (+01:00) and summer (+02:00) local 02:30.
+        assert_eq!(
+            next("2026-03-20T00:00:00Z"),
+            Some(at("2026-03-20T01:30:00Z"))
+        );
+        assert_eq!(
+            next("2026-06-01T00:00:00Z"),
+            Some(at("2026-06-01T00:30:00Z"))
+        );
+        // 2026-03-29 02:30 does not exist: it fires when the gap ends, 03:00 local.
+        assert_eq!(
+            next("2026-03-28T12:00:00Z"),
+            Some(at("2026-03-29T01:00:00Z"))
+        );
+        // 2026-10-25 02:30 happens twice: it fires once, at the first one.
+        let fold = next("2026-10-24T12:00:00Z").unwrap();
+        assert_eq!(fold, at("2026-10-25T00:30:00Z"));
+        assert_eq!(
+            next_fire(&warsaw, 0, fold).unwrap(),
+            Some(at("2026-10-26T01:30:00Z"))
+        );
+        assert_eq!(
+            next_fire(
+                &json!({"kind":"cron","expression":"0 0 * * *","timezone":"Mars/Base"}),
+                0,
+                0
+            ),
+            Err("Time zone is not known: Mars/Base".into())
         );
     }
 

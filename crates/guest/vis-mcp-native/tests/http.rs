@@ -669,3 +669,380 @@ fn a_call_stream_delivers_input_to_its_own_asker() {
     assert_eq!(answers.0.get(), 1);
     assert_eq!(peer.replies.borrow()[0]["result"]["action"], "accept");
 }
+
+/// A server that wants DPoP proofs with its nonce and refuses `tools/call` for scope.
+#[derive(Default)]
+struct DpopPeer {
+    seen: RefCell<Vec<(String, String, String)>>,
+}
+impl HttpPort for DpopPeer {
+    fn send(&self, r: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+        Box::pin(async move {
+            let m: Value = serde_json::from_slice(&r.body).unwrap();
+            let method = m["method"].as_str().unwrap().to_owned();
+            let proof = r.headers.get("dpop").cloned().unwrap_or_default();
+            self.seen.borrow_mut().push((
+                method.clone(),
+                r.headers["authorization"].clone(),
+                proof.clone(),
+            ));
+            if !proof.ends_with("|abc") {
+                return Ok(response(
+                    401,
+                    &[
+                        ("www-authenticate", "DPoP error=\"use_dpop_nonce\""),
+                        ("dpop-nonce", "abc"),
+                    ],
+                    &[],
+                ));
+            }
+            let result = match method.as_str() {
+                "server/discover" => {
+                    json!({"supportedVersions":["2026-07-28"],"capabilities":{"tools":{}}})
+                }
+                "tools/list" => json!({"tools":[{"name":"echo"}]}),
+                _ => {
+                    return Ok(response(
+                        403,
+                        &[(
+                            "www-authenticate",
+                            "Bearer error=\"insufficient_scope\", scope=\"files:write\"",
+                        )],
+                        &[],
+                    ));
+                }
+            };
+            let payload = json!({"jsonrpc":"2.0","id":m["id"],"result":result}).to_string();
+            Ok(response(
+                200,
+                &[("content-type", "application/json")],
+                payload.as_bytes(),
+            ))
+        })
+    }
+}
+
+#[test]
+fn a_bound_token_sends_a_proof_per_request_and_retries_once_for_the_nonce() {
+    let peer = Rc::new(DpopPeer::default());
+    let host = HttpMcp::new(peer.clone(), Rc::new(ManualClock::default()));
+    let prover: vis_mcp_native::Prover =
+        Rc::new(|method, url, nonce| Some(format!("{method}|{url}|{}", nonce.unwrap_or("-"))));
+    let definition = def("mcp", "streamable_http");
+    let c = ready(host.connect_bound(&definition, "tok", prover)).unwrap();
+    assert_eq!(c.catalog().tools.len(), 1);
+    let seen = peer.seen.borrow().clone();
+    let url = "http://127.0.0.1:19001/mcp";
+    assert_eq!(
+        seen[..3],
+        [
+            (
+                "server/discover".into(),
+                "DPoP tok".into(),
+                format!("POST|{url}|-")
+            ),
+            (
+                "server/discover".into(),
+                "DPoP tok".into(),
+                format!("POST|{url}|abc")
+            ),
+            (
+                "tools/list".into(),
+                "DPoP tok".into(),
+                format!("POST|{url}|abc")
+            ),
+        ]
+    );
+    let refused = ready(c.call("tools/call", json!({"name":"echo","arguments":{}}))).unwrap_err();
+    assert_eq!(
+        refused.envelope()["error"]["message"],
+        "MCP server refused the call: the sign-in does not grant the scope 'files:write'. Sign in again."
+    );
+    assert_eq!(refused.envelope()["error"]["upstream_status"], 403);
+    let challenge = host.challenge(url).unwrap();
+    assert_eq!(
+        vis_mcp_native::challenge_param(&challenge, "scope").as_deref(),
+        Some("files:write")
+    );
+    assert_eq!(
+        vis_mcp_native::challenge_param(&challenge, "error").as_deref(),
+        Some("insufficient_scope")
+    );
+}
+
+#[test]
+fn a_challenge_parameter_is_read_quoted_or_bare() {
+    let read = vis_mcp_native::challenge_param;
+    let header = "Bearer realm=\"x\", error=insufficient_scope,scope=\"a b\", xscope=no";
+    assert_eq!(read(header, "error").as_deref(), Some("insufficient_scope"));
+    assert_eq!(read(header, "scope").as_deref(), Some("a b"));
+    assert_eq!(read(header, "SCOPE").as_deref(), Some("a b"));
+    assert_eq!(read("Bearer xscope=no", "scope"), None);
+    assert_eq!(
+        read(
+            "Bearer resource_metadata=\"https://a.test/m\"",
+            "resource_metadata"
+        )
+        .as_deref(),
+        Some("https://a.test/m")
+    );
+}
+
+/// A server that asks `roots/list` (or for a model answer) in each call.
+#[derive(Default)]
+struct InputPeer {
+    stateless: bool,
+    asked: Value,
+    capabilities: RefCell<Vec<Value>>,
+    methods: RefCell<Vec<String>>,
+    replies: RefCell<Vec<Value>>,
+}
+
+impl HttpPort for InputPeer {
+    fn send(&self, r: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+        Box::pin(async move {
+            let frame: Value = serde_json::from_slice(&r.body).unwrap();
+            let id = &frame["id"];
+            let params = &frame["params"];
+            let json = |body: Value| {
+                response(
+                    200,
+                    &[
+                        ("content-type", "application/json"),
+                        ("mcp-session-id", "fixture"),
+                    ],
+                    body.to_string().as_bytes(),
+                )
+            };
+            let Some(method) = frame["method"].as_str() else {
+                self.replies.borrow_mut().push(frame.clone());
+                return Ok(response(202, &[], &[]));
+            };
+            self.methods.borrow_mut().push(method.into());
+            if self.stateless {
+                self.capabilities
+                    .borrow_mut()
+                    .push(params["_meta"]["io.modelcontextprotocol/clientCapabilities"].clone());
+            }
+            let result = match method {
+                "server/discover" if self.stateless => {
+                    json!({"supportedVersions":["2026-07-28"],"capabilities":{}})
+                }
+                "server/discover" => {
+                    return Ok(json(
+                        json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}}),
+                    ));
+                }
+                "initialize" => {
+                    self.capabilities
+                        .borrow_mut()
+                        .push(params["capabilities"].clone());
+                    json!({"protocolVersion":"2025-11-25","capabilities":{}})
+                }
+                "notifications/initialized" | "notifications/roots/list_changed" => {
+                    return Ok(response(202, &[], &[]));
+                }
+                "tools/call" if self.stateless && params["inputResponses"].is_null() => {
+                    json!({"resultType":"input_required","inputRequests":{"ask":self.asked}})
+                }
+                "tools/call" if self.stateless => {
+                    self.replies
+                        .borrow_mut()
+                        .push(params["inputResponses"]["ask"].clone());
+                    json!({"resultType":"complete","content":[]})
+                }
+                "tools/call" => {
+                    let mut request = self.asked.clone();
+                    request["jsonrpc"] = json!("2.0");
+                    request["id"] = json!("ask-1");
+                    if request["method"] == "sampling/createMessage" {
+                        // The server waits for the answer of the person.
+                        return Ok(HttpResponse {
+                            status: 200,
+                            headers: [("content-type".into(), "text/event-stream".into())].into(),
+                            chunks: Box::pin(OpenStream(Some(
+                                format!("data: {request}\n\n").into_bytes(),
+                            ))),
+                            abort: Box::new(Stop),
+                        });
+                    }
+                    let result = json!({"jsonrpc":"2.0","id":id,"result":{"content":[]}});
+                    return Ok(response(
+                        200,
+                        &[("content-type", "text/event-stream")],
+                        format!("data: {request}\n\ndata: {result}\n\n").as_bytes(),
+                    ));
+                }
+                _ => panic!("unexpected method"),
+            };
+            Ok(json(json!({"jsonrpc":"2.0","id":id,"result":result})))
+        })
+    }
+}
+
+struct SessionInput {
+    roots: Vec<Value>,
+    sample: Value,
+    sampled: RefCell<Vec<Value>>,
+}
+
+impl SessionInput {
+    fn new(sample: Value) -> Self {
+        Self {
+            roots: vec![json!({"uri":"file:///work/app","name":"app"})],
+            sample,
+            sampled: RefCell::default(),
+        }
+    }
+}
+
+impl vis_core::mcp::CallInput for SessionInput {
+    fn form(&self, _: Value) -> vis_core::services::ApiFuture<'_, Value> {
+        Box::pin(async { Ok(json!({"action":"cancel"})) })
+    }
+    fn roots(&self) -> Option<Vec<Value>> {
+        Some(self.roots.clone())
+    }
+    fn sample(&self, params: Value) -> vis_core::services::ApiFuture<'_, Value> {
+        Box::pin(async move {
+            self.sampled.borrow_mut().push(params);
+            Ok(self.sample.clone())
+        })
+    }
+}
+
+fn input_definition(extra: Value) -> Definition {
+    let mut definition = def("mcp", "streamable_http");
+    if let (Some(spec), Some(extra)) = (definition.spec.as_object_mut(), extra.as_object()) {
+        spec.extend(extra.clone());
+    }
+    definition
+}
+
+#[test]
+fn http_roots_answer_the_roots_of_the_calling_session() {
+    for stateless in [false, true] {
+        let peer = Rc::new(InputPeer {
+            stateless,
+            asked: json!({"method":"roots/list"}),
+            ..InputPeer::default()
+        });
+        let host = HttpMcp::new(peer.clone(), Rc::new(ManualClock::default()));
+        let conn = ready(host.connect(&input_definition(json!({"roots":true})))).unwrap();
+        let input = SessionInput::new(Value::Null);
+        let result = ready(conn.call_with_input("tools/call", json!({"name":"x"}), Some(&input)));
+        assert_eq!(result.unwrap()["content"], json!([]));
+        assert!(
+            peer.capabilities
+                .borrow()
+                .iter()
+                .all(|c| c["roots"] == json!({"listChanged":true}) && c.get("sampling").is_none())
+        );
+        let roots = json!({"roots":[{"uri":"file:///work/app","name":"app"}]});
+        let reply = peer.replies.borrow()[0].clone();
+        if stateless {
+            assert_eq!(reply, roots);
+            assert!(
+                !peer
+                    .methods
+                    .borrow()
+                    .iter()
+                    .any(|m| m.starts_with("notifications/roots"))
+            );
+        } else {
+            assert_eq!(reply, json!({"jsonrpc":"2.0","id":"ask-1","result":roots}));
+            assert!(
+                peer.methods
+                    .borrow()
+                    .iter()
+                    .any(|m| m == "notifications/roots/list_changed")
+            );
+        }
+    }
+}
+
+#[test]
+fn a_remote_server_gets_no_roots_unless_its_definition_asks() {
+    for stateless in [false, true] {
+        let peer = Rc::new(InputPeer {
+            stateless,
+            asked: json!({"method":"roots/list"}),
+            ..InputPeer::default()
+        });
+        let host = HttpMcp::new(peer.clone(), Rc::new(ManualClock::default()));
+        let conn = ready(host.connect(&input_definition(json!({})))).unwrap();
+        let input = SessionInput::new(Value::Null);
+        let result = ready(conn.call_with_input("tools/call", json!({"name":"x"}), Some(&input)));
+        assert!(
+            peer.capabilities
+                .borrow()
+                .iter()
+                .all(|c| c.get("roots").is_none())
+        );
+        if stateless {
+            assert_eq!(result.unwrap_err().envelope()["error"]["type"], "protocol");
+        } else {
+            assert_eq!(result.unwrap()["content"], json!([]));
+            assert_eq!(peer.replies.borrow()[0]["error"]["code"], -32601);
+        }
+    }
+}
+
+#[test]
+fn sampling_goes_to_the_calling_turn_only_when_the_definition_asks() {
+    let ask = json!({"method":"sampling/createMessage","params":{"messages":[{"role":"user","content":{"type":"text","text":"Hi"}}]}});
+    let answer = json!({"role":"assistant","content":{"type":"text","text":"Hello"},"model":"fixture","stopReason":"endTurn"});
+    for stateless in [false, true] {
+        for (sampling, sample) in [
+            (true, answer.clone()),
+            (true, Value::Null),
+            (false, answer.clone()),
+        ] {
+            let peer = Rc::new(InputPeer {
+                stateless,
+                asked: ask.clone(),
+                ..InputPeer::default()
+            });
+            let host = HttpMcp::new(peer.clone(), Rc::new(ManualClock::default()));
+            let conn =
+                ready(host.connect(&input_definition(json!({"sampling":sampling})))).unwrap();
+            let input = SessionInput::new(sample.clone());
+            let mut call = conn.call_with_input("tools/call", json!({"name":"x"}), Some(&input));
+            let result = match call.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+                Poll::Ready(result) => result,
+                Poll::Pending => Ok(Value::Null),
+            };
+            assert!(
+                peer.capabilities
+                    .borrow()
+                    .iter()
+                    .all(|c| c.get("sampling").is_some() == sampling)
+            );
+            assert_eq!(input.sampled.borrow().len(), usize::from(sampling));
+            match (stateless, sampling, sample.is_object()) {
+                (true, true, true) => {
+                    assert_eq!(result.unwrap()["content"], json!([]));
+                    assert_eq!(peer.replies.borrow()[0], answer);
+                }
+                (true, true, false) => {
+                    assert_eq!(
+                        result.unwrap_err().envelope()["error"]["type"],
+                        "input-refused"
+                    );
+                }
+                (true, false, _) => {
+                    assert_eq!(result.unwrap_err().envelope()["error"]["type"], "protocol");
+                }
+                (false, true, true) => {
+                    assert_eq!(peer.replies.borrow()[0]["result"], answer);
+                }
+                (false, true, false) => {
+                    assert_eq!(peer.replies.borrow()[0]["error"]["code"], -1);
+                }
+                (false, false, _) => {
+                    assert_eq!(peer.replies.borrow()[0]["error"]["code"], -32601);
+                }
+            }
+        }
+    }
+}

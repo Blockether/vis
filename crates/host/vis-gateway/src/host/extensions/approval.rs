@@ -147,13 +147,28 @@ pub(super) fn tree_digest(root: &Path) -> io::Result<String> {
         let size = if meta.is_file() { meta.len() } else { 0 };
         remaining = remaining.checked_sub(size).ok_or_else(invalid)?;
         modified_utf(&mut hash, &name)?;
-        hash.update(&[u8::from(meta.is_file()), u8::from(meta.mode() & 0o111 != 0)]);
+        hash.update(&[u8::from(meta.is_file()), u8::from(runnable(&path, &meta))]);
         hash.update(&size.to_be_bytes());
         if meta.is_file() {
             hash_file(&mut hash, &path, &meta, &mut buffer)?;
         }
     }
     Ok(hash.finish())
+}
+
+/// As Vis (`Files/isExecutable`): the current user may run or enter `path`. The
+/// mode bits alone differ for a file with a group or other bit only.
+#[cfg(unix)]
+fn runnable(path: &Path, _meta: &Metadata) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::CString::new(path.as_os_str().as_bytes())
+        // SAFETY: `access` reads the NUL-terminated path only.
+        .is_ok_and(|c| unsafe { libc::access(c.as_ptr(), libc::X_OK) } == 0)
+}
+
+#[cfg(windows)]
+fn runnable(_path: &Path, meta: &Metadata) -> bool {
+    meta.mode() & 0o111 != 0
 }
 
 pub(super) fn identity(
@@ -410,6 +425,31 @@ mod tests {
         assert!(verify_executables(&declaration, &receipt).is_err());
         receipt["executables"][0] = json!({"name":"false","path":path,"sha256":hash});
         assert!(verify_executables(&declaration, &receipt).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_digest_counts_only_files_that_the_user_can_run_as_vis_does() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("vis-digest-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("tool");
+        fs::write(&file, "x").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        let plain = tree_digest(&dir).unwrap();
+        // A group execute bit alone does not let the owner run the file.
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o654)).unwrap();
+        let group = tree_digest(&dir).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o744)).unwrap();
+        let owner = tree_digest(&dir).unwrap();
+        // Root may run a file with any execute bit, as Files/isExecutable says.
+        if unsafe { libc::geteuid() } != 0 {
+            assert_eq!(plain, group);
+        }
+        assert_ne!(plain, owner);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

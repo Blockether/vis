@@ -2,7 +2,10 @@ import { closeStorage, storagePort } from "./storage.js";
 import { remoteResponse } from "./route.js";
 
 const workers = navigator.serviceWorker;
-let engine, alive, release, pulse, pending = 0;
+let engine, alive, release, pulse, owner, pending = 0;
+// Event streams that the owner page can read without the HTTP router.
+const streams = ["/v1/events", "/v1/attach"];
+const engineKey = "vis-gateway-engine";
 
 workers?.addEventListener("message", ({source, data, ports:[port]}) => {
   if (!port || source !== workers.controller || data?.type !== "vis-route") return;
@@ -41,7 +44,7 @@ export function openEvents(path, options) {
   const signal = engine && AbortSignal.any([alive.signal, ...(options?.signal ? [options.signal] : [])]);
   const request = new Request(new URL(path, location.href), {...options, ...(signal ? {signal} : {})});
   const url = new URL(request.url);
-  if (url.origin !== location.origin || url.pathname !== "/v1/events" || request.method !== "GET") {
+  if (url.origin !== location.origin || !streams.includes(url.pathname) || request.method !== "GET") {
     throw new TypeError("Select the local gateway event stream.");
   }
   if (!engine) return fetch(request);
@@ -51,8 +54,18 @@ export function openEvents(path, options) {
 }
 
 function openEngine(script) {
-  const worker = new Worker(script, {type:"module"});
-  worker.onmessage = ({data}) => {
+  const port = connectEngine(script);
+  const worker = {
+    postMessage: (data, transfer) => port.postMessage(data, transfer),
+    terminate() {
+      if (port.terminate) return port.terminate();
+      // A shared gateway can serve a later document. Close it only on purpose.
+      port.postMessage({type:"vis-close", token:owner});
+      port.close();
+      forgetEngine();
+    },
+  };
+  port.onmessage = ({data}) => {
     if (worker !== engine) return;
     pending += data;
     if (pending && pulse === undefined) {
@@ -63,6 +76,22 @@ function openEngine(script) {
     }
   };
   return worker;
+}
+
+// Where the browser keeps a SharedWorker after its last document unloads, a
+// reload of this tab finds the same gateway and its running turns.
+function connectEngine(script) {
+  if (typeof SharedWorker !== "function") return new Worker(script, {type:"module"});
+  let name;
+  try {
+    name = sessionStorage.getItem(engineKey) ?? crypto.randomUUID();
+    sessionStorage.setItem(engineKey, name);
+  } catch { name = crypto.randomUUID(); }
+  return new SharedWorker(script, {type:"module", name, extendedLifetime:true}).port;
+}
+
+function forgetEngine() {
+  try { sessionStorage.removeItem(engineKey); } catch { /* The next name is random. */ }
 }
 
 function problem(code, message) {
@@ -88,7 +117,9 @@ function send(worker, data, ports = [], timeout = 10_000) {
 
 /** Drain or park active turns before the caller reloads the document. */
 export async function prepareReload(token, options) {
-  return (await import("./page-update.js")).prepareReload(handoff, problem, token, options);
+  await (await import("./page-update.js")).prepareReload(handoff, problem, token, options);
+  // The next document loads a new gateway script. Do not keep the drained one.
+  stopEngine();
 }
 
 function handoff(token) {
@@ -148,5 +179,6 @@ async function launch(token, durable, provider, runtimePort, update) {
   }
   const ports = durable ? [storagePort()] : [];
   if (runtimePort) ports.push(runtimePort);
+  owner = token;
   await send(engine, { type: "vis-start", token, provider }, ports);
 }

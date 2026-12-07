@@ -125,6 +125,16 @@ fn replace_text(text: &str, values: &BTreeMap<String, String>) -> String {
     result
 }
 
+// Built-in placeholders fill requests only. A reply can name `${workspace}`
+// as text, for example in the manual.
+fn recorded(values: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    values
+        .iter()
+        .filter(|(name, _)| !name.starts_with("${"))
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect()
+}
+
 fn remap_json(value: &mut Value, values: &BTreeMap<String, String>) {
     match value {
         Value::String(text) => *text = replace_text(text, values),
@@ -330,7 +340,7 @@ fn execute(
                 } else {
                     Err("exchange did not return the recorded status".into())
                 };
-                remap_json(&mut expected, &values);
+                remap_json(&mut expected, &recorded(&values));
                 // Keep known handles distinct from unrelated IDs that the normalizer
                 // would otherwise replace with the same generic UUID placeholder.
                 let mut handles = BTreeMap::new();
@@ -473,6 +483,17 @@ mod tests {
         let wrong_owner = demo(201, "sdk-lease/another");
         assert!(wrong_owner.contains("at /body/json/owner"));
         assert!(wrong_owner.ends_with("1 match, 1 diff, 0 blocked\n"));
+    }
+
+    #[test]
+    fn replies_keep_built_in_placeholder_text() {
+        let values = BTreeMap::from([
+            ("${workspace}".to_owned(), "/shadow/workspace".to_owned()),
+            ("captured".to_owned(), "live".to_owned()),
+        ]);
+        let mut reply = json!({"text":"Use ${workspace} in captured"});
+        remap_json(&mut reply, &recorded(&values));
+        assert_eq!(reply["text"], "Use ${workspace} in live");
     }
 
     #[test]

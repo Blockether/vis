@@ -463,6 +463,17 @@ impl ApiError {
     }
 
     /// Use a safe message instead of the original diagnostic. Extras must also be safe.
+    /// As the SDK routes do: a View refusal keeps its reason as `invalid-request`.
+    pub(crate) fn sdk_view_refusal(mut self) -> Self {
+        if matches!(
+            self.kind,
+            "vis/view-invalid-patch" | "vis/view-invalid-live-view"
+        ) {
+            self.kind = "invalid-request";
+        }
+        self
+    }
+
     pub fn public(mut self, safe_message: impl Into<String>) -> Self {
         self.message = safe_message.into();
         self.extra("is_public", Value::Bool(true))

@@ -394,14 +394,20 @@ pub(crate) fn url(host: &str, port: u16) -> String {
     }
 }
 
-pub(crate) fn reachable_addresses(host: &str, port: u16) -> Vec<String> {
+fn tailscale(ip: std::net::Ipv4Addr) -> bool {
+    let [a, b, _, _] = ip.octets();
+    a == 100 && (64..=127).contains(&b)
+}
+
+/// Hosts worth a pairing link, in preference order: a concrete bind host only,
+/// else the interface addresses with Tailscale first, then the LAN, then the rest.
+pub(crate) fn candidate_hosts(host: &str) -> Vec<String> {
     if !wildcard(host) && !matches!(host, "127.0.0.1" | "localhost") {
-        return vec![url(host, port)];
+        return vec![host.to_owned()];
     }
     let mut ips = interface_ipv4();
     ips.sort_by_key(|ip| {
-        let [a, b, _, _] = ip.octets();
-        if a == 100 && (64..=127).contains(&b) {
+        if tailscale(*ip) {
             0
         } else if ip.is_private() {
             1
@@ -409,10 +415,20 @@ pub(crate) fn reachable_addresses(host: &str, port: u16) -> Vec<String> {
             2
         }
     });
-    let mut addresses: Vec<_> = ips
+    ips.into_iter().map(|ip| ip.to_string()).collect()
+}
+
+/// The Tailscale (100.64/10) addresses of the live interfaces.
+pub(crate) fn tailscale_hosts() -> Vec<String> {
+    interface_ipv4()
         .into_iter()
-        .map(|ip| url(&ip.to_string(), port))
-        .collect();
+        .filter(|ip| tailscale(*ip))
+        .map(|ip| ip.to_string())
+        .collect()
+}
+
+pub(crate) fn reachable_addresses(host: &str, port: u16) -> Vec<String> {
+    let mut addresses: Vec<_> = candidate_hosts(host).iter().map(|h| url(h, port)).collect();
     if wildcard(host) {
         addresses.push(url(DEFAULT_HOST, port));
     }
@@ -761,8 +777,11 @@ pub(crate) async fn serve(options: Options) -> io::Result<()> {
                                 let _ = gateway.services().extensions.reload(None).await;
                             }
                             let mut scheduler = vis_core::automation::Scheduler::default();
+                            let mut awake = crate::awake::Awake::default();
                             loop {
-                                let wait = scheduler.pass(&gateway).await.map_or(1000, |pass| {
+                                let pass = scheduler.pass(&gateway).await;
+                                awake.set(pass.as_ref().is_ok_and(|pass| pass.running));
+                                let wait = pass.map_or(1000, |pass| {
                                     automation_busy.set(pass.keep_awake);
                                     pass.sleep_ms
                                 });

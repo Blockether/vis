@@ -81,6 +81,16 @@ pub struct RetryPolicy {
     pub budget_ms: u64,
     pub respect_retry_after: bool,
     pub fallback_on_rate_limit: bool,
+    /// The circuit breaker options of the `router:` block.
+    pub breaker: router::Breaker,
+    /// `router.transient_status_codes`: the HTTP statuses that may try again or
+    /// another provider. `None` keeps the built-in classification.
+    pub transient_status_codes: Option<Vec<u16>>,
+    /// `router.budget`: spend limits of this gateway process, as in Vis.
+    pub max_tokens: Option<u64>,
+    pub max_cost: Option<f64>,
+    /// `router.tokens.pricing`: rates per model name that replace the catalog rates.
+    pub pricing: Option<Value>,
 }
 
 impl Default for RetryPolicy {
@@ -90,6 +100,11 @@ impl Default for RetryPolicy {
             budget_ms: TRANSIENT_BUDGET,
             respect_retry_after: true,
             fallback_on_rate_limit: true,
+            breaker: router::Breaker::default(),
+            transient_status_codes: None,
+            max_tokens: None,
+            max_cost: None,
+            pricing: None,
         }
     }
 }
@@ -110,6 +125,57 @@ impl RetryPolicy {
         if let Some(fallback) = config["is_fallback_provider"].as_bool() {
             self.fallback_on_rate_limit = fallback;
         }
+        self
+    }
+
+    /// The verdict of `router.transient_status_codes` on a failure with an HTTP
+    /// status other than a rate limit. `None` when the option is absent.
+    fn configured_transient(&self, class: &Classification) -> Option<bool> {
+        let codes = self.transient_status_codes.as_ref()?;
+        let status = class.status?;
+        (class.category != Category::RateLimited).then(|| codes.contains(&status))
+    }
+
+    /// A failure that counts toward the circuit breaker of its provider.
+    fn transient(&self, class: &Classification) -> bool {
+        self.configured_transient(class).unwrap_or(matches!(
+            class.category,
+            Category::TransportDrop
+                | Category::ConnectTimeout
+                | Category::UpstreamTimeout
+                | Category::GatewayUnavailable
+                | Category::StreamInterrupted
+        ))
+    }
+
+    /// Read the other keys of the validated gateway `router:` block.
+    #[must_use]
+    pub fn router(mut self, router: &Value) -> Self {
+        self.breaker = self.breaker.overlay(router);
+        if let Some(codes) = router
+            .get("transient_status_codes")
+            .and_then(Value::as_array)
+        {
+            self.transient_status_codes = Some(
+                codes
+                    .iter()
+                    .filter_map(Value::as_u64)
+                    .filter_map(|n| u16::try_from(n).ok())
+                    .collect(),
+            );
+        }
+        self.pricing = router
+            .get("tokens")
+            .and_then(|t| t.get("pricing"))
+            .filter(|p| p.is_object())
+            .cloned();
+        let budget = router.get("budget");
+        self.max_tokens = budget
+            .and_then(|b| b.get("max_tokens"))
+            .and_then(Value::as_u64);
+        self.max_cost = budget
+            .and_then(|b| b.get("max_cost"))
+            .and_then(Value::as_f64);
         self
     }
 
@@ -235,6 +301,9 @@ struct Driver {
     observer: Rc<dyn Observer>,
     timeouts: Timeouts,
     retry: RetryPolicy,
+    /// Tokens and cost of the accepted responses of this process, for `router.budget`.
+    /// Shared with the project-scoped drivers, so the budget covers the process.
+    spend: Rc<RefCell<(u64, f64)>>,
 }
 
 /// The options of a driver that is not shared yet. Only `ModelDriverBuilder::build` makes a
@@ -274,6 +343,7 @@ impl ModelDriverBuilder {
     }
 
     pub fn with_retry_policy(mut self, policy: RetryPolicy) -> Self {
+        self.0.health = RefCell::new(Health::new(policy.breaker));
         self.0.retry = policy;
         self
     }
@@ -332,6 +402,7 @@ impl ModelDriver {
             observer: Rc::new(()),
             timeouts: Timeouts::default(),
             retry: RetryPolicy::default(),
+            spend: Rc::new(RefCell::new((0, 0.0))),
         })
     }
 
@@ -366,6 +437,7 @@ impl ModelDriver {
         if let Some(store) = self.0.threads.borrow().store() {
             driver = driver.with_thread_store(store);
         }
+        driver.0.spend = self.0.spend.clone();
         driver.build()
     }
 
@@ -802,6 +874,15 @@ impl ModelDriver {
     }
 
     async fn run(&self, call: &CallRequest, slot: &Slot) -> Result<FinalResponse, Failed> {
+        if let Some(message) = self.budget_spent() {
+            return Err(self.failed(
+                Evidence {
+                    message,
+                    ..Evidence::default()
+                },
+                "budget_exhausted",
+            ));
+        }
         let config = self.config();
         let mut fleet = self.fleet();
         for p in &mut fleet {
@@ -889,21 +970,25 @@ impl ModelDriver {
             {
                 Ok(mut reply) => {
                     reply.continuation.routing_trace = trace;
+                    self.spent(model, reply.usage.as_ref());
                     return Ok(reply);
                 }
                 Err(failed) => {
                     let class = &failed.class;
+                    let configured = self.0.retry.configured_transient(class);
                     if failed.failure.reached_output
                         || (class.category == Category::RateLimited
                             && !self.0.retry.fallback_on_rate_limit)
-                        || matches!(
-                            class.category,
-                            Category::ContentFiltered
-                                | Category::ContextLengthExceeded
-                                | Category::OutputBudgetExhausted
-                                | Category::InvalidRequest
-                                | Category::ToolSchemaUnsupported
-                        )
+                        || configured == Some(false)
+                        || configured.is_none()
+                            && matches!(
+                                class.category,
+                                Category::ContentFiltered
+                                    | Category::ContextLengthExceeded
+                                    | Category::OutputBudgetExhausted
+                                    | Category::InvalidRequest
+                                    | Category::ToolSchemaUnsupported
+                            )
                     {
                         return Err(failed);
                     }
@@ -1053,7 +1138,8 @@ impl ModelDriver {
             Admission::Ready => false,
             Admission::Trial => true,
             Admission::WaitUntil(time)
-                if !has_standby && time.saturating_sub(start) <= router::MAX_ROUTE_WAIT_MS =>
+                if !has_standby
+                    && time.saturating_sub(start) <= self.0.retry.breaker.max_wait_ms =>
             {
                 self.notice(call, id, id, &self.cooling(), 0, time.saturating_sub(start));
                 self.0.timer.sleep_ms(time.saturating_sub(start)).await;
@@ -1294,17 +1380,15 @@ impl ModelDriver {
                     now,
                     failed.class.retry_after_ms.unwrap_or(1000),
                 );
-            } else if matches!(
-                category,
-                Category::TransportDrop
-                    | Category::ConnectTimeout
-                    | Category::UpstreamTimeout
-                    | Category::GatewayUnavailable
-                    | Category::StreamInterrupted
-            ) {
+            } else if self.0.retry.transient(&failed.class) {
                 self.0.health.borrow_mut().transient_failure(id, now);
             }
-            if !failed.class.retryable || call.attempt > 0 {
+            let retryable = self
+                .0
+                .retry
+                .configured_transient(&failed.class)
+                .unwrap_or(failed.class.retryable);
+            if !retryable || call.attempt > 0 {
                 return Err(failed);
             }
             let code = failed.failure.code.as_deref();
@@ -1362,6 +1446,41 @@ impl ModelDriver {
             },
             "rate-limited",
         )
+    }
+
+    /// As in Vis (`budget-check!`): refuse a call when `router.budget` is spent.
+    fn budget_spent(&self) -> Option<&'static str> {
+        let (tokens, cost) = *self.0.spend.borrow();
+        let policy = &self.0.retry;
+        if policy.max_tokens.is_some_and(|max| tokens >= max) {
+            return Some("Token budget exhausted");
+        }
+        if policy.max_cost.is_some_and(|max| cost >= max) {
+            return Some("Cost budget exhausted");
+        }
+        None
+    }
+
+    /// Count the tokens and the priced cost of one accepted response.
+    fn spent(&self, model: &Model, usage: Option<&vis_providers::canonical::Usage>) {
+        let Some(usage) = usage else {
+            return;
+        };
+        let configured = self
+            .0
+            .retry
+            .pricing
+            .as_ref()
+            .and_then(|p| p.get(&model.name));
+        let cost = configured
+            .or(model.pricing.as_ref())
+            .and_then(|rates| crate::pricing::price(rates, usage))
+            .map_or(0.0, crate::pricing::Breakdown::total);
+        let mut spend = self.0.spend.borrow_mut();
+        spend.0 = spend
+            .0
+            .saturating_add(usage.input.saturating_add(usage.output));
+        spend.1 += cost;
     }
 
     fn failed(&self, evidence: Evidence<'_>, code: &str) -> Failed {

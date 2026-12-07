@@ -1,8 +1,10 @@
 //! Session Views and global Apps. The host supplies storage and guest calls.
 
 mod extension;
+mod faults;
 mod materialize;
 mod operator;
+mod surfaces;
 mod worker;
 mod worker_input;
 pub use worker::{WorkerListener, WorkerViews};
@@ -376,9 +378,52 @@ pub struct ViewRegistry {
     entries: RefCell<BTreeMap<String, EntryRef>>,
     watches: RefCell<BTreeMap<String, Watch>>,
     secrets: RefCell<SecretVault>,
+    app_settings: RefCell<Vec<vis_config::SettingSpec>>,
 }
 
 impl ViewRegistry {
+    /// The settings of the session apps that a reader saw, in first-seen order.
+    pub(crate) fn app_settings(&self) -> Vec<vis_config::SettingSpec> {
+        self.app_settings.borrow().clone()
+    }
+
+    /// `views` as a reader gets them. A session app gains its effective `surfaces`
+    /// and, when it has a key, its `settings_key`; its own settings exist from then
+    /// on. A global app and any other view pass through.
+    pub(crate) async fn shown(&self, gw: &Gateway, mut views: Vec<Value>) -> Vec<Value> {
+        let mut specs = Vec::new();
+        for view in views.iter().filter(|v| surfaces::applies(v)) {
+            if let Some(key) = surfaces::settings_key(view) {
+                specs.extend(surfaces::specs(&key, view));
+            }
+        }
+        self.register_app_settings(&specs);
+        // An unreadable configuration leaves the declared surfaces.
+        let values = crate::routes::settings::global_values(gw, &specs)
+            .await
+            .unwrap_or_default();
+        for view in views.iter_mut().filter(|v| surfaces::applies(v)) {
+            surfaces::decorate(view, &values);
+        }
+        views
+    }
+
+    /// Registering again replaces the label and the default; a stored value stays.
+    fn register_app_settings(&self, specs: &[vis_config::SettingSpec]) {
+        let mut known = self.app_settings.borrow_mut();
+        for spec in specs {
+            match known.iter_mut().find(|row| row.id == spec.id) {
+                Some(row) => *row = spec.clone(),
+                None => known.push(spec.clone()),
+            }
+        }
+    }
+
+    /// One view as a reader gets it. See [`Self::shown`].
+    pub(crate) async fn shown_one(&self, gw: &Gateway, view: Value) -> Value {
+        self.shown(gw, vec![view]).await.pop().unwrap_or_default()
+    }
+
     fn stash_secrets(&self, values: Vec<(String, String)>) {
         let mut vault = self.secrets.borrow_mut();
         vault.0.extend(values);
@@ -489,21 +534,13 @@ impl ViewRegistry {
                     && (view["is_archived"] == true) == archived
                     && placement.is_none_or(|p| view["placement"] == p)
             })
-            .map(|e| {
-                let mut view = e.picture();
-                if summary
-                    && e.is_app()
-                    && let Some(fields) = view.as_object_mut()
-                {
-                    for field in ["nodes", "log", "submissions", "agent_note"] {
-                        fields.shift_remove(field);
-                    }
-                    fields.insert("is_summary".into(), json!(true));
-                }
-                view
-            })
+            .map(|e| e.picture())
             .collect::<Vec<_>>();
         rows.sort_by_key(|v| v["created_at"].as_u64().unwrap_or(0));
+        let mut rows = self.shown(gw, rows).await;
+        if summary {
+            rows.iter_mut().for_each(summarize);
+        }
         Ok(rows)
     }
 
@@ -550,6 +587,18 @@ impl ViewRegistry {
     }
 }
 
+/// An app without its body: view.json `live_view_summary`.
+fn summarize(view: &mut Value) {
+    let app = view.get("placement").and_then(Value::as_str) == Some("attachment");
+    let Some(fields) = view.as_object_mut().filter(|_| app) else {
+        return;
+    };
+    for field in ["nodes", "log", "submissions", "agent_note"] {
+        fields.shift_remove(field);
+    }
+    fields.insert("is_summary".into(), json!(true));
+}
+
 pub(crate) fn id(gw: &Gateway) -> Result<String, ApiError> {
     gw.ports()
         .random
@@ -557,7 +606,13 @@ pub(crate) fn id(gw: &Gateway) -> Result<String, ApiError> {
         .ok_or_else(|| ApiError::new(500, "internal-error", "Cannot generate a View ID."))
 }
 
-async fn publish(gw: &Gateway, entry: &Entry, kind: Kind, body: Value) -> Result<(), ApiError> {
+async fn publish(gw: &Gateway, entry: &Entry, kind: Kind, mut body: Value) -> Result<(), ApiError> {
+    // An opened app carries the surfaces that the settings of the person give it.
+    if kind == Kind::ViewOpen
+        && let Some(view) = body.get_mut("view")
+    {
+        *view = gw.views().shown_one(gw, view.take()).await;
+    }
     publish_at(
         &*gw.services().events,
         entry,

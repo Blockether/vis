@@ -51,7 +51,7 @@ syntax. `Raw` commands preserve the exact arguments for their owner to parse.
 | `gateway start` | Native foreground daemon | Host |
 | `gateway status`, `gateway stop [--if-idle]` | Native discovery and HTTP; no signal escalation | Host |
 | `gateway tui`, `gateway desktop` | Raw argv; discover, start, lease, run child | Host |
-| `gateway pair` and `gateway start --pair` / `--advertise` | Pairing link; no terminal QR | Pairing and web |
+| `gateway pair` and `gateway start --pair` / `--advertise` | Native: pairing link, reachable hosts, router hint and terminal QR; a loopback bind is refused with a restart command | Pairing and web |
 | `web` | Launch an installed web app; no bundle download | Web bundle and browser launcher |
 | `stdio` | Owned SDK transport | Host |
 | `-p`, `--print` | Stream one turn over the gateway, with `--json`, `--code`, `--json-schema`, `--toggles` and `--trajectory`. The trace streams and `--reasoning-effort` are not available | Engine |
@@ -68,7 +68,7 @@ syntax. `Raw` commands preserve the exact arguments for their owner to parse.
 | `extension list`, `install`, `remove`, `sync`, `versions`, `update`, `rollback` | Native package store on macOS and Linux | Extension package host |
 | `mcp add`, `add-json`, `get`, `list`, `remove`, `test` | Native. `local` writes `.vis/config.yml` and `project` writes `.mcp.json`, as `claude mcp` does; the other scopes use the gateway | MCP host |
 | `mcp serve` | Native: MCP over stdio with the tool of the selected runtime; each call runs a block in one session (`POST /v1/sessions/:sid/run`) | MCP host |
-| `mcp add-from-claude-desktop` | Not implemented | MCP host |
+| `mcp add-from-claude-desktop` | Native: reads `claude_desktop_config.json` of Claude Desktop under `HOME` (`APPDATA` on Windows). In a terminal, you select the servers by number; without a terminal, all servers are imported. A used name gets the suffix `_1`. `local` and `project` write the files; the other scopes use the gateway | MCP host |
 | `mcp enable`, `disable`, `start`, `kill`, `auth-start`, `auth-complete`, `auth-poll`, `auth-cancel`, `auth-logout` | Native client over HTTP | MCP host |
 
 Use `extension install SOURCE --trust --save` to save a Git commit or a local
@@ -167,7 +167,7 @@ Batch Parakeet, Piper and Pocket have a Sherpa path. The direct decision runner 
 - The native process still needs the worker/extension startup phases and
   runtime configuration, service lease cleanup, and scheduler wakeups from
   their owners. With `--pair`, a foreground gateway prints a `vis://gateway`
-  link. `--advertise` (or `VIS_GATEWAY_ADVERTISE`) can give a public proxy URL.
+  link and its terminal QR code. `--advertise` (or `VIS_GATEWAY_ADVERTISE`) can give a public proxy URL.
   Treat the pairing link as a credential. Do not copy it to logs or tickets.
 - `web` uses an external Companion build at `VIS_WEB_DIR` or `vis-web` next to
   the engine. A remote gateway can serve its own build. The engine includes

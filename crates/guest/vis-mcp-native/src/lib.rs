@@ -1,11 +1,13 @@
 //! MCP I/O over supplied host transports. This crate does not select TLS or a jail.
 
+mod features;
 mod http;
 mod params;
 mod stateless;
-pub use http::HttpMcp;
+pub use http::{HttpMcp, Prover};
 pub mod stdio;
 
+use features::Features;
 use serde_json::{Value, json};
 use std::{cell::Cell, future::poll_fn, rc::Rc, task::Poll};
 use vis_core::mcp::rpc::invalid_response as invalid;
@@ -16,10 +18,40 @@ use vis_core::{
     services::ApiFuture,
 };
 
+/// The value of the parameter `key` of a `WWW-Authenticate` header, quoted or not
+/// (RFC 6750 section 3). The key must start the header or follow a blank or a comma.
+pub fn challenge_param(header: &str, key: &str) -> Option<String> {
+    let lower = header.to_ascii_lowercase();
+    let key = key.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(found) = lower.get(from..)?.find(&key) {
+        let start = from.checked_add(found)?;
+        from = start.checked_add(1)?;
+        let before = header.get(..start)?.chars().next_back();
+        if before.is_some_and(|c| !c.is_whitespace() && c != ',') {
+            continue;
+        }
+        let rest = header.get(start.checked_add(key.len())?..)?.trim_start();
+        let Some(rest) = rest.strip_prefix('=') else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let value = match rest.strip_prefix('"') {
+            Some(quoted) => quoted.split('"').next()?,
+            None => rest.split([' ', '\t', ',']).next()?,
+        };
+        if !value.is_empty() {
+            return Some(value.into());
+        }
+    }
+    None
+}
+
 const PROTOCOL: &str = "2025-11-25";
 const WIRE_LIMIT: usize = 4 * 1024 * 1024;
 
 trait Rpc {
+    fn features(&self) -> &Features;
     fn send<'a>(&'a self, method: &'a str, params: Value, answer: bool) -> ApiFuture<'a, Value>;
     fn send_with_input<'a>(
         &'a self,
@@ -47,13 +79,13 @@ trait Rpc {
 /// stateless annotation for a modern server.
 fn frame(
     next: &Cell<u64>,
-    modern: bool,
+    modern: Option<&Features>,
     method: &str,
     params: Value,
     answer: bool,
 ) -> Result<(Option<u64>, Value), ApiError> {
-    let params = if modern {
-        stateless::annotate(params)?
+    let params = if let Some(features) = modern {
+        stateless::annotate(params, features)?
     } else {
         params
     };
@@ -100,9 +132,37 @@ impl Connection for Connected {
         params: Value,
         input: Option<&'a dyn CallInput>,
     ) -> ApiFuture<'a, Value> {
-        match self.rpc.stateless() {
-            Some(client) => Box::pin(client.call(&self.rpc, method, params, input)),
-            None => self.rpc.send_with_input(method, params, input),
+        Box::pin(async move {
+            if let Some(roots) = input.and_then(CallInput::roots) {
+                self.use_roots(roots).await;
+            }
+            match self.rpc.stateless() {
+                Some(client) => client.call(&self.rpc, method, params, input).await,
+                None => self.rpc.send_with_input(method, params, input).await,
+            }
+        })
+    }
+}
+
+impl Connected {
+    /// Make `roots` the roots of the connection for the call that follows. A
+    /// server of an older revision reads them with `roots/list` when it wants,
+    /// so it hears that the list changed. A stateless server asks in the call.
+    async fn use_roots(&self, roots: Vec<Value>) {
+        let features = self.rpc.features();
+        let Some(asked) = features.set_roots(roots) else {
+            return;
+        };
+        if self.rpc.stateless().is_none() {
+            // A failed notification does not stop the call: the call reports
+            // a broken transport itself.
+            let changed = self
+                .rpc
+                .send("notifications/roots/list_changed", Value::Null, false)
+                .await;
+            if asked && changed.is_ok() {
+                features.await_read().await;
+            }
         }
     }
 }
@@ -112,30 +172,38 @@ async fn initialize(rpc: Rc<dyn Rpc>) -> Result<Rc<dyn Connection>, ApiError> {
     connect_initialized(rpc, info).await
 }
 
-fn initialize_parameters() -> Value {
-    json!({"protocolVersion":PROTOCOL,"capabilities":{"elicitation":{"form":{}}},"clientInfo":{"name":"vis","version":"0.1.0"}})
+fn initialize_parameters(features: &Features) -> Value {
+    json!({"protocolVersion":PROTOCOL,"capabilities":features.capabilities(),"clientInfo":{"name":"vis","version":"0.1.0"}})
 }
 
-/// An unsolicited request has no person who can answer it.
-fn unsolicited(frame: &Value) -> Option<Value> {
-    let method = frame["method"].as_str()?;
-    let id = &frame["id"];
-    if !(id.is_string() || id.is_number()) || frame["jsonrpc"] != "2.0" {
+/// An unsolicited request has no person who can answer it. The roots of the
+/// connection answer `roots/list` when the client declared roots.
+fn unsolicited(frame: &Value, features: &Features) -> Option<Value> {
+    let method = frame.get("method")?.as_str()?;
+    let id = frame.get("id")?;
+    if !(id.is_string() || id.is_number())
+        || frame.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
+    {
         return None;
     }
-    let mut reply = json!({"jsonrpc":"2.0","id":id});
-    match method {
-        "elicitation/create" => reply["result"] = json!({"action":"cancel"}),
-        "ping" => reply["result"] = json!({}),
-        _ => {
-            reply["error"] = json!({"code":-32601,"message":format!("Method not found: {method}")})
+    let result = match method {
+        features::ELICITATION => Some(json!({"action":"cancel"})),
+        features::SAMPLING if features.declares(method) => {
+            return Some(features::refused_sampling(id));
         }
-    }
-    Some(reply)
+        features::ROOTS => features.read_roots(),
+        "ping" => Some(json!({})),
+        _ => None,
+    };
+    Some(result.map_or_else(
+        || json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":format!("Method not found: {method}")}}),
+        |result| json!({"jsonrpc":"2.0","id":id,"result":result}),
+    ))
 }
 
 async fn initial_request(rpc: &dyn Rpc) -> Result<Value, ApiError> {
-    rpc.send("initialize", initialize_parameters(), true).await
+    rpc.send("initialize", initialize_parameters(rpc.features()), true)
+        .await
 }
 
 async fn connect_initialized(

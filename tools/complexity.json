@@ -1,13 +1,13 @@
 {
   "vis-agent": {
-    "files": 20,
-    "loc": 5217,
-    "branches": 1118
+    "files": 19,
+    "loc": 5040,
+    "branches": 1081
   },
   "vis-cli": {
     "files": 3,
-    "loc": 3381,
-    "branches": 191
+    "loc": 3384,
+    "branches": 192
   },
   "vis-codec": {
     "files": 8,
@@ -16,8 +16,8 @@
   },
   "vis-config": {
     "files": 8,
-    "loc": 2163,
-    "branches": 499
+    "loc": 2177,
+    "branches": 501
   },
   "vis-contract": {
     "files": 4,
@@ -25,9 +25,9 @@
     "branches": 28
   },
   "vis-core": {
-    "files": 99,
-    "loc": 30238,
-    "branches": 6062
+    "files": 101,
+    "loc": 31051,
+    "branches": 6219
   },
   "vis-engine": {
     "files": 20,
@@ -41,17 +41,17 @@
   },
   "vis-events-native": {
     "files": 2,
-    "loc": 723,
+    "loc": 724,
     "branches": 149
   },
   "vis-gateway": {
-    "files": 139,
-    "loc": 43253,
-    "branches": 8329
+    "files": 146,
+    "loc": 45679,
+    "branches": 8853
   },
   "vis-golden": {
     "files": 7,
-    "loc": 2644,
+    "loc": 2651,
     "branches": 775
   },
   "vis-guest": {
@@ -90,14 +90,14 @@
     "branches": 651
   },
   "vis-mcp-native": {
-    "files": 6,
-    "loc": 1898,
-    "branches": 376
+    "files": 7,
+    "loc": 2278,
+    "branches": 461
   },
   "vis-model": {
     "files": 11,
-    "loc": 3358,
-    "branches": 503
+    "loc": 3459,
+    "branches": 512
   },
   "vis-policy": {
     "files": 4,
@@ -106,8 +106,8 @@
   },
   "vis-providers": {
     "files": 21,
-    "loc": 8270,
-    "branches": 1477
+    "loc": 8330,
+    "branches": 1480
   },
   "vis-providers-native": {
     "files": 16,
@@ -146,7 +146,7 @@
   },
   "xtask": {
     "files": 13,
-    "loc": 3562,
-    "branches": 728
+    "loc": 3572,
+    "branches": 729
   }
 }

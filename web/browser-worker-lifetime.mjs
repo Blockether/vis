@@ -27,40 +27,59 @@ function checkStream(name, state, tid) {
 
 await withHost(async ({ browser, token, calls, waiting, start, gateway, session, turn, end }) => {
   assert.equal(await start(), null);
-  const open = async (name, sid, tid, direct) => browser.evaluate(`(async () => {
+  // Fetch and owner streams read /v1/events. An attach stream opens /v1/attach in
+  // the owner page and attaches the session through the HTTP router.
+  const open = async (name, sid, tid, mode) => browser.evaluate(`(async () => {
     const {openEvents} = await import('/page.js');
-    const start = ${direct} ? openEvents : fetch;
+    const headers = {authorization: 'Bearer ${token}', 'x-vis-protocol': '${protocol}'};
+    const attach = ${JSON.stringify(mode)} === 'attach';
+    const start = ${JSON.stringify(mode)} === 'fetch' ? fetch : openEvents;
     const abort = new AbortController();
-    const response = await start('/v1/events?sids=${sid}&replay=full', {
-      signal: abort.signal,
-      headers: {authorization: 'Bearer ${token}', 'x-vis-protocol': '${protocol}', accept: 'text/event-stream'},
+    const response = await start(attach ? '/v1/attach' : '/v1/events?sids=${sid}&replay=full', {
+      signal: abort.signal, headers: {...headers, accept: 'text/event-stream'},
     });
     if (!response.ok) return response.status;
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-    const state = window[${JSON.stringify(name)}] = {items: [], done: false, close: () => { abort.abort(); return reader.cancel().catch(() => {}); }};
+    const state = window[${JSON.stringify(name)}] = {tid: ${JSON.stringify(tid)}, items: [], done: false,
+      close: () => { abort.abort(); return reader.cancel().catch(() => {}); }};
+    let buffer = '';
+    async function next() {
+      for (;;) {
+        const at = buffer.indexOf('\\n\\n');
+        if (at >= 0) {
+          const line = buffer.slice(0, at).split('\\n').find(row => row.startsWith('data: '));
+          buffer = buffer.slice(at + 2);
+          if (line) return JSON.parse(line.slice(6));
+          continue;
+        }
+        const {value, done} = await reader.read();
+        if (done) return;
+        buffer += value;
+      }
+    }
+    if (attach) {
+      const ready = await next();
+      if (ready?.type !== 'stream.ready') throw new Error('No attach stream: ' + JSON.stringify(ready));
+      const joined = await fetch('/v1/attach/' + encodeURIComponent(ready.stream_id), {method: 'POST',
+        headers: {...headers, 'content-type': 'application/json'},
+        body: JSON.stringify({attach: [{session_id: '${sid}', attach_id: 1}]})});
+      if (joined.status !== 200) throw new Error('Attach refused: ' + joined.status);
+    }
     state.finish = (async () => {
-      let buffer = '';
       try {
         for (;;) {
-          const {value, done} = await reader.read();
-          if (done) { state.error = 'The stream ended before the turn settled.'; return; }
-          buffer += value;
-          for (let at; (at = buffer.indexOf('\\n\\n')) >= 0;) {
-            const line = buffer.slice(0, at).split('\\n').find(row => row.startsWith('data: '));
-            buffer = buffer.slice(at + 2);
-            if (!line) continue;
-            const row = JSON.parse(line.slice(6));
-            if (row.turn_id !== '${tid}') continue;
-            state.items.push(row);
-            if (${JSON.stringify(terminal)}.includes(row.type)) return;
-          }
+          const row = await next();
+          if (!row) { state.error = 'The stream ended before the turn settled.'; return; }
+          if (!row.turn_id) continue;
+          state.items.push(row);
+          if (row.turn_id === state.tid && ${JSON.stringify(terminal)}.includes(row.type)) return;
         }
       } catch (error) { state.error = String(error); }
       finally { state.done = true; abort.abort(); await reader.cancel().catch(() => {}); }
     })();
     return response.status;
   })()`);
-  const result = name => browser.evaluate(`${name}.finish.then(() => ({items:${name}.items, error:${name}.error}))`);
+  const result = name => browser.evaluate(`${name}.finish.then(() => ({items:${name}.items.filter(row => row.turn_id === ${name}.tid), error:${name}.error}))`);
   const held = async (sid, prompt) => {
     const tid = await turn(sid, prompt);
     await until(() => waiting.has(prompt), "The turn did not reach the provider.");
@@ -74,7 +93,7 @@ await withHost(async ({ browser, token, calls, waiting, start, gateway, session,
     const sid = await session("Router idle");
     const prompt = "Hold after an idle router";
     const tid = await held(sid, prompt);
-    assert.equal(await open("idle", sid, tid, false), 200);
+    assert.equal(await open("idle", sid, tid, "fetch"), 200);
     waiting.get(prompt)();
     await end(sid, tid, "completed");
     checkStream("idle Fetch stream", await result("idle"), tid);
@@ -86,8 +105,8 @@ await withHost(async ({ browser, token, calls, waiting, start, gateway, session,
     const sid = await session("Router hold");
     const prompt = "Hold a long turn through the HTTP router";
     const tid = await held(sid, prompt);
-    assert.equal(await open("raw", sid, tid, false), 200);
-    assert.equal(await open("owner", sid, tid, true), 200);
+    assert.equal(await open("raw", sid, tid, "fetch"), 200);
+    assert.equal(await open("owner", sid, tid, "owner"), 200);
     await sleep(hold * 1000);
     assert.equal(await browser.evaluate("raw.done"), false, "The browser closed the Fetch event stream.");
     assert.equal((await gateway("/readyz"))[0], 200, "The HTTP router did not survive the hold.");
@@ -102,8 +121,10 @@ await withHost(async ({ browser, token, calls, waiting, start, gateway, session,
 
   const sid = await session("Router lifetime");
   const prompt = "Hold through HTTP router replacement";
+  assert.equal(await open("attached", sid, null, "attach"), 200);
   const tid = await held(sid, prompt);
-  assert.equal(await open("direct", sid, tid, true), 200);
+  await browser.evaluate(`attached.tid = ${JSON.stringify(tid)}; void 0`);
+  assert.equal(await open("direct", sid, tid, "owner"), 200);
   await until(() => browser.evaluate("direct.items.some(row => row.type === 'turn.started')"), "No start event.");
   await browser.evaluate("window.oldRouter = navigator.serviceWorker.controller; void 0");
   if (!process.env.VIS_BROWSER) await browser.restartRouter();
@@ -130,9 +151,12 @@ await withHost(async ({ browser, token, calls, waiting, start, gateway, session,
   assert.equal((await gateway("/readyz"))[0], 200, "The new router did not find the live gateway.");
   waiting.get(prompt)();
   await end(sid, tid, "completed");
-  checkStream("owner stream across router replacement", await result("direct"), tid);
+  const [direct, attached] = [await result("direct"), await result("attached")];
+  checkStream("owner stream across router replacement", direct, tid);
+  checkStream("attach stream across router replacement", attached, tid);
+  assert.deepEqual(attached.items.map(row => row.seq), direct.items.map(row => row.seq), "The attach stream disagrees.");
   assert.equal(calls.get(prompt), 1, "The new router ran the admitted turn again.");
-  console.log(`${browser.version}: ${full ? "vis" : "vis-micro"}: idle ${idle}s, held ${hold}s, same turn and streams across router stop and replacement`);
+  console.log(`${browser.version}: ${full ? "vis" : "vis-micro"}: idle ${idle}s, held ${hold}s, same turn, events and attach streams across router stop and replacement`);
 }, {full, assets(req, res) {
   if (req.url !== "/router.js") return false;
   res.writeHead(200, {"content-type":"text/javascript", "cache-control":"no-store"});

@@ -11,7 +11,7 @@ pub mod yaml;
 
 pub use files::{
     Config, ConfigError, ConfigFiles, ConfigFuture, ConfigPaths, ConfigSources, FileEdit, FileSet,
-    MemoryConfigFiles, SESSION_SOURCES, Tier,
+    MemoryConfigFiles, SESSION_SOURCES, Tier, mcp_json_spec,
 };
 pub use providers::{Command, ConfiguredModel, ConfiguredProvider, ProviderConfig};
 pub use schema::{Problem, distribution_runtime, validate, validate_setting_value};

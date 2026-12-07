@@ -324,6 +324,9 @@ pub(crate) fn policy(raw: &Value, root: &Path, home: &Path, state: &Path) -> io:
             .as_str()
             .unwrap_or_default()
             .to_ascii_lowercase();
+        if entry["search"] == false {
+            policy.no_search.push(path.clone());
+        }
         if matches!(access.as_str(), "read-only" | "readonly" | "ro") {
             policy.read_only.push(path);
         } else {
@@ -334,4 +337,21 @@ pub(crate) fn policy(raw: &Value, root: &Path, home: &Path, state: &Path) -> io:
         policy.read_write.push(state);
     }
     Ok(policy)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_root_with_search_off_is_marked_no_search() {
+        let root = std::env::temp_dir();
+        let raw = serde_json::json!({"workspace":{"filesystem":[
+            {"id":"books","path":"/vis-books","access":"read-only","search":false},
+            {"id":"notes","path":"/vis-notes"}
+        ]}});
+        let policy = policy(&raw, &root, &root, &root.join("vis-state")).unwrap();
+        assert_eq!(policy.no_search, [PathBuf::from("/vis-books")]);
+        assert_eq!(policy.read_write[0], PathBuf::from("/vis-notes"));
+    }
 }

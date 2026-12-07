@@ -2,6 +2,7 @@
 
 mod archive;
 mod center;
+mod legacy;
 #[cfg(test)]
 mod proof;
 mod remote;
@@ -655,7 +656,12 @@ fn recover(container: &Path, catalog: &Path, id: &str) -> io::Result<()> {
     };
     let (previous, next, owner) = (version("previous")?, version("next")?, version("owner")?);
     let current = pointer(container, "current")?;
-    if current.as_deref() == next {
+    if current.as_deref() == next && legacy::abandoned(container, catalog, &row)? {
+        // The cutover record is missing: undo the switch and keep the old package.
+        point(container, &txn, "current", None)?;
+        point(container, &txn, ".sync-current", None)?;
+        discard(container, &txn, catalog, id, &row, next)
+    } else if current.as_deref() == next {
         finish(
             container,
             &txn,
@@ -665,32 +671,44 @@ fn recover(container: &Path, catalog: &Path, id: &str) -> io::Result<()> {
             owner,
         )
     } else if current.as_deref() == previous {
-        if let Some(next) = next {
-            let snapshot = container.join(next);
-            let identity = approval::identity(
-                &snapshot,
-                id,
-                row["runtime-version"]
-                    .as_str()
-                    .ok_or_else(|| bad("Invalid transaction runtime."))?,
-                row["runtime-digest"]
-                    .as_str()
-                    .ok_or_else(|| bad("Invalid transaction runtime digest."))?,
-            )?;
-            if catalog.exists() {
-                real_dir(catalog)?;
-                unlink(&approval::receipt_path(catalog, &identity))?;
-            }
-            if row["created"] == true && snapshot.exists() {
-                fs::remove_dir_all(snapshot)?;
-            }
-        }
-        fs::remove_dir_all(txn)
+        discard(container, &txn, catalog, id, &row, next)
     } else {
         Err(bad(
             "The active package changed during a transaction. No files replaced.",
         ))
     }
+}
+
+// Remove the approval and the created snapshot of an unfinished transaction.
+fn discard(
+    container: &Path,
+    txn: &Path,
+    catalog: &Path,
+    id: &str,
+    row: &Value,
+    next: Option<&str>,
+) -> io::Result<()> {
+    if let Some(next) = next {
+        let snapshot = container.join(next);
+        let identity = approval::identity(
+            &snapshot,
+            id,
+            row["runtime-version"]
+                .as_str()
+                .ok_or_else(|| bad("Invalid transaction runtime."))?,
+            row["runtime-digest"]
+                .as_str()
+                .ok_or_else(|| bad("Invalid transaction runtime digest."))?,
+        )?;
+        if catalog.exists() {
+            real_dir(catalog)?;
+            unlink(&approval::receipt_path(catalog, &identity))?;
+        }
+        if row["created"] == true && snapshot.exists() {
+            fs::remove_dir_all(snapshot)?;
+        }
+    }
+    fs::remove_dir_all(txn)
 }
 
 fn declared_entry<'a>(
@@ -906,6 +924,7 @@ struct InstallOptions<'a> {
     managed: bool,
     save: Option<&'a save::Save>,
     action: Option<&'static str>,
+    legacy: Option<legacy::Cutover<'a>>,
 }
 
 impl InstallHost<'_> {
@@ -933,6 +952,7 @@ impl InstallHost<'_> {
             managed,
             save,
             action,
+            legacy,
         } = options;
         let action = action.unwrap_or("Installed");
         let managed = managed || save.is_some();
@@ -987,6 +1007,13 @@ impl InstallHost<'_> {
             return Err(bad("The installation changed. Run the command again."));
         }
         let owner = pointer(&container, ".sync-current")?;
+        legacy::check_conflict(
+            legacy.as_ref(),
+            &container,
+            version,
+            previous.as_deref(),
+            owner.as_deref(),
+        )?;
         let mode = if git.is_some() {
             "github"
         } else if archive.is_some() {
@@ -1218,6 +1245,7 @@ impl InstallHost<'_> {
             version_runtime,
             &runtime_digest,
         )?;
+        legacy::flag_journal(legacy.as_ref(), &txn)?;
         let prepared = (|| {
             let stage = create_dir(&txn.join("snapshot"))?;
             paths.push(source.join("vis-extension.json"));
@@ -1229,6 +1257,7 @@ impl InstallHost<'_> {
                     "The declaration or implementation changed during install.",
                 ));
             }
+            legacy::check_stage(legacy.as_ref(), &stage)?;
             write(&stage.join("receipt.json"), &payload)?;
             let reviewed_digest = tree_digest(&stage)?;
             let frozen = existing
@@ -1305,6 +1334,7 @@ impl InstallHost<'_> {
             if let Some(artifact) = &artifact {
                 receipt["prepared_artifact"] = serde_json::to_value(artifact)?;
             }
+            legacy::flag_receipt(legacy.as_ref(), &mut receipt);
             approval::verify_executables(&declaration, &receipt)?;
             write(
                 &approval::receipt_path(&catalog, &receipt_identity(&receipt)),
@@ -1312,6 +1342,7 @@ impl InstallHost<'_> {
             )?;
             save_source()?;
             point(&container, &txn, "current", Some(version))?;
+            legacy::commit(legacy.as_ref(), id)?;
             Ok(artifact)
         })();
         let artifact = match prepared {

@@ -92,8 +92,9 @@ export async function withHost(scenario, { full = false, assets } = {}) {
         }, `Turn ${tid} did not reach ${status}.`);
       } catch (error) {
         const queue = await gateway(`/v1/sessions/${sid}/turns`).catch(String);
-        error.message += ` Last: ${JSON.stringify(last).slice(0, 2000)} Turns: ${JSON.stringify(queue).slice(0, 4000)}`;
-        throw error;
+        // The stack keeps the first message, so add the state in a new error.
+        throw new Error(`${error.message} Last: ${JSON.stringify(last).slice(0, 2000)} Turns: ${JSON.stringify(queue).slice(0, 4000)}`,
+          {cause: error});
       }
     };
     const sql = (text, values = [], database = "sql", sid) => browser.evaluate(`(async () => {

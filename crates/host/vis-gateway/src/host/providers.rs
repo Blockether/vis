@@ -106,7 +106,7 @@ pub(super) async fn start(
         let config = config.expanded();
         let router = &config["router"];
         options.timeouts = options.timeouts.overlay(&router["network"]);
-        options.retry = options.retry.overlay(&router["rate_limit"]);
+        options.retry = options.retry.overlay(&router["rate_limit"]).router(router);
     }
     #[cfg(any(
         all(

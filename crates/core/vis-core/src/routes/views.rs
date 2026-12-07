@@ -237,7 +237,11 @@ pub(super) fn read<'a>(
             }
             _ => return Err(bad("since must be a whole number from 0")),
         };
-        Ok(Response::json(200, &entry.answer(since)))
+        let mut answer = entry.answer(since);
+        if let Some(view) = answer.get_mut("view") {
+            *view = gw.views().shown_one(gw, view.take()).await;
+        }
+        Ok(Response::json(200, &answer))
     })
 }
 
@@ -562,7 +566,8 @@ async fn producer(
         let answer = gw
             .views()
             .open_live(gw, sid.as_deref(), owner, body, &validators)
-            .await?;
+            .await
+            .map_err(ApiError::sdk_view_refusal)?;
         return Ok(Response::json(
             if sid.is_none() { 201 } else { 200 },
             &answer,
@@ -575,7 +580,9 @@ async fn producer(
         .filter(|e| !e.is_input() && e.is_owned(&owner))
         .ok_or_else(unknown_owner)?;
     let id = path_id(p, "watch-id");
-    let answer = operation(gw, req, entry, op, body, &id).await?;
+    let answer = operation(gw, req, entry, op, body, &id)
+        .await
+        .map_err(ApiError::sdk_view_refusal)?;
     Ok(Response::json(200, &answer))
 }
 

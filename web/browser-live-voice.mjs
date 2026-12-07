@@ -228,19 +228,23 @@ try {
   assert.equal(closed.state.output_epoch, 2);
   await evaluate(`(async () => {
     // Lose the port just after a page attaches. An open microphone must
-    // not depend on the Worker being alive to send session.closed.
-    const controller = navigator.serviceWorker.controller;
+    // not depend on the Worker being alive to send session.closed. The
+    // gateway end of the next channel says ready and then closes.
+    const Channel = globalThis.MessageChannel;
     const stream = voiceContext.createMediaStreamDestination().stream;
     const { connectVoice } = await import('/voice-page.js');
-    controller.postMessage = (_, [port]) => {
-      port.postMessage({event:{type:'session.ready',state:lease.state}});
-      port.close();
+    globalThis.MessageChannel = function () {
+      globalThis.MessageChannel = Channel;
+      const channel = new Channel();
+      channel.port2.postMessage({event:{type:'session.ready',state:lease.state}});
+      channel.port2.close();
+      return channel;
     };
     try {
       await connectVoice({...lease, limits:{...lease.limits, heartbeat_ms:60, lease_ms:250}},
         {stream, context:voiceContext});
       globalThis.lostTrack = stream.getAudioTracks()[0];
-    } finally { delete controller.postMessage; }
+    } finally { globalThis.MessageChannel = Channel; }
   })()`, true);
   await until("lostTrack.readyState === 'ended'", "the page kept the microphone after port loss", 20);
   await evaluate("voiceContext.close().then(()=>true)");

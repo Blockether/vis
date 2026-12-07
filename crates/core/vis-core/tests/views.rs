@@ -1,3 +1,79 @@
+#[test]
+fn app_settings_decide_the_surfaces_that_a_reader_gets() {
+    let gw = setup();
+    let sid = "00000000-0000-4000-8000-000000000001";
+    let binding = Rc::new(ExtensionGeneration::default());
+    binding.active.set(true);
+    let nodes = load_fixture("view")["live"]["nodes"].clone();
+    let view = json!({"title":"Board","key":"board","placement":"attachment","nodes":nodes,
+                      "surfaces":{"inline":true,"session":"chat"}});
+    let opened = ready(gw.views().extension_live(
+        &gw,
+        Some(sid),
+        "sample",
+        binding,
+        json!({"op":"open","view":view}),
+    ))
+    .unwrap();
+    let id = opened["view_id"].as_str().unwrap();
+    let list = format!("/v1/sessions/{sid}/views/live");
+    let read = format!("{list}/{id}");
+    let shown = |path: &str| {
+        let answer = call(&gw, "GET", path, "", Value::Null, 200);
+        let view = answer["views"].get(0).unwrap_or(&answer["view"]).clone();
+        assert_schema("view", "live_view", &view);
+        view
+    };
+    let listed = shown(&list);
+    assert_eq!(listed["settings_key"], "app_sample_board");
+    assert_eq!(listed["surfaces"], json!({"inline":true,"session":"chat"}));
+    // The first reader registers the two settings of the app.
+    let settings = call(&gw, "GET", "/v1/settings", "", Value::Null, 200);
+    assert_schema("gateway", "settings", &settings);
+    let general = settings["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["id"] == "general")
+        .unwrap();
+    let row = |id: &str| {
+        general["toggles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["id"] == id)
+            .cloned()
+            .unwrap_or_else(|| panic!("no {id} in {general}"))
+    };
+    let inline = row("app_sample_board_inline");
+    assert_eq!(inline["label"], "Board: in the chat");
+    assert_eq!(inline["enabled"], true);
+    assert_eq!(inline["scopes"], json!(["global"]));
+    let session = row("app_sample_board_session");
+    assert_eq!(session["value"], "chat");
+    assert_eq!(session["choices"], json!(["sidebar", "chat", "off"]));
+    // A stored choice of the person wins over the declaration.
+    for (id, value) in [
+        ("app_sample_board_inline", json!(false)),
+        ("app_sample_board_session", json!("off")),
+    ] {
+        call(
+            &gw,
+            "POST",
+            "/v1/settings",
+            "",
+            json!({"id":id,"action":"value","value":value}),
+            200,
+        );
+    }
+    for path in [&list, &read] {
+        assert_eq!(
+            shown(path)["surfaces"],
+            json!({"inline":false,"session":"off"}),
+            "{path}"
+        );
+    }
+}
 use serde_json::{Value, json};
 use std::{
     future::Future,
@@ -985,4 +1061,22 @@ fn a_corrupt_stored_view_cannot_stop_a_patch_or_an_action() {
         )));
         assert!(valid || reply.status >= 400, "{view}");
     }
+}
+
+#[test]
+fn an_sdk_patch_refusal_names_the_node_fault_as_an_invalid_request() {
+    let g = setup();
+    let a = lease(&g);
+    let fixture = load_fixture("view");
+    let (_, route) = open(&g, &a, &fixture["live"]["nodes"], &[]);
+    let bad = json!({"ops":[{"op":"add-node","node_spec":{"id":"bad","type":"canvas","cards":[],"flow":"back"}}]});
+    let error = call(&g, "PATCH", &route, &a, bad, 400);
+    assert_eq!(
+        error["error"],
+        json!({"type":"invalid-request","is_public":true,
+               "message":"node bad /flow - the value is not one of auto, right, down (enum)"})
+    );
+    let toggle = json!({"ops":[{"op":"add-node","node_spec":{"id":"pick","type":"toggle",
+        "options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]}}]});
+    call(&g, "PATCH", &route, &a, toggle, 200);
 }

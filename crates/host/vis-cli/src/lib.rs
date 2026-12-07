@@ -399,6 +399,9 @@ fn parse_command(args: &[String], run: Vec<String>) -> Command {
         ["automations"] => {
             Command::Gateway(GatewayCommand::Domain(&["automations", "list"]), parsed)
         }
+        ["mcp", "add-from-claude-desktop"] => {
+            Command::Gateway(GatewayCommand::Domain(spec.path), parsed)
+        }
         ["automations", _]
         | ["providers", "status" | "limits"]
         | [

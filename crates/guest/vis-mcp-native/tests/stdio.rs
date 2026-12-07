@@ -128,6 +128,9 @@ fn main() {
     }
     drop_during_poll();
     unsolicited_idle();
+    roots_answer_the_roots_of_the_calling_session();
+    roots_off_offers_no_roots();
+    sampling_goes_to_the_calling_turn();
     for modern in [false, true] {
         check(modern);
     }
@@ -355,4 +358,199 @@ fn unsolicited_idle() {
     assert!(tasks.step().is_pending());
     drop(connection);
     assert!(tasks.step().is_ready());
+}
+
+/// A legacy stdio server that asks `roots/list` in the middle of each call.
+#[derive(Default)]
+struct RootsPeer {
+    reads: RefCell<VecDeque<Value>>,
+    capabilities: RefCell<Value>,
+    methods: RefCell<Vec<String>>,
+    replies: RefCell<Vec<Value>>,
+    pending: RefCell<Option<Value>>,
+    ask: Option<Value>,
+}
+
+struct RootsPipe(Rc<RootsPeer>);
+impl Jail for RootsPipe {
+    fn open(&self, _: Definition) -> ApiFuture<'_, Box<dyn ChildPipe>> {
+        Box::pin(async { Ok(Box::new(Self(self.0.clone())) as Box<dyn ChildPipe>) })
+    }
+}
+
+impl ChildPipe for RootsPipe {
+    fn write(&mut self, data: Vec<u8>) -> ApiFuture<'_, ()> {
+        Box::pin(async move {
+            let frame: Value = serde_json::from_slice(&data).unwrap();
+            let id = frame["id"].clone();
+            let peer = &self.0;
+            let mut reads = peer.reads.borrow_mut();
+            match frame["method"].as_str() {
+                Some(method) => peer.methods.borrow_mut().push(method.into()),
+                None => {
+                    peer.replies.borrow_mut().push(frame);
+                    let call = peer.pending.borrow_mut().take().unwrap();
+                    reads.push_back(json!({"jsonrpc":"2.0","id":call,"result":{"content":[]}}));
+                    return Ok(());
+                }
+            }
+            match frame["method"].as_str() {
+                Some("server/discover") => reads.push_back(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}})),
+                Some("initialize") => {
+                    *peer.capabilities.borrow_mut() = frame["params"]["capabilities"].clone();
+                    reads.push_back(json!({"jsonrpc":"2.0","id":id,"result":{"capabilities":{}}}));
+                }
+                Some("notifications/initialized" | "notifications/roots/list_changed") => (),
+                Some("tools/call") => {
+                    *peer.pending.borrow_mut() = Some(id);
+                    let mut ask = peer.ask.clone().unwrap_or_else(|| json!({"method":"roots/list"}));
+                    ask["jsonrpc"] = json!("2.0");
+                    ask["id"] = json!("roots-1");
+                    reads.push_back(ask);
+                }
+                _ => panic!("unexpected method"),
+            }
+            Ok(())
+        })
+    }
+
+    fn read(&mut self) -> ApiFuture<'_, Option<Vec<u8>>> {
+        Box::pin(std::future::poll_fn(|_| {
+            let Some(frame) = self.0.reads.borrow_mut().pop_front() else {
+                return Poll::Pending;
+            };
+            Poll::Ready(Ok(Some(format!("{frame}\n").into_bytes())))
+        }))
+    }
+}
+
+struct Roots(Vec<Value>);
+impl vis_core::mcp::CallInput for Roots {
+    fn form(&self, _: Value) -> ApiFuture<'_, Value> {
+        Box::pin(async { Ok(json!({"action":"cancel"})) })
+    }
+    fn sample(&self, params: Value) -> ApiFuture<'_, Value> {
+        Box::pin(async move {
+            assert_eq!(params["messages"][0]["content"]["text"], "Hi");
+            Ok(
+                json!({"role":"assistant","content":{"type":"text","text":"Hello"},"model":"fixture","stopReason":"endTurn"}),
+            )
+        })
+    }
+    fn roots(&self) -> Option<Vec<Value>> {
+        Some(self.0.clone())
+    }
+}
+
+fn roots_connection(
+    peer: &Rc<RootsPeer>,
+    clock: Rc<ManualClock>,
+    spec: Value,
+) -> Rc<dyn vis_core::mcp::Connection> {
+    let host = StdioMcp::new(Rc::new(RootsPipe(peer.clone())), clock);
+    ready(host.connect(Definition {
+        name: "roots".into(),
+        managed: true,
+        spec,
+    }))
+    .unwrap()
+}
+
+fn roots_answer_the_roots_of_the_calling_session() {
+    let peer = Rc::new(RootsPeer::default());
+    let clock = Rc::new(ManualClock::default());
+    let connection = roots_connection(
+        &peer,
+        clock.clone(),
+        json!({"transport":"stdio","command":"fixture"}),
+    );
+    assert_eq!(
+        peer.capabilities.borrow()["roots"],
+        json!({"listChanged":true})
+    );
+    assert!(peer.capabilities.borrow().get("sampling").is_none());
+    let first = vec![json!({"uri":"file:///work/app","name":"app"})];
+    let input = Roots(first.clone());
+    let call = connection.call_with_input("tools/call", json!({"name":"echo"}), Some(&input));
+    assert_eq!(ready(call).unwrap(), json!({"content":[]}));
+    assert_eq!(
+        *peer.replies.borrow(),
+        [json!({"jsonrpc":"2.0","id":"roots-1","result":{"roots":first}})]
+    );
+    // The same roots again: the server hears of no change.
+    let call = connection.call_with_input("tools/call", json!({"name":"echo"}), Some(&input));
+    assert_eq!(ready(call).unwrap(), json!({"content":[]}));
+    // Other roots: the server that read the old list gets a short time to read it again.
+    let second = vec![json!({"uri":"file:///other","name":"other"})];
+    let input = Roots(second.clone());
+    let mut call = connection.call_with_input("tools/call", json!({"name":"echo"}), Some(&input));
+    assert!(
+        call.as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending()
+    );
+    clock.advance(500);
+    assert_eq!(ready(call).unwrap(), json!({"content":[]}));
+    assert_eq!(peer.replies.borrow()[2]["result"]["roots"], json!(second));
+    assert_eq!(
+        *peer.methods.borrow(),
+        [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "notifications/roots/list_changed",
+            "tools/call",
+            "tools/call",
+            "notifications/roots/list_changed",
+            "tools/call",
+        ]
+    );
+}
+
+fn roots_off_offers_no_roots() {
+    let peer = Rc::new(RootsPeer::default());
+    let spec = json!({"transport":"stdio","command":"fixture","roots":false});
+    let connection = roots_connection(&peer, Rc::new(ManualClock::default()), spec);
+    assert!(peer.capabilities.borrow().get("roots").is_none());
+    let input = Roots(vec![json!({"uri":"file:///work/app","name":"app"})]);
+    let call = connection.call_with_input("tools/call", json!({"name":"echo"}), Some(&input));
+    assert_eq!(ready(call).unwrap(), json!({"content":[]}));
+    assert_eq!(
+        *peer.replies.borrow(),
+        [
+            json!({"jsonrpc":"2.0","id":"roots-1","error":{"code":-32601,"message":"Method not found: roots/list"}})
+        ]
+    );
+    assert!(
+        !peer
+            .methods
+            .borrow()
+            .iter()
+            .any(|m| m == "notifications/roots/list_changed")
+    );
+}
+
+fn sampling_goes_to_the_calling_turn() {
+    let ask = json!({"method":"sampling/createMessage","params":{"messages":[{"role":"user","content":{"type":"text","text":"Hi"}}]}});
+    for sampling in [true, false] {
+        let peer = Rc::new(RootsPeer {
+            ask: Some(ask.clone()),
+            ..RootsPeer::default()
+        });
+        let spec = json!({"transport":"stdio","command":"fixture","sampling":sampling});
+        let connection = roots_connection(&peer, Rc::new(ManualClock::default()), spec);
+        assert_eq!(
+            peer.capabilities.borrow().get("sampling").is_some(),
+            sampling
+        );
+        let input = Roots(vec![]);
+        let call = connection.call_with_input("tools/call", json!({"name":"echo"}), Some(&input));
+        assert_eq!(ready(call).unwrap(), json!({"content":[]}));
+        let reply = peer.replies.borrow()[0].clone();
+        if sampling {
+            assert_eq!(reply["result"]["content"]["text"], "Hello");
+        } else {
+            assert_eq!(reply["error"]["code"], -32601);
+        }
+    }
 }

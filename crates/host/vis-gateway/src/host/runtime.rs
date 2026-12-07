@@ -409,7 +409,7 @@ impl Installed {
             .uuid()
             .ok_or_else(|| ApiError::new(500, "internal-error", "Cannot make a block ID."))?;
         let (worker, definition, _, _, _) =
-            self.tool(&facts, &id, None).await?.ok_or_else(|| {
+            self.tool(&facts, &id, None, None).await?.ok_or_else(|| {
                 ApiError::new(
                     503,
                     "runtime-unavailable",
@@ -564,7 +564,7 @@ impl Installed {
         if let Some(pin) = &facts.session.runtime_artifact_digest {
             let (_, migration) = self.select_pin(runtime, pin).await?;
             if migration.is_some() {
-                self.tool(&facts, "fork", None).await?;
+                self.tool(&facts, "fork", None, None).await?;
             }
         }
         Ok(())
@@ -575,6 +575,7 @@ impl Installed {
         facts: &SessionFacts,
         activation: &str,
         turn: Option<&vis_engine::queue::Turn>,
+        sampling: Option<Rc<super::mcp::SamplingModel>>,
     ) -> Result<Option<Tool>, ApiError> {
         let id = &facts.session.runtime_id;
         let (package, migration) = if let Some(pin) = &facts.session.runtime_artifact_digest {
@@ -657,6 +658,7 @@ impl Installed {
             folds: Rc::clone(&folds),
             bound_tools: RefCell::default(),
             fold_count: Rc::default(),
+            sampling,
         };
         if let Some(pin) = migration {
             lazy.facts.session.runtime_artifact_digest = Some(pin.new.clone());
@@ -813,6 +815,8 @@ pub(super) struct LazyWorker {
     folds: Rc<RefCell<Vec<vis_engine::fold::Intent>>>,
     fold_count: Rc<Cell<u64>>,
     bound_tools: RefCell<Object>,
+    /// The model of the turn, for an MCP sampling request.
+    sampling: Option<Rc<super::mcp::SamplingModel>>,
 }
 
 impl Drop for LazyWorker {
@@ -847,18 +851,14 @@ impl Tools for LazyWorker {
                 return None;
             }
             let slot = self.worker.lock().await;
-            if let Some((worker, _)) = slot.as_ref().filter(|(worker, _)| !worker.is_stopped()) {
-                worker
-                    .package_capabilities()
-                    .filter(|cap| cap.supports(runtime::FORMAT_SOURCE))?;
-                let reply = worker
-                    .worker()
-                    .request(Operation::FormatSource {
-                        source: source.clone(),
-                    })
-                    .await
-                    .ok()?;
-                return format_display_code(&source, reply);
+            // The slot lock keeps the next run from taking the kept worker during the request.
+            let kept = self.prior.take();
+            let running = slot.as_ref().map(|(worker, _)| worker);
+            let formatted =
+                display_with(running, kept.as_ref().map(|entry| &entry.worker), &source).await;
+            self.prior.replace(kept);
+            if let Some(formatted) = formatted {
+                return formatted;
             }
             drop(slot);
             format::package_display(
@@ -877,6 +877,36 @@ impl Tools for LazyWorker {
                 .unwrap_or_else(|error| failed(error.to_string()))
         })
     }
+}
+
+/// Ask the running or the kept session worker for the display form of a
+/// source. Return `None` if neither is live; the caller then starts a worker.
+async fn display_with(
+    running: Option<&retained::Worker>,
+    kept: Option<&retained::Worker>,
+    source: &str,
+) -> Option<Option<String>> {
+    let worker = running
+        .into_iter()
+        .chain(kept)
+        .find(|worker| !worker.is_stopped())?;
+    if !worker
+        .package_capabilities()
+        .is_some_and(|cap| cap.supports(runtime::FORMAT_SOURCE))
+    {
+        return Some(None);
+    }
+    let reply = worker
+        .worker()
+        .request(Operation::FormatSource {
+            source: source.to_owned(),
+        })
+        .await;
+    Some(
+        reply
+            .ok()
+            .and_then(|reply| format_display_code(source, reply)),
+    )
 }
 
 impl LazyWorker {
@@ -1281,6 +1311,7 @@ impl LazyWorker {
                 count: Rc::clone(&self.fold_count),
             });
             bindings.mcp = configured.then_some(owners);
+            bindings.mcp_sampling.clone_from(&self.sampling);
         }
         bindings.installed = Some(self.extensions.clone());
         bindings
@@ -1414,6 +1445,8 @@ impl LazyWorker {
                     && self.lease.current()
                 {
                     bindings.handles = saved.handles.clone();
+                    let workspace = self.facts.workspace.as_ref().map(|_| root.as_path());
+                    bindings.mcp_roots = super::mcp::session_roots(workspace, &policy);
                     saved.relay.replace(Some(self.callbacks(bindings)));
                     self.session_context.replace(saved.context.clone());
                     self.bound_tools.replace(saved.bound_tools.clone());
@@ -1478,6 +1511,10 @@ impl LazyWorker {
         };
         let (can_read, can_write) = (admitted(Access::Read), admitted(Access::Write));
         let authority_enabled = policy.enabled;
+        bindings.mcp_roots = super::mcp::session_roots(
+            self.facts.workspace.as_ref().map(|_| workspace.as_path()),
+            &policy,
+        );
         let continuity = pin.map(|pin| retained::Continuity {
             key: retained::Key {
                 home: scope.home.clone(),
@@ -2155,5 +2192,87 @@ mod repair_tests {
         );
         assert!(result.is_repaired, "{result:?}");
         assert_eq!(result.error, None);
+    }
+}
+
+#[cfg(test)]
+mod display_tests {
+    use super::*;
+    use vis_guest::runtime::{
+        Capabilities, Descriptor, Operation, Role, Runtime, RuntimeFuture, RuntimeWorker,
+    };
+
+    struct Formatter;
+    impl RuntimeWorker for Formatter {
+        fn abort(&self) {}
+        fn request(&self, op: Operation) -> RuntimeFuture<'_, Value> {
+            let Operation::FormatSource { source } = op else {
+                panic!("Use the formatter operation only.");
+            };
+            assert_eq!(source, "x=1");
+            Box::pin(async { Ok(json!({"source":"x = 1"})) })
+        }
+    }
+    struct Start;
+    impl Runtime for Start {
+        fn start(&self, _: Descriptor, _: Role) -> RuntimeFuture<'_, Box<dyn RuntimeWorker>> {
+            Box::pin(async { Ok(Box::new(Formatter) as Box<dyn RuntimeWorker>) })
+        }
+    }
+
+    async fn kept_worker() -> retained::Worker {
+        let root = std::env::temp_dir();
+        let descriptor: Descriptor = serde_json::from_value(json!({
+            "descriptor_version":1,"id":"fixture","version":"0.1.0","display_name":"Fixture",
+            "language":"fixture","protocol_version":runtime::PROTOCOL_VERSION,"roles":["session"]
+        }))
+        .unwrap();
+        let mut session = Session::start(
+            Scope {
+                session: "session".into(),
+                namespace: Namespace("worker".into()),
+                workspace: root.clone(),
+                scratch: None,
+                home: root,
+            },
+            ToolPorts {
+                authority: Arc::new(WorkerAuthority::new(Policy::default(), None)),
+                random: Box::new(NativeRandom),
+                clock: Box::new(ToolClock(Instant::now())),
+                shell: None,
+                bridge: None,
+                shell_logs: None,
+                task_number: None,
+                attachments: None,
+                other_callbacks: None,
+            },
+            Box::new(|_| Box::new(Start)),
+            descriptor,
+            "eval".into(),
+            Object::new(),
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        session.use_package(Capabilities {
+            protocol_version: runtime::PROTOCOL_VERSION,
+            capabilities: vec![runtime::FORMAT_SOURCE.into()],
+        });
+        retained::Worker {
+            session,
+            continuity: None,
+            saved: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn display_uses_the_kept_worker_before_a_new_one() {
+        let kept = kept_worker().await;
+        assert_eq!(
+            display_with(None, Some(&kept), "x=1").await,
+            Some(Some("x = 1".into())),
+            "a kept worker must format the display source"
+        );
+        assert_eq!(display_with(None, None, "x=1").await, None);
     }
 }

@@ -370,6 +370,13 @@ impl Factories for NativeExecution {
                 } else {
                     provider
                 };
+            let route = match route {
+                Some(route) => Some(route),
+                None => self.routes.session_default(facts).await?.map(|pin| Route {
+                    provider: pin.provider,
+                    model: pin.model,
+                }),
+            };
             #[cfg(any(
                 all(
                     any(target_os = "macos", target_os = "linux"),
@@ -377,13 +384,22 @@ impl Factories for NativeExecution {
                 ),
                 all(windows, target_arch = "x86_64")
             ))]
-            let tool = self.runtime.tool(facts, &turn.turn_id, Some(turn)).await?;
-            let route = match route {
-                Some(route) => Some(route),
-                None => self.routes.session_default(facts).await?.map(|pin| Route {
-                    provider: pin.provider,
-                    model: pin.model,
-                }),
+            let tool = {
+                // A sampling request of an MCP server gets its answer from the
+                // model of this turn.
+                let sampling = Rc::new(mcp::SamplingModel {
+                    provider: provider.clone(),
+                    route: route.clone(),
+                    // Its own run keeps the provider state of the turn.
+                    run: vis_engine::driver::Run {
+                        session_id: format!("mcp-sampling-{}", facts.session.id),
+                        turn_id: format!("mcp-sampling-{}", turn.turn_id),
+                        run_id: format!("mcp-sampling-{}", turn.turn_id),
+                    },
+                });
+                self.runtime
+                    .tool(facts, &turn.turn_id, Some(turn), Some(sampling))
+                    .await?
             };
             #[cfg(not(any(
                 all(

@@ -701,3 +701,116 @@ fn idle_and_total_deadlines_are_not_first_byte_timeouts() {
         assert_eq!(mock.aborted.get(), 1);
     }
 }
+
+fn scripted_frames(driver: &ModelDriver, input: CallRequest) -> Result<FinalResponse, String> {
+    let mut stream = ready(driver.request(input)).unwrap();
+    let mut cx = Context::from_waker(Waker::noop());
+    loop {
+        match stream.as_mut().poll_frame(&mut cx) {
+            Poll::Ready(Some(ProviderFrame::Reply(reply))) => return Ok(*reply),
+            Poll::Ready(Some(ProviderFrame::Classified(failure))) => {
+                return Err(format!("{failure:?}"));
+            }
+            Poll::Ready(Some(ProviderFrame::Failure(failure))) => return Err(failure.message),
+            Poll::Ready(Some(_)) => {}
+            other => panic!("expected a scripted result: {other:?}"),
+        }
+    }
+}
+
+fn routed(
+    replies: Vec<(u16, &'static [u8])>,
+    policy: RetryPolicy,
+) -> (ModelDriver, Rc<ScriptedHttp>) {
+    let json = || Headers::from([("content-type".into(), "application/json".into())]);
+    let transport = Rc::new(ScriptedHttp {
+        replies: RefCell::new(
+            replies
+                .into_iter()
+                .map(|(status, body)| (status, json(), body.to_vec()))
+                .collect(),
+        ),
+        ..ScriptedHttp::default()
+    });
+    let define = |id: &str, model: &str| Definition {
+        id: id.into(),
+        base_url: Some(format!("http://{id}")),
+        style: Some(ApiStyle::Chat),
+        models: vec![Model::from_name(model)],
+        ..Definition::default()
+    };
+    let config = Configured {
+        providers: vec![define("p1", "m1"), define("p2", "m2")],
+        ..Configured::default()
+    };
+    let time = Rc::new(Time::default());
+    let driver = ModelDriver::builder(
+        config,
+        transport.clone(),
+        time.clone(),
+        time,
+        Rc::new(Mock::default()),
+    )
+    .with_retry_policy(policy)
+    .build();
+    (driver, transport)
+}
+
+const ROUTED_OK: &[u8] = br#"{"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":15,"completion_tokens":5,"total_tokens":20}}"#;
+
+#[test]
+fn router_budget_refuses_calls_after_the_spend_limit() {
+    let policy = RetryPolicy::default().router(&json!({"budget":{"max_tokens":20}}));
+    let (driver, transport) = routed(vec![(200, ROUTED_OK), (200, ROUTED_OK)], policy);
+    assert!(scripted_frames(&driver, call(vec![text_message(Role::User, "hi")])).is_ok());
+    let refused = scripted_frames(&driver, call(vec![text_message(Role::User, "hi")])).unwrap_err();
+    assert!(refused.contains("Token budget exhausted"), "{refused}");
+    assert_eq!(transport.calls.borrow().len(), 1);
+    // `tokens.pricing` prices the model for the cost limit: 15 + 5 tokens at 1 USD per token.
+    let policy = RetryPolicy::default().router(&json!({
+        "budget":{"max_cost":20.0},
+        "tokens":{"pricing":{"m1":{"input":1_000_000,"output":1_000_000}}}
+    }));
+    let (driver, _) = routed(vec![(200, ROUTED_OK), (200, ROUTED_OK)], policy);
+    assert!(scripted_frames(&driver, call(vec![text_message(Role::User, "hi")])).is_ok());
+    let refused = scripted_frames(&driver, call(vec![text_message(Role::User, "hi")])).unwrap_err();
+    assert!(refused.contains("Cost budget exhausted"), "{refused}");
+}
+
+#[test]
+fn router_transient_status_codes_decide_the_fallback() {
+    let routed_ids = |transport: &ScriptedHttp| -> Vec<String> {
+        transport
+            .calls
+            .borrow()
+            .iter()
+            .map(|c| {
+                c.url
+                    .trim_start_matches("http://")
+                    .split('/')
+                    .next()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect()
+    };
+    let error: &[u8] = br#"{"error":{"message":"busy"}}"#;
+    let base = RetryPolicy {
+        delays_ms: vec![],
+        budget_ms: 0,
+        ..RetryPolicy::default()
+    };
+    // 418 is not transient by default, but the option makes it so.
+    let policy = base
+        .clone()
+        .router(&json!({"transient_status_codes":[418]}));
+    let (driver, transport) = routed(vec![(418, error), (200, ROUTED_OK)], policy);
+    let reply = scripted_frames(&driver, call(vec![text_message(Role::User, "hi")])).unwrap();
+    assert_eq!(reply.route.unwrap().model, "m2");
+    assert_eq!(routed_ids(&transport), ["p1", "p2"]);
+    // 503 is transient by default, but a list without it stops at the first provider.
+    let policy = base.router(&json!({"transient_status_codes":[418]}));
+    let (driver, transport) = routed(vec![(503, error), (200, ROUTED_OK)], policy);
+    assert!(scripted_frames(&driver, call(vec![text_message(Role::User, "hi")])).is_err());
+    assert_eq!(routed_ids(&transport), ["p1"]);
+}

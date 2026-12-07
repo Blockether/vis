@@ -60,7 +60,14 @@ await withHost(async ({ browser, address, origin, token, calls, waiting, start, 
   const continued = await turn(sid, live);
   await until(() => waiting.has(live), "The provider did not get the turn before reconnect.");
   await reload();
-  await end(sid, continued, "cancelled");
+  // Chromium keeps the shared gateway through the reload, so the turn goes on.
+  // Firefox and WebKit stop it with the page, and the new gateway cancels it.
+  if (process.env.VIS_BROWSER) await end(sid, continued, "cancelled");
+  else {
+    assert.ok(waiting.has(live), "The reload stopped the shared gateway.");
+    waiting.get(live)();
+    await end(sid, continued, "completed");
+  }
   assert.equal(calls.get(live), 1);
 
   const lost = "Hold for worker loss";

@@ -941,6 +941,114 @@ fn workspace_slash_is_local_and_does_not_follow_links_outside_the_root() {
     );
 }
 
+/// `mcp add-from-claude-desktop` reads the Claude Desktop file under HOME and
+/// writes the servers it can use, as in Vis. No gateway is needed for `local`
+/// and `project`.
+#[test]
+fn mcp_add_from_claude_desktop_imports_into_file_scopes() {
+    let test = TestHome {
+        root: std::env::temp_dir().join(format!(
+            "vis-gateway-desktop-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        )),
+        daemon: None,
+    };
+    let workspace = test.root.join("workspace");
+    fs::create_dir_all(&workspace).unwrap();
+    let run = |args: &[&str]| {
+        let output = cli(&test.root)
+            .current_dir(&workspace)
+            .arg("mcp")
+            .arg("add-from-claude-desktop")
+            .args(args)
+            .output()
+            .unwrap();
+        (
+            output.status.code(),
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    };
+    assert_eq!(
+        run(&[]),
+        (
+            Some(0),
+            "No MCP servers found in Claude Desktop configuration or configuration file does not exist.\n".into(),
+            String::new()
+        )
+    );
+    let desktop = if cfg!(target_os = "macos") {
+        test.root.join("Library/Application Support/Claude")
+    } else {
+        test.root.join(".config/Claude")
+    };
+    fs::create_dir_all(&desktop).unwrap();
+    fs::write(
+        desktop.join("claude_desktop_config.json"),
+        serde_json::json!({"mcpServers": {
+            "fs": {"command": "npx", "args": ["-y", "@fs/server", "/tmp"], "env": {"LEVEL": "${VIS_TEST_UNSET_LEVEL:-debug}"}},
+            "web": {"type": "http", "url": "https://example.test/mcp"},
+            "socket": {"type": "ws", "url": "wss://example.test"}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let local = workspace.canonicalize().unwrap().join(".vis/config.yml");
+    fs::create_dir_all(local.parent().unwrap()).unwrap();
+    fs::write(
+        &local,
+        "mcp:\n  servers:\n    fs:\n      transport: stdio\n      command: old\n",
+    )
+    .unwrap();
+    assert_eq!(
+        run(&[]),
+        (
+            Some(0),
+            "Successfully imported 2 MCP server(s) to local config.\n".into(),
+            "Skipped socket: Vis cannot use its configuration.\n".into()
+        )
+    );
+    let yaml = fs::read_to_string(&local).unwrap();
+    assert!(yaml.contains("command: old"), "{yaml}");
+    assert!(
+        yaml.contains("fs_1:") && yaml.contains("LEVEL: debug"),
+        "{yaml}"
+    );
+    assert!(
+        yaml.contains("web:") && yaml.contains("streamable_http"),
+        "{yaml}"
+    );
+
+    let (code, stdout, _) = run(&["-s", "project"]);
+    assert_eq!(
+        (code, stdout.as_str()),
+        (
+            Some(0),
+            "Successfully imported 2 MCP server(s) to project config.\n"
+        )
+    );
+    let project: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(workspace.join(".mcp.json")).unwrap()).unwrap();
+    assert_eq!(
+        project["mcpServers"]["web"],
+        serde_json::json!({"type": "http", "url": "https://example.test/mcp"})
+    );
+    assert_eq!(project["mcpServers"]["fs"]["command"], "npx");
+
+    assert_eq!(
+        run(&["extra"]),
+        (
+            Some(2),
+            String::new(),
+            "vis-agent: Unexpected arguments: extra\n".into()
+        )
+    );
+}
+
 /// `set runtime`, bare list commands, MCP file scopes and the `-p` checks that run
 /// before any turn, against an isolated gateway.
 #[test]

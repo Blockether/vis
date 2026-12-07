@@ -140,9 +140,10 @@ private stage, set `VIS_BROWSER_RUNTIME_PACKAGES` to the home that contains
 `runtimes/`, `VIS_BROWSER_NATIVE_RESOURCES` to the `resources/` directory,
 and `VIS_BROWSER_SNAPSHOT_NATIVE` to the `vis-micro` path. The fixture checks
 the text reply, the real jailed
-tool, a View turn that an unplanned page reload cancels, a new View after
-the reload, the attachment and snapshot transfer, and a new turn on native
-Vis. The page owns the gateway, so a reload stops its open turn.
+tool, a View turn across an unplanned page reload, the attachment and
+snapshot transfer, and a new turn on native Vis. In Chromium the shared
+gateway keeps the View turn. In Firefox and WebKit the reload cancels it,
+and the fixture answers a new View. Set `VIS_BROWSER_EDITION=full` for `vis`.
 
 ## Native host capabilities
 

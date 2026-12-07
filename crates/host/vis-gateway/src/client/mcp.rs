@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::{io, time::Duration};
 use vis_cli::{Arguments, Globals, Output};
 
+mod desktop;
 mod files;
 mod serve;
 mod words;
@@ -16,6 +17,9 @@ const SERVERS: &str = "/v1/mcp/servers";
 pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Result<Output> {
     if op == "serve" {
         return serve::run(globals, args);
+    }
+    if op == "add-from-claude-desktop" {
+        return desktop::run(globals, args);
     }
     if matches!(op, "add" | "add-json" | "list" | "get" | "remove" | "test") {
         return manage(globals, op, args);

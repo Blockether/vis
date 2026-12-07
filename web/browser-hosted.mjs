@@ -10,7 +10,7 @@ import { pathToFileURL } from "node:url";
 import { nativeFixture } from "./native-fixture.mjs";
 import { addRuntimeFixture } from "./runtime-fixture.mjs";
 import { openBrowser } from "./chromium.mjs";
-import { listen, serveDemo } from "./serve.mjs";
+import { listen, serveDemo, serveFull } from "./serve.mjs";
 
 export async function hosted(nativeOptions) {
 const secret = () => randomBytes(32).toString("base64url");
@@ -139,7 +139,7 @@ const host = endpoint(async (req, res) => {
     }
     return res.end();
   }
-  return serveDemo(req,res);
+  return (process.env.VIS_BROWSER_EDITION === "full" ? serveFull : serveDemo)(req,res);
 });
 
 const home = await mkdtemp(join(tmpdir(), "vis-browser-hosted-"));
@@ -226,10 +226,13 @@ try {
     await wait(await submit(textPrompt),reply);
     const file = Buffer.from("Hosted attachment bytes.\n");
     await wait(await submit(toolPrompt,[{filename:"hosted.txt",media_type:"text/plain",base64:file.toString("base64")}]),"Native runtime result received.");
-    // The page owns the gateway. An unplanned reload stops the open View turn.
-    const lostTurn = await submit(viewPrompt);
+    // Chromium keeps the shared gateway through a reload of its only page, so
+    // the open View turn continues. Firefox and WebKit stop the gateway with
+    // the page, and the new gateway reports the open turn as cancelled.
+    const shared = !process.env.VIS_BROWSER;
+    const openTurn = await submit(viewPrompt);
     const requests = `${sid}/views/input`;
-    const lost = await until(()=>browserApi(requests,"GET",undefined,200),row=>row.requests?.length,"The runtime did not open an input View.");
+    const open = await until(()=>browserApi(requests,"GET",undefined,200),row=>row.requests?.length,"The runtime did not open an input View.");
     await evaluate(() => {window.beforeHostedReload = true;});
     await browser.call("Page.reload");
     await until(()=>evaluate(() => document.readyState === "complete" && !window.beforeHostedReload).catch(()=>false),Boolean,"The page did not reload.");
@@ -239,13 +242,22 @@ try {
     const removed = await browserApi("/v1/providers/ollama","DELETE",undefined,200);
     assert.equal(removed.is_removed,true);
     assert.ok((await picker()).presets.some(row=>row.id === "ollama"));
-    await until(() => browserApi(`${sid}/turns/${lostTurn}`,"GET",undefined,200),detail=>detail.status === "cancelled","The reload did not settle the open View turn.");
-    assert.deepEqual((await browserApi(requests,"GET",undefined,200)).requests ?? [],[],"A stale input View survived the reload.");
-    const refused = await browserApi(`${sid}/views/${lost.requests[0].id}/actions`,"POST",{action:"submit",values:{answer:"late"}},404);
-    assert.ok(refused.error, JSON.stringify(refused));
-    await browserApi(`${sid}/resume-queue`,"POST",undefined,200);
-    const viewTurn = await submit(viewPrompt);
-    const first = await until(()=>browserApi(requests,"GET",undefined,200),row=>row.requests?.length,"The runtime did not open an input View after reload.");
+    let viewTurn = openTurn, first = open;
+    if (shared) {
+      const after = await browserApi(requests,"GET",undefined,200);
+      if (after.requests?.[0]?.id !== open.requests[0].id) {
+        const detail = await browserApi(`${sid}/turns/${openTurn}`,"GET",undefined,200);
+        assert.fail(`The reload lost the open View turn: ${JSON.stringify({after,status:detail.status})}`);
+      }
+    } else {
+      await until(() => browserApi(`${sid}/turns/${openTurn}`,"GET",undefined,200),detail=>detail.status === "cancelled","The reload did not settle the open View turn.");
+      assert.deepEqual((await browserApi(requests,"GET",undefined,200)).requests ?? [],[],"A stale input View survived the reload.");
+      const refused = await browserApi(`${sid}/views/${open.requests[0].id}/actions`,"POST",{action:"submit",values:{answer:"late"}},404);
+      assert.ok(refused.error, JSON.stringify(refused));
+      await browserApi(`${sid}/resume-queue`,"POST",undefined,200);
+      viewTurn = await submit(viewPrompt);
+      first = await until(()=>browserApi(requests,"GET",undefined,200),row=>row.requests?.length,"The runtime did not open an input View after reload.");
+    }
     const action = await browserApi(`${sid}/views/${first.requests[0].id}/actions`,"POST",{
       action:"submit",values:{answer:"private fixture answer"},
     },200);
@@ -256,7 +268,7 @@ try {
     const restored = await native.json(`/v1/sessions/actions/import?root=${encodeURIComponent(native.workspace)}`,"POST",snapshot,{status:201});
     const dest = `/v1/sessions/${restored.id}`;
     const history = await native.json(dest + "/transcript");
-    assert.equal(history.turns.length,4);
+    assert.equal(history.turns.length,shared ? 3 : 4);
     assert.equal(history.turns[2].request,viewPrompt, JSON.stringify(history.turns[2]).slice(0,800));
     assert.doesNotMatch(JSON.stringify(history),/private fixture answer/);
     const filesPath = `${dest}/turns/${history.turns[1].turn_id}/attachments`;
@@ -267,7 +279,7 @@ try {
     const continued = await native.json(dest + "/turns","POST",{request:finalPrompt},{status:202});
     await until(()=>native.json(`${dest}/turns/${continued.turn_id}`),detail=>
       detail.status === "completed" && JSON.stringify(detail.content).includes("Native continuation complete."),"The native turn did not finish.");
-    console.log(`${browser.version}: hosted sign-in, relay, native runtime tool, View after an unplanned page reload, attachment, snapshot import and native continuation (${Date.now()-sentAt} ms)`);
+    console.log(`${browser.version}: hosted sign-in, relay, native runtime tool, ${shared ? "View across" : "View after"} an unplanned page reload, attachment, snapshot import and native continuation (${Date.now()-sentAt} ms)`);
     return;
   }
   await start({...profile,relay:"/broker/model"});

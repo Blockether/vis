@@ -1,5 +1,7 @@
 use super::*;
 
+mod pairing;
+
 pub(crate) fn advertise(args: &Arguments) -> Option<String> {
     args.value("advertise")
         .map(str::to_owned)
@@ -53,43 +55,44 @@ pub(crate) fn pairing(
     override_address: Option<&str>,
     secret: Option<&str>,
 ) -> io::Result<String> {
-    let mut candidates = if let Some(target) = target {
-        vec![target.to_owned()]
-    } else if loopback(host) {
+    let loopback = target.is_none() && loopback(host);
+    let pinned = override_address
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| advertised_url(s, port))
+        .transpose()?;
+    let hosts = if target.is_some() || loopback {
         Vec::new()
     } else {
-        crate::server::reachable_addresses(host, port)
+        crate::server::candidate_hosts(host)
     };
-    candidates.retain(|url| {
-        !url.starts_with("http://169.254.")
-            && !url.starts_with("http://127.")
-            && !url.starts_with("http://[::1]:")
-            && !url.starts_with("http://localhost:")
-    });
-    let primary = override_address
-        .map(|s| advertised_url(s, port))
-        .transpose()?
-        .or_else(|| candidates.first().cloned());
-    let Some(primary) = primary else {
-        return Ok(format!(
-            "\nVIS companion pairing\nnot pairable: vis is bound to {host} or has no reachable address.\nRestart with: vis-agent gateway start --host 0.0.0.0 --require-token --pair\n"
-        ));
+    let router = if hosts.is_empty() || pinned.is_some() {
+        None
+    } else {
+        pairing::default_route_host()
     };
-    candidates.retain(|s| s != &primary);
-    let escape = history::escaped;
-    let mut link = format!("vis://gateway?url={}", escape(&primary));
-    if !candidates.is_empty() {
-        link.push_str("&alt=");
-        link.push_str(&escape(&candidates.join(",")));
-    }
-    if let Some(secret) = secret {
-        link.push_str("&token=");
-        link.push_str(&escape(secret));
-    }
-    Ok(format!("\nVIS companion pairing\n{link}\n"))
+    let tailscale = if loopback && pinned.is_none() {
+        crate::server::tailscale_hosts().into_iter().next()
+    } else {
+        None
+    };
+    pairing::render(&pairing::View {
+        host,
+        port,
+        target,
+        pinned: pinned.as_deref(),
+        loopback,
+        hosts: &hosts,
+        router: router.as_deref(),
+        tailscale: tailscale.as_deref(),
+        secret,
+    })
 }
 
-fn pair_endpoint(endpoint: &Endpoint, advertised: Option<&str>) -> io::Result<String> {
+fn pair_endpoint(
+    endpoint: &Endpoint,
+    advertised: Option<&str>,
+    strict: bool,
+) -> io::Result<String> {
     let status = endpoint.request(Method::GET, "/v1/admin/status", None)?;
     let host = status["host"].as_str().unwrap_or("localhost");
     let port = status["port"]
@@ -97,6 +100,13 @@ fn pair_endpoint(endpoint: &Endpoint, advertised: Option<&str>) -> io::Result<St
         .and_then(|n| u16::try_from(n).ok())
         .unwrap_or(vis_core::DEFAULT_PORT);
     let target = endpoint.local_pid.is_none().then(|| endpoint.url());
+    if strict && target.is_none() && loopback(host) && advertised.is_none() {
+        let tailscale = crate::server::tailscale_hosts().into_iter().next();
+        return Err(io::Error::other(pairing::loopback_error(
+            host,
+            tailscale.as_deref(),
+        )));
+    }
     let token = if status["require_token"] == true {
         Some(
             endpoint
@@ -118,15 +128,14 @@ pub(super) fn pair(globals: &Globals, args: &Arguments) -> io::Result<Output> {
         let opt = Options::new(globals, args)?;
         let target = Target::new(&opt)?;
         let Some((endpoint, _)) = target.discover()? else {
-            return Ok(Output::stdout(
-                "No gateway running for this DB. Start one with: vis-agent gateway start --pair\n",
-            ));
+            return Err(io::Error::other(pairing::not_running_error()));
         };
         endpoint
     };
     Ok(Output::stdout(pair_endpoint(
         &endpoint,
         advertise(args).as_deref(),
+        true,
     )?))
 }
 
@@ -197,7 +206,7 @@ pub(super) fn web(globals: &Globals, args: &Arguments) -> io::Result<Output> {
         history::escaped(id)
     );
     let mut output = if args.flag("pair") {
-        pair_endpoint(&endpoint, advertise(args).as_deref())?
+        pair_endpoint(&endpoint, advertise(args).as_deref(), false)?
     } else {
         String::new()
     };

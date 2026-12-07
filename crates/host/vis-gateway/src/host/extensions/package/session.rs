@@ -311,7 +311,9 @@ fn pick(
             let loaded = (|| -> io::Result<Snapshot> {
                 let key = approval::identity(&root, id, version, digest)?;
                 approval::check_current(&root)?;
-                let receipt = approval::review_row(&home.join("extension-approvals"), &key)?;
+                let catalog = home.join("extension-approvals");
+                let receipt = approval::review_row(&catalog, &key)?;
+                legacy::check_receipt(&receipt, &catalog, &directory, &name, id)?;
                 let id = crate::server::NativeRandom
                     .uuid()
                     .ok_or_else(|| bad("Cannot generate a worker directory ID."))?;

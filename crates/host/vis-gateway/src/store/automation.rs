@@ -63,7 +63,7 @@ impl NativeStore {
             })?;
             let mut changed = Vec::new();
             for previous in runs {
-                if previous.owner_pid.is_some_and(crate::discovery::pid_alive) {
+                if owned(&previous) {
                     continue;
                 }
                 if let (Some(sid), Some(tid)) = (&previous.session_id, &previous.turn_id)
@@ -245,7 +245,9 @@ impl NativeStore {
     pub(super) fn auto_claim(&self, value: Run) -> StoreFuture<'_, Option<Run>> {
         self.call(move |w| {
             let mut r = run_fields!(value, db::AutomationRun);
-            r.owner_pid = Some(i64::from(std::process::id()));
+            let pid = i64::from(std::process::id());
+            r.owner_pid = Some(pid);
+            r.owner_started_at = crate::discovery::pid_started_ms(pid);
             Ok(w.db.automation_claim_run(&r)?.map(run))
         })
     }
@@ -326,4 +328,10 @@ impl NativeStore {
             )
         })
     }
+}
+
+/// The process that claimed the run still runs: same process ID, same start time.
+fn owned(run: &db::AutomationRun) -> bool {
+    run.owner_pid
+        .is_some_and(|pid| crate::discovery::owner_alive(pid, run.owner_started_at))
 }

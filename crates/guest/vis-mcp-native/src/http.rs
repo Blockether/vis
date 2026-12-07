@@ -3,8 +3,8 @@
 mod input;
 
 use super::{
-    Busy, Rpc, WIRE_LIMIT, connect_initialized, connected, deadline, initial_request, initialize,
-    invalid, limit,
+    Busy, Features, Rpc, WIRE_LIMIT, connect_initialized, connected, deadline, initial_request,
+    initialize, invalid, limit,
     params::{Parameters, header_value},
     read_catalog,
     stateless::{self, DISCOVER, VERSION as STATELESS, probe_fallback},
@@ -12,7 +12,7 @@ use super::{
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     future::poll_fn,
     rc::Rc,
     task::{Poll, Waker},
@@ -28,12 +28,17 @@ use vis_providers::ports::{Headers, HttpPort, HttpRequest, HttpResponse, Method,
 
 const PROBE_MS: u64 = 10_000;
 
+/// Signs the DPoP proof (RFC 9449) of one request with a bound token. The
+/// arguments are the method, the URL and the last nonce of the server.
+pub type Prover = Rc<dyn Fn(&str, &str, Option<&str>) -> Option<String>>;
+
 /// The supplied HTTP host must not follow redirects with MCP credentials.
 #[derive(Clone)]
 pub struct HttpMcp {
     http: Rc<dyn HttpPort>,
     clock: Rc<dyn Clock>,
     spawner: Option<Rc<dyn Spawner>>,
+    challenges: Rc<RefCell<BTreeMap<String, String>>>,
 }
 
 impl std::fmt::Debug for HttpMcp {
@@ -48,6 +53,20 @@ impl HttpMcp {
             http,
             clock,
             spawner: None,
+            challenges: Rc::default(),
+        }
+    }
+
+    /// The last `WWW-Authenticate` header that the server at `url` sent. A
+    /// sign-in reads the scope and the DPoP demand of the server from it.
+    pub fn challenge(&self, url: &str) -> Option<String> {
+        self.challenges.borrow().get(url).cloned()
+    }
+
+    fn remember(&self, url: &str, challenge: &str) {
+        let mut challenges = self.challenges.borrow_mut();
+        if challenge.len() <= 4096 && (challenges.len() < 64 || challenges.contains_key(url)) {
+            challenges.insert(url.into(), challenge.into());
         }
     }
 
@@ -68,6 +87,26 @@ impl HttpMcp {
         definition: &Definition,
         access_token: Option<&str>,
     ) -> Result<Rc<dyn Connection>, ApiError> {
+        self.open(definition, access_token, None).await
+    }
+
+    /// Add a DPoP-bound token: each request has the `DPoP` scheme and a proof.
+    pub async fn connect_bound(
+        &self,
+        definition: &Definition,
+        access_token: &str,
+        prover: Prover,
+    ) -> Result<Rc<dyn Connection>, ApiError> {
+        self.open(definition, Some(access_token), Some(prover))
+            .await
+    }
+
+    async fn open(
+        &self,
+        definition: &Definition,
+        access_token: Option<&str>,
+        prover: Option<Prover>,
+    ) -> Result<Rc<dyn Connection>, ApiError> {
         let spec = &definition.spec;
         let url = spec["url"]
             .as_str()
@@ -80,8 +119,9 @@ impl HttpMcp {
                 )
             })?;
         let mut headers = headers(&spec["headers"])?;
+        let scheme = if prover.is_some() { "DPoP" } else { "Bearer" };
         if let Some(token) = access_token {
-            headers.insert("authorization".into(), format!("Bearer {token}"));
+            headers.insert("authorization".into(), format!("{scheme} {token}"));
         }
         let rpc = HttpRpc {
             host: self.clone(),
@@ -89,6 +129,8 @@ impl HttpMcp {
             url: url.into(),
             headers,
             oauth: access_token.is_some(),
+            prover,
+            nonce: RefCell::new(None),
             version: RefCell::new(None),
             parameters: RefCell::new(Parameters::default()),
             session: RefCell::new(None),
@@ -99,6 +141,7 @@ impl HttpMcp {
             listen_stopped: Cell::new(false),
             listen_waker: RefCell::new(None),
             callers: input::Active::default(),
+            features: Features::new(spec, self.clock.clone()),
             id: Cell::new(0),
             ms: spec["timeout_ms"].as_u64().unwrap_or(30_000).max(1),
         };
@@ -221,6 +264,8 @@ struct HttpRpc {
     url: String,
     headers: Headers,
     oauth: bool,
+    prover: Option<Prover>,
+    nonce: RefCell<Option<String>>,
     version: RefCell<Option<String>>,
     parameters: RefCell<Parameters>,
     session: RefCell<Option<String>>,
@@ -231,6 +276,7 @@ struct HttpRpc {
     listen_stopped: Cell<bool>,
     listen_waker: RefCell<Option<Waker>>,
     callers: input::Active,
+    features: Rc<Features>,
     id: Cell<u64>,
     ms: u64,
 }
@@ -241,6 +287,9 @@ struct Legacy {
 }
 
 impl Rpc for HttpRpc {
+    fn features(&self) -> &Features {
+        &self.features
+    }
     fn resource_metadata(&self) -> Option<String> {
         self.resource_metadata.borrow().clone()
     }
@@ -310,7 +359,13 @@ impl HttpRpc {
             if self.expired.get() {
                 return Err(fault(503, "mcp/unavailable", "MCP connection closed."));
             }
-            let (id, frame) = crate::frame(&self.id, self.stateless(), method, params, answer)?;
+            let (id, frame) = crate::frame(
+                &self.id,
+                self.stateless().then_some(&*self.features),
+                method,
+                params,
+                answer,
+            )?;
             let work = async {
                 let inbox = input.map(|_| {
                     let inbox = Rc::new(input::Inbox::default());
@@ -398,17 +453,19 @@ impl HttpRpc {
             if let Some(id) = &*self.session.borrow() {
                 headers.insert("mcp-session-id".into(), id.clone());
             }
-            let response = self
-                .host
-                .http
-                .send(HttpRequest {
-                    method,
-                    url,
-                    headers,
-                    body,
-                })
-                .await
-                .map_err(|_| transport())?;
+            let again = self
+                .prover
+                .as_ref()
+                .map(|_| (headers.clone(), body.clone()));
+            let first = self.deliver(method, &url, headers, body).await?;
+            let response = match again {
+                // One refusal for a missing nonce goes again with the new nonce (RFC 9449 section 9).
+                Some((headers, body)) if self.nonce_refusal(&first) => {
+                    first.abort.abort();
+                    self.deliver(method, &url, headers, body).await?
+                }
+                _ => first,
+            };
             if (200..300).contains(&response.status) {
                 return Ok(response);
             }
@@ -429,9 +486,18 @@ impl HttpRpc {
                 .map(|(_, parameters)| parameters);
             response.abort.abort();
             let bearer = !self.headers.contains_key("authorization") && challenge.is_some();
+            let scope = missing_scope(status, &response.headers);
             if status == 401 && (bearer || self.oauth) {
                 *self.resource_metadata.borrow_mut() = challenge.and_then(metadata_hint);
                 Err(auth())
+            } else if let Some(grant) = scope {
+                // A new sign-in asks for the scope of this challenge (step-up).
+                Err(fault(
+                    400,
+                    "mcp/http-error",
+                    format!("MCP server refused the call: the sign-in does not grant {grant}. Sign in again."),
+                )
+                .extra("upstream_status", status))
             } else {
                 Err(fault(
                     400,
@@ -441,6 +507,47 @@ impl HttpRpc {
                 .extra("upstream_status", status))
             }
         })
+    }
+
+    /// Send one request. A bound token adds its proof with the last nonce.
+    async fn deliver(
+        &self,
+        method: Method,
+        url: &str,
+        mut headers: Headers,
+        body: Vec<u8>,
+    ) -> Result<HttpResponse, ApiError> {
+        if let Some(prover) = &self.prover {
+            let nonce = self.nonce.borrow().clone();
+            let proof = prover(method_name(method), url, nonce.as_deref()).ok_or_else(transport)?;
+            headers.insert("dpop".into(), proof);
+        }
+        let response = self
+            .host
+            .http
+            .send(HttpRequest {
+                method,
+                url: url.into(),
+                headers,
+                body,
+            })
+            .await
+            .map_err(|_| transport())?;
+        if let Some(nonce) = header(&response.headers, "dpop-nonce").filter(|n| valid_nonce(n)) {
+            *self.nonce.borrow_mut() = Some(nonce.into());
+        }
+        let challenge = header(&response.headers, "www-authenticate");
+        if let Some(challenge) = challenge.filter(|_| !(200..300).contains(&response.status)) {
+            self.host.remember(&self.url, challenge);
+        }
+        Ok(response)
+    }
+
+    fn nonce_refusal(&self, response: &HttpResponse) -> bool {
+        response.status == 401
+            && self.prover.is_some()
+            && header(&response.headers, "www-authenticate")
+                .is_some_and(|c| c.contains("use_dpop_nonce"))
     }
 
     async fn open_legacy(&self) -> Result<Legacy, ApiError> {
@@ -499,7 +606,7 @@ impl HttpRpc {
                 Ok(response) if content_type(&response) == "text/event-stream" => {
                     let mut events = cursor.start(response);
                     while let Ok(Some(frame)) = events.message().await {
-                        if !self.callers.deliver(&self.url, &frame) {
+                        if !self.callers.deliver(&self.url, &frame, &self.features) {
                             let _ = self.incoming(&self.url, frame, None).await;
                         }
                     }
@@ -781,6 +888,32 @@ async fn next(response: &mut HttpResponse) -> Result<Option<Vec<u8>>, ApiError> 
         .await
         .transpose()
         .map_err(|_| transport())
+}
+
+fn valid_nonce(nonce: &str) -> bool {
+    !nonce.is_empty() && nonce.len() <= 1024 && nonce.bytes().all(|b| (0x21..=0x7e).contains(&b))
+}
+
+/// What a 403 `insufficient_scope` challenge says that the sign-in lacks.
+fn missing_scope(status: u16, headers: &Headers) -> Option<String> {
+    let challenge = header(headers, "www-authenticate").filter(|_| status == 403)?;
+    if crate::challenge_param(challenge, "error").as_deref() != Some("insufficient_scope") {
+        return None;
+    }
+    Some(crate::challenge_param(challenge, "scope").map_or_else(
+        || "enough access".into(),
+        |scope| format!("the scope '{scope}'"),
+    ))
+}
+
+fn method_name(method: Method) -> &'static str {
+    match method {
+        Method::Get => "GET",
+        Method::Post => "POST",
+        Method::Delete => "DELETE",
+        Method::Put => "PUT",
+        Method::Patch => "PATCH",
+    }
 }
 
 fn auth() -> ApiError {

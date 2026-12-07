@@ -169,8 +169,17 @@ profile and `resumeScope`. A turn that has not saved a model step can park
 and resume with the same ID; its provider request can run again. A killed
 worker cannot run a drain. On reopen a new worker marks old attempts
 interrupted, reports the affected turn as cancelled, and holds its queue
-until explicitly resumed. The page owns the gateway worker. An unplanned
-reload closes this worker. The gateway does not replay tool side effects.
+until explicitly resumed. The gateway does not replay tool side effects.
+
+The page starts the gateway in a shared worker that has a name for this
+tab. Chromium keeps the shared worker through a reload of its last page
+(`extendedLifetime`). After an unplanned reload, call `start` with the
+same token and profile: the page finds the same gateway, gives it a new
+database worker and continues its turns and open Views. A store write that
+was in progress during the reload can fail. Firefox and WebKit stop the
+shared worker with its only page. There, the new gateway reports the open
+turn as cancelled, as above. Without `SharedWorker`, the page uses a
+dedicated worker with the same result.
 
 The Service Worker is the HTTP router. It can stop when idle and find the
 same gateway worker on the next request. While it has an open HTTP request,
@@ -189,10 +198,11 @@ A browser can still stop the router, for example when the operator updates
 or stops it. A Fetch response from that router can end even though the
 gateway is still active. In the owner page, use `openEvents(path, options)`
 from `page.js` to keep the same event reader through a router stop. It takes
-the same options as Fetch and accepts only a same-origin `GET /v1/events`
-request. To close a Fetch event stream, abort its signal. Firefox does not
-send a body cancel to the router, and a new router cannot activate while
-the old one has an open request.
+the same options as Fetch and accepts only a same-origin `GET /v1/events` or
+`GET /v1/attach` request. To close a Fetch event stream, abort its signal.
+Firefox does not send a body cancel to the Service Worker, also when the
+worker owns the stream. The gateway finds the closed stream at its next
+heartbeat write, within 15 seconds. Until then a new router cannot activate.
 
 For a planned worker update, call `start(token, true, provider, port,
 {update: true})` from the owner. A new installed worker waits. The old one

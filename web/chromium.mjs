@@ -180,7 +180,7 @@ export async function openBrowser(home, url) {
     async function memory() {
       const {targetInfos} = await call("Target.getTargets");
       const targets = targetInfos.filter(target => target.targetId === opening.targetId ||
-        (["worker", "service_worker"].includes(target.type) && target.url.startsWith(new URL(url).origin + "/")));
+        (["worker", "shared_worker", "service_worker"].includes(target.type) && target.url.startsWith(new URL(url).origin + "/")));
       async function sample(target, linked) {
         const attached = linked === undefined && target.targetId !== opening.targetId;
         const session = linked ?? (attached ? await attach(target.targetId) : sessionId);

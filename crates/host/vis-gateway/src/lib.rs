@@ -6,6 +6,7 @@
     allow(dead_code, unused_imports)
 )]
 
+mod awake;
 mod client;
 #[cfg(windows)]
 mod compat;
