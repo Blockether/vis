@@ -178,6 +178,7 @@ pub(crate) fn install(ctx: &Ctx, choice: &Choice) -> io::Result<Stamp> {
     let bundle = staging.path().join("bundle");
     fs::create_dir_all(&bundle)?;
     copy_resources(ctx, &bundle)?;
+    stage_runtimes(ctx, &source, &bundle);
     render_manual(ctx, &source, &bundle);
     install::replace_executable(&built, &bundle.join(paths::engine_file()))?;
     if let Some(tui) = tui {
@@ -195,6 +196,52 @@ pub(crate) fn install(ctx: &Ctx, choice: &Choice) -> io::Result<Stamp> {
     let tag = format!("dev-{}", commit.get(..12).unwrap_or(&commit));
     install::finish(ctx, staging, &stamp, choice, &tag)?;
     Ok(stamp)
+}
+
+/// The copy of the source runtime lock in `runtimes/` of a dev bundle.
+const RUNTIME_PINS: &str = "runtimes.lock";
+
+/// Build the runtime packages that the source locks. The bundle copied its
+/// runtimes from the previous bundle, and they can be older than the lock.
+/// When the previous bundle has the same lock, keep its packages. On a
+/// failure the bundle keeps the copied packages.
+fn stage_runtimes(ctx: &Ctx, source: &Path, bundle: &Path) {
+    let lock = source.join("contract/engine/runtimes.lock");
+    let script = source.join("bin/release");
+    let (Ok(pins), true) = (fs::read_to_string(&lock), script.is_file()) else {
+        return;
+    };
+    let runtimes = bundle.join("runtimes");
+    if fs::read_to_string(runtimes.join(RUNTIME_PINS)).is_ok_and(|old| old == pins) {
+        return;
+    }
+    if cfg!(windows) {
+        ctx.warn("the dev build keeps the runtime packages of the previous bundle on Windows");
+        return;
+    }
+    ctx.say("building the locked runtime packages");
+    let home = bundle.join("runtimes.new");
+    let _ = fs::remove_dir_all(&home);
+    let mut command = Command::new("python3");
+    command
+        .current_dir(source)
+        .arg(&script)
+        .arg("--stage-runtimes")
+        .arg("--lock")
+        .arg(&lock)
+        .arg(&home);
+    let done = run(ctx, &mut command, "the runtime packages").and_then(|()| {
+        let staged = home.join("runtimes");
+        fs::write(staged.join(RUNTIME_PINS), &pins)?;
+        let _ = fs::remove_dir_all(&runtimes);
+        fs::rename(&staged, &runtimes)
+    });
+    let _ = fs::remove_dir_all(&home);
+    if let Err(error) = done {
+        ctx.warn(&format!(
+            "the dev build keeps the runtime packages of the previous bundle: {error}"
+        ));
+    }
 }
 
 /// Render the manual of this source with the runtime manuals of the bundle.
@@ -311,6 +358,63 @@ fn copy_resources(ctx: &Ctx, bundle: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod runtime_tests {
+    use super::*;
+
+    // A stand-in for `bin/release --stage-runtimes`: it stages one package
+    // and counts its runs.
+    const RELEASE: &str = r#"import pathlib, sys
+home = pathlib.Path(sys.argv[-1])
+package = home / "runtimes" / "python" / "0.5.71"
+package.mkdir(parents=True)
+(package / "vis-runtime.json").write_text("{}")
+runs = pathlib.Path(sys.argv[0]).with_name("runs")
+runs.write_text(str(int(runs.read_text()) + 1 if runs.exists() else 1))
+"#;
+
+    #[test]
+    fn a_dev_bundle_uses_the_runtimes_of_the_source_lock() {
+        let dir = std::env::temp_dir().join(format!("vis-dev-runtimes-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (source, bundle) = (dir.join("source"), dir.join("bundle"));
+        fs::create_dir_all(source.join("contract/engine")).unwrap();
+        fs::create_dir_all(source.join("bin")).unwrap();
+        fs::write(
+            source.join("contract/engine/runtimes.lock"),
+            "pins 0.5.71\n",
+        )
+        .unwrap();
+        fs::write(source.join("bin/release"), RELEASE).unwrap();
+        // The previous bundle gave an older package.
+        fs::create_dir_all(bundle.join("runtimes/python/0.5.67")).unwrap();
+        let ctx = Ctx {
+            env: crate::paths::Env::fixed(&[]),
+            layout: crate::paths::Layout::at(dir.join("home")),
+            edition: "vis-micro",
+        };
+        stage_runtimes(&ctx, &source, &bundle);
+        let versions = || {
+            let mut names: Vec<_> = fs::read_dir(bundle.join("runtimes/python"))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(versions(), ["0.5.71"]);
+        assert_eq!(
+            fs::read_to_string(bundle.join("runtimes").join(RUNTIME_PINS)).unwrap(),
+            "pins 0.5.71\n"
+        );
+        // The same lock again keeps the packages and builds nothing.
+        stage_runtimes(&ctx, &source, &bundle);
+        assert_eq!(fs::read_to_string(source.join("bin/runs")).unwrap(), "1");
+        assert!(!bundle.join("runtimes.new").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]
