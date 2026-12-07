@@ -84,12 +84,7 @@ fn resolves_explicit_and_newest_revisions_and_replaces_only_one_command() {
             .command(CommandKind::Extension, CommandPaths::default())
             .is_err()
     );
-    for target in [
-        Target::DarwinArm64,
-        Target::LinuxArm64,
-        Target::LinuxX64,
-        Target::WindowsArm64,
-    ] {
+    for target in [Target::DarwinArm64, Target::LinuxArm64, Target::LinuxX64] {
         let old = Package::resolve_at(&home.0, "example", "1.9.0", target).unwrap();
         assert_eq!(old.descriptor().version, "1.9.0");
         assert_eq!(
@@ -99,6 +94,14 @@ fn resolves_explicit_and_newest_revisions_and_replaces_only_one_command() {
             old.root().join("bin/example")
         );
     }
+    // The contract fixture gives Windows arm64 its own executable, as Windows x64.
+    let arm = Package::resolve_at(&home.0, "example", "1.9.0", Target::WindowsArm64).unwrap();
+    assert_eq!(
+        arm.command(CommandKind::Session, paths)
+            .unwrap()
+            .get_program(),
+        arm.root().join("bin/example.exe")
+    );
     let disabled = Package::resolve_at(&home.0, "example", "1.9.0", Target::DarwinX64).unwrap();
     assert!(disabled.operation_unavailable(vis_guest::runtime::package::PackageOperation::Session));
     let error = disabled.command(CommandKind::Session, paths).unwrap_err();
