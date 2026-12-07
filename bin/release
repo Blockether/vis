@@ -549,9 +549,31 @@ def stage_runtimes(argv):
 
 
 
+def native_target():
+    rust = run("rustc", "-Vv", capture_output=True)
+    target = next((line[6:] for line in rust.splitlines() if line.startswith("host: ")), None)
+    if target not in TARGETS:
+        raise ValueError("No native release target for this host.")
+    return target
+
+
+def stage_native_jail(argv):
+    """Stage the pinned jail of this host in DIRECTORY/vis-jail, as a bundle has it."""
+    parser = argparse.ArgumentParser(description=stage_native_jail.__doc__)
+    parser.add_argument("directory", type=Path, help="Use a new or empty directory.")
+    args = parser.parse_args(argv)
+    try:
+        stage_jail(native_target(), args.directory.resolve())
+    except (OSError, ValueError, tarfile.TarError, zipfile.BadZipFile, sp.CalledProcessError) as err:
+        parser.exit(1, f"release: {err}\n")
+
+
 def main():
     if sys.argv[1:2] == ["--stage-runtimes"]:
         stage_runtimes(sys.argv[2:])
+        return
+    if sys.argv[1:2] == ["--stage-jail"]:
+        stage_native_jail(sys.argv[2:])
         return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", nargs="?", choices=TARGETS, help="Defaults to the native Rust target.")
@@ -567,10 +589,7 @@ def main():
     try:
         args = parser.parse_args()
         if args.target is None:
-            rust = run("rustc", "-Vv", capture_output=True)
-            args.target = next((line[6:] for line in rust.splitlines() if line.startswith("host: ")), None)
-            if args.target not in TARGETS:
-                raise ValueError("No native release target for this host.")
+            args.target = native_target()
         release(args)
     except (OSError, ValueError, sp.CalledProcessError) as err:
         parser.exit(1, f"release: {err}\n")
