@@ -267,7 +267,7 @@
         "extension": {"$ref": "#/$defs/argv"}
       }
     },
-    "platform_id": {"enum": ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "windows-x64"]},
+    "platform_id": {"enum": ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "windows-arm64", "windows-x64"]},
     "platform": {
       "type": "object",
       "additionalProperties": false,
