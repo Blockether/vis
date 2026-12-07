@@ -757,12 +757,14 @@ pub(crate) fn replace_executable(from: &Path, to: &Path) -> io::Result<()> {
         fs::set_permissions(&temp, fs::Permissions::from_mode(0o755))?;
     }
     if cfg!(windows) && to.exists() {
+        // A virus scanner or a closing process can hold the command for a short
+        // time without delete sharing. The rename then fails with error 32.
         let aside = dir.join(format!("{name}.old-{}", random_suffix()));
-        if let Err(error) = fs::rename(to, &aside) {
+        if let Err(error) = retry_denied(|| fs::rename(to, &aside)) {
             let _ = fs::remove_file(&temp);
             return Err(fail1(format!("cannot replace {}: {error}", to.display())));
         }
-        if let Err(error) = fs::rename(&temp, to) {
+        if let Err(error) = retry_denied(|| fs::rename(&temp, to)) {
             let _ = fs::rename(&aside, to);
             let _ = fs::remove_file(&temp);
             return Err(error);
@@ -852,6 +854,32 @@ mod tests {
         retry_denied(|| fs::remove_dir_all(root.join("to"))).unwrap();
         release.join().unwrap();
         assert!(!root.join("to").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A scanner that holds the command open delays a self-update, but does not fail it.
+    #[cfg(windows)]
+    #[test]
+    fn replace_executable_waits_for_a_held_command() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = std::env::temp_dir().join(format!("vis-agent-replace-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let (new, command) = (root.join("new.exe"), root.join("vis-agent.exe"));
+        fs::write(&new, "new").unwrap();
+        fs::write(&command, "old").unwrap();
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&command)
+            .unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            drop(held);
+        });
+        replace_executable(&new, &command).unwrap();
+        release.join().unwrap();
+        assert_eq!(fs::read_to_string(&command).unwrap(), "new");
         fs::remove_dir_all(root).unwrap();
     }
 
