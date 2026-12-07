@@ -217,9 +217,46 @@ struct World {
     exchanges: Vec<Exchange>,
 }
 
+/// The project root that a world recorded, from its project or session creation body.
+fn recorded_root(world: &World) -> Option<String> {
+    world.exchanges.iter().find_map(|exchange| {
+        let request = &exchange.request;
+        if request.method != "POST"
+            || !matches!(
+                request.path.as_str(),
+                "/v1/projects/actions/ensure" | "/v1/sessions"
+            )
+        {
+            return None;
+        }
+        let body: serde_json::Value = serde_json::from_slice(request.body.as_slice()).ok()?;
+        Some(body.get("root")?.as_str()?.to_owned())
+    })
+}
+
+/// Use `live` in place of the recorded project root in every request and response.
+/// A client sends its canonical working directory, which differs between hosts.
+fn rewrite_root(text: String, world: &World, live: &str) -> Result<String> {
+    ensure!(
+        !live.contains(['"', '\\']) && !live.chars().any(char::is_control),
+        "workspace path cannot be stored in JSON text: {live}"
+    );
+    let Some(old) = recorded_root(world).filter(|old| old != live && !old.is_empty()) else {
+        return Ok(text);
+    };
+    Ok(text
+        .replace(&old, live)
+        .replace(&old.replace('/', "\\/"), &live.replace('/', "\\/")))
+}
+
 impl World {
-    fn read(path: &Path) -> Result<Self> {
-        let world: World = serde_json::from_slice(&fs::read(path)?)?;
+    /// Parse a world. With `workspace`, replace its recorded project root first.
+    fn parse(text: &str, workspace: Option<&str>) -> Result<Self> {
+        let mut world: World = serde_json::from_str(text)?;
+        if let Some(live) = workspace {
+            let rewritten = rewrite_root(text.to_owned(), &world, live)?;
+            world = serde_json::from_str(&rewritten)?;
+        }
         ensure!(
             world.format == FORMAT,
             "unsupported world format {}",
@@ -784,9 +821,11 @@ fn wait_reply_step(root: &Path, step: u32) -> Result<()> {
     Ok(())
 }
 
-pub fn replay(port: u16, path: &Path, timing: bool) -> Result<()> {
-    let World { exchanges, .. } =
-        World::read(path).with_context(|| format!("read {}", path.display()))?;
+pub fn replay(port: u16, path: &Path, timing: bool, workspace: Option<&str>) -> Result<()> {
+    let World { exchanges, .. } = fs::read_to_string(path)
+        .map_err(anyhow::Error::from)
+        .and_then(|text| World::parse(&text, workspace))
+        .with_context(|| format!("read {}", path.display()))?;
     let gates =
         std::env::var_os("TUIDIFF_GATE_DIR").map(|path| Arc::<Path>::from(PathBuf::from(path)));
     ensure!(
@@ -883,6 +922,36 @@ pub fn replay(port: u16, path: &Path, timing: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_uses_the_live_workspace_for_the_recorded_project_root() {
+        let ensure = serde_json::json!({"name":"project","root":"/private/tmp/w/project"});
+        let world = serde_json::json!({
+            "format": FORMAT,
+            "exchanges": [{
+                "request": {"method":"POST","path":"/v1/projects/actions/ensure",
+                            "body": ensure.to_string()},
+                "response": {"status":200,"headers":[],"type":"http",
+                             "data":"{\"root\":\"/private/tmp/w/project/a.png\"}"}
+            }]
+        })
+        .to_string();
+        let parsed = World::parse(&world, Some("/tmp/live/project")).unwrap();
+        let exchange = &parsed.exchanges[0];
+        let body: serde_json::Value =
+            serde_json::from_slice(exchange.request.body.as_slice()).unwrap();
+        assert_eq!(body["root"], "/tmp/live/project");
+        let Body::Http { data } = &exchange.response.body else {
+            panic!("http body")
+        };
+        assert_eq!(data.as_slice(), br#"{"root":"/tmp/live/project/a.png"}"#);
+        assert!(World::parse(&world, Some("/tmp/\"quoted")).is_err());
+        let same = World::parse(&world, None).unwrap();
+        assert_eq!(
+            recorded_root(&same).as_deref(),
+            Some("/private/tmp/w/project")
+        );
+    }
 
     #[test]
     fn reads_change_when_the_scenario_releases_a_step() {

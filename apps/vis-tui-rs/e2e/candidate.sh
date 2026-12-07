@@ -60,6 +60,8 @@ if [[ -z "$gateway" ]]; then
   fi
   replay_flags=()
   [[ "$timing" != 1 ]] || replay_flags+=(--timing)
+  # The client sends its canonical working directory. Replay maps the recorded root to it.
+  replay_flags+=(--workspace "$(cd -- "$workspace" && pwd -P)")
   "$tuidiff" gateway replay "${TUIDIFF_WORLD:-e2e/worlds/$mode.json}" --port 0 ${replay_flags[@]+"${replay_flags[@]}"} >"$out/replay-$mode.log" 2>&1 &
   server=$!
   for ((i=0; i<100; i++)); do

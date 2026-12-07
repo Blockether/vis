@@ -171,6 +171,39 @@ impl Screen {
     }
 }
 
+/// The visible text after each synchronized frame in a raw capture, from a blank screen.
+/// The capture must not contain a resize.
+pub fn frame_screens(bytes: &[u8], cols: u16, rows: u16) -> Result<Vec<String>> {
+    const END: &[u8] = b"\x1b[?2026l";
+    let size = Size::new(cols, rows)?;
+    let mut screen = Screen::new(size, Theme::Dark);
+    let mut screens = Vec::new();
+    let mut rest = bytes;
+    while let Some(at) = rest.windows(END.len()).position(|w| w == END) {
+        let (frame, tail) = rest.split_at(at + END.len());
+        screen.process(frame);
+        let grid = screen.term.grid();
+        let mut text = String::new();
+        for row in 0..rows {
+            let mut line = String::new();
+            for col in 0..cols {
+                let cell = &grid[Line(i32::from(row))][Column(col.into())];
+                if !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    line.push(cell.c);
+                    if let Some(extra) = cell.zerowidth() {
+                        line.extend(extra);
+                    }
+                }
+            }
+            text.push_str(line.trim_end());
+            text.push('\n');
+        }
+        screens.push(text);
+        rest = tail;
+    }
+    Ok(screens)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Mark {
     pub row: i16,
@@ -277,6 +310,14 @@ impl Terminal {
     }
     pub fn rows(&self) -> u16 {
         self.screen.size.rows
+    }
+    /// The one-based cursor row and column, and whether the cursor shows.
+    pub fn cursor(&self) -> (u16, u16, bool) {
+        let point = self.screen.term.grid().cursor.point;
+        let row = u16::try_from(point.line.0.max(0)).unwrap_or(u16::MAX);
+        let col = u16::try_from(point.column.0).unwrap_or(u16::MAX);
+        let visible = self.screen.term.mode().contains(TermMode::SHOW_CURSOR);
+        (row.saturating_add(1), col.saturating_add(1), visible)
     }
     pub fn cell(&self, row: u16, col: u16) -> &Cell {
         &self.screen.term.grid()[Line(i32::from(row))][Column(col.into())]

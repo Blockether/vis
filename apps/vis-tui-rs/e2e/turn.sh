@@ -32,7 +32,10 @@ cleanup() {
 trap cleanup EXIT
 
 if [[ -z "$gateway" ]]; then
-  "$tuidiff" gateway replay "$app/e2e/worlds/$world.json" --port 0 >"$out/replay-$scene.log" 2>&1 &
+  workspace="${TUIDIFF_WORKSPACE:-/tmp/tuidiff-turn/project}"
+  mkdir -p -- "$workspace"
+  "$tuidiff" gateway replay "$app/e2e/worlds/$world.json" --port 0 \
+    --workspace "$(cd -- "$workspace" && pwd -P)" >"$out/replay-$scene.log" 2>&1 &
   server=$!
   for ((i=0; i<100; i++)); do
     if [[ -s "$out/replay-$scene.log" ]] && read -r marker gateway <"$out/replay-$scene.log" && [[ "$marker" = Gateway: ]]; then break; fi

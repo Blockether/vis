@@ -42,6 +42,14 @@ struct Source {
     input: String,
 }
 
+/// The terminal cursor at the snapshot. Only PTY captures have it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct Cursor {
+    row: u16,
+    col: u16,
+    visible: bool,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 struct Grid {
     format: String,
@@ -52,6 +60,8 @@ struct Grid {
     source: Source,
     styles: Vec<Style>,
     lines: Vec<Vec<(String, usize)>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cursor: Option<Cursor>,
 }
 
 fn color(value: Color) -> String {
@@ -123,6 +133,10 @@ pub fn snapshot(terminal: &Terminal, script: &Path, name: &str, out: &Path) -> R
         },
         styles,
         lines,
+        cursor: Some({
+            let (row, col, visible) = terminal.cursor();
+            Cursor { row, col, visible }
+        }),
     };
     grid.cells().context("encode snapshot")?;
     let mut json = serde_json::to_string(&grid)?;
@@ -257,6 +271,13 @@ fn compare_snap(name: &str, a: &Grid, b: &Grid) -> Result<bool> {
         );
         equal = false;
     }
+    if let (Some(left), Some(right)) = (a.cursor, b.cursor) {
+        // A hidden cursor has no visible position.
+        if left.visible != right.visible || (left.visible && left != right) {
+            println!("{name}: cursor {left:?} != {right:?}");
+            equal = false;
+        }
+    }
     for (row, (a, b)) in lhs.iter().zip(&rhs).enumerate() {
         for (col, (a, b)) in a.iter().zip(b).enumerate() {
             if a != b {
@@ -295,6 +316,7 @@ mod tests {
                 Style::default(),
             ],
             lines: vec![vec![("界e\u{301}🙂─ ".into(), 1)]],
+            cursor: None,
         };
         let [row] = &grid.cells().unwrap()[..] else {
             panic!("one row")
@@ -311,5 +333,34 @@ mod tests {
         assert!(compare_snap("sample", &grid, &other).unwrap());
         grid.styles[1].reverse = true;
         assert!(!compare_snap("sample", &grid, &other).unwrap());
+    }
+
+    #[test]
+    fn compares_the_cursor_only_when_both_grids_have_a_visible_cursor() {
+        let grid = |cursor| Grid {
+            format: FORMAT.into(),
+            id: "cursor".into(),
+            cols: 1,
+            rows: 1,
+            theme: "dark".into(),
+            source: Source {
+                renderer: String::new(),
+                input: String::new(),
+            },
+            styles: vec![Style::default()],
+            lines: vec![vec![(" ".into(), 0)]],
+            cursor,
+        };
+        let at = |col, visible| {
+            Some(Cursor {
+                row: 1,
+                col,
+                visible,
+            })
+        };
+        assert!(!compare_snap("c", &grid(at(1, true)), &grid(at(2, true))).unwrap());
+        assert!(!compare_snap("c", &grid(at(1, true)), &grid(at(1, false))).unwrap());
+        assert!(compare_snap("c", &grid(at(1, false)), &grid(at(2, false))).unwrap());
+        assert!(compare_snap("c", &grid(None), &grid(at(2, true))).unwrap());
     }
 }

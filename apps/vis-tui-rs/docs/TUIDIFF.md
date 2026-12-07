@@ -30,6 +30,20 @@ Add `--raw FILE` to save the PTY output bytes read by the scenario. The file
 must not exist. Set `TUIDIFF_RAW_OUTPUT=1` with the replay scripts to write
 `terminal.raw` in the output folder. Do not capture a private session.
 
+A PTY snap also records the cursor row, column and visibility. `compare`
+checks a visible cursor when both grids have one. Grids from the component
+exporters have no cursor.
+
+`tuidiff frames RAW` reads a raw capture. A frame is the bytes between
+`ESC[?2026h` and `ESC[?2026l`. The JSON report gives the frame count and
+sizes, frames that change nothing, screen clears, cell text and clears
+outside a frame, and cursor hide and show counts. `--list` prints the bytes
+and cell text of each frame. `--check steady` fails on a frame that changes
+nothing, on text or a clear outside a frame, on an open frame, and on a
+screen clear after the first frame. `--check resize` allows clears inside
+frames. `tuidiff screens RAW --cols C --rows R` prints the visible text after
+each frame that changes it. Use it to find a partial screen between two snaps.
+
 The emulator is Alacritty Terminal. `vt100` 0.18 handles indexed and RGB colors,
 wide characters and the alternate screen, but does not keep cell strikeout.
 Alacritty keeps strikeout and the reverse flag. It does not expose a per-cell
@@ -95,7 +109,11 @@ The replay does not compare the retry key that session creation generates for
 each process. It still compares the rest of that request body. An unrecorded
 request returns an error. SSE keeps the recorded bytes and order.
 Pass `--timing` to replay the recorded delays as well. A stream that did not
-close during recording stays open on replay.
+close during recording stays open on replay. Pass `--workspace DIR` to use
+`DIR` in place of the project root that the world recorded (the `root` of
+its project or session creation request). The client sends its canonical
+working directory, so the recorded root can differ on another host. The
+replay scripts pass the canonical `TUIDIFF_WORKSPACE`.
 
 ## Reference runs
 
@@ -149,6 +167,24 @@ run. Session IDs, timestamps and elapsed times in the finished transcript come
 from the world. Wait for a marker that the old frame cannot satisfy. After a
 resize, check a cell at its new position: the emulator can still show text
 from the old frame. A quiet PTY does not show that the client handled a resize.
+
+## Size matrix
+
+`e2e/check-sizes.sh OUT [CASE ...]` runs the `session`, `resize`, `empty`,
+`ask`, `activity`, `model`, `slash` and `form` cases at 80x24, 100x30, 120x40,
+160x50 and 220x60 in both themes. Each run saves `terminal.raw`. With
+`VIS_TUI_REFERENCE_ROOT` set, the script runs the old client too and
+compares the cells and the cursor. It checks the Rust frames with
+`tuidiff frames --check`. Set `SIZES`, `THEMES` or `CLIENTS=candidate` to
+select runs. `GOLDEN=golden/e2e/sizes` compares the Rust client with the
+grids that the old client wrote. `RECORD=DIR` copies the old client grids to
+`DIR`. The scenarios use text marks, not fixed rows, so one script works at
+each size. The `resize` case starts at the given size and then changes the
+size five times.
+
+The `pty_sizes` test in `crates/vis-tui` runs a part of this matrix against
+`golden/e2e/sizes`. Set `VIS_TUI_SIZES_FULL=1` to run all of it. Never write
+these grids by hand: record them from the old client.
 
 ## Set time in a scenario
 
