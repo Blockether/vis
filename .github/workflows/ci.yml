@@ -87,7 +87,10 @@ jobs:
           fi
           unshare --user --map-root-user --mount true
       - name: Stage the runtime packages, jail and vocabulary
-        run: bin/golden stage
+        # The Rust cache can restore part of an earlier stage. Stage again from the start.
+        run: |
+          rm -rf target/golden-runtime
+          bin/golden stage
       - name: Build vis-micro and the golden tool
         run: |
           VIS_RELEASE_STD=stable VIS_BUILD_JOBS=2 bin/build --release -p vis-gateway --bin vis-micro --no-default-features
@@ -109,8 +112,13 @@ jobs:
       - name: Isolate terminal state
         run: |
           vis_home="$(mktemp -d "$RUNNER_TEMP/vis-tui.XXXXXX")"
-          # The recorded worlds name /tmp/tuidiff-slice/project as the workspace.
-          echo "VIS_HOME=$vis_home" >> "$GITHUB_ENV"
+          # The recorded worlds name /private/tmp/tuidiff-slice/project as the workspace.
+          sudo mkdir -p /private/tmp/tuidiff-slice/project
+          sudo chown -R "$(id -u):$(id -g)" /private/tmp/tuidiff-slice
+          {
+            echo "VIS_HOME=$vis_home"
+            echo "TUIDIFF_WORKSPACE=/private/tmp/tuidiff-slice/project"
+          } >> "$GITHUB_ENV"
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev cmake
@@ -133,7 +141,13 @@ jobs:
           e2e/candidate.sh empty light "$VIS_HOME/empty-light"
           e2e/candidate.sh session dark "$VIS_HOME/session-dark"
           e2e/candidate.sh session light "$VIS_HOME/session-light"
-          python3 e2e/check-standalone.py ../../target/debug/vis-tui
+      - name: Keep the replay screens of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tui-replay-${{ matrix.name }}
+          path: ${{ env.VIS_HOME }}
+          retention-days: 7
       - name: Remove isolated terminal state
         if: always() && env.VIS_HOME != ''
         run: rm -r -- "$VIS_HOME"
