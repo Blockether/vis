@@ -936,25 +936,23 @@ pub fn unknown() -> ApiError {
 /// A client never gets the values, so an edit names the values that stay.
 pub fn kept_names(body: &Value) -> Result<[(&'static str, Vec<String>); 2], ApiError> {
     let read = |key: &str| -> Result<Vec<String>, ApiError> {
-        match &body[key] {
-            Value::Null => Ok(Vec::new()),
-            Value::Array(names) => names
-                .iter()
-                .map(|n| n.as_str().map(str::to_owned))
-                .collect::<Option<_>>()
-                .ok_or_else(|| {
-                    fault(
-                        400,
-                        "mcp/invalid-server",
-                        format!("{key} must be a list of names"),
-                    )
-                }),
-            _ => Err(fault(
+        let invalid = || {
+            fault(
                 400,
                 "mcp/invalid-server",
                 format!("{key} must be a list of names"),
-            )),
-        }
+            )
+        };
+        let Some(value) = body.get(key).filter(|v| !v.is_null()) else {
+            return Ok(Vec::new());
+        };
+        value
+            .as_array()
+            .ok_or_else(invalid)?
+            .iter()
+            .map(|n| n.as_str().map(str::to_owned))
+            .collect::<Option<_>>()
+            .ok_or_else(invalid)
     };
     Ok([
         ("env", read("keep_env")?),
@@ -973,17 +971,19 @@ pub fn keep_values(
         if names.is_empty() {
             continue;
         }
-        let saved = previous.and_then(|p| p[*key].as_object());
-        if !raw.is_object() {
-            return Err(fault(
-                400,
-                "mcp/invalid-server",
-                "MCP server must be an object",
-            ));
+        let saved = previous
+            .and_then(|p| p.get(*key))
+            .and_then(Value::as_object);
+        let object = raw
+            .as_object_mut()
+            .ok_or_else(|| fault(400, "mcp/invalid-server", "MCP server must be an object"))?;
+        let entry = object.entry(*key).or_insert_with(|| json!({}));
+        if !entry.is_object() {
+            *entry = json!({});
         }
-        if !raw[*key].is_object() {
-            raw[*key] = json!({});
-        }
+        let Some(target) = entry.as_object_mut() else {
+            continue;
+        };
         for name in names {
             let value = saved.and_then(|m| m.get(name)).ok_or_else(|| {
                 fault(
@@ -992,7 +992,7 @@ pub fn keep_values(
                     format!("The saved server has no {key} value named {name}"),
                 )
             })?;
-            raw[*key][name] = value.clone();
+            target.insert(name.clone(), value.clone());
         }
     }
     Ok(raw)
