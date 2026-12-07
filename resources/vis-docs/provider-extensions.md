@@ -57,7 +57,7 @@ def credential() -> ProviderCredential | None:
 | `ProviderPreset` | `base_url`, `api_style`, `default_models`, `responses_path`, `llm_headers`, `extra_body`, `is_hidden`, JSON-only `extra` |
 | `ProviderCredential` | `token`, optional `api_url`, `api_style`, `responses_path`, `llm_headers`, `source` |
 | `ProviderStatus` | `is_authenticated`, `source`, display-only `extra` |
-| `ProviderModel` | `name`, `context`, `is_tool_calls_supported`, `is_vision_supported`, JSON-only `extra` |
+| `ProviderModel` | `name`, `context`, `is_tools_supported`, `is_vision_supported`, JSON-only `extra` |
 | `ProviderLimits` | `limits` (list of `ProviderLimit`), `rpm`, `tpm`, `note`, `error` |
 
 Configuration overrides credentials, which override the preset. Vis takes the entire header map from
@@ -68,7 +68,7 @@ the first source with headers.
 | Provider or model `api_style` | `anthropic`, `openai`, `openai-responses`, `gemini`, or aliases. An unknown model format logs a warning, drops the whole `enrich_models_fn` list, and keeps configured models. |
 | Per-model override | Set `extra={"api_style": "anthropic"}` on a `ProviderModel` to serve Claude on `/messages` and other models on the Responses API. |
 | [`ProviderModel.is_vision_supported`](configuration.md#images) | `True` sends pictures, `False` sends descriptions, and `None` follows the catalog. |
-| Old field names | Vis still reads `is_tool_call` and `is_image_input`. Use `is_tool_calls_supported` and `is_vision_supported` in new code. |
+| Old field names | `ProviderModel` still reads `is_tool_calls_supported`, `is_tool_call` and `is_image_input`. Use `is_tools_supported` and `is_vision_supported` in new code. |
 
 A record's `repr` hides tokens and headers. Keep credentials out of logs and status metadata. Return
 `None` when a credential is missing or empty.
@@ -83,7 +83,7 @@ from blockether.vis.providers import ProviderModel
 ProviderModel(
     name="claude-haiku-5-5",
     context=1000000,
-    is_tool_calls_supported=True,
+    is_tools_supported=True,
     extra={"pricing": {"input": 0.11, "output": 0.55,
                        "input_over_100k": 0.55, "output_over_100k": 2.75}},
 )

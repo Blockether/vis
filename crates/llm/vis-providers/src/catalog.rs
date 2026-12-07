@@ -236,7 +236,7 @@ impl Model {
         }
         json!({"provider":preset.id,"name":self.name,"label":self.label.as_deref().unwrap_or(&self.name),"family":self.family,
             "pricing":self.pricing,"pricing_source":self.pricing_source,"billing":preset.auth.billing(),"context":self.context,"input_limit":self.input_limit,"output_limit":self.output_limit,
-            "is_reasoning":self.reasoning.unwrap_or_default(),"reasoning_options":self.effort_options,"is_tool_call":self.tool_call.unwrap_or_default(),"is_image_input":input.contains("image"),
+            "is_reasoning_supported":self.reasoning.unwrap_or_default(),"reasoning_options":self.effort_options,"is_tools_supported":self.tool_call.unwrap_or_default(),"is_vision_supported":input.contains("image"),
             "modalities":{"input":input,"output":self.output_modalities},"knowledge_cutoff":self.knowledge_cutoff,"release_date":self.release_date,"is_available":available,"is_default":is_default,"limits":limits})
     }
 }
