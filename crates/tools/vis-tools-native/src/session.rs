@@ -347,6 +347,10 @@ fn serve(scope: Scope, ports: ToolPorts, input: mpsc::Receiver<Command>) {
             check.revoked() || flag.is_cancelled()
         });
         reports.0.replace(None);
+        let result = result.map(|mut result| {
+            vis_tools::tilde_result(&mut result, &scope.home);
+            result
+        });
         if !lease.revoked() && !cancel.is_cancelled() {
             let _ = reply.send(result);
         }
