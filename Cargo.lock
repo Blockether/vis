@@ -1068,16 +1068,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fraction"
-version = "0.17.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e246562084dde8ebbcc943b261c406ce4f68e5032ec28029a251a47d6a295500"
-dependencies = [
- "num",
- "num-bigint",
-]
-
-[[package]]
 name = "fs_extra"
 version = "1.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1780,7 +1770,7 @@ dependencies = [
  "data-encoding",
  "email_address",
  "fancy-regex 0.18.0",
- "fraction 0.15.4",
+ "fraction",
  "getrandom 0.3.4",
  "idna",
  "itoa",
@@ -1807,10 +1797,8 @@ dependencies = [
  "data-encoding",
  "email_address",
  "fancy-regex 0.20.2",
- "fraction 0.17.0",
  "getrandom 0.3.4",
  "itoa",
- "jsonschema-macros",
  "jsonschema-regex 0.64.1",
  "jsonschema-value",
  "num-bigint",
@@ -1825,35 +1813,6 @@ dependencies = [
  "strum",
  "unicode-general-category",
  "uuid-simd",
-]
-
-[[package]]
-name = "jsonschema-macros"
-version = "0.64.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5cfa3b137c17cfd29d9a1ffee51f7def886e79cd8706e2980fb7d3328f0169dd"
-dependencies = [
- "jsonschema-macros-core",
- "proc-macro2",
-]
-
-[[package]]
-name = "jsonschema-macros-core"
-version = "0.64.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b1ba4657620f49885eaff2e84e682e253aefbdd4af747e1ca9c508741b6448f"
-dependencies = [
- "fancy-regex 0.20.2",
- "indexmap",
- "jsonschema-regex 0.64.1",
- "percent-encoding",
- "proc-macro-crate",
- "proc-macro2",
- "quote",
- "referencing 0.64.1",
- "regex",
- "serde_json",
- "syn 3.0.10",
 ]
 
 [[package]]
@@ -1882,10 +1841,8 @@ checksum = "74afb691bf8e8dbd9b4aba7734be50012862ac330497c0d77df58509d48963db"
 dependencies = [
  "ahash",
  "bytecount",
- "fraction 0.17.0",
  "getrandom 0.3.4",
  "memchr",
- "num-bigint",
  "num-cmp",
  "num-traits",
  "serde_json",
@@ -3407,9 +3364,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "foldhash",
  "indexmap",
