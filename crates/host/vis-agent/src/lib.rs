@@ -67,9 +67,12 @@ pub fn main(engine: Engine, edition: &'static str) -> ExitCode {
         edition,
     };
     // `vis-agent --debug desktop` is `vis-agent desktop --debug`, as in Vis.
-    let own = match tui::plan(&args, false).0 {
-        tui::Launch::Engine(words) if words.first().is_some_and(|w| w == "desktop") => words,
-        _ => args.clone(),
+    let own = if let tui::Launch::Engine(words) = tui::plan(&args, false).0
+        && words.first().is_some_and(|w| w == "desktop")
+    {
+        words
+    } else {
+        args.clone()
     };
     let result = commands::launcher(&ctx, &own).unwrap_or_else(|| launch(&ctx, &args, engine));
     result.unwrap_or_else(|error| {

@@ -19,11 +19,6 @@ impl Ctx {
         let _ = writeln!(io::stderr().lock(), "vis-agent: {}", tilde(&self.env, text));
     }
 
-    /// Text on standard output exactly as given, for scripts and machine output.
-    pub(crate) fn print_raw(&self, text: &str) {
-        let _ = io::stdout().lock().write_all(text.as_bytes());
-    }
-
     /// Plain text on standard output, for lists and help.
     pub(crate) fn print(&self, text: &str) {
         let _ = io::stdout()
@@ -55,4 +50,9 @@ pub(crate) fn report(env: &Env, error: &io::Error) {
         "vis-agent: {}",
         tilde(env, &error.to_string())
     );
+}
+
+/// Text on standard output exactly as given, for scripts and machine output.
+pub(crate) fn print_raw(text: &str) {
+    let _ = io::stdout().lock().write_all(text.as_bytes());
 }

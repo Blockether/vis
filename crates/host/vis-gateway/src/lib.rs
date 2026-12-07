@@ -272,18 +272,15 @@ impl vis_cli::Local for NativeLocal {
         command: vis_cli::LocalCommand,
         args: vis_cli::Arguments,
     ) -> vis_cli::Output {
-        match command {
-            vis_cli::LocalCommand::Domain(["completion"]) => {
-                return vis_cli::completion_command(&program_name(), &args.raw);
-            }
-            vis_cli::LocalCommand::Domain(["__complete"]) => {
-                return vis_cli::Output::stdout(vis_cli::completion::complete(
-                    &args.raw,
-                    &[],
-                    &mut completion_values,
-                ));
-            }
-            _ => {}
+        if let vis_cli::LocalCommand::Domain(["completion"]) = command {
+            return vis_cli::completion_command(&program_name(), &args.raw);
+        }
+        if let vis_cli::LocalCommand::Domain(["__complete"]) = command {
+            return vis_cli::Output::stdout(vis_cli::completion::complete(
+                &args.raw,
+                &[],
+                &mut completion_values,
+            ));
         }
         #[cfg(feature = "inference")]
         if self.inference

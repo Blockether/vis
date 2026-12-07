@@ -264,12 +264,14 @@ fn globals(args: Vec<String>) -> (Globals, Vec<String>, Vec<String>) {
 pub fn completion_command(program: &str, args: &[String]) -> Output {
     match args {
         [shell] if help_flag(shell) => Output::stdout(completion::usage(program)),
-        [shell] => match completion::Shell::parse(shell) {
-            Some(shell) => Output::stdout(completion::script(shell, program)),
-            None => Output::user_error(format!(
-                "unknown shell '{shell}'. Use bash, zsh, fish or powershell."
-            )),
-        },
+        [shell] => completion::Shell::parse(shell).map_or_else(
+            || {
+                Output::user_error(format!(
+                    "unknown shell '{shell}'. Use bash, zsh, fish or powershell."
+                ))
+            },
+            |shell| Output::stdout(completion::script(shell, program)),
+        ),
         _ => Output {
             code: 2,
             ..Output::stdout(completion::usage(program))

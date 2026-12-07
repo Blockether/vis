@@ -321,13 +321,13 @@ fn kind_values(kind: &str, values: &mut Values<'_>) -> Result<Vec<Candidate>, &'
     if kind == "!dirs" {
         return Err("!dirs");
     }
-    Ok(match static_values(kind) {
-        Some(list) => list.iter().map(|(v, d)| Candidate::new(*v, *d)).collect(),
-        None => values(kind)
-            .into_iter()
-            .map(|(v, d)| Candidate::new(v, d))
-            .collect(),
-    })
+    if let Some(list) = static_values(kind) {
+        return Ok(list.iter().map(|(v, d)| Candidate::new(*v, *d)).collect());
+    }
+    Ok(values(kind)
+        .into_iter()
+        .map(|(v, d)| Candidate::new(v, d))
+        .collect())
 }
 
 type Values<'v> = dyn FnMut(&str) -> Vec<(String, String)> + 'v;
@@ -586,7 +586,7 @@ mod tests {
         match kind {
             "sessions" => vec![("3a7b2c1d-0000".into(), "Fix tests".into())],
             "providers" => vec![("openai".into(), "OpenAI".into())],
-            "runtimes" => vec![("python".into(), "Python".into())],
+            "runtimes" => vec![("demo".into(), "Demo runtime".into())],
             _ => Vec::new(),
         }
     }
@@ -636,8 +636,8 @@ mod tests {
         assert_eq!(run("gateway", "st"), ["start", "status", "stop"]);
         assert_eq!(run("sessions show", ""), ["3a7b2c1d-0000"]);
         assert_eq!(run("providers status", "op"), ["openai"]);
-        assert_eq!(run("set runtime", ""), ["python"]);
-        assert_eq!(run("--runtime", ""), ["python"]);
+        assert_eq!(run("set runtime", ""), ["demo"]);
+        assert_eq!(run("--runtime", ""), ["demo"]);
         assert_eq!(run("--gateway h:1 sessions", "sh"), ["show"]);
         assert!(run("gateway start", "--").contains(&"--port".to_owned()));
         assert_eq!(run("-p --session-id", ""), ["3a7b2c1d-0000"]);

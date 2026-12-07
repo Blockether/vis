@@ -24,7 +24,7 @@ pub(crate) fn launcher(ctx: &Ctx, args: &[String]) -> Option<io::Result<ExitCode
     match command.as_str() {
         "completion" => {
             let output = vis_gateway::vis_cli::completion_command(&paths::program_name(), rest);
-            return Some(emit(ctx, &output));
+            return Some(Ok(emit(&output)));
         }
         "__complete" => {
             let text = vis_gateway::vis_cli::completion::complete(
@@ -32,7 +32,7 @@ pub(crate) fn launcher(ctx: &Ctx, args: &[String]) -> Option<io::Result<ExitCode
                 cli::COMPLETION,
                 &mut vis_gateway::completion_values,
             );
-            ctx.print_raw(&text);
+            ui::print_raw(&text);
             return Some(Ok(ExitCode::SUCCESS));
         }
         _ => {}
@@ -80,12 +80,12 @@ fn desktop_command(ctx: &Ctx, args: &[String]) -> io::Result<ExitCode> {
 }
 
 /// Write an engine output and give its exit code.
-fn emit(ctx: &Ctx, output: &vis_gateway::vis_cli::Output) -> io::Result<ExitCode> {
-    ctx.print_raw(&output.stdout);
+fn emit(output: &vis_gateway::vis_cli::Output) -> ExitCode {
+    ui::print_raw(&output.stdout);
     if !output.stderr.is_empty() {
         let _ = io::Write::write_all(&mut io::stderr().lock(), output.stderr.as_bytes());
     }
-    Ok(ExitCode::from(output.code))
+    ExitCode::from(output.code)
 }
 
 type Runner = fn(&Ctx, &Parsed) -> io::Result<()>;

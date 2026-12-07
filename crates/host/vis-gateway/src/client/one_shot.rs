@@ -300,28 +300,8 @@ fn stream(
                 let Ok(items) = parser.push(&bytes) else {
                     return Ok(None);
                 };
-                for item in items {
-                    let Item::Event(frame) = item else {
-                        continue;
-                    };
-                    let value: Value = serde_json::from_str(&frame.data).unwrap_or_default();
-                    if at(&value, "turn_id") != tid {
-                        continue;
-                    }
-                    match frame.event.as_str() {
-                        "turn.completed" | "turn.failed" | "turn.cancelled" => {
-                            return Ok(Some(value));
-                        }
-                        "content.block.delta" if plain && at(&value, "field") == "markdown" => {
-                            if let Some(text) = at(&value, "text").as_str() {
-                                let mut out = io::stdout().lock();
-                                out.write_all(text.as_bytes())?;
-                                out.flush()?;
-                                *streamed = true;
-                            }
-                        }
-                        _ => {}
-                    }
+                if let Some(end) = turn_events(items, tid, plain, streamed)? {
+                    return Ok(Some(end));
                 }
             }
         }
@@ -331,6 +311,37 @@ fn stream(
     })
 }
 
+/// Show the text of a plain run, and give the final event of the turn `tid`.
+fn turn_events(
+    items: Vec<Item>,
+    tid: &str,
+    plain: bool,
+    streamed: &mut bool,
+) -> io::Result<Option<Value>> {
+    for item in items {
+        let Item::Event(frame) = item else {
+            continue;
+        };
+        let value: Value = serde_json::from_str(&frame.data).unwrap_or_default();
+        if at(&value, "turn_id") != tid {
+            continue;
+        }
+        match frame.event.as_str() {
+            "turn.completed" | "turn.failed" | "turn.cancelled" => return Ok(Some(value)),
+            "content.block.delta" if plain && at(&value, "field") == "markdown" => {
+                if let Some(text) = at(&value, "text").as_str() {
+                    let mut out = io::stdout().lock();
+                    out.write_all(text.as_bytes())?;
+                    out.flush()?;
+                    *streamed = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
 /// Read the turn record until it is final.
 fn settle(endpoint: &Endpoint, path: &str) -> io::Result<Value> {
     loop {
@@ -338,8 +349,9 @@ fn settle(endpoint: &Endpoint, path: &str) -> io::Result<Value> {
         if !active(&value) {
             return Ok(value);
         }
-        let until = Instant::now() + Duration::from_millis(500);
-        while Instant::now() < until {
+        let start = Instant::now();
+        let until = Duration::from_millis(500);
+        while start.elapsed() < until {
             if stopped() {
                 return Err(io::Error::from(io::ErrorKind::Interrupted));
             }

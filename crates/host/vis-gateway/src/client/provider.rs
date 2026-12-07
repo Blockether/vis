@@ -12,7 +12,12 @@ fn available(known: &BTreeMap<&str, (&str, Option<&str>)>) -> String {
     if known.is_empty() {
         return "No providers registered.\n".into();
     }
-    let width = known.keys().map(|id| id.chars().count()).max().unwrap_or(0) + 2;
+    let width = known
+        .keys()
+        .map(|id| id.chars().count())
+        .max()
+        .unwrap_or(0)
+        .saturating_add(2);
     let mut out = String::from("Available providers:\n");
     for (id, (label, _)) in known {
         let _ = writeln!(out, "  {id:<width$}{label}");
@@ -117,52 +122,18 @@ pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Resu
                 let value = send(&endpoint, id, "status", Method::GET, None)?;
                 let status = &value["status"];
                 let record = auth_record(id, label, status);
-                let state = record["state"].as_str().unwrap_or("unverified");
-                let authenticated = record["authenticated"] == true;
+                let state = record
+                    .get("state")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unverified");
+                let authenticated = record.get("authenticated") == Some(&Value::Bool(true));
                 if selected.is_some() {
-                    code = if state == "verified" {
-                        0
-                    } else if authenticated {
-                        4
-                    } else {
-                        3
-                    };
+                    code = status_code(state, authenticated);
                 }
                 if op == "list" {
-                    let report = limit_report(&endpoint, id);
-                    let number = |key: &str| {
-                        report["static"][key]
-                            .as_i64()
-                            .map_or_else(|| "-".to_owned(), |n| n.to_string())
-                    };
-                    rows.push(vec![
-                        id.to_owned(),
-                        label.to_owned(),
-                        state.to_owned(),
-                        number("rpm"),
-                        number("tpm"),
-                        base.unwrap_or("-").to_owned(),
-                    ]);
+                    rows.push(list_row(&endpoint, id, label, state, base));
                 } else if !json_out && !quiet {
-                    let _ = write!(out, "\n  {label} Provider Status\n{RULE}");
-                    if let Some(base) = base {
-                        let _ = writeln!(out, "  Base URL:       {base}");
-                    }
-                    let _ = writeln!(out, "  Authenticated:  {}", summary(&record));
-                    if let Some(fields) = status.as_object() {
-                        let mut fields: Vec<_> = fields.iter().collect();
-                        fields.sort_by(|a, b| a.0.cmp(b.0));
-                        for (key, value) in fields {
-                            if matches!(
-                                key.as_str(),
-                                "is_authenticated" | "is_loading" | "auth_state"
-                            ) {
-                                continue;
-                            }
-                            let name = format!("{}:", entry_label(key));
-                            let _ = writeln!(out, "  {name:<15}{}", status_value(value));
-                        }
-                    }
+                    status_text(&mut out, label, base, &record, status);
                     limit_lines(&limit_report(&endpoint, id), &mut out);
                     out.push('\n');
                 }
@@ -176,15 +147,15 @@ pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Resu
             return Ok(Output::stdout("No providers registered.\n"));
         }
         let mut text = String::from("\n  Providers\n\n");
-        super::table::render(
+        table::render(
             &mut text,
             &[
-                super::table::Column::left("ID", 18),
-                super::table::Column::left("Label", 28),
-                super::table::Column::left("Auth", 6),
-                super::table::Column::right("Catalog RPM", 11),
-                super::table::Column::right("Catalog TPM", 12),
-                super::table::Column::left("Base URL", 36),
+                table::Column::left("ID", 18),
+                table::Column::left("Label", 28),
+                table::Column::left("Auth", 6),
+                table::Column::right("Catalog RPM", 11),
+                table::Column::right("Catalog TPM", 12),
+                table::Column::left("Base URL", 36),
             ],
             &rows,
         );
@@ -238,7 +209,69 @@ fn status_value(value: &Value) -> String {
             .map(status_value)
             .collect::<Vec<_>>()
             .join(", "),
-        other => other.to_string(),
+        Value::Bool(_) | Value::Number(_) => value.to_string(),
+    }
+}
+
+/// The exit code of `providers status ID`: 0 verified, 4 signed in but not
+/// verified, 3 not signed in.
+const fn status_code(state: &str, authenticated: bool) -> u8 {
+    if matches!(state.as_bytes(), b"verified") {
+        0
+    } else if authenticated {
+        4
+    } else {
+        3
+    }
+}
+
+/// A row of the `providers list` table.
+fn list_row(
+    endpoint: &Endpoint,
+    id: &str,
+    label: &str,
+    state: &str,
+    base: Option<&str>,
+) -> Vec<String> {
+    let report = limit_report(endpoint, id);
+    let number = |key: &str| {
+        report
+            .get("static")
+            .and_then(|s| s.get(key))
+            .and_then(Value::as_i64)
+            .map_or_else(|| "-".to_owned(), |n| n.to_string())
+    };
+    vec![
+        id.to_owned(),
+        label.to_owned(),
+        state.to_owned(),
+        number("rpm"),
+        number("tpm"),
+        base.unwrap_or("-").to_owned(),
+    ]
+}
+
+/// The status text of one provider, without its limits.
+fn status_text(out: &mut String, label: &str, base: Option<&str>, record: &Value, status: &Value) {
+    let _ = write!(out, "\n  {label} Provider Status\n{RULE}");
+    if let Some(base) = base {
+        let _ = writeln!(out, "  Base URL:       {base}");
+    }
+    let _ = writeln!(out, "  Authenticated:  {}", summary(record));
+    let Some(fields) = status.as_object() else {
+        return;
+    };
+    let mut fields: Vec<_> = fields.iter().collect();
+    fields.sort_by(|a, b| a.0.cmp(b.0));
+    for (key, value) in fields {
+        if matches!(
+            key.as_str(),
+            "is_authenticated" | "is_loading" | "auth_state"
+        ) {
+            continue;
+        }
+        let name = format!("{}:", entry_label(key));
+        let _ = writeln!(out, "  {name:<15}{}", status_value(value));
     }
 }
 
@@ -263,7 +296,7 @@ fn limit_window(window: &Value) -> Option<String> {
         let _ = write!(text, " {size}/{unit}");
     }
     if let Some(ms) = window["resets_at_ms"].as_i64() {
-        let _ = write!(text, ", resets {}", super::table::date(ms));
+        let _ = write!(text, ", resets {}", table::date(ms));
     }
     Some(text)
 }

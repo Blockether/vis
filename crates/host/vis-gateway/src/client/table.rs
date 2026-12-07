@@ -85,8 +85,8 @@ fn expand(columns: &[Column], target: usize) -> Vec<Column> {
     if grow.is_empty() {
         grow.push(out.len().saturating_sub(1));
     }
-    let base = extra / grow.len();
-    let remainder = extra % grow.len();
+    let base = extra.checked_div(grow.len()).unwrap_or_default();
+    let remainder = extra.checked_rem(grow.len()).unwrap_or_default();
     for (n, &i) in grow.iter().enumerate() {
         if let Some(column) = out.get_mut(i) {
             column.width = column
@@ -232,13 +232,37 @@ fn utc_parts(ms: i64) -> (i64, i64, i64, i64, i64) {
     let z = days.saturating_add(719_468);
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    (year, month, day, of_day / 3600, of_day % 3600 / 60)
+    // All values are small and not negative here: saturating steps keep the
+    // arithmetic total.
+    let yoe = doe
+        .saturating_sub(doe.div_euclid(1460))
+        .saturating_add(doe.div_euclid(36_524))
+        .saturating_sub(doe.div_euclid(146_096))
+        .div_euclid(365);
+    let doy = doe.saturating_sub(
+        yoe.saturating_mul(365)
+            .saturating_add(yoe.div_euclid(4))
+            .saturating_sub(yoe.div_euclid(100)),
+    );
+    let mp = doy.saturating_mul(5).saturating_add(2).div_euclid(153);
+    let day = doy
+        .saturating_sub(mp.saturating_mul(153).saturating_add(2).div_euclid(5))
+        .saturating_add(1);
+    let month = if mp < 10 {
+        mp.saturating_add(3)
+    } else {
+        mp.saturating_sub(9)
+    };
+    let year = yoe
+        .saturating_add(era.saturating_mul(400))
+        .saturating_add(i64::from(month <= 2));
+    (
+        year,
+        month,
+        day,
+        of_day.div_euclid(3600),
+        of_day.rem_euclid(3600).div_euclid(60),
+    )
 }
 
 #[cfg(test)]

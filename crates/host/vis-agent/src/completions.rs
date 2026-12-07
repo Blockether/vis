@@ -280,10 +280,10 @@ pub(crate) fn installed(ctx: &Ctx) -> (Vec<PathBuf>, Vec<PathBuf>) {
 
 /// Remove the completion block from a profile.
 pub(crate) fn remove_block(profile: &Path) -> io::Result<bool> {
-    match with_block(profile, None, false)? {
-        Some(text) => fs::write(profile, text).map(|()| true),
-        None => Ok(false),
-    }
+    let Some(text) = with_block(profile, None, false)? else {
+        return Ok(false);
+    };
+    fs::write(profile, text).map(|()| true)
 }
 
 #[cfg(test)]
