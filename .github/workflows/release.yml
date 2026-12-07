@@ -147,9 +147,9 @@ jobs:
           - {runner: ubuntu-24.04-arm, edition: vis}
           - {runner: windows-2025, edition: vis}
           - {runner: windows-11-arm, edition: vis}
-    name: Install on ${{ matrix.runner }}
+    name: Install and use on ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v6
       - uses: actions/download-artifact@v4
@@ -172,6 +172,7 @@ jobs:
           echo "VIS_AGENT_RELEASES=$RUNNER_TEMP/releases" >> "$GITHUB_ENV"
           echo "VIS_TAG=$tag" >> "$GITHUB_ENV"
           ls -l "$release"
+      - uses: astral-sh/setup-uv@v10.4.2
       - name: Install with install.sh
         if: runner.os != 'Windows'
         shell: bash
@@ -180,15 +181,10 @@ jobs:
         run: |
           export HOME="$RUNNER_TEMP/home" VIS_INSTALL_DIR="$RUNNER_TEMP/home/bin"
           mkdir -p "$HOME"
-          sh install.sh --edition "$EDITION" --components tui --runtimes none --no-modify-path
+          sh install.sh --edition "$EDITION" --components tui --no-modify-path
           vis="$VIS_INSTALL_DIR/vis-agent"
           test "$("$vis" --version)" = "vis-agent ${VIS_TAG#v}"
           "$vis" switch list
-          "$vis" update
-          for tui in "$HOME"/.vis/install/bundles/*/vis-tui; do "$tui" --version; done
-          "$vis" uninstall --yes
-          test ! -e "$vis"
-          test ! -e "$HOME/.vis"
       - name: Install with install.ps1
         if: runner.os == 'Windows'
         shell: pwsh
@@ -200,16 +196,39 @@ jobs:
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'local'
           $env:VIS_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'bin'
           $null = New-Item -ItemType Directory -Force $env:LOCALAPPDATA
-          powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 --edition $env:EDITION --components tui --runtimes none --no-modify-path
+          powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 --edition $env:EDITION --components tui --no-modify-path
           if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed: $LASTEXITCODE" }
           $vis = Join-Path $env:VIS_INSTALL_DIR 'vis-agent.exe'
           $version = & $vis --version
           if ($version -ne "vis-agent $($env:VIS_TAG.Substring(1))") { throw "unexpected version: $version" }
           & $vis switch list
+      # A gateway on its own port, a session, a text turn and a jailed runtime tool
+      # turn against the loopback golden provider, then the terminal client.
+      - name: Use the installation
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in Windows) home="$RUNNER_TEMP/local/Vis" ;; *) home="$RUNNER_TEMP/home/.vis" ;; esac
+          uv run --no-project tools/e2e/release-smoke.py --home "$home"
+      - name: Update and uninstall with install.sh
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          export HOME="$RUNNER_TEMP/home" VIS_INSTALL_DIR="$RUNNER_TEMP/home/bin"
+          vis="$VIS_INSTALL_DIR/vis-agent"
+          "$vis" update
+          "$vis" uninstall --yes
+          test ! -e "$vis"
+          test ! -e "$HOME/.vis"
+      - name: Update and uninstall with install.ps1
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'local'
+          $env:VIS_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'bin'
+          $vis = Join-Path $env:VIS_INSTALL_DIR 'vis-agent.exe'
           & $vis update
-          $tui = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Vis/install/bundles') -Recurse -Filter vis-tui.exe
-          if (-not $tui) { throw 'the bundle has no vis-tui.exe' }
-          $tui | ForEach-Object { & $_.FullName --version }
           & $vis uninstall --yes
           if (Test-Path (Join-Path $env:LOCALAPPDATA 'Vis')) { throw 'uninstall left the Vis folder' }
       - name: Show what stayed after a failed Windows install test
@@ -218,3 +237,11 @@ jobs:
         run: |
           Get-ChildItem -Recurse -Force (Join-Path $env:RUNNER_TEMP 'local') -ErrorAction SilentlyContinue | Select-Object -First 50 FullName
           Get-Process | Where-Object { $_.Path -like "$env:RUNNER_TEMP*" } | Select-Object Id, Path
+
+  # The gate of a release: each archive is built and verified, and each operating
+  # system installs, uses, updates and removes it. A publish job must need this job.
+  ready:
+    needs: [build, install]
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "All release archives passed. Nothing was published."

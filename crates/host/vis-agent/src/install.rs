@@ -659,13 +659,18 @@ pub(crate) fn rename_dir(from: &Path, to: &Path) -> io::Result<()> {
     retry_denied(|| fs::rename(from, to))
 }
 
+/// Access denied, or a sharing violation (Windows error 32) of a file that another process holds open.
+fn denied(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::PermissionDenied || error.raw_os_error() == Some(32)
+}
+
 /// Run a file operation again while Windows denies it, for up to five seconds.
 pub(crate) fn retry_denied(mut operation: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     let tries = if cfg!(windows) { 20 } else { 1 };
     let mut result = operation();
     for _ in 1..tries {
         match &result {
-            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            Err(error) if denied(error) => {
                 std::thread::sleep(std::time::Duration::from_millis(250));
                 result = operation();
             }
@@ -833,6 +838,7 @@ mod tests {
         });
         rename_dir(&root.join("from"), &root.join("to")).unwrap();
         release.join().unwrap();
+        assert!(root.join("to/engine.exe").is_file());
         // The same wait applies to a folder removal, as uninstall does it.
         let held = fs::OpenOptions::new()
             .read(true)
@@ -846,7 +852,6 @@ mod tests {
         retry_denied(|| fs::remove_dir_all(root.join("to"))).unwrap();
         release.join().unwrap();
         assert!(!root.join("to").exists());
-        assert!(root.join("to/engine.exe").is_file());
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -252,9 +252,9 @@ fn alive(_pid: u32) -> bool {
     false
 }
 
-/// Remove a file or folder. On Windows the running command cannot be removed;
-/// it moves aside in its folder, and a helper deletes it later.
-fn remove(ctx: &Ctx, path: &Path) -> bool {
+/// Remove a file or folder. On Windows the running command cannot be removed:
+/// it moves aside (see [`move_running`]), and `aside` records where it went.
+fn remove(ctx: &Ctx, path: &Path, aside: &mut Vec<PathBuf>) -> bool {
     // A process that just stopped, or a scanner, can keep a file open for a moment.
     let result = if path.is_dir() && !path.is_symlink() {
         install::retry_denied(|| fs::remove_dir_all(path))
@@ -265,16 +265,19 @@ fn remove(ctx: &Ctx, path: &Path) -> bool {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(_) if cfg!(windows) && path.is_file() => {
-            // The temporary folder can be on another volume, so the file moves
-            // aside in its own folder, and a helper deletes it after this process ends.
-            let mut name = path.file_name().unwrap_or_default().to_os_string();
-            name.push(format!(".old-{}", install::random_suffix()));
-            let aside = path.with_file_name(name);
-            if fs::rename(path, &aside).is_err() {
+            if !move_running(path, aside) {
                 ctx.warn(&format!("uninstall: could not remove {}", path.display()));
                 return false;
             }
-            delete_after_exit(&aside);
+        }
+        // The running command still holds this folder; the helper removes it.
+        Err(_) if aside.iter().any(|file| file.starts_with(path)) => {
+            delete_after_exit(path, true);
+            ctx.say(&format!(
+                "removes {} when this command ends",
+                path.display()
+            ));
+            return true;
         }
         Err(error) => {
             ctx.warn(&format!(
@@ -288,25 +291,49 @@ fn remove(ctx: &Ctx, path: &Path) -> bool {
     true
 }
 
-/// Delete a file after this process ends: a hidden `cmd` waits two seconds, then deletes it.
+/// Move the running command out of the way. The temporary folder comes first,
+/// because the command folder can be inside `VIS_HOME`. When the temporary
+/// folder is on another volume, the file stays in its folder with a new name.
+/// A helper deletes it after this process ends.
+fn move_running(path: &Path, aside: &mut Vec<PathBuf>) -> bool {
+    let temporary = std::env::temp_dir().join(format!(
+        "vis-agent-removed-{}.exe",
+        install::random_suffix()
+    ));
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".old-{}", install::random_suffix()));
+    let beside = path.with_file_name(name);
+    let Some(moved) = [temporary, beside]
+        .into_iter()
+        .find(|target| fs::rename(path, target).is_ok())
+    else {
+        return false;
+    };
+    delete_after_exit(&moved, false);
+    aside.push(moved);
+    true
+}
+
+/// Delete a file or folder after this process ends: a hidden `cmd` waits two seconds first.
 #[cfg(windows)]
-fn delete_after_exit(path: &Path) {
+fn delete_after_exit(path: &Path, folder: bool) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let _ = std::process::Command::new("cmd.exe")
+    let delete = if folder { "rd /s /q" } else { "del /f /q" };
+    let _ = Command::new("cmd.exe")
         .raw_arg(format!(
-            "/d /c ping -n 3 127.0.0.1 >nul & del /f /q \"{}\"",
+            "/d /c ping -n 3 127.0.0.1 >nul & {delete} \"{}\"",
             path.display()
         ))
         .creation_flags(CREATE_NO_WINDOW)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .spawn();
 }
 
 #[cfg(not(windows))]
-fn delete_after_exit(_path: &Path) {}
+fn delete_after_exit(_path: &Path, _folder: bool) {}
 
 /// Refuse a `VIS_HOME` that is the root or the home folder: removing it would remove too much.
 fn check_home(ctx: &Ctx) -> io::Result<()> {
@@ -347,8 +374,9 @@ fn show(ctx: &Ctx, plan: &Plan) {
 /// Remove each planned file and PATH entry. False when something stayed.
 fn apply(ctx: &Ctx, plan: &Plan) -> bool {
     let mut ok = stop_gateway(ctx);
+    let mut aside = Vec::new();
     for path in &plan.remove {
-        ok &= remove(ctx, path);
+        ok &= remove(ctx, path, &mut aside);
     }
     for entry in &plan.path_entries {
         match pathenv::remove(entry) {

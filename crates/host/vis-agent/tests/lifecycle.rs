@@ -83,7 +83,12 @@ impl World {
     }
 
     fn run(&self, program: &Path, args: &[&str]) -> Output {
+        self.run_with(program, args, &[])
+    }
+
+    fn run_with(&self, program: &Path, args: &[&str], extra: &[(&str, &Path)]) -> Output {
         let mut command = Command::new(program);
+        command.envs(extra.iter().copied());
         command
             .args(args)
             .env("HOME", self.home())
@@ -364,23 +369,24 @@ fn install_update_switch_rollback_uninstall() {
     assert!(world.command().exists());
     let output = world.run(&world.command(), &["uninstall"]);
     assert!(!output.status.success(), "no terminal and no --yes");
-    world.ok(&world.command(), &["uninstall", "--yes"]);
+    // A missing temporary folder acts as one on another volume: on Windows the
+    // running command then stays in VIS_HOME, and a helper removes both later.
+    let missing = world.root.join("no-temp");
+    let output = world.run_with(
+        &world.command(),
+        &["uninstall", "--yes"],
+        &[("TMP", &missing), ("TEMP", &missing)],
+    );
+    assert!(output.status.success(), "uninstall failed");
     assert!(!world.command().exists());
-    assert!(!world.vis_home().exists());
-    assert!(world.home().join("keep.txt").exists());
-    // On Windows the running command moved aside; a helper deletes it soon after.
-    let leftovers = || {
-        fs::read_dir(world.command().parent().unwrap())
-            .map(|entries| entries.flatten().count())
-            .unwrap_or(0)
-    };
     for _ in 0..40 {
-        if leftovers() == 0 {
+        if !world.vis_home().exists() {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
-    assert_eq!(leftovers(), 0, "the command folder must be empty");
+    assert!(!world.vis_home().exists());
+    assert!(world.home().join("keep.txt").exists());
     if cfg!(unix) {
         assert_eq!(fs::read_to_string(&profile).unwrap(), "export EDITOR=vi\n");
     }
@@ -448,6 +454,11 @@ fn keep_data_uninstall_and_a_fresh_path_entry() {
     fs::write(world.vis_home().join("config.edn"), "{}").unwrap();
     world.ok(&world.command(), &["uninstall", "--yes", "--keep-data"]);
     assert!(!world.command().exists());
+    // The running command moves to the temporary folder, not beside itself in VIS_HOME.
+    let beside = fs::read_dir(world.command().parent().unwrap())
+        .map(|entries| entries.flatten().count())
+        .unwrap_or(0);
+    assert_eq!(beside, 0, "the command folder must be empty");
     assert!(!world.vis_home().join("install").exists());
     assert!(world.vis_home().join("config.edn").exists());
     if cfg!(unix) {

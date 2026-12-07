@@ -270,8 +270,12 @@ on a tag `vX.Y.Z` takes the version `X.Y.Z` from the tag. Another build needs
 the `version` input (`VIS_RELEASE_VERSION`). In GitHub Actions, `bin/release`
 refuses to build without one of the two, so an archive cannot get the
 placeholder version of `Cargo.toml`. The `install` job puts the archives in a
-local release folder and runs `install.sh` or `install.ps1`, an update, the
-terminal client and uninstall on each operating system.
+local release folder and runs `install.sh` or `install.ps1` on each operating
+system, Windows x64 and arm64 included. `tools/e2e/release-smoke.py` then uses
+the installation: it starts the installed engine as a gateway on its own port,
+makes a session, and runs a text turn and a jailed runtime tool turn against the
+loopback golden provider. Then the job updates and uninstalls. The `ready` job
+needs all of these jobs; a publish job must need `ready`.
 
 The release workflow builds `vis-tui` from `apps/vis-tui` and adds it to each
 native archive (`--tui` or `VIS_RELEASE_TUI`).
