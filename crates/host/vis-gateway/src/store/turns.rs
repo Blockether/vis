@@ -578,6 +578,7 @@ impl NativeStore {
                 limit: Some(-1),
                 ..Default::default()
             })?;
+            let mut abandoned = Vec::new();
             for row in active {
                 let Some(pid) = row
                     .index_data
@@ -592,13 +593,14 @@ impl NativeStore {
                     continue;
                 }
                 if let (Some(sid), Some(tid), Some(state)) = (
-                    row.scope.session_soul_id.as_deref(),
+                    row.scope.session_soul_id,
                     row.aggregate_key.as_str(),
-                    row.scope.session_turn_state_id.as_deref(),
+                    row.scope.session_turn_state_id,
                 ) {
-                    w.db.interrupt_abandoned_run(sid, tid, state)?;
+                    abandoned.push((sid, tid.to_owned(), state));
                 }
             }
+            w.db.interrupt_abandoned_runs(&abandoned)?;
             Ok(())
         })
     }

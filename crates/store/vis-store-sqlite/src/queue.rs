@@ -218,15 +218,34 @@ impl SqliteStore {
 
     /// Interrupt the latest run left by a dead gateway and hold its queue.
     pub fn interrupt_abandoned_run(&self, sid: &str, tid: &str, state: &str) -> Result<bool> {
+        self.write(|db| interrupt_run(db, sid, tid, state))
+    }
+
+    /// Interrupt each abandoned run in one write transaction. Return how many changed.
+    ///
+    /// A store keeps a launch receipt for each turn, so startup can check
+    /// thousands of runs. Check only the runs whose state is still running.
+    pub fn interrupt_abandoned_runs(&self, runs: &[(String, String, String)]) -> Result<usize> {
+        if runs.is_empty() {
+            return Ok(0);
+        }
         self.write(|db| {
-            let changed = db.execute("UPDATE session_turn_state SET status='interrupted',prior_outcome=NULL WHERE status='running' AND id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=?1 ORDER BY version DESC LIMIT 1) AND id=?2 AND NOT EXISTS(SELECT 1 FROM gateway_pending_turn WHERE turn_id=?1 AND kind='parked')",[tid,state])?;
-            if changed == 0 {return Ok(false);}
-            if one(db, "SELECT 1 FROM gateway_pending_turn WHERE session_id=?1 AND kind='queued' LIMIT 1", [sid], |r|r.get::<_,i64>(0))?.is_some() {
-                let now = now_ms();
-                let hold = payload::pack(&serde_json::json!({"reason":"turn_interrupted","gen":1,"at":now}))?;
-                db.execute("INSERT INTO gateway_queue_hold(session_id,payload,updated_at) VALUES(?1,?2,?3) ON CONFLICT(session_id) DO NOTHING",params![sid,hold,now])?;
+            // Only a running state can change. Most receipts are of finished turns.
+            let running = rows(
+                db,
+                "SELECT id FROM session_turn_state WHERE status='running'",
+                [],
+                |r| r.get::<_, String>(0),
+            )?
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>();
+            let mut changed = 0_usize;
+            for (sid, tid, state) in runs.iter().filter(|(_, _, state)| running.contains(state)) {
+                if interrupt_run(db, sid, tid, state)? {
+                    changed = changed.saturating_add(1);
+                }
             }
-            Ok(true)
+            Ok(changed)
         })
     }
 
@@ -261,4 +280,25 @@ impl SqliteStore {
     ) -> Result<Vec<PendingTurn>> {
         self.read(|db|rows(db,"SELECT turn_id,session_id,kind,position,payload,owner_pid,owner_started_at FROM gateway_pending_turn WHERE session_id=?1 AND kind='parked' ORDER BY position",[sid],pending)?.into_iter().filter(|r|keep_owner(r.owner)).map(decode).collect())
     }
+}
+
+fn interrupt_run(db: &Connection, sid: &str, tid: &str, state: &str) -> Result<bool> {
+    let changed = db.execute("UPDATE session_turn_state SET status='interrupted',prior_outcome=NULL WHERE status='running' AND id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=?1 ORDER BY version DESC LIMIT 1) AND id=?2 AND NOT EXISTS(SELECT 1 FROM gateway_pending_turn WHERE turn_id=?1 AND kind='parked')",[tid,state])?;
+    if changed == 0 {
+        return Ok(false);
+    }
+    if one(
+        db,
+        "SELECT 1 FROM gateway_pending_turn WHERE session_id=?1 AND kind='queued' LIMIT 1",
+        [sid],
+        |r| r.get::<_, i64>(0),
+    )?
+    .is_some()
+    {
+        let now = now_ms();
+        let hold =
+            payload::pack(&serde_json::json!({"reason":"turn_interrupted","gen":1,"at":now}))?;
+        db.execute("INSERT INTO gateway_queue_hold(session_id,payload,updated_at) VALUES(?1,?2,?3) ON CONFLICT(session_id) DO NOTHING",params![sid,hold,now])?;
+    }
+    Ok(true)
 }

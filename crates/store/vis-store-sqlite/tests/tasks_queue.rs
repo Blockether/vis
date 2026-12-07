@@ -267,3 +267,35 @@ fn a_finished_run_clears_its_checkpoint_and_replay_rows() {
         .unwrap();
     assert!(!again, "a finished run is finished again");
 }
+
+#[test]
+fn one_batch_interrupts_each_abandoned_running_turn() {
+    let db = SqliteStore::memory().unwrap();
+    let mut runs = Vec::new();
+    for id in ["first", "second"] {
+        let sid = session(&db);
+        let turn = NewTurn {
+            id: Some(id.into()),
+            session_id: sid.clone(),
+            ..Default::default()
+        };
+        let run = db
+            .claim_session_turn(&turn, &QueueUpdate::default(), None)
+            .unwrap();
+        runs.push((sid.clone(), id.to_owned(), run.state_id));
+    }
+    // A stale receipt for a state that is not the latest changes nothing.
+    let sid = runs[0].0.clone();
+    runs.push((sid, "first".into(), "old-state".into()));
+    assert_eq!(db.interrupt_abandoned_runs(&runs).unwrap(), 2);
+    for (sid, id, _) in &runs[..2] {
+        let turn = db.session_turn(sid, id).unwrap().unwrap();
+        assert_eq!(turn.meta.status, TurnStatus::Interrupted);
+    }
+    assert_eq!(
+        db.interrupt_abandoned_runs(&runs).unwrap(),
+        0,
+        "a second pass changes nothing"
+    );
+    assert_eq!(db.interrupt_abandoned_runs(&[]).unwrap(), 0);
+}
