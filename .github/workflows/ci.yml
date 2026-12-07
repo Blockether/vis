@@ -49,11 +49,17 @@ jobs:
       - run: cargo hack check --locked -j2 --each-feature -p vis-gateway
       - run: cargo hack check --locked -j2 --each-feature -p vis-wasm --target wasm32-unknown-unknown
   vis-agent:
-    name: vis-agent install, update and uninstall (${{ matrix.os }})
+    name: vis-agent install, update and uninstall (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
+        include:
+          - { name: ubuntu-24.04, os: ubuntu-24.04 }
+          - { name: windows-2025, os: windows-2025 }
+          # Mac jobs use the local Mac. A pull request from a fork uses a hosted Mac,
+          # because the local Mac must not run code from outside this repository.
+          - name: macos
+            os: ${{ github.event.pull_request.head.repo.full_name != github.repository && github.event_name == 'pull_request' && 'macos-15' || fromJSON('["self-hosted","macOS","ARM64","vis-macos-arm64"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
@@ -62,7 +68,21 @@ jobs:
       VIS_AGENT_TEST_USER_PATH: 1
     steps:
       - uses: actions/checkout@v6
+      - name: Give the job its own home on the local Mac
+        if: runner.environment == 'self-hosted'
+        run: |
+          home="$RUNNER_TEMP/vis-ci-home"
+          rm -rf "$home" && mkdir -p "$home"
+          {
+            echo "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}"
+            echo "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}"
+            echo "HOME=$home"
+          } >> "$GITHUB_ENV"
+          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+      # On the local Mac, CARGO_HOME is the shared home of the user. Its registry
+      # is already on disk, and a saved copy is many GB.
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment != 'self-hosted'
         with:
           key: vis-agent
       - name: Download a published desktop app for the unpack test
@@ -115,23 +135,31 @@ jobs:
       matrix:
         include:
           - { name: linux, host: ubuntu-24.04 }
-          - { name: macos, host: macos-15 }
+          - name: macos
+            host: ${{ github.event.pull_request.head.repo.full_name != github.repository && github.event_name == 'pull_request' && 'macos-15' || fromJSON('["self-hosted","macOS","ARM64","vis-macos-arm64"]') }}
     steps:
       - uses: actions/checkout@v6
       - name: Isolate terminal state
         run: |
           vis_home="$(mktemp -d "$RUNNER_TEMP/vis-tui.XXXXXX")"
           # The recorded worlds name /private/tmp/tuidiff-slice/project as the workspace.
-          sudo mkdir -p /private/tmp/tuidiff-slice/project
-          sudo chown -R "$(id -u):$(id -g)" /private/tmp/tuidiff-slice
+          # On macOS /private/tmp is open to all users; Linux needs sudo to make /private.
+          if ! mkdir -p /private/tmp/tuidiff-slice/project 2>/dev/null; then
+            sudo mkdir -p /private/tmp/tuidiff-slice/project
+            sudo chown -R "$(id -u):$(id -g)" /private/tmp/tuidiff-slice
+          fi
           {
             echo "VIS_HOME=$vis_home"
             echo "TUIDIFF_WORKSPACE=/private/tmp/tuidiff-slice/project"
+            echo "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}"
+            echo "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}"
           } >> "$GITHUB_ENV"
+          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev cmake
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment != 'self-hosted'
         with:
           key: tui
       - name: Lint the terminal client

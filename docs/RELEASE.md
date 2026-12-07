@@ -66,7 +66,7 @@ version. Use `--inference-stub` for a **local** archive test if `bin/stage-infer
 is not yet available. Do not distribute that archive. GitHub Actions refuses it.
 `VIS_RELEASE_CACHE` may name a directory with the original jail archives.
 Use the release tag as the subdirectory, for example
-`v0.2.0/vis-jail-darwin-arm64.tar.gz` or `v0.2.0/vis-jail-windows-x64.zip`.
+`v0.2.1/vis-jail-darwin-arm64.tar.gz` or `v0.2.1/vis-jail-windows-x64.zip`.
 A cached archive must pass the same pinned SHA-256 check as a download.
 Run `bin/test-release` to test the packer without builds or downloads.
 `vis-micro` has no executable size limit. The packer prints the size of each
@@ -117,12 +117,12 @@ file in the bundle against that limit. Use a case-sensitive output volume for
 GNU bundles. The Ubuntu 24.04 CI smoke test does not
 check the release ABI. See [SIZE.md](SIZE.md) for budgets.
 
-The release workflow runs only on manual dispatch. It uploads Actions artifacts
-for all five targets. It uses the same standard library selector as
+The release workflow runs on manual dispatch and on a `v*` tag. It uploads
+Actions artifacts for all six targets. It uses the same standard library selector as
 `bin/release`. The Intel macOS job uses `--micro-only`: the pinned ONNX Runtime
 1.30.0 package has no `osx-x64` library. This option writes only the micro archive
 and its checksum. Use a separate output directory if the full archive exists.
-The workflow does not create tags, drafts, or releases. The full
+The workflow does not create tags or drafts. The full
 check, Linux jail tests, and Windows smoke test run each
 night and on manual CI dispatch. Push and pull request run the small check.
 
@@ -147,7 +147,7 @@ binaries serve that sidecar at `/docs`. It does not change the executable or
 browser startup bundle. The packer checks the pin and refuses symbolic links.
 
 The Linux jail directory includes the bubblewrap and libcap licenses and source
-archives. Windows ships `visjail.dll` and `visjail-ui.exe` from v0.2.0. The
+archives. Windows x64 and arm64 ship `visjail.dll` and `visjail-ui.exe` from v0.2.1. The
 `runtime ID ...` command uses this guarded copy-in provider. The session and
 extension worker transport still requires Unix, and the Windows archive does
 not include the locked default session package. The Linux and macOS jail resource
@@ -264,8 +264,8 @@ the `PATH` line or the user `Path` value only if `install` added it. On
 Windows the running command cannot be deleted. It moves to
 `vis-agent.exe.old-<id>`, and a hidden helper deletes it after the command ends.
 
-The release workflow is a dry run: it builds, verifies and installs the
-archives, and uploads them as workflow artifacts. It never publishes. A build
+The release workflow builds, verifies and installs the archives, and uploads
+them as workflow artifacts. A manual run is a dry run: it never publishes. A build
 on a tag `vX.Y.Z` takes the version `X.Y.Z` from the tag. Another build needs
 the `version` input (`VIS_RELEASE_VERSION`). In GitHub Actions, `bin/release`
 refuses to build without one of the two, so an archive cannot get the
@@ -275,7 +275,17 @@ system, Windows x64 and arm64 included. `tools/e2e/release-smoke.py` then uses
 the installation: it starts the installed engine as a gateway on its own port,
 makes a session, and runs a text turn and a jailed runtime tool turn against the
 loopback golden provider. Then the job updates and uninstalls. The `ready` job
-needs all of these jobs; a publish job must need `ready`.
+needs all of these jobs. On a `v*` tag, the `publish` job needs `ready`. It
+attaches the archives, `install.sh`, `install.ps1` and one `SHA256SUMS` to the
+draft release of the tag. It refuses a release that is not a draft, because a
+published release is immutable. Make the draft first:
+
+```sh
+gh release create vX.Y.Z --draft --verify-tag
+```
+
+The macOS arm64 jobs run on the local Mac (`vis-macos-arm64`). Each job gets its
+own home, and the job does not save the Cargo cache of the shared user home.
 
 The release workflow builds `vis-tui` from `apps/vis-tui` and adds it to each
 native archive (`--tui` or `VIS_RELEASE_TUI`).

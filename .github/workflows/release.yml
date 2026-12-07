@@ -1,5 +1,6 @@
-# A dry run of the release: build, verify and install every archive, then
-# upload them as workflow artifacts. This workflow never publishes a release.
+# Build, verify and install every archive, then upload them as workflow
+# artifacts. A manual run is a dry run. A v* tag also attaches the archives,
+# SHA256SUMS, install.sh and install.ps1 to the draft release of that tag.
 name: Release artifacts
 on:
   workflow_dispatch:
@@ -23,11 +24,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {target: aarch64-apple-darwin, runner: macos-15}
+          - {target: aarch64-apple-darwin, runner: [self-hosted, macOS, ARM64, vis-macos-arm64]}
           - {target: x86_64-apple-darwin, runner: macos-15-intel, micro_only: true}
           - {target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm, image: 'ubuntu:22.04'}
           - {target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04, image: 'ubuntu:22.04'}
           - {target: x86_64-pc-windows-msvc, runner: windows-2025}
+          # No inference library for Windows arm64 is pinned yet, so only vis-micro.
+          - {target: aarch64-pc-windows-msvc, runner: windows-11-arm, micro_only: true}
     name: Bundle ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.image || null }}
@@ -49,10 +52,24 @@ jobs:
           echo "CARGO_HOME=$CARGO_HOME" >> "$GITHUB_ENV"
           echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v6
+      - name: Give the job its own home on the local Mac
+        if: runner.environment == 'self-hosted'
+        run: |
+          home="$RUNNER_TEMP/vis-ci-home"
+          rm -rf "$home" && mkdir -p "$home"
+          {
+            echo "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}"
+            echo "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}"
+            echo "HOME=$home"
+          } >> "$GITHUB_ENV"
+          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      # On the local Mac, CARGO_HOME is the shared home of the user. Its registry
+      # is already on disk, and a saved copy is many GB.
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment != 'self-hosted'
         with:
           key: release-${{ matrix.target }}
       - name: Build the terminal client
@@ -96,7 +113,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {target: aarch64-apple-darwin, runner: macos-15}
+          - {target: aarch64-apple-darwin, runner: [self-hosted, macOS, ARM64, vis-macos-arm64]}
           - {target: x86_64-apple-darwin, runner: macos-15-intel}
           - {target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm}
           - {target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04}
@@ -106,10 +123,24 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
+      - name: Give the job its own home on the local Mac
+        if: runner.environment == 'self-hosted'
+        run: |
+          home="$RUNNER_TEMP/vis-ci-home"
+          rm -rf "$home" && mkdir -p "$home"
+          {
+            echo "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}"
+            echo "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}"
+            echo "HOME=$home"
+          } >> "$GITHUB_ENV"
+          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
       - name: Install the audio headers
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev
+      # On the local Mac, CARGO_HOME is the shared home of the user. Its registry
+      # is already on disk, and a saved copy is many GB.
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment != 'self-hosted'
         with:
           key: release-tui-${{ matrix.target }}
       - name: Build and pack vis-tui
@@ -141,17 +172,28 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {runner: macos-15, edition: vis}
-          - {runner: macos-15-intel, edition: vis-micro}
-          - {runner: ubuntu-24.04, edition: vis}
-          - {runner: ubuntu-24.04-arm, edition: vis}
-          - {runner: windows-2025, edition: vis}
-          - {runner: windows-11-arm, edition: vis}
-    name: Install and use on ${{ matrix.runner }}
+          - {name: macos-arm64, runner: [self-hosted, macOS, ARM64, vis-macos-arm64], edition: vis}
+          - {name: macos-15-intel, runner: macos-15-intel, edition: vis-micro}
+          - {name: ubuntu-24.04, runner: ubuntu-24.04, edition: vis}
+          - {name: ubuntu-24.04-arm, runner: ubuntu-24.04-arm, edition: vis}
+          - {name: windows-2025, runner: windows-2025, edition: vis}
+          - {name: windows-11-arm, runner: windows-11-arm, edition: vis}
+    name: Install and use on ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v6
+      - name: Give the job its own home on the local Mac
+        if: runner.environment == 'self-hosted'
+        run: |
+          home="$RUNNER_TEMP/vis-ci-home"
+          rm -rf "$home" && mkdir -p "$home"
+          {
+            echo "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}"
+            echo "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}"
+            echo "HOME=$home"
+          } >> "$GITHUB_ENV"
+          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -231,6 +273,25 @@ jobs:
           & $vis update
           & $vis uninstall --yes
           if (Test-Path (Join-Path $env:LOCALAPPDATA 'Vis')) { throw 'uninstall left the Vis folder' }
+      - name: Install the native arm64 bundle
+        if: matrix.runner == 'windows-11-arm'
+        shell: pwsh
+        run: |
+          # install.ps1 picks the x64 build here until the runtimes have windows-arm64.
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'local-arm64'
+          $env:VIS_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'bin-arm64'
+          $null = New-Item -ItemType Directory -Force $env:LOCALAPPDATA
+          $agent = Join-Path $env:VIS_AGENT_RELEASES "$env:VIS_TAG/vis-agent-aarch64-pc-windows-msvc.exe"
+          & $agent install --edition vis-micro --components tui --runtimes none --no-modify-path
+          $vis = Join-Path $env:VIS_INSTALL_DIR 'vis-agent.exe'
+          & $vis --version
+          $tui = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Vis/install/bundles') -Recurse -Filter vis-tui.exe
+          if (-not $tui) { throw 'the arm64 bundle has no vis-tui.exe' }
+          $tui | ForEach-Object { & $_.FullName --version }
+          & $vis uninstall --yes
+          if (Test-Path (Join-Path $env:LOCALAPPDATA 'Vis')) { throw 'uninstall left the Vis folder' }
       - name: Show what stayed after a failed Windows install test
         if: failure() && runner.os == 'Windows'
         shell: pwsh
@@ -244,4 +305,35 @@ jobs:
     needs: [build, install]
     runs-on: ubuntu-24.04
     steps:
-      - run: echo "All release archives passed. Nothing was published."
+      - run: echo "All release archives passed."
+
+  # Only a v* tag publishes, and only to its draft release: a published release
+  # is immutable. Make the draft with `gh release create <tag> --draft` first.
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [ready]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/require-draft-release
+        with:
+          tag: ${{ github.ref_name }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: release-*
+      - name: Attach the archives and the installers to the draft
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/assets"
+          mkdir -p "$out"
+          find artifacts -type f ! -name SHA256SUMS -exec cp {} "$out/" \;
+          cp install.sh install.ps1 "$out/"
+          (cd "$out" && sha256sum -- * | sort -k2) > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" "$out/SHA256SUMS"
+          ls -l "$out"
+          gh release upload "$GITHUB_REF_NAME" "$out"/* --clobber --repo "$GITHUB_REPOSITORY"

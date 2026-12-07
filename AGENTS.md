@@ -57,6 +57,10 @@ Only decisions that the code cannot show. Contracts live in code and schemas, in
   (`docs/GOLDEN.md`).
 - Manual -> `bin/golden stage-docs` renders `resources/vis-docs` into `target/manual/$(bin/manual-id)`.
 - Lint count -> `cargo run -p xtask -- lint-ratchet`: a strict lint count must not go up (`docs/LINT.md`).
-- Release -> `bin/release <target>`; CI: `.github/workflows/release.yml`.
+- Release -> `bin/release <target>`; CI: `.github/workflows/release.yml`. A manual run is a dry run.
+  To publish, push the tag `vX.Y.Z`, then `gh release create vX.Y.Z --draft --verify-tag`; the
+  `publish` job attaches the archives and installers to the draft (`docs/RELEASE.md`).
+- macOS arm64 CI and release jobs run on the local Mac (`vis-macos-arm64`). Give each job its own
+  home, never touch the user's Vis state, and never save its Cargo home as a cache.
 - Companion -> `npm ci && npm run typecheck` in `apps/vis-companion`; Storybook: `npm run storybook`.
 - Companion Android Gradle -> stock JDK 21.
