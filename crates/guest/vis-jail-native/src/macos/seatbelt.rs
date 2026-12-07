@@ -23,6 +23,10 @@ const SYSTEM: &[&str] = &[
     "/opt/homebrew",
     "/usr/local",
     "/opt/local",
+    // The /usr/bin developer shims (git, make, clang) find the tools here.
+    "/private/var/db/xcode_select_link",
+    "/Applications/Xcode.app",
+    "/Applications/Xcode-beta.app",
 ];
 const WORKER_SYSTEM: &[&str] = &[
     "/usr/lib",
@@ -31,7 +35,17 @@ const WORKER_SYSTEM: &[&str] = &[
     "/private/etc",
 ];
 const METADATA: &[&str] = &[
-    "/", "/Users", "/Volumes", "/private", "/opt", "/etc", "/var", "/tmp", "/home", "/dev",
+    "/",
+    "/Users",
+    "/Volumes",
+    "/private",
+    "/opt",
+    "/etc",
+    "/var",
+    "/tmp",
+    "/home",
+    "/dev",
+    "/Applications",
 ];
 const MARK: &str = "com.blockether.vis.jail";
 
@@ -64,6 +78,10 @@ pub(crate) fn compile(
     )
     .unwrap();
     sb.push_str(r#"(allow file-ioctl (literal "/dev/tty")(regex #"^/dev/ttys[0-9]+$"))"#);
+    // xcrun keeps its lookup cache in the per-user temp folder, not in TMPDIR.
+    sb.push_str(
+        r#"(allow file-read* file-write* (regex #"^/private/var/folders/[^/]+/[^/]+/T/xcrun_db"))"#,
+    );
     let mut metadata: BTreeSet<String> = METADATA.iter().map(|p| (*p).to_owned()).collect();
     metadata.extend([text(home)?.to_owned(), text(temp)?.to_owned()]);
     let (mut ro, mut rw, mut leaves) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());

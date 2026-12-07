@@ -1567,7 +1567,7 @@ impl LazyWorker {
         });
         let mut write = policy.read_write;
         #[cfg(target_os = "macos")]
-        let shell = Some((
+        let launcher: Box<dyn vis_tools::native::Launcher + Send> = if authority_enabled {
             Box::new(vis_tools_native::JailedShell {
                 jail,
                 scope: scope.clone(),
@@ -1576,9 +1576,16 @@ impl LazyWorker {
                 environment: Box::new(ShellEnv(scope.home.clone())),
                 unix_connect: vec![],
                 egress: Egress::Off,
-            }) as Box<dyn vis_tools::native::Launcher + Send>,
-            scratch,
-        ));
+            })
+        } else {
+            Box::new(vis_tools_native::HostShell {
+                scope: scope.clone(),
+                authority: authority.clone(),
+                environment: Box::new(UserEnv),
+            })
+        };
+        #[cfg(target_os = "macos")]
+        let shell = Some((launcher, scratch));
         #[cfg(windows)]
         let shell = Some((
             Box::new(vis_tools_native::JailedShell {
@@ -1843,27 +1850,12 @@ pub(super) fn filesystem_policy(
             "The workspace must not contain the user home or overlap gateway state.",
         ));
     }
-    let default_on = |input: &Value| {
-        let mut raw = input.clone();
-        if raw["jail"].is_null() {
-            raw["jail"] = json!({});
-        }
-        if raw["jail"].is_object() && raw["jail"].get("enabled").is_none() {
-            raw["jail"]["enabled"] = json!(true);
-        }
-        raw
-    };
-    let global = policy_settings::policy(&default_on(global), workspace, home, state)?;
-    let mut policy = policy_settings::policy(&default_on(raw), workspace, home, state)?;
+    // The jail is off unless a configuration sets `jail.enabled` to true.
+    let global = policy_settings::policy(global, workspace, home, state)?;
+    let mut policy = policy_settings::policy(raw, workspace, home, state)?;
     global
         .require_bounded(&policy, workspace)
         .map_err(io::Error::other)?;
-    if !global.enabled || !policy.enabled {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "A session worker requires the OS jail.",
-        ));
-    }
     for paths in [&mut policy.read_write, &mut policy.read_only] {
         paths.retain(|p| !p.starts_with(state) && !state.starts_with(p));
     }
@@ -1928,6 +1920,9 @@ fn launcher(
     scratch: PathBuf,
     boot: Vec<PathBuf>,
 ) -> Launcher {
+    if !authority.policy().enabled {
+        return Launcher::unconfined(jail, scope.home, scratch);
+    }
     vis_tools_native::worker_launcher(jail, scope, authority, scratch, boot, None)
 }
 
@@ -1951,6 +1946,9 @@ fn launcher(
     boot: Vec<PathBuf>,
 ) -> Launcher {
     let home = scope.home.clone();
+    if !authority.policy().enabled {
+        return Launcher::unconfined(jail, home, scratch);
+    }
     Launcher::new(
         jail,
         move |purpose: &LaunchPurpose| {
@@ -2003,6 +2001,48 @@ impl Clock for ToolClock {
     }
 }
 
+/// An unconfined Bash gets the environment of the user, as in a terminal.
+#[cfg(target_os = "macos")]
+struct UserEnv;
+#[cfg(target_os = "macos")]
+impl vis_tools_native::Environment for UserEnv {
+    fn base(
+        &self,
+        _: &vis_tools::Caller,
+        _: &Path,
+    ) -> Result<BTreeMap<String, String>, vis_tools::Error> {
+        Ok(env::vars()
+            .filter(|(key, _)| !key.starts_with("VIS_"))
+            .collect())
+    }
+    fn source(
+        &self,
+        _: &vis_tools::Caller,
+        _: &Path,
+        _: &str,
+        _: &str,
+        _: &serde_json::Map<String, Value>,
+    ) -> Option<String> {
+        None
+    }
+}
+
+/// The jailed Bash `PATH`: the user Rust tools and the package managers come
+/// first when they exist, then the system folders. The jail still decides what
+/// can run.
+#[cfg(not(windows))]
+fn jailed_path(home: &Path) -> String {
+    let user = [home.join(".cargo/bin")];
+    let system = ["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from);
+    user.into_iter()
+        .chain(system)
+        .filter(|dir| dir.is_dir())
+        .chain(["/usr/bin", "/bin"].map(PathBuf::from))
+        .map(|dir| dir.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
 struct ShellEnv(PathBuf);
 impl vis_tools_native::Environment for ShellEnv {
     fn base(
@@ -2033,11 +2073,17 @@ impl vis_tools_native::Environment for ShellEnv {
             .into())
         }
         #[cfg(not(windows))]
-        Ok([
-            ("HOME".into(), self.0.to_string_lossy().into_owned()),
-            ("PATH".into(), "/usr/bin:/bin".into()),
-        ]
-        .into())
+        {
+            let mut env: BTreeMap<String, String> = [
+                ("HOME".into(), self.0.to_string_lossy().into_owned()),
+                ("PATH".into(), jailed_path(&self.0)),
+            ]
+            .into();
+            if let Ok(developer) = env::var("DEVELOPER_DIR") {
+                env.insert("DEVELOPER_DIR".into(), developer);
+            }
+            Ok(env)
+        }
     }
     fn source(
         &self,
@@ -2054,6 +2100,42 @@ impl vis_tools_native::Environment for ShellEnv {
 #[cfg(test)]
 mod file_gate_tests {
     use super::*;
+
+    #[test]
+    #[cfg(not(windows))]
+    fn the_jailed_path_puts_the_cargo_tools_first() {
+        let home = std::env::temp_dir().join(format!("vis-jail-path-{}", std::process::id()));
+        fs::create_dir_all(home.join(".cargo/bin")).unwrap();
+        let path = jailed_path(&home);
+        let bare = jailed_path(&home.join("none"));
+        let _ = fs::remove_dir_all(&home);
+        assert!(path.starts_with(&format!("{}:", home.join(".cargo/bin").display())));
+        assert!(path.ends_with(":/usr/bin:/bin"));
+        assert!(!bare.contains(".cargo"));
+    }
+
+    #[test]
+    fn the_jail_is_off_unless_a_config_turns_it_on() {
+        let dir = std::env::temp_dir().join(format!("vis-jail-default-{}", std::process::id()));
+        let (state, home, work) = (dir.join("state"), dir.join("home"), dir.join("work"));
+        for path in [&state, &home, &work] {
+            fs::create_dir_all(path).unwrap();
+        }
+        let on = json!({"jail":{"enabled":true}});
+        let policy = |global: &Value, raw: &Value| {
+            filesystem_policy(&state, &home, &work, global, raw)
+                .unwrap()
+                .enabled
+        };
+        let enabled = [
+            policy(&json!({}), &json!({})),
+            policy(&json!({}), &json!({"jail":{"enabled":false}})),
+            policy(&on, &on),
+            policy(&json!({}), &on),
+        ];
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(enabled, [false, false, true, true]);
+    }
 
     #[test]
     fn session_create_starts_extension_workers_only_for_an_extension_default() {

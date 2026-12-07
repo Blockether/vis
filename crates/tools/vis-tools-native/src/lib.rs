@@ -22,6 +22,10 @@ mod jailed;
 mod shell;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use jailed::{JailedShell, worker_launcher};
+#[cfg(target_os = "macos")]
+mod host_shell;
+#[cfg(target_os = "macos")]
+pub use host_shell::HostShell;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub use shell::Environment;
 #[cfg(windows)]

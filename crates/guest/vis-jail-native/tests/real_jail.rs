@@ -107,6 +107,79 @@ fn real_seatbelt_allows_one_write_and_blocks_denied_paths() {
 #[test]
 #[cfg(target_os = "macos")]
 #[ignore = "needs the pinned macOS jail release resources"]
+fn git_runs_in_the_jail_through_the_xcode_shims() {
+    let temp = Temp::new();
+    let root = &temp.0;
+    let (work, scratch) = (root.join("work"), root.join("tmp"));
+    fs::create_dir(&work).unwrap();
+    fs::create_dir(&scratch).unwrap();
+    let profile = Profile {
+        read_write: vec![work.clone(), scratch.clone()],
+        ..Profile::default()
+    };
+    let launcher = Launcher::new(
+        mac_jail(root),
+        move |_: &LaunchPurpose| Ok(profile.clone()),
+        root.clone(),
+        scratch.clone(),
+    );
+    let log = root.join("log");
+    let mut command = Command::new("/bin/sh");
+    command
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", root)
+        .env("TMPDIR", &scratch)
+        .current_dir(&work)
+        .args(["-c", "git --version && git init -q && git status --short"]);
+    let mut child = launcher
+        .spawn(
+            command,
+            LaunchPurpose::Version,
+            LaunchStdio {
+                stdout: Some(fs::File::create(&log).unwrap()),
+                stderr: Some(fs::File::create(root.join("err")).unwrap()),
+            },
+        )
+        .unwrap();
+    let status = child.wait().unwrap();
+    assert!(
+        status.success(),
+        "{status}: {}",
+        fs::read_to_string(root.join("err")).unwrap()
+    );
+    assert!(fs::read_to_string(&log).unwrap().starts_with("git version"));
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "needs the pinned macOS jail release resources"]
+fn an_unconfined_launcher_gives_the_files_and_path_of_the_user() {
+    let temp = Temp::new();
+    let root = &temp.0;
+    let outside = root.join("outside");
+    fs::create_dir(&outside).unwrap();
+    let launcher = Launcher::unconfined(mac_jail(root), root.clone(), root.clone());
+    let mut command = Command::new("/bin/sh");
+    command.env_clear().args([
+        "-c",
+        "printf written > outside/file && /bin/ps -o pid= -p $$ > /dev/null && printf %s \"$PATH\" > path",
+    ]);
+    command.current_dir(root);
+    let mut child = launcher
+        .spawn(command, LaunchPurpose::Version, LaunchStdio::default())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    assert_eq!(fs::read_to_string(outside.join("file")).unwrap(), "written");
+    assert_eq!(
+        fs::read_to_string(root.join("path")).unwrap(),
+        env::var("PATH").unwrap()
+    );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "needs the pinned macOS jail release resources"]
 fn stop_worker_then_clean_up_its_detached_descendants() {
     let temp = Temp::new();
     let root = &temp.0;

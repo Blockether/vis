@@ -50,6 +50,7 @@ pub struct Launcher {
     policy: Arc<dyn PolicyProvider>,
     home: PathBuf,
     temp: PathBuf,
+    confined: bool,
 }
 
 impl fmt::Debug for Launcher {
@@ -71,6 +72,17 @@ impl Launcher {
             policy: Arc::new(policy),
             home,
             temp,
+            confined: true,
+        }
+    }
+
+    /// A launcher for a host whose configuration turns the jail off. The child
+    /// owns its process group only: it gets the files, the network and the
+    /// `PATH` of the user.
+    pub fn unconfined(jail: Jail, home: PathBuf, temp: PathBuf) -> Self {
+        Self {
+            confined: false,
+            ..Self::new(jail, |_: &LaunchPurpose| Ok(Profile::default()), home, temp)
         }
     }
 
@@ -126,6 +138,9 @@ impl Launcher {
         profile: &Profile,
         terminal: bool,
     ) -> io::Result<(Child, Streams)> {
+        if !self.confined {
+            return unconfined(&self.owned, command);
+        }
         start(
             &self.owned,
             command,
@@ -212,6 +227,18 @@ fn start(
         cfg!(target_os = "macos") && terminal,
         #[cfg(target_os = "macos")]
         Some((Arc::clone(owned), owner)),
+    )
+}
+
+fn unconfined(owned: &Arc<Owned>, mut command: Command) -> io::Result<(Child, Streams)> {
+    if let Some(path) = std::env::var_os("PATH") {
+        command.env("PATH", path);
+    }
+    child_streams(
+        owned.jail.spawn(&command, LaunchPolicy::default(), false)?,
+        true,
+        #[cfg(target_os = "macos")]
+        None,
     )
 }
 
