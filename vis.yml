@@ -23,8 +23,8 @@ extensions:
     version: "2.1.1"
   vis-lang-javascript:
     source: https://github.com/Blockether/vis-lang-javascript
-    version: "0.3.1"
+    version: "0.4.0"
   vis-spel:
     source: https://github.com/Blockether/spel
     subdirectory: extensions/vis-spel
-    version: "0.2.0"
+    version: "0.3.0"
