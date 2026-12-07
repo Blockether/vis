@@ -5,6 +5,7 @@ import json
 import runpy
 import statistics
 import tempfile
+import time
 from pathlib import Path
 
 LIVE = runpy.run_path(str(Path(__file__).with_name("live-providers.py")))
@@ -103,6 +104,33 @@ def check(host, workspace):
         )
 
 
+def check_run(host, workspace):
+    """A block run without a turn uses the kept worker: the same process."""
+    sid = host.send(
+        "/v1/sessions", {"root": str(workspace), "runtime_id": host.runtime_id}
+    )["id"]
+    run = f"/v1/sessions/{sid}/run"
+    pids, times = [], []
+    for index in range(RUNS):
+        start = time.perf_counter()
+        reply = host.send(
+            run,
+            {"code": f"import os\nkept = {index}\nprint(os.getpid())"},
+            timeout=120,
+        )
+        times.append((time.perf_counter() - start) * 1000)
+        assert not reply.get("is_error"), reply
+        pids.append(reply["result"].strip())
+    state = host.send(run, {"code": "print(kept)"}, timeout=60)
+    assert state["result"].strip() == str(RUNS - 1), state
+    print("block run without a turn (ms):", [round(ms) for ms in times])
+    assert len(set(pids)) == 1, f"each block run started a new worker: {pids}"
+    warm = statistics.median(times[1:])
+    assert warm < LIMIT_MS, (
+        f"block run: median {warm:.1f} ms is not below {LIMIT_MS} ms"
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -136,6 +164,7 @@ jail:
             print(f"jail.enabled: {jail}")
             with LIVE["gateway"](args, root / "state", root / "user") as host:
                 check(host, workspace)
+                check_run(host, workspace)
     print(f"A warm bash tool call gave its result in under {LIMIT_MS} ms.")
 
 

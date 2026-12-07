@@ -600,7 +600,8 @@ impl Installed {
         let gateway = self.gateway.borrow().clone();
         let guides = prompt_inspector::BuiltinGuides::read(&gateway, facts).await;
         let (lease, prior) = self.retained.checkout(&facts.session.id);
-        let prior = prior.filter(|_| turn.is_some() && migration.is_none());
+        // A block run without a turn uses the kept worker too. Each run saves the state.
+        let prior = prior.filter(|_| migration.is_none());
         let sources = self.prompt_sources(facts).await?;
         let catalog = if package.descriptor().roles.contains(&Role::Extension) {
             self.extension_scope(
@@ -1447,8 +1448,7 @@ impl LazyWorker {
         }
         let mut bindings = self.bindings().await;
         let declarations = bindings.declarations();
-        let pin =
-            pinned.filter(|_| files.is_null() && self.live_turn && self.state_format().is_some());
+        let pin = pinned.filter(|_| files.is_null() && self.state_format().is_some());
         let prior = self.prior.take();
         if let Some(mut entry) = prior
             && let Some(pin) = pin
