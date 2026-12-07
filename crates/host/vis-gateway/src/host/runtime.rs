@@ -1818,7 +1818,10 @@ fn named_roots(
 ) -> io::Result<Vec<Value>> {
     let mut names = vec!["project_root_path".to_owned()];
     let mut rows = Vec::new();
-    for declared in policy_settings::declared_roots(raw, &scope.workspace, &scope.home, true)? {
+    // With the jail off, each declared root applies, not only the allowed roots.
+    for declared in
+        policy_settings::declared_roots(raw, &scope.workspace, &scope.home, policy.enabled)?
+    {
         let mode = if policy.read_write.contains(&declared.path) {
             "read-write"
         } else if policy.read_only.contains(&declared.path) {
@@ -2588,6 +2591,17 @@ mod named_roots_tests {
             1,
             "a root the policy does not grant has no name: {rows:?}"
         );
+        // With the jail off, a root that the allow list does not name also gets a name.
+        let mut off_raw = raw.clone();
+        off_raw["jail"] = json!({});
+        let off =
+            policy_settings::policy(&off_raw, &scope.workspace, &home, &dir.join("state")).unwrap();
+        let names: Vec<_> = named_roots(&off_raw, &scope, &off, "demo")
+            .unwrap()
+            .into_iter()
+            .map(|row| row["name"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(names, ["library_path", "reference_path", "hidden_path"]);
         fs::remove_dir_all(dir).unwrap();
     }
 }

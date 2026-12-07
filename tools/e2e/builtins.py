@@ -69,6 +69,51 @@ def check(host, workspace, manual):
         assert seen["guide_doc"].startswith("# "), seen["guide_doc"]
 
 
+# The worker binds each allowed root as a Path: by its alias, or by its folder name.
+ROOTS = r'''
+import json
+print(json.dumps({"reference": str(reference_path), "datasets": str(datasets_path),
+                  "project": str(project_root_path),
+                  "book": str(show(str(reference_path / "book.txt")))}))
+'''
+
+
+def check_roots(host, workspace, reference, datasets):
+    sid = host.send("/v1/sessions", {"root": str(workspace), "runtime_id": host.runtime_id})["id"]
+    reply = host.send(f"/v1/sessions/{sid}/run", {"code": ROOTS}, timeout=120)
+    assert not reply.get("is_error"), reply
+    seen = json.loads(reply["result"].strip().splitlines()[-1])
+    assert seen["reference"] == str(reference), seen
+    assert seen["datasets"] == str(datasets), seen
+    assert seen["project"] == str(workspace), seen
+    assert "a reference book" in seen["book"], seen
+
+
+def roots_config(root):
+    """Two roots: one with a root_alias for the default runtime, one named by its folder."""
+    distribution = LIVE["ROOT"] / "contract/engine/resources/META-INF/vis/distribution.json"
+    runtime = json.loads(distribution.read_text())["runtime"]
+    reference, datasets = root / "shelf", root / "datasets"
+    for path in (reference, datasets):
+        path.mkdir()
+    (reference / "book.txt").write_text("a reference book\n")
+    config = f"""filesystem:
+  roots:
+    - id: reference
+      path: {reference}
+      access: read-only
+      runtime_settings:
+        {runtime}:
+          root_alias: reference_path
+    - id: datasets
+      path: {datasets}
+jail:
+  filesystem:
+    allow: [reference, datasets]
+"""
+    return config, reference, datasets
+
+
 # The model takes this long for its first reply. The worker starts in that time.
 MODEL_SECONDS = 2
 FIRST_CALL = "first tool call"
@@ -120,14 +165,17 @@ def main():
     api_key: loopback-fixture
     models:
       - name: script-chat
-        tool_call: true
+        is_tools_supported: true
 """
         root = Path(temp).resolve()
         workspace = root / "workspace"
         workspace.mkdir()
+        roots, reference, datasets = roots_config(root)
+        args.config += roots
         extra = {"VIS_DOCS_DIR": str(args.manual.resolve(strict=True))} if args.manual else None
         with LIVE["gateway"](args, root / "state", root / "user", extra_env=extra) as host:
             check(host, workspace, args.manual)
+            check_roots(host, workspace, reference, datasets)
             check_first_call(host, workspace, tool)
     print("Each built-in verb answered through the session worker.")
 
