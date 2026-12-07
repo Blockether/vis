@@ -409,6 +409,8 @@ fn a_model_title_replaces_the_local_title_once() {
             let ask = &calls[1];
             assert_eq!(ask.reasoning_default, json!("off"));
             assert!(ask.request.tools.is_empty());
+            assert!(ask.request.background);
+            assert!(!calls[0].request.background);
             let text = |m: usize, p: usize| match &ask.request.messages[m].parts[p].content {
                 Content::Text { text } => text.clone(),
                 _ => String::new(),
@@ -492,10 +494,12 @@ fn a_queued_image_turn_lists_its_attachment_chips() {
         let first = h.submit(&sid, json!({"request":"work"})).await;
         let first = first["turn_id"].as_str().unwrap().to_owned();
         h.until(async || script.calls.borrow().len() == 1).await;
+        let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89";
+        std::fs::write(home.0.join("drop.png"), png).unwrap();
         let queued = h
             .submit(
                 &sid,
-                json!({"request":"look at [IMAGE #1]",
+                json!({"request":"look at [IMAGE #1] and drop.png",
                        "attachments":[{"filename":"shot.png","media_type":"image/png",
                                        "base64":"iVBORw0KGgo=","reference":"[IMAGE #1]"}]}),
             )
@@ -518,7 +522,10 @@ fn a_queued_image_turn_lists_its_attachment_chips() {
         assert_eq!(
             row["attachment_previews"],
             json!([{"filename":"shot.png","media_type":"image/png","size":9,
-                    "size_label":"9B","reference":"[IMAGE #1]"}])
+                    "size_label":"9B","reference":"[IMAGE #1]"},
+                   {"filename":"drop.png","media_type":"image/png","size":png.len(),
+                    "size_label":format!("{}B", png.len()),
+                    "path":std::path::absolute(home.0.join("drop.png")).unwrap()}])
         );
         script.release.notify_one();
         h.until(async || status(&h, &sid, &first).await == "completed")
@@ -570,6 +577,51 @@ fn a_restart_keeps_the_queued_times_and_the_pause_marker() {
         assert_eq!(after["turns"][0]["turn_id"], queued.as_str(), "{after}");
         assert_eq!(after["turns"][0]["created_at"], 2_000, "{after}");
         assert_eq!(after["queue_paused"], before["queue_paused"], "{after}");
+        h.stop().await;
+    });
+}
+
+#[test]
+fn a_queued_turn_that_cannot_be_saved_is_refused_as_in_vis() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        script.hold("First.");
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "{}",
+        )
+        .await;
+        let sid = h.session(Some("Queue")).await;
+        h.submit(&sid, json!({"request":"work"})).await;
+        h.until(async || script.calls.borrow().len() == 1).await;
+        let (status_code, refused) = h
+            .call(
+                "POST",
+                &format!("/v1/sessions/{sid}/turns"),
+                json!({"request":"later","turn_features":{"n":18_446_744_073_709_551_615_u64}}),
+            )
+            .await;
+        assert_eq!(status_code, 503, "{refused}");
+        assert_eq!(
+            refused["error"],
+            json!({"type":"queue-unavailable",
+                "message":"Vis could not save the queued turn. Try again."})
+        );
+        let (_, list) = h
+            .call(
+                "GET",
+                &format!("/v1/sessions/{sid}/turns?status=queued"),
+                Value::Null,
+            )
+            .await;
+        assert_eq!(list["turns"], json!([]), "{list}");
+        script.release.notify_one();
         h.stop().await;
     });
 }

@@ -721,7 +721,7 @@
     },
     "clippy::items_after_statements": {
       "vis-core": 7,
-      "vis-gateway": 9,
+      "vis-gateway": 8,
       "vis-golden": 1,
       "vis-guest-native": 2,
       "vis-inference-ffi": 1,

@@ -14,5 +14,6 @@ pub mod queue;
 pub mod reducer;
 pub mod request_health;
 mod stdout;
+pub mod title;
 pub mod tokenizer;
 pub mod transcript;

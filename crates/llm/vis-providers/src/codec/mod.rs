@@ -171,7 +171,7 @@ fn inference_post_bytes(
 ) -> HttpRequest {
     let copilot = facts.provider.starts_with("github-copilot");
     if copilot {
-        let mut agent = false;
+        let mut agent = request.background;
         let mut vision = false;
         for message in &request.messages {
             agent |= message.role == Role::Assistant;

@@ -1310,3 +1310,137 @@ fn cli_settings_mcp_files_and_print_checks_follow_vis() {
     );
     assert_eq!(lines[2]["error"]["code"], -32602);
 }
+
+/// Start `vis-micro` for `root` and return it with its port once it is ready.
+fn start_ready(root: &std::path::Path, workspace: &std::path::Path) -> (Child, u16) {
+    let mut daemon = cli(root)
+        .current_dir(workspace)
+        .env("VIS_GATEWAY_RESOURCES", root)
+        .args(["gateway", "start", "--host", "127.0.0.1", "--port", "0"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdout = daemon.stdout.take().unwrap();
+    let (send, receive) = mpsc::channel();
+    thread::spawn(move || {
+        let mut line = String::new();
+        let _ = BufReader::new(stdout).read_line(&mut line);
+        let _ = send.send(line);
+    });
+    let line = receive
+        .recv_timeout(Duration::from_secs(8))
+        .expect("gateway banner");
+    let port = line
+        .strip_prefix("vis-agent gateway listening on http://127.0.0.1:")
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    for _ in 0..200 {
+        let wire = exchange(
+            port,
+            b"GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        );
+        if wire.starts_with("HTTP/1.1 200 ") {
+            return (daemon, port);
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let _ = daemon.kill();
+    let _ = daemon.wait();
+    panic!("gateway store did not get ready");
+}
+
+/// A gateway that dies during a turn leaves its queued turn. The next gateway
+/// shows that turn with the times that Vis stored.
+#[test]
+fn a_new_gateway_keeps_the_queued_turn_of_a_dead_one() {
+    use serde_json::{Value, json};
+    let mut test = TestHome {
+        root: std::env::temp_dir().join(format!(
+            "vis-gateway-restart-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        )),
+        daemon: None,
+    };
+    let workspace = test.root.join("workspace");
+    fs::create_dir_all(&workspace).unwrap();
+    // The provider takes the call and never answers, so the turn stays open.
+    let provider = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let state = test.root.join("vis-home");
+    fs::create_dir_all(&state).unwrap();
+    let manifest =
+        vis_testkit::load_fixture("runtime-package")["valid"]["Session role only"]["value"].clone();
+    let id = manifest["id"].as_str().unwrap().to_owned();
+    let package = state
+        .join("runtimes")
+        .join(&id)
+        .join(manifest["version"].as_str().unwrap());
+    let program = package.join(manifest["commands"]["session"][0].as_str().unwrap());
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    fs::write(&program, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(package.join("vis-runtime.json"), manifest.to_string()).unwrap();
+    fs::write(state.join("config.yml"), format!("providers:\n  - id: local\n    base_url: http://127.0.0.1:{}/v1\n    api_style: openai-compatible-chat\n    models:\n      - name: test\ntitling:\n  mode: disabled\n", provider.local_addr().unwrap().port())).unwrap();
+    let (daemon, port) = start_ready(&test.root, &workspace);
+    test.daemon = Some(daemon);
+    let session = send_json(
+        port,
+        "POST",
+        "/v1/sessions",
+        json!({"root":workspace,"title":"Restart","runtime_id":id}),
+        201,
+    );
+    let base = format!("/v1/sessions/{}", session["id"].as_str().unwrap());
+    send_json(
+        port,
+        "POST",
+        &format!("{base}/turns"),
+        json!({"request":"work"}),
+        202,
+    );
+    let (accepted, held) = mpsc::channel();
+    let listener = provider.try_clone().unwrap();
+    thread::spawn(move || {
+        if let Ok((stream, _)) = listener.accept() {
+            let _ = accepted.send(stream);
+        }
+    });
+    let held = held
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the turn reached the provider");
+    let queued = send_json(
+        port,
+        "POST",
+        &format!("{base}/turns"),
+        json!({"request":"later"}),
+        202,
+    );
+    assert_eq!(queued["status"], "queued", "{queued}");
+    let path = format!("{base}/turns?status=queued");
+    let before = send_json(port, "GET", &path, Value::Null, 200);
+    let mut dead = test.daemon.take().unwrap();
+    Command::new("kill")
+        .args(["-TERM", &dead.id().to_string()])
+        .status()
+        .unwrap();
+    drop(held);
+    dead.wait().unwrap();
+    thread::sleep(Duration::from_millis(1100));
+    let (daemon, port) = start_ready(&test.root, &workspace);
+    test.daemon = Some(daemon);
+    let after = send_json(port, "GET", &path, Value::Null, 200);
+    assert_eq!(after["turns"], before["turns"], "{after}");
+    let all = send_json(port, "GET", &format!("{base}/turns"), Value::Null, 200);
+    let row = all["turns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["turn_id"] == queued["turn_id"])
+        .unwrap_or_else(|| panic!("{all}"));
+    assert_eq!(row["created_at"], queued["created_at"], "{all}");
+}

@@ -105,21 +105,7 @@ fn settings_and_routes_follow_the_titling_block() {
         reasoning_level: None,
         reasoning_effort: None,
     };
-    struct Silent;
-    impl vis_engine::driver::Provider for Silent {
-        fn request(
-            &self,
-            _: CallRequest,
-        ) -> vis_providers::ports::LocalFuture<
-            '_,
-            Result<
-                std::pin::Pin<Box<dyn vis_engine::driver::ProviderStream>>,
-                vis_providers::canonical::StreamFailure,
-            >,
-        > {
-            unreachable!("Route choice sends nothing.")
-        }
-    }
+    use tests_support::Silent;
     let titler = Titler {
         provider: Rc::new(Silent),
         fleet: vec![
@@ -159,5 +145,87 @@ fn the_title_is_the_json_field_of_the_answer() {
         Some("Queue repair")
     );
     assert_eq!(json_title("Queue repair"), None);
+    for loose in [
+        "{title: \"Queue repair\"}",
+        "{ 'title': 'Queue repair', }",
+        "{\n  title: Queue repair,\n}",
+        "{note: \"x\", title: \"Queue repair\"}",
+    ] {
+        assert_eq!(
+            json_title(loose).as_deref(),
+            Some("Queue repair"),
+            "{loose}"
+        );
+    }
     assert_eq!(json_title("{\"name\":\"x\"}"), None);
+}
+
+#[test]
+fn the_title_model_is_the_cheapest_then_the_fastest_as_in_svar() {
+    let model = |name: &str, price: Option<f64>| vis_providers::catalog::Model {
+        name: name.into(),
+        pricing: price.map(|p| json!({"input":p,"output":p})),
+        ..Default::default()
+    };
+    let titler = |models: Vec<vis_providers::catalog::Model>| Titler {
+        provider: Rc::new(tests_support::Silent),
+        fleet: vec![vis_providers::router::Provider {
+            id: "zai-coding-plan".into(),
+            label: String::new(),
+            base_url: None,
+            models,
+            reachable: true,
+            available: true,
+            managed: false,
+            shared: None,
+            reasoning_level: None,
+            reasoning_effort: None,
+        }],
+    };
+    let pick = |models| {
+        title_route(&titler(models), &Settings::default())
+            .0
+            .map(|r| r.model)
+    };
+    assert_eq!(
+        pick(vec![
+            model("free-unknown", None),
+            model("claude-opus-4.8", Some(1.0)),
+            model("claude-haiku-4-5", Some(1.0)),
+            model("glm-5.1", Some(1.0)),
+        ])
+        .as_deref(),
+        Some("claude-haiku-4-5")
+    );
+    assert_eq!(
+        pick(vec![
+            model("glm-5.1", Some(1.0)),
+            model("glm-5.2", Some(1.0))
+        ])
+        .as_deref(),
+        Some("glm-5.1")
+    );
+    assert_eq!(speed::rank("claude-opus-4.8"), 1);
+    assert_eq!(speed::rank("gemini-9-flash"), 3);
+    assert_eq!(speed::rank("o9-thinking"), 1);
+    assert_eq!(speed::rank("unknown"), 2);
+}
+
+mod tests_support {
+    use super::*;
+    pub(super) struct Silent;
+    impl crate::driver::Provider for Silent {
+        fn request(
+            &self,
+            _: CallRequest,
+        ) -> vis_providers::ports::LocalFuture<
+            '_,
+            Result<
+                std::pin::Pin<Box<dyn crate::driver::ProviderStream>>,
+                vis_providers::canonical::StreamFailure,
+            >,
+        > {
+            unreachable!("Route choice sends nothing.")
+        }
+    }
 }

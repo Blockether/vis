@@ -9,7 +9,7 @@ use std::{
 use vis_core::ApiError;
 
 mod preview;
-pub use preview::{attachment_previews, request_previews};
+pub use preview::{attachment_previews, format_bytes, request_previews};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {

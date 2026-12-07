@@ -210,6 +210,10 @@ pub struct CanonicalRequest {
     pub cache_account: Option<String>,
     pub cache_key: Option<String>,
     pub stream: bool,
+    /// A call that Vis starts, not a person (for example a session title).
+    /// GitHub Copilot then bills it as started by an agent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background: bool,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]

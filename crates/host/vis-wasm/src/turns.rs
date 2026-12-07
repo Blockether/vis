@@ -73,6 +73,7 @@ pub(crate) struct BrowserTurnHost {
     cache_meter: RefCell<vis_engine::request_health::CacheMeter>,
     cache_samples: RefCell<vis_engine::cache::Samples>,
     request_health: RefCell<HashMap<String, MeasuredRequest>>,
+    titling: Rc<vis_engine::title::Titling>,
 }
 impl BrowserTurnHost {
     pub(crate) fn forget(&self, sid: &str) {
@@ -186,6 +187,7 @@ pub(crate) fn attach(
         cache_meter: RefCell::default(),
         cache_samples: RefCell::default(),
         request_health: RefCell::default(),
+        titling: Rc::default(),
     });
     events.attach_turns(&turns);
     services.turns = Rc::new(BrowserTurns(turns));
@@ -303,6 +305,13 @@ impl BrowserTurns {
             }
             if let Some(id) = &turn.input.model {
                 route.model.clone_from(id);
+            }
+            // As in Vis: a normal model turn names an untitled session.
+            let model_turn = turn.council_entry_id.is_none()
+                && !vis_engine::queue::command_request(&turn.input.request);
+            let title_request = turn.input.request.clone();
+            if let Some(gw) = host.gateway().filter(|_| model_turn && !resumed) {
+                host.0.titling.at_start(&gw, &sid, &title_request).await;
             }
             let (history, position) = host.history(&sid, &id).await.unwrap_or_default();
             turn.position = turn.position.or(position);
@@ -454,6 +463,21 @@ impl BrowserTurns {
             };
             if let Some(team) = &policy.team {
                 team.finish(&id, landing).await;
+            }
+            if let Some(gw) = host
+                .gateway()
+                .filter(|_| model_turn && landing == Landing::Completed)
+            {
+                let titler = vis_engine::title::Titler {
+                    provider: Rc::new(host.0.factories.provider.clone()),
+                    fleet: host.0.factories.provider.fleet(),
+                };
+                wasm_bindgen_futures::spawn_local(host.0.titling.after_turn(
+                    gw,
+                    Some(titler),
+                    sid.clone(),
+                    title_request,
+                ));
             }
             let mut state = slot.lock().await;
             state.queue.set_draining(host.0.draining.get());

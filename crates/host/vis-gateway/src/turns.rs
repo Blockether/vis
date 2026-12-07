@@ -4,6 +4,7 @@ use vis_model::pricing as cost;
 #[cfg(feature = "golden-test")]
 pub(crate) mod fixture;
 pub(crate) mod goals;
+mod media;
 #[cfg(test)]
 mod parity_tests;
 mod restart;
@@ -16,7 +17,7 @@ use crate::{events::NativeEvents, server::NativeRandom, store::NativeStore};
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     rc::{Rc, Weak},
 };
 use tokio::{
@@ -78,10 +79,7 @@ pub(crate) trait Factories {
         None
     }
 }
-pub(crate) struct Titler {
-    pub provider: Rc<dyn driver::Provider>,
-    pub fleet: Vec<vis_providers::router::Provider>,
-}
+pub(crate) use vis_engine::title::Titler;
 pub(crate) struct Execution {
     pub provider: Rc<dyn driver::Provider>,
     pub tools: Rc<dyn driver::Tools>,
@@ -189,8 +187,7 @@ struct Inner {
     force_park: Cell<bool>,
     owner: vis_store_sqlite::PendingOwner,
     waiting_for_owner: Cell<bool>,
-    /// Sessions whose title is a local title that a model title can replace.
-    provisional_titles: RefCell<HashSet<String>>,
+    titling: Rc<vis_engine::title::Titling>,
 }
 #[derive(Clone)]
 pub(crate) struct NativeTurns(Rc<Inner>);
@@ -222,7 +219,7 @@ impl NativeTurns {
             reserving: Cell::new(0),
             force_park: Cell::new(false),
             waiting_for_owner: Cell::new(false),
-            provisional_titles: Default::default(),
+            titling: Rc::default(),
         }))
     }
     pub(crate) fn attach(&self, gateway: &Rc<Gateway>) {
@@ -542,7 +539,9 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             }
             this.0.events.set_running_turn(&sid, running);
             // A slash command, a Council turn and a resumed turn get no title.
-            let model_turn = turn.council_entry_id.is_none() && execution.route.is_some();
+            let model_turn = turn.council_entry_id.is_none()
+                && execution.route.is_some()
+                && !queue::command_request(&turn.input.request);
             let request = turn.input.request.clone();
             this.title_at_start(&sid, &request, model_turn && replay.is_none())
                 .await;
@@ -909,6 +908,14 @@ fn image_bytes(media: &str, data: &str) -> bool {
     }
 }
 
+fn queue_unavailable() -> ApiError {
+    ApiError::new(
+        503,
+        "queue-unavailable",
+        "Vis could not save the queued turn. Try again.",
+    )
+}
+
 fn run_error(_: RunError) -> ApiError {
     ApiError::new(500, "internal-error", "Cannot save turn effects.")
 }
@@ -1149,6 +1156,7 @@ impl NativeTurns {
             query,
         } = call;
         let sid = session.session.id.clone();
+        let root = session.workspace.as_ref().map(|w| w.root.clone());
         let state = self.session(&sid);
         let mut slot = Session::lock_for(&state, op).await;
         if !slot.loaded {
@@ -1302,7 +1310,10 @@ impl NativeTurns {
                     ApiError::new(500, "internal-error", "Cannot generate a turn ID.")
                 })?;
                 let mut previews = queue::request_previews(&input.request);
-                previews.attachments = queue::attachment_previews(&input.attachments);
+                previews.attachments = queue::attachment_previews(
+                    &input.attachments,
+                    media::path_previews(&input.request, root.as_deref()),
+                );
                 let accepted = queue
                     .submit(Admission {
                         turn_id,
@@ -1369,7 +1380,12 @@ impl NativeTurns {
                     *previews = queue::request_previews(request);
                     previews.attachments = queue
                         .get(&tid)
-                        .map(|turn| queue::attachment_previews(&turn.input.attachments))
+                        .map(|turn| {
+                            queue::attachment_previews(
+                                &turn.input.attachments,
+                                media::path_previews(request, root.as_deref()),
+                            )
+                        })
                         .unwrap_or_default();
                 }
                 effects.events = queue.edit(&tid, edit).map_err(|e| e.api_error(&tid))?;
@@ -1395,9 +1411,14 @@ impl NativeTurns {
                 json!({"marked":sent.marked,"skipped":sent.skipped.into_iter().map(|(id,reason)|json!({"turn_id":id,"reason":reason})).collect::<Vec<_>>()})
             }
         };
+        // As in Vis: a queued turn that cannot be saved is not accepted.
+        let queued = op == Operation::Submit
+            && (value.get("status").and_then(Value::as_str) == Some("queued")
+                || self.0.draining.get());
         let started = self
             .transition(&mut slot, queue, effects, &session, state.clone())
-            .await?;
+            .await
+            .map_err(|error| if queued { queue_unavailable() } else { error })?;
         if let Some((_, cancel)) = slot
             .live
             .as_ref()

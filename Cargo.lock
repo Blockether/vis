@@ -4304,6 +4304,7 @@ dependencies = [
  "serde",
  "serde_json",
  "vis-codec",
+ "vis-config",
  "vis-core",
  "vis-providers",
  "vis-testkit",

@@ -63,12 +63,12 @@ pub fn request_previews(request: &str) -> Previews {
 /// submit time: file name, media type, size and size label. Vis does not
 /// decode the bytes. It takes the size from the base64 length. A repeated file
 /// name is one chip, unless each row names a different image reference.
-pub fn attachment_previews(rows: &[Map<String, Value>]) -> Vec<Value> {
+///
+/// `from_text` holds the chips of the media paths in the request text, which
+/// a host with files finds. They follow the uploads.
+pub fn attachment_previews(rows: &[Map<String, Value>], from_text: Vec<Value>) -> Vec<Value> {
     let mut previews: Vec<Value> = Vec::new();
-    for row in rows {
-        let Some(preview) = inline_preview(row) else {
-            continue;
-        };
+    for preview in rows.iter().filter_map(inline_preview).chain(from_text) {
         let reference = preview.get("reference");
         let repeated = previews.iter().any(|kept| {
             kept.get("filename") == preview.get("filename")
@@ -125,7 +125,7 @@ fn image_reference(text: &str) -> bool {
 
 /// Vis `format-bytes` with no separator: `441B`, `1.2KB`, `150KB`, `1.5MB`.
 /// Steps of 1024. One decimal under ten units. A half rounds up, as in the previous Vis gateway.
-fn format_bytes(n: u64) -> String {
+pub fn format_bytes(n: u64) -> String {
     const KB: u128 = 1 << 10;
     const MB: u128 = 1 << 20;
     const GB: u128 = 1 << 30;
@@ -230,11 +230,19 @@ mod tests {
             row(json!({"filename":" ","media_type":"image/png","base64":"AAAA"})),
         ];
         assert_eq!(
-            attachment_previews(&rows),
+            attachment_previews(
+                &rows,
+                vec![
+                    json!({"filename":"notes.txt","path":"/tmp/notes.txt"}),
+                    json!({"filename":"shot.png","path":"/tmp/shot.png"}),
+                    json!({"filename":"cat.png","path":"/tmp/cat.png"}),
+                ]
+            ),
             vec![
                 json!({"filename":"shot.png","media_type":"image/png","size":9,"size_label":"9B","reference":"[IMAGE #1]"}),
                 json!({"filename":"shot.png","media_type":"image/png","size":3,"size_label":"3B","reference":"[IMAGE #2]"}),
                 json!({"filename":"notes.txt","media_type":"image","size":3,"size_label":"3B"}),
+                json!({"filename":"cat.png","path":"/tmp/cat.png"}),
             ]
         );
     }

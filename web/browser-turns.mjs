@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer, request as upstreamRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { addRuntimeFixture } from "./runtime-fixture.mjs";
 import { openBrowser } from "./chromium.mjs";
@@ -80,13 +81,45 @@ const leaderGate = Promise.withResolvers();
 let childWaiting = false, leaderWaiting = false;
 let budgetRequests = 0, remoteGoalRequests = 0;
 function frame(res, value) { res.write(`data: ${JSON.stringify(value)}\n\n`); }
+let titleRequests = 0;
+const titleCall = raw => raw.includes("You generate short chat/session titles.");
+function titleReply(res, style) {
+  const text = JSON.stringify({title:"Fixture title"});
+  if (style === "cloud-code") {
+    res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({response:
+      {candidates:[{content:{parts:[{text}]},finishReason:"STOP"}]}}));
+    return;
+  }
+  res.writeHead(200,{"content-type":"text/event-stream"});
+  if (style === "chat") {
+    frame(res,{model,choices:[{index:0,delta:{content:text},finish_reason:"stop"}]});
+    res.end("data: [DONE]\n\n");
+  } else if (style === "responses") {
+    frame(res,{type:"response.completed",response:{id:"resp_title",status:"completed",model,
+      output:[{type:"message",role:"assistant",content:[{type:"output_text",text}]}]}});
+    res.end();
+  } else if (style === "messages") {
+    frame(res,{type:"message_start",message:{id:"m_title",model,usage:{input_tokens:1}}});
+    frame(res,{type:"content_block_start",index:0,content_block:{type:"text",text}});
+    frame(res,{type:"content_block_stop",index:0});
+    frame(res,{type:"message_delta",delta:{stop_reason:"end_turn"},usage:{output_tokens:1}});
+    frame(res,{type:"message_stop"});
+    res.end();
+  } else {
+    frame(res,{candidates:[{content:{role:"model",parts:[{text}]},finishReason:"STOP"}]});
+    res.end();
+  }
+}
 async function reply(req, res, path) {
   const style = paths.get(path);
   if (!style || req.method !== "POST") { res.writeHead(404).end(); return; }
-  providerRequests++;
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
-  const body = JSON.parse(Buffer.concat(chunks).toString());
+  const raw = Buffer.concat(chunks);
+  const body = JSON.parse(raw.toString());
+  // A background session-title call is not a turn request: answer it alone.
+  if (titleCall(raw)) { titleRequests++; titleReply(res, style); return; }
+  providerRequests++;
   assert.ok(body.input ?? body.messages ?? body.contents ?? body.request?.contents);
   const lastUser = style === "chat" ? body.messages.findLastIndex(message => message.role === "user") : -1;
   const prompt = JSON.stringify(lastUser === -1 ? body : body.messages[lastUser]);
@@ -310,11 +343,21 @@ const server = createServer((req,res) => {
   } else if (req.url === "/broker/fixture" && req.headers["x-vis-browser-capability"]) {
     brokerControl(req,res).catch(error => res.destroy(error));
   } else if (req.url === "/broker/fixture" && req.headers["x-vis-provider-path"] === "/v1/chat/completions") {
+    brokerRelay(req,res).catch(error => res.destroy(error));
+  } else serveDemo(req,res);
+});
+async function brokerRelay(req, res) {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const raw = Buffer.concat(chunks);
+  if (titleCall(raw)) { titleRequests++; titleReply(res, "chat"); return; }
+  {
     const sentKey = Boolean(req.headers.authorization || req.headers["x-api-key"]);
     brokerCalls.push(sentKey);
     if (sentKey) { res.writeHead(400).end(); return; }
     if (serve) {
-      reply(req,res,"/v1/chat/completions").catch(error => res.destroy(error));
+      const replay = Object.assign(Readable.from([raw]),{method:req.method,headers:req.headers});
+      await reply(replay,res,"/v1/chat/completions");
       return;
     }
     const upstream = upstreamRequest(`${peerStart}/v1/chat/completions`, {method:"POST", headers:{
@@ -325,9 +368,9 @@ const server = createServer((req,res) => {
     });
     upstream.on("error", error => res.destroy(error));
     res.on("close", () => upstream.destroy());
-    req.pipe(upstream);
-  } else serveDemo(req,res);
-});
+    upstream.end(raw);
+  }
+}
 const remote = addRuntimeFixture(server, () => origin);
 async function start(style, relay = undefined, runtime = undefined, extensions = false, resumeScope = undefined, options = {}) {
   const pricing = {input:5,output:15,cache_read:1};
@@ -534,6 +577,17 @@ try {
   const [unconnected] = await gateway("/v1/providers/fixture/auth/start","POST",{});
   assert.equal(unconnected,503,"The browser cannot sign in to the broker without its own session.");
   assert.equal(await browser.evaluate("fetch('/fixture/broker-session',{method:'POST'}).then(r=>r.status)"),204);
+  // As in Vis, the first model request names an untitled session.
+  const [untitledStatus, untitled] = await gateway("/v1/sessions","POST",{});
+  assert.equal(untitledStatus,201,JSON.stringify(untitled));
+  const named = await turn(untitled.id,"Name this session. More text");
+  const [, namedEnd] = await event(untitled.id,named,terminal);
+  assert.equal(namedEnd.type,"turn.completed",JSON.stringify(namedEnd));
+  // The local title comes first; the model title then replaces it once.
+  const titleOf = async () => (await gateway(`/v1/sessions/${untitled.id}`))[1].title;
+  assert.ok(["Name this session","Fixture title"].includes(await titleOf()));
+  for (let i=0; i<100 && await titleOf() !== "Fixture title"; i++) await sleep(50);
+  assert.equal(await titleOf(),"Fixture title");
   for (const style of paths.values()) {
     await start(style, style === "chat" ? "/broker/fixture" : undefined);
     const sid = await session();
@@ -664,7 +718,8 @@ try {
   const [wrongSession] = await gateway(`/v1/sessions/${await session()}/${attachment}`);
   assert.equal(wrongSession,404);
   await browser.restartWorker();
-  assert.deepEqual(brokerCalls,[false]);
+  // The session-title fixture turn and the chat style turn.
+  assert.deepEqual(brokerCalls,[false,false]);
   await start("chat","/broker/fixture");
   assert.equal(await browser.evaluate("fetch('/fixture/broker-session',{method:'POST'}).then(r=>r.status)"),204);
   const routed = await session();
@@ -1121,7 +1176,7 @@ try {
   await browser.evaluate(`document.querySelector('#chat').elements.cancel.click()`);
   await demoReady(`document.querySelector('#chat-status').textContent === 'turn.cancelled'`);
   await waitFor(()=>remote.closed.has(lease),"The cancelled hosted turn did not release its runtime.");
-  assert.deepEqual(brokerCalls,[false,false,false,false,false]);
+  assert.deepEqual(brokerCalls,[false,false,false,false,false,false]);
   assert.equal(upstreamBrokerCalls,brokerCalls.length);
   await browser.restartWorker();
   await start("chat",undefined,{...runtime,language:"fixture-runtime"});
