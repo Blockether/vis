@@ -63,12 +63,12 @@ def check(args, packages, env):
         descriptor = stage_package(state, packages)
         tool = descriptor["session"]["tool"]
         args.config = f"""providers:
-  - id: golden
+  - id: script
     base_url: http://127.0.0.1:{port}/v1
     api_style: openai-compatible-chat
     api_key: loopback-fixture
     models:
-      - name: golden-chat
+      - name: script-chat
         tool_call: true
 """
         with LIVE["gateway"](args, state, root / "user", reuse=True, extra_env=env) as host:
@@ -117,7 +117,7 @@ def main():
     args.binary = args.binary.resolve(strict=True)
     packages, resources = LIVE["staged_paths"]()
     if packages is None or resources is None:
-        parser.error("Prepare the native runtime with bin/golden stage.")
+        parser.error("Prepare the native runtime with bin/test-env stage.")
     check(args, packages, {"VIS_GATEWAY_RESOURCES": str(resources)})
     print("The native gateway inspected the retained worker prompt without rewriting a sent request.")
 

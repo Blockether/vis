@@ -238,31 +238,11 @@ fn raw_pages_refuse_snapshot_and_keep_task_repair() {
 }
 
 #[test]
-fn raw_missing_session_and_seq_match_recorded_answers() {
-    let fixtures: Value = serde_json::from_str(include_str!(
-        "../../../../tests/golden/read-fresh-events.json"
-    ))
-    .unwrap();
-    let answers = fixtures["exchanges"].as_array().unwrap();
-    let recorded = |path: &str, query: &str| {
-        answers
-            .iter()
-            .find(|x| {
-                x["request"]["path"] == path
-                    && x["request"]["query"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .starts_with(query)
-            })
-            .unwrap()
-    };
+fn raw_missing_session_reports_seq_zero_and_a_deleted_event() {
     let (gw, _) = setup();
     let seq = json_body(ready(gw.handle(get(&format!("/v1/sessions/{A}/seq"), &[]))));
     assert_schema("gateway.json", "session_seq", &seq);
-    assert_eq!(
-        seq,
-        recorded("/v1/sessions/00000000-0000-4000-8000-000000000033/seq", "")["response"]["body"]["json"]
-    );
+    assert_eq!(seq, json!({"seq": 0}));
     let mut stream = open(ready(
         gw.handle(get(&format!("/v1/events?sids={A}:0"), &[])),
     ));
@@ -276,11 +256,14 @@ fn raw_missing_session_and_seq_match_recorded_answers() {
         .find_map(|line| line.strip_prefix("data: "))
         .unwrap();
     let mut data: Value = serde_json::from_str(data).unwrap();
-    data["ts"] = json!("<timestamp-ms>");
-    data["session_id"] = json!("<uuid-3>");
-    let golden = &recorded("/v1/events", "sids=")["response"]["body"]["sse"][0];
-    assert_eq!(json!(fields), golden["fields"]);
-    assert_eq!(data, golden["data"]["json"]);
+    assert_eq!(data["session_id"], A);
+    assert!(data["ts"].is_u64());
+    data["ts"] = json!(0);
+    assert_eq!(fields, ["id: 1", "event: session.deleted"]);
+    assert_eq!(
+        data,
+        json!({"schema": 1, "seq": 1, "session_id": A, "ts": 0, "type": "session.deleted"})
+    );
     assert_eq!(poll(&mut stream), Poll::Ready(None));
 }
 

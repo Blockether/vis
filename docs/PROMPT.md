@@ -2,7 +2,7 @@
 
 The order is the order of the provider messages and their parts. The byte
 column is the UTF-8 length of the `content` string in the populated prompt
-recording (`tests/golden/read-populated-turns.json`). It does not contain
+recording. It does not contain
 message wrappers or separators unless they are part of the content. The
 recording normalizes paths, IDs and context text. Its `chars` field counts
 characters before that normalization. The three message lengths are 2,133,

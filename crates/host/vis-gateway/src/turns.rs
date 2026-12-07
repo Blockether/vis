@@ -3,7 +3,7 @@
 use vis_model::pricing as cost;
 #[cfg(test)]
 mod behavior_tests;
-#[cfg(feature = "golden-test")]
+#[cfg(feature = "turn-fixture")]
 pub(crate) mod fixture;
 pub(crate) mod goals;
 mod media;

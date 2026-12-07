@@ -144,12 +144,12 @@ def main():
     PROVIDER.council_script = lambda messages: scripted_mcp(messages, source, args.resume)
     with tempfile.TemporaryDirectory(prefix="vg-mcp-") as temp, PROVIDER.provider(council=True) as port:
         args.config = f"""providers:
-  - id: golden
+  - id: script
     base_url: http://127.0.0.1:{port}/v1
     api_style: openai-compatible-chat
     api_key: loopback-fixture
     models:
-      - name: golden-chat
+      - name: script-chat
         tool_call: true
 """
         root = Path(temp)

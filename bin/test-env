@@ -1,0 +1,30 @@
+#!/bin/sh
+# Stage the offline test inputs and run the scripted test provider. Nothing here uses a live Vis home.
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT"
+run() { PYTHONDONTWRITEBYTECODE=1 exec python3 "$@"; }
+command=${1:-}
+[ "$#" -gt 0 ] && shift
+case "$command" in
+    stage) run tools/testenv/stage.py "$@" ;;
+    stage-models) run tools/testenv/local_assets.py "$@" ;;
+    provider) run tools/testenv/provider.py "$@" ;;
+    stage-docs)
+        # Render the manual into target/manual/<manual ID>. Add the staged runtime pages when they exist.
+        id=$(bin/manual-id)
+        out="target/manual/$id"
+        packages=$(run -c 'import sys; sys.path.insert(0, "tools/testenv"); from stage import staged_packages; print(staged_packages() or "")')
+        if [ -n "$packages" ]; then
+            set -- --packages "$packages" "$@"
+        else
+            echo "test-env stage-docs: no staged runtime packages; run bin/test-env stage for runtime pages" >&2
+        fi
+        rm -rf "$out.part"
+        cargo run -q -j"${VIS_BUILD_JOBS:-2}" -p xtask -- manual "$out.part" --source "$id" "$@"
+        rm -rf "$out"
+        mv "$out.part" "$out"
+        echo "$out"
+        ;;
+    *) echo "Usage: bin/test-env stage|stage-docs|stage-models|provider [ARGS]" >&2; exit 2 ;;
+esac

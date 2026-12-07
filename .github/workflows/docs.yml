@@ -23,7 +23,7 @@ on:
       - 'contract/engine/runtimes.lock'
       - 'bin/sdk-source'
       - 'bin/release'
-      - 'tools/golden/stage.py'
+      - 'tools/testenv/stage.py'
       - '.github/workflows/docs.yml'
   pull_request:
     paths: *docs_paths

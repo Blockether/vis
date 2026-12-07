@@ -57,13 +57,12 @@ Read [docs/RELEASE.md](docs/RELEASE.md#install-with-vis-agent) for the details.
 | Path | Contents |
 | --- | --- |
 | `crates/` | The gateway: one Cargo workspace. `crates/README.md` files tell the groups. |
-| `apps/vis-tui/` | The terminal client (Rust crates in the same workspace, golden grids, end-to-end checks). |
+| `apps/vis-tui/` | The terminal client (Rust crates in the same workspace, snapshot grids, end-to-end checks). |
 | `apps/vis-companion/` | The Companion app for desktop, browser, iOS and Android. |
 | `apps/vis-companion-relay/` | The relay that connects a phone to a gateway. |
 | `apps/vis-docs/` | The public documentation site and the Extension Center. |
 | `contract/` | Wire schemas, fixtures and engine resources. Every client reads them. |
 | `resources/vis-docs/` | The user manual (Markdown). |
-| `tests/golden/` | Recorded golden exchanges. The gateway must replay them. |
 | `docs/` | Design and maintenance notes. |
 | `bin/`, `tools/` | Build, check, release and test tools. |
 
@@ -73,7 +72,7 @@ Read [docs/RELEASE.md](docs/RELEASE.md#install-with-vis-agent) for the details.
 cargo check --locked -j2 -p vis-gateway   # quick check
 cargo test --locked -j2 -p vis-tui        # terminal client tests
 bin/check                                 # the final check: format, lints, tests, both editions, sizes
-bin/golden test target/release/vis-micro  # replay the recorded golden exchanges
+bin/test-env stage                        # stage the locked runtime packages and jail
 bin/release <target>                      # build and pack both editions for one target
 ```
 

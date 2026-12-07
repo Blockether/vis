@@ -95,7 +95,7 @@ On macOS arm64, `vis-micro` stayed at 7,192,192 bytes from the base
 `93cfc27` to this change. `vis` is 8,289,072 bytes without the sidecars.
 
 On gateway `120755ff`, `read-fresh-media` matches all
-22 exchanges in both editions. The micro golden replay runs it.
+22 exchanges in both editions. The micro HTTP replay ran it.
 `read-populated-media` matches 32 of 35 in both editions: two `tasks_seq`
 values and the second client registration count differ. In the full edition
 with staged sidecars, `read-fresh-gateway` matches 10 of 11. `/v1/capabilities`

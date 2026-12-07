@@ -200,12 +200,12 @@ def main():
     provider.council_script = scripted
     with tempfile.TemporaryDirectory(prefix="vg-extension-services-") as temp, provider.provider(council=True) as port:
         args.config = f"""providers:
-  - id: golden
+  - id: script
     base_url: http://127.0.0.1:{port}/v1
     api_style: openai-compatible-chat
     api_key: loopback-fixture
     models:
-      - name: golden-chat
+      - name: script-chat
         tool_call: true
 """
         root = Path(temp).resolve()
@@ -318,7 +318,7 @@ ext = vis.Extension(prompt=prompt)"""))
             _, trace = turn(host, sid, "write", "Read the notes.")
             proof = json.dumps(trace)
             assert all(text in proof for text in ("text/tab-separated-values", "project mode",
-                       "Provider seen by the extension: golden")), trace
+                       "Provider seen by the extension: script")), trace
             pid = re.search(r'pid\\"\s*:\s*(\d+)', proof)
             assert pid, trace
             (workspace / "vis.yml").write_text("toggles:\n  fixture_service_mode: refreshed mode\n")

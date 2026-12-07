@@ -31,7 +31,7 @@ local defaults (`target/release`, `target/soak/resources` and
 `target/soak/runtimes`). Give `--commit` the full build commit if it is
 not your current HEAD. Use the pinned jail files and packages, not
 files from an installed Vis home. If you have the prepared runtime
-inputs from `bin/golden stage` and the SDK suite, copy them into the
+inputs from `bin/test-env stage` and the SDK suite, copy them into the
 stage. Put the full edition's inference libraries under `resources/inference`.
 
 ## Method

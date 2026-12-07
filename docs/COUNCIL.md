@@ -31,16 +31,7 @@ request boundaries.
 
 ## Checks
 
-The recorded golden exchanges cover the idle route sets. The native
-loopback provider test starts two children and waits on a question, its answer,
-and both attempt records. Use:
-
-```sh
-cargo build -j2 -p vis-gateway --features golden-test --bin vis-micro
-cargo build -j2 -p vis-golden
-python3 tools/golden/check-council.py target/debug/vis-micro target/debug/vis-golden
-```
-
-Both route sets match with fixture routing. The stock offline binary returns a
-503 at session creation, so the sets do not yet gate the stock release replay.
-This test does not load a guest interpreter or call a live provider.
+`tools/e2e/council.py` starts Council children in the jailed worker with a
+scripted provider. Stage the locked packages and jail with `bin/test-env stage`.
+Give the script the staged `--resources` and `--package` paths. It does not
+call a live provider.

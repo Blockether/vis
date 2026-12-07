@@ -167,10 +167,6 @@ fn decision(g: &Gateway, req: Request, status: u16, reason: &str) -> Value {
 
 #[test]
 fn no_engine_answers_before_reading_the_body() {
-    let recorded: Value = serde_json::from_str(include_str!(
-        "../../../../tests/golden/cover-media-refusals.json"
-    ))
-    .unwrap();
     let g = stub();
     let caps = check(&g, request("GET", "/v1/capabilities"), 200, "capabilities");
     for (name, action, enabled, paths) in [
@@ -211,14 +207,20 @@ fn no_engine_answers_before_reading_the_body() {
             "unknown-engine",
         );
         assert_eq!(cap["progress_event"], format!("{name}.job"));
-        let route = format!("/v1/{name}");
-        let captured = recorded["exchanges"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["request"]["path"] == route)
-            .unwrap();
-        let engines = &captured["response"]["body"]["json"]["error"]["engines"];
+        // An unknown engine refusal lists every engine of this kind.
+        let engines = &if name == "speech" {
+            json!([
+                {"id": "piper-local", "label": "Piper (local)"},
+                {"id": "pocket-tts-local", "is_voice_import": true, "label": "Pocket TTS (local)"},
+                {"id": "vibevoice-local", "label": "VibeVoice (local)"},
+                {"id": "qwen3-tts-local", "is_voice_import": true, "label": "Qwen3-TTS (local)"}
+            ])
+        } else {
+            json!([
+                {"id": "parakeet-local", "label": "Parakeet (local)"},
+                {"id": "vibevoice-asr-local", "label": "VibeVoice ASR (local)"}
+            ])
+        };
         for path in paths {
             let unread = request("POST", &path).with_body_reader(Box::pin(async {
                 panic!("body read before engine resolution");

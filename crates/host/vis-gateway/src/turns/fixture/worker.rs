@@ -1,4 +1,4 @@
-//! Pinned and confined worker for the one golden tool call.
+//! Pinned and confined worker for the one scripted tool call.
 use super::{Invocation, LocalFuture, ToolResult, Tools};
 use std::{
     env, fs, io,
@@ -84,7 +84,7 @@ impl Pinned {
             root,
             Arc::new(launcher),
             Arc::new(NoCalls),
-            Namespace("golden".into()),
+            Namespace("script".into()),
         );
         Ok(Some(Self {
             adapter,

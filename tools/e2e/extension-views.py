@@ -105,12 +105,12 @@ def check(args, root):
     with provider(council=True) as port:
         args.config = f"""runtime: {runtime_id}
 providers:
-  - id: golden
+  - id: script
     base_url: http://127.0.0.1:{port}/v1
     api_style: openai-compatible-chat
     api_key: loopback-fixture
     models:
-      - name: golden-chat
+      - name: script-chat
         tool_call: true
 """
         with gateway(args, state, user, reuse=True, private=True,

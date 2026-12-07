@@ -1,4 +1,4 @@
-"""Run the released SDK against a vis-micro binary built with golden-test.
+"""Run the released SDK against a vis-micro binary built with turn-fixture.
 
 Install vis-agent==0.9.2 in a disposable virtual environment. From the repository
 root run: python tests/sdk_smoke.py [path/to/vis-micro]. The gateway needs a test

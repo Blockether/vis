@@ -632,3 +632,95 @@ fn a_queued_turn_that_cannot_be_saved_is_refused() {
         h.stop().await;
     });
 }
+
+#[test]
+fn queue_routes_edit_delete_resume_drain_and_send_now() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        script.hold_then_fail();
+        script.reply("Edited reply.");
+        script.reply("Last reply.");
+        let config = r#"{"titling":{"mode":"disabled"}}"#;
+        let factories = Scripted {
+            script: script.clone(),
+            titles: false,
+        };
+        let h = Harness::start(&home, "vis.db", factories, config).await;
+        let sid = h.session(Some("Queue")).await;
+        let id = |reply: Value| reply["turn_id"].as_str().unwrap().to_owned();
+        let first = id(h.submit(&sid, json!({"request":"work"})).await);
+        h.until(async || script.calls.borrow().len() == 1).await;
+        let edited = id(h.submit(&sid, json!({"request":"alpha"})).await);
+        let dropped = id(h.submit(&sid, json!({"request":"beta"})).await);
+        let last = id(h.submit(&sid, json!({"request":"gamma"})).await);
+        let turn = |tid: &str| format!("/v1/sessions/{sid}/turns/{tid}");
+
+        let (code, row) = h
+            .call("PATCH", &turn(&edited), json!({"request":"alpha edited"}))
+            .await;
+        assert_eq!(code, 200, "{row}");
+        vis_testkit::assert_schema("gateway", "turn", &row);
+        assert_eq!(row["request"], "alpha edited", "{row}");
+        let (code, cancel) = h.call("DELETE", &turn(&dropped), Value::Null).await;
+        assert_eq!(code, 200, "{cancel}");
+        vis_testkit::assert_schema("gateway", "turn_cancel", &cancel);
+        let queued = format!("/v1/sessions/{sid}/turns?status=queued");
+        let (_, queue) = h.call("GET", &queued, Value::Null).await;
+        let ids: Vec<_> = queue["turns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["turn_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, [edited.as_str(), last.as_str()], "{queue}");
+
+        script.release.notify_one();
+        h.until(async || status(&h, &sid, &first).await == "failed")
+            .await;
+        h.until(async || {
+            let (_, queue) = h.call("GET", &queued, Value::Null).await;
+            !queue["queue_paused"].is_null()
+        })
+        .await;
+        assert_eq!(status(&h, &sid, &edited).await, "queued");
+
+        let (code, step) = h
+            .call(
+                "POST",
+                &format!("/v1/sessions/{sid}/resume-queue"),
+                Value::Null,
+            )
+            .await;
+        assert_eq!(code, 200, "{step}");
+        vis_testkit::assert_schema("gateway", "turn_queue_step", &step);
+        h.until(async || status(&h, &sid, &edited).await == "completed")
+            .await;
+        h.until(async || status(&h, &sid, &last).await == "completed")
+            .await;
+        let sent = format!("{:?}", script.calls.borrow()[1]);
+        assert!(sent.contains("alpha edited"));
+
+        let (code, drained) = h
+            .call(
+                "POST",
+                &format!("/v1/sessions/{sid}/drain-queue"),
+                Value::Null,
+            )
+            .await;
+        assert_eq!(code, 200, "{drained}");
+        vis_testkit::assert_schema("gateway", "turn_queue_step", &drained);
+        assert_eq!(drained["turn"], Value::Null, "{drained}");
+        let (code, now) = h
+            .call(
+                "POST",
+                &format!("/v1/sessions/{sid}/queue/send-now"),
+                Value::Null,
+            )
+            .await;
+        assert_eq!(code, 200, "{now}");
+        vis_testkit::assert_schema("gateway", "queue_send_now", &now);
+        assert_eq!(now, json!({"marked":[],"skipped":[]}));
+        h.stop().await;
+    });
+}

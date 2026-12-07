@@ -236,7 +236,7 @@ impl vis_core::automation::AutomationIo for NativeCallbacks {
     }
 }
 
-#[cfg(all(test, feature = "golden-test"))]
+#[cfg(all(test, feature = "turn-fixture"))]
 mod tests {
     use super::*;
     use http_body_util::{BodyExt, Full};

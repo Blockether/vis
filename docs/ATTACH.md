@@ -4,20 +4,16 @@ Attach is the session event interface for clients. The raw single-session log,
 the SDK topic bus, and Task polling remain. The attach routes are in
 `contract/schema/gateway.json`. The fixture is `contract/fixtures/attach-stream.json`.
 The gateway and the clients use protocol 24 (current, minimum client, minimum
-gateway). See [GOLDEN.md](GOLDEN.md#record) for staging.
+gateway).
 
 ## Check a contract change
 
 1. Check the runtime lock, distribution, attach schema and fixture, protocol,
    and control 413 in OpenAPI. Run `cargo run -p xtask -- gen` after a contract
    change.
-2. Stage the locked packages and manual with `bin/golden stage` and
-   `bin/golden stage-docs`. Use the first `bin/golden stage --paths` line
-   as `VIS_GOLDEN_PACKAGE_HOME`. Stage the model profiles in GOLDEN.md and
-   verify the installed session worker. The `cover-attach` plan records both
-   attach operations, including attach, detach, reattach, and the 413 control
-   body limit.
-3. Run `bin/golden coverage --write` and `VIS_BUILD_JOBS=2 bin/check`. Verify
+2. Stage the locked packages and manual with `bin/test-env stage` and
+   `bin/test-env stage-docs`. Verify the installed session worker.
+3. Run `VIS_BUILD_JOBS=2 bin/check`. Verify
    by-ID recovery with the protocol 24 clients. Run the SDK suite, the
    native socket check.
 

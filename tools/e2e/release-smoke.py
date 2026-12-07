@@ -4,7 +4,7 @@ Start the selected engine as a gateway on its own port with the installed
 VIS_HOME, make a session, run a text turn and a jailed runtime tool turn, check
 the turn trace, and run the installed terminal client. Then open the session in
 the terminal client through the installed command, type a prompt at once, and
-check that the prompt becomes a turn of that session. The provider is the golden
+check that the prompt becomes a turn of that session. The provider is the scripted
 script on 127.0.0.1, so no request leaves the computer.
 """
 import argparse
@@ -95,12 +95,12 @@ class Terminal:
         os.close(self.fd)
 
 
-# The golden provider calls this tool for its scripted tool turn.
+# The scripted provider calls this tool for its scripted tool turn.
 SCRIPTED_TOOL = "py3"
 
 
 def session_runtime(host):
-    """The runtime for the turns, and True when the golden tool turn can run in it."""
+    """The runtime for the turns, and True when the scripted tool turn can run in it."""
     runtimes = [r for r in host.send("/v1/runtimes")["runtimes"] if r.get("available")]
     if not runtimes:
         raise RuntimeError("The installation has no available session runtime.")
@@ -113,7 +113,7 @@ def attach(host, home, workspace, reply):
     command = json.loads((home / "install" / "install.json").read_text())["command"]
     state = host.send("/v1/sessions", {
         "channel": "tui", "root": str(workspace), "runtime_id": host.runtime_id,
-        "idempotency_key": "tui:release-smoke", "provider": "golden", "model": LIVE["MODEL"],
+        "idempotency_key": "tui:release-smoke", "provider": "script", "model": LIVE["MODEL"],
     })
     path = f"/v1/sessions/{state['id']}/turns"
     token = (home / "gateway.token").read_text().strip()
@@ -159,12 +159,12 @@ def main():
         workspace.mkdir()
         # The placeholder credential only goes to the test server on loopback.
         args.config = f"""providers:
-  - id: golden
+  - id: script
     base_url: http://127.0.0.1:{port}/v1
     api_style: openai-compatible-chat
     api_key: loopback-fixture
     models:
-      - name: golden-chat
+      - name: script-chat
         tool_call: true
         pricing:
           input: 5
@@ -179,7 +179,7 @@ def main():
                 # The platform has no package of the scripted runtime at its pin.
                 print(f"release smoke: {host.runtime_id}: text turn passed; "
                       f"no available runtime has the {SCRIPTED_TOOL} tool, so no tool turn", flush=True)
-            reply = "Hello from the scripted provider." if tool else "Golden reply."
+            reply = "Hello from the scripted provider." if tool else "Script reply."
             attach(host, home, workspace.resolve(), reply)
             print("release smoke: a prompt typed in the terminal client became a turn", flush=True)
     version = subprocess.run([str(tui), "--version"], check=True, capture_output=True, text=True)

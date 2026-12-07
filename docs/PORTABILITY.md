@@ -3,8 +3,7 @@
 The gateway reads installed runtime packages. It does not install a runtime,
 start an interpreter on the host as a fallback, or change the TUI or runtime.
 The table describes the code, not release availability.
-On Windows, `vis-golden replay` needs an explicit `--shadow-home`. The
-Unix-only shadow gateway tests do not run there; the capture checks still build.
+The Unix-only shadow gateway tests do not run on Windows.
 
 | Area | Windows x64 | Linux arm64 | macOS arm64 |
 | --- | --- | --- | --- |

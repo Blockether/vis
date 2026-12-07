@@ -15,8 +15,8 @@ features in `vis-micro` if both binaries are built in one command.
 export VIS_BUILD_JOBS=2
 bin/build --release -p vis-gateway --no-default-features --bin vis-micro
 bin/build --release -p vis-gateway --features full --bin vis
-bin/golden stage
-bin/golden stage --paths
+bin/test-env stage
+bin/test-env stage --paths
 ```
 
 The first printed directory contains the `runtimes` directory. The second is the

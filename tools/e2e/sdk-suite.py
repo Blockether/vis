@@ -15,7 +15,7 @@ import time
 from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools/golden"))
+sys.path.insert(0, str(ROOT / "tools/testenv"))
 from sdk_cases import PINNED_SDK_TESTS
 
 SAFE_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"

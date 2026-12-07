@@ -12,7 +12,7 @@ There is no Vis gateway, Python web server or browser database credential.
 `build.mjs` runs the gateway manual renderer, `cargo run -p xtask -- manual --public`, on the
 canonical Markdown resources. The [documentation stylesheet](../../resources/vis-docs/assets/theme.css),
 font and highlighter are copied byte-for-byte.
-The build uses the runtime packages that `bin/golden stage` prepared for `contract/engine/runtimes.lock`.
+The build uses the runtime packages that `bin/test-env stage` prepared for `contract/engine/runtimes.lock`.
 The renderer checks their manual pages and puts them in **Runtime manuals**.
 Without staged packages, the manual has no runtime pages and the runtime manual tests are skipped.
 Static pages use external CSS and scripts. The Content Security Policy blocks inline execution.

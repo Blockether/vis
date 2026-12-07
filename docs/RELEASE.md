@@ -238,7 +238,7 @@ namespaces, `vis-agent doctor` must report it, and `vis-agent apparmor` must fix
 it with a profile for the installed engine. `tools/e2e/release-smoke.py` then uses
 the installation: it starts the installed engine as a gateway on its own port,
 makes a session, and runs a text turn and a jailed runtime tool turn against the
-loopback golden provider. The tool turn needs a runtime with the `py3` tool. A
+loopback scripted provider. The tool turn needs a runtime with the `py3` tool. A
 platform with no package of that runtime runs the text turns only. On Linux the
 job first allows unprivileged user namespaces, as the jail needs them. Then it opens a session with the installed command in
 a pseudo terminal (a pty, or a ConPTY from `pywinpty` on Windows). It types a
@@ -315,7 +315,7 @@ selects the SDK of the pinned session runtime.
 The macOS and Linux bundles carry the `o200k_base` vocabulary in
 `tokenizer/`. The gateway verifies its SHA-256 and loads it on the first prompt
 inspection. It does not fetch files at runtime. For a build from source, run
-`bin/golden stage` and set `VIS_GATEWAY_RESOURCES` to the stage's `resources`
+`bin/test-env stage` and set `VIS_GATEWAY_RESOURCES` to the stage's `resources`
 directory to use the prompt inspector with the staged runtime.
 
 ## Test a release archive

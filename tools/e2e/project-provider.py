@@ -50,12 +50,12 @@ def check(args, server, temp):
     base = f"http://127.0.0.1:{server.server_port}/v1"
     args.text_only = True
     args.config = f"""providers:
-  - id: golden
+  - id: script
     base_url: {base}
     api_style: openai-compatible-chat
     api_key: fixture-unused-machine-key
     models:
-      - name: golden-chat
+      - name: script-chat
 """
     root = Path(temp).resolve()
     state, user, workspace, other = (root / s for s in ("state", "user", "workspace", "other"))

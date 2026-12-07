@@ -399,7 +399,7 @@ def launch(product, root, provider_port, token, segment, report):
     token_path.touch(mode=0o600)
     token_path.write_text(token + "\n")
     (state / "config.yml").write_text(f"""providers:
-  - id: golden
+  - id: script
     base_url: http://127.0.0.1:{provider_port}/v1
     api_style: openai-compatible-chat
     api_key: loopback-fixture

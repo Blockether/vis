@@ -14,7 +14,7 @@ recording is necessary.
 - `responses-progress.sse` holds a Responses progress script and its SSE
   framing.
 - `gemini-signatures.json` holds a Gemini thought-signature case.
-- `vis-anthropic-prompt.json` is the first `golden-chat` request captured
+- `vis-anthropic-prompt.json` is the first `script-chat` request captured
   by a loopback Messages server during a turn. The session used the locked
   runtime, the user request `Run the prompt wire turn.`, and workspace
   `AGENTS.md` with `Fixture project instructions.` as its only line. The

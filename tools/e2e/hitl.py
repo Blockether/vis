@@ -66,7 +66,7 @@ def run(case, calls, mode, runtime):
         g.send("/v1/clients", {"name": "hitl-keepalive", "pid": os.getpid()})
         sid = g.send("/v1/sessions", {"channel": "tui", "root": str(case.path / "work"),
                      "runtime_id": runtime, "idempotency_key": "tui:hitl",
-                     "provider": "golden", "model": MODEL}, timeout=60)["id"]
+                     "provider": "script", "model": MODEL}, timeout=60)["id"]
     session = f"/v1/sessions/{sid}"
     turns = f"{session}/turns"
     inputs = f"{session}/views/input"
@@ -109,7 +109,7 @@ def run(case, calls, mode, runtime):
             other = g.send("/v1/sessions", {
                 "channel": "tui", "root": str(case.path / "work"),
                 "runtime_id": runtime, "idempotency_key": "tui:other",
-                "provider": "golden", "model": MODEL,
+                "provider": "script", "model": MODEL,
             }, timeout=60)["id"]
             assert other != sid
             submission = {"action": "submit", "values": {"name": "Robin"}}

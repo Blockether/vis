@@ -15,7 +15,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 sys.dont_write_bytecode = True
 gateway = runpy.run_path(str(Path(__file__).with_name("live-providers.py")))["gateway"]
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aBr8AAAAASUVORK5CYII="
-MODEL = "golden-chat"
+MODEL = "script-chat"
 
 
 class Provider(BaseHTTPRequestHandler):
@@ -66,7 +66,7 @@ def check(args):
             shutil.copytree(args.runtime, state / "runtimes" / runtime["id"] / runtime["version"], symlinks=True)
             launch = {"reuse": True, "extra_env": {"VIS_GATEWAY_RESOURCES": str(args.resources)}}
             args.config = f"""providers:
-  - id: golden
+  - id: script
     base_url: http://127.0.0.1:{provider.server_port}/v1
     api_key: fixture-image-key
     api_style: openai-compatible-responses
@@ -78,7 +78,7 @@ def check(args):
                 return host.send("/v1/sessions", {"channel": "tui", "root": str(workspace), "runtime_id": runtime["id"]}, timeout=90)["id"]
 
             with gateway(args, state, user, **launch) as host:
-                host.send("/v1/router", {"provider": "golden", "model": MODEL}, method="PATCH")
+                host.send("/v1/router", {"provider": "script", "model": MODEL}, method="PATCH")
                 sid = session(host)
                 path = f"/v1/sessions/{sid}/turns"
                 tid = host.send(path, {"request": "Give me the fixture image."}, timeout=90)["turn_id"]

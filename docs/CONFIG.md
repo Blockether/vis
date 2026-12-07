@@ -24,13 +24,7 @@
   Non-Unix project policy checks refuse changed grants
   without a path resolver.
 
-## Golden checks
+## Checks
 
-`vis-core/tests/settings_golden.rs` compares both settings response bodies from
-`settings`, `read-fresh-sessions`, and `read-populated-sessions`. These recorded golden exchanges
-have the `bash` row. Only the revision is
-not compared byte for byte: both revisions are opaque lowercase SHA-256 hex.
-The recorded hash uses internal rows and process-local inputs. Secret values
-have a process-local HMAC and serialized callbacks can have process-local
-identities. The batch tests check stale-revision refusal and no writes when
+`vis-core/tests/settings_defaults.rs` checks the default settings. The batch tests check stale-revision refusal and no writes when
 validation fails.

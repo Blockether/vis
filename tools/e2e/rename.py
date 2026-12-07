@@ -6,7 +6,7 @@ import runpy
 import tempfile
 
 LIVE = runpy.run_path(str(Path(__file__).with_name("live-providers.py")))
-STAGE = runpy.run_path(str(Path(__file__).parents[1] / "golden/stage.py"))
+STAGE = runpy.run_path(str(Path(__file__).parents[1] / "testenv/stage.py"))
 
 
 def main():
@@ -16,16 +16,16 @@ def main():
     args.binary = args.binary.resolve(strict=True)
     args.text_only = True
     args.config = """providers:
-  - id: golden
+  - id: script
     base_url: http://127.0.0.1:1/v1
     api_style: openai-compatible-chat
     api_key: loopback-fixture
     models:
-      - name: golden-chat
+      - name: script-chat
 """
     env = STAGE["staged_runtime"]()
     if env is None:
-        parser.error("Prepare the native runtime with bin/golden stage.")
+        parser.error("Prepare the native runtime with bin/test-env stage.")
     with tempfile.TemporaryDirectory(prefix="vg-rename-") as temp:
         root = Path(temp).resolve()
         workspace = root / "workspace"

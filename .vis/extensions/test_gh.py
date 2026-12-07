@@ -19,10 +19,10 @@ import pytest
 from blockether import vis
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
-# The view the goldens were captured under: the run's own workflow, title and event.
+# The view the snapshots were captured under: the run's own workflow, title and event.
 TITLE = "CI · run 32146686161"
 DESCRIPTION = "docs(release): record the TestFlight build testers now have · push"
-# The tail the goldens carry: the real log of the job that failed, cut where it failed.
+# The tail the snapshots carry: the real log of the job that failed, cut where it failed.
 TAIL_LINES = 6
 
 
@@ -34,10 +34,10 @@ def fixture(name):
     return json.loads((FIXTURES / name).read_text())
 
 
-def golden(name, actual):
+def snapshot(name, actual):
     """The captured expectation — WRITTEN when the file is missing, compared when it is.
 
-    A golden nobody can regenerate is a golden nobody dares to change. Delete the file,
+    A snapshot nobody can regenerate is a snapshot nobody dares to change. Delete the file,
     run this suite, and read the diff before committing what it captured.
     """
     path = FIXTURES / name
@@ -454,7 +454,7 @@ def test_progress_keeps_known_counts_across_empty_polls(recorder):
         if op["node_id"] == "progress"
     ]
     assert counts == [(0, 2), (1, 3), (3, 3)]
-    assert_tree(recorder.ops(), golden("empty-jobs-ops.json", recorder.ops()))
+    assert_tree(recorder.ops(), snapshot("empty-jobs-ops.json", recorder.ops()))
 
 
 def test_only_what_moved_since_the_last_poll_crosses_the_wire(watched):
@@ -828,16 +828,16 @@ def test_the_model_gets_one_deduplicated_diagnostic_object(watched):
     assert not any("Terminate orphan process" in line for line in failed_log)
     with pytest.raises(FrozenInstanceError):
         result.conclusion = "success"
-    assert_tree(recorder.picture(), golden("view.json", recorder.picture()))
+    assert_tree(recorder.picture(), snapshot("view.json", recorder.picture()))
 
 
 def test_the_ops_are_the_ones_the_engine_replays(watched):
     recorder, _ = watched
 
     actual = recorder.ops()
-    # Archive-only selection pictures do not change the live operation golden.
+    # Archive-only selection pictures do not change the live operation snapshot.
     actual[-1]["ending"].pop("selection_snapshots")
-    assert actual == golden("ops.json", actual)
+    assert actual == snapshot("ops.json", actual)
 
 
 def test_a_stop_answers_the_picture_the_human_left(recorder):

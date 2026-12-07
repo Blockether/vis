@@ -99,7 +99,7 @@ The native code binds the guest fold service, saves the fold in the store,
 and uses it for the provider input without changing the saved transcript.
 It also reports live replay counts and refuses to discard saved guest
 state. The checkpoint refusal adds 48 bytes to each stable executable on
-this build. The golden, TUI and store-sharing tests do not ship in either
+this build. The HTTP replay, TUI and store-sharing tests do not ship in either
 product. No new dependency or budget change.
 
 After the rebase on `4f4b3997`, the stable executables measure 7,595,344
@@ -376,7 +376,7 @@ Data and unwind sections do not belong to any crate in these tables.
 
 `serde_json` values account for only part of the JSON cost. The compiler names
 some monomorphizations after their callers or `alloc`. Do not replace serializers
-across routes without a separate size and golden replay result. The route table already
+across routes without a separate size and HTTP replay result. The route table already
 uses a function pointer with one erased local future per call. The native store
 used to instantiate the channel future and transaction logic at each call site.
 These paths now share the channel and transaction code; the store results and
@@ -403,7 +403,7 @@ outbound TLS choice belongs to the production provider join.
   `-Zbuild-std=std,panic_abort -Zbuild-std-features=optimize_for_size`
   and the release profile's `panic = "abort"`, bundled `vis-micro` on macOS is 2,982,208 bytes,
   or 498,224 less than stable. These are size probes, not release builds or
-  golden replay results. The stable build remains the gate. It keeps panic
+  HTTP replay results. The stable build remains the gate. It keeps panic
   location details and does not rebuild the standard library.
 
 ## Wave 6 route join
@@ -554,7 +554,7 @@ host accounts for 34,460 bytes. These are named symbol spans, not
 size savings if code moves or a dependency is removed. The archive helps
 identify SQLite functions that otherwise appear in the unassigned row.
 The prior system SQLite and standard library probes still need release and
-golden replay checks on the joined targets. Neither one alone closes this gap.
+HTTP replay checks on the joined targets. Neither one alone closes this gap.
 
 ## Wave 6 production join
 
@@ -630,7 +630,7 @@ connections, WAL, the authorizer, window functions, JSON, triggers and FTS5.
 The macOS SDK system library produces 5,274,784 bytes instead of 6,027,792
 with the schema cut alone. The 753,008-byte saving moves code into the OS.
 The probe uses `/usr/lib/libsqlite3.dylib` on macOS 27.2.1 (SQLite 3.54.0)
-and matches the 50 required golden exchanges. It does not show that the
+and matches the 50 required recorded exchanges. It does not show that the
 library works down to the macOS 11 deployment target. For example, SQLite
 3.32 cannot execute the `RETURNING` in the store's statements. Keep the
 bundled library on macOS, Linux and Windows until the supported platform
@@ -649,7 +649,7 @@ again does not remove them from the native dependency graph.
 with the pinned nightly, its size-optimized standard library, no panic
 locations, and immediate abort. On this base, it also builds a 4,475,280-byte
 probe with the macOS SDK system SQLite instead of bundled SQLite. Both
-nightly native builds match 50 required golden exchanges. The bundled build
+nightly native builds match 50 required recorded exchanges. The bundled build
 passes the scripted styles, restart and graceful stop, released SDK and
 installed TUI.
 The system build is a measurement only. It hits 4,500,000 bytes on the test
@@ -671,7 +671,7 @@ Rebased on `5a36091` with the store worker change:
 | Ubuntu 24.04 arm64 GCC 13 `vis-micro` | 7,490,584 | — | — |
 | Ubuntu 24.04 x86-64 GCC 13 `vis-micro` | 8,891,648 | — | — |
 
-The macOS x86-64 SDK cross-build passes 50 required golden exchanges under
+The macOS x86-64 SDK cross-build passes 50 required recorded exchanges under
 Rosetta. The Ubuntu 24.04 arm64 build passes the same set in the Linux VM.
 The Ubuntu 24.04 x86-64 executable is a GCC cross-build and was not run.
 Do not use the Zig probe (9,025,680 x86-64 bytes) as a GCC size baseline.
@@ -681,7 +681,7 @@ The opt-in build keeps bundled SQLite and the same release layout. An
 internal Rust panic aborts without a message, source location or panic
 hook. A host crash report can show the abort and instruction addresses,
 but not the missing Rust panic text. A new nightly pin needs fresh
-measurements and golden replay checks.
+measurements and HTTP replay checks.
 
 The nightly system SQLite probe on this base is 4,475,296 bytes. It reaches
 the target on the test host only. The bundled build misses 4,500,000 by
@@ -735,7 +735,7 @@ bytes to 5,925,872 (-882,464). This is still 1,425,872 bytes above the
 4,500,000-byte target. The SDK system SQLite probe drops another 700,624
 bytes to 5,225,248. It also misses the target, and it does not support
 macOS 11. Keep bundled SQLite. Stable and small micro pass the 155
-required golden exchanges and the native end-to-end checks for all five
+required recorded exchanges and the native end-to-end checks for all five
 provider styles, confined tools, restart, shutdown, SDK 0.9.2, and the
 installed TUI. The SDK system SQLite probe also passes those checks on
 the test host. The small full executable is 6,839,072 bytes (-916,208) and
@@ -754,7 +754,7 @@ fails the Unicode fixture. The remaining store dispatch and connection
 paths have 178,312 and 136,416 named text bytes. Native route and port code
 has more monomorphizations, but moving that code to a lazy module would
 also change the release layout. Measure the executable and the complete
-package, and check the golden replay before choosing that design. Keep TLS 1.2 and
+package, and check the HTTP replay before choosing that design. Keep TLS 1.2 and
 1.3 and the platform trust checks. These spans and probe deltas do not add
 up to a combined saving.
 
@@ -801,7 +801,7 @@ send a request until an automation or client uses them.
 | Session file read grants on `f529eb9` | 6,975,568 | 7,955,488 |
 | Direct Web Push on `f529eb9` | 6,992,256 (+16,688) | 7,972,176 (+16,688) |
 | Same bindings on `9e3d656` with guest input and native turn restart | 7,075,456 (+83,200) | 8,038,832 (+66,656) |
-| Golden replay and terminal turn reads on `6bf8698` | 7,108,896 (+33,440) | 8,072,240 (+33,408) |
+| HTTP replay and terminal turn reads on `6bf8698` | 7,108,896 (+33,440) | 8,072,240 (+33,408) |
 
 The Web Push code is native only. It adds P-256 signing, ECDH, AES-GCM,
 and a public-address TLS send path. TLS already links `ring`. The host
@@ -828,9 +828,9 @@ are sidecars and do not add bytes to the executable.
 | 2026-12-04 | `vis_micro`, `vis_micro_aarch64_apple_darwin`; `vis_micro_x86_64_apple_darwin`; `vis_micro_aarch64_unknown_linux_gnu`; `vis_micro_linux`, `vis_micro_x86_64_unknown_linux_gnu` | 6,347,671; 7,098,202; 7,268,554; 7,922,536 | 7,100,458; 8,931,098; 8,916,982; 10,832,478 | Measured production join plus 3%, rounded up. The route table above gives the change from each wave 6 slice. |
 | 2026-12-04 | `vis_micro`, `vis_micro_aarch64_apple_darwin` | 7,100,458 | 7,012,587 | 6,808,336 measured after the cuts, plus 3% rounded up. |
 | 2026-12-04 | `vis_micro`, `vis_micro_aarch64_apple_darwin` | 7,012,587 | 7,287,720 | 7,075,456 measured on `9e3d656`, plus 3% rounded up. See the host binding rows for MCP and client callbacks, automation and relay alerts, file read grants and Web Push. The change from the same bindings on `f529eb9` to the guest input and restart base is +83,200. |
-| 2026-12-04 | `vis_micro_x86_64_apple_darwin` | 8,931,098 | 8,839,658 | 8,582,192 measured with the macOS SDK, plus 3% rounded up. The cross-build passes 155 required golden exchanges under Rosetta. |
+| 2026-12-04 | `vis_micro_x86_64_apple_darwin` | 8,931,098 | 8,839,658 | 8,582,192 measured with the macOS SDK, plus 3% rounded up. The cross-build passes 155 required recorded exchanges under Rosetta. |
 | 2026-12-04 | `vis_micro_linux` | 10,832,478 | 10,601,321 | 10,292,544 measured with Ubuntu 24.04 GCC 13, plus 3% rounded up. This is the Linux CI toolchain, not the release toolchain. |
-| 2026-12-04 | `vis_micro_aarch64_unknown_linux_gnu` | 8,916,982 | 8,753,254 | 8,498,304 measured with Ubuntu 22.04 GCC 11, plus 3% rounded up. This executable needs glibc 2.34 and passes the 155 required golden exchanges in the Linux VM. |
+| 2026-12-04 | `vis_micro_aarch64_unknown_linux_gnu` | 8,916,982 | 8,753,254 | 8,498,304 measured with Ubuntu 22.04 GCC 11, plus 3% rounded up. This executable needs glibc 2.34 and passes the 155 required recorded exchanges in the Linux VM. |
 | 2026-12-04 | `vis_micro_x86_64_unknown_linux_gnu` | 10,832,478 | 10,601,370 | 10,292,592 measured with Ubuntu 22.04 GCC 11, plus 3% rounded up. This cross-build needs glibc 2.34 and was not run. |
 | 2026-12-04 | `vis_micro_x86_64_pc_windows_msvc` | 7,742,880 | 7,201,101 | Hosted MSVC measurement after the size cuts: 6,991,360 bytes plus 3%, rounded up. |
 | 2026-12-04 | `vis_micro` | 7,287,720 | 7,270,499 | 7,058,736 measured on macOS arm64 with the size cuts, plus 3% rounded up. |
@@ -1702,7 +1702,7 @@ do not verify the supported macOS deployment range.
 
 The full native binary is 8,022,128 bytes. The explicit `aarch64-apple-darwin`
 release-target micro build is 7,058,640 bytes with release metadata. With
-`VIS_VERSION=0.8.8`, the version in the golden client requests, it passes
+`VIS_VERSION=0.8.8`, the version in the recorded client requests, it passes
 all 254 required exchanges and code-signature verification. The stable native executable
 is 2,558,736 bytes above its target. The optional small standard library
 reduces it by 882,784 bytes to 6,175,952, still 1,675,952 bytes above the
@@ -1724,7 +1724,7 @@ Main adds Linux and Windows smoke tests, Windows journal locks and a fix
 for reads of completed turns. On macOS arm64 the full edition is 8,022,144
 bytes. The explicit `aarch64-apple-darwin` release-target micro build is
 7,058,656 bytes. It passes code-signature verification and all 254 required
-exchanges with the golden client version.
+exchanges with the recorded client version.
 `bin/check`, the five loopback provider styles and Linux arm64 Clippy for
 `vis-core` pass.
 
@@ -1866,7 +1866,7 @@ measured in this slice.
 | --- | ---: | ---: |
 | Main with Council and Subagents | 7,342,384 | — |
 | Native prompt and history, saved goals and request usage, guest format, and leased Bash and Files | 7,425,824 | +83,440 |
-| Locked runtime stage and required golden tests | — | 0 (test harness only) |
+| Locked runtime stage and required HTTP replay tests | — | 0 (test harness only) |
 
 The native row is a joint measurement. Link-time optimization shares code
 across these features, so the row does not claim per-feature additive sizes.
@@ -2011,7 +2011,7 @@ Their section spans are not included in the exact Unicode range sum above.
 Native OpenAPI now stores one 112,651-byte zstd frame. The first request
 that needs the body decodes it; the first gzip response also generates
 the original gzip bytes. Neither operation runs for a matching ETag.
-The generator still writes the byte-exact gzip sidecar for the golden coverage tool.
+The generator still writes the byte-exact gzip sidecar for the HTTP replay coverage tool.
 The resulting native `vis-micro` is 7,292,624 bytes, a gain of 33,008.
 Both macOS arm64 limits are already below that measurement plus 1%.
 
@@ -2239,7 +2239,7 @@ line, column, or backtrace. It saves 165,968 more bytes for micro and
 the older immediate-abort build as if the diagnostics were the same:
 immediate abort removed the panic hook.
 
-The file-only micro build matches all 310 required golden exchanges. It
+The file-only micro build matches all 310 required recorded exchanges. It
 also passes the loopback Chat text and jailed tool turns with the staged
 runtime. Both editions use this build by default when the release packer
 selects `aarch64-apple-darwin`. The small micro limit is 6,879,636 bytes
@@ -2254,7 +2254,7 @@ archive sizes. The tests use base `cd1174d6` plus the small release change.
 
 | Target | `vis-micro` | `vis` | Check |
 | --- | ---: | ---: | --- |
-| `aarch64-apple-darwin` | 6,811,520 | 7,891,792 | Native golden replay and loopback turns for micro |
+| `aarch64-apple-darwin` | 6,811,520 | 7,891,792 | Native HTTP replay and loopback turns for micro |
 | `aarch64-unknown-linux-gnu` | 8,540,960 | 9,952,776 | Cross-link with glibc 2.35 sysroot |
 | `x86_64-unknown-linux-gnu` | 10,530,144 | 12,191,064 | Cross-link with glibc 2.35 sysroot |
 | `aarch64-unknown-linux-musl` | 8,256,136 | 9,506,360 | Static cross-link, build only |
@@ -2691,7 +2691,7 @@ newer host CPU is not a release target.
 Use the same Apple strip options for the four SDK probe rows. The SDK
 and strip choices differ from the shipping row. Both LLD outputs with
 safe ICF pass code-signature verification and start their version command.
-The safe ICF micro passes 318 staged golden exchanges. Six manual
+The safe ICF micro passes 318 staged recorded exchanges. Six manual
 exchanges are not staged. Do not select this linker for releases. LLD 21
 cannot read the `arm64e.x1` TAPI entries in the current macOS 27 SDK, and
 the older SDK link is not verified on the minimum macOS version. This is
@@ -2880,7 +2880,7 @@ unit tests pass. The optional SDK quick suite was not staged.
 The small builds with default test metadata also pass all 608 micro
 and 13 full exchanges. Both match the file sizes in the fixed-metadata
 table, pass signature verification, and start with `--version`. Do not
-use `VIS_VERSION=0.0.1` for the golden replay: it makes the recorded
+use `VIS_VERSION=0.0.1` for the HTTP replay: it makes the recorded
 0.8.8 client see the gateway as behind in two admin exchanges. One
 fixed-metadata replay also reported a transcript block-ID mismatch that
 did not recur in the default-metadata replay.
@@ -2891,7 +2891,7 @@ did not recur in the default-metadata replay.
 | --- | ---: | --- |
 | Bundled SQLite and bundled TLS | 6,863,888 | Baseline. |
 | System SQLite | 6,146,816 | Not for release. Local SQLite 3.54 passes an FTS5, JSON and `RETURNING` query. macOS 11 has SQLite 3.32, which cannot run `RETURNING`. The minimum OS does not change. |
-| Omit authorizer, get-table and introspection APIs | 6,847,360 | Links with bundled SQLite. The standalone trial did not run the golden replay suite. |
+| Omit authorizer, get-table and introspection APIs | 6,847,360 | Links with bundled SQLite. The standalone trial did not run the HTTP replay suite. |
 | Ring with `OPENSSL_SMALL` | — | arm64 link fails: the P-256 base-point multiplication symbol is not in the archive. Keep the existing crypto build. |
 
 The earlier platform TLS probe measured a stand-alone client. The
@@ -2984,7 +2984,7 @@ selected release.
 | `hot-2`: opt level 2 for `itoa`, `memchr`, `sha2` and `zmij` | 6,714,848 | Larger. Keep `z`. |
 | `share`: `-Zshare-generics=yes` | 6,698,336 | No file saving. |
 | `loc-none`: `-Zlocation-detail=none` | 6,564,928 | Reject. It removes the original caller file from panic reports. |
-| `ab-outline4`: rerun the arm64 machine outliner four times on the 6,648,480-byte reference | 6,604,544 | Links, signs and starts. This is the first measurement, before the next base and golden replay check. |
+| `ab-outline4`: rerun the arm64 machine outliner four times on the 6,648,480-byte reference | 6,604,544 | Links, signs and starts. This is the first measurement, before the next base and HTTP replay check. |
 | `ab-fmt-none`: `-Zfmt-debug=none` on the 6,648,480-byte final reference | 6,564,672 | Links, signs and starts. Derived `Debug` output is not equivalent. Reject. |
 | `fmt-none` and `loc-none` together on `c51d00ca` | 6,613,280 | The 6,814,032-byte reference keeps derived `Debug` output. The trial removes it. Reject. |
 | `ab-immediate`: `panic=immediate-abort` on the 6,648,480-byte final reference | 6,430,096 | Links, signs and starts. A panic bypasses the selected native hook and its diagnostics. Reject. |
@@ -3689,7 +3689,7 @@ another change.
 | --- | --- | --- |
 | Linux unwind data | 1,040,376 bytes on arm64 small and 1,577,472 on x86-64 small. The selected arm64 stable link removes 500,952 bytes without removing the frame index. | Compare more outline cost limits and measure the final frame records. Keep equivalent stack walks and the panic hook. Do not remove the records or their index to reach a cap. |
 | Bundled SQLite C | 598,249 to 649,620 named text bytes in the baseline links. The prior macOS system SQLite trial saves 534,880 whole-file bytes but does not support the minimum OS. | Test a smaller build of the same bundled source and SQL features. If a separate pinned library is an option, measure all package bytes and prove that the installed and standalone commands still work. Moving bytes is not a package saving. |
-| Native Rust host text | `vis_gateway::host` is 730,146 named text bytes on Linux x86-64 stable. A prior test that erases five more host blocking tasks saves just 128 whole-file bytes. | Find the largest repeated concrete bodies after safe ICF, then test a shared body and keep the typed wire checks. Use whole-file bytes and the golden and real-archive checks, not the owner total, to decide. |
+| Native Rust host text | `vis_gateway::host` is 730,146 named text bytes on Linux x86-64 stable. A prior test that erases five more host blocking tasks saves just 128 whole-file bytes. | Find the largest repeated concrete bodies after safe ICF, then test a shared body and keep the typed wire checks. Use whole-file bytes and the HTTP replay and real-archive checks, not the owner total, to decide. |
 
 ### macOS Intel small standard library
 
@@ -4153,7 +4153,7 @@ bucket, plus inlined and shared code. Provider routes, TLS, the transport
 and the store stay in the native gateway. A link-map bucket does not name
 code we can safely remove.
 
-The smallest file that passes the native micro golden replay in this
+The smallest file that passes the native micro HTTP replay in this
 slice is the 7,219,584-byte macOS arm64 small-std build. The `dev` build
 matches all 754 exchanges. It is still 2,719,584 bytes above the
 4,500,000-byte target. This is a measured build, not a lower bound.

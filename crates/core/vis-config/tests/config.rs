@@ -82,7 +82,7 @@ fn keeps_authored_text_and_environment_references_during_writes() {
         ("/home/.vis/config.yml", authored),
         (
             "/home/.vis/state.yml",
-            "providers:\n  - id: golden\n    api_key: ${TEST_KEY}\n    base_url: http://127.0.0.1:1234/v1\n    api_style: openai-compatible-chat\n    models: [gold-model, {name: other, context: 24000}]\n",
+            "providers:\n  - id: script\n    api_key: ${TEST_KEY}\n    base_url: http://127.0.0.1:1234/v1\n    api_style: openai-compatible-chat\n    models: [gold-model, {name: other, context: 24000}]\n",
         ),
     ]);
     host.environment

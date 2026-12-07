@@ -85,7 +85,6 @@ fn scan(root: &Path) -> io::Result<Scan> {
         if [
             BASELINE,
             "contract/engine/runtimes.lock",
-            "tests/golden/runtimes.lock",
             "crates/xtask/src/runtime_names.rs",
         ]
         .contains(&path)
@@ -145,7 +144,7 @@ fn scan(root: &Path) -> io::Result<Scan> {
     Ok(scan)
 }
 
-// These files contain recorded golden exchanges, not contract or gateway code.
+// These files contain recorded SDK exchanges, not contract or gateway code.
 fn sdk_recording(path: &str) -> bool {
     path == "contract/fixtures/sdk-exchanges.json"
         || path

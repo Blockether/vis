@@ -126,7 +126,7 @@ class Case:
             "VIS_GATEWAY_RESOURCES": str(args.resources),
         }
         (self.state / "config.yml").write_text(f"""providers:
-  - id: golden
+  - id: script
     base_url: http://127.0.0.1:{provider_port}/v1
     api_style: openai-compatible-chat
     api_key: loopback-fixture
@@ -269,7 +269,7 @@ def exercise(case, *, stress_registry=False):
         # Session creation starts the worker and can wait for its first reply.
         created = case.gateway.send("/v1/sessions", {
             "channel": "tui", "root": str(case.path / "work"), "runtime_id": "python",
-            "idempotency_key": "tui:managed", "provider": "golden", "model": MODEL,
+            "idempotency_key": "tui:managed", "provider": "script", "model": MODEL,
         }, timeout=60)
         sid = created["id"]
         # Lease the daemon while the PTYs take turns. Without it, an idle

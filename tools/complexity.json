@@ -49,11 +49,6 @@
     "loc": 46982,
     "branches": 9097
   },
-  "vis-golden": {
-    "files": 7,
-    "loc": 2667,
-    "branches": 777
-  },
   "vis-guest": {
     "files": 12,
     "loc": 2204,
@@ -141,7 +136,7 @@
   },
   "xtask": {
     "files": 13,
-    "loc": 3542,
+    "loc": 3541,
     "branches": 723
   }
 }

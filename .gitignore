@@ -33,7 +33,7 @@ Thumbs.db
 # Large local media
 *.mp4
 *.mov
-# Media inputs of the terminal goldens are tracked.
+# Media inputs of the terminal snapshots are tracked.
 !apps/vis-tui/golden/**/*.mp4
 
 # Call journal of the schema-probe fixture

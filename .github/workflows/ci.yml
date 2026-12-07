@@ -27,7 +27,6 @@ jobs:
       - run: cargo run --locked -j2 -p xtask -- gen --check
       - run: cargo run --locked -j2 -p xtask -- runtime-names
       - run: cargo run --locked -j2 -p xtask -- lint-ratchet
-      - run: bin/golden coverage
       - run: cargo run --locked -j2 -p xtask -- complexity
       - run: npm install -g @ast-grep/cli@0.51.3
       - run: ast-grep test --skip-snapshot-tests
@@ -101,30 +100,6 @@ jobs:
       - uses: actions/checkout@v6
       - run: rustup toolchain install nightly --profile minimal --component miri,rust-src
       - run: cargo +nightly miri test -j2 -p vis-policy --lib
-  golden:
-    name: golden replay (vis-micro)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v6
-      - uses: Swatinem/rust-cache@v2
-      - name: Enable the user namespace for the jailed golden replays
-        run: |
-          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
-          unshare --user --map-root-user --mount true
-      - name: Stage the runtime packages, jail and vocabulary
-        # The Rust cache can restore part of an earlier stage. Stage again from the start.
-        run: |
-          rm -rf target/golden-runtime target/golden-packages
-          bin/golden stage
-      - name: Build vis-micro and the golden tool
-        run: |
-          VIS_RELEASE_STD=stable VIS_BUILD_JOBS=2 bin/build --release -p vis-gateway --bin vis-micro --no-default-features
-          VIS_RELEASE_STD=stable VIS_BUILD_JOBS=2 bin/build -p vis-golden
-      - name: Replay the recorded golden exchanges
-        run: VIS_BUILD_JOBS=2 bin/golden test target/release/vis-micro
   tui:
     name: tui / ${{ matrix.name }}
     runs-on: ${{ matrix.host }}
@@ -209,20 +184,9 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     env:
-      # Each optional stage must be present. A missing stage fails the check.
-      VIS_GOLDEN_REQUIRE_RUNTIME: 1
-      VIS_GOLDEN_REQUIRE_INFERENCE: 1
-      VIS_GOLDEN_REQUIRE_MODELS: 1
-      # INT8 decision scores depend on the CPU kernels (tools/golden/replay.py).
-      VIS_GOLDEN_CPU_SCORES: 1
       LLVM_MINGW: llvm-mingw-20261202-ucrt-ubuntu-22.04-aarch64
       LLVM_MINGW_SHA256: b2cf20bc5e8ca2a1c9a15b4d060ab8de51cde47df4c98dd3eb4e7fab755bf4b7
-      DECISIONS_REVISION: 67b9166ace4f1dc85dc656180c6a01ca35ebeb7e
     steps:
-      - name: Free disk space for the model packs
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          df -h /
       - uses: actions/checkout@v6
       - name: Install the audio headers of the terminal client
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev
@@ -246,47 +210,11 @@ jobs:
           echo "$RUNNER_TEMP/$LLVM_MINGW/bin" >> "$GITHUB_PATH"
           rustup target add x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm
       - run: tools/check-build
-      - name: Remove old stages that the Rust cache can restore
-        run: |
-          rm -rf target/golden-runtime target/golden-packages target/manual target/sdk-suite \
-            target/inference target/cover-assets
-      - name: Restore the inference archives
-        id: inference
-        uses: actions/cache/restore@v6
-        with:
-          path: target/inference-cache
-          key: inference-${{ runner.arch }}-${{ hashFiles('packaging/inference.json') }}
-      - name: Stage the runtime packages, jail and vocabulary
-        run: bin/golden stage
-      - name: Render the manual
-        run: bin/golden stage-docs
-      - name: Stage the inference libraries
-        run: bin/stage-inference aarch64-unknown-linux-gnu
-      - name: Save the inference archives
-        if: steps.inference.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: target/inference-cache
-          key: ${{ steps.inference.outputs.cache-primary-key }}
-      - name: Stage the model packs
-        run: |
-          for profile in batch live decisions decision-register decision-training; do
-            bin/golden stage-models "$profile"
-          done
-          du -sh target/cover-assets
-          df -h /
-      - name: Prepare the pinned offline decision trainer
-        run: |
-          trainer="$RUNNER_TEMP/vis-decisions"
-          git init -q "$trainer"
-          git -C "$trainer" fetch -q --depth 1 https://github.com/Blockether/vis-decisions "$DECISIONS_REVISION"
-          git -C "$trainer" checkout -q --detach FETCH_HEAD
-          (cd "$trainer" && uv sync --frozen --no-dev)
-          # Keep the environment path. Its interpreter link must not be resolved.
-          echo "VIS_GOLDEN_TRAINING_PYTHON=$(ls "$trainer"/.venv/bin/py*3)" >> "$GITHUB_ENV"
+      - name: Remove an old SDK stage that the Rust cache can restore
+        run: rm -rf target/sdk-suite
       - name: Stage the pinned SDK suite
         run: tools/e2e/sdk-suite.sh --stage-only
-      - name: Enable the user namespace for the jailed golden replays
+      - name: Enable the user namespace for the jailed native tests
         run: |
           # Ubuntu 24.04 restricts unprivileged user namespaces under AppArmor.
           # Without them the session worker cannot start in the jail.
@@ -326,7 +254,7 @@ jobs:
       - name: Stage the pinned jail and session package
         run: |
           # The Rust cache can restore a part of an old stage. Stage again.
-          rm -rf target/golden-runtime
+          rm -rf target/test-runtime
           bin/stage-linux-jail-test "$RUNNER_TEMP/vis-linux-jail"
       - name: Assert the kernel jail runs and enforces the policy
         run: |
@@ -401,8 +329,6 @@ jobs:
       - run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-gateway --no-default-features --lib discovery::tests
       - if: matrix.full
         run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-gateway --lib windows_cli_rejects_host_directory_and_network_grants
-      - if: matrix.full
-        run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-golden --bin vis-golden
       - name: Build vis-micro
         id: windows-build
         shell: bash

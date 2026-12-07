@@ -261,25 +261,48 @@ fn owned_stdio_discovers_declared_runtime_before_handshake() {
         serde_json::from_str(&line).unwrap()
     };
     assert_eq!(read()["multiplex"], true);
-    for (id, runtime, status) in [("known", "toy", 201), ("absent", "not-installed", 400)] {
-        let create = json!({
-            "id": id, "method": "POST", "route": "/v1/sessions",
-            "body": {"title": "Owned runtime", "runtime_id": runtime, "root": test.root}
-        });
-        writeln!(input, "{create}").unwrap();
+    let mut call = |id: &str, method: &str, route: &str, body: Value| -> (Value, Value) {
+        let request = json!({"id": id, "method": method, "route": route, "body": body});
+        writeln!(input, "{request}").unwrap();
         let reply = read();
+        assert_eq!(reply["id"], id);
         let decoded =
             vis_codec::storage::base64_decode(reply["content"].as_str().unwrap()).unwrap();
-        let body: Value = serde_json::from_slice(&decoded).unwrap();
-        assert_eq!(reply["id"], id);
-        assert_eq!(reply["status"], status, "{body}");
+        (
+            reply["status"].clone(),
+            serde_json::from_slice(&decoded).unwrap(),
+        )
+    };
+    let mut session = String::new();
+    for (id, runtime, status) in [("known", "toy", 201), ("absent", "not-installed", 400)] {
+        let create = json!({"title": "Owned runtime", "runtime_id": runtime, "root": test.root});
+        let (code, body) = call(id, "POST", "/v1/sessions", create);
+        assert_eq!(code, status, "{body}");
         if id == "known" {
             vis_testkit::assert_schema("gateway", "session_created", &body);
             assert_eq!(body["runtime_id"], runtime);
+            session = body["id"].as_str().unwrap().to_owned();
         } else {
             assert_eq!(body["error"]["type"], "unknown-runtime");
         }
     }
+    let (code, list) = call("runtimes", "GET", "/v1/runtimes", Value::Null);
+    assert_eq!(code, 200, "{list}");
+    vis_testkit::assert_schema("gateway", "runtime_list", &list);
+    assert!(
+        list["runtimes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == "toy"),
+        "{list}"
+    );
+    let route = format!("/v1/sessions/{session}/prompt");
+    // The prompt reaches the runtime and stops at the token count: this test has no
+    // pinned vocabulary. `vis-engine` tests check the success body.
+    let (code, prompt) = call("prompt", "GET", &route, Value::Null);
+    assert_eq!(code, 503, "{prompt}");
+    assert_eq!(prompt["error"]["type"], "tokenizer-unavailable");
     drop(input);
     // The read timeout also covers shutdown: EOF closes the reply pipe.
     assert!(matches!(

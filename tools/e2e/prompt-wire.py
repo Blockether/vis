@@ -23,7 +23,7 @@ class Capture(Script):
         self.server.requests.append(body)
         usage = {"input_tokens": 30, "output_tokens": 6}
         return self.events([
-            {"type": "message_start", "message": {"id": "msg_golden", "type": "message",
+            {"type": "message_start", "message": {"id": "msg_script", "type": "message",
              "role": "assistant", "model": MODEL, "content": [], "usage": usage}},
             {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
             {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": REPLY}},
@@ -63,7 +63,7 @@ def main():
     args.binary = args.binary.resolve(strict=True)
     args.packages, args.resources = LIVE["staged_paths"]()
     if args.packages is None or args.resources is None:
-        parser.error("Prepare the native runtime with bin/golden stage.")
+        parser.error("Prepare the native runtime with bin/test-env stage.")
     reference = json.loads((root / "tests/providers/vis-anthropic-prompt.json").read_text())
     with tempfile.TemporaryDirectory(prefix="vg-prompt-wire-") as temp, \
             ThreadingHTTPServer(("127.0.0.1", 0), Capture) as server:

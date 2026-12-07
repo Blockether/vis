@@ -308,7 +308,7 @@ jobs:
             cat "$RUNNER_TEMP/doctor.txt"; echo "The profile did not fix the refusal." >&2; exit 1
           fi
       # A gateway on its own port, a session, a text turn and a jailed runtime tool
-      # turn against the loopback golden provider, then a prompt typed in the
+      # turn against the loopback scripted provider, then a prompt typed in the
       # terminal client. On Windows, pywinpty gives the client a ConPTY.
       - name: Use the installation
         shell: bash

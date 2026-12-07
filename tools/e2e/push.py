@@ -211,12 +211,12 @@ def fixture(args, root, apns_calls, http_calls):
     with (apns(apns_calls, context) as apple, apns(apns_calls) as sandbox,
           http(http_calls) as google, LIVE["provider"]() as provider_port):
         args.config = f"""providers:
-  - id: golden
+  - id: script
     base_url: http://127.0.0.1:{provider_port}/v1
     api_style: openai-compatible-chat
     api_key: loopback-fixture
     models:
-      - name: golden-chat
+      - name: script-chat
         tool_call: true
 """
         apple_key = root / "AuthKey_FIXTURE.p8"

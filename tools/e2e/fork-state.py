@@ -60,12 +60,12 @@ def check(args):
         workspace = work / "project"
         workspace.mkdir()
         args.config = f"""providers:
-  - id: golden
+  - id: script
     base_url: http://127.0.0.1:{port}/v1
     api_style: openai-compatible-chat
     api_key: loopback-fixture
     models:
-      - name: golden-chat
+      - name: script-chat
         tool_call: true
 """
         with LIVE["gateway"](args, state, user) as host:

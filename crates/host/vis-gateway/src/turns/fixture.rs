@@ -30,7 +30,7 @@ impl vis_core::services::Routing for FixtureRouting {
         pin: vis_core::store::ModelPin,
     ) -> vis_core::services::ApiFuture<'_, vis_core::store::ModelPin> {
         Box::pin(async move {
-            if pin.provider == "golden" && pin.model == "golden-chat" {
+            if pin.provider == "script" && pin.model == "script-chat" {
                 Ok(pin)
             } else {
                 Err(ApiError::new(
@@ -45,8 +45,8 @@ impl vis_core::services::Routing for FixtureRouting {
     fn default_model(&self) -> vis_core::services::ApiFuture<'_, vis_core::store::ModelPin> {
         Box::pin(async {
             Ok(vis_core::store::ModelPin {
-                provider: "golden".into(),
-                model: "golden-chat".into(),
+                provider: "script".into(),
+                model: "script-chat".into(),
             })
         })
     }
@@ -85,7 +85,7 @@ pub(crate) fn from_env(
         Rc::new(Chat {
             http: NativeHttp::default(),
             facts: ProviderFacts {
-                provider: "golden".into(),
+                provider: "script".into(),
                 base_url: format!("http://127.0.0.1:{port}/v1"),
                 ..Default::default()
             },
@@ -108,8 +108,8 @@ impl Factories for Fixture {
     ) -> vis_core::services::ApiFuture<'a, Execution> {
         Box::pin(async move {
             let route = Route {
-                provider: "golden".into(),
-                model: "golden-chat".into(),
+                provider: "script".into(),
+                model: "script-chat".into(),
             };
             Ok(Execution {
                 provider: self.0.clone(),

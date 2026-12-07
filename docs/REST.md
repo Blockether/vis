@@ -40,6 +40,6 @@
   Provider operations go through the gateway port. A live provider was not tested.
 
 Run `tests/sdk_smoke.py` with the released `vis-agent==0.9.2` SDK and a build
-with `golden-test`. Run `tests/cli_rest_smoke.py` with the same build. Both
+with `turn-fixture`. Run `tests/cli_rest_smoke.py` with the same build. Both
 scripts accept a binary path and use a temporary home and free loopback ports.
 Only the CLI smoke sends model requests, to its local scripted provider.

@@ -3,7 +3,7 @@ use vis_codec::{attachment, compression, etag, sse, storage, wire};
 use wire::{EngineValue as E, Key};
 
 const STORE_JSON: &str = include_str!("../../../../contract/fixtures/storage-codec.json");
-const STORED_FRAME: &[u8] = include_bytes!("golden/storage-codec.visj");
+const STORED_FRAME: &[u8] = include_bytes!("snapshots/storage-codec.visj");
 
 fn map(entries: Vec<(Key, E)>) -> E {
     E::Map(entries)
@@ -17,7 +17,7 @@ fn v(v: Value) -> E {
 
 #[test]
 fn wire_exact_bytes() {
-    let expected = include_str!("golden/wire-bytes.json").trim_end();
+    let expected = include_str!("snapshots/wire-bytes.json").trim_end();
     let input = v(wire::parse_json(expected).unwrap());
     assert_eq!(wire::json_str(&input).unwrap(), expected);
     let floats = E::Array(vec![

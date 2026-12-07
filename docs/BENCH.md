@@ -135,7 +135,7 @@ still on each admission path. A faster integrity check needs a design that
 still detects changed package bytes. Repeat the timed test on a quiet host
 and on the merge that includes G1.
 
-The workspace checks and the SDK quick suite passed. The native golden
+The workspace checks and the SDK quick suite passed. The native recorded HTTP
 replays still need the staged manual. The micro gate matched 737 exchanges,
 found two differences for `GET /docs`, and could not run six manual
 exchanges. The same two `GET /docs` differences occur on the before build.
@@ -158,7 +158,7 @@ The builds still miss the turn and CPU targets. The load differs
 between runs.
 
 The copied manual and locked runtime packages resolved the missing inputs.
-Micro golden replay matched 745 exchanges with no skips. Full replay
+Micro HTTP replay matched 745 exchanges with no skips. Full replay
 matched 89 exchanges and skipped 13 that need model packs. There were no
 differences. The SDK quick suite passed four tests per edition.
 
@@ -292,7 +292,7 @@ block has a deadline error and `is_timeout: true`, with no stdout.
 The first full release with the fix matched all 35 exchanges in 24 runs
 at one-minute loads from 128.1 to 193.5. The size-fixed full release
 matched the same 35 exchanges in 24 runs at loads from 52.9 to 65.7.
-No golden fixtures changed.
+No replay recordings changed.
 
 `VIS_BUILD_JOBS=2 bin/check` passed on macOS arm64 with the runtime
 and manual staged. Required native replay matched 745 micro and 89 full

@@ -313,41 +313,39 @@ fn catalogs_use_open_runtime_id_and_reload_returns_event_id() {
     assert_schema("gateway", "extension_reload", &reply);
 }
 
+/// Callback requests in order: method, path, client lease, body, status, reply.
+const CALLBACK_CASES: &str = r#"[
+    ["GET", "/v1/sessions/${session}/client-calls", "", null, 403, {"error": {"is_public": true, "message": "A live client lease is required", "type": "client_extension_owner"}}],
+    ["PUT", "/v1/sessions/${session}/client-extensions", "a", {"extensions": [{"alias": "fixture", "description": "A fixture.", "name": "fixture-client", "symbols": [{"activity": {"label": "Echo", "presenter": "observation", "show_start": false}, "contract": {}, "doc": "Return text.", "hidden": false, "name": "fixture.echo", "params": [], "tag": "observation", "varargs": true}]}]}, 400, {"error": {"is_public": true, "message": "Check the client extension declaration.", "type": "invalid_client_extension"}}],
+    ["PUT", "/v1/sessions/${session}/client-extensions", "a", {"extensions": [{"alias": "fixture", "description": "A fixture.", "name": "fixture-client", "symbols": [{"activity": {"label": "Echo", "presenter": "observation", "show_start": false}, "contract": {"description": "Return text.", "name": "fixture.echo", "parameters": [], "returns": {"kind": "any", "name": "Any"}, "signature": "(*args, **kwargs)", "tag": "observation", "version": 1}, "doc": "Return text.", "hidden": false, "name": "fixture.echo", "params": [], "tag": "observation", "varargs": true}]}]}, 200, {}],
+    ["GET", "/v1/sessions/${session}/client-calls", "a", null, 200, {"calls": []}],
+    ["GET", "/v1/sessions/${session}/client-calls", "b", null, 403, {"error": {"is_public": true, "message": "The client does not own these session extensions", "type": "client_extension_owner"}}],
+    ["POST", "/v1/sessions/${session}/client-calls/00000000-0000-4000-8000-000000000033/activity", "a", {"content": [{"text": "Echo", "type": "text"}], "headline": "Echo", "summary": ""}, 410, {"error": {"message": "Application call is no longer pending", "type": "client_call_gone"}}],
+    ["POST", "/v1/sessions/${session}/client-calls/00000000-0000-4000-8000-000000000033/result", "a", {"result": "fixture", "status": "success"}, 410, {"error": {"message": "Application call is no longer pending", "type": "client_call_gone"}}],
+    ["PUT", "/v1/sessions/${session}/client-extensions", "a", {"extensions": [{"alias": "fixture", "description": "A fixture.", "grants": [], "name": "fixture-client", "symbols": [{"activity": {"label": "Echo", "presenter": "observation", "show_start": false}, "contract": {"description": "Return text.", "name": "fixture.echo", "parameters": [], "returns": {"kind": "any", "name": "Any"}, "signature": "(*args, **kwargs)", "tag": "observation", "version": 1}, "doc": "Return text.", "hidden": false, "name": "fixture.echo", "params": [], "tag": "observation", "varargs": true}]}]}, 400, {"error": {"is_public": true, "manifest_field": "grants", "message": "A client extension cannot declare grants.", "type": "invalid_client_extension"}}],
+    ["DELETE", "/v1/sessions/${session}/client-extensions", "b", null, 403, {"error": {"is_public": true, "message": "The client does not own these session extensions", "type": "client_extension_owner"}}],
+    ["DELETE", "/v1/sessions/${session}/client-extensions", "a", null, 200, {}],
+    ["GET", "/v1/sessions/${session}/slashes?channel=invalid", "", null, 400, {"error": {"message": "channel must be web or tui", "type": "invalid-request"}}],
+    ["GET", "/v1/sessions/${session}/keybindings", "", null, 200, {"keybindings": []}],
+    ["POST", "/v1/sessions/${session}/keybindings/run", "", {"extension": "fixture-client", "key": "x"}, 404, {"error": {"extension": "fixture-client", "key": "x", "message": "no such run key binding", "type": "keybinding-not-found"}}],
+    ["POST", "/v1/extensions/reload", "", {"scope": "unknown"}, 400, {"error": {"field_errors": null, "id": null, "message": "Supply a valid settings target", "type": "invalid-setting"}}]
+]"#;
+
 #[test]
-fn extension_callbacks_match_pinned_bodies_after_session_admission() {
+fn extension_callbacks_answer_in_order_after_session_admission() {
     let g = setup();
     let (a, b) = (lease(&g, "a"), lease(&g, "b"));
-    let recording: Value = serde_json::from_str(include_str!(
-        "../../../../tests/golden/extension-callbacks.json"
-    ))
-    .unwrap();
-    for exchange in recording["exchanges"].as_array().unwrap() {
-        let request = &exchange["request"];
-        let route = request["path"].as_str().unwrap();
-        if matches!(route, "/v1/sessions" | "/v1/clients") {
-            continue;
-        }
-        let mut path = route.replace("${session}", SID);
-        if let Some(query) = request["query"].as_str() {
-            path.push('?');
-            path.push_str(query);
-        }
-        let owner = match request["headers"]["x-vis-client-id"].as_str() {
-            Some("${sdk}") => &a,
-            Some("${other_sdk}") => &b,
-            None => "",
-            Some(value) => panic!("unexpected client lease: {value}"),
+    let cases: Value = serde_json::from_str(CALLBACK_CASES).unwrap();
+    for case in cases.as_array().unwrap() {
+        let method = case[0].as_str().unwrap();
+        let path = case[1].as_str().unwrap().replace("${session}", SID);
+        let owner = match case[2].as_str().unwrap() {
+            "a" => &a,
+            "b" => &b,
+            _ => "",
         };
-        let response = &exchange["response"];
-        let method = request["method"].as_str().unwrap();
-        let payload = call(
-            &g,
-            method,
-            &path,
-            owner,
-            request["body"].clone(),
-            response["status"].as_u64().unwrap().try_into().unwrap(),
-        );
-        assert_eq!(payload, response["body"]["json"], "{method} {path}");
+        let status = case[4].as_u64().unwrap().try_into().unwrap();
+        let payload = call(&g, method, &path, owner, case[3].clone(), status);
+        assert_eq!(payload, case[5], "{method} {path}");
     }
 }

@@ -1,5 +1,5 @@
 {
-  "model": "golden-chat",
+  "model": "script-chat",
   "messages": [
     {
       "role": "user",
@@ -35,7 +35,7 @@
     },
     {
       "type": "text",
-      "text": "```python\n# Your live session context (read-only — never reassign `session`).\n# Changes arrive as later `session[...] = …` / `del session[...]` lines.\nsession = {\n \"workspace\": {\"root\": \"~/workspace\", \"vcs_kind\": \"none\"},\n \"access\": {\"is_jailed\": False, \"changes_require\": \"reload\"},\n \"env\": {\"host\": {\"os\": \"macos\"}, \"project\": {\"kind\": \"single\"}, \"extensions\": {\"active_count\": 18, \"aliases\": []}},\n \"routing\": {\"model\": \"golden-chat\", \"provider\": \"anthropic\", \"subagents\": {\"models\": []}},\n \"council\": {\"default_group_id\": \"<council-group>\"},\n \"agent\": {\"role\": \"leader\", \"interactive\": True, \"routing_locked\": False}\n}\n```"
+      "text": "```python\n# Your live session context (read-only — never reassign `session`).\n# Changes arrive as later `session[...] = …` / `del session[...]` lines.\nsession = {\n \"workspace\": {\"root\": \"~/workspace\", \"vcs_kind\": \"none\"},\n \"access\": {\"is_jailed\": False, \"changes_require\": \"reload\"},\n \"env\": {\"host\": {\"os\": \"macos\"}, \"project\": {\"kind\": \"single\"}, \"extensions\": {\"active_count\": 18, \"aliases\": []}},\n \"routing\": {\"model\": \"script-chat\", \"provider\": \"anthropic\", \"subagents\": {\"models\": []}},\n \"council\": {\"default_group_id\": \"<council-group>\"},\n \"agent\": {\"role\": \"leader\", \"interactive\": True, \"routing_locked\": False}\n}\n```"
     }
   ],
   "tools": [

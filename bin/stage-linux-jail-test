@@ -6,7 +6,7 @@ DEST="${1:?Supply a staging directory}"
 mkdir -p "$DEST"
 DEST=$(CDPATH='' cd -- "$DEST" && pwd)
 cd "$ROOT"
-resources=$(bin/golden stage --resources-only)
+resources=$(bin/test-env stage --resources-only)
 cp -pR "$resources/vis-jail" "$DEST/"
 if [ ! -d "$DEST/runtimes" ]; then
     bin/stage-runtime-packages "$DEST" --repository vis-python-runtime

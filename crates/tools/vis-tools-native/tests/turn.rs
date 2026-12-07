@@ -224,31 +224,14 @@ mod mac {
         }
     }
 
-    fn assert_golden_turn(script: &Script) {
-        let golden: Value =
-            serde_json::from_str(include_str!("../../../../tests/golden/turns.json")).unwrap();
-        let frames = golden["exchanges"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .flat_map(|x| {
-                x["response"]["body"]["sse"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-            })
-            .map(|x| &x["data"]["json"]);
-        let expected = frames
-            .filter(|p| p["type"] == "iteration.completed" && p["done"] == false)
-            .find(|p| p["position"] == 2)
-            .unwrap();
+    fn assert_first_iteration(script: &Script) {
         let events = script.events.borrow();
         let actual = events
             .iter()
             .find(|e| e.kind == "iteration.completed" && e.payload["done"] == false)
             .unwrap();
         assert_schema("gateway", "iteration_completed_payload", &actual.payload);
-        assert_eq!(actual.payload["iteration"], expected["iteration"]);
+        assert_eq!(actual.payload["iteration"], 1);
     }
 
     const SID: &str = "11000000-0000-4000-8000-000000000001";
@@ -685,7 +668,7 @@ except PermissionError:
         assert_schema("shell-result", "shell_result", shell);
         assert_eq!(shell["exit"], 0);
         assert_eq!(shell["out"], "terminal");
-        assert_golden_turn(&script);
+        assert_first_iteration(&script);
         let tools = Rc::new(tools);
         check_routes(Rc::clone(&tools), scope, authority);
         wait(tools.worker().stop()).unwrap();

@@ -14,7 +14,7 @@
 | `http-body-util` | Collect HTTP request frames | Body helpers only |
 | `getrandom` | Get random bytes for credentials and leases | System random source |
 | `ring` | Sign VAPID tokens, bind live voice tickets, encrypt browser push records, and sign MCP DPoP proofs and client assertions (ES256, RS256) | Already in the TLS graph; see the native Web Push row in [Size](../SIZE.md) |
-| `md5` | Make the stable UUID v3 presentation IDs of the recorded golden exchanges; not used for authentication | Not in `vis-micro`; part of the full voice size result in [Inference](../subsystems/inference.md) |
+| `md5` | Make the stable UUID v3 presentation IDs of the recorded exchanges; not used for authentication | Not in `vis-micro`; part of the full voice size result in [Inference](../subsystems/inference.md) |
 | `vis-testkit` | Check route answers with the contract | No release cost |
 | `qrcode` | Encode the terminal QR code of the Companion pairing link, the same matrix as ZXing in the pinned gateway | No default features and no dependencies; not measured alone |
 | `serde_json` | Read and write the shared discovery record without a host-specific format | Shares the core's existing JSON dependency |

@@ -33,7 +33,7 @@ fork route does not copy that old checkpoint store.
 
 ## Checks
 
-`session-fork-state` records the fork route after a jailed block. With the locked packages and jail staged through `bin/golden stage`,
+`session-fork-state` records the fork route after a jailed block. With the locked packages and jail staged through `bin/test-env stage`,
 run the real worker check:
 
 ```sh

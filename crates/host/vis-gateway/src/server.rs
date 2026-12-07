@@ -606,7 +606,7 @@ pub(crate) async fn build_gateway(
         owned_stdio,
     )
     .await?;
-    #[cfg(feature = "golden-test")]
+    #[cfg(feature = "turn-fixture")]
     let (services, turns) =
         if let Some(fixture) = crate::turns::fixture::from_env(&config.host, home)? {
             let mut services = services;

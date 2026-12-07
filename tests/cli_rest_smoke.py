@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tools/golden"))
+sys.path.insert(0, str(ROOT / "tools/testenv"))
 from provider import TEXT, provider
 
 BIN = Path(sys.argv[1] if len(sys.argv) > 1 else "target/debug/vis-micro").resolve()

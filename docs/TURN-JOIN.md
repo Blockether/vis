@@ -90,14 +90,6 @@ a new form. The TUI answers that form and the same turn completes once.
 of a turn stopped during a provider call and continuation of its queue.
 These checks use the native checkpoints.
 
-The View owner replays match all 12 Input View and all 14 live View
-recorded golden exchanges. A wrong owner and a missing View get the same 404
-and the same public message. Both sets are required.
-
-The populated replays below use the default binary with the worker and
-jail staged. The local Chat provider uses a fixture key. They do not change
-the recordings or schemas. `bin/golden test` does not stage these inputs.
-
 `tools/e2e/council.py` uses the same pinned jailed worker with a scripted
 provider. A leader block starts two children with `council.run`, awaits both
 records, and prints their answers. A Council watch settles with no open
@@ -123,31 +115,6 @@ and gateway state. The file picker and SDK write routes are not bound here.
 Suggestions use a bounded workspace scan. Extension
 file access hooks and guest attachment creation are not bound. Set the trusted
 absolute `VIS_FILE_EDITOR` path to enable the editor action.
-
-The three populated replays use the default binary and a local Chat provider.
-They do not change the recordings or schemas.
-
-| Golden set | Match | Diff | Unimplemented |
-| --- | ---: | ---: | ---: |
-| `turns` | 15 | 8 | 0 |
-| `read-populated-turns` | 17 | 15 | 0 |
-| `read-populated-events` | 12 | 6 | 0 |
-| `read-populated-sessions` | 22 | 12 | 0 |
-
-The recorded turn reads include zero `cache_read_cost` where the gateway
-omits it. The recorded SSE tool card includes `display_code`, and its ready
-frame has a current turn in one queue/cancel exchange where the gateway
-returns null. The
-golden tool exchange returns `Golden reply.` instead of `The result is 42.`;
-the separate PTY test checks the actual tool output. Transcript block IDs
-and Markdown differ. A client registration after a turn reports one client
-where the recording reports two. Session detail omits `running_council`, and the
-session list replay differs in its setup exchanges and the settings
-revision. The runtime list does not show the staged Python worker. The
-session slash list lacks `/cd`, and suggestions return `files-unavailable`
-where the recording lists `golden.txt`. Search and alert text reflect the different
-tool answer. Other differences include session access, prompt, and the cost
-in trace, inspect, trajectory and usage. These results do not cover all turn traffic.
 
 ## Host API
 

@@ -102,7 +102,7 @@ def check_threads(args, state, user, launch, provider, sid, requests):
     assert len(requests) == 1, len(requests)
     assert requests[0]["thread"] == {"type": "create"}
     cursor = (state / "provider-threads" / sid).read_text()
-    assert "msg_golden" in cursor
+    assert "msg_script" in cursor
     assert "scripted-provider-key" not in cursor
     assert "First thread request." not in cursor
     with gateway(args, state, user, **launch) as host:
@@ -110,7 +110,7 @@ def check_threads(args, state, user, launch, provider, sid, requests):
         turn(host, sid, "Next thread request.")
     assert len(requests) == 2, len(requests)
     continued = requests[1]
-    assert continued["thread"] == {"type": "continue", "previous_message_id": "msg_golden"}
+    assert continued["thread"] == {"type": "continue", "previous_message_id": "msg_script"}
     assert len(continued["messages"]) == 1
     assert continued["messages"][0]["role"] == "user"
     assert "Next thread request." in str(continued["messages"])

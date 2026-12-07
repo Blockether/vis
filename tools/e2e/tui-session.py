@@ -135,7 +135,7 @@ def exercise(case, *, create_through_tui, expect_fold_gap, receipt, args):
         else:
             sid = case.gateway.send("/v1/sessions", {
                 "root": str(case.path / "work"), "channel": "tui",
-                "provider": "golden", "model": MANAGED["MODEL"],
+                "provider": "script", "model": MANAGED["MODEL"],
             }, timeout=60)["id"]
     session = f"/v1/sessions/{sid}"
     turns = session + "/turns"
@@ -163,7 +163,7 @@ def exercise(case, *, create_through_tui, expect_fold_gap, receipt, args):
         case.await_value(terminal, held, lambda row: row["status"] == "cancelled")
         transcript = case.gateway.send(session + "/transcript")["turns"]
         cancelled, = (row for row in transcript if row["turn_id"] == held.rsplit("/", 1)[-1])
-        assert cancelled["meta_summary"].split("  ·  ")[0] == "golden/golden-chat", cancelled
+        assert cancelled["meta_summary"].split("  ·  ")[0] == "script/script-chat", cancelled
         print("TUI Escape: held turn cancelled; transcript kept its model", flush=True)
         terminal.prompt(f"/goal --budget 1 {GOAL}")
         case.await_value(terminal, session, lambda row: (row.get("goal") or {}).get("status") == "budget_limited")
@@ -261,7 +261,7 @@ def main():
         assert port != 7890
         case = Case(args, port, Path(work).resolve())
         config = case.state / "config.yml"
-        config.write_text(f"default_provider: golden\ndefault_model: {MANAGED['MODEL']}\n" + config.read_text())
+        config.write_text(f"default_provider: script\ndefault_model: {MANAGED['MODEL']}\n" + config.read_text())
         try:
             if args.micro_voice_only:
                 check_micro_voice(case, args)

@@ -44,12 +44,12 @@ def main():
         editor.write_text(f"#!/bin/sh\nprintf '%s' \"$1\" > '{marker}'\n")
         editor.chmod(0o700)
         args.config = denial("blocked.txt") + f"""providers:
-  - id: golden
+  - id: script
     base_url: http://127.0.0.1:{port}/v1
     api_style: openai-compatible-chat
     api_key: loopback-fixture
     models:
-      - name: golden-chat
+      - name: script-chat
 """
         with LIVE["gateway"](args, root / "state", root / "user", extra_env={"VIS_FILE_EDITOR": str(editor)}) as host:
             run_fixture(host, workspace, outside, marker)

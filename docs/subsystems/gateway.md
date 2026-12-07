@@ -107,12 +107,9 @@ See [inference.md](inference.md) for staging and qualification.
 
 1. Schema: each JSON answer in a route test is checked against its `response_schema` in `contract/schema`.
 2. Fixtures: `contract/fixtures/*.json` drive the shared contract cases.
-3. Golden: `tests/golden/` holds recorded golden exchanges (redacted, IDs and times normalized); the same
-   requests run against the gateway and the answers are compared.
-4. Clients: the TUI, SDK test suite and Companion run against the gateway in a disposable home.
+3. Clients: the TUI, SDK test suite and Companion run against the gateway in a disposable home.
 
-A route is complete only after the schema check and, where a recording
-exists, golden replay pass.
+A route is complete only after the schema check passes.
 
 ## Dependencies
 

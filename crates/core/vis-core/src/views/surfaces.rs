@@ -202,8 +202,8 @@ mod tests {
             ("app_sandbox_x", 0x0ed3_e8ad),
             ("żółw", 0x411c_cade),
             (
-                "app_golden_extension_with_a_very_long_settings_name_that_goes_beyond_the_limit_x",
-                0xf336_63ee,
+                "app_sample_extension_with_a_very_long_settings_name_that_goes_beyond_the_limit_x",
+                0xb8c3_f03f,
             ),
         ] {
             assert_eq!(settings_hash(text), hash, "{text}");
@@ -217,8 +217,8 @@ mod tests {
         let long_a = "a".repeat(49);
         for (view, key) in [
             (
-                json!({"key":"cover","extension":"sdk/golden-cover"}),
-                Some("app_sdk_golden_cover_cover".to_owned()),
+                json!({"key":"cover","extension":"sdk/sample-cover"}),
+                Some("app_sdk_sample_cover_cover".to_owned()),
             ),
             (
                 json!({"key":" Review Board "}),

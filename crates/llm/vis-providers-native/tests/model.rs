@@ -52,14 +52,17 @@ impl Script {
         fs::create_dir(&home).unwrap();
         fs::create_dir(home.join("workspace")).unwrap();
         fs::create_dir(home.join("human-home")).unwrap();
-        let child = Command::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../bin/golden"))
-            .arg("provider")
-            .arg(&home)
-            .env("HOME", home.join("human-home"))
-            .env("VIS_HOME", &home)
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+        let child = Command::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../bin/test-env"
+        ))
+        .arg("provider")
+        .arg(&home)
+        .env("HOME", home.join("human-home"))
+        .env("VIS_HOME", &home)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
         let mut script = Self {
             child,
             home,
@@ -84,7 +87,7 @@ impl Script {
             api_style: Some(style.into()),
             api_key: Some("example-key".into()),
             models: vec![ConfiguredModel {
-                name: "golden-chat".into(),
+                name: "script-chat".into(),
                 options: [("tool_call".into(), json!(true))].into(),
                 ..ConfiguredModel::default()
             }],
@@ -102,9 +105,9 @@ impl Script {
             providers.insert(0, cfg("unavailable", format!("{root}/{mode}/v1")));
             TagsOwned {
                 default_provider: Some("unavailable".into()),
-                default_model: Some("golden-chat".into()),
+                default_model: Some("script-chat".into()),
                 fallback_provider: Some("scripted".into()),
-                fallback_model: Some("golden-chat".into()),
+                fallback_model: Some("script-chat".into()),
             }
         } else {
             TagsOwned::default()
@@ -184,7 +187,7 @@ fn plan(prompt: &str) -> TurnPlan {
         turn,
         run_id: "run".into(),
         base: CanonicalRequest {
-            model: "golden-chat".into(),
+            model: "script-chat".into(),
             messages: vec![text_message(Role::User, prompt)],
             tools: vec![ToolDefinition {
                 name: "py3".into(),
@@ -250,8 +253,8 @@ async fn text_and_tool_turns_over_all_five_styles() {
     ] {
         let hub = script.hub(style, None, Rc::new(Notices::default()));
         for (prompt, expected, tools) in [
-            ("Golden text turn.", "Hello from the scripted provider.", 0),
-            ("Golden tool turn.", "The result is 42.", 1),
+            ("Script text turn.", "Hello from the scripted provider.", 0),
+            ("Script tool turn.", "The result is 42.", 1),
         ] {
             let trace = Turn::default();
             let result = run(&trace, &hub, prompt, &Cancel::default()).await;
@@ -286,7 +289,7 @@ async fn anthropic_thread_miss_replays_full_history_after_a_tool() {
                 base_url: Some(format!("{root}/threads/v1")),
                 api_key: Some("fixture-key".into()),
                 models: vec![ConfiguredModel {
-                    name: "golden-chat".into(),
+                    name: "script-chat".into(),
                     options: [("is_tool_calls_supported".into(), json!(true))].into(),
                     ..ConfiguredModel::default()
                 }],
@@ -294,7 +297,7 @@ async fn anthropic_thread_miss_replays_full_history_after_a_tool() {
             }],
             tags: TagsOwned {
                 default_provider: Some("anthropic".into()),
-                default_model: Some("golden-chat".into()),
+                default_model: Some("script-chat".into()),
                 ..TagsOwned::default()
             },
             suppressed: PRESETS
@@ -306,7 +309,7 @@ async fn anthropic_thread_miss_replays_full_history_after_a_tool() {
         NativeOptions::new(script.home.clone()),
     );
     let trace = Turn::default();
-    let result = run(&trace, &hub, "Golden tool turn.", &Cancel::default()).await;
+    let result = run(&trace, &hub, "Script tool turn.", &Cancel::default()).await;
     let RunResult::Terminal(out) = result else {
         panic!("{result:?}")
     };
@@ -332,7 +335,7 @@ async fn request_thread(
             iteration: 1,
             attempt: 0,
             request: CanonicalRequest {
-                model: "golden-chat".into(),
+                model: "script-chat".into(),
                 messages,
                 stream: true,
                 ..Default::default()
@@ -375,14 +378,14 @@ async fn restores_the_thread_suffix_in_a_new_native_host() {
                     base_url: Some(format!("{root}/thread-restart/v1")),
                     api_key: Some("fixture-secret-not-for-storage".into()),
                     models: vec![ConfiguredModel {
-                        name: "golden-chat".into(),
+                        name: "script-chat".into(),
                         ..Default::default()
                     }],
                     ..Default::default()
                 }],
                 tags: TagsOwned {
                     default_provider: Some("anthropic".into()),
-                    default_model: Some("golden-chat".into()),
+                    default_model: Some("script-chat".into()),
                     ..Default::default()
                 },
                 suppressed: PRESETS
@@ -400,11 +403,11 @@ async fn restores_the_thread_suffix_in_a_new_native_host() {
     let reply = request_thread(&first, session, vec![user.clone()]).await;
     assert_eq!(
         reply.continuation.response_id.as_deref(),
-        Some("msg_golden")
+        Some("msg_script")
     );
     drop(first);
     let row = fs::read_to_string(script.home.join("provider-threads").join(session)).unwrap();
-    assert!(row.contains("msg_golden"));
+    assert!(row.contains("msg_script"));
     for private in [
         "fixture-secret-not-for-storage",
         "First thread request.",
@@ -431,7 +434,7 @@ async fn restores_the_thread_suffix_in_a_new_native_host() {
     .await;
     assert_eq!(
         reply.continuation.response_id.as_deref(),
-        Some("msg_golden")
+        Some("msg_script")
     );
 }
 
@@ -446,7 +449,7 @@ async fn transient_failures_retry_before_using_the_second_provider() {
         let trace = Turn::default();
         let notices = Rc::new(Notices::default());
         let hub = script.hub("openai-compatible-chat", Some(mode), notices.clone());
-        let result = run(&trace, &hub, "Golden text turn.", &Cancel::default()).await;
+        let result = run(&trace, &hub, "Script text turn.", &Cancel::default()).await;
         let RunResult::Terminal(out) = result else {
             panic!("{mode} {result:?}")
         };
@@ -544,7 +547,7 @@ async fn rejected_refresh_emits_recorded_iteration_error() {
         Rc::new(Offline),
     );
     let trace = Turn::default();
-    let RunResult::Terminal(out) = run(&trace, &hub, "Golden text turn.", &Cancel::default()).await
+    let RunResult::Terminal(out) = run(&trace, &hub, "Script text turn.", &Cancel::default()).await
     else {
         panic!("expected a terminal turn")
     };
@@ -633,7 +636,7 @@ async fn native_routes_validate_with_the_same_fleet_and_credential_state() {
         models["models"]
             .as_array()
             .unwrap()
-            .contains(&json!("golden-chat"))
+            .contains(&json!("script-chat"))
     );
     let catalog = request(ProviderOp::Catalog, Value::Null, "models_catalog").await;
     let listed = catalog["models"]
@@ -651,15 +654,15 @@ async fn native_routes_validate_with_the_same_fleet_and_credential_state() {
     assert_eq!(listed["limits"]["dynamic"], limits["report"]["dynamic"]);
     let selection = request(
         ProviderOp::Select,
-        json!({"provider":id,"model":"golden-chat"}),
+        json!({"provider":id,"model":"script-chat"}),
         "router_patch",
     )
     .await;
     assert_eq!(selection["default_provider"], id);
-    assert_eq!(selection["default_model"], "golden-chat");
+    assert_eq!(selection["default_model"], "script-chat");
     let fleet = hub.routing.snapshot(Probe::None).await.unwrap();
     assert_schema("gateway", "router_fleet", &fleet);
-    assert!(fleet.to_string().contains("golden-chat"));
+    assert!(fleet.to_string().contains("script-chat"));
     let configured = fleet["providers"]
         .as_array()
         .unwrap()

@@ -102,12 +102,12 @@ def main():
         workspace.mkdir()
         (workspace / "note.txt").write_text(FIRST)
         args.config = f"""providers:
-  - id: golden
+  - id: script
     base_url: http://127.0.0.1:{port}/v1
     api_style: openai-compatible-chat
     api_key: loopback-fixture
     models:
-      - name: golden-chat
+      - name: script-chat
         tool_call: true
 """
         state = root / "state"

@@ -7,7 +7,7 @@ import runpy
 import tempfile
 
 LIVE = runpy.run_path(str(Path(__file__).with_name("live-providers.py")))
-STAGE = runpy.run_path(str(Path(__file__).parents[1] / "golden/stage.py"))
+STAGE = runpy.run_path(str(Path(__file__).parents[1] / "testenv/stage.py"))
 
 
 def main():
@@ -18,16 +18,16 @@ def main():
     args.text_only = True
     env = STAGE["staged_runtime"]()
     if env is None:
-        parser.error("Prepare the native runtime with bin/golden stage.")
+        parser.error("Prepare the native runtime with bin/test-env stage.")
     with tempfile.TemporaryDirectory(prefix="vg-queue-delete-") as temp, LIVE["provider"]() as port:
         root = Path(temp).resolve()
         args.config = f"""providers:
-  - id: golden
+  - id: script
     base_url: http://127.0.0.1:{port}/v1
     api_style: openai-compatible-chat
     api_key: loopback-fixture
     models:
-      - name: golden-chat
+      - name: script-chat
 """
         with LIVE["gateway"](args, root / "state", root / "user", extra_env=env) as host:
             sid = host.send("/v1/sessions", {"channel": "tui", "root": str(root)})["id"]

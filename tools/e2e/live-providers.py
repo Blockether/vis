@@ -21,7 +21,7 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(ROOT / "tools/golden"))
+sys.path.insert(0, str(ROOT / "tools/testenv"))
 from provider import HOLD, MODEL, QUEUED, TEXT, TOOL, provider
 
 RUNTIME = "python"
@@ -130,7 +130,7 @@ class Gateway:
 
 def staged_paths():
     """Use the offline test stage, not the user's installed packages."""
-    stage = runpy.run_path(str(ROOT / "tools/golden/stage.py"))
+    stage = runpy.run_path(str(ROOT / "tools/testenv/stage.py"))
     packages, env = stage["staged_packages"](), stage["staged_runtime"]()
     return packages, Path(env["VIS_GATEWAY_RESOURCES"]) if env else None
 
@@ -232,7 +232,7 @@ def check(host, workspace, style, *, text_only=False, provider_id=None, rates=(5
     input_cost = input_tokens / 1_000_000 * rates[0]
     output_cost = 6 / 1_000_000 * rates[1]
     step_cost = input_cost + output_cost
-    reply = "Golden reply." if text_only and style == "chat" and host.runtime_id != RUNTIME else "Hello from the scripted provider."
+    reply = "Script reply." if text_only and style == "chat" and host.runtime_id != RUNTIME else "Hello from the scripted provider."
     cases = [("text", TEXT, reply, 1)]
     if not text_only:
         cases.append(("tool", TOOL, "The result is 42.", 2))
@@ -273,7 +273,7 @@ def await_provider_hold(port):
     until = time.monotonic() + 10
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     while time.monotonic() < until:
-        with client.open(f"http://127.0.0.1:{port}/golden/ready", timeout=3) as ready:
+        with client.open(f"http://127.0.0.1:{port}/script/ready", timeout=3) as ready:
             if json.load(ready)["held"]:
                 return
         time.sleep(0.1)
@@ -303,7 +303,7 @@ def sdk(host, workspace, port, sdk_source=None):
     token = (host.home / "gateway.token").read_text().strip()
     with Client.gateway(host.url, token=token, timeout=12):
         session = Session.create(root=str(workspace), runtime_id=RUNTIME, channel="sdk",
-                                 provider="golden", model=MODEL)
+                                 provider="script", model=MODEL)
         for prompt, expected, steps in [
             (TEXT, "Hello from the scripted provider.", 1),
             (TOOL, "The result is 42.", 2),
@@ -351,7 +351,7 @@ def tui(host, workspace, launcher, explicit=False):
         raise RuntimeError("The TUI test needs the macOS guard for the installed daemon.")
     state = host.send("/v1/sessions", {
         "channel": "tui", "root": str(workspace), "runtime_id": RUNTIME,
-        "idempotency_key": "tui:live-pty", "provider": "golden", "model": MODEL,
+        "idempotency_key": "tui:live-pty", "provider": "script", "model": MODEL,
     })
     path = f"/v1/sessions/{state['id']}/turns"
     port = host.url.rsplit(":", 1)[-1]
@@ -670,7 +670,7 @@ def main():
         if path is None:
             if args.text_only:
                 continue
-            parser.error(f"Set --{name} or run bin/golden stage.")
+            parser.error(f"Set --{name} or run bin/test-env stage.")
         setattr(args, name, path.resolve(strict=True))
     if args.live:
         return live_acceptance(args, ids)
@@ -701,12 +701,12 @@ def main():
             workspace.mkdir(parents=True)
             # The placeholder credential only goes to the test server on loopback.
             args.config = f"""providers:
-  - id: golden
+  - id: script
     base_url: http://127.0.0.1:{port}{'' if name == 'cloud-code' else '/v1'}
     api_style: {STYLES[name]}
     api_key: loopback-fixture
     models:
-      - name: golden-chat
+      - name: script-chat
         tool_call: true
         pricing:
           input: 5

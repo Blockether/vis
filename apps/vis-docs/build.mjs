@@ -15,7 +15,7 @@ const stage = new URL('../../target/docs-runtime-packages/', import.meta.url);
 const stagedPackages = fileURLToPath(stage);
 // The renderer's page list is a build input. Do not publish it.
 const sourceFile = fileURLToPath(new URL('../../target/docs-source.json', import.meta.url));
-// Use the runtime packages that `bin/golden stage` prepared for the runtime lock.
+// Use the runtime packages that `bin/test-env stage` prepared for the runtime lock.
 // Without them, the manual has no runtime pages. Link each package into one flat
 // directory, so that the renderer and the tests read the same packages.
 await rm(stage, { recursive: true, force: true });
@@ -24,7 +24,7 @@ const store = execFileSync(
   'python3',
   [
     '-c',
-    'import sys; sys.path.insert(0, "tools/golden"); from stage import staged_packages; print(staged_packages() or "")',
+    'import sys; sys.path.insert(0, "tools/testenv"); from stage import staged_packages; print(staged_packages() or "")',
   ],
   { cwd: repoRoot, encoding: 'utf8' },
 ).trim();
@@ -40,7 +40,7 @@ if (store) {
     }
   }
 } else {
-  console.warn('No staged runtime packages. Run bin/golden stage to add the runtime manuals.');
+  console.warn('No staged runtime packages. Run bin/test-env stage to add the runtime manuals.');
 }
 
 const dist = new URL('./dist/', import.meta.url);

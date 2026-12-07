@@ -59,9 +59,9 @@ def main():
                 row = upload(host, archive, args.archive.stat().st_size, ARCHIVE_SHA, 201)
             ref = f"sha256-{ARCHIVE_SHA}"
             assert row == {"installed": True, "model_ref": ref, "revision": REVISION}, row
-            alias = "/v1/decisions/aliases/golden"
+            alias = "/v1/decisions/aliases/script"
             assert data(host, alias, {"model_ref": ref}, method="PUT")["model_ref"] == ref
-            assert data(host, alias) == {"alias": "golden", "model_ref": ref}
+            assert data(host, alias) == {"alias": "script", "model_ref": ref}
             assert not list((models / "registered").glob(".upload-*"))
     print("Decision register: digest, invalid ZIP, checked upload and alias passed.")
 

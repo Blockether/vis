@@ -391,11 +391,9 @@ host port for this output. It does not expose credentials or other callbacks.
 package and a local model endpoint. Full catalog and quota shaping remain open.
 Vendor entitlement and complete vendor account discovery require a live account.
 
-`bin/golden provider` scripts Chat, Messages, Responses, Gemini and Cloud Code
+`bin/test-env provider` scripts Chat, Messages, Responses, Gemini and Cloud Code
 on loopback. The native tests run a text and tool turn for each style, then
 verify fallback on a 429 and a connection drop. They do not start a gateway.
-The `provider-auth-refusals` golden set compares unknown-provider and missing-flow
-replies with the recording. It does not start a real authorization flow.
 `tools/e2e/live-providers.py --presets` uses the default release binary
 and all 15 loopback providers. It configures and lists the route, completes
 key sign-in where needed, runs text and jailed tool turns, and checks session
@@ -413,7 +411,7 @@ The same text and tool probes passed with the locked runtime package on
 `97de8027` with the staged package launcher. Neither proof calls a vendor.
 
 For tool turns, give the absolute paths to the staged runtime packages
-and jail resources with `--packages` and `--resources`. `bin/golden stage`
+and jail resources with `--packages` and `--resources`. `bin/test-env stage`
 prints the runtime stage directory, then the package directory. The jail
 resources are in `resources/` under the runtime stage directory.
 
@@ -441,7 +439,7 @@ exit 0. A successful exit alone is not a live acceptance result.
 On 2026-12-06, live text turns passed on `anthropic-coding-plan`
 (`claude-sonnet-5-5`), `openai-codex` (`gpt-6.2-sol`) and `alibaba-token-plan`
 (`qwen3.8-max`). Claude and Qwen sent a `py3` call. The tool turns did not
-pass, because the staged guest from `bin/golden stage` did not start
+pass, because the staged guest from `bin/test-env stage` did not start
 ("Cannot start the confined session worker"); the loopback preset probe fails
 in the same way. In three turns of one session, Claude read 1,886 of 1,912
 input tokens from the cache, Codex 43,008 of 43,294 and Qwen 58,368 of
@@ -452,7 +450,7 @@ with a release `vis-micro` from the cache warmer branch (`1a0b2fff`, on
 `acf6629b`): `anthropic-coding-plan` (`claude-haiku-5-5`), `openai-codex`
 (`gpt-6.2-astra`) and `alibaba-token-plan` (`qwen3.8-max`). Each row reported
 "Text, tool, usage and cost": the model called `py3` once in the jail and gave
-the printed result. Use the golden runtime resources that contain `vis-jail`
+the printed result. Use the staged runtime resources that contain `vis-jail`
 and the staged `runtimes` directory as `--resources` and `--packages`.
 
 A live warm on `anthropic-coding-plan` (`claude-opus-5-5`) used a probe build

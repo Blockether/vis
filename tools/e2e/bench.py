@@ -25,7 +25,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(ROOT / "tools/golden"))
+sys.path.insert(0, str(ROOT / "tools/testenv"))
 import provider
 import harness
 
@@ -293,7 +293,7 @@ def benchmark(product, usage, turns, reads, idle_seconds):
         if product.runtimes:
             shutil.copytree(product.runtimes, state / "runtimes", symlinks=True)
         (state / "config.yml").write_text(f"""providers:
-  - id: golden
+  - id: script
     base_url: http://127.0.0.1:{provider_port}/v1
     api_style: openai-compatible-chat
     api_key: loopback-fixture

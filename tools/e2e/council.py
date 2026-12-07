@@ -117,7 +117,7 @@ assert report["granted"] is True and not report["missing"], report
 assert report["files"]["write"] == ["a.txt", "b.txt"], report
 print("File grant verified.")""")
     if any(FILES in text for text in users):
-        assert body["model"] == "golden-chat", body["model"]
+        assert body["model"] == "script-chat", body["model"]
         if FILES not in sent:
             sent.add(FILES)
             return tool("files-verify-exports", """assert callable(council.run) and callable(council.changed)
@@ -570,12 +570,12 @@ def main():
     tool_key = "tool_call"
     with tempfile.TemporaryDirectory(prefix="vg-council-") as temp, PROVIDER.provider(chat=chat) as port:
         args.config = f"""providers:
-  - id: golden
+  - id: script
     base_url: http://127.0.0.1:{port}/v1
     api_style: openai-compatible-chat
     api_key: loopback-fixture
     models:
-      - name: golden-chat
+      - name: script-chat
         {tool_key}: true
   - id: child-route
     base_url: http://127.0.0.1:{port}/v1
