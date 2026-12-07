@@ -42,15 +42,7 @@ pub(super) fn descriptor(d: &Descriptor) -> bool {
             .is_some_and(|c| !commands(c, session, extension, d.cli.is_some()))
         || d.platforms.as_ref().is_some_and(|platforms| {
             platforms.iter().any(|(tag, p)| {
-                !matches!(
-                    tag.as_str(),
-                    "darwin-arm64"
-                        | "darwin-x64"
-                        | "linux-arm64"
-                        | "linux-x64"
-                        | "windows-arm64"
-                        | "windows-x64"
-                ) || !platform(p, session, extension, d.cli.is_some())
+                !platform_tag(tag) || !platform(p, session, extension, d.cli.is_some())
             })
         })
     {
@@ -193,6 +185,22 @@ fn commands(c: &Commands, session: bool, extension: bool, cli: bool) -> bool {
             .all(|argv| {
                 (1..=64).contains(&argv.len()) && argv.iter().all(|arg| arg.chars().count() <= 1024)
             })
+}
+
+/// A platform key such as `linux-x64`. A key that this build does not know is
+/// valid, so a package that lists a dropped platform still loads.
+fn platform_tag(tag: &str) -> bool {
+    let word = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    };
+    tag.len() <= 32
+        && tag.starts_with(|c: char| c.is_ascii_lowercase())
+        && tag
+            .split_once('-')
+            .is_some_and(|(os, arch)| word(os) && word(arch))
 }
 
 fn platform(p: &Platform, session: bool, extension: bool, cli: bool) -> bool {

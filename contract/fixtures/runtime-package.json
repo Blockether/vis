@@ -663,7 +663,7 @@
       }
     },
     "The platform key is not supported": {
-      "rule": "enum",
+      "rule": "pattern",
       "value": {
         "descriptor_version": 1,
         "id": "toy",
@@ -678,7 +678,7 @@
           "state": {"ephemeral": "This runtime does not save state."},
           "prompts": {"core": "Use the example syntax.\nKeep one result per block.", "capabilities": "Use the example tool to run code."}
         },
-        "platforms": {"linux-unlisted": {"commands": {}}}
+        "platforms": {"Linux_X64": {"commands": {}}}
       }
     },
     "Boot read cannot use a parent directory": {

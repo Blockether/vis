@@ -81,6 +81,36 @@ fn package_contract_table() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+#[test]
+fn a_platform_key_that_this_build_does_not_know_is_accepted() {
+    let both = "Both roles with platform overrides and unavailable operations";
+    let mut value = load_fixture("runtime-package")["valid"][both]["value"].clone();
+    // A package from before a platform was dropped, and one for a newer platform.
+    for key in ["darwin-x64", "freebsd-x64"] {
+        value["platforms"][key] = json!({"unavailable": ["session", "extension"]});
+        assert!(
+            validate_root_schema("runtime-package", &value).is_ok(),
+            "{key}"
+        );
+        assert!(
+            parse_descriptor(value.to_string().as_bytes()).is_ok(),
+            "{key}"
+        );
+    }
+    for key in ["Linux-x64", "linux", "linux-x64-gnu", "-x64", "linux_x64"] {
+        let mut bad = value.clone();
+        bad["platforms"][key] = json!({"unavailable": ["session"]});
+        assert!(
+            validate_root_schema("runtime-package", &bad).is_err(),
+            "{key}"
+        );
+        assert!(
+            parse_descriptor(bad.to_string().as_bytes()).is_err(),
+            "{key}"
+        );
+    }
+}
+
 fn descriptor() -> Value {
     json!({
         "descriptor_version": 2, "id": "fixture", "version": "1.0", "protocol_version": 1,
