@@ -125,10 +125,9 @@ export function startingDir(startAt: string | null): string | null {
 }
 
 
-/** The fact beside a folder's name: empty, or the branch it has checked out. */
+/** The fact beside a folder's name: only that it is empty. */
 function entryMeta(entry: BrowseEntry): string | undefined {
-  if (entry.entry_count === 0) return 'empty';
-  return entry.branch ?? undefined;
+  return entry.entry_count === 0 ? 'empty' : undefined;
 }
 
 /**
