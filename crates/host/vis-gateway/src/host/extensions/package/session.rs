@@ -139,10 +139,18 @@ fn declared_binding(loose: bool, group: Option<&str>, id: &str, tool: &Value) ->
     )
 }
 
-/// The call contract that the runtime binds for one tool.
-fn binding_contract(row: &Value, declared: bool) -> Object {
+/// The call contract that the runtime binds for one tool. A namespaced tool such as
+/// `py.format_code` gets its `path`, so that a runtime with namespaces binds `py.format_code`
+/// and not a flat name.
+fn binding_contract(name: &str, row: &Value, declared: bool) -> Object {
     if !declared {
-        return Object::from_iter([("parameters".into(), row["parameters"].clone())]);
+        let path = name.split_once('.').filter(|(namespace, member)| {
+            !namespace.is_empty() && !member.is_empty() && !member.contains(['.', '/'])
+        });
+        let mut contract = Object::from_iter([("parameters".into(), row["parameters"].clone())]);
+        contract
+            .extend(path.map(|(namespace, member)| ("path".into(), json!([namespace, member]))));
+        return contract;
     }
     let keys = ["name", "required", "kind", "has_default", "default_is_none"];
     let parameters = items(row.pointer("/contract/parameters").unwrap_or(&Value::Null))
@@ -1032,7 +1040,7 @@ impl Extensions {
             let row = &export.declaration;
             ToolBinding {
                 tool: export.binding.clone().unwrap_or_else(|| name.clone()),
-                contract: binding_contract(row, export.binding.is_some()),
+                contract: binding_contract(name, row, export.binding.is_some()),
                 summary: row["doc"].as_str().unwrap_or_default().into(),
                 public_contract: public_contract(row),
             }
@@ -1049,7 +1057,7 @@ impl Extensions {
             if tool.tool.contains(['.', '/']) {
                 let _ = write!(
                     text,
-                    " ({} in a flat namespace)",
+                    " ({} in a runtime without namespaces)",
                     tool.tool.replace(['.', '/'], "_")
                 );
             }
@@ -1324,13 +1332,18 @@ mod tests {
             None
         );
         assert_eq!(
-            Value::Object(binding_contract(&tool, true)),
+            Value::Object(binding_contract("search/pages", &tool, true)),
             json!({"declared_signature":true,"parameters":[{"name":"limit","required":false,
                 "kind":"positional_only","has_default":true,"default_is_none":false}]})
         );
         assert_eq!(
-            Value::Object(binding_contract(&tool, false)),
+            Value::Object(binding_contract("pages", &tool, false)),
             json!({"parameters":[{"name":"limit","required":false}]})
+        );
+        assert_eq!(
+            Value::Object(binding_contract("py.format_code", &tool, false)),
+            json!({"parameters":[{"name":"limit","required":false}],
+                "path":["py","format_code"]})
         );
     }
 

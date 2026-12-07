@@ -188,7 +188,7 @@ async fn released_extension_worker() {
     );
     let mut description = String::new();
     loaded.description(&mut description);
-    assert!(description.contains("hello_greet in a flat namespace"));
+    assert!(description.contains("hello_greet in a runtime without namespaces"));
     for (target, fields, expected) in [
         ("fixture.echo", json!({"value":"echoed"}), "echoed"),
         (

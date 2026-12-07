@@ -883,7 +883,7 @@
       "maxProperties": 4,
       "properties": {
         "tool": {"$ref": "#/$defs/name"},
-        "contract": {"$ref": "#/$defs/json_object", "description": "The argument contract for calls over the socket."},
+        "contract": {"$ref": "#/$defs/json_object", "description": "The argument contract for calls over the socket. An optional `path` gives the namespace and the member name of a namespaced tool, such as [\"py\", \"format_code\"]. A runtime with namespaces binds the tool at that path."},
         "summary": {"type": "string", "maxLength": 4096},
         "public_contract": {
           "$ref": "#/$defs/json_object",

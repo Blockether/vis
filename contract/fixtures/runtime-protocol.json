@@ -156,6 +156,19 @@
         "remove": []
       }
     },
+    "Bind a namespaced extension tool": {
+      "definition": "bind_tools_request",
+      "value": {
+        "id": 26,
+        "op": "bind_tools",
+        "add": [{
+          "tool": "py.format_code",
+          "contract": {"parameters": [{"name": "paths", "required": false}], "path": ["py", "format_code"]},
+          "summary": "Format the code."
+        }],
+        "remove": []
+      }
+    },
     "Look up shared help by public name": {
       "definition": "host_call_request",
       "value": {
