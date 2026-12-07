@@ -499,19 +499,19 @@ mod tests {
         fs::create_dir_all(&snapshot).unwrap();
         fs::create_dir_all(&catalog).unwrap();
         fs::write(snapshot.join("extension.py"), "x = 1\n").unwrap();
-        let old = identity(&snapshot, "python", "0.5.71", "old").unwrap();
+        let old = identity(&snapshot, "rt-test", "0.5.71", "old").unwrap();
         let mut row = old.clone();
         row["trust"] = json!(true);
         row["bind_grants"] = json!("reviewed_code");
         row["approved_by"] = json!("user");
         row["snapshot_digest"] = json!(tree_digest(&snapshot).unwrap());
         fs::write(receipt_path(&catalog, &old), row.to_string()).unwrap();
-        let new = identity(&snapshot, "python", "0.5.73", "new").unwrap();
+        let new = identity(&snapshot, "rt-test", "0.5.73", "new").unwrap();
         let carried = review_row(&catalog, &new).unwrap();
         assert_eq!(carried["runtime_version"], "0.5.73");
         assert_eq!(carried["snapshot_digest"], row["snapshot_digest"]);
         // Another runtime or changed files need a new review.
-        let other = identity(&snapshot, "babashka", "0.5.73", "new").unwrap();
+        let other = identity(&snapshot, "rt-other", "0.5.73", "new").unwrap();
         let other = review_row(&catalog, &other).unwrap_err().kind();
         fs::write(snapshot.join("extension.py"), "x = 2\n").unwrap();
         let changed = review_row(&catalog, &new).unwrap_err().kind();

@@ -2857,17 +2857,17 @@ mod stage_tests {
         // User report: a clean VIS_HOME could not install an extension until the
         // runtimes were copied into it by hand.
         let base = env::temp_dir().join(format!("vis-stage-{}", NativeRandom.uuid().unwrap()));
-        let package = base.join("bundle/runtimes/python/0.5.71");
+        let package = base.join("bundle/runtimes/rt-test/0.5.71");
         fs::create_dir_all(package.join("lib")).unwrap();
         fs::write(package.join("vis-runtime.json"), "{}").unwrap();
         fs::write(package.join("lib/a.py"), "x = 1\n").unwrap();
         let home = base.join("home");
-        let staged = stage_bundled(&base.join("bundle"), &home, "python").unwrap();
-        let copied = fs::read_to_string(home.join("runtimes/python/0.5.71/lib/a.py"));
+        let staged = stage_bundled(&base.join("bundle"), &home, "rt-test").unwrap();
+        let copied = fs::read_to_string(home.join("runtimes/rt-test/0.5.71/lib/a.py"));
         // A second call keeps the installed version.
-        let again = stage_bundled(&base.join("bundle"), &home, "python").unwrap();
-        let other = stage_bundled(&base.join("bundle"), &home, "../python").unwrap();
-        let leftovers = fs::read_dir(home.join("runtimes/python")).unwrap().count();
+        let again = stage_bundled(&base.join("bundle"), &home, "rt-test").unwrap();
+        let other = stage_bundled(&base.join("bundle"), &home, "../rt-test").unwrap();
+        let leftovers = fs::read_dir(home.join("runtimes/rt-test")).unwrap().count();
         fs::remove_dir_all(&base).unwrap();
         assert!(staged);
         assert_eq!(copied.unwrap(), "x = 1\n");

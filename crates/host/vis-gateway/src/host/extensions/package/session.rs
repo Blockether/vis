@@ -1659,14 +1659,14 @@ mod tests {
     #[test]
     fn a_package_from_another_runtime_version_names_the_repair() {
         // User report: each installed package said only "No such file or directory".
-        let error = approval_gap(io::Error::from(ErrorKind::NotFound), "python");
+        let error = approval_gap(io::Error::from(ErrorKind::NotFound), "rt-test");
         assert!(
             error
                 .to_string()
                 .contains("vis-agent extension sync --trust"),
             "{error}"
         );
-        let other = approval_gap(io::Error::other("Bad receipt."), "python");
+        let other = approval_gap(io::Error::other("Bad receipt."), "rt-test");
         assert_eq!(other.to_string(), "Bad receipt.");
     }
 

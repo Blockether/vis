@@ -4,7 +4,7 @@ The check installs and approves a package with an older release of the runtime, 
 adds the staged release and starts the gateway again. The package must still load: its
 files and grants did not change. A runtime
 release must be original bytes, so give the older release with --older, for example
-~/.vis/runtimes/python/0.5.71.
+~/.vis/runtimes/<runtime>/<version>.
 """
 
 import argparse
