@@ -1,14 +1,32 @@
-# Build output
+# Build output. `target/` is the Cargo target folder of each crate and app.
 target/
 /dist/
 node_modules/
-.expo/
+*.tsbuildinfo
+storybook-static/
+coverage/
 .wrangler/
+.cache/
+
+# Python tools and tests
+.venv/
+.venv-*/
 __pycache__/
 *.pyc
 *.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
 uv.lock
-.cache/
+
+# Model export output of scripts/*-onnx and scripts/qwen3-tts-base
+*.onnx
+*.onnx.data
+*.safetensors
+/scripts/*/onnx/
+/scripts/*/onnx_models/
+/scripts/*/onnx_int8/
+/scripts/*/weights/
 
 # Private signing material
 *.p12
@@ -23,18 +41,27 @@ uv.lock
 .DS_Store
 Thumbs.db
 
-# Local agent state
+# Local agent and index state
 .claude/
-.lead/
+.graphify/
+graphify-out/
+.rift
+
+# Vis state of this project. `.vis/extensions/` holds tracked extensions and fixtures.
+/.vis/config.yml
+/.vis/config.yaml
 /.vis/artifacts/
 /.vis/design/
 /.vis/prompt-audit/
+/.vis/extensions/.*
+/.vis/extensions/*/
+!/.vis/extensions/fixtures/
+/.vis/extensions/*.lock
+# Old copies of the extension folder
+/.vis/extensions.*/
 
 # Large local media
 *.mp4
 *.mov
 # Media inputs of the terminal snapshots are tracked.
 !apps/vis-tui/golden/**/*.mp4
-
-# Call journal of the schema-probe fixture
-/schema-calls.jsonl
