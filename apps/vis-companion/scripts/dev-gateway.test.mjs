@@ -221,21 +221,19 @@ describe('companion web build served by a gateway', () => {
 });
 
 describe('prependHeadScript', () => {
-  it('runs the seed before any other head content', () => {
-    const html = '<!doctype html><html lang="en"><head data-app="vis">\n<meta charset="UTF-8" /><script type="module" src="/assets/index.js"></script></head><body></body></html>';
-
-    expect(prependHeadScript(html, 'seed()')).toBe(
+  it.each([
+    [
+      'before other head content',
+      '<!doctype html><html lang="en"><head data-app="vis">\n<meta charset="UTF-8" /><script type="module" src="/assets/index.js"></script></head><body></body></html>',
       '<!doctype html><html lang="en"><head data-app="vis"><script>seed()</script>\n<meta charset="UTF-8" /><script type="module" src="/assets/index.js"></script></head><body></body></html>',
-    );
-  });
-
-  it('puts the seed first in a page without a head', () => {
-    expect(prependHeadScript('<p>Offline</p>', 'seed()')).toBe('<script>seed()</script><p>Offline</p>');
-  });
-
-  it('matches only the head element, not a header', () => {
-    expect(prependHeadScript('<header>Menu</header><HEAD></HEAD>', 'seed()')).toBe(
+    ],
+    ['first on a page without a head', '<p>Offline</p>', '<script>seed()</script><p>Offline</p>'],
+    [
+      'in the head after a header',
+      '<header>Menu</header><HEAD></HEAD>',
       '<header>Menu</header><HEAD><script>seed()</script></HEAD>',
-    );
+    ],
+  ])('puts the seed %s', (_case, html, expected) => {
+    expect(prependHeadScript(html, 'seed()')).toBe(expected);
   });
 });

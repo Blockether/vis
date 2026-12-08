@@ -18,14 +18,16 @@ spec.loader.exec_module(live)
 class LiveAcceptance(unittest.TestCase):
     def test_the_harness_turns_the_jail_on_unless_the_config_sets_it(self):
         on = "jail:\n  enabled: true\n"
-        self.assertEqual(live.jailed("{}\n"), on)
-        self.assertEqual(live.jailed("providers: []\n"), "providers: []\n" + on)
-        self.assertEqual(
-            live.jailed("jail:\n  filesystem:\n    deny_read: []\nproviders: []\n"),
-            "jail:\n  enabled: true\n  filesystem:\n    deny_read: []\nproviders: []\n",
-        )
+        filesystem = "  filesystem:\n    deny_read: []\nproviders: []\n"
         off = "providers:\n  - id: x\n    enabled: true\njail:\n  enabled: false\n"
-        self.assertEqual(live.jailed(off), off)
+        for config, expected in (
+            ("{}\n", on),
+            ("providers: []\n", "providers: []\n" + on),
+            ("jail:\n" + filesystem, on + filesystem),
+            (off, off),
+        ):
+            with self.subTest(config=config):
+                self.assertEqual(live.jailed(config), expected)
 
     def test_plan_lists_each_preset_without_setup_or_calls(self):
         output = io.StringIO()

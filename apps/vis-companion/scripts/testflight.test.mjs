@@ -17,12 +17,11 @@ describe('linkTargets', () => {
     { id: 'internal', attributes: { isInternalGroup: true, hasAccessToAllBuilds: true } },
   ];
 
-  it('carries the build to every EXTERNAL beta group, named one first', () => {
-    expect(linkTargets(groups, 'public')).toEqual(['public', 'external']);
-  });
-
-  it('never links the named group twice', () => {
-    expect(linkTargets(groups, 'external')).toEqual(['external', 'public']);
+  it.each([
+    ['public', ['public', 'external']],
+    ['external', ['external', 'public']],
+  ])('links each external group once with %s first', (group, expected) => {
+    expect(linkTargets(groups, group)).toEqual(expected);
   });
 
   // Regression: EVERY internal group was skipped, so an internal group created WITHOUT access to
@@ -34,10 +33,6 @@ describe('linkTargets', () => {
       { id: 'team', attributes: { isInternalGroup: true, hasAccessToAllBuilds: false } },
     ];
     expect(linkTargets(withTeam, 'public')).toEqual(['public', 'external', 'team']);
-  });
-
-  it('still leaves out an internal group that already gets every build', () => {
-    expect(linkTargets(groups, 'public')).not.toContain('internal');
   });
 });
 

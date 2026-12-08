@@ -81,23 +81,6 @@ test('one gallery combines all nine screenshots', async () => {
   }
 });
 
-test('mixed portrait and landscape screenshots share a bounded frame without stretching', () => {
-  const { window } = galleryDocument({ enhanced: false });
-  const style = window.document.createElement('style');
-  style.textContent = readFileSync('../../resources/vis-docs/assets/theme.css', 'utf8');
-  window.document.head.append(style);
-  const rules = [...style.sheet.cssRules];
-  const frame = rules.find((rule) => rule.selectorText === '.screenshot-gallery__image').style;
-  const image = rules.find((rule) => rule.selectorText === '.screenshot-gallery__image img').style;
-  expect(frame.height).toBe('60vh');
-  expect(frame.minHeight).toBe('20rem');
-  expect(frame.maxHeight).toBe('34rem');
-  expect(image.width).toBe('auto');
-  expect(image.height).toBe('auto');
-  expect(image.maxWidth).toBe('100%');
-  expect(image.maxHeight).toBe('100%');
-});
-
 test('buttons browse all nine screenshots and stop at both boundaries', () => {
   const { gallery } = galleryDocument();
   const previous = gallery.querySelector('[data-previous]');

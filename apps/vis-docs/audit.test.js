@@ -15,29 +15,20 @@ const lock = {
   },
 };
 
-test('an allowed advisory in a development package passes', () => {
-  expect(findings(report('GHSA-fc5q-39xc-vjpf', 'high'), lock, allowed)).toEqual([]);
-});
+const development = report('GHSA-fc5q-39xc-vjpf', 'high');
+const runtime = report('GHSA-fc5q-39xc-vjpf', 'high', 'node_modules/marked');
+const unlisted = report('GHSA-aaaa-bbbb-cccc', 'critical');
 
-test('a high advisory that is not allowed fails', () => {
-  const audit = report('GHSA-fc5q-39xc-vjpf', 'high');
-  audit.vulnerabilities.marked = report('GHSA-aaaa-bbbb-cccc', 'critical').vulnerabilities.picomatch;
-  expect(findings(audit, lock, allowed)).toEqual([expect.stringContaining('GHSA-aaaa-bbbb-cccc')]);
-});
-
-test('an allowed advisory in a runtime package fails', () => {
-  const problems = findings(report('GHSA-fc5q-39xc-vjpf', 'high', 'node_modules/marked'), lock, allowed);
-  expect(problems).toEqual([expect.stringContaining('only in development packages')]);
-});
-
-test('an allowed advisory that no longer occurs fails, so the exception is removed', () => {
-  expect(findings({ vulnerabilities: {} }, lock, allowed)).toEqual([
-    expect.stringContaining('no longer occurs'),
-  ]);
-});
-
-test('a failed audit request fails', () => {
-  expect(findings({ error: { code: 'ENOTFOUND' } }, lock, allowed)).toEqual([
-    expect.stringContaining('ENOTFOUND'),
-  ]);
+test.each([
+  ['allowed development advisory', development, []],
+  [
+    'unlisted advisory',
+    { vulnerabilities: { ...development.vulnerabilities, marked: unlisted.vulnerabilities.picomatch } },
+    [expect.stringContaining('GHSA-aaaa-bbbb-cccc')],
+  ],
+  ['allowed runtime advisory', runtime, [expect.stringContaining('only in development packages')]],
+  ['unused exception', { vulnerabilities: {} }, [expect.stringContaining('no longer occurs')]],
+  ['failed request', { error: { code: 'ENOTFOUND' } }, [expect.stringContaining('ENOTFOUND')]],
+])('reports audit findings for %s', (_case, audit, expected) => {
+  expect(findings(audit, lock, allowed)).toEqual(expected);
 });

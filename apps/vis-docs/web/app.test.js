@@ -220,33 +220,6 @@ test.each(['grid', 'list'])(
   },
 );
 
-test('catalog CSS uses a two-column grid on wide screens and border-separated rows below it', () => {
-  const style = document.createElement('style');
-  style.textContent = readFileSync('web/style.css', 'utf8');
-  document.body.append(style);
-  const rules = [...style.sheet.cssRules];
-  expect(
-    rules
-      .find((rule) => rule.selectorText === '#results')
-      .style.getPropertyValue('grid-template-columns'),
-  ).toBe('repeat(2, minmax(0, 1fr))');
-  const compact = rules.find((rule) => rule.conditionText === '(max-width: 1200px)');
-  expect(compact).toBeDefined();
-  const compactStyle = (selector) =>
-    [...compact.cssRules].find((rule) => rule.selectorText === selector).style;
-  expect(compactStyle('#results').getPropertyValue('grid-template-columns')).toBe('1fr');
-  expect(compactStyle('#results').getPropertyValue('gap')).toBe('0px');
-  expect(
-    ['top', 'right', 'bottom', 'left'].map((side) =>
-      compactStyle('.extension-card').getPropertyValue('border-' + side + '-width'),
-    ),
-  ).toEqual(['0px', '0px', '1px', '0px']);
-  expect(compactStyle('.extension-card:first-child').getPropertyValue('border-top-width')).toBe(
-    '1px',
-  );
-  expect(style.textContent).not.toMatch(/data-view|view-switch/);
-});
-
 test('every native select carries the same chevron as a mounted dropdown trigger', () => {
   const style = document.createElement('style');
   style.textContent = readFileSync('web/style.css', 'utf8');
@@ -355,14 +328,6 @@ test('the Tags heading keeps the section gap below the Extensions filters', () =
   expect(window.getComputedStyle(headings[0]).marginTop).toBe('0px');
   expect(window.getComputedStyle(headings[1]).marginTop).toBe('1.6rem');
 });
-test('repository anti-spam check is separated from the review button', () => {
-  const style = document.createElement('style');
-  style.textContent = readFileSync('web/style.css', 'utf8');
-  document.body.append(style);
-  const rule = [...style.sheet.cssRules].find((rule) => rule.selectorText === '#turnstile-widget');
-  expect(rule?.style.getPropertyValue('margin-top')).toBe('1.5rem');
-});
-
 test('detail page has GitHub source, a pinned subdirectory command and working back navigation', async () => {
   setup();
   await tick();

@@ -16,31 +16,25 @@ class LinuxExecutable(unittest.TestCase):
         self.proc = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.engine = Path("/tmp/vis test/vis-agent-native")
 
-    def translator(self, argv0, permissions, mapping):
-        (self.proc / "exe").symlink_to(ROSETTA)
-        (self.proc / "cmdline").write_bytes(os.fsencode(argv0) + b"\0gateway\0start\0")
-        (self.proc / "maps").write_bytes(b"555555-555556 " + permissions +
-                                        b" 00001000 00:c7 1708 " + os.fsencode(mapping) + b"\n")
-
     def test_native_uses_the_kernel_executable(self):
         (self.proc / "exe").symlink_to(self.engine)
         self.assertEqual(EXE(self.proc, self.engine), self.engine)
 
-    def test_translated_executable_has_the_exact_guest_path(self):
-        self.translator(self.engine, b"r-xp", self.engine)
-        self.assertEqual(EXE(self.proc, self.engine), self.engine)
-
-    def test_translated_executable_rejects_another_argv0(self):
-        self.translator(self.engine.with_suffix(".old"), b"r-xp", self.engine)
-        self.assertEqual(EXE(self.proc, self.engine), ROSETTA)
-
-    def test_translated_executable_rejects_another_mapping(self):
-        self.translator(self.engine, b"r-xp", self.engine.with_suffix(".old"))
-        self.assertEqual(EXE(self.proc, self.engine), ROSETTA)
-
-    def test_translated_executable_rejects_a_data_mapping(self):
-        self.translator(self.engine, b"r--p", self.engine)
-        self.assertEqual(EXE(self.proc, self.engine), ROSETTA)
+    def test_translated_executable_requires_matching_argv0_and_executable_mapping(self):
+        (self.proc / "exe").symlink_to(ROSETTA)
+        old_engine = self.engine.with_suffix(".old")
+        for case, argv0, permissions, mapping, expected in (
+            ("exact guest path", self.engine, b"r-xp", self.engine, self.engine),
+            ("other argv0", old_engine, b"r-xp", self.engine, ROSETTA),
+            ("other mapping", self.engine, b"r-xp", old_engine, ROSETTA),
+            ("data mapping", self.engine, b"r--p", self.engine, ROSETTA),
+        ):
+            with self.subTest(case=case):
+                (self.proc / "cmdline").write_bytes(os.fsencode(argv0) + b"\0gateway\0start\0")
+                (self.proc / "maps").write_bytes(
+                    b"555555-555556 " + permissions + b" 00001000 00:c7 1708 " + os.fsencode(mapping) + b"\n"
+                )
+                self.assertEqual(EXE(self.proc, self.engine), expected)
 
 
 if __name__ == "__main__":

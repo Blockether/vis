@@ -76,14 +76,13 @@ afterEach(() => {
 });
 
 describe('parseTracks', () => {
-  it('defaults to every tester channel and keeps them in Play order', () => {
-    expect(parseTracks(undefined)).toEqual(['internal', 'alpha', 'beta']);
-    expect(parseTracks([])).toEqual(TESTING_TRACKS);
-    expect(parseTracks('beta,internal')).toEqual(['internal', 'beta']);
-  });
-
-  it('takes a repeated flag, trims it, and drops the duplicates', () => {
-    expect(parseTracks(['internal', ' beta , internal '])).toEqual(['internal', 'beta']);
+  it.each([
+    ['missing flags', undefined, ['internal', 'alpha', 'beta']],
+    ['no flags', [], TESTING_TRACKS],
+    ['tracks in reverse order', 'beta,internal', ['internal', 'beta']],
+    ['repeated flags with whitespace', ['internal', ' beta , internal '], ['internal', 'beta']],
+  ])('returns tracks in Play order for %s', (_case, tracks, expected) => {
+    expect(parseTracks(tracks)).toEqual(expected);
   });
 
   it('refuses a track Play does not have', () => {

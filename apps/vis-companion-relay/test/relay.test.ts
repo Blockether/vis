@@ -220,22 +220,15 @@ describe('minting a grant', () => {
     expect(await mint(env, deps)).not.toBe(await mint(env, deps));
   });
 
-  it('refuses a token that is not shaped like a registration token', async () => {
-    const env = makeEnv();
-    const deps = makeDeps(fakeFetch(ok).fn);
-    for (const token of ['', 'short', `${APPLE_TOKEN}/../../3/device/victim`, 'zz'.repeat(32)]) {
-      const response = await handle(
-        post('/v1/grants', { device_token: token, platform: 'ios' }),
-        env,
-        deps,
-      );
-      expect(response.status).toBe(400);
-    }
-  });
-
-  it('refuses an unknown platform', async () => {
+  it.each([
+    ['empty token', '', 'ios'],
+    ['short token', 'short', 'ios'],
+    ['token with path separators', `${APPLE_TOKEN}/../../3/device/victim`, 'ios'],
+    ['non-hexadecimal token', 'zz'.repeat(32), 'ios'],
+    ['unknown platform', APPLE_TOKEN, 'windows'],
+  ])('refuses a grant request with %s', async (_case, device_token, platform) => {
     const response = await handle(
-      post('/v1/grants', { device_token: APPLE_TOKEN, platform: 'windows' }),
+      post('/v1/grants', { device_token, platform }),
       makeEnv(),
       makeDeps(fakeFetch(ok).fn),
     );

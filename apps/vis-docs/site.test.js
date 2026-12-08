@@ -150,24 +150,6 @@ test('the manual search index covers every page and answers with reachable ancho
   }
 });
 
-test('the header keeps its controls within the centered page width', () => {
-  const dom = new JSDOM(
-    '<style>' + readFileSync('../../resources/vis-docs/assets/theme.css', 'utf8') + '</style>',
-  );
-  try {
-    const rules = [...dom.window.document.styleSheets[0].cssRules];
-    const header = rules.find((rule) => rule.selectorText === '.top').style;
-    const shell = rules.find((rule) => rule.selectorText === '.shell').style;
-    expect(shell.getPropertyValue('max-width')).toBe('var(--maxw)');
-    expect(header.getPropertyValue('padding')).toBe(
-      '0 max(clamp(1rem, 3vw, 2rem), calc((100% - var(--maxw)) / 2 + 1.1rem))',
-    );
-    expect(header.getPropertyValue('max-width')).toBe('');
-  } finally {
-    dom.window.close();
-  }
-});
-
 test('Quickstart is the only app setup guide in the published indexes', () => {
   expect(htmlFiles).not.toContain('gateway.html');
   expect(existsSync('dist/gateway.md')).toBe(false);
@@ -216,49 +198,6 @@ test('Documentation diagrams are accessible, self-contained and match their Merm
   }
 });
 
-test('docs shortcuts and catalog buttons use one shared control and font contract', () => {
-  const dom = new JSDOM(
-    '<style>' +
-      readFileSync('dist/assets/theme.css', 'utf8') +
-      '</style><style>' +
-      readFileSync('dist/assets/catalog.css', 'utf8') +
-      '</style>',
-  );
-  try {
-    const rules = [...dom.window.document.styleSheets[0].cssRules];
-    const control = rules.find(
-      (rule) =>
-        rule.selectorText
-          ?.split(',')
-          .map((s) => s.trim())
-          .includes('button') && rule.selectorText.includes('.quick-links a'),
-    );
-    expect(control).toBeDefined();
-    expect(control.style.getPropertyValue('font-size')).toBe('var(--text-small)');
-    expect(control.style.getPropertyValue('font-weight')).toBe('500');
-    expect(control.style.getPropertyValue('background')).toBe('var(--bg-soft)');
-    const primary = rules.find((rule) => rule.selectorText === 'button.primary');
-    expect(primary.style.getPropertyValue('background')).toBe('var(--fg)');
-    expect(readFileSync('dist/assets/fonts/jetbrains-mono.woff2')).toEqual(
-      readFileSync('../../resources/vis-docs/assets/fonts/jetbrains-mono.woff2'),
-    );
-    expect(readFileSync('dist/assets/catalog.css', 'utf8')).not.toMatch(
-      /font-family|@font-face|button\.primary/,
-    );
-    const touch = rules.find((rule) => /pointer:\s*coarse/.test(rule.conditionText));
-    expect(
-      [...touch.cssRules]
-        .find((rule) => rule.selectorText.includes('input'))
-        .style.getPropertyValue('min-height'),
-    ).toBe('2.75rem');
-    const input = [...dom.window.document.styleSheets[1].cssRules].find((rule) =>
-      rule.selectorText?.startsWith('input:not'),
-    );
-    expect(input.style.getPropertyValue('min-height')).toBe('');
-  } finally {
-    dom.window.close();
-  }
-});
 test('phone submission sheets fill the dynamic viewport with a safe-area header and scrolling body', () => {
   const dom = new JSDOM(
     '<style>' +

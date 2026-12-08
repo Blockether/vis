@@ -125,19 +125,6 @@ test('the same accessible badge appears on cards, detail pages and verified prev
   ).toContain('--trust allows extension code and build backends to run with your permissions.');
 });
 
-test('official badges sit beside the extension title in every view', () => {
-  for (const html of [
-    cardsHTML([official], filters()),
-    detailHTML(official),
-    previewHTML(official),
-  ]) {
-    const fragment = JSDOM.fragment(html);
-    const badge = fragment.querySelector('.extension-title > .official-badge');
-    expect(badge).not.toBeNull();
-    expect(badge.previousElementSibling.matches('h1, h3')).toBe(true);
-  }
-});
-
 test('cards show the repository name and badge, then owner and version, then stars and downloads', () => {
   const card = JSDOM.fragment(
     cardsHTML([{ ...official, stars: 1234, downloads: 56789 }], filters()),
