@@ -11,6 +11,8 @@ import tempfile
 from threading import Event
 from time import sleep
 
+from session_history import History
+
 LIVE = runpy.run_path(str(Path(__file__).with_name("live-providers.py")))
 PROVIDER = importlib.import_module("provider")
 RUNTIME = "python"
@@ -546,6 +548,7 @@ def main():
     mode.add_argument("--question", action="store_true", help="Answer a child question after suspension.")
     mode.add_argument("--leader-terminal", action="store_true", help="Test leader stop and failure only.")
     mode.add_argument("--task-continuity", action="store_true", help="Read the same Task in a later turn.")
+    mode.add_argument("--read-session", action="store_true", help="Read saved history as a leader and subagent.")
     args = parser.parse_args()
     if args.task_continuity and not args.package:
         parser.error("The Task proof requires --package.")
@@ -560,7 +563,11 @@ def main():
     sent = set()
     parent_started, child_started, advance, corrected, child_done = (Event() for _ in range(5))
 
+    history = History()
+
     def chat(body):
+        if args.read_session:
+            return history.reply(body, tool)
         if args.task_continuity:
             return task_continuity(body, sent, release)
         if args.answer_gate or args.question:
@@ -595,6 +602,10 @@ def main():
             shutil.copytree(args.package, state / "runtimes" / RUNTIME / args.package.name, symlinks=True)
         with LIVE["gateway"](args, state, root / "user", reuse=args.text_only,
                              extra_env={"VIS_GATEWAY_RESOURCES": str(args.resources)}) as host:
+            if args.read_session:
+                history.check(host, project_dir, session, start, completed)
+                print("The leader and subagent read saved history in a jailed session worker.")
+                return
             if args.answer_gate or args.question:
                 try:
                     check_answer_gate(host, project_dir, args.question, parent_started, child_started,
