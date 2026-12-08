@@ -8,6 +8,7 @@ pub(crate) mod fixture;
 pub(crate) mod goals;
 mod host_commands;
 mod media;
+mod pressure;
 mod restart;
 mod title;
 pub(crate) mod usage;
@@ -538,7 +539,17 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             } else {
                 (None, None)
             };
+            let previous = this.0.store.session_utilization(sid.clone()).await;
+            let measured = match previous {
+                Ok(snapshot) => snapshot.and_then(|v| v.get("latest_measured_input_tokens")?.as_u64()),
+                Err(error) => {
+                    store_warning("load session utilization", error);
+                    None
+                }
+            };
             let policy = TurnPolicy {
+                turn_position: turn.position.unwrap_or(1),
+                measured: Cell::new(measured),
                 host: this.clone(),
                 state: state.clone(),
                 sid: sid.clone(),
@@ -960,6 +971,10 @@ fn queue_unavailable() -> ApiError {
         "queue-unavailable",
         "Vis could not save the queued turn. Try again.",
     )
+}
+
+fn store_warning(operation: &str, error: vis_core::store::StoreError) {
+    eprintln!("Cannot {operation}: {error:?}");
 }
 
 fn run_error(_: RunError) -> ApiError {
@@ -1746,6 +1761,8 @@ impl RuntimePrompt {
 }
 
 struct TurnPolicy {
+    turn_position: u64,
+    measured: Cell<Option<u64>>,
     host: NativeTurns,
     state: Rc<Mutex<Session>>,
     sid: String,
@@ -1886,6 +1903,7 @@ impl driver::Policy for TurnPolicy {
             prior.project(&mut request.request_mut().messages, ledger);
         }
         goals::project(self, request);
+        self.project_pressure(request);
         let notice = self
             .budget
             .get()
@@ -1920,21 +1938,10 @@ impl driver::Policy for TurnPolicy {
         reply: &canonical::FinalResponse,
     ) {
         if let Some(tokens) = reply.usage.as_ref() {
-            use vis_engine::context::{self, Limits};
             let route = reply.route.as_ref().or(request.route.as_ref());
-            let budget = context::context_budget(
-                route.map_or(request.request.model.as_str(), |route| route.model.as_str()),
-                Limits {
-                    routed: route
-                        .and_then(|route| self.host.0.factories.input_limit(route, request)),
-                    caller: request
-                        .extra_body
-                        .as_ref()
-                        .and_then(|body| body.get("max_context_tokens")),
-                    served: [None, None],
-                    selected: [None, None],
-                },
-            );
+            let budget = self.context_budget(request, route);
+            self.record_pressure(&request.run, budget, tokens.input)
+                .await;
             let now = self.host.wall_ms();
             let mut slot = self.state.lock().await;
             let mut fields = usage::health(
@@ -2003,7 +2010,7 @@ impl driver::Policy for TurnPolicy {
                 )
                 .await
         {
-            eprintln!("Cannot save the provider prefix checkpoint: {error:?}");
+            store_warning("save the provider prefix checkpoint", error);
         }
     }
 

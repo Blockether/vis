@@ -44,6 +44,7 @@ pub(super) struct Step {
 
 #[derive(Default)]
 pub(super) struct Script {
+    measured: Cell<Option<u64>>,
     pub(super) steps: RefCell<VecDeque<Step>>,
     pub(super) calls: RefCell<Vec<CallRequest>>,
     pub(super) release: Notify,
@@ -110,6 +111,10 @@ impl Provider for Model {
             }
             let reply = FinalResponse {
                 parts: vec![Content::Text { text: step.text }.into()],
+                usage: self.0.measured.get().map(|input| canonical::Usage {
+                    input,
+                    ..Default::default()
+                }),
                 finish: Some(canonical::FinishReason::Stop),
                 ..FinalResponse::default()
             };
@@ -136,6 +141,10 @@ pub(super) struct Scripted {
     pub(super) titles: bool,
 }
 impl Factories for Scripted {
+    fn input_limit(&self, _: &Route, _: &CallRequest) -> Option<i64> {
+        self.script.measured.get().map(|_| 1000)
+    }
+
     fn build<'a>(
         &'a self,
         _: &'a SessionFacts,
@@ -157,7 +166,18 @@ impl Factories for Scripted {
                 }),
                 source_key: String::new(),
                 language: None,
-                runtime_prompt: None,
+                runtime_prompt: self.script.measured.get().map(|_| RuntimePrompt {
+                    runtime: Runtime {
+                        presentation: prompt::Presentation {
+                            fold_call: Some("session.fold({scope})".into()),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                    input: Default::default(),
+                    live: Rc::default(),
+                    folds: Rc::default(),
+                }),
                 limits: vis_engine::limits::TurnLimits::default(),
             })
         })
@@ -341,6 +361,65 @@ pub(super) fn run<F: Future<Output = ()>>(test: F) {
         .build()
         .unwrap()
         .block_on(tokio::task::LocalSet::new().run_until(test));
+}
+
+#[test]
+fn the_next_model_request_sees_measured_fold_pressure_until_it_clears() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "{}",
+        )
+        .await;
+        let sid = h.session(Some("pressure")).await;
+        for (used, expected) in [
+            (675, None),
+            (675, Some("FOLD SOON")),
+            (810, Some("FOLD SOON")),
+            (910, Some("FOLD NOW")),
+            (300, Some("ACTION REQUIRED")),
+            (300, None),
+        ] {
+            script.measured.set(Some(used));
+            script.reply("done");
+            let turn = h.submit(&sid, json!({"request":"next"})).await;
+            let tid = turn["turn_id"].as_str().unwrap();
+            h.until(async || status(&h, &sid, tid).await == "completed")
+                .await;
+            let calls = script.calls.borrow();
+            let request = &calls.last().unwrap().request;
+            let hints: Vec<_> = request
+                .messages
+                .iter()
+                .flat_map(|m| &m.parts)
+                .filter_map(|p| match &p.content {
+                    Content::Text { text } if text.contains("compaction budget.") => {
+                        Some(text.as_str())
+                    }
+                    _ => None,
+                })
+                .collect();
+            if let Some(expected) = expected {
+                assert_eq!(hints.len(), 1);
+                assert!(hints[0].starts_with(expected), "{hints:?}");
+                let prior = calls.len() - 1;
+                assert!(
+                    hints[0].contains(&format!("session.fold(\"-t{prior}\")")),
+                    "{hints:?}"
+                );
+            } else {
+                assert!(hints.is_empty(), "{hints:?}");
+            }
+        }
+        h.stop().await;
+    });
 }
 
 #[test]
