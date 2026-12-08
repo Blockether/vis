@@ -218,6 +218,10 @@ fn real_session_package_reaps_the_worker_after_cancel_and_stop() {
 }
 
 fn wait<T>(future: impl Future<Output = T>) -> T {
+    wait_for(future, Duration::from_secs(30))
+}
+
+fn wait_for<T>(future: impl Future<Output = T>, timeout: Duration) -> T {
     struct TestWake(thread::Thread);
     impl Wake for TestWake {
         fn wake(self: Arc<Self>) {
@@ -227,7 +231,7 @@ fn wait<T>(future: impl Future<Output = T>) -> T {
     let mut future = std::pin::pin!(future);
     let waker = Waker::from(Arc::new(TestWake(thread::current())));
     let mut context = Context::from_waker(&waker);
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + timeout;
     loop {
         if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
             return value;
@@ -235,4 +239,84 @@ fn wait<T>(future: impl Future<Output = T>) -> T {
         assert!(Instant::now() < deadline, "worker request timed out");
         thread::park_timeout(deadline.saturating_duration_since(Instant::now()));
     }
+}
+
+#[test]
+#[ignore = "needs an installed Python worker and about 90 seconds of Council polling"]
+fn python_council_watch_survives_more_than_4096_frames() {
+    struct Watch(AtomicU32);
+    impl HostCalls for Watch {
+        fn call(&self, req: HostRequest, _: CallbackCancel) -> Result<HostResult, HostFailure> {
+            let value = match req.tool.as_str() {
+                "council.changed" => json!({"__vis_host_task__":{
+                    "id":"watch", "name":"council.changed()", "restore_key":"ticket"}}),
+                "session.council_task_operation" => {
+                    let args = req.arguments.kwargs.ok_or(HostFailure)?;
+                    let value = match args["operation"].as_str() {
+                        Some("await") if self.0.fetch_add(1, Ordering::Relaxed) < 4100 => {
+                            json!({"state":"running"})
+                        }
+                        Some("await") => json!({"state":"succeeded","value":"done"}),
+                        Some("ack") => json!(true),
+                        _ => return Err(HostFailure),
+                    };
+                    json!([value])
+                }
+                _ => return Err(HostFailure),
+            };
+            Ok(HostResult::Value { value })
+        }
+    }
+
+    let path = env::var_os("VIS_TEST_SESSION_PACKAGE").expect("Set the Python worker path");
+    let package = Arc::new(Package::read_at(Path::new(&path), Target::host().unwrap()).unwrap());
+    let descriptor = package.descriptor().clone();
+    let temp = Temp::new();
+    let host = Arc::new(Watch(AtomicU32::new(0)));
+    let runtime = PackageRuntime::new(
+        package,
+        temp.0.clone(),
+        temp.0.clone(),
+        Arc::new(TestLauncher(Arc::default(), Arc::default())),
+        host.clone(),
+        Namespace("test-session".into()),
+    );
+    let worker = wait(runtime.start(descriptor, Role::Session)).unwrap();
+    wait(worker.hello(runtime::Hello {
+        role: Role::Session,
+        protocol_version: runtime::PROTOCOL_VERSION,
+        limits: Default::default(),
+    }))
+    .unwrap();
+    let binding = |name: &str, fields: &[&str]| ToolBinding {
+        tool: name.into(),
+        contract: runtime::Object::from_iter([(
+            "parameters".into(),
+            json!(
+                fields
+                    .iter()
+                    .map(|field| json!({"name":field, "required":*field != "after"}))
+                    .collect::<Vec<_>>()
+            ),
+        )]),
+        summary: name.into(),
+        public_contract: None,
+    };
+    wait(worker.request(Operation::BindTools {
+        add: vec![
+            binding("council.changed", &["after"]),
+            binding("session.council_task_operation", &["operation", "requests"]),
+        ],
+        remove: vec![],
+    }))
+    .unwrap();
+    let answer = wait_for(worker.eval(runtime::Eval {
+        block: "watch".into(),
+        source: "import asyncio\nawait asyncio.wait_for(council.changed(), timeout=900)\nprint('finished')".into(),
+        limits: Default::default(),
+    }), Duration::from_secs(180)).unwrap();
+    assert!(answer.error.is_none(), "{:?}", answer.error);
+    assert_eq!(answer.stdout, "finished\n");
+    assert!(host.0.load(Ordering::Relaxed) > 4096);
+    wait(worker.stop()).unwrap();
 }
