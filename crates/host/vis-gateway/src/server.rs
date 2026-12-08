@@ -160,10 +160,11 @@ impl SessionHost for NativeSessionHost {
     ))]
     fn prompt(
         &self,
-        id: String,
+        facts: vis_core::store::SessionFacts,
         opts: vis_core::services::PromptOptions,
-    ) -> ApiFuture<'_, Option<Value>> {
+    ) -> ApiFuture<'_, Option<vis_core::services::PromptReply>> {
         Box::pin(async move {
+            let started = Instant::now();
             let host = self.runtime.as_ref().ok_or_else(|| {
                 vis_core::ApiError::new(
                     503,
@@ -171,8 +172,23 @@ impl SessionHost for NativeSessionHost {
                     "Select an available session runtime.",
                 )
             })?;
-            host.inspect_prompt(id, opts).await
+            let json = host.inspect_prompt(facts, opts).await?;
+            let micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+            Ok(json.map(|json| vis_core::services::PromptReply { json, micros }))
         })
+    }
+
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+    ))]
+    fn warm_prompt(&self, session: &vis_core::store::SessionFacts) {
+        if let Some(runtime) = &self.runtime {
+            runtime.warm_prompt(session.clone());
+        }
     }
 
     fn release_session(&self, id: String) -> LocalBoxFuture<'_, ()> {

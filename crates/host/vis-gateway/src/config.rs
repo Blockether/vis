@@ -83,9 +83,11 @@ impl ConfigFiles for NativeConfigFiles {
 
     fn write(&self, paths: ConfigPaths, expected: FileSet, edit: FileEdit) -> ConfigFuture<'_, ()> {
         Box::pin(async move {
-            tokio::task::spawn_blocking(move || write(&paths, expected, edit))
+            let written = tokio::task::spawn_blocking(move || write(&paths, expected, edit))
                 .await
-                .map_err(|_| ConfigError::Io)?
+                .map_err(|_| ConfigError::Io)?;
+            crate::host::prompt_watch::bump();
+            written
         })
     }
 

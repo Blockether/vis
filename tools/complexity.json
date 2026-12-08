@@ -26,7 +26,7 @@
   },
   "vis-core": {
     "files": 103,
-    "loc": 31537,
+    "loc": 31555,
     "branches": 6310
   },
   "vis-engine": {
@@ -40,9 +40,9 @@
     "branches": 565
   },
   "vis-gateway": {
-    "files": 154,
-    "loc": 49636,
-    "branches": 9460
+    "files": 157,
+    "loc": 50151,
+    "branches": 9518
   },
   "vis-guest": {
     "files": 43,
@@ -101,12 +101,12 @@
   },
   "vis-tools": {
     "files": 37,
-    "loc": 11661,
-    "branches": 2213
+    "loc": 11659,
+    "branches": 2214
   },
   "xtask": {
     "files": 18,
-    "loc": 5176,
+    "loc": 5175,
     "branches": 1078
   }
 }

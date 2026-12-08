@@ -744,7 +744,7 @@ impl Store for NativeStore {
         })
     }
     fn project_patch(&self, id: String, patch: ProjectPatch) -> StoreFuture<'_, Option<Project>> {
-        self.call(move |w| {
+        changed(self.call(move |w| {
             Ok(w.db
                 .project_update(
                     &id,
@@ -757,13 +757,13 @@ impl Store for NativeStore {
                     },
                 )?
                 .map(project))
-        })
+        }))
     }
     fn project_delete(&self, id: String) -> StoreFuture<'_, ()> {
-        self.call(move |w| {
+        changed(self.call(move |w| {
             w.db.project_delete(&id)?;
             Ok(())
-        })
+        }))
     }
     fn project_members(&self, id: String) -> StoreFuture<'_, Vec<String>> {
         self.call(move |w| w.db.project_session_ids(&id))
@@ -798,20 +798,20 @@ impl Store for NativeStore {
         })
     }
     fn group_patch(&self, id: String, patch: GroupPatch) -> StoreFuture<'_, Option<Group>> {
-        self.call(move |w| {
+        changed(self.call(move |w| {
             let patch = db::GroupPatch {
                 name: patch.name,
                 color: patch.color,
                 archived: patch.archived,
             };
             Ok(w.db.group_update(&id, &patch)?.map(group))
-        })
+        }))
     }
     fn group_members(&self, id: String) -> StoreFuture<'_, Vec<String>> {
         self.call(move |w| w.db.group_session_ids(&id))
     }
     fn group_delete(&self, id: String, delete_sessions: bool) -> StoreFuture<'_, GroupDeletion> {
-        self.call(move |w| {
+        changed(self.call(move |w| {
             let members = w.db.group_session_ids(&id)?;
             let mut deletion = GroupDeletion {
                 group_id: id.clone(),
@@ -829,7 +829,7 @@ impl Store for NativeStore {
             }
             w.db.group_delete(&id)?;
             Ok(deletion)
-        })
+        }))
     }
     fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
         self.call(move |w| session(&*w.db, &id))
@@ -1211,7 +1211,7 @@ impl Store for NativeStore {
         expected: Settings,
         changes: SettingChanges,
     ) -> StoreFuture<'_, Settings> {
-        self.call(move |w| {
+        changed(self.call(move |w| {
             if let Some((scope, id)) = scoped(&owner) {
                 return w.db.edit_scoped_settings(scope, id, &mut |s| {
                     if *s != expected {
@@ -1223,7 +1223,7 @@ impl Store for NativeStore {
             Err(db::Error::Invalid(
                 "Global and project settings use config files.",
             ))
-        })
+        }))
     }
     fn release_leases(&self, ids: Vec<String>) -> LocalBoxFuture<'_, ()> {
         Box::pin(async move {
@@ -1236,6 +1236,16 @@ impl Store for NativeStore {
                 .await;
         })
     }
+}
+
+/// A write that can change the prompt of a session makes the kept prompt parts
+/// old when it ends.
+fn changed<'a, T: 'a>(work: StoreFuture<'a, T>) -> StoreFuture<'a, T> {
+    Box::pin(async move {
+        let out = work.await;
+        crate::host::prompt_watch::bump();
+        out
+    })
 }
 
 #[cfg(test)]

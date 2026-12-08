@@ -181,6 +181,14 @@ pub struct PromptOptions {
     pub interactive: Option<bool>,
 }
 
+/// A rendered session prompt as JSON bytes, and the time in microseconds that
+/// the host took to build it.
+#[derive(Clone, Debug)]
+pub struct PromptReply {
+    pub json: Rc<[u8]>,
+    pub micros: u64,
+}
+
 /// One page of the log files of a session, for `read_session(view="logs")`. Without `log`
 /// the page lists the files. With `log` it is text of that file, and `offset` and `limit`
 /// count bytes.
@@ -241,11 +249,20 @@ pub trait SessionHost {
         })
     }
 
+    /// Build the prompt inputs of a new session in the background.
+    /// Never fail and never delay the caller.
+    fn warm_prompt(&self, _session: &SessionFacts) {}
+
     fn prepare(&self, session: NewSession) -> ApiFuture<'_, NewSession> {
         Box::pin(async { Ok(session) })
     }
 
-    fn prompt(&self, _id: String, _opts: PromptOptions) -> ApiFuture<'_, Option<Value>> {
+    /// The session prompt as JSON bytes.
+    fn prompt(
+        &self,
+        _facts: SessionFacts,
+        _opts: PromptOptions,
+    ) -> ApiFuture<'_, Option<PromptReply>> {
         Box::pin(async {
             Err(ApiError::new(
                 503,

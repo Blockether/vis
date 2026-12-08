@@ -10,6 +10,7 @@ mod egress;
 mod extension_scope;
 mod format;
 mod migration;
+mod prompt_cache;
 mod prompt_inspector;
 #[cfg(test)]
 mod proof;
@@ -101,6 +102,7 @@ pub(crate) struct Installed {
     extension_scopes: extension_scope::Scopes,
     /// The skill view of each session that its worker shares.
     skill_gates: RefCell<BTreeMap<String, vis_tools::native::SkillGate>>,
+    prompt_cache: prompt_cache::Cache,
 }
 
 type Tool = (
@@ -139,6 +141,7 @@ impl Installed {
             automation_runtimes: Default::default(),
             extension_reload: Default::default(),
             extension_scopes: Default::default(),
+            prompt_cache: Default::default(),
         }
     }
 
@@ -146,11 +149,13 @@ impl Installed {
         let previous = self.gateway.replace(Rc::downgrade(gateway));
         if previous.strong_count() == 0 {
             self.schedule_scope_reaper();
+            self.start_prompt_warmer();
         }
     }
 
     pub(crate) fn release_session(&self, id: &str) {
         self.retained.release(id);
+        self.prompt_cache.release(id);
         self.shells.release(|(_, session)| session == id);
         super::extensions::release_worker_views(id);
     }
@@ -162,6 +167,7 @@ impl Installed {
         Box::pin(async move {
             use super::extensions::directories;
             let _load = self.extension_reload.lock().await;
+            crate::host::prompt_watch::bump();
             let failed = || {
                 ApiError::new(
                     503,
@@ -237,6 +243,7 @@ impl Installed {
                 report.failed += failed_count as u64;
                 report.scopes.push(json!({"scope":scope,"dirs":[path],"loaded":loaded.len(),"failed":failed_count,"extensions":loaded}));
             }
+            crate::host::prompt_watch::bump();
             Ok(report)
         })
     }
@@ -632,11 +639,11 @@ impl Installed {
         let (mut definition, source_key, language, prompt) =
             package_tool(package.descriptor()).ok_or_else(|| runtime_unavailable(id))?;
         let gateway = self.gateway.borrow().clone();
-        let guides = self.builtin_guides(&gateway, facts).await;
+        let base = self.prompt_base(facts).await?;
         let (lease, prior) = self.retained.checkout(&facts.session.id);
         // A block run without a turn uses the kept worker too. Each run saves the state.
         let prior = prior.filter(|_| migration.is_none());
-        let sources = self.prompt_sources(facts).await?;
+        let sources = base.sources;
         let catalog = if package.descriptor().roles.contains(&Role::Extension) {
             self.extension_scope(
                 &facts.session.id,
@@ -699,9 +706,9 @@ impl Installed {
         if let Some(pin) = migration {
             lazy.migrate(id, &pin).await?;
         }
-        let (mut input, standing) = self.prompt_input(facts, sources, projects).await?;
+        let (base, mut input, standing) = self.prompt_parts(facts, &projects).await?;
         input.extensions = prompts;
-        guides.add(&mut input, &prompt, &standing, false);
+        base.guides.add(&mut input, &prompt, &standing, false);
         prompt_inspector::apply_standing(&mut input, &standing, &prompt);
         let mut active = self.active_prompts.borrow_mut();
         active.retain(|_, entry| entry.strong_count() != 0);

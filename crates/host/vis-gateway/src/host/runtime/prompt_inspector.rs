@@ -1,12 +1,13 @@
 //! Inspect the installed runtime's prompt without starting a worker or model.
 
-use super::{Installed, can_run, package_tool, tokenizer};
+use super::{Installed, can_run, package_tool, prompt_cache, tokenizer};
 use serde_json::Value;
 use std::{
     collections::BTreeSet,
     fs::File,
     io::Read,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 use vis_config::{Config, ConfigSources, SESSION_SOURCES};
 use vis_core::{
@@ -150,14 +151,13 @@ impl Installed {
         Some(tokenizer::loader(self.tokenizer.clone(), asset))
     }
 
+    /// The session prompt as JSON bytes. Equal inputs give the kept bytes.
     pub(crate) async fn inspect_prompt(
         &self,
-        id: String,
+        facts: SessionFacts,
         opts: PromptOptions,
-    ) -> Result<Option<Value>, ApiError> {
-        let Some(facts) = self.store.session_get(id.clone()).await? else {
-            return Ok(None);
-        };
+    ) -> Result<Option<Rc<[u8]>>, ApiError> {
+        let id = facts.session.id.clone();
         let own = facts.session.runtime_id.clone();
         let requested = opts
             .runtime
@@ -173,7 +173,7 @@ impl Installed {
         if own == requested
             && let Some(pin) = &facts.session.runtime_artifact_digest
         {
-            let (package, _) = self.select_pin(&own, pin).await?;
+            let package = self.inspected_pin(&own, pin).await?;
             packages.retain(|p| p.descriptor().id != own);
             packages.push(package);
         }
@@ -189,16 +189,19 @@ impl Installed {
             let message = format!("Unknown prompt audience: {other}");
             return Err(ApiError::new(400, "invalid-audience", &message).public(message));
         }
-        let sources = self.prompt_sources(&facts).await?;
+        let base = self.prompt_base(&facts).await?;
         let root = facts.root.as_deref().map(Path::new);
         let catalog = packages
             .iter()
             .find(|p| p.descriptor().id == requested)
-            .and_then(|p| self.extension_scopes.admitted(&id, root, sources, p.root()));
+            .and_then(|p| {
+                self.extension_scopes
+                    .admitted(&id, root, base.sources, p.root())
+            });
         let projects = catalog
             .as_ref()
             .map_or_else(Vec::new, |c| c.workers.guidance_roots.clone());
-        let (mut rendered, standing) = self.prompt_input(&facts, sources, projects).await?;
+        let (base, mut rendered, standing) = self.prompt_parts(&facts, &projects).await?;
         if let Some(catalog) = catalog {
             rendered.extensions = catalog
                 .prompts
@@ -217,48 +220,58 @@ impl Installed {
             audience,
             interactive: opts.interactive,
         };
-        let gateway = self.gateway.borrow().clone();
-        let guides = self.builtin_guides(&gateway, &facts).await;
-        let asset = self.resources.as_ref().map(|p| p.join(tokenizer::ASSET));
-        let tokenizer = self.tokenizer.clone();
         let default_interactive = facts.session.channel != "cli";
         rendered.overrides.caller =
             vis_engine::goal::inspected_prompt(default_interactive, facts.session.goal.as_ref())
                 .map(str::to_owned);
-        crate::host::spawn_blocking(move || {
-            let mut variants: Vec<_> = packages
-                .iter()
-                .filter_map(|p| {
-                    package_tool(p.descriptor()).map(|(_, _, _, mut runtime)| {
-                        if runtime.id == own
-                            && let Some(live) = &live
-                        {
-                            runtime.sandbox_body.clone_from(live);
-                        }
-                        let mut input = rendered.clone();
-                        guides.add(
-                            &mut input,
-                            &runtime,
-                            &standing,
-                            query.audience.as_deref() == Some("subagent"),
-                        );
-                        apply_standing(&mut input, &standing, &runtime);
-                        (runtime, input)
-                    })
-                })
-                .collect();
-            variants.sort_unstable_by(|(a, _), (b, _)| a.id.cmp(&b.id));
+        let subagent = query.audience.as_deref() == Some("subagent");
+        let mut variants: Vec<_> = packages
+            .iter()
+            .filter_map(|p| package_tool(p.descriptor()))
+            .map(|(_, _, _, mut runtime)| {
+                if let Some(live) = live.as_ref().filter(|_| runtime.id == own) {
+                    runtime.sandbox_body.clone_from(live);
+                }
+                let mut input = rendered.clone();
+                base.guides.add(&mut input, &runtime, &standing, subagent);
+                apply_standing(&mut input, &standing, &runtime);
+                (runtime, input)
+            })
+            .collect();
+        variants.sort_unstable_by(|(a, _), (b, _)| a.id.cmp(&b.id));
+        let inputs = prompt_cache::Rendered {
+            query,
+            own,
+            interactive: default_interactive,
+            variants,
+        };
+        if let Some(bytes) = self.prompt_cache.rendered(&id, &inputs) {
+            return Ok(Some(bytes));
+        }
+        let asset = self.resources.as_ref().map(|p| p.join(tokenizer::ASSET));
+        let tokenizer = self.tokenizer.clone();
+        let (inputs, bytes) = crate::host::spawn_blocking(move || {
             let tokenizer = asset.and_then(|asset| tokenizer::cached(&tokenizer, &asset));
             let tokenizer: &dyn TokenizerPort = tokenizer
                 .as_deref()
                 .map(|t| t as &dyn TokenizerPort)
                 .unwrap_or(&MissingTokenizer);
-            prompt::session_prompt(&query, &own, default_interactive, &variants, tokenizer)
-                .map(Some)
-                .map_err(api_error)
+            let bytes = prompt::session_prompt(
+                &inputs.query,
+                &inputs.own,
+                inputs.interactive,
+                &inputs.variants,
+                tokenizer,
+            )
+            .map_err(api_error)
+            .map(|value| vis_codec::wire::canonical_json_str(&value).into_bytes());
+            (inputs, bytes)
         })
         .await
-        .map_err(|_| ApiError::new(500, "internal-error", "Cannot render the session prompt."))?
+        .map_err(|_| ApiError::new(500, "internal-error", "Cannot render the session prompt."))?;
+        let bytes: Rc<[u8]> = bytes?.into();
+        self.prompt_cache.keep_rendered(&id, inputs, bytes.clone());
+        Ok(Some(bytes))
     }
 
     pub(super) async fn prompt_sources(
@@ -272,14 +285,14 @@ impl Installed {
         Ok(ConfigSources::from_saved(settings.get(SESSION_SOURCES)))
     }
 
-    pub(super) async fn prompt_input(
+    /// The guidance, the overrides and the other roots of a session prompt,
+    /// with the file scope and policy to index the extension projects.
+    pub(super) async fn prompt_guidance(
         &self,
         facts: &SessionFacts,
         sources: ConfigSources,
-        projects: Vec<PathBuf>,
-    ) -> Result<(prompt::PromptInput, context::Fields), ApiError> {
+    ) -> Result<(prompt::PromptInput, Option<FileView>), ApiError> {
         let id = &facts.session.id;
-        let snapshot = self.store.session_context(id.clone()).await?;
         let mut paths = self.configuration.paths.clone();
         paths.root = facts.root.clone();
         let configured = Config::read(self.configuration.files.clone(), paths.clone(), sources)
@@ -296,35 +309,33 @@ impl Installed {
         crate::host::spawn_blocking(move || {
             let root = paths.root.as_deref().map(Path::new);
             let home = Path::new(&paths.home);
-            let standing = snapshot
-                .as_ref()
-                .and_then(Value::as_object)
-                .map(|raw| context::standing_context(&context::session_view(raw)));
             let mut input = prompt_input(home, root, configured.as_ref());
             input.guidance = guidance(
                 sources.global.then_some(home),
                 root.filter(|_| sources.project),
             );
-            if let Some(grant) = grant {
+            let files = grant.map(|grant| {
                 let policy = grant.live.policy();
                 input.added_roots = guidance_index(
                     &grant.scope,
                     &policy,
                     policy.read_write.iter().chain(&policy.read_only),
                 );
-                input.extension_projects = guidance_index(&grant.scope, &policy, projects.iter());
                 input.root_inventory = root_inventory(
                     &grant.scope,
                     policy.read_write.iter().chain(&policy.read_only),
                 );
-            }
-            input.standing_baseline = standing.clone();
-            (input, standing.unwrap_or_default())
+                (grant.scope, policy)
+            });
+            (input, files)
         })
         .await
         .map_err(|_| ApiError::new(500, "internal-error", "Cannot read prompt guidance."))
     }
 }
+
+/// The file scope and policy of a session.
+pub(super) type FileView = (vis_tools::native::Scope, vis_policy::Policy);
 
 fn api_error(error: prompt::PromptError) -> ApiError {
     let status = if error.code == "tokenizer-unavailable" {
@@ -417,7 +428,7 @@ fn shown_path(path: &Path, home: Option<&Path>) -> String {
     shown.as_deref().unwrap_or(path).display().to_string()
 }
 
-fn guidance_index<'a>(
+pub(super) fn guidance_index<'a>(
     scope: &vis_tools::native::Scope,
     policy: &vis_policy::Policy,
     roots: impl Iterator<Item = &'a PathBuf>,

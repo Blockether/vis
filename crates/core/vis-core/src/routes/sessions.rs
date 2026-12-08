@@ -418,6 +418,7 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
                     .attach_new(s.session.id.clone(), owner, manifest);
             }
             g.services().events.created(&s);
+            g.services().sessions.warm_prompt(&s);
             prewarm(g, &s);
         }
         if let Some(pin) = pin {
@@ -587,13 +588,20 @@ fn prompt<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
             audience: req.query_str("audience"),
             interactive,
         };
-        let value = g
+        let reply = g
             .services()
             .sessions
-            .prompt(s.session.id, opts)
+            .prompt(s, opts)
             .await?
             .ok_or_else(|| not_found("session", &id))?;
-        answer(200, value)
+        let mut response = Response::bytes(200, "application/json", reply.json.to_vec());
+        let timing = format!(
+            "build;dur={}.{:03}",
+            reply.micros / 1000,
+            reply.micros % 1000
+        );
+        response.headers.insert("server-timing", timing);
+        Ok(response)
     })
 }
 

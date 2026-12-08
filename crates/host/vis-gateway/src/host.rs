@@ -26,6 +26,7 @@ mod files;
 ))]
 mod input;
 mod mcp;
+pub(crate) mod prompt_watch;
 mod providers;
 #[cfg(any(
     all(

@@ -292,25 +292,24 @@ fn nested(root: &Path) -> Vec<Skill> {
     let Some(files) = git_files(root) else {
         return Vec::new();
     };
-    let mut owners = BTreeSet::new();
+    // Git gives `/` separators on each platform.
+    let mut owners = std::collections::HashSet::new();
     for file in &files {
-        let mut parent = Path::new(file).parent();
-        while let Some(dir) = parent.filter(|dir| !dir.as_os_str().is_empty()) {
-            if !owners.insert(dir.to_owned()) {
+        let mut rest = file.as_str();
+        while let Some((dir, _)) = rest.rsplit_once('/') {
+            if dir.is_empty() || !owners.insert(dir) {
                 break;
             }
-            parent = dir.parent();
+            rest = dir;
         }
     }
-    let owners: Vec<PathBuf> = owners
+    let mut owners: Vec<&Path> = owners
         .into_iter()
-        .filter(|owner| {
-            !owner
-                .components()
-                .any(|part| DEPENDENCY.iter().any(|name| part.as_os_str() == *name))
-        })
-        .map(|owner| root.join(owner))
+        .filter(|owner| !owner.split('/').any(|part| DEPENDENCY.contains(&part)))
+        .map(Path::new)
         .collect();
+    owners.sort_unstable();
+    let owners: Vec<PathBuf> = owners.into_iter().map(|owner| root.join(owner)).collect();
     let mut out = Vec::new();
     for rel in PROJECT {
         for owner in &owners {

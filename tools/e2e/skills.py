@@ -6,7 +6,10 @@ import json
 from pathlib import Path
 import runpy
 import subprocess
+import statistics
 import tempfile
+import time
+import urllib.request
 
 LIVE = runpy.run_path(str(Path(__file__).with_name("live-providers.py")))
 
@@ -82,6 +85,45 @@ def run_turn(host, sid, request, bodies):
     return row, system, user
 
 
+def prompt(host, sid):
+    """The session prompt as text, and the time in ms that the gateway took to build it."""
+    token = (host.home / "gateway.token").read_text().strip()
+    headers = {"authorization": f"Bearer {token}", "accept": "application/json",
+               "x-vis-client": "vis-tui", "x-vis-client-version": "0.9.2",
+               "x-vis-protocol": "24", "x-vis-min-gateway-protocol": "24"}
+    req = urllib.request.Request(f"{host.url}/v1/sessions/{sid}/prompt", headers=headers)
+    client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with client.open(req, timeout=60) as response:
+        timing = response.headers["server-timing"]
+        text = json.dumps(json.load(response), ensure_ascii=False)
+    return text, float(timing.removeprefix("build;dur="))
+
+
+def await_prompt(host, sid, pred, what):
+    """The file watcher sees a change after a short time. Wait for it."""
+    deadline = time.monotonic() + 10
+    while True:
+        text, _ = prompt(host, sid)
+        if pred(text):
+            return
+        assert time.monotonic() < deadline, f"The prompt did not show {what}: {text}"
+        time.sleep(0.05)
+
+
+def check_prompt_cache(host, sid, session_root):
+    """A warm prompt build takes less than 1 ms. A changed skill is in the next prompt."""
+    builds = [prompt(host, sid)[1] for _ in range(30)]
+    assert statistics.median(builds) < 1.0, f"Warm prompt builds (ms): {builds}"
+    path = session_root / ".agents/skills/root-review/SKILL.md"
+    path.write_text(skill("root-review", "Use to review a change at the root, step by step."))
+    await_prompt(host, sid, lambda text: "review a change at the root, step by step." in text,
+                 "the changed skill")
+    path.write_text(skill("root-review", "Use to review a change at the root."))
+    await_prompt(host, sid, lambda text: "step by step" not in text, "the restored skill")
+    print(f"A warm prompt build takes {statistics.median(builds):.3f} ms. "
+          "The prompt shows a changed skill.")
+
+
 def slashes(host, sid):
     return {row["name"] for row in host.send(f"/v1/sessions/{sid}/slashes", timeout=60)["commands"]}
 
@@ -101,6 +143,7 @@ def check(host, args, root, session_root, bodies):
     assert "  fixture-skills/browse — Use to browse a page." in system, system
     assert "generated" not in system, system
     print("The prompt lists the project, nested project and package skills.")
+    check_prompt_cache(host, sid, session_root)
 
     # 2. The slash list has each skill, and /skill:<name> names it for the model.
     names = slashes(host, sid)
@@ -133,6 +176,8 @@ def check(host, args, root, session_root, bodies):
     changed = host.send("/v1/settings", {"id": switch, "action": "value", "value": False,
                                          "scope": "session", "target_id": sid}, timeout=120)
     assert changed["own_value"] is False and changed["enabled"] is False, changed
+    # A setting write makes the kept prompt old at once.
+    assert "root-review" not in prompt(host, sid)[0], "The prompt kept a switched-off skill."
 
     # 4. A skill that is off is not in the prompt, the slash list or a request.
     _, system, _ = run_turn(host, sid, "Say hello again.", bodies)

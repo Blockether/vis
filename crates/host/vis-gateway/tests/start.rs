@@ -993,8 +993,13 @@ fn version_control_never_blocks_a_session_route() {
         }
     }
     thread::sleep(Duration::from_millis(200));
-    // Create, open and the context start no git process.
-    assert!(!calls.exists(), "{:?}", fs::read_to_string(&calls));
+    // Create, open and the context start no git status. Only the background
+    // skill discovery of the prompt cache lists the files.
+    let early = fs::read_to_string(&calls).unwrap_or_default();
+    assert!(
+        early.lines().all(|line| line.contains(" ls-files ")),
+        "{early}"
+    );
 
     // A cold cache answers at once, while git still runs. Each read here is a
     // read of a cold cache, because git waits for the gate.

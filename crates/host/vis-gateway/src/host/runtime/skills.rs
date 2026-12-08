@@ -46,10 +46,12 @@ impl Installed {
             .clone()
     }
 
-    /// Give the session worker the current skill view, and return the prompt
-    /// listing of the skills that the session can use.
-    pub(super) async fn skill_listing(&self, facts: &SessionFacts) -> Option<String> {
-        let gate = self.skill_gate(&facts.session.id);
+    /// The prompt listing of the skills that the session can use, and the
+    /// skill view that the session worker must share.
+    pub(super) async fn skill_listing(
+        &self,
+        facts: &SessionFacts,
+    ) -> Option<(Option<String>, SkillView)> {
         let gateway = self.gateway.borrow().upgrade()?;
         let (found, mut view) = self.skills(facts).await.ok()?;
         let usable = vis_core::skills::switched(&gateway, facts, found.clone())
@@ -60,21 +62,10 @@ impl Installed {
             .filter(|skill| !usable.iter().any(|kept| kept.name == skill.name))
             .map(|skill| skill.name.clone())
             .collect();
-        *gate
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = view;
-        vis_core::skills::listing(&usable, facts.root.as_deref())
-    }
-
-    /// The built-in guides of a turn prompt, with the skill listing.
-    pub(super) async fn builtin_guides(
-        &self,
-        gateway: &Weak<vis_core::Gateway>,
-        facts: &SessionFacts,
-    ) -> prompt_inspector::BuiltinGuides {
-        let mut guides = prompt_inspector::BuiltinGuides::read(gateway, facts).await;
-        guides.skills = self.skill_listing(facts).await;
-        guides
+        Some((
+            vis_core::skills::listing(&usable, facts.root.as_deref()),
+            view,
+        ))
     }
 }
 
