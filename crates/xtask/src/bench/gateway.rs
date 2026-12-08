@@ -52,11 +52,8 @@ impl Gateway {
     }
 
     fn halt(&mut self) {
-        let pid = self.child.id();
-        let _ = Command::new("kill")
-            .args(["-TERM", &format!("-{pid}")])
-            .stderr(Stdio::null())
-            .status();
+        let group = self.child.id();
+        signal_group(group, libc::SIGTERM);
         let until = later(Duration::from_secs(10));
         while Instant::now() < until {
             if matches!(self.child.try_wait(), Ok(Some(_))) {
@@ -64,12 +61,24 @@ impl Gateway {
             }
             thread::sleep(Duration::from_millis(5));
         }
-        let _ = Command::new("kill")
-            .args(["-KILL", &format!("-{pid}")])
-            .stderr(Stdio::null())
-            .status();
+        signal_group(group, libc::SIGKILL);
         let _ = self.child.wait();
     }
+}
+
+/// Signal the process group of the gateway, and only that group. An external `kill` program
+/// can read `-<pid>` as an option. On the Linux CI runners the runner itself got the signal.
+fn signal_group(group: u32, signal: libc::c_int) {
+    // Never 0 or -1: those name the caller's group or each process of the user.
+    let Some(target) = libc::pid_t::try_from(group)
+        .ok()
+        .filter(|&group| group > 1)
+        .and_then(libc::pid_t::checked_neg)
+    else {
+        return;
+    };
+    // SAFETY: a negative PID names one process group. The child leads its own group.
+    unsafe { libc::kill(target, signal) };
 }
 
 impl Drop for Gateway {
