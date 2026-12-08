@@ -27,7 +27,7 @@ jail! {
     mod process;
     pub use abi::{Jail, RELEASE_COMMIT, RELEASE_TAG};
     pub use process::{Launcher, PackageTool, PolicyProvider, ProcessPipe, spawn_terminal};
-    pub use vis_guest::native::blocked_env;
+    pub use crate::native::blocked_env;
 }
 #[cfg(all(
     target_os = "linux",

@@ -1,7 +1,7 @@
 use crate::native::Scope;
 use std::{io, path::PathBuf, sync::Arc};
+use vis_guest::jail::{Jail, Launcher, files::Authority};
 use vis_guest::native::LaunchPurpose;
-use vis_jail_native::{Jail, Launcher, files::Authority};
 use vis_policy::{Egress, WorkerPaths};
 
 /// Resolve live policy at every worker spawn. The host chooses boot paths and
@@ -174,7 +174,7 @@ impl crate::native::Launcher for JailedShell {
             .current_dir(cwd.path)
             .env_clear()
             .envs(env);
-        let (child, input) = vis_jail_native::spawn_terminal(
+        let (child, input) = vis_guest::jail::spawn_terminal(
             &self.jail,
             command,
             &profile,

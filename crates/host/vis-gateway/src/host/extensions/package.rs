@@ -29,14 +29,14 @@ use std::{
 use vis_cli::{Arguments, Globals, Output};
 use vis_config::{Config, ConfigPaths, ConfigSources};
 use vis_core::ports::Random;
+#[cfg(unix)]
+use vis_guest::jail::{Jail, Launcher, PackageTool};
 use vis_guest::native::{CommandPaths, Package, PackageOperation};
 use vis_guest::runtime::{
     Role,
     package::PackageOperation as Operation,
     package_tool::{self, PreparedArtifact},
 };
-#[cfg(unix)]
-use vis_jail_native::{Jail, Launcher, PackageTool};
 use vis_policy::{Egress, Policy, Rule};
 #[cfg(windows)]
 use vis_tools::native::{Jail, PackageTool, WorkerLauncher as Launcher};

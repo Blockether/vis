@@ -237,7 +237,7 @@ fn program_path(programs: &BTreeMap<String, PathBuf>, scratch: &Path) -> io::Res
 /// `VIS_EXTENSION_EXECUTABLES` for the reviewed programs and the proxy variables.
 pub(in crate::host::extensions) struct Launch {
     #[cfg(unix)]
-    pub jail: vis_jail_native::Launcher,
+    pub jail: vis_guest::jail::Launcher,
     #[cfg(windows)]
     pub jail: vis_tools::native::WorkerLauncher,
     pub access: Option<Arc<Access>>,

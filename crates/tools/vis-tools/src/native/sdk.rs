@@ -45,7 +45,7 @@ where
                         .filter(|p| p.is_absolute())
                         .ok_or_else(denied)?;
                     let path =
-                        vis_jail_native::files::real_or_missing(&path).map_err(|_| denied())?;
+                        vis_guest::jail::files::real_or_missing(&path).map_err(|_| denied())?;
                     if !admitted
                         .extension_write_roots
                         .iter()

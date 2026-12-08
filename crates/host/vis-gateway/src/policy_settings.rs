@@ -13,7 +13,7 @@ use vis_core::{
     ApiError,
     services::{ApiFuture, SettingHost},
 };
-use vis_jail_native::files::{real_or_missing, resolve_rule};
+use vis_guest::jail::files::{real_or_missing, resolve_rule};
 use vis_policy::{HostPolicy, Method, Network, NetworkRule, Policy, Rule};
 
 mod tool_caches;
@@ -752,8 +752,8 @@ mod tests {
             .unwrap();
         let scratch = dir.join("jail");
         fs::create_dir_all(&scratch).unwrap();
-        let jail = vis_jail_native::Jail::load(&resources, &scratch).unwrap();
-        let launcher = vis_jail_native::Launcher::new(
+        let jail = vis_guest::jail::Jail::load(&resources, &scratch).unwrap();
+        let launcher = vis_guest::jail::Launcher::new(
             jail,
             {
                 let profile = profile.clone();

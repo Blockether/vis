@@ -16,6 +16,10 @@ use std::{
     path::PathBuf,
 };
 use vis_cli::Output;
+#[cfg(unix)]
+use vis_guest::jail::{Jail, Launcher};
+#[cfg(windows)]
+use vis_guest::jail::{WindowsJail, WindowsStdio};
 #[cfg(windows)]
 use vis_guest::native::WorkerProcess;
 use vis_guest::native::{CommandPaths, Package, StopScope, Target};
@@ -24,10 +28,6 @@ use vis_guest::native::{LaunchPurpose, LaunchStdio};
 #[cfg(windows)]
 use vis_guest::runtime::package::CliGrants;
 use vis_guest::runtime::package::{CliCwd, CliNetworkGrant};
-#[cfg(unix)]
-use vis_jail_native::{Jail, Launcher};
-#[cfg(windows)]
-use vis_jail_native::{WindowsJail, WindowsStdio};
 #[cfg(unix)]
 use vis_policy::{Egress, Profile, Rule};
 

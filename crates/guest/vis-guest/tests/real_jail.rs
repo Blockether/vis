@@ -15,6 +15,7 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use vis_guest::jail::{Jail, Launcher};
 #[cfg(target_os = "macos")]
 use vis_guest::native::StopScope;
 use vis_guest::native::{
@@ -25,7 +26,6 @@ use vis_guest::{
     HostResult, Namespace,
     runtime::{self, Role, Runtime},
 };
-use vis_jail_native::{Jail, Launcher};
 use vis_policy::{Profile, Rule, WorkerPaths};
 
 struct Temp(PathBuf);
@@ -253,7 +253,7 @@ impl HostCalls for NoCalls {
     target_os = "macos",
     ignore = "needs the pinned jail release and staged session package"
 )]
-fn real_pinned_python_block_under_jail() {
+fn real_pinned_session_block_under_jail() {
     let temp = Temp::new();
     let root = &temp.0;
     #[cfg(target_os = "macos")]
@@ -594,8 +594,8 @@ fn linux_jail_stops_a_confined_tree() {
 )]
 fn confined_package_tool_runs_one_request_and_limits_its_reply() {
     use std::os::unix::fs::PermissionsExt;
+    use vis_guest::jail::PackageTool;
     use vis_guest::native::{CommandPaths, Package, PackageEnvironment, PackageOperation, Target};
-    use vis_jail_native::PackageTool;
 
     let temp = Temp::new();
     let root = &temp.0;

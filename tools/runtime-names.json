@@ -394,7 +394,6 @@
     "bin/test-release": 2,
     "crates/core/vis-config/src/builtins.json": 1,
     "crates/core/vis-config/tests/config.rs": 10,
-    "crates/guest/vis-jail-native/tests/real_jail.rs": 1,
     "crates/host/vis-cli/src/lib.rs": 5,
     "crates/host/vis-cli/src/specs.rs": 31,
     "crates/host/vis-cli/tests/cli.rs": 7,

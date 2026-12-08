@@ -76,7 +76,7 @@ impl Drop for LibraryDir {
 /// compile.
 ///
 /// ```no_run
-/// use vis_jail_native::{Sealed, WindowsJail};
+/// use vis_guest::jail::{Sealed, WindowsJail};
 /// fn ready(mut jail: WindowsJail, root: &std::path::Path) -> std::io::Result<WindowsJail<Sealed>> {
 ///     jail.grant_project_root(root)?;
 ///     jail.seal()
@@ -84,7 +84,7 @@ impl Drop for LibraryDir {
 /// ```
 ///
 /// ```compile_fail,E0599
-/// use vis_jail_native::{Sealed, WindowsJail};
+/// use vis_guest::jail::{Sealed, WindowsJail};
 /// fn late(mut jail: WindowsJail<Sealed>, root: &std::path::Path) -> std::io::Result<()> {
 ///     jail.grant_project_root(root)
 /// }

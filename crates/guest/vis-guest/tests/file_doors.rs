@@ -11,7 +11,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
-use vis_jail_native::files::{Authority, Error, FileDoor, Identity, resolve_rule};
+use vis_guest::jail::files::{Authority, Error, FileDoor, Identity, resolve_rule};
 use vis_policy::{Access, Policy, Rule, Scope};
 
 struct Temp(PathBuf);

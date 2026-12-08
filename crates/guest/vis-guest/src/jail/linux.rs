@@ -1,6 +1,6 @@
 //! Compile live paths for the bubblewrap in the pinned jail library.
 
-use crate::{abi::LaunchPolicy, files::real_or_missing};
+use crate::jail::{abi::LaunchPolicy, files::real_or_missing};
 use std::{
     collections::BTreeSet,
     env,
@@ -371,7 +371,7 @@ mod tests {
             .canonicalize()
             .unwrap();
         let masked = root.join("src");
-        let file = masked.join("linux.rs");
+        let file = masked.join("jail").join("linux.rs");
         let profile = Profile {
             read_write: vec![root.clone()],
             deny_read: vec![Rule::literal(masked.clone()).unwrap()],

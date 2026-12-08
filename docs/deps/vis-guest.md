@@ -2,13 +2,21 @@
 
 | Name | Reason | Size cost |
 | --- | --- | --- |
-| serde | Typed guest frames, descriptors and worker values | Build-only derives, shared runtime code |
-| serde_json | JSON Lines, descriptor JSON and JSON text in Python replies | Shared JSON code only |
-| vis-testkit (test only) | Contract checks for descriptors and frames | None in releases. |
+| serde | Typed guest frames, descriptors, worker values and jail capabilities | Build-only derives, shared runtime code |
+| serde_json | JSON Lines, descriptor JSON, capability JSON and JSON text in Python replies | Shared JSON code only |
+| vis-testkit (test only) | Contract checks for descriptors and frames. Load the session descriptor fixture | None in releases. |
 | vis-codec (`native`) | Worker chunks and streamed seal checks | Shared with both editions. |
+| vis-policy (`native`) | File access and jail profiles | Shared Rust policy code. |
+| sha2 (`native`) | Verify the staged jail library | Shared SHA-256 code. |
 | rustix (`native`) | Check the open runtime directory’s filesystem before using change times | Shared. [Measurements](../BENCH.md) |
-| windows-sys (`native`) | Watch verified Windows package trees (`ReadDirectoryChangesW`) | Shared bindings only |
+| windows-sys (`native`) | Watch verified Windows package trees (`ReadDirectoryChangesW`) and Windows jail file access | Shared bindings only |
 | uds_windows (`native`) | Local Windows worker sockets | Shared with `vis-tools`. |
-| libc (`native`) | Unix socket ownership, private temp directories and listener polling | Types and system calls only |
+| libc (`native`) | Unix socket ownership, private temp directories, listener polling, jail C ABI, process pipes and directory-relative opens | Types and system calls only |
+| libvisjail (host artifact) | Seatbelt, embedded bubblewrap or Windows LPAC before launch | Pinned artifacts. Windows DLL 183,808 bytes, helper 110,592 bytes |
 
-The default build has no system calls. The `native` feature adds the module `vis_guest::native`: installed runtime packages and their worker processes. Runtime packages supply guest interpreters as separate release artifacts.
+The default build has no system calls. The `native` feature adds two modules:
+
+- `vis_guest::native`: installed runtime packages and their worker processes.
+- `vis_guest::jail`: the process and file jail. It has no unconfined fallback.
+
+Runtime packages supply guest interpreters as separate release artifacts.

@@ -110,7 +110,7 @@ async fn run_async(inputs: &Inputs<'_>, config: Option<Config>, gateway: Gateway
     if cfg!(target_os = "linux")
         && let Ok(exe) = std::env::current_exe()
     {
-        out.extend(checks::jail(&vis_jail_native::userns::probe(), &exe));
+        out.extend(checks::jail(&vis_guest::jail::userns::probe(), &exe));
     }
     if let Some(config) = &config {
         out.extend(checks::config(&crate::config::host_notices(config)));

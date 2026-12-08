@@ -1,9 +1,12 @@
 //! Portable guest wire and block results. No system calls without the
-//! `native` feature, which adds the host side of installed runtime packages.
+//! `native` feature, which adds the host side of installed runtime packages
+//! (`native`) and the process and file jail (`jail`).
 
 pub mod babashka;
 pub mod block;
 pub mod codec;
+#[cfg(feature = "native")]
+pub mod jail;
 #[cfg(feature = "native")]
 pub mod native;
 pub mod runtime;

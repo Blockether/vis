@@ -11,7 +11,7 @@ use vis_core::{
     store::Store,
 };
 use vis_guest::Namespace;
-use vis_jail_native::files::resolve_rule;
+use vis_guest::jail::files::resolve_rule;
 use vis_policy::{Access, Grants, Policy, Rule};
 use vis_tools::native::index;
 use vis_tools::native::{FileGrant, Scope};

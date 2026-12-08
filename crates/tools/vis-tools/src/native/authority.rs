@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use vis_guest::Namespace;
-use vis_jail_native::files::{self, FileDoor};
+use vis_guest::jail::files::{self, FileDoor};
 use vis_policy::Access as FileAccess;
 
 /// Canonical host paths for one session. Never read these paths from the guest.

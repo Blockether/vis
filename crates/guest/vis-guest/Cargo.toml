@@ -1,18 +1,28 @@
 [package]
 name = "vis-guest"
-description = "Vis guest runtime wire and block results with optional native package hosting."
+description = "Vis guest runtime wire and block results with optional native package hosting and jail."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [features]
-native = ["dep:libc", "dep:rustix", "dep:uds_windows", "dep:vis-codec", "dep:windows-sys"]
+native = [
+    "dep:libc",
+    "dep:rustix",
+    "dep:sha2",
+    "dep:uds_windows",
+    "dep:vis-codec",
+    "dep:vis-policy",
+    "dep:windows-sys",
+]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = { version = "0.10", default-features = false, optional = true }
 vis-codec = { path = "../../core/vis-codec", optional = true }
+vis-policy = { path = "../../core/vis-policy", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", optional = true }
@@ -28,11 +38,19 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 vis-testkit = { path = "../../test/vis-testkit" }
 
 [[test]]
+name = "file_doors"
+required-features = ["native"]
+
+[[test]]
 name = "installed"
 required-features = ["native"]
 
 [[test]]
 name = "real_worker"
+required-features = ["native"]
+
+[[test]]
+name = "real_jail"
 required-features = ["native"]
 
 [[test]]

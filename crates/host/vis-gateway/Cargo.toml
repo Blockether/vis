@@ -54,19 +54,17 @@ vis-testkit = { path = "../../test/vis-testkit" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-vis-jail-native = { path = "../../guest/vis-jail-native" }
+vis-guest = { path = "../../guest/vis-guest", features = ["native"] }
 vis-policy = { path = "../../core/vis-policy" }
 
 [target.'cfg(all(any(target_os = "macos", target_os = "linux"), any(target_arch = "aarch64", target_arch = "x86_64")))'.dependencies]
-vis-guest = { path = "../../guest/vis-guest", features = ["native"] }
 vis-tools = { path = "../../tools/vis-tools", features = ["native"] }
 
 [target.'cfg(windows)'.dependencies]
-vis-jail-native = { path = "../../guest/vis-jail-native" }
+vis-guest = { path = "../../guest/vis-guest", features = ["native"] }
 vis-policy = { path = "../../core/vis-policy" }
 
 [target.'cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
-vis-guest = { path = "../../guest/vis-guest", features = ["native"] }
 vis-tools = { path = "../../tools/vis-tools", features = ["native"] }
 
 [lints]

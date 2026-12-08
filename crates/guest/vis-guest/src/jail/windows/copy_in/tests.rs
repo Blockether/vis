@@ -1,10 +1,10 @@
 use super::*;
+use crate::native::{StopScope, WorkerProcess};
 use std::{
     io::BufRead,
     thread,
     time::{Duration, Instant},
 };
-use vis_guest::native::{StopScope, WorkerProcess};
 
 #[test]
 fn rejects_ambiguous_copy_and_work_paths() {
@@ -250,7 +250,7 @@ fn native_windows_copy_in_pipes_conpty_and_job_cleanup() {
     // The job has no active process now, but the kernel can signal the
     // terminated process object a short time later.
     let until = Instant::now() + Duration::from_secs(10);
-    while crate::pid_alive(i64::from(descendant)) {
+    while crate::jail::pid_alive(i64::from(descendant)) {
         assert!(
             Instant::now() < until,
             "The Windows jail job did not stop the descendant"

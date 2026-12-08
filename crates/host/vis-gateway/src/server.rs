@@ -820,7 +820,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     if cfg!(target_os = "linux")
         && let Ok(exe) = std::env::current_exe()
         && let Some(found) =
-            vis_jail_native::userns::diagnose(&vis_jail_native::userns::probe(), &exe)
+            vis_guest::jail::userns::diagnose(&vis_guest::jail::userns::probe(), &exe)
     {
         let _ = writeln!(
             io::stderr().lock(),

@@ -29,14 +29,14 @@ mod mac {
         queue::{Admission, Event, Previews, RoutePick, SessionQueue, validate_submission},
         transcript::{text_message, trace_wire},
     };
+    use vis_guest::jail::{
+        Jail,
+        files::{Authority, Identity},
+    };
     use vis_guest::native::{Package, PackageRuntime, Target};
     use vis_guest::{
         Namespace,
         runtime::{self, Operation},
-    };
-    use vis_jail_native::{
-        Jail,
-        files::{Authority, Identity},
     };
     use vis_policy::{Access, Egress, Policy, Rule};
     use vis_providers::{

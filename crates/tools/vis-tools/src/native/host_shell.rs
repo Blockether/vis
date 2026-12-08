@@ -6,7 +6,7 @@ use crate::{
 #[cfg(unix)]
 use std::process::Command;
 use std::{fs::File, path::Path, sync::Arc};
-use vis_jail_native::files::Authority;
+use vis_guest::jail::files::Authority;
 
 /// A session shell without the OS jail. The host selects it only when the
 /// configuration does not turn on `jail.enabled`, as the manual describes:
@@ -113,7 +113,7 @@ mod tests {
     use crate::{Namespace, PathGrant};
     use serde_json::{Map, Value};
     use std::{collections::BTreeMap, fs, path::PathBuf};
-    use vis_jail_native::files::Identity;
+    use vis_guest::jail::files::Identity;
 
     struct Live(vis_policy::Policy);
     impl Authority for Live {
@@ -236,7 +236,7 @@ mod tests {
             }));
             let shell = PolicyShell {
                 jailed: crate::native::JailedShell {
-                    jail: vis_jail_native::Jail::load(Path::new(&resources), &root_dir).unwrap(),
+                    jail: vis_guest::jail::Jail::load(Path::new(&resources), &root_dir).unwrap(),
                     scope: scope.clone(),
                     authority: authority.clone(),
                     temp: root_dir.clone(),

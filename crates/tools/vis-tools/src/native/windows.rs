@@ -17,11 +17,11 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vis_guest::jail::{Sealed, WindowsJail, WindowsProcess, WindowsStdio, files::Authority};
 use vis_guest::native::{
     CommandPaths, LaunchPurpose, LaunchStdio, Package, PackageEnvironment, PackageOperation,
     StopScope, WorkerProcess,
 };
-use vis_jail_native::{Sealed, WindowsJail, WindowsProcess, WindowsStdio, files::Authority};
 use vis_policy::{Egress, Profile};
 
 /// The process drops before its jail. The jail context owns the native job.
@@ -1020,7 +1020,7 @@ mod tests {
         fn policy(&self) -> vis_policy::Policy {
             vis_policy::Policy::default()
         }
-        fn held(&self, _: &Path, _: Option<vis_jail_native::files::Identity>) -> bool {
+        fn held(&self, _: &Path, _: Option<vis_guest::jail::files::Identity>) -> bool {
             false
         }
         fn gate(&self, _: vis_policy::Access, _: &Path) -> Result<(), String> {

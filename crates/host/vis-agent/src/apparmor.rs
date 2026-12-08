@@ -11,7 +11,7 @@ use std::{
     path::Path,
     process::{Command, Stdio},
 };
-use vis_jail_native::userns;
+use vis_guest::jail::userns;
 
 /// What `vis-agent install` does about the profile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

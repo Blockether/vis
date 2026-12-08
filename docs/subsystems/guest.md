@@ -1,6 +1,6 @@
 # Native jail and file doors
 
-On macOS, `vis_jail_native::Jail::load(resources, scratch)` checks `vis-jail/prebuilds/<platform>/libvisjail.dylib` and its `.sha256` sidecar. It loads a private copy under a scratch parent guests cannot change. Use the staged library, independent of `PATH` and runtime packages.
+On macOS, `vis_guest::jail::Jail::load(resources, scratch)` checks `vis-jail/prebuilds/<platform>/libvisjail.dylib` and its `.sha256` sidecar. It loads a private copy under a scratch parent guests cannot change. Use the staged library, independent of `PATH` and runtime packages.
 
 Vis pins `vis-jail` v0.2.2 at `9ebe8038d206e8e90db3efbff389c2da8cdf6b63`. For a local arm64 test, use build resources or verify `Blockether/vis-jail` asset `vis-jail-darwin-arm64.tar.gz` against SHA-256 `91f27dcb7ac10c60b3ab46264c40be5c56b4ab7b4ec5f10db183b259292fa258` before extracting. Copy its regular `libvisjail.dylib` to `vis-jail/prebuilds/darwin-arm64/` under a temporary resource root. Put the pinned library digest in `libvisjail.dylib.sha256` there. The loader checks both.
 
@@ -9,7 +9,7 @@ Run on macOS with `VIS_TEST_SESSION_PACKAGE` set to the installed directory cont
 ```sh
 VIS_JAIL_TEST_RESOURCES="$resources" \
 VIS_TEST_SESSION_PACKAGE="$session_package" \
-cargo test -j2 -p vis-jail-native --test real_jail -- --ignored --test-threads=1
+cargo test -j2 -p vis-guest --features native --test real_jail -- --ignored --test-threads=1
 ```
 
 `PolicyProvider` supplies a fresh `Profile` per confined spawn. `Profile::for_worker` limits the request to the exact control socket, verified boot files and host-owned log directory. `LaunchStdio` passes output files separately from `std::process::Command`. Only reviewed explicit environment values cross the launcher. Failed confinement blocks launch.
@@ -24,7 +24,7 @@ Set global `jail.mcp_stdio: true` to enforce the session root file policy and di
 
 ## Linux and macOS: live paths
 
-Both load the pinned C library with arguments from `vis-jail-native` (`linux.rs`, `macos/seatbelt.rs`, `abi.rs`, `process.rs`).
+Both load the pinned C library with arguments from `vis_guest::jail` (`linux.rs`, `macos/seatbelt.rs`, `abi.rs`, `process.rs`).
 
 ### Linux: bubblewrap
 

@@ -4,7 +4,7 @@
 
 use crate::host::extensions::{Gate, Proxy, Verdict, gateway_ports};
 use std::{io, path::PathBuf, sync::Arc};
-use vis_jail_native::files::Authority;
+use vis_guest::jail::files::Authority;
 use vis_policy::{Egress, Network};
 
 /// The proxy variables that common HTTP clients read.
@@ -81,7 +81,7 @@ mod tests {
         net::{TcpListener, TcpStream},
         time::timeout,
     };
-    use vis_jail_native::files::Identity;
+    use vis_guest::jail::files::Identity;
     use vis_policy::{Access, Policy};
 
     struct Live(RwLock<Policy>);
@@ -241,8 +241,8 @@ mod tests {
             try 'curl -sf --noproxy "*" http://127.0.0.1:{port}/' direct_get
             "#
         );
-        let jail = vis_jail_native::Jail::load(&resources, &dir.join("jail")).unwrap();
-        let launcher = vis_jail_native::Launcher::new(
+        let jail = vis_guest::jail::Jail::load(&resources, &dir.join("jail")).unwrap();
+        let launcher = vis_guest::jail::Launcher::new(
             jail,
             {
                 let profile = profile.clone();

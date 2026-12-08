@@ -15,8 +15,8 @@ use vis_core::{
     mcp::{Definition, fault},
     services::ApiFuture,
 };
+use vis_guest::jail::{Launcher, ProcessPipe, blocked_env, files::Authority};
 use vis_guest::native::WorkerProcess;
-use vis_jail_native::{Launcher, ProcessPipe, blocked_env, files::Authority};
 use vis_mcp::stdio::{self, ChildPipe};
 use vis_policy::Egress;
 
@@ -150,7 +150,7 @@ fn spawn(
             .map_or_else(env::current_dir, Ok)?;
         let path = env::var_os("PATH");
         let command = command(executable, cwd, &home, &temp, path.as_deref(), spec)?;
-        let jail = vis_jail_native::Jail::load(&resources, &temp)?;
+        let jail = vis_guest::jail::Jail::load(&resources, &temp)?;
         return Ok((None, jail.spawn_owned_pipe(command)?));
     }
     let (jail, scope, authority, scratch) =

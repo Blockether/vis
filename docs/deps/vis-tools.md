@@ -4,7 +4,7 @@
 |---|---|---|
 | `serde_json` | Callback values and integers above `u64`. Activity data needs `native` | The gateway already links it. |
 | `vis-core` | Clock and random ports. SDK shell route port needs `native` | The gateway already links it. |
-| `vis-guest` | Host arguments and results. The worker port and the callback peer check need `native` (`vis-guest/native`) | The gateway already links it. |
+| `vis-guest` | Host arguments and results. The worker port, the callback peer check, the file checks and the confined workers need `native` (`vis-guest/native`) | The gateway already links it. |
 | `base64` | Attachment bytes. SDK bytes and images need `native` | Small table and codec. |
 | `regex-automata` | Smart-case content and glob tests with shared Unicode and UTF-8 rules | Shared through `regex` and `globset`. Direct calls trim wrapper code |
 | `regex-syntax` | Escape literal glob characters | Shared through `regex-automata` |
@@ -14,7 +14,6 @@
 | `uds_windows` | Local Windows bridge sockets (`native`) | The worker already uses it on Windows. |
 | `windows-sys` | Windows file, process and terminal APIs (`native`) | Shared Windows API bindings. |
 | `vis-engine` | Turn tool and run ports (`native`) | The gateway already links it. |
-| `vis-jail-native` | Check files and launch confined workers (`native`) | Loads the staged jail library. |
 | `vis-policy` | File and process policy (`native`) | The gateway already links it. |
 | `vis-providers` (test) | Scripted provider and canonical request for turn tests (`native`) | None in releases. |
 

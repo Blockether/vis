@@ -108,11 +108,11 @@ fn size(size: u64) -> String {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use vis_jail_native::files::Identity;
+    use vis_guest::jail::files::Identity;
     use vis_policy::Policy;
 
     struct Open;
-    impl vis_jail_native::files::Authority for Open {
+    impl vis_guest::jail::files::Authority for Open {
         fn policy(&self) -> Policy {
             Policy::default()
         }

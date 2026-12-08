@@ -9,7 +9,7 @@
 
 Settings patterns and environment scanning use direct matchers. `vis-policy` uses `regex-lite` for path and network globs. `vis-config` has no regex dependency. The measured `vis-gateway` graph excluded full `regex`.
 
-The native settings adapter checks writes with `vis-jail-native` path helpers and `vis-policy`, without launching a jail. The tools join also uses both crates. Sound preview uses `std::process::Child` and Tokio's timer without the `process` feature.
+The native settings adapter checks writes with `vis_guest::jail` path helpers and `vis-policy`, without launching a jail. The tools join also uses both crates. Sound preview uses `std::process::Child` and Tokio's timer without the `process` feature.
 
 ## Size measurements
 

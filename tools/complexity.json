@@ -45,9 +45,9 @@
     "branches": 9418
   },
   "vis-guest": {
-    "files": 30,
-    "loc": 6113,
-    "branches": 1109
+    "files": 43,
+    "loc": 9679,
+    "branches": 1789
   },
   "vis-inference": {
     "files": 20,
@@ -58,11 +58,6 @@
     "files": 7,
     "loc": 1947,
     "branches": 307
-  },
-  "vis-jail-native": {
-    "files": 13,
-    "loc": 3564,
-    "branches": 680
   },
   "vis-mcp": {
     "files": 7,

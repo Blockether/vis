@@ -17,7 +17,7 @@ use std::{
     ptr::NonNull,
     sync::Arc,
 };
-use vis_guest::native::blocked_env;
+use crate::native::blocked_env;
 
 pub const RELEASE_TAG: &str = "v0.2.2";
 pub const RELEASE_COMMIT: &str = "9ebe8038d206e8e90db3efbff389c2da8cdf6b63";

@@ -4704,7 +4704,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "vis-gateway",
- "vis-jail-native",
+ "vis-guest",
  "vis-providers",
  "vis-providers-native",
  "windows-sys 0.61.2",
@@ -4806,7 +4806,6 @@ dependencies = [
  "vis-events",
  "vis-guest",
  "vis-inference",
- "vis-jail-native",
  "vis-mcp",
  "vis-model",
  "vis-policy",
@@ -4827,8 +4826,10 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "uds_windows",
  "vis-codec",
+ "vis-policy",
  "vis-testkit",
  "windows-sys 0.61.2",
 ]
@@ -4854,20 +4855,6 @@ version = "1.0.0-dev"
 dependencies = [
  "libloading",
  "ort",
-]
-
-[[package]]
-name = "vis-jail-native"
-version = "1.0.0-dev"
-dependencies = [
- "libc",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "vis-guest",
- "vis-policy",
- "vis-testkit",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4995,7 +4982,6 @@ dependencies = [
  "vis-core",
  "vis-engine",
  "vis-guest",
- "vis-jail-native",
  "vis-policy",
  "vis-providers",
  "vis-testkit",

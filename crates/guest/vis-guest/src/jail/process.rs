@@ -15,7 +15,7 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
-use vis_guest::native::{
+use crate::native::{
     CommandPaths, LaunchPurpose, LaunchStdio, Package, PackageEnvironment, PackageOperation,
     StopScope, WorkerProcess,
 };
@@ -314,7 +314,7 @@ impl Launcher {
     }
 }
 
-impl vis_guest::native::Launcher for Launcher {
+impl crate::native::Launcher for Launcher {
     fn spawn(
         &self,
         command: Command,

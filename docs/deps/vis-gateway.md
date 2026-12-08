@@ -30,9 +30,9 @@
 | `vis-mcp` | Read MCP over the shared HTTP port or a jailed stdio service | MCP and client callbacks added 66,800 Micro and 83,216 Full bytes on macOS arm64 |
 | `vis-guest` (`native`) | Neutral worker messages. Launch installed Unix workers and verify Windows CLI packages and grants | Shared parser and digest. Separate worker artifact |
 | `vis-tools` (feature `native`) | Supply worker tool ports and run tools in the session worker and the host | Included in the production join measurement |
-| `vis-jail-native` | Resolve paths in settings and confine the worker | Loads the pinned jail library at runtime |
+| `vis-guest` (`native`, `jail`) | Resolve paths in settings and confine the worker | Loads the pinned jail library at runtime |
 | `vis-policy` | Check project access and limit worker grants | Shares policy rules and bounds |
-| `vis-jail-native` | Observe PIDs and load the pinned copy-in provider for the runtime CLI | Loads the pinned DLL and helper at runtime |
+| `vis-guest` (`native`, `jail` on Windows) | Observe PIDs and load the pinned copy-in provider for the runtime CLI | Loads the pinned DLL and helper at runtime |
 
 The macOS arm64 production build added 2,379,264 Micro bytes and 1,615,744 Full bytes for the provider fleet, turn host and confined workers together.
 

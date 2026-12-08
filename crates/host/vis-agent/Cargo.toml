@@ -17,7 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 vis-gateway = { path = "../vis-gateway" }
-vis-jail-native = { path = "../../guest/vis-jail-native" }
+vis-guest = { path = "../../guest/vis-guest", features = ["native"] }
 vis-providers = { path = "../../llm/vis-providers" }
 vis-providers-native = { path = "../../llm/vis-providers-native" }
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }

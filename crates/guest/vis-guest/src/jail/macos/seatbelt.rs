@@ -1,7 +1,7 @@
 //! Compile a live-path policy in the fixed Seatbelt rule order.
 
-use crate::abi::invalid;
-use crate::files::real_or_missing;
+use crate::jail::abi::invalid;
+use crate::jail::files::real_or_missing;
 use std::{
     collections::BTreeSet,
     ffi::{CStr, CString},

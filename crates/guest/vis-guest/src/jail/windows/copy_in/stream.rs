@@ -1,4 +1,5 @@
 use super::Library;
+use crate::native::{StopScope, WorkerProcess};
 use std::{
     io::{self, Read, Write},
     os::windows::process::ExitStatusExt,
@@ -6,7 +7,6 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use vis_guest::native::{StopScope, WorkerProcess};
 
 #[derive(Debug)]
 struct Descriptor {

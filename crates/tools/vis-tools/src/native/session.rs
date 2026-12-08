@@ -26,6 +26,7 @@ use vis_engine::{
     driver::{self, Invocation, Run},
     transcript::ToolResult,
 };
+use vis_guest::jail::files::Authority;
 use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 use vis_guest::{
     CallId, HostResult,
@@ -34,7 +35,6 @@ use vis_guest::{
         Fault, Object, Problem, Role, Runtime, RuntimeWorker, SOURCE_BYTES, SourceInput,
     },
 };
-use vis_jail_native::files::Authority;
 
 pub type RuntimeFactory = Box<dyn FnOnce(Arc<dyn HostCalls>) -> Box<dyn Runtime>>;
 

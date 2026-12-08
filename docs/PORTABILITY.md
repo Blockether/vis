@@ -25,7 +25,7 @@ The pinned Windows sidecar fixture checks staging, ACLs, streams, ConPTY and Job
 
 `vis-policy::Profile` feeds Seatbelt and bubblewrap. Linux uses Landlock signal scope on ABI 6 or later. `Jail::signal_scope_gap()` reports when it is missing. WSL1 is unsupported. Load or launch failure blocks the child. Host file doors still check live rules after launch. [Linux jail rules](subsystems/guest.md#linux-bubblewrap)
 
-Ubuntu 23.10+ can block worker startup with `kernel.apparmor_restrict_unprivileged_userns = 1`. `vis_jail_native::userns::probe` tries user and mount namespaces in a child. Startup and failed turns report the error and fix. `vis-agent doctor` reports it as an error.
+Ubuntu 23.10+ can block worker startup with `kernel.apparmor_restrict_unprivileged_userns = 1`. `vis_guest::jail::userns::probe` tries user and mount namespaces in a child. Startup and failed turns report the error and fix. `vis-agent doctor` reports it as an error.
 
 | Fix | Scope |
 | --- | --- |
@@ -42,7 +42,7 @@ bin/stage-linux-jail-test "$stage"
 VIS_JAIL_TEST_RESOURCES="$stage" \
 VIS_TEST_SESSION_PACKAGE="$stage/runtimes/python/<locked-version>" \
 VIS_REQUIRE_LINUX_JAIL=1 \
-  cargo test --locked -j2 -p vis-jail-native --test real_jail -- --nocapture
+  cargo test --locked -j2 -p vis-guest --features native --test real_jail -- --nocapture
 ```
 
 The separate smoke test uses `bin/build` for both editions, a loopback provider, text and jailed `py3` turns, SIGTERM and SIGKILL recovery, and SDK 0.9.2 stream, queue and cancel:

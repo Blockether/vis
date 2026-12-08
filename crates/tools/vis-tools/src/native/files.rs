@@ -27,7 +27,7 @@ use vis_core::{
     ApiError, Request, Response,
     services::{ApiFuture, FileAction, FileCall, FileContent, FileHost},
 };
-use vis_jail_native::files::{Authority, Identity};
+use vis_guest::jail::files::{Authority, Identity};
 use vis_policy::Access;
 
 const MAX_READ: u64 = 16 * 1024 * 1024;

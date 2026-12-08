@@ -57,14 +57,14 @@ use vis_engine::{
     prompt,
     transcript::ToolResult,
 };
+use vis_guest::jail::files::{Authority, Identity};
+#[cfg(unix)]
+use vis_guest::jail::{Jail, Launcher};
 use vis_guest::native::{Package, PackageRuntime, Target, discover_installed, file_bindings};
 use vis_guest::{
     Namespace,
     runtime::{self, Descriptor, Object, Operation, Role, StateFormat, package},
 };
-use vis_jail_native::files::{Authority, Identity};
-#[cfg(unix)]
-use vis_jail_native::{Jail, Launcher};
 /// Windows loads one copy-in jail per spawn from these resources.
 #[cfg(windows)]
 type Jail = PathBuf;
@@ -1077,9 +1077,9 @@ impl LazyWorker {
                             return Err(refusal);
                         }
                         let namespaces = if cfg!(target_os = "linux") {
-                            vis_jail_native::userns::probe()
+                            vis_guest::jail::userns::probe()
                         } else {
-                            vis_jail_native::userns::Namespaces::Available
+                            vis_guest::jail::userns::Namespaces::Available
                         };
                         let exe = env::current_exe().unwrap_or_default();
                         return Ok(start_failure(&error, &namespaces, &exe));
@@ -1312,10 +1312,10 @@ fn failed_start(error: &io::Error) -> ToolResult {
 /// start. End the turn with the cause and the fix, so the model cannot hide it.
 fn start_failure(
     error: &io::Error,
-    namespaces: &vis_jail_native::userns::Namespaces,
+    namespaces: &vis_guest::jail::userns::Namespaces,
     exe: &Path,
 ) -> ToolResult {
-    match vis_jail_native::userns::diagnose(namespaces, exe) {
+    match vis_guest::jail::userns::diagnose(namespaces, exe) {
         Some(found) => ToolResult {
             fatal: true,
             ..failed(format!(
@@ -2668,7 +2668,7 @@ mod display_tests {
 #[cfg(test)]
 mod start_failure_tests {
     use super::*;
-    use vis_jail_native::userns::Namespaces;
+    use vis_guest::jail::userns::Namespaces;
 
     #[test]
     fn a_refused_user_namespace_ends_the_turn_with_the_fix() {

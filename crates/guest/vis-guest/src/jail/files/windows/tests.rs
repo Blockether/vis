@@ -1,5 +1,5 @@
 use super::{file_info, named_identity, plain_disk_path};
-use crate::files::{Authority, Error, FileDoor, Identity, real_or_missing, resolve_rule};
+use crate::jail::files::{Authority, Error, FileDoor, Identity, real_or_missing, resolve_rule};
 use std::{
     cell::RefCell,
     fs::{self, File},

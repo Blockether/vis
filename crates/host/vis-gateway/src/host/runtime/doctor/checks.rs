@@ -118,10 +118,10 @@ pub(super) fn system(db: &str) -> Vec<Message> {
 
 /// The Linux jail needs a user namespace. Report a refusal with its fix.
 pub(super) fn jail(
-    namespaces: &vis_jail_native::userns::Namespaces,
+    namespaces: &vis_guest::jail::userns::Namespaces,
     exe: &Path,
 ) -> Option<Message> {
-    let found = vis_jail_native::userns::diagnose(namespaces, exe)?;
+    let found = vis_guest::jail::userns::diagnose(namespaces, exe)?;
     Some(vis(Level::Error, "jail", found.problem).fix(found.fix))
 }
 
@@ -568,7 +568,7 @@ mod tests {
 
     #[test]
     fn a_refused_jail_namespace_is_an_error_with_its_fix() {
-        use vis_jail_native::userns::Namespaces;
+        use vis_guest::jail::userns::Namespaces;
         let exe = Path::new("/home/ann/.vis/install/bundles/v1.vis.2/vis-agent-native");
         let message = jail(&Namespaces::AppArmor, exe).unwrap();
         assert_eq!(message.level, Level::Error);

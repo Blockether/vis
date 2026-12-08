@@ -265,7 +265,7 @@ jobs:
           export VIS_JAIL_TEST_RESOURCES="$RUNNER_TEMP/vis-linux-jail"
           VIS_TEST_SESSION_PACKAGE="$(find "$VIS_JAIL_TEST_RESOURCES/runtimes" -name vis-runtime.json -exec dirname {} \;)"
           export VIS_TEST_SESSION_PACKAGE
-          cargo test --locked -j2 -p vis-jail-native --test real_jail -- --nocapture
+          cargo test --locked -j2 -p vis-guest --features native --test real_jail -- --nocapture
       - name: Build both editions
         run: |
           bin/build --release -p vis-gateway --no-default-features --bin vis-micro
@@ -380,7 +380,7 @@ jobs:
           key: ${{ matrix.target }}
       - run: rustup target add ${{ matrix.target }}
       - run: cargo check --locked -j2 --target ${{ matrix.target }} ${{ matrix.check }}
-      - run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-jail-native -p vis-guest -p vis-policy -p vis-events --features vis-events/native,vis-guest/native
+      - run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-guest -p vis-policy -p vis-events --features vis-events/native,vis-guest/native
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -390,7 +390,7 @@ jobs:
           py -3.12 -c "from pathlib import Path; import os, runpy; runpy.run_path('bin/release')['stage_jail'](os.environ['TARGET'], Path('target/windows-jail').resolve())"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:VIS_WINDOWS_JAIL_TEST_RESOURCES = (Resolve-Path target/windows-jail).Path
-          cargo test --locked -j2 --target $env:TARGET -p vis-jail-native --lib native_windows_copy_in_pipes_conpty_and_job_cleanup -- --ignored
+          cargo test --locked -j2 --target $env:TARGET -p vis-guest --features native --lib native_windows_copy_in_pipes_conpty_and_job_cleanup -- --ignored
       - run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-gateway --no-default-features --lib discovery::tests
       - name: Test the unjailed worker and shell
         run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-tools --features native --lib native::windows::tests

@@ -15,10 +15,10 @@ use std::{
     time::Instant,
 };
 use vis_core::{ApiError, services::BashCall};
-use vis_guest::native::{CallbackCancel, StopScope, WorkerProcess};
 #[cfg(unix)]
-use vis_jail_native::Jail;
-use vis_jail_native::files::{Authority, Identity};
+use vis_guest::jail::Jail;
+use vis_guest::jail::files::{Authority, Identity};
+use vis_guest::native::{CallbackCancel, StopScope, WorkerProcess};
 use vis_policy::{Policy, Profile};
 #[cfg(windows)]
 use vis_tools::native::Jail;
@@ -144,7 +144,7 @@ impl Launcher for ShellJail {
             format!("exec 0</dev/null; {}", request.command)
         };
         #[cfg(unix)]
-        let (child, input) = vis_jail_native::spawn_terminal(
+        let (child, input) = vis_guest::jail::spawn_terminal(
             &self.jail,
             self.command(&script),
             &self.profile,

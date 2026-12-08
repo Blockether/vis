@@ -47,10 +47,10 @@ mod tests {
 
     #[test]
     fn refuses_live_path_policy_and_observes_process_exit() {
-        let error =
-            crate::Jail::load(std::path::Path::new("."), std::path::Path::new(".")).unwrap_err();
+        let error = crate::jail::Jail::load(std::path::Path::new("."), std::path::Path::new("."))
+            .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::Unsupported);
-        assert_eq!(error.to_string(), crate::PATH_LAUNCH_UNSUPPORTED);
+        assert_eq!(error.to_string(), crate::jail::PATH_LAUNCH_UNSUPPORTED);
         assert!(!pid_alive(0));
         assert!(pid_alive(i64::from(std::process::id())));
         let mut child = std::process::Command::new("cmd.exe")

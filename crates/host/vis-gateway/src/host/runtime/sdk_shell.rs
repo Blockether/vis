@@ -87,8 +87,8 @@ mod native {
     };
     use vis_core::Gateway;
     #[cfg(unix)]
-    use vis_jail_native::Jail;
-    use vis_jail_native::files::{Authority, Identity};
+    use vis_guest::jail::Jail;
+    use vis_guest::jail::files::{Authority, Identity};
     use vis_policy::{Access, Policy};
     use vis_tools::native::{JailedShell, ShellActor, ToolPorts};
     use vis_tools::{
@@ -336,7 +336,7 @@ mod native {
                 .map(PathBuf::from)
                 .filter(|path| path.is_absolute())
                 .ok_or_else(refused)?;
-            let path = vis_jail_native::files::real_or_missing(&path).map_err(|_| refused())?;
+            let path = vis_guest::jail::files::real_or_missing(&path).map_err(|_| refused())?;
             if !roots.iter().any(|root| path.starts_with(root)) {
                 return Err(outside_grants(&path));
             }
@@ -354,7 +354,7 @@ mod native {
         let key = (format!("extension:{}", caller.name), session.clone());
         let real = |rows: &[String]| -> Vec<PathBuf> {
             rows.iter()
-                .filter_map(|row| vis_jail_native::files::real_or_missing(Path::new(row)).ok())
+                .filter_map(|row| vis_guest::jail::files::real_or_missing(Path::new(row)).ok())
                 .collect()
         };
         let read = real(&caller.read);
