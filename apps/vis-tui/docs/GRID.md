@@ -1,24 +1,20 @@
 # Render tests and terminal captures
 
-Use input fixtures from `fixtures/`. Paint with the production renderer at
-the required terminal sizes and themes. Check that the text fits in the frame.
-Check the labels and controls that the user needs. Check their columns when
-the layout specifies them.
+Use the production renderer on `fixtures/` at the required sizes and themes.
+Check frame bounds, labels, controls, and specified columns, including chip
+positions. Send keys to test state changes. [Renderer setup](ARCHITECTURE.md#screen-tests)
 
-Keep few inline text snapshots. Compare plain rows with `assert_eq!` for
-the footer and the transcript theme examples. Give a reason in the commit
-when you change a snapshot to make a test pass.
+Keep a few inline text snapshots. Compare plain footer and transcript theme rows
+with `assert_eq!`. Explain snapshot changes in the commit.
 
-The replay tests send keys and wait for text in a pseudo terminal. They check
-the exit status and use the frame log to find repeated updates. See
-[End-to-end terminal checks](TUIDIFF.md).
+[End-to-end checks for exit status and repeated frames](TUIDIFF.md)
 
 ## Capture format
 
-The capture tools can write `vis-tui-grid/1` JSON for visual review. The file
-records the width, height, theme, source, and rows of styled text. Each run
-stores its text and a style index. A PTY capture also records the cursor
-position and visibility.
+| `vis-tui-grid/1` JSON | Fields |
+|---|---|
+| Grid | Width, height, theme, source, and rows of styled text |
+| Text run | Text and style index |
+| PTY cursor | Row, column, and visibility |
 
-Use the capture example to render a PNG from the JSON. See
-[Capture the terminal client](CAPTURE.md).
+[Render the JSON as a PNG](CAPTURE.md#capture-the-full-terminal-for-the-manual)

@@ -1,8 +1,7 @@
 # Capture the terminal client
 
-Run these commands from `apps/vis-tui`. The `capture` example is a
-development tool. The installed TUI does not include it. Use a new output
-directory for review. The command replaces PNGs with the same names.
+Run `capture` from the source checkout in `apps/vis-tui`. Use a fresh output
+directory for review. The example replaces any PNG with the same name.
 
 ## Capture documentation panes
 
@@ -11,13 +10,14 @@ CARGO_INCREMENTAL=0 cargo run --locked -j2 -p vis-tui --example capture -- docs 
   --theme blockether-light --out "$TMPDIR/vis-docs-png"
 ```
 
-This writes `ask.png`, `live-running.png`, `live-stop.png`,
-`nesting-finding.png`, and `nesting-clear.png`. Copy approved PNGs to
-`../../resources/vis-docs/assets/screenshots/`. Ask and the live panes
-paint at 80 columns by 36 rows. The live clock is 12,000 ms. Ask uses only
-an example password and checks that the renderer masks it. The two nesting
-panes paint at 80 columns by 20 rows from the Activity fixtures.
-Use the fixture data for each capture.
+Use fixtures for each capture. Copy approved PNGs to
+`../../resources/vis-docs/assets/screenshots/`.
+
+| PNGs | Size (columns × rows) | Fixture details |
+|---|---|---|
+| `ask.png` | 80 × 36 | Checks that the example password is masked |
+| `live-running.png`, `live-stop.png` | 80 × 36 | Clock at 12,000 ms |
+| `nesting-finding.png`, `nesting-clear.png` | 80 × 20 | Activity fixtures |
 
 ## Capture Activity for review
 
@@ -28,16 +28,17 @@ for theme in blockether-dark blockether-light; do
 done
 ```
 
-The command writes `shell-activity.png` and `shell-activity-open.png`. It
-uses `activity-shell.json`, the shared engine fixture. It shows the Bash
-group first with its rows closed, then with the details open. Attach the
-terminal PNGs and the Companion `Session/Activity` Storybook image for each
-theme that you change.
+| PNG | Bash group from the shared `contract/fixtures/activity-shell.json` |
+|---|---|
+| `shell-activity.png` | Rows closed |
+| `shell-activity-open.png` | Details open |
+
+For each changed theme, attach both PNGs and the Companion `Session/Activity`
+Storybook image.
 
 ## Capture the full terminal for the manual
 
-Build the real client and the PTY runner. Use a fresh replay directory and
-a fixed clock. This records cells from the Rust binary, not a live session.
+Replay with a fixed clock in a fresh directory to capture the Rust client's cells.
 
 ```sh
 CARGO_INCREMENTAL=0 cargo build --locked -j2 -p tuidiff -p vis-tui
@@ -50,20 +51,18 @@ CARGO_INCREMENTAL=0 cargo run --locked -j2 -p vis-tui --example capture -- grid 
   --out "$TMPDIR/vis-docs-png" "$TMPDIR/vis-docs-replay/"tui-*.json
 ```
 
-Use the PNGs for `tui-conversation.png`, `tui-sessions.png`, and
-`tui-settings.png`. Keep the documentation links. Inspect the result
-before you replace a checked-in image.
+Review the PNGs before replacing `tui-conversation.png`, `tui-sessions.png`,
+or `tui-settings.png`. Keep the documentation links.
 
 ## Select and compare frames
 
-Use `--frame first`, `--frame last`, `--frame N`, or `--frame all`.
-The index starts at zero. The default is `all`. For `grid`, pass the
-recorded frames in the order that you want. The command crops blank
-margins and keeps one existing cell of padding. `--no-crop` keeps the full
-grid. Each image has the case name or the input file name. Keep the PTY
-JSON files separate from the PNGs.
+| Option | Effect |
+|---|---|
+| `--frame first`, `--frame last`, `--frame N`, `--frame all` | Select frames. `N` starts at zero. Default is `all`. |
+| `--no-crop` | Keep the full grid. By default, crop blank margins and keep one existing cell of padding. |
 
-To compare decoded pixels, point the command at two directories:
+Pass `grid` frames in order. PNGs use case or input file names. Store PTY JSON
+and PNGs in separate directories.
 
 ```sh
 CARGO_INCREMENTAL=0 cargo run --locked -j2 -p vis-tui --example capture -- compare \
@@ -71,6 +70,6 @@ CARGO_INCREMENTAL=0 cargo run --locked -j2 -p vis-tui --example capture -- compa
   ask.png live-running.png live-stop.png nesting-finding.png nesting-clear.png
 ```
 
-The command reports the image sizes and the number of different RGBA
-pixels in their overlap. Use the PNG to review the raster. Use the render tests to check visible
-labels and layout.
+Compare two directories to get image sizes and the count of differing decoded
+RGBA pixels in the overlap. Review pixels in the PNG and check labels and
+layout with [render tests](GRID.md).

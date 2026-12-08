@@ -1,6 +1,6 @@
 # Terminal client modules
 
-The terminal client uses HTTP and SSE. It does not own the engine or the session store.
+The terminal client uses HTTP and SSE. The gateway owns the engine and session store.
 
 ## Program modules
 
@@ -24,45 +24,37 @@ The terminal client uses HTTP and SSE. It does not own the engine or the session
 | `media` | Images, inline media and terminal image protocols |
 | `voice` | Audio diagnostics, capture and playback |
 
-`vis-tui-wire` owns the HTTP client, gateway selection, the generated startup
-models and event ingestion. Only `vis-tui-wire::events` knows the SSE endpoint
-and resume rules. Replace that module when the gateway changes the event wire.
-`vis-tui-theme` owns palette lookup and the system scheme. A view can use
-`Palette` instead of depending on how a theme is selected.
+| Owner | Area |
+|---|---|
+| `vis-tui-wire` | HTTP client, gateway selection, generated startup models and event ingestion |
+| `vis-tui-wire::events` | Owns the SSE endpoint and resume rules. Update it when the gateway changes the event wire. |
+| `vis-tui-theme` | Palette lookup and system scheme. Views use `Palette`. |
 
 ## Messages and screens
 
-Terminal input and background tasks send messages to the foreground loop.
-The loop calls `App::update`. The update function changes model state and tells
-the loop if the visible state changed. The loop draws only after a change or
-resize. Views read state and render into a `ratatui::Frame`; they do not call
-the network or read the terminal. The foreground sends network requests on a
-channel. The network task sends the result back as a message. The terminal
-surface guard restores modes before the program waits for the lease release.
+The foreground loop passes input and task messages to `App::update`, which
+updates state and flags visible changes. The loop draws on change or resize.
+Views only read state and paint a `ratatui::Frame`. The loop sends network
+requests over a channel and gets replies as messages. The terminal surface
+guard restores modes before the program waits for the lease to end.
 
-To add a screen, add its view module and its state to `App`. Add messages to
-change that state, put I/O in the effect task, and dispatch the screen from
-`view::draw`. Do not put unrelated screen behavior in a shared module.
+For a new screen, add a view module, state in `App`, and messages to update it.
+Dispatch it from `view::draw`. Keep I/O in the effect task and screen behavior
+in its own module.
 
 ## Screen tests
 
-Use `ratatui::Terminal::new(ratatui::backend::TestBackend::new(cols, rows))`.
-Load the case input from `fixtures/`. Call
-`terminal.draw(|frame| view::draw(frame, &app))`. Read the painted cells with
-`terminal.backend().buffer()`. Check visible labels, chip positions and frame
-bounds. Test state changes with key input. See [Render tests](GRID.md).
+Load a case from `fixtures/`. Create
+`ratatui::Terminal::new(ratatui::backend::TestBackend::new(cols, rows))`.
+Call `terminal.draw(|frame| view::draw(frame, &app))` and check
+`terminal.backend().buffer()`. [Render test checks](GRID.md)
 
 ## Limits
 
-Audio diagnostics do not enumerate native sound devices.
-Unix reads the terminal scheme at startup; terminals without a report use the
-system checks. Live DSR/OSC updates and Windows terminal reports need an input
-reader that can pass those reports to the scheme handler.
-
-For a release, set `VIS_TUI_RELEASE` at build time to the release version.
-A build without that value reports `dev`.
-
-With no explicit address, the program uses `vis-agent gateway tui` to start or
-find the local daemon and keep the parent lease. A development checkout without
-the launcher can connect to the default loopback address but cannot start a daemon.
-Explicit addresses are used directly and never start a daemon.
+| Area | Behavior |
+|---|---|
+| Audio diagnostics | Native device lists are unavailable. |
+| Terminal scheme | Unix reads the startup report or falls back to system checks. Live DSR/OSC updates and Windows reports need an input reader that forwards them to the scheme handler. |
+| Version | Set `VIS_TUI_RELEASE` to the release version at build time. The default is `dev`. |
+| Default gateway | `vis-agent gateway tui` starts or finds the local daemon and holds the parent lease. Without the launcher, a development checkout can connect to an existing daemon at the default loopback address. |
+| Explicit gateway address | Connects directly without starting a daemon. |
