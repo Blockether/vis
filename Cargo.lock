@@ -5072,7 +5072,6 @@ version = "1.0.0-dev"
 dependencies = [
  "ratatui",
  "regex",
- "serde_json",
  "time",
  "vis-tui-theme",
  "vis-tui-width",

@@ -14,7 +14,6 @@ vis-tui-width.workspace = true
 
 [dev-dependencies]
 vis-tui-theme.workspace = true
-serde_json.workspace = true
 
 [lints.rust]
 unsafe_code = "deny"
