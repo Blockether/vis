@@ -415,8 +415,8 @@ export function LiveVoicePanelContent({
                 hands-free voice.
               </p>
               <Checkbox
-                isOn={allowMobileTest}
-                onClick={() => onAllowMobileTest?.(!allowMobileTest)}
+                checked={allowMobileTest}
+                onCheckedChange={onAllowMobileTest}
               >
                 Enable mobile audio testing
               </Checkbox>

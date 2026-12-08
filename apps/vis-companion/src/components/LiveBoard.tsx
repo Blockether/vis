@@ -16,7 +16,7 @@ import { Field } from '@/components/ui/field';
 import { CommitInput, Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Text } from '@/components/ui/text';
-import { TextArea } from '@/components/ui/textarea';
+import { Textarea } from '@/components/ui/textarea';
 
 const KIND_MARK = {
   task: [CheckSquare, 'text-link'], story: [Layers, 'text-ok-ink'], bug: [Bug, 'text-err-ink'],
@@ -141,7 +141,7 @@ function Description({ text, edit }: { text: string; edit?: (text: string) => vo
       {edit && !isEditing && <MetaButton isPicker onClick={() => { setDraft(text); setIsEditing(true); }}>Edit description</MetaButton>}
     </div>
     {isEditing && edit ? <>
-      <TextArea aria-label="Description" value={draft} rows={8} maxLength={ISSUE_LIMITS.text.maxLength}
+      <Textarea aria-label="Description" value={draft} rows={8} maxLength={ISSUE_LIMITS.text.maxLength}
         onChange={(event) => setDraft(event.target.value)} />
       <div className="flex flex-wrap gap-2">
         <Button type="button" onClick={() => { if (draft !== text) edit(draft); setIsEditing(false); }}>Save description</Button>
@@ -179,7 +179,7 @@ function IssueFields({ values, columns, people, epics, set }: {
     <Field label="Points"><CommitInput value={points} type="number" min={ISSUE_LIMITS.points.minimum} max={ISSUE_LIMITS.points.maximum} step="any" onCommit={(text) => set({ points: text === '' ? null : Number(text) })} /></Field>
     <Field label="Labels"><CommitInput value={labels} onCommit={(text) => set({ labels: parseLabels(text) })} /></Field>
     <Field label="Due date"><CommitInput value={values.due ?? ''} type="date" onCommit={(due) => set({ due: due || null })} /></Field>
-    <Checkbox type="button" className="col-span-full" isOn={values.is_flagged === true} onClick={() => set({ is_flagged: !values.is_flagged })}>Flagged</Checkbox>
+    <Checkbox type="button" className="col-span-full" checked={values.is_flagged === true} onCheckedChange={(checked) => set({ is_flagged: checked })}>Flagged</Checkbox>
   </>;
 }
 
@@ -276,7 +276,7 @@ function InlineCreate({ column, create }: { column: BoardColumn; create: (values
       if (ok) close(form.contains(form.ownerDocument.activeElement));
     });
   }}>
-    <Input ref={input} aria-label={`Title in ${column.title}`} sizeMode="form" className="flex-1"
+    <Input ref={input} aria-label={`Title in ${column.title}`} size="lg" className="flex-1"
       value={title} maxLength={ISSUE_LIMITS.title.maxLength} placeholder="Issue title" onChange={(event) => setTitle(event.target.value)}
       onKeyDown={(event) => {
         if (event.key === 'Escape' && !event.nativeEvent.isComposing) {

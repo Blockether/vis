@@ -620,7 +620,7 @@ export function AutomationForm({
                 </FormLabel>
               </>
             )}
-            <Checkbox isOn={draft.push} disabled={busy} onClick={() => change({ push: !draft.push })}>
+            <Checkbox checked={draft.push} disabled={busy} onCheckedChange={(checked) => change({ push: checked })}>
               Phone alert for each run
             </Checkbox>
             <FormLabel

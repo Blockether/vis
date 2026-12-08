@@ -604,12 +604,12 @@ export function HumanInputFieldRow({
         <Checkbox
           id={controlId}
           variant="bare"
-          isOn={on}
+          checked={on}
           disabled={disabled}
           aria-required={field.is_required || undefined}
           aria-invalid={error ? true : undefined}
           aria-describedby={describedBy}
-          onClick={() => onChange(field.id, !on)}
+          onCheckedChange={(checked) => onChange(field.id, checked)}
         >
           <HumanInputFieldLabel field={field} />
         </Checkbox>
@@ -693,9 +693,9 @@ export function HumanInputFieldRow({
             return isMulti ? (
               <Checkbox
                 key={option.value}
-                isOn={on}
+                checked={on}
                 disabled={disabled}
-                onClick={() =>
+                onCheckedChange={() =>
                   onChange(
                     field.id,
                     toggleHumanInputOption(field, { [field.id]: chosen }, option.value),

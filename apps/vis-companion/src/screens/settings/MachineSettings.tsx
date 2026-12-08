@@ -567,7 +567,7 @@ export function SettingRow({ toggle, busy, head, error, onToggle, onPick, onInhe
               {/* The row that names an extension omits the shared Auto/On/Off explanation. */}
               {!head && toggle.description && <Text as="p" variant="description" className="mt-0.5 break-words">{toggle.description}</Text>}
             </div>
-            {toggle.type === 'boolean' && <Switch className="self-center" label={toggle.label} isOn={!!toggle.enabled} isBusy={busy} disabled={busy || lock !== null} onClick={onToggle} />}
+            {toggle.type === 'boolean' && <Switch className="self-center" label={toggle.label} checked={!!toggle.enabled} isBusy={busy} disabled={busy || lock !== null} onCheckedChange={onToggle} />}
             {toggle.type === 'enum' && <EnumSetting toggle={toggle} busy={busy} disabled={lock !== null} onPick={(value) => void onPick(value)} />}
           </div>
         )}
@@ -1697,7 +1697,7 @@ export function McpServersPanel({
                       trailing text. Config-file settings are visible but read-only. */}
                   <Switch
                     label={`${server.name} MCP server`}
-                    isOn={server.enabled}
+                    checked={server.enabled}
                     isBusy={busy === server.name}
                     disabled={!server.is_managed || !idle}
                     title={
@@ -1710,7 +1710,7 @@ export function McpServersPanel({
                         ? state.label
                         : `${state.label}. Listed from a hand-written config file; edit it there.`
                     }
-                    onClick={() => void toggle(server)}
+                    onCheckedChange={() => void toggle(server)}
                   />
                   <ListRow
                     className="min-w-0 flex-1 gap-3"

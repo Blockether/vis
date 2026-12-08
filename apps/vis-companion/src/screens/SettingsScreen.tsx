@@ -305,8 +305,8 @@ export function SettingsDialog({
       control: (
         <Switch
           label="Code mode"
-          isOn={showCode}
-          onClick={() => setCodeShown(!showCode)}
+          checked={showCode}
+          onCheckedChange={setCodeShown}
         />
       ),
     },
@@ -317,8 +317,8 @@ export function SettingsDialog({
       control: (
         <Switch
           label="Compact mode"
-          isOn={summarizeSteps}
-          onClick={() => setStepsSummarized(!summarizeSteps)}
+          checked={summarizeSteps}
+          onCheckedChange={setStepsSummarized}
         />
       ),
     },
@@ -326,7 +326,7 @@ export function SettingsDialog({
       label: 'Zen mode',
       description:
         'Show only the transcript and the composer, in a centred column. Leave it with the mark at the top corner of the session.',
-      control: <Switch label="Zen mode" isOn={zen} onClick={() => setZenMode(!zen)} />,
+      control: <Switch label="Zen mode" checked={zen} onCheckedChange={setZenMode} />,
     },
     {
       label: 'Zen pictures',
@@ -343,10 +343,10 @@ export function SettingsDialog({
             control: (
               <Switch
                 label={thinkingModes.label}
-                isOn={thinkingModes.enabled === true}
+                checked={thinkingModes.enabled === true}
                 isBusy={thinkingBusy}
                 disabled={thinkingBusy}
-                onClick={() => void toggleThinkingModes()}
+                onCheckedChange={() => void toggleThinkingModes()}
               />
             ),
           },

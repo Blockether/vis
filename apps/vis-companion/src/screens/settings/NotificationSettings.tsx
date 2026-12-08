@@ -624,11 +624,11 @@ function NotifyConnectionSwitch({
   return (
     <Switch
       label={`Notifications from ${machine}`}
-      isOn={isOn}
+      checked={isOn}
       isBusy={isWaiting}
       title={action}
       disabled={disabled}
-      onClick={onClick}
+      onCheckedChange={onClick}
     />
   );
 }

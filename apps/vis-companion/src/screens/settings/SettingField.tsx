@@ -393,7 +393,7 @@ function ToggleRow({
           {hint}
         </Text>
       </div>
-      <Switch density={density} label={name} isOn={isOn} disabled={disabled} onClick={onClick} />
+      <Switch size={density === 'compact' ? 'sm' : 'default'} label={name} checked={isOn} disabled={disabled} onCheckedChange={onClick} />
     </div>
   );
 }

@@ -1,47 +1,58 @@
-import type { ButtonHTMLAttributes } from 'react';
+import * as CheckboxPrimitive from '@radix-ui/react-checkbox';
+import { Slottable } from '@radix-ui/react-slot';
+import type { VariantProps } from 'class-variance-authority';
+import { forwardRef, type ComponentPropsWithoutRef, type ReactNode } from 'react';
+import { cn } from '@/lib/utils';
 import { CheckIcon } from '../icons';
-import { ChoiceRow } from './item';
+import { checkboxVariants } from './checkbox-variants';
 
-/**
- * A checkbox with a visible square and wrapping label.
- *
- * The caller owns the selected value. This component exposes a checkbox role and
- * draws a filled, checked face without relying on color or terminal glyphs alone.
- */
-export function Checkbox({
-  isOn,
-  className = '',
-  children,
-  ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & {
-  isOn: boolean;
-  /** `bare` is a checkbox that stands alone: no frame, only the square shows the state. */
-  variant?: 'row' | 'bare';
-}) {
-  return (
-    <ChoiceRow
-      {...props}
-      isOn={isOn}
-      role="checkbox"
-      aria-checked={isOn}
-      className={className}
-      mark={
-        <span
-          className={`grid size-4 shrink-0 place-items-center border transition-colors duration-150 motion-reduce:transition-none ${
-            isOn
-              ? 'border-accent bg-accent text-accent-foreground'
-              : 'border-field-edge bg-transparent text-transparent'
-          }`}
+type CheckboxProps = Omit<ComponentPropsWithoutRef<typeof CheckboxPrimitive.Root>, 'checked' | 'defaultChecked' | 'onCheckedChange'> & {
+  checked: boolean;
+  onCheckedChange?: (checked: boolean) => void;
+  variant?: NonNullable<VariantProps<typeof checkboxVariants>['variant']>;
+};
+
+// Keep the full label in the touch target. Long labels wrap below the first line.
+export const Checkbox = forwardRef<HTMLButtonElement, CheckboxProps>(function Checkbox(
+  { asChild, checked, variant, className, children, onKeyDown, ...props },
+  ref,
+) {
+  const content = (label: ReactNode) => (
+    <span className="flex min-w-0 items-start gap-2">
+      <span aria-hidden="true" className="flex h-[1lh] shrink-0 items-center">
+        <CheckboxPrimitive.Indicator
+          forceMount
+          className={cn(
+            'grid size-4 shrink-0 place-items-center border transition-colors duration-150 motion-reduce:transition-none',
+            checked ? 'border-accent bg-accent text-accent-foreground' : 'border-field-edge bg-transparent text-transparent',
+          )}
         >
-          <CheckIcon
-            className={`size-3 transition-transform duration-150 motion-reduce:transition-none ${
-              isOn ? 'scale-100' : 'scale-75'
-            }`}
-          />
-        </span>
-      }
-    >
-      {children}
-    </ChoiceRow>
+          <CheckIcon className={cn('size-3 transition-transform duration-150 motion-reduce:transition-none', checked ? 'scale-100' : 'scale-75')} />
+        </CheckboxPrimitive.Indicator>
+      </span>
+      <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{label}</span>
+    </span>
   );
-}
+
+  return (
+    <CheckboxPrimitive.Root
+      ref={ref}
+      asChild={asChild}
+      data-slot="checkbox"
+      checked={checked}
+      className={cn(checkboxVariants({ variant, checked }), className)}
+      {...props}
+      onKeyDown={(event) => {
+        onKeyDown?.(event);
+        // Radix cancels Enter. Keep the keyboard activation of the original row.
+        if (event.key === 'Enter' && !event.defaultPrevented) {
+          event.preventDefault();
+          event.currentTarget.click();
+        }
+      }}
+    >
+      {asChild ? <Slottable child={children}>{content}</Slottable> : content(children)}
+    </CheckboxPrimitive.Root>
+  );
+});
+Checkbox.displayName = 'Checkbox';

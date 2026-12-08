@@ -1,17 +1,27 @@
 import { forwardRef, useState, type InputHTMLAttributes, type ReactNode } from 'react';
-import { fieldClass } from './classes';
+import type { VariantProps } from 'class-variance-authority';
+import { cn } from '@/lib/utils';
+import { inputVariants } from './input-variants';
 
-export const Input = forwardRef<
-  HTMLInputElement,
-  InputHTMLAttributes<HTMLInputElement> & { icon?: ReactNode; action?: ReactNode; sizeMode?: 'compact' | 'form' }
->(function Input({ className = '', icon, action, sizeMode = 'compact', ...props }, ref) {
-  // Keep password mask dots distinct without changing plain-text spacing.
-  const masked = props.type === 'password' ? 'tracking-[0.15em]' : '';
+type InputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> & {
+  icon?: ReactNode;
+  action?: ReactNode;
+  size?: NonNullable<VariantProps<typeof inputVariants>['size']> | number;
+  htmlSize?: number;
+};
+
+// The wrapper gives the 32px field a 44px touch target and holds the icon and action.
+// Placement classes apply to the wrapper. Composers and inline titles have their own controls.
+export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
+  { className, icon, action, size, htmlSize, ...props },
+  ref,
+) {
   return (
     <span
-      className={`relative block w-full min-w-0 self-center before:absolute before:inset-x-0 before:-top-1.5 before:h-1.5 before:content-[''] after:absolute after:inset-x-0 after:-bottom-1.5 after:h-1.5 after:content-[''] mouse:before:content-none mouse:after:content-none ${className}`}
+      data-slot="input-wrapper"
+      className={cn("relative block w-full min-w-0 self-center before:absolute before:inset-x-0 before:-top-1.5 before:h-1.5 before:content-[''] after:absolute after:inset-x-0 after:-bottom-1.5 after:h-1.5 after:content-[''] mouse:before:content-none mouse:after:content-none", className)}
       onPointerDown={(event) => {
-        // Only the outer hit strips focus here; native text and action presses pass through.
+        // Focus the input on presses in the outer strips. Keep native caret placement inside it.
         if (event.target === event.currentTarget) {
           event.preventDefault();
           event.currentTarget.querySelector('input')?.focus();
@@ -20,7 +30,13 @@ export const Input = forwardRef<
     >
       <input
         ref={ref}
-        className={`${fieldClass} py-0.5 ${sizeMode === 'form' ? 'h-11 text-base mouse:h-8 mouse:text-ui' : 'h-8 text-ui mouse:h-7'} ${icon ? 'pl-8 sm:pl-9' : 'pl-2.5 sm:pl-3'} ${action ? 'pr-10 mouse:pr-8 [&::-webkit-search-cancel-button]:hidden' : 'pr-2.5 sm:pr-3'} ${masked}`}
+        data-slot="input"
+        size={typeof size === 'number' ? size : htmlSize}
+        className={cn(
+          inputVariants({ size: typeof size === 'string' ? size : undefined, hasIcon: !!icon, hasAction: !!action }),
+          // Keep the password dots distinct. Keep the usual spacing for other text.
+          props.type === 'password' && 'tracking-[0.15em]',
+        )}
         {...props}
       />
       {icon && (
@@ -37,12 +53,18 @@ export const Input = forwardRef<
     </span>
   );
 });
+Input.displayName = 'Input';
 
-/** Edit one saved value. Enter or blur saves; Escape discards the unsaved text. */
-export function CommitInput({ value, onCommit, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'onBlur' | 'onKeyDown'> & {
+type CommitInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'onBlur' | 'onKeyDown'> & {
   value: string;
   onCommit: (value: string) => void;
-}) {
+};
+
+// Enter or loss of focus saves the value. Escape discards the unsaved text.
+export const CommitInput = forwardRef<HTMLInputElement, CommitInputProps>(function CommitInput(
+  { value, onCommit, size, ...props },
+  ref,
+) {
   const [pending, setPending] = useState<{ base: string; text: string }>();
   const draft = pending?.base === value ? pending.text : value;
   const commit = (input: HTMLInputElement) => {
@@ -51,7 +73,7 @@ export function CommitInput({ value, onCommit, ...props }: Omit<InputHTMLAttribu
     setPending(undefined);
     if (valid && next !== value) onCommit(next);
   };
-  return <Input {...props} sizeMode="form" value={draft}
+  return <Input {...props} ref={ref} data-slot="commit-input" size="lg" htmlSize={size} value={draft}
     onChange={(event) => setPending({ base: value, text: event.currentTarget.value })}
     onBlur={(event) => commit(event.currentTarget)}
     onKeyDown={(event) => {
@@ -65,4 +87,5 @@ export function CommitInput({ value, onCommit, ...props }: Omit<InputHTMLAttribu
       }
     }}
   />;
-}
+});
+CommitInput.displayName = 'CommitInput';

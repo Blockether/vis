@@ -26,10 +26,5 @@ export const BAND_NAME = 'font-semibold tracking-[0.06em]';
  */
 export const BAND_EDGE_CLASS = `${iconControlClass} grid w-[calc(2.75rem+env(safe-area-inset-left))] shrink-0 place-items-center bg-transparent pl-[env(safe-area-inset-left)] text-white transition-[color,transform,translate,scale,rotate] duration-150 enabled:hover:text-accent-ink active:scale-[0.96] motion-reduce:transition-none mouse:w-[calc(2.5rem+env(safe-area-inset-left))]`;
 
-/**
- * A single-line form field: one 32px touch / 28px pointer face in every location.
- * The wrapper extends touch reach to 44px without intercepting native caret placement.
- * Optional icon/action slots share this geometry; className only positions the field.
- * Chat composers and inline title editing keep their separate controls.
- */
+// The frame and focus ring are the same for single-line and multiline fields.
 export const fieldClass = 'block w-full rounded-none border border-field-edge bg-input font-mono text-white transition-[border-color,box-shadow] duration-150 placeholder:text-dialog-hint focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent/30 motion-reduce:transition-none';

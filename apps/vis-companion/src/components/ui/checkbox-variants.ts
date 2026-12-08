@@ -1,0 +1,20 @@
+import { cva } from 'class-variance-authority';
+
+// The row and bare variants keep their names and frames.
+export const checkboxVariants = cva(
+  'relative flex min-h-11 min-w-0 items-center gap-2 border text-left font-mono text-ui transition-colors duration-150 focus-visible:z-[2] focus-visible:border-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 disabled:cursor-not-allowed disabled:text-muted motion-reduce:transition-none mouse:min-h-7',
+  {
+    variants: {
+      variant: {
+        row: 'w-full px-2.5 py-1',
+        bare: '-ml-px w-fit max-w-full border-transparent py-1 text-white enabled:hover:text-accent-ink',
+      },
+      checked: { true: '', false: '' },
+    },
+    compoundVariants: [
+      { variant: 'row', checked: true, class: 'z-[1] border-accent bg-hover text-accent-ink' },
+      { variant: 'row', checked: false, class: 'border-field-edge bg-input text-white enabled:hover:text-accent-ink enabled:active:bg-hover' },
+    ],
+    defaultVariants: { variant: 'row' },
+  },
+);

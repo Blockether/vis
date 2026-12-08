@@ -1,11 +1,17 @@
-import type { ReactNode } from 'react';
+import { forwardRef, type ComponentPropsWithoutRef, type ReactNode } from 'react';
+import { cn } from '@/lib/utils';
+import { Label } from './label';
 
 /** Label one field with its visible name. */
-export function Field({ label, children }: { label: ReactNode; children: ReactNode }) {
+export const Field = forwardRef<
+  HTMLLabelElement,
+  Omit<ComponentPropsWithoutRef<'label'>, 'children'> & { label: ReactNode; children: ReactNode }
+>(function Field({ label, children, className, ...props }, ref) {
   return (
-    <label className="flex min-w-0 flex-col items-start gap-1 font-mono text-meta font-medium text-dialog-hint">
+    <Label ref={ref} data-slot="field" className={cn('flex min-w-0 flex-col items-start gap-1', className)} {...props}>
       <span>{label}</span>
       {children}
-    </label>
+    </Label>
   );
-}
+});
+Field.displayName = 'Field';
