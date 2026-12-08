@@ -33,11 +33,33 @@ print(json.dumps(seen))
 '''
 # The scripted model calls the session tool with this block.
 CALL = CHECK + r'''
+check("runs", lambda: gh.runs(repo="fixture/repo", limit=12))
+check("watch", lambda: gh.watch(run="42"))
 check("shout", lambda: py.shout_text("hello"))
 check("shout_mark", lambda: py.shout_text("hi", mark="?"))
 check("count", lambda: py.count_words(text="one two three"))
 print("NAMESPACE " + json.dumps(seen))
 '''
+LOOSE = '''from blockether import vis
+
+ext = vis.Extension("gh", description="Grouped callback fixture.", version="1.0.0")
+
+class Gh:
+    """Workflow tools."""
+
+    @ext.method()
+    def runs(self, repo: str, limit: int = 10) -> str:
+        """List runs for a repository."""
+        return f"{repo}:{limit}"
+
+    @ext.method()
+    def watch(self, run: str) -> str:
+        """Watch one workflow run."""
+        return run
+
+ext.expose(Gh(), name="gh")
+'''
+
 REQUEST = "Call the namespace tools."
 
 
@@ -63,9 +85,12 @@ def check(host, args, session_root, tool):
                               str(source), "--trust", "--project"], cwd=session_root,
                              env=host.env, capture_output=True, text=True, timeout=120)
     assert install.returncode == 0, (install.returncode, install.stdout, install.stderr)
+    loose = session_root / ".vis/extensions/gh.py"
+    loose.parent.mkdir(parents=True, exist_ok=True)
+    loose.write_text(LOOSE)
     sid = host.send("/v1/sessions", {"root": str(session_root), "runtime_id": runtime_id}, timeout=60)["id"]
     report = host.send("/v1/extensions/reload", {"scope": "session", "target_id": sid}, timeout=60)
-    assert report["loaded"] == 1 and report["failed"] == 0, report
+    assert report["loaded"] == 2 and report["failed"] == 0, report
     reply = host.send(f"/v1/sessions/{sid}/run", {"code": DISCOVER}, timeout=120)
     assert not reply.get("is_error"), reply
     seen = json.loads(reply["result"].strip().splitlines()[-1])
@@ -86,7 +111,7 @@ def check(host, args, session_root, tool):
     line = next((row for row in stdout.splitlines() if row.startswith("NAMESPACE ")), None)
     assert line, trace
     called = json.loads(line.removeprefix("NAMESPACE "))
-    assert called == {"shout": "HELLO!", "shout_mark": "HI?", "count": 3}, called
+    assert called == {"runs": "fixture/repo:12", "watch": "42", "shout": "HELLO!", "shout_mark": "HI?", "count": 3}, called
     print(seen["apropos"])
     print(seen["doc"])
 

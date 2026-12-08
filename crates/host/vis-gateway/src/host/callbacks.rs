@@ -147,6 +147,21 @@ impl Bindings {
         }
     }
 
+    /// The exact tool IDs bound in the session and admitted on its return path.
+    fn extension_tools(&self) -> impl Iterator<Item = ToolBinding> + '_ {
+        self.tools.iter().cloned().chain(
+            self.installed
+                .iter()
+                .flat_map(|ext| ext.declarations())
+                .filter(|row| {
+                    !self
+                        .tools
+                        .iter()
+                        .any(|client| same_binding(&client.tool, &row.tool))
+                }),
+        )
+    }
+
     pub fn declarations(&self) -> Vec<ToolBinding> {
         CALLS
             .iter()
@@ -206,18 +221,7 @@ impl Bindings {
                     public_contract: None,
                 }
             })
-            .chain(self.tools.iter().cloned())
-            .chain(
-                self.installed
-                    .iter()
-                    .flat_map(|ext| ext.declarations())
-                    .filter(|row| {
-                        !self
-                            .tools
-                            .iter()
-                            .any(|client| same_binding(&client.tool, &row.tool))
-                    }),
-            )
+            .chain(self.extension_tools())
             .collect()
     }
 }
@@ -316,17 +320,7 @@ pub(super) fn start(
         bindings.council,
         bindings.subagents,
         bindings.mcp.is_some(),
-        bindings
-            .tools
-            .iter()
-            .map(|t| t.tool.clone())
-            .chain(
-                bindings
-                    .installed
-                    .iter()
-                    .flat_map(|ext| ext.names().cloned()),
-            )
-            .collect(),
+        bindings.extension_tools().map(|tool| tool.tool).collect(),
         bindings.goal,
         bindings.fold.is_some(),
         bindings.task_door,
