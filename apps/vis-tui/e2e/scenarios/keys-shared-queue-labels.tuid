@@ -15,7 +15,7 @@ wait-text "C-x q <n> send now" 60000
 tick 654
 keys C-x b z
 tick 1
-snap queue-labels 11 3 "A THINKING" 33 4 "S  Save"
+snap queue-labels 10 1 "A THINKING" 33 4 "S  Save"
 keys C-g
 wait-text "▸ THINKING"
 tick 1

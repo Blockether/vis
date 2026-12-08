@@ -348,13 +348,13 @@ fn bubble_render_keeps_speakers_and_content_visible() {
                     } else {
                         let rows = bubble::layout(&bubble, cols, &folds, answer_band, false);
                         for (i, row) in rows.iter().enumerate() {
-                            p.row_at_time(1, i + 2, row, now);
+                            p.row_at_time(0, i + 1, row, now);
                         }
                     }
                 })
                 .unwrap();
             let expected: &[&str] = match family {
-                "link" => &["You", "│"],
+                "link" => &["You"],
                 "council" => &["Council", "Actual peer request."],
                 "block" | "result" => &["Vis", "CODE"],
                 "code" => &["Vis", "abab"],
@@ -396,12 +396,10 @@ fn bubble_render_keeps_speakers_and_content_visible() {
                 assert_eq!(
                     text,
                     [
-                        " Council · Thread #42",
-                        " │ Actual peer request.",
-                        " │",
-                        " │ Second line.",
-                        " │",
-                        " │ ▸ Show full message",
+                        "Council · Thread #42",
+                        "Actual peer request.",
+                        "Second line.",
+                        "▸ Show full message",
                     ],
                     "{}",
                     theme.name
@@ -760,18 +758,18 @@ fn image_fences_paint_file_cards_in_text_terminals() {
 }
 
 #[test]
-fn user_message_keeps_the_bar_and_has_no_surface() {
+fn user_message_starts_at_the_edge_and_has_no_surface() {
     let source = "Keep this picture and make a note\n\n````vis-image\n[Image #1: saved.png]\n/tmp/saved.png\nimage/png\n3x2\n72B\n````";
     let bubble = Bubble::user("user", source);
     let rows = bubble::layout(&bubble, 60, &Disclosure::default(), false, false);
     assert!(
         rows[1]
             .text()
-            .starts_with("│ Keep this picture and make a note")
+            .starts_with("Keep this picture and make a note")
     );
     let top = rows.iter().find(|row| row.text().contains('┌')).unwrap();
-    assert!(top.text().starts_with("│ ┌"));
-    assert!(matches!(top.fill, Some((2, 60, _))));
+    assert!(top.text().starts_with("┌"));
+    assert!(matches!(top.fill, Some((0, 60, _))));
     let surface = |style: &vis_tui_text::Style| style.bg == "user-bubble-bg";
     assert!(rows.iter().all(|row| {
         row.fill.is_none_or(|(_, _, style)| !surface(&style))

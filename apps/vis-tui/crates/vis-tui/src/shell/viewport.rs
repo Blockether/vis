@@ -11,12 +11,7 @@ use super::{
 use crate::transcript::{Target, TranscriptState};
 
 pub(crate) fn content(area: Rect) -> Rect {
-    Rect::new(
-        area.x.saturating_add(1),
-        area.y.saturating_add(1),
-        area.width.saturating_sub(1),
-        area.height.saturating_sub(2),
-    )
+    Rect::new(area.x, area.y, area.width, area.height.saturating_sub(1))
 }
 
 pub(crate) struct Bar {
@@ -42,7 +37,6 @@ impl Bar {
     }
 
     pub(crate) fn paint(&self, buf: &mut Buffer, palette: &dyn Palette) {
-        fill(buf, self.track, "│", ink(palette, "border-fg"));
         fill(
             buf,
             Rect::new(self.track.x, self.thumb, 1, 1),
@@ -107,10 +101,79 @@ mod tests {
     use crate::transcript::{self, Bubble, TranscriptMsg};
 
     #[test]
+    fn user_messages_start_at_column_zero_after_one_blank_line() {
+        let frame = super::super::layout::frame(
+            Rect::new(0, 0, 80, 30),
+            super::super::layout::Heights {
+                header: 3,
+                ..Default::default()
+            },
+        );
+        let panel = frame.area(super::super::layout::Slot::Transcript);
+        let body = content(panel);
+        let mut state = TranscriptState::default();
+        transcript::update(
+            &mut state,
+            TranscriptMsg::Resize {
+                columns: body.width.into(),
+                rows: body.height.into(),
+                answer_band: false,
+            },
+        );
+        transcript::update(
+            &mut state,
+            TranscriptMsg::Replace {
+                bubbles: vec![
+                    Bubble::user("u1", "First request"),
+                    Bubble::assistant("a1", "First answer"),
+                    Bubble::user("u2", "Second request"),
+                    Bubble::assistant("a2", "Second answer"),
+                ],
+                has_older: false,
+            },
+        );
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 80, 30));
+        let theme = vis_tui_theme::Theme::all().next().unwrap();
+        transcript::render_body(body, &mut buffer, &state, theme);
+        let lines = crate::render_check::rows(&buffer);
+        let lines: Vec<_> = lines.iter().map(|line| line.trim_end()).collect();
+        let second = lines
+            .iter()
+            .position(|line| *line == "Second request")
+            .unwrap();
+        let gap = frame.area(super::super::layout::Slot::HeaderGap);
+        assert_eq!(gap.height, 1);
+        let start = usize::from(gap.y);
+        assert_eq!(&lines[start..start + 3], ["", "You", "First request"]);
+        assert_eq!(
+            &lines[second - 3..=second],
+            ["First answer", "", "You", "Second request"]
+        );
+
+        let short = Rect::new(0, 0, 80, 5);
+        transcript::update(
+            &mut state,
+            TranscriptMsg::Resize {
+                columns: 80,
+                rows: content(short).height.into(),
+                answer_band: false,
+            },
+        );
+        let mut buffer = Buffer::empty(short);
+        let bar = Bar::new(short, &state).unwrap();
+        bar.paint(&mut buffer, theme);
+        assert!(
+            crate::render_check::rows(&buffer)
+                .iter()
+                .all(|line| !line.contains('│'))
+        );
+    }
+
+    #[test]
     fn the_track_uses_the_same_visible_rows_as_transcript_selection() {
         let panel = Rect::new(4, 8, 24, 6);
         let body = content(panel);
-        assert_eq!(body, Rect::new(5, 9, 23, 4));
+        assert_eq!(body, Rect::new(4, 8, 24, 5));
         let mut state = TranscriptState::default();
         transcript::update(
             &mut state,

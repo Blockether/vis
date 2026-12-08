@@ -96,7 +96,7 @@ pub(super) fn layout(
     let header_ink = header.runs.last().map(|(_, run)| run.style.fg);
     rows.push(header);
     if user {
-        user_body(&mut rows, bubble, cols, role_ink, queued, folds, native);
+        user_body(&mut rows, bubble, cols, queued, folds, native);
     } else if error {
         let error = if bubble.error.is_null() {
             Value::String(bubble.text.clone())
@@ -152,11 +152,11 @@ fn council_body(bubble: &Bubble, cols: usize, folds: &Disclosure) -> Vec<Row> {
     if let Some(note) = bubble.council["note"].as_str() {
         let style = vis_tui_text::ANSWER;
         let mut row = Row::band(cols, style);
-        row.push(2, ellipsize(note, cols.saturating_sub(4)), style);
+        row.push(0, ellipsize(note, cols.saturating_sub(4)), style);
         return vec![row];
     }
     let body = bubble.council["content"].as_str().unwrap_or(&bubble.text);
-    let mut rows = prose::rows(body, cols, 2, LayoutKind::Council);
+    let mut rows = prose::rows(body, cols, 0, LayoutKind::Council);
     if rows.len() > 4 {
         let id = format!("{}:council", bubble.id);
         let opened = folds.open(&id, false);
@@ -167,7 +167,7 @@ fn council_body(bubble: &Bubble, cols: usize, folds: &Disclosure) -> Vec<Row> {
         let mut row = Row::band(cols, style);
         row.fill = Some((1, cols.saturating_sub(1), style));
         row.push(
-            2,
+            0,
             if opened {
                 "▾ Show less"
             } else {
@@ -175,7 +175,7 @@ fn council_body(bubble: &Bubble, cols: usize, folds: &Disclosure) -> Vec<Row> {
             },
             bold(style),
         );
-        row.hit(2, cols.saturating_sub(2), Target::Toggle(id));
+        row.hit(0, cols.saturating_sub(2), Target::Toggle(id));
         rows.push(row);
     }
     rows
@@ -185,18 +185,17 @@ fn user_body(
     rows: &mut Vec<Row>,
     bubble: &Bubble,
     cols: usize,
-    role: &'static str,
     queued: bool,
     folds: &Disclosure,
     native: bool,
 ) {
-    let mut body = if queued {
+    let body = if queued {
         word_wrap(&bubble.text, cols.saturating_sub(4))
             .into_iter()
             .map(|line| {
                 let mut row = Row::new();
                 row.push(
-                    2,
+                    0,
                     line,
                     Style {
                         italic: true,
@@ -210,15 +209,9 @@ fn user_body(
         council_body(bubble, cols, folds)
     } else {
         user_pastes(bubble, cols, folds).unwrap_or_else(|| {
-            prose::rows_with_images(&bubble.text, cols, 2, LayoutKind::User, native)
+            prose::rows_with_images(&bubble.text, cols, 0, LayoutKind::User, native)
         })
     };
-    // The role bar marks the message. The message has no surface of its own.
-    if !queued {
-        for row in &mut body {
-            row.push(0, "│", ink(PAPER, role));
-        }
-    }
     rows.extend(body);
 }
 
@@ -228,7 +221,7 @@ fn user_pastes(bubble: &Bubble, cols: usize, folds: &Disclosure) -> Option<Vec<R
         return None;
     }
     let room = cols.saturating_sub(4).max(1);
-    let prose = |text| prose::rows(text, cols, 2, LayoutKind::User);
+    let prose = |text| prose::rows(text, cols, 0, LayoutKind::User);
     let mut rows = Vec::new();
     let mut events = Parser::new(&bubble.text).into_offset_iter();
     let mut start = 0;
@@ -275,8 +268,8 @@ fn user_pastes(bubble: &Bubble, cols: usize, folds: &Disclosure) -> Option<Vec<R
         let style = Style::new("md-summary-fg", "md-summary-bg");
         for line in word_wrap(&format!("{chevron} {}", summary.trim()), room) {
             let mut row = Row::band(cols, style);
-            row.push(2, line, bold(style));
-            row.hit(1, room, Target::Toggle(key.clone()));
+            row.push(0, line, bold(style));
+            row.hit(0, room, Target::Toggle(key.clone()));
             rows.push(row);
         }
         if open {
@@ -629,6 +622,9 @@ fn delivered(rows: &mut Vec<Row>, step: &Value, index: usize, cols: usize, folds
     }
     // The projection keeps the zero-based step place; the wire `iter` is one-based.
     let iteration = step["position"].as_u64().unwrap_or(index as u64) + 1;
+    while rows.last().is_some_and(Row::is_padding) {
+        rows.pop();
+    }
     rows.push(Row::new());
     let mut header = Row::new();
     let hint = ink(PAPER, "dialog-hint");
@@ -656,15 +652,7 @@ fn delivered(rows: &mut Vec<Row>, step: &Value, index: usize, cols: usize, folds
         .collect::<Vec<_>>()
         .join("\n\n");
     let id = format!("{}:input", text(step, "id"));
-    user_body(
-        rows,
-        &Bubble::user(id, body),
-        cols,
-        "user-role-fg",
-        false,
-        folds,
-        false,
-    );
+    user_body(rows, &Bubble::user(id, body), cols, false, folds, false);
 }
 
 fn iteration(

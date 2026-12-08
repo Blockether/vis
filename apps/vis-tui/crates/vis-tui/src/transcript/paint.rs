@@ -49,6 +49,14 @@ impl Row {
         }
     }
 
+    pub fn is_padding(&self) -> bool {
+        self.runs.is_empty()
+            && self.hits.is_empty()
+            && self.image.is_none()
+            && self.component.is_none()
+            && self.spinner.is_none()
+    }
+
     pub fn band(cols: usize, style: Style) -> Self {
         let mut row = Self::new();
         row.fill = Some((0, cols, style));

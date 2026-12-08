@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
-use super::{Bubble, Disclosure, bubble, paint::Row};
+use super::{Bubble, Disclosure, Role, bubble, paint::Row};
 
 #[derive(Default)]
 pub(super) struct Document {
@@ -37,21 +37,29 @@ impl Document {
     }
 
     pub fn get(&self, row: usize) -> Option<&Row> {
+        if row >= self.len {
+            return None;
+        }
         let (index, relative) = self.bubble_at(row)?;
         self.chunks.get(index)?.get(relative)
     }
 
     pub fn rows(&self) -> impl Iterator<Item = &Row> {
-        self.chunks.iter().flat_map(|chunk| chunk.iter())
+        self.chunk_rows(0).flatten()
+    }
+
+    fn chunk_rows(&self, index: usize) -> impl Iterator<Item = &[Row]> {
+        self.chunks.iter().enumerate().skip(index).map(|(i, rows)| {
+            let end = self.start(i + 1).unwrap_or(self.len);
+            &rows[..end - self.starts[i]]
+        })
     }
 
     pub fn window(&self, range: Range<usize>) -> impl Iterator<Item = (usize, &Row)> {
         let (index, skip) = self.bubble_at(range.start).unwrap_or_default();
         let count = range.end.saturating_sub(range.start);
-        self.chunks
-            .iter()
-            .skip(index)
-            .flat_map(|chunk| chunk.iter())
+        self.chunk_rows(index)
+            .flatten()
             .skip(skip)
             .take(count)
             .enumerate()
@@ -75,7 +83,7 @@ impl Document {
         self.starts.clear();
         self.len = 0;
         self.chunks.reserve(new.len());
-        for bubble in new {
+        for (index, bubble) in new.iter().enumerate() {
             self.starts.push(self.len);
             let rows = if cols <= 4 {
                 Arc::default()
@@ -96,7 +104,18 @@ impl Document {
             } else {
                 bubble::layout(bubble, cols - 4, folds, answer_band, native).into()
             };
-            self.len += rows.len();
+            // The bubble already ends with a separator. Hide extra answer or tool
+            // padding before a request, keeping the cached layout for other neighbors.
+            let mut shown = rows.len();
+            if new
+                .get(index + 1)
+                .is_some_and(|next| next.role == Role::User)
+            {
+                while shown >= 2 && rows[shown - 2].is_padding() {
+                    shown -= 1;
+                }
+            }
+            self.len += shown;
             self.chunks.push(rows);
         }
     }

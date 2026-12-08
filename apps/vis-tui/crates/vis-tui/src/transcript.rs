@@ -468,7 +468,7 @@ impl TranscriptState {
     pub fn document_point(&self, area: Rect, pos: Position) -> Point {
         Point {
             row: self.scroll.displayed(self.bottom()) + usize::from(pos.y.saturating_sub(area.y)),
-            col: usize::from(pos.x.saturating_sub(area.x)).saturating_sub(1),
+            col: usize::from(pos.x.saturating_sub(area.x)),
         }
     }
     /// Copy source text, not the terminal's wrapping or padding.
@@ -956,7 +956,7 @@ pub fn inline_images(area: Rect, state: &TranscriptState) -> Vec<InlineImage> {
     let mut images: Vec<InlineImage> = Vec::new();
     for (screen, (doc, entry)) in visible(state).take(usize::from(area.height)).enumerate() {
         let Some(row) = &entry.image else { continue };
-        let col = area.x + 1 + row.col as u16;
+        let col = area.x + row.col as u16;
         if col.saturating_add(row.image.cols) > area.right() {
             continue;
         }
@@ -981,7 +981,7 @@ pub fn inline_images(area: Rect, state: &TranscriptState) -> Vec<InlineImage> {
     images
 }
 
-/// A transcript excerpt with two leading rows and no live scroll controls.
+/// A transcript excerpt with one leading row and no live scroll controls.
 /// Development galleries use the same layout and painter as the full transcript.
 #[doc(hidden)]
 pub fn render_excerpt(
@@ -1010,8 +1010,8 @@ pub fn render_excerpt(
     }
     for (i, row) in rows.iter().enumerate() {
         painter.visible_row(
-            usize::from(area.x) + 1,
-            usize::from(area.y) + i + 2,
+            usize::from(area.x),
+            usize::from(area.y) + i + 1,
             row,
             0,
             false,
@@ -1041,7 +1041,7 @@ fn render_view(
     local_latest: bool,
 ) {
     let mut painter = Painter::new(area, buffer, palette);
-    let x = usize::from(area.x) + 1;
+    let x = usize::from(area.x);
     let y = usize::from(area.y);
     for row in 0..usize::from(area.height) {
         painter.fill(usize::from(area.x), y + row, usize::from(area.width), PAPER);
@@ -1130,7 +1130,7 @@ pub fn body_hits(area: Rect, state: &TranscriptState) -> Vec<Hit> {
 }
 
 fn view_hits(area: Rect, state: &TranscriptState, local_latest: bool) -> Vec<Hit> {
-    let x = usize::from(area.x) + 1;
+    let x = usize::from(area.x);
     let y = usize::from(area.y);
     let mut hits = Vec::new();
     for (screen, (_, row)) in visible(state).enumerate() {

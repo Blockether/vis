@@ -1031,7 +1031,7 @@ impl Runtime {
                 let line = std::mem::take(&mut self.selection_line);
                 let simple = state.selection.is_none_or(|s| s.anchor == point);
                 if !line && simple {
-                    let copy = (area.contains(pos) && pos.x > area.x)
+                    let copy = area.contains(pos)
                         .then(|| state.copy_bubble(point))
                         .flatten();
                     let mut out = self.apply_transcript(sid, TranscriptMsg::ClearSelection);
@@ -1488,7 +1488,7 @@ mod tests {
         transcript::update(
             &mut state,
             TranscriptMsg::Resize {
-                columns: 40,
+                columns: 41,
                 rows: 8,
                 answer_band: false,
             },
@@ -1505,7 +1505,7 @@ mod tests {
         let mut row = None;
         for y in 1..9 {
             let point =
-                state.document_point(super::super::viewport::content(area), Position::new(2, y));
+                state.document_point(super::super::viewport::content(area), Position::new(0, y));
             transcript::update(&mut state, TranscriptMsg::BeginSelection(point));
             transcript::update(
                 &mut state,
@@ -1534,22 +1534,22 @@ mod tests {
                 1,
             )
         };
-        mouse(MouseEventKind::Down(MouseButton::Left), 2);
+        mouse(MouseEventKind::Down(MouseButton::Left), 0);
         assert_eq!(
-            mouse(MouseEventKind::Up(MouseButton::Left), 2)
+            mouse(MouseEventKind::Up(MouseButton::Left), 0)
                 .copy
                 .as_deref(),
             Some("words to copy"),
         );
-        assert!(mouse(MouseEventKind::Down(MouseButton::Left), 4).repaint);
+        assert!(mouse(MouseEventKind::Down(MouseButton::Left), 2).repaint);
         mouse(MouseEventKind::Drag(MouseButton::Left), 32);
         assert!(
             mouse(MouseEventKind::Up(MouseButton::Left), 32)
                 .copy
                 .unwrap()
-                .contains("words to copy")
+                .contains("rds to copy")
         );
-        mouse(MouseEventKind::Down(MouseButton::Left), 2);
+        mouse(MouseEventKind::Down(MouseButton::Left), 0);
         mouse(MouseEventKind::Drag(MouseButton::Left), 32);
         assert!(
             mouse(MouseEventKind::Up(MouseButton::Left), 32)
