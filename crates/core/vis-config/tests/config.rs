@@ -518,3 +518,12 @@ fn a_config_with_only_the_new_model_keys_has_no_notices() {
     ));
     assert_eq!(notices, []);
 }
+
+#[test]
+fn the_provider_keys_that_the_providers_read_have_no_notices() {
+    let (_, notices) = model_notices(concat!(
+        "providers:\n  - id: code\n    base_url: https://cloudcode.example\n",
+        "    cloud_project: my-project\n    models: []\n",
+    ));
+    assert_eq!(notices, []);
+}

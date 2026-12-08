@@ -247,6 +247,10 @@
           "type": "string",
           "pattern": ".*\\S.*"
         },
+        "cloud_project": {
+          "type": "string",
+          "pattern": ".*\\S.*"
+        },
         "llm_headers": {
           "type": "object",
           "additionalProperties": {

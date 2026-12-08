@@ -344,8 +344,11 @@ providers:
 
 | Level | Keys |
 | --- | --- |
-| Provider | `compatibility`, `base_url`, `api_key`, `api_key_command`, `responses_path`, `api_style`, `llm_headers`, `extra_body`, `is_stateless`, `is_vision_supported` |
+| Provider | `compatibility`, `base_url`, `api_key`, `api_key_command`, `responses_path`, `api_style`, `llm_headers`, `extra_body`, `is_stateless`, `is_vision_supported`, `cloud_project` |
 | Model | `context`, `input_limit`, `output_limit`, `is_tools_supported`, `is_reasoning_supported`, `is_vision_supported`, `is_parallel_tool_calls_supported`, `api_style` |
+
+`cloud_project` is the Google Cloud project of a Gemini Code Assist sign-in. If you do not set it,
+Vis gets the project of your account from Google.
 
 Omit `api_key` for managed sign-in, such as Copilot or a coding plan. Set model limits for accurate
 context checks and an accurate output cap.
