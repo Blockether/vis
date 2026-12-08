@@ -643,10 +643,10 @@ except PermissionError:
             stdout.contains("before") && stdout.contains("kernel denied"),
             "{stdout}"
         );
+        // The reply shows the home folder as `~`.
+        let shown = "~/project/denied.txt";
         let refusal = format!(
-            "{}: Blocked by jail.filesystem.deny_write: {} is closed to writes in this session: nothing here can change it — continue without that file, or ask the operator to change the rule.",
-            denied.display(),
-            denied.display()
+            "{shown}: Blocked by jail.filesystem.deny_write: {shown} is closed to writes in this session: nothing here can change it — continue without that file, or ask the operator to change the rule."
         );
         assert!(stdout.contains(&refusal), "{stdout}");
         assert_eq!(
