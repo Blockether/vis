@@ -1352,6 +1352,18 @@ describe('the attachment rail', () => {
       />,
     );
 
+  it('loads live image thumbnails using the containing iteration id', async () => {
+    const attachmentUrl = vi.fn(async (_sid: string, _step: string, index: number) => `blob:picture-${index}`);
+    const images = ['list.png', 'logs.png'].map((filename, index) => ({
+      filename, index, media_type: 'image/png',
+    }));
+    const view = render(<IterationTrace whole live sid="s1"
+      client={{ ...client, attachmentUrl } as unknown as GatewayClient}
+      iterations={[{ id: 'step-19', attachments: images }]} />);
+    await waitFor(() => expect(view.container.querySelectorAll('img')).toHaveLength(2));
+    expect(attachmentUrl.mock.calls).toEqual([['s1', 'step-19', 0], ['s1', 'step-19', 1]]);
+  });
+
   it.each([
     ['count', 20, 64 * 1024, 'report-5.pdf', 'report-6.pdf', 'Load 14 more'],
     ['weight', 6, 3 * 1024 * 1024, 'report-1.pdf', 'report-2.pdf', '4 more'],

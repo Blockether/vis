@@ -2872,6 +2872,14 @@ function traceProse(iteration: TranscriptIteration, answered: ReadonlySet<string
   return answered.has(prose) ? '' : prose.replace(/^(?::|&(?![A-Za-z][A-Za-z0-9]*;))[ \t]*(?=\p{L})/u, '');
 }
 
+function iterationAttachments(iteration: TranscriptIteration): IterationAttachment[] {
+  return (iteration.attachments ?? []).map((attachment) =>
+    attachment.iteration_id || !iteration.id
+      ? attachment
+      : { ...attachment, iteration_id: iteration.id },
+  );
+}
+
 function traceEntry(
   iteration: TranscriptIteration,
   index: number,
@@ -2890,7 +2898,7 @@ function traceEntry(
     prose: traceProse(iteration, answered),
     presentation,
     forms: iteration.forms ?? [],
-    attachments: iteration.attachments ?? [],
+    attachments: iterationAttachments(iteration),
     userInput: iteration.user_input ?? [],
   };
 }
@@ -3592,12 +3600,7 @@ function iterationAttachment(
 ): (id: string) => ReactNode {
   return (id) => {
     const attachment = iterations
-      .flatMap((iteration) =>
-        (iteration.attachments ?? []).map((item) => ({
-          ...item,
-          iteration_id: item.iteration_id ?? iteration.id,
-        })),
-      )
+      .flatMap(iterationAttachments)
       .find((item) => item.attachment_id === id);
     return attachment && client && sid ? (
       <AttachmentRail client={client} sid={sid} attachments={[attachment]} />
