@@ -12,6 +12,7 @@
     "moduleDetection": "force",
     "noEmit": true,
     "jsx": "react-jsx",
+    "paths": { "@/*": ["./src/*"] },
     // Tests and the test harness use Node modules such as `node:util`.
     "types": ["node"],
 

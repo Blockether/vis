@@ -113,6 +113,8 @@ export default defineConfig(async ({ command, mode }) => {
       __VIS_APP_BUILD_NUMBER__: JSON.stringify(buildInfo.buildNumber),
       __VIS_APP_BUILD_COMMIT__: JSON.stringify(buildInfo.commit),
     },
+    // `@/` is `src/`, the alias that `components.json` gives to shadcn/ui.
+    resolve: { alias: { '@': resolve(import.meta.dirname, 'src') } },
     // `vite build --mode web` is the bundle a gateway serves from its own root
     // (`vis-agent web`, attached to every release as vis-web.tar.gz). It gets its
     // own folder so it never mixes with the Capacitor build in `dist/`.

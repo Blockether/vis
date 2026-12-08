@@ -404,6 +404,31 @@
   --font-mono: 'JetBrains Mono Variable', 'SFMono-Regular', Consolas, monospace;
 }
 
+/* The shadcn/ui names of the palette, for `src/components/ui`. Each name maps to a
+   variable of the theme catalog, so each of the twelve themes paints them. Three
+   shadcn names already have a meaning in this app and keep it:
+   - `accent` is the amber fill, the same as `primary`. A hover wash is `bg-white/5`.
+   - `muted` is the quiet ink. The quiet ink in shadcn terms is `muted-foreground`.
+   - `input` is the ground of a field. The edge of a field is `field-edge`.
+   Corners are square: the theme has no radius scale. */
+@theme inline {
+  --color-background: var(--bg);
+  --color-foreground: var(--fg);
+  --color-card: var(--surface);
+  --color-card-foreground: var(--fg);
+  --color-popover: var(--surface);
+  --color-popover-foreground: var(--fg);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-fg);
+  --color-secondary: var(--panel2);
+  --color-secondary-foreground: var(--fg);
+  --color-muted-foreground: var(--dim);
+  --color-destructive: var(--err);
+  --color-destructive-foreground: color-mix(in oklab, var(--err) 68%, var(--fg));
+  --color-border: var(--line);
+  --color-ring: var(--primary);
+}
+
 /* Project headers are used again as the ground of their own focus/hover tint, so
    these tokens remain CSS variables rather than inline Tailwind substitutions. */
 @theme {

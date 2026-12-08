@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { defineConfig } from 'vitest/config';
 
 import pkg from './package.json' with { type: 'json' };
@@ -11,6 +12,7 @@ const buildInfo = companionBuildInfo();
 export default defineConfig({
   // `compat.ts` reads the release string the app build injects; the tests need
   // the SAME source of truth, not a hand-written stand-in.
+  resolve: { alias: { '@': resolve(import.meta.dirname, 'src') } },
   define: {
     __VIS_APP_VERSION__: JSON.stringify(pkg.version),
     __VIS_APP_BUILD_NUMBER__: JSON.stringify(buildInfo.buildNumber),
