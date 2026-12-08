@@ -1,34 +1,22 @@
 # Private links API
 
-The Private links API lets your program send HTTP requests to hosts on the gateway's network.
-For example, a script can read a company wiki that your computer cannot reach directly. Use
-these calls from the [Python SDK](python-sdk.md), or build a client from the
-[OpenAPI document](index.md#build-in-any-language).
-
-## When to use
-
-- **A script must read a company host that only the gateway reaches.** [Send a request through the
-  proxy](#send-a-request-through-the-proxy).
-- **A tool must know if the gateway opens a link.** [Check a link](#check-a-link).
-- **A client must show the proxy settings.** [Read the proxy settings](#read-the-proxy-settings).
-
-To turn on the proxy and choose the domains, read [Private links](private-links.md).
+Use the [Python SDK](python-sdk.md) or [OpenAPI](index.md#build-in-any-language) to reach
+HTTP hosts on the gateway's network.
 
 ## Before you start
 
-Connect with `Client.gateway()` and the gateway token, as in
-[Connect to a gateway and run a task](python-sdk.md#connect-to-a-gateway-and-run-a-task). The examples
-use `client`. Without a token, `client.proxy()` raises `ValueError`.
-[Enable private links](private-links.md#turn-on-private-links) before you send requests through the proxy.
+[Connect as `client` with `Client.gateway()`](python-sdk.md#connect-to-a-gateway-and-run-a-task)
+using a gateway token, and [enable private links](private-links.md#turn-on-private-links). Without a token,
+`client.proxy()` raises `ValueError`.
 
 ## Operations
 
 | Task | Typed call | Generated method |
 |---|---|---|
-| Read the proxy settings | `client.proxy()` | `client.routes.get_proxy()` |
+| Read settings | `client.proxy()` | `client.routes.get_proxy()` |
 | Check a link | `proxy.covers(link)` | None |
-| Get the proxy URL for a link | `proxy.proxy_for(link)` | None |
-| Send requests through the proxy | `proxy.opener()` | None |
+| Get a proxy URL | `proxy.proxy_for(link)` | None |
+| Send requests | `proxy.opener()` | None |
 
 ## Read the proxy settings
 
@@ -40,9 +28,8 @@ else:
     print(proxy.host, proxy.port, proxy.allowed_domains, proxy.denied_domains, proxy.ports)
 ```
 
-`client.proxy()` reads current settings on every call. It returns `None` when the proxy is off.
-Otherwise it returns a `GatewayProxy`. Its `host` comes from the client URL, and its text
-representation hides the token.
+Each call reads fresh settings. It returns `None` if off or a `GatewayProxy` with `host`
+from the client URL. Its text representation hides the token.
 
 ## Check a link
 
@@ -51,8 +38,7 @@ link = "https://grafana.acme.io/d/latency"
 print(proxy.covers(link))
 ```
 
-`covers(link)` returns `True` if the HTTP or HTTPS link matches the gateway's
-[domain and port rules](private-links.md#choose-the-domains-and-ports).
+`True` means an HTTP or HTTPS link matches the [domain and port rules](private-links.md#choose-the-domains-and-ports).
 
 ## Send a request through the proxy
 
@@ -62,19 +48,13 @@ with proxy.opener().open(link) as answer:
     print(answer.status, answer.read()[:200])
 ```
 
-`opener()` returns a `urllib` opener. It proxies covered URLs and opens others directly. It
-checks coverage again on redirects, so an unlisted host does not receive the token.
-
-For other HTTP libraries, use `proxy_for(link)` for each URL. The result is `None` if the proxy
-does not cover that link. Otherwise the URL contains the token. Keep it out of logs.
+| Method | Behavior |
+|---|---|
+| `opener()` | Returns a `urllib` opener. Proxies covered URLs and opens others directly. Checks redirected URLs before sending the token. |
+| `proxy_for(link)` | For other HTTP libraries, call it per URL. Returns `None` for uncovered URLs. Keep returned URLs out of logs. They contain the token. |
 
 ```python
 import httpx
 
 response = httpx.get(link, proxy=proxy.proxy_for(link))
 ```
-
-## See also
-
-- To configure the proxy and open private pages in Companion, read [Private links](private-links.md).
-- To build a client in another language, read [Build in any language](index.md#build-in-any-language).

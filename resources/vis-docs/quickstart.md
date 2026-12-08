@@ -1,7 +1,7 @@
 # Quickstart
 
-Vis is an AI agent that reads your project, edits code, and runs checks. Install it where your
-project lives. You can give Vis a task from a terminal, desktop app, or phone.
+Vis is an AI agent that reads your project, edits code, and runs checks. Give it a task from
+the terminal, desktop app, or phone.
 
 <nav class="quick-links" aria-label="Quickstart">
   <a href="#install">Install</a>
@@ -13,27 +13,28 @@ project lives. You can give Vis a task from a terminal, desktop app, or phone.
 
 ### Install Vis where your work runs
 
-Install Vis on the computer that holds your project. Native packages support macOS on Apple
-silicon, Linux on x64 or ARM64, and Windows x64. Vis does not support Intel Macs. To choose between the `vis-micro` and `vis` editions, see
-[Runtime distributions](distributions.md).
+Install on the project computer. [Choose `vis-micro` or `vis`](distributions.md).
 
-The installer needs `curl` or PowerShell, not Git. It writes to `~/.local/bin`.
-[Read the installer](https://github.com/Blockether/vis/blob/main/install.sh) before you run it.
+| Platform | Native packages |
+|---|---|
+| macOS | Apple silicon only |
+| Linux | x64 and ARM64 |
+| Windows | x64 |
+
+The installer writes to `~/.local/bin`. It needs `curl` or PowerShell and works without Git.
+[Read the installer](https://github.com/Blockether/vis/blob/main/install.sh) before running it.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh
 ```
 
-On Windows, run `irm https://raw.githubusercontent.com/Blockether/vis/main/install.ps1 | iex` in PowerShell.
-
-The desktop and phone apps connect to this engine without running it. For Python, run
-`pip install vis-agent`. The [Python SDK](python-sdk.md#install-the-sdk) downloads Vis on first use.
+For Windows PowerShell, run `irm https://raw.githubusercontent.com/Blockether/vis/main/install.ps1 | iex`.
+For Python, run `pip install vis-agent`. The [SDK](python-sdk.md#install-the-sdk) downloads Vis on first use.
 
 ### Get the desktop app
 
-Choose Windows x64, universal macOS, or Linux x64. For Linux ARM64,
-[download the AppImage](https://github.com/Blockether/vis/releases/download/v1.0.0/vis-companion-1.0.0-linux-arm64.AppImage).
-The [latest GitHub release](https://github.com/Blockether/vis/releases/latest) lists all packages.
+For Linux ARM64, [download the AppImage](https://github.com/Blockether/vis/releases/download/v1.0.0/vis-companion-1.0.0-linux-arm64.AppImage).
+All packages are in the [latest GitHub release](https://github.com/Blockether/vis/releases/latest).
 
 <div class="store-links" aria-label="Download the desktop app">
 <a class="store-windows" href="https://github.com/Blockether/vis/releases/download/v1.0.0/vis-companion-1.0.0-windows-x64.msi"><img src="assets/install-windows.png" alt="Download Vis for Windows x64" width="224" height="56"></a>
@@ -43,14 +44,14 @@ The [latest GitHub release](https://github.com/Blockether/vis/releases/latest) l
 <a class="store-linux" href="https://github.com/Blockether/vis/releases/download/v1.0.0/vis-companion-1.0.0-linux-x64.AppImage"><img src="assets/install-linux.png" alt="Download Vis for Linux x64" width="224" height="56"></a>
 </div>
 
-Install and open Vis, then [connect the desktop app](#connect-the-desktop-app). For installation
-and launcher options, see [Desktop setup](distributions.md#open-the-desktop-app).
+Install and open the app, then [connect it](#connect-the-desktop-app). The macOS build is universal.
+[Desktop setup and launcher options](distributions.md#open-the-desktop-app)
 
 <span id="get-the-phone-app"></span>
 
 ### iPhone, iPad, and Android
 
-The apps are public betas. Install one, then [pair it](#pair-a-phone).
+Install the public beta and [pair it](#pair-a-phone).
 
 <div class="store-links" aria-label="Install the Companion app">
 <a class="store-apple" href="https://testflight.apple.com/join/4anYT4Wk"><img src="assets/install-testflight.png" alt="TestFlight for iOS and iPadOS" width="224" height="56"></a>
@@ -60,117 +61,96 @@ The apps are public betas. Install one, then [pair it](#pair-a-phone).
 
 ## First session
 
-Before you send a task, choose a [provider and model](configuration.md#providers-and-models).
-Your provider may require an account or API key and may charge for use. For a local model, use
-Ollama or LM Studio.
+[Choose a provider and model](configuration.md#providers-and-models). Providers may need an
+account or API key and charge for use. For local models, use Ollama or LM Studio.
 
 ### In the terminal
-
-Open a terminal in your project:
 
 ```bash
 cd /path/to/project
 vis-agent tui
 ```
 
-Vis starts a local gateway if none is running.
-
-1. Add a provider in the provider picker.
-2. Follow its sign-in instructions.
-3. Select a model.
-
-Press **Enter** to send. For a new line or other keys, see [Keyboard shortcuts](keyboard-shortcuts.md).
+Vis starts a local gateway if needed. Add a provider in the picker, follow its sign-in
+instructions, and choose a model. **Enter** sends. [New line and other shortcuts](keyboard-shortcuts.md)
 
 ### In the desktop or phone app
 
-1. [Connect the app](#connect-an-app).
-2. Open your project and start a session.
-3. Choose a provider and model.
+[Connect](#connect-an-app), open your project, start a session, and choose a model and provider.
 
 ### Try a first task
 
-Start with a question that does not change files:
-
 > Explain how this project is organized and where its tests live. Don't change any files.
 
-Vis describes the project and its tests. Open **Activities** to see its searches and file reads.
-Next, ask for a small change and tests. Review the diff before you use the change. To limit what
-Vis can access, set a [process jail and network policy](jail.md).
+Open **Activities** for searches and file reads. Ask for a small change with tests and review
+the diff. Limit access with a [process jail and network policy](jail.md).
 
 <span id="connecting-the-companion-app"></span>
 
 ## Connect an app
 
-The **gateway** is the Vis service on the computer that holds your project. Your files and commands
-stay there. The apps show the same sessions as the terminal and do not need a separate Vis account.
-[Install Vis](#install) on that computer first.
+The **gateway** runs Vis on the project computer, where files and commands stay. Apps share
+its sessions without a separate Vis account.
 
 ### Connect the desktop app
 
-On macOS or Linux, open the app from a terminal:
+Run this in a terminal on macOS or Linux.
 
 ```bash
 vis-agent desktop
 ```
 
-If no local gateway is running, the command starts one in the background for as long as the app runs.
+This starts a local gateway if needed and keeps it running while the app is open. In
+**Add a machine**, enter `http://127.0.0.1:7890` once. Leave the bearer token empty for the default local gateway.
 
-1. In **Add a machine**, enter `http://127.0.0.1:7890`.
-2. Leave the bearer token empty for the default local gateway.
-
-Add the machine once. If you open the app another way, it does not start a gateway. Check whether
-one is running:
+Other launch methods need a running gateway. Check its status.
 
 ```bash
 vis-agent gateway status
 ```
 
-If none is running, start one and keep the terminal open:
+If none is running, start one in the foreground and leave its terminal open.
 
 ```bash
 vis-agent gateway start --host 127.0.0.1
 ```
 
-The gateway runs in the foreground. To reuse a gateway, enter the address from
-`vis-agent gateway status`. If you enabled token authentication, enter the token.
-
-The app connects to a local WSL2 gateway through localhost forwarding. `127.0.0.1` reaches only your own device.
-
-For a remote gateway, [create a pairing link](#pair-a-phone). Paste it into **Add a machine**.
+| Gateway | What to enter |
+|---|---|
+| Already running | Address from `vis-agent gateway status` and token if required. |
+| Local WSL2 | Localhost via forwarding. `127.0.0.1` reaches only your device. |
+| Remote | Paste a [pairing link](#pair-a-phone) into **Add a machine**. |
 
 ### Pair a phone
 
-Use an address the phone can reach over your local network or a private VPN. `127.0.0.1` does not
-reach the gateway. For remote access, keep token authentication on and use a trusted network,
-a VPN, or HTTPS. The pairing link and QR code contain the token. Treat both as passwords.
+Use a gateway address your phone can reach over the LAN or VPN. `127.0.0.1` reaches the phone
+itself. For remote access, require a token and use a trusted network, VPN, or HTTPS.
 
-On the computer that runs Vis, start a gateway for pairing:
+Start the gateway on the project computer.
 
 ```bash
 vis-agent gateway start --require-token --pair
 ```
 
-Without `--host`, the gateway listens on all interfaces. To listen on one address, pass it with
-`--host`. The pairing link lists the computer's addresses. If you use
-[Tailscale](gateway-service.md#access-from-anywhere-with-tailscale), its address comes first so
-your phone can connect away from home.
+| Pairing setting | Behavior |
+|---|---|
+| `--host` | Listen on one address. Omit to listen on all interfaces. |
+| Link | Lists the computer's addresses with [Tailscale](gateway-service.md#access-from-anywhere-with-tailscale) first for remote access. |
+| Link and QR code | Both contain the token. Treat them as passwords. |
 
-Keep the terminal open. In **Add a machine**, scan the QR code or paste the link. The app opens the
-computer's projects and sessions.
-
-If a gateway already runs, create a link without restarting it:
+Leave the terminal open. Scan the code or paste the link in **Add a machine** to open projects
+and sessions. To pair a running gateway without restarting:
 
 ```bash
 vis-agent gateway pair
 ```
 
-If the gateway listens only on `127.0.0.1`, check for active work before you
-[restart the gateway](gateway-service.md#stop-or-restart-a-gateway) on an address the phone can reach.
+If it listens only on `127.0.0.1`, check for active work before [restarting](gateway-service.md#stop-or-restart-a-gateway)
+on a reachable address.
 
 <span id="access-from-anywhere-with-tailscale"></span>
 
-For access away from home or a custom pairing address, see
-[Remote connections](gateway-service.md#connect-from-another-machine).
+[Remote access and custom pairing addresses](gateway-service.md#connect-from-another-machine)
 
 ## Gateway reference
 
@@ -181,11 +161,6 @@ For access away from home or a custom pairing address, see
 <span id="python-sdk"></span>
 <span id="resource-limits"></span>
 
-[Running a gateway](gateway-service.md) covers remote access, tokens, and service setup. For your
-own code, use the [Python SDK](python-sdk.md) or [build a client in any language](index.md#build-in-any-language).
-
-## See also
-
-- To choose what to do next, read the [Overview](index.md).
-- To continue, stop, or find your work, read [Sessions](sessions.md).
-- To tell Vis how your codebase works, read [Project instructions](project-instructions.md).
+- [Remote access, tokens, and service setup](gateway-service.md)
+- [Python SDK](python-sdk.md) or [OpenAPI](index.md#build-in-any-language)
+- [Sessions](sessions.md) · [Project instructions](project-instructions.md)

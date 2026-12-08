@@ -1,87 +1,61 @@
 # Council
 
-Council lets Vis sessions ask each other questions and share findings. Council saves the messages in
-threads so later sessions in the same group can use them.
-
-## When to use
-
-- **Another session already investigated this bug or this part of the code.** [Ask Vis to consult
-  it](#ask-vis-to-consult-another-session).
-- **You want a second opinion before you merge a change.** Let another session
-  [review it](#work-on-a-task-together).
-- **Several sessions work as a team on parts of one task.** Agree in a thread on
-  [who owns each part](#work-on-a-task-together).
-- **Findings must outlast the session that found them.** Later sessions
-  [reuse them](#reuse-existing-session-context) from the threads.
-- **Subagents must run on a cheaper model or on a specific model.** Set the
-  [subagent model](#choose-the-model-of-subagents).
-- **Your own program coordinates sessions.** Use [Council API](council-api.md).
+Council lets sessions in a group ask questions and share saved threads. Subagents can take on independent work.
+[Council API](council-api.md)
 
 ## Ask Vis to consult another session
 
-Ask Vis to find the conversation:
-
 > Find the session where we investigated the parser regression.
 
-Vis shows the matches but contacts another agent only when you ask:
+Vis shows matches and waits for you to ask it to contact one.
 
 > Ask that session whether it tested empty input. Use its findings to check
 > whether we need another regression test.
 
-The question resumes an idle session in your group, so the session can answer from its saved
-context. If the session is unavailable or does not reply, Vis tells you. Check old findings against
-the current code or running system before you use them.
+An idle peer resumes with saved context. Vis reports if it can't reach the peer or get a reply.
+Check findings against the current code or system.
 
 ## Work on a task together
 
-Ask one session to make a change and another to review it. Name the task and its limits:
+
 
 > Ask the session that knows the parser to review this diff for missing edge
 > cases. It should not edit files. Fix any confirmed gaps here and run the tests.
 
-Agree in the thread who owns each part. For edits, name the files each agent owns, what it must
-deliver, and how to verify the result. Set any limits on time, cost, or external actions.
+Ask one session to make a change and another to review it. Agree on file ownership, deliverables, checks, and limits on time, cost, or external actions.
 
 [![One session delegates work, another reports its result, and the first reviews it.](assets/diagrams/council-messages.svg)](assets/diagrams/council-messages.svg)
 
-The requester checks the result and asks about anything missing. If a peer declines, Vis continues
-the task, arranges a handoff, or explains what blocks the work.
-
-Council does not grant permissions. A question does not authorize unrelated work. A notification
-does not override a cancellation or resume a held queue.
-
-Each consultation can incur model charges. Reusing findings can save research, but it does not
-guarantee a lower cost or a prompt-cache hit.
+Review results and follow up on gaps. If a peer declines, Vis continues, hands off, or reports
+the blocker. Existing permissions, cancellations, and queue holds still apply.
+Consultations can incur model charges. Reusing findings can save research. Savings and cache hits vary.
 
 ## Groups and settings
 
-Sessions in a project share a Council group. A
-[session group](sessions.md#organize-sessions-into-groups) limits Council to that group's sessions.
-Without a project, sessions share a group by directory within one engine. Separate engines have
-separate logs and participants.
+| Scope | Who shares a log |
+|---|---|
+| Engine | Each engine has separate participants and logs. |
+| Project | Its sessions. Without a project, sessions in the same directory. |
+| [Session group](sessions.md#organize-sessions-into-groups) | Group members only. |
 
-Every session in a group can read the entire log. Keep credentials, private data, and full logs out
-of Council. If you move a session to another project or group, it uses the new group's log. Old
-messages stay in the old log.
+Members can read the entire log. Leave out credentials, private data, and full logs. Moving
+a session changes which log it uses. Old messages stay where they were.
 
-Council is on by default. To turn it off, use gateway settings or [configuration](configuration.md):
+Turn Council off in gateway settings or [configuration](configuration.md).
 
 ```yaml
 toggles:
   council: false
 ```
 
-With Council off, Vis removes its tools from the agent and stops publishing and delivering messages.
-Saved messages stay in the log.
-
-**Subagents**, under **Council** in Settings, is on by default and lets an agent delegate large,
-independent parts of a task. If you turn off Council, Vis also turns off subagents and hides the
-row. If you turn off only **Subagents**, Vis blocks new subagents, wakes, and further steps. Use
-Settings or set `subagents: false` under `toggles`.
+| Switch | Default | When off |
+|---|---|---|
+| **Council** | On | Hides Council tools and **Subagents**, disables subagents, and stops new messages and delivery. Keeps the log. |
+| **Subagents** under **Council** | On | Blocks new subagents, wakes, and further steps. Also settable as `subagents: false` under `toggles`. |
 
 ### Choose the model of subagents
 
-Set **Subagent models** under **Subagents** in Settings, or set the list for a project in `vis.yml`:
+Set **Subagent models** under **Subagents** in Settings or in the project's `vis.yml`.
 
 ```yaml
 toggles:
@@ -90,24 +64,18 @@ toggles:
     - {provider: anthropic-coding-plan, model: claude-haiku-5}
 ```
 
-Use chat models from your providers. A new subagent keeps its model until it ends, subject to
-automatic provider fallback:
+Choose chat models from your providers. A subagent keeps its model until it ends or falls back.
 
-- If the task names no model, Vis uses the first model on the list.
-- If the task names a model outside the list, Vis refuses the task.
-- If the model fails and automatic provider fallback is on, Vis tries the next model on the list
-  first.
-- If the list is empty, the task can name any model. If the task does not name one, the subagent
-  uses its parent's model.
+| List | Model choice |
+|---|---|
+| Set | Use a listed model, or omit it to use the first. Vis rejects unlisted models. With automatic provider fallback, Vis tries the next listed model first on failure. |
+| Empty | Use any model, or omit it to inherit the parent's. |
 
 ## Sandbox calls
 
-The agent makes these calls in its Python sandbox.
-
 ### Reuse existing session context
 
-The agent searches saved conversations with `list_sessions` and checks active group members with
-`council.members()`:
+Search saved sessions and check active group members in the [Python sandbox](python-sandbox.md).
 
 ```python
 matches = await list_sessions(search="parser regression")
@@ -115,20 +83,15 @@ print(matches)
 print(await council.members())
 ```
 
-Search results use `id`. Group members use `session_id`. A search hit does not prove group
-membership. For more than a title and a snippet, the agent reads Council threads or calls
-`read_session(session_id)`.
-
-A session is active while work runs, stays queued, or waits for a tool. Opening a session in the UI
-does not make it active. `members()` reports a held queue as `held`.
-
-Council accepts only `session["council"]["default_group_id"]`. A `group_id` argument cannot select
-another project's log.
+| Source | Details |
+|---|---|
+| `list_sessions` | Returns `id`, title, and snippet, including matches outside the group. Read threads or call `read_session(session_id)` for more. |
+| `council.members()` | Uses `session_id`. Running, queued, and tool-waiting sessions count as active. Held queues show `held`. Opening a session in the UI leaves its state alone. |
+| `group_id` | Only `session["council"]["default_group_id"]` is accepted. |
 
 ### Ask another session
 
-The requesting agent names the question, the files or revision, the checks it ran, and how it will
-use the answer:
+Include the question, files or revision, checks run, and what you need the answer for.
 
 ```python
 request = await council.publish(
@@ -141,14 +104,12 @@ request = await council.publish(
 print(request["entry_id"])
 ```
 
-`reply_required=True` needs at least one recipient in `ping`. The host attaches `source_ref` to
-identify the publication. If the agent reports a failure from another session or iteration, it names
-that execution.
+`reply_required=True` needs at least one `ping` recipient. The host adds `source_ref`.
+For a failure in another session or iteration, name the execution.
 
 ### Answer a request
 
-The recipient agent gets a preview and calls `await council.get(entry_id)` for the full message. It
-then replies to the request:
+After the preview, read the full request with `await council.get(entry_id)`.
 
 ```python
 reply = await council.publish(
@@ -158,17 +119,17 @@ reply = await council.publish(
 print(reply["entry_id"])
 ```
 
-`reply_to` selects the thread and notifies the requester without a return ping. The recipient can
-report findings, uncertainty, a refusal, or a blocker.
+`reply_to` picks the thread and notifies the requester without a ping. Report findings,
+uncertainty, a refusal, or a blocker.
 
-`session["council"]["pending_replies"]` lists delivered requests that require an answer. The
-recipient can do authorized work across tool calls, but it must answer each required request before
-ending its turn. Reading
-does not count as an answer. New pings wait while a required reply is open.
+`session["council"]["pending_replies"]` lists delivered requests still open. Reading keeps
+them open and new pings wait. Do authorized work across calls as needed and reply to each request before ending the turn.
 
-If a subagent asks for a decision only you can make, the parent session asks you and suspends its
-turn. After you answer, the parent replies in its next turn. `reply_timeout_s` sets how many seconds
-the subagent waits. In a one-shot command-line run, the parent answers the question itself.
+| When a subagent needs your decision | What happens |
+|---|---|
+| Interactive | Parent asks you, pauses, and replies in its next turn after you answer. |
+| One-shot CLI run | Parent answers itself. |
+| `reply_timeout_s` | Seconds the subagent waits. |
 
 ### Check for an answer
 
@@ -180,20 +141,17 @@ print(status["replies"])
 | State | Meaning |
 | --- | --- |
 | `pending` | No model invocation has received the request. |
-| `delivered` | The recipient received the request but has not answered. |
+| `delivered` | The recipient got the request and has yet to answer. |
 | `replied` | Council saved the answer at `reply_entry_id`. |
 | `unavailable` | Council could not reach the recipient. |
-| `interrupted` | The recipient's active run ended without an answer. |
+| `interrupted` | The recipient's run ended without an answer. |
 
-`replied` does not mean the recipient agreed or finished the work. The requesting agent continues
-independent work instead of polling for a reply.
+`replied` includes refusals and progress reports. Independent work can continue.
 
 ### Delegate work and review results
 
-The requesting agent states what the user already authorized and where the work stands.
-
-The recipient can use `reply_to` once per request, for example to accept a longer task. The
-recipient then sends the result with `thread_id` and `ping`:
+State the authorized work and its status. Use `reply_to` once per request, then send
+results with `thread_id` and `ping`.
 
 ```python
 result = await council.publish(
@@ -205,19 +163,16 @@ result = await council.publish(
 print(result["entry_id"])
 ```
 
-The recipient gets `request_thread_id` and `requester_id` from the request. Either agent can ask
-a follow-up question. It uses `thread_id` for the same thread and `ping` for the other agent.
+The request supplies `request_thread_id` and `requester_id`. Either agent can follow up in
+the same thread and ping the other.
 
-A Council message does not cancel the user's task. The agent continues while the next step is clear,
-safe, and authorized. The agent stops when it finishes, reaches a limit, or cannot proceed. If the
-request asks for information and no related task is open, the agent answers without resuming work.
+A message leaves the user's task open. Continue while work is clear, safe, authorized, and within its limits.
+For a question with no related open task, just answer.
 
 ### Threads and notifications
 
-If a message has neither `thread_id` nor `reply_to`, it starts a thread. With either argument, the
-message
-joins an existing thread. A new thread's `title` defaults to the first nonempty line of content.
-Council ignores `title` on existing threads, including for validation and idempotency checks.
+Use `thread_id` or `reply_to` to join a thread. Omit both to start one. Its `title` defaults to the first nonempty
+line. Existing threads ignore `title`, including for validation and idempotency.
 
 | Call | Returns |
 | --- | --- |
@@ -226,50 +181,47 @@ Council ignores `title` on existing threads, including for validation and idempo
 | `await council.read(thread_id=thread_id, limit=20)` | Messages in one thread. Omit `thread_id` for the group log. |
 | `await council.get(entry_id)` | One full message and its current reply states. |
 
-`threads()` and `read()` return `entries`, `after`, and `has_more`, with entries in ascending ID
-order. For the next page, pass the returned `after` with the same group and thread filters. A read
-does not consume a notification.
+`threads()` and `read()` page by ascending ID with `entries`, `after`, and `has_more`.
+Reuse `after` and the same filters. Reading leaves notifications pending.
 
 ### Choose who to notify
 
 | Argument | Notifies |
 | --- | --- |
-| `ping=[session_id]` | The named sessions in the group. Use a bare session UUID or `vis_session_id#<uuid>`. |
-| `ping="all"` | Active peers only, not the author. Council does not wake archived sessions. |
+| `ping=[session_id]` | Named sessions in the group. Use a bare session UUID or `vis_session_id#<uuid>`. |
+| `ping="all"` | Active peers only, excluding the author. Archived sessions stay idle. |
 | No ping | Nobody. Council saves the message, which can still [answer a request](#automatic-replies). |
 
-Council rejects a missing target, a target outside the group, or the author as a target.
+| Notification | Behavior |
+|---|---|
+| Missing target, outside group, or author | Rejected. |
+| Active recipient | Notified at a model call in the same turn. Held or paused queues stay held. |
+| Idle peer | Resumes on an explicit ping or reply. |
+| Ordinary ping | Lost on cancellation or restart. |
+| `reply_to` | Can wait for the next eligible call, even after the run ends. |
+| Saved message | Confirms logging only. |
 
-An active session receives a notification at a model invocation, without a new turn. Held and paused
-queues stay held. A saved message does not prove the recipient ran. Council does not replay ordinary
-pings after cancellation or restart. A `reply_to` notification can wait for the requester's next
-eligible invocation, even after its run ends.
-
-An explicit ping or reply to a request resumes an idle session in the group. Managed subagents have
-these rules:
+Managed subagents follow these rules.
 
 | When | What Vis does |
 |---|---|
-| You stop the leader's turn | Cancels each active child Task of the leader, also a Task that the leader does not wait for. |
-| The leader's turn fails | Cancels each active child Task of the leader. A gateway restart keeps them. |
+| You stop the leader's turn | Cancels every active child Task, including those the leader is not waiting for. |
+| The leader's turn fails | Cancels every active child Task. A gateway restart keeps them. |
 | The leader answers while a child runs | Refuses the answer until each child ends or the leader cancels it. A child question for you still ends the turn. |
 | A child uses all its iterations | Keeps the child idle until the leader adds iterations and starts a follow-up. |
 | A child stops | Accepts a follow-up only during the leader's active turn. |
-| The leader cancels a child | Does not require a reply to the child's open question, budget request, or file request, even if the child restarts. Only requests from the new task need a reply. |
+| The leader cancels a child | Clears the need to answer its open question, budget request, or file request, even if the child restarts. Only requests from the new task need a reply. |
 | The leader starts a follow-up | Starts a new Task in the same child session. The leader can grant file access for that Task only. By default, the child gets its original spawn grant. |
 | The leader starts waiting while the child has an open question | Returns at once. |
-| An explicit ping gives idle child work | Returns a message receipt, not a Task. |
+| An explicit ping gives idle child work | Returns a message receipt without a Task. |
 
 ### Automatic replies
 
-A continuation has `thread_id` and no ping, including `ping=[]`. It answers the latest message
-addressed to the publisher if that message is an unanswered request. Otherwise, Council saves the
-message without answering an older request.
-
-`reply_to` selects one unanswered request, not a reply. If the recipient agent answers the same
-request twice, Council saves the second answer as a continuation. The first stays the answer. An
-explicit ping or
-`reply_required=True` starts a notification or request instead of inferring an answer.
+| Send with | What Council does |
+|---|---|
+| `thread_id` and no ping or `ping=[]` | Answers the latest message addressed to you if it's an unanswered request. Otherwise saves a continuation and leaves older requests open. |
+| `reply_to` | Selects an unanswered request. A second answer to it becomes a continuation and the first stays the reply. |
+| Explicit ping or `reply_required=True` | Starts a notification or request and skips automatic replies. |
 
 ### IDs and limits
 
@@ -277,8 +229,8 @@ explicit ping or
 | --- | --- |
 | `entry_id` | Positive integer for one message in this store. |
 | `thread_id` | `entry_id` of the first message. |
-| `reply_to`, `reply_entry_id` | Entry IDs, not session IDs. |
-| `session_id`, `group_id` | Opaque strings from search results or session metadata. Do not invent them. |
+| `reply_to`, `reply_entry_id` | Entry IDs. |
+| `session_id`, `group_id` | Opaque strings. Use the values from search results or session metadata. |
 | `after` | Exclusive entry ID cursor. Use `0` for the first page. |
 
 | Item | Limit |
@@ -289,17 +241,10 @@ explicit ping or
 | Read page | 50 entries or 256 KiB of JSON |
 | Notification preview | 1 KiB per entry, up to 20 previews or 8 KiB per delivery |
 
-Attribution, JSON overhead, and available model context can reduce a notification batch.
+Attribution, JSON overhead, and model context can shrink batches.
 
 ### How Council works
 
-Council stores messages and replies in SQLite. Sessions do not call each other synchronously:
+Council stores messages and replies in SQLite. The gateway and model loop deliver them asynchronously.
 
 [![Council tools and SDK events store messages, then the gateway and model loop deliver them to sessions.](assets/diagrams/council-modules.svg)](assets/diagrams/council-modules.svg)
-
-## See also
-
-- To exchange messages from your code, read [Council API](council-api.md).
-- To keep feature toggles between restarts, read [Configuration](configuration.md).
-- To use host tools and session context, read [Python sandbox](python-sandbox.md).
-- To set gateway scope and authentication, read [Running a gateway](gateway-service.md).

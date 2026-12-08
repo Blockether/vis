@@ -1,33 +1,15 @@
 # Forms and user input
 
-A form asks the user for a choice, a password or token, or a confirmation before your Python code
-continues.
-`hitl.ask` shows the form in the terminal or Companion and waits for an answer.
-
-## When to use
-
-- **A tool is about to do something that needs the approval of a person**, such as a deployment.
-  [Ask for confirmation](#ask-and-handle-cancellation) and stop if the person cancels.
-- **The tool needs a token or a one-time code that must not appear in the conversation.** A
-  `password` or `otp` field returns [a handle, not the value](#the-answer).
-- **Only a person can make the choice**, such as the environment for a deployment. Offer the
-  options as [fields](#fields).
-- **The input must be valid before the tool continues.** Add [validation](#validation) that
-  refuses a bad value with a message.
-
-To show progress and ask no question, use a [live view](live-views.md). A live view can also
-[collect input](live-views.md#collect-input-in-a-view) while work runs.
+`hitl.ask` opens a form in the TUI or Companion and pauses Python until it gets an answer.
 
 ## Before you start
 
-Bind a session with an available TUI or Companion client. Call `hitl.ask` from an extension tool
-or a script connected to a gateway. To test without a gateway, bind `testing.LocalBackend` and
-supply an answer with `answer_with` before you call the tool.
+Bind a session with an available TUI or Companion client. Call from an extension tool or gateway script.
+For local tests, bind `testing.LocalBackend` and set `answer_with` first.
 
 ## Ask and handle cancellation
 
-In a tool with its own `deploy` function, call `hitl.ask` before you deploy. Proceed only if the
-person submits the form:
+Call your own `deploy` function only after the user submits.
 
 ```python
 import logging
@@ -49,67 +31,62 @@ else:
     log.info("Deploy skipped: %s", answer.reason)
 ```
 
-The terminal opens the form with the token masked. For a tool call, the form also names the tool.
+The TUI masks the token. Forms from tools show the tool name.
 
-[![Vis terminal form with Target, Release notes and a masked Deploy token field](assets/screenshots/ask.png)](assets/screenshots/ask.png)
+[![Terminal form with Target, Release notes, and a masked token](assets/screenshots/ask.png)](assets/screenshots/ask.png)
 
 | Option | Meaning |
-| --- | --- |
+|---|---|
 | `description` | Markdown under the title. |
 | `submit_label`, `cancel_label` | Button labels. |
-| `is_cancellable` | `False` removes the cancel button. |
-| `timeout_ms` | Defaults to 5 minutes. `0` waits until the person submits or cancels. |
+| `is_cancellable` | `False` hides Cancel. |
+| `timeout_ms` | 5 minutes by default. `0` waits for submit or cancel. |
 
-Use snake_case strings for keys, such as `timeout_ms`. If you use camelCase or kebab-case, Vis gives the correct
-spelling in the error. An unknown key appears by name in the error.
+Use snake_case keys. Errors give the correct spelling for camelCase or kebab-case
+and name unknown keys.
 
 ## The answer
 
-An `Answer` is truthy if the person submits the form. Otherwise, check `answer.reason`:
-
-| Attribute | Meaning |
-| --- | --- |
-| `answer.values` | All field values, including defaults. `answer["env"]` reads one field. |
-| `answer.reason` | `cancelled`, `timeout`, `undeliverable`, or another reason from the host, when the answer is false. |
-| `answer.reveal(name)` | Resolves a secret handle in the current process. |
-
-A `password` or `otp` field returns an opaque `vis-secret:` handle. The transcript, logs, and model
-get only the handle. Read the value with `answer.reveal(name)` or `secrets.reveal(handle)`.
-`secrets.forget(handle)` removes the value. Do not print or log the value.
+| Attribute or type | Meaning |
+|---|---|
+| `Answer` | Truthy on submit. |
+| `answer.values` | All values including defaults. Read one with `answer["env"]`. |
+| `answer.reason` | If the answer is false, `cancelled`, `timeout`, `undeliverable`, or another host reason. |
+| `password` and `otp` | Return opaque `vis-secret:` handles. Only handles reach transcripts, logs, and the model. |
+| `answer.reveal(name)` or `secrets.reveal(handle)` | Reads the secret in the current process. Keep the value out of output and logs. |
+| `secrets.forget(handle)` | Deletes the stored secret. |
 
 | Situation | What Vis does |
-| --- | --- |
-| No client can show the form | Logs an error and returns `undeliverable` immediately. |
-| Extension automation run | Returns `undeliverable` immediately because the session cannot ask a person. |
-| Subagent asks | Shows the form in the leader's session, where the person watches. Names the subagent and sends the answer back to its call. |
+|---|---|
+| No client can show the form | Logs an error and returns `undeliverable` at once. |
+| Extension automation | Returns `undeliverable` at once. |
+| Subagent asks | Names it in the leader's form and returns the answer to the subagent's call. |
 
 ## Fields
 
-`name` is the key in `answer.values`, and `id` is an alias for `name`. The form shows `label` above
-the input and the optional `description` under the label.
+| Key | Meaning |
+|---|---|
+| `name` or `id` | Key in `answer.values`. |
+| `label`, `description` | Label above the input, optional description below the label. |
+| `placeholder`, `default`, `is_required`, `min_length`, `max_length`, `validate` | Common keys. A required field rejects blank submissions from forms and HTTP. |
+| `options` for `select` | Use a string or `{"value": ..., "label": ...}` if the label differs. Vis rejects values outside the options. |
 
 | `type` | Answers with | Notes |
-| --- | --- | --- |
-| `plaintext` | String | Default type. |
-| `password` | Secret handle | [Masks text](components.md#password) with dots. |
+|---|---|---|
+| `plaintext` | String | Default. |
+| `password` | Secret handle | [Masks input](components.md#password) with dots. |
 | `multiline` | String | |
-| `select` | One value or a list in option order with `is_multiple=True` | A list can be empty unless required. |
+| `select` | One value or a list in option order with `is_multiple=True` | List can be empty unless required. |
 | `toggle` | One value or a list with `is_multiple=True` | [Joined options](components.md#toggle) stay visible. |
 | `checkbox` | `true` or `false` | [Required checkbox](components.md#checkbox) must be ticked. |
-| `range` | Number | [Range defaults](components.md#inputs) set `min`, `max`, and `step`. Vis refuses values outside the bounds. |
-| `datetime` | String | [Datetime formats](components.md#datetime) apply to the value, `min`, and `max`. |
-| `otp` | Secret handle | Digits only, one box per digit. Use `min_length` and `max_length`. The default length is 6, with a maximum of 12. |
-
-Common keys include `placeholder`, `default`, `is_required`, `min_length`, `max_length`, and
-`validate`. `select` takes `options`. Use a string when the label matches the value, or `{"value": ..., "label": ...}` when they differ. Vis refuses undeclared options.
-
-On submit, the engine refuses a blank `is_required` field in an answer from a form or an HTTP request.
+| `range` | Number | [Defaults](components.md#inputs) set `min`, `max`, and `step`. Vis rejects out-of-range values. |
+| `datetime` | String | [Formats](components.md#datetime) apply to the value, `min`, and `max`. |
+| `otp` | Secret handle | Digits only, one box per digit. Set `min_length` and `max_length`. Defaults to 6 digits, up to 12. |
 
 ## Layout
 
-Use [Flex](components.md#flex) to put fields side by side, [Grid](components.md#grid) for equal
-columns, or [Section](components.md#section) to add a title and frame around related fields. These [layouts](components.md#layout)
-work in forms and views:
+[Flex](components.md#flex) puts fields side by side, [Grid](components.md#grid) makes equal
+columns, and [Section](components.md#section) groups fields under a title.
 
 ```python
 form = ui.section(
@@ -128,26 +105,19 @@ form = ui.section(
 answer = hitl.ask("Deploy", form, submit_label="Deploy")
 ```
 
-`answer.values` maps each field name to its value, regardless of layout. Field names must be unique. Layouts reject input
-keys such as `default`, `options`, and `validate`. Fields reject layout keys such as `children`
-and `direction`. Headings and paragraphs do not receive focus or appear in the answer.
-
-A form has its own submit button and can show [components](components.md) such as a status, table,
-or card above the inputs. `hitl.ask` refuses a `dialog` or `menu` at any depth. Use a
-[live view](live-views.md) for either component.
+| Form or view behavior | Rule |
+|---|---|
+| `answer.values` | Maps unique field names to values regardless of [layout](components.md#layout). |
+| Keys | Layouts reject `default`, `options`, and `validate`. Fields reject `children` and `direction`. |
+| Headings and paragraphs | Outside the focus order and answer. |
+| Form | Has its own submit button. Can show [status, tables, or cards](components.md) above inputs. Rejects `dialog` or `menu` at any depth. |
+| [Live view](live-views.md) | Supports dialogs and menus, shows progress, and can [collect input](live-views.md#collect-input-in-a-view). |
 
 ## Validation
 
-Set `validate` to a function or a list of functions. On submit, the engine runs each field's
-validators in order and stops at that field's first error. The form shows the error for each
-invalid field.
-
-Give the validator one positional parameter for the coerced value. To compare fields, give it a
-second positional parameter for the map of all answers. Return `None` or `True` to accept, or a
-message string to reject.
-
-In the example, import `re` and supply `is_free`. Have `is_free` return `None` for an available slug
-and an error message otherwise:
+Set `validate` to one function or a list. On submit, Vis runs validators in order and shows the first error per field.
+Pass the coerced value as the first positional parameter and optionally all answers as the second.
+Import `re` and supply `is_free` to return `None` for an available slug or an error string.
 
 ```python
 def a_slug(text):
@@ -166,15 +136,11 @@ answer = hitl.ask(
 )
 ```
 
-| Case | Result |
-| --- | --- |
-| Wrong signature or a non-function such as a regex string | Vis refuses the request at build time. |
-| Validator returns `False` | The field shows `is not valid`. |
-| Validator raises an exception | The field shows `could not be validated: <exception>`. |
-| Blank answer | Vis skips validation. Use `is_required` to reject a blank. |
-
-## See also
-
-- To write an extension that calls `hitl.ask`, read [Extending Vis](extending.md).
-- To show progress during work, read [Live views](live-views.md).
-- To look up builders and component options, read [Components](components.md).
+| Result or case | What Vis does |
+|---|---|
+| `None` or `True` | Accepts the value. |
+| Error string | Shows it in the form. |
+| Wrong signature or non-function such as a regex string | Rejects the request at build time. |
+| `False` | Shows `is not valid`. |
+| Exception | Shows `could not be validated: <exception>`. |
+| Blank answer | Skips validation. Set `is_required` to reject it. |

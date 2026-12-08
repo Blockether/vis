@@ -1,28 +1,22 @@
-Vis is an AI agent that works in your project. Give Vis a task and a project folder. Vis reads
-files, edits code, and runs commands and checks.
+Vis is an AI agent that works in your project. Vis reads files, edits code, and runs commands and checks.
 
-**Activities** show each step of Vis as a view of that step, not as raw tool output. For example, a
-database query shows as formatted SQL, and its result shows as a table. Each tool can have its own
-view. To give your tool a view, read [Show a CI report without hiding failures](extension-design.md#show-a-ci-report-without-hiding-failures).
+**Activities** show each step as a view. A database query shows as formatted SQL, and its result shows as a table.
+[Give your tool a view](extension-design.md#show-a-ci-report-without-hiding-failures).
 
-Vis works through a Python runtime that stays alive for the whole session. The functions that Vis
-writes stay available in later steps. In a long session, Vis builds helpers for your problem, and it
-uses them again instead of the same commands each time. To learn what the runtime keeps, read
-[Sandbox state after a restart](python-sandbox.md#sandbox-state-after-a-restart).
+Vis reuses helpers in a Python runtime that stays alive for the session.
+[Sandbox state after a restart](python-sandbox.md#sandbox-state-after-a-restart)
 
-Most coding agents give the model a fixed list of tools, and the model calls one tool by its name
-in each step. Vis gives the model a [CPython interpreter](python-sandbox.md) instead. In each step,
-the model writes a short Python program that calls the tools as Python functions and uses their
-results. Extensions add more functions, and the model finds them with `apropos` when it needs them.
-The [process jail](jail.md) is off by default. With the jail on, commands run under Seatbelt on
-macOS or bubblewrap on Linux.
+Vis gives the model a [CPython interpreter](python-sandbox.md). In each step, the model writes a
+short Python program that calls tools as functions and uses their results. It finds extension
+functions with `apropos`.
+The [process jail](jail.md) is off by default. With it on, commands use Seatbelt on macOS
+or bubblewrap on Linux.
 
-The terminal, desktop, and phone apps connect to the computer that holds your project and show the
-same sessions.
+The terminal, desktop, and phone apps show the same sessions.
 
 ## How Vis runs a task
 
-This step searches the project and runs the tests in one Python program:
+Search and run tests in one step.
 
 ```python
 hits = grep({"query": ["def parse_date"], "paths": ["src"]})
@@ -31,68 +25,49 @@ tests = await bash("pytest tests/test_dates.py -q", wait=60)
 print(tests.exit, tests.logs(-10).out)
 ```
 
-Only the printed text goes back to the model. The full results stay in Python variables, as
-[Reading tool results](python-sandbox.md#reading-tool-results) describes.
+Only printed text goes back to the model. [Full tool results](python-sandbox.md#reading-tool-results)
+stay in Python variables.
 
 [![In each step, the model writes one Python program. The program calls Vis tools and extension functions, and its printed results start the next step. Saved sessions and helpers become an extension, and the model finds its functions with apropos.](assets/diagrams/execution-model.svg)](assets/diagrams/execution-model.svg)
 
-Vis saves each session and the helpers that the model wrote. With `toggles.introspection: true`,
-the model can also read your earlier sessions. You can then turn work that you repeat into a tool:
+Vis saves sessions and helpers. With [`toggles.introspection: true`](configuration.md#feature-toggles),
+the model can read past sessions:
 
 > Read my last three release sessions. Write a helper that runs their checks in the same order.
 > Then make it an extension with tests.
 
-An extension runs the same steps each time, and the model calls it as one function. This needs fewer
-model steps than a new plan for each release. [Extending Vis](extending.md) shows how to build an
-extension. [Feature toggles](configuration.md#feature-toggles) has the introspection setting.
+The model calls the [extension](extending.md) as one function. It runs the same steps each time.
 
 ## Improve Vis for your project
 
-Vis works best when you adapt it to your project and check the effect of each change. Build tools
-for your project, run real tasks, measure the results, and improve the tools where tasks fail.
-Then run the same tasks again.
+Build tools, run real tasks, measure results, and fix failures. Run the same tasks again.
 
 [![Build tools for your project, run real tasks, measure the results, and inspect the failures. Then improve the tools and the checks, and run the same tasks again.](assets/diagrams/improvement-loop.svg)](assets/diagrams/improvement-loop.svg)
 
-Use these Vis features as you improve and run your tools:
+- [Tested Python tools](extending.md) handle repeated work.
+- [Live views](live-views.md) show progress, tables, logs, and controls while the agent waits.
+  Forms and views share [components](components.md).
 
-- **Build.** [Extensions](extending.md) turn work that you repeat into tested Python tools.
-- **Watch.** A [live view](live-views.md) shows a long operation, such as a CI run or a build, in
-  one place while the agent waits. It shows progress, tables, logs, and controls. You build forms
-  and views from the same [components](components.md).
+[`vis-agent python --shared`](python-sandbox.md#run-programs-with-vis-agent-python) runs your
+script with the agent's CPython and packages. Bind a client and session before calling `tools`.
 
-A script and the agent use the same CPython and the same shared packages. `vis-agent python --shared`
-runs your script with the packages of the agent, so a helper that the agent wrote also runs as a
-script. The tool functions of the agent, such as `grep` and `bash`, are available in two ways:
-
-- An extension calls them through `tools`, in the session that called it. Read
-  [Call other session tools](extension-api.md#call-other-session-tools).
-- A script that uses the [Python SDK](python-sdk.md) sends a block of code to a session. The block
-  runs with all tools of that session and no model.
-  [Operations](sessions-api.md#operations) lists the call `post_session_run`.
-
-A script must bind a client and session before it calls `tools`. [Run programs with
-`vis-agent python`](python-sandbox.md#run-programs-with-vis-agent-python) has the details.
+- [Extensions call `tools`](extension-api.md#call-other-session-tools) in the calling session.
+- The [Python SDK](python-sdk.md) runs code via [`post_session_run`](sessions-api.md#operations)
+  with all session tools and no model.
 
 ## Start using Vis
 
-If you are new to Vis, follow the [Quickstart](quickstart.md). It installs Vis, connects a model,
-and runs a first task.
-
-If Vis is already installed, choose what you want to do:
+[Quickstart](quickstart.md)
 
 - [Continue, stop, fork, or find your work](sessions.md) in saved sessions.
 - [Choose a provider and a model](configuration.md#providers-and-models), or use a local model.
-- [Connect the desktop app or a phone](quickstart.md#connect-an-app) to the sessions on your computer.
-- [Use your phone away from home with Tailscale](gateway-service.md#access-from-anywhere-with-tailscale). Vis finds the Tailscale address by itself.
+- [Connect the desktop app or a phone](quickstart.md#connect-an-app).
+- [Connect with Tailscale](gateway-service.md#access-from-anywhere-with-tailscale). Vis finds its address automatically.
 - [Ask another session for help](council.md) or for a second review.
 - [Learn how Vis keeps a long conversation usable](context-management.md).
 - [Read why Vis works this way](rationale.md).
 
 ## Customize Vis
-
-Vis can follow the rules of your project, reuse instructions for a task, and load tools from
-extension packages.
 
 - [Choose providers, models, and project settings](configuration.md).
 - [Tell Vis how your codebase works](project-instructions.md).
@@ -102,23 +77,18 @@ extension packages.
 
 ## Automate or embed Vis
 
-Vis can run a task without a chat, or run inside your own program.
-
 - [Run a prompt on a schedule or from a webhook](automations.md).
-- [Run Vis from a Python program](python-sdk.md) with the Python SDK.
+- [Run Vis from a Python program](python-sdk.md).
 - [Build a client in any language](#build-in-any-language) from the OpenAPI document.
 - [Build a tool that Vis can call](extending.md) in an extension.
 
 ## Build in any language
 
-Vis publishes an [OpenAPI 3.1 document](/openapi.json) for the gateway. The document describes each
-built-in route, its request, its answer, and its errors.
+The [OpenAPI 3.1 document](/openapi.json) lists built-in routes, requests, responses, and errors.
+Use it to generate a typed client or build an extension or engine in any language.
 
-Use the document to build a client, an extension, or an engine in any language. Most languages have
-a generator that makes a typed client from an OpenAPI document.
-
-Each gateway also serves its own copy at `GET /openapi.json`, without a token. That copy always
-matches the version of the gateway. Vis maintains the [Python SDK](python-sdk.md) as its own client.
+Each gateway serves a copy for its version at `GET /openapi.json` without a token.
+Vis maintains the [Python SDK](python-sdk.md).
 
 ## Run Vis for a team
 
@@ -129,8 +99,7 @@ One gateway can serve several people and devices.
 
 ## Compare Vis with other agents
 
-The table compares the features of five coding agents. It uses the documentation of each agent on
-20 November 2026. Features change often, so check the documentation of an agent before you choose.
+Based on agent documentation from 20 November 2026.
 
 | Feature | Vis | [Claude Code](https://code.claude.com/docs) | [Codex](https://developers.openai.com/codex) | [OpenCode](https://opencode.ai/docs) | [pi](https://pi.dev) |
 | --- | --- | --- | --- | --- | --- |
