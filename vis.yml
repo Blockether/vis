@@ -28,3 +28,14 @@ extensions:
     source: https://github.com/Blockether/spel
     subdirectory: extensions/vis-spel
     version: "0.3.0"
+  vis-lang-clojure:
+    source: https://github.com/Blockether/vis-lang-clojure
+    subdirectory: extension
+    version: "2.1.2"
+  vis-graphify:
+    source: https://github.com/Blockether/vis-graphify
+    version: "0.20.0"
+  vis-review:
+    source: https://github.com/Blockether/vis-review
+    # 0.2.1 is a reviewed commit; Extension Center approves only 0.2.0 so far.
+    revision: 1673cfb673cdddcada3007e6eb01a25c0fd84e8f

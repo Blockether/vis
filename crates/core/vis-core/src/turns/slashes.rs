@@ -167,26 +167,31 @@ fn reload_report(report: Reload, all: bool) -> String {
         let _ = write!(body, " · {} failed", report.failed);
     }
     body.push_str("**");
+    // A scope reads as a short label, then its names as code: a name is one word, so
+    // a justified line keeps natural gaps instead of stretching between short words.
     for scope in report.scopes {
+        let name = scope["scope"].as_str().unwrap_or_default();
+        let mut label = name.chars();
+        let label = label
+            .next()
+            .map(|first| first.to_uppercase().chain(label).collect::<String>())
+            .unwrap_or_default();
         let _ = write!(
             body,
-            "\n- Extensions ({}): {} loaded",
-            scope["scope"].as_str().unwrap_or_default(),
+            "\n- **{label}** · {}",
             scope["loaded"].as_u64().unwrap_or_default()
         );
         if let Some(n) = scope["failed"].as_u64().filter(|n| *n != 0) {
-            let _ = write!(body, ", {n} failed");
+            let _ = write!(body, " · {n} failed");
         }
         if let Some(names) = scope["extensions"].as_array().filter(|a| !a.is_empty()) {
-            let _ = write!(
-                body,
-                " — {}",
-                names
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            );
+            let names = names
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|name| format!("`{name}`"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let _ = write!(body, ": {names}");
         }
     }
     body
@@ -195,6 +200,24 @@ fn reload_report(report: Reload, all: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Regression, user report (paraphrased): the reload answer looked ugly, a sentence of
+    // short names that the Companion justified with wide holes between the words.
+    #[test]
+    fn reload_report_names_each_scope_and_shows_names_as_code() {
+        let report = Reload {
+            loaded: 3,
+            scopes: vec![
+                json!({"scope":"global","loaded":1,"extensions":["vis-music"]}),
+                json!({"scope":"project","loaded":2,"failed":1,"extensions":["gh","uplink"]}),
+            ],
+            ..Reload::default()
+        };
+        assert_eq!(
+            reload_report(report, false),
+            "**Reloaded 3 extensions**\n- **Global** · 1: `vis-music`\n- **Project** · 2 · 1 failed: `gh` `uplink`"
+        );
+    }
 
     #[test]
     fn command_arguments_keep_spaces_in_paths_and_match_a_whole_word() {
