@@ -735,6 +735,7 @@ struct StartOptions {
 /// Let the worker run its approved programs. `exec_files` apply only under an
 /// `exec_root`: the Linux jail refuses them without one. A worker without an
 /// `exec_root` can run each file that it can read, so it reads the programs.
+#[cfg(any(unix, test))]
 fn grant_programs(profile: &mut vis_policy::Profile, programs: &BTreeMap<String, PathBuf>) {
     if profile.exec_root.is_some() {
         profile.exec_files.extend(programs.values().cloned());
@@ -748,7 +749,13 @@ enum JailMode {
     /// An installed package with the jail off: it runs as the user.
     Off,
     /// An installed package with the jail on, with the session network rules.
-    On(vis_policy::Network),
+    On(
+        #[cfg_attr(
+            windows,
+            expect(dead_code, reason = "The Windows jail has no network rules.")
+        )]
+        vis_policy::Network,
+    ),
     /// A package that nobody installed: jailed, without network.
     Bare,
 }
@@ -816,8 +823,10 @@ struct InstalledLaunch<'a> {
     policy: Policy,
     state_directory: Option<PathBuf>,
     programs: BTreeMap<String, PathBuf>,
+    #[cfg_attr(windows, expect(dead_code, reason = "Only the Unix jail reads it."))]
     mode: JailMode,
     /// The Vis home of an installed package.
+    #[cfg_attr(windows, expect(dead_code, reason = "Only the Unix jail reads it."))]
     home: Option<PathBuf>,
 }
 
@@ -895,6 +904,10 @@ async fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_revie
 }
 
 #[cfg(windows)]
+#[expect(
+    clippy::unused_async,
+    reason = "It has the signature of the Unix launch."
+)]
 async fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_review::worker::Launch> {
     let InstalledLaunch {
         resources,

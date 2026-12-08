@@ -2764,7 +2764,7 @@ mod named_roots_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod admit_pin_tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -2862,7 +2862,7 @@ mod hook_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod stage_tests {
     use super::*;
 
