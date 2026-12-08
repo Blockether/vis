@@ -38,7 +38,7 @@ fn a_closed_draft_remains_scoped_to_its_session() {
 }
 
 fn start_build(app: &mut App) -> String {
-    let key = app.build_key().unwrap();
+    let key = app.next_local_key();
     let update = app.reduce(Message::StartLocal {
         key: key.clone(),
         project_id: None,
@@ -2378,6 +2378,18 @@ fn submit_refusal_does_not_repeat_the_write_or_hide_gateway_text() {
         turn.content[0]["message"],
         "ERROR: Check the selected model."
     );
+}
+
+#[test]
+fn a_new_session_opens_with_eight_tabs_already_open() {
+    let mut app = App::new(None);
+    for i in 0..8 {
+        app.reduce(Message::Opened(row(&format!("saved-{i}"))));
+    }
+    let key = start_build(&mut app);
+    app.reduce(created(key));
+    assert_eq!(app.tabs().count(), 9);
+    assert_eq!(app.active_session().unwrap().id, "built");
 }
 
 #[test]

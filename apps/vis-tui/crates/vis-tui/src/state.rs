@@ -385,14 +385,8 @@ impl App {
     pub fn local_tab(&self) -> Option<&LocalTab> {
         self.locals.get(self.active_local.as_deref()?)
     }
-    pub fn build_key(&self) -> Option<String> {
-        (self.tab_count() < 8).then(|| self.next_local_key())
-    }
-    fn next_local_key(&self) -> String {
+    pub fn next_local_key(&self) -> String {
         format!("local:{}", self.next_local.wrapping_add(1))
-    }
-    fn tab_count(&self) -> usize {
-        self.tabs.len() + self.locals.values().filter(|tab| tab.starting()).count()
     }
     pub fn active_project_id(&self) -> Option<&str> {
         self.active_session()

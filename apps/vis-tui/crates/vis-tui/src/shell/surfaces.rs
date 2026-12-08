@@ -236,13 +236,7 @@ impl Runtime {
     }
 
     pub fn new_session_here(&mut self, app: &App, seed: Option<String>, now_ms: u64) -> Input {
-        let Some(key) = app.build_key() else {
-            self.navigator_warning("Too many open tabs");
-            return Input {
-                repaint: true,
-                ..Input::default()
-            };
-        };
+        let key = app.next_local_key();
         let session = app.active_session();
         let project = app.active_project_id().map(str::to_owned);
         let root = project
