@@ -28,7 +28,7 @@ check("doc", lambda: doc("show"))
 check("defs", lambda: str(defs()))
 check("skill", lambda: repr(apropos("e2e-review")))
 check("skill_doc", lambda: doc("e2e-review"))
-check("guide", lambda: repr(apropos("did not review")))
+check("guide", lambda: repr(apropos("network access")))
 check("guide_doc", lambda: doc("jail"))
 # A top-level shell call gives its result, not a task to wait for.
 task = bash("printf built-in")
