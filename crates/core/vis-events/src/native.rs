@@ -2,6 +2,11 @@
 
 mod markers;
 
+use crate::journal::{
+    JournalError, JournalFuture, JournalReceipt, JournalRecord, JournalSnapshot, MAX_JOURNAL_BYTES,
+    RESERVATION_COUNT, WRITE_TIMEOUT_MS, WRITER_CAPACITY,
+};
+use crate::{AttachRead, AttachReadPermit, AttachReader, Event, session_id};
 use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions},
@@ -16,14 +21,6 @@ use std::{
 use tokio::{
     sync::{mpsc, oneshot},
     task, time,
-};
-use vis_events::{
-    Event,
-    journal::{
-        JournalError, JournalFuture, JournalReceipt, JournalRecord, JournalSnapshot,
-        MAX_JOURNAL_BYTES, RESERVATION_COUNT, WRITE_TIMEOUT_MS, WRITER_CAPACITY,
-    },
-    session_id,
 };
 
 const WRITE_TIMEOUT: Duration = Duration::from_millis(WRITE_TIMEOUT_MS);
@@ -159,11 +156,11 @@ impl FileJournal {
 
     /// Look up a large frame after it leaves the in-memory ring. A blocked
     /// read keeps its slot until the blocking closure returns.
-    pub fn attach_reader(&self) -> vis_events::AttachReader {
+    pub fn attach_reader(&self) -> AttachReader {
         let dir = self.dir.clone();
         std::rc::Rc::new(move |read, permit| {
             // Snapshots use the complete rows in the in-memory ring.
-            let vis_events::AttachRead::Reference { sid, seq } = read else {
+            let AttachRead::Reference { sid, seq } = read else {
                 return None;
             };
             let dir = dir.clone();
@@ -218,7 +215,7 @@ fn read_reference(
     dir: &Path,
     sid: &str,
     seq: u64,
-    permit: &vis_events::AttachReadPermit,
+    permit: &AttachReadPermit,
 ) -> Option<Vec<Event>> {
     if permit.cancelled() {
         return None;

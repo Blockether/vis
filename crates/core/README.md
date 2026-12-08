@@ -7,7 +7,6 @@
 | [`vis-contract`](vis-contract/) | Shared wire types and limits |
 | [`vis-core`](vis-core/) | Gateway routes and I/O ports |
 | [`vis-engine`](vis-engine/) | Turn and prompt state |
-| [`vis-events-native`](vis-events-native/) | Native event journal |
-| [`vis-events`](vis-events/) | Event streams and replay |
+| [`vis-events`](vis-events/) | Event streams and replay. The `native` feature adds the file journal. |
 | [`vis-policy`](vis-policy/) | Access rules and path grants |
 | [`vis-schema`](vis-schema/) | Schema checks |

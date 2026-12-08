@@ -34,8 +34,7 @@ vis-store = { path = "../../store/vis-store" }
 vis-store-sqlite = { path = "../../store/vis-store-sqlite" }
 vis-codec = { path = "../../core/vis-codec" }
 vis-schema = { path = "../../core/vis-schema" }
-vis-events = { path = "../../core/vis-events" }
-vis-events-native = { path = "../../core/vis-events-native" }
+vis-events = { path = "../../core/vis-events", features = ["native"] }
 vis-core = { path = "../../core/vis-core" }
 vis-contract = { path = "../../core/vis-contract" }
 vis-inference-native = { path = "../../inference/vis-inference-native", optional = true }

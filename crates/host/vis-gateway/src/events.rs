@@ -22,8 +22,8 @@ use vis_core::{
 use vis_events::{
     Event, Fields, FleetSnapshot, Hub, Kind, ReadyMetadata,
     journal::{JournalCursor, JournalError, JournalRecord},
+    native::{FileJournal, FileStamp},
 };
-use vis_events_native::{FileJournal, FileStamp};
 
 const ORPHAN_ERROR: &str = "gateway producer exited before the turn finished";
 

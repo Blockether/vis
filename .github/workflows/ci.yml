@@ -346,7 +346,7 @@ jobs:
           key: ${{ matrix.target }}
       - run: rustup target add ${{ matrix.target }}
       - run: cargo check --locked -j2 --target ${{ matrix.target }} ${{ matrix.check }}
-      - run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-guest-native -p vis-jail-native -p vis-guest -p vis-policy -p vis-events-native
+      - run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-guest-native -p vis-jail-native -p vis-guest -p vis-policy -p vis-events --features vis-events/native
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'

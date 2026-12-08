@@ -22,7 +22,7 @@
 | `serde_json` | Read and write the shared discovery record without a host-specific format | Shares the core's existing JSON dependency |
 | `libc` | Use POSIX record file locks, local PID checks, and interface addresses | POSIX calls only; already a Tokio dependency |
 | `vis-events` | Session and fleet event hub | Shared with `vis-core` |
-| `vis-events-native` | Journal files and sequence range reservations | Includes the host file adapter and POSIX record lock |
+| `vis-events` (feature `native`) | Journal files and sequence range reservations | Includes the host file adapter and POSIX record lock |
 | `vis-engine` | Run turns and maintain the session queue | Adds the turn loop to the host |
 | `vis-providers` | Canonical requests and responses at the turn boundary | Shared with the turn engine; no transport |
 | `vis-providers-native` | Outbound HTTP, TLS and provider credentials | See the production join measurement in [Size](../SIZE.md) |

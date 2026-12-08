@@ -4775,19 +4775,10 @@ name = "vis-events"
 version = "1.0.0-dev"
 dependencies = [
  "futures-core",
- "serde_json",
- "vis-codec",
- "vis-testkit",
-]
-
-[[package]]
-name = "vis-events-native"
-version = "1.0.0-dev"
-dependencies = [
  "rustix",
  "serde_json",
  "tokio",
- "vis-events",
+ "vis-codec",
  "vis-testkit",
 ]
 
@@ -4813,7 +4804,6 @@ dependencies = [
  "vis-core",
  "vis-engine",
  "vis-events",
- "vis-events-native",
  "vis-guest",
  "vis-guest-native",
  "vis-inference-native",

@@ -7,6 +7,8 @@ mod event;
 mod fleet;
 mod hub;
 pub mod journal;
+#[cfg(feature = "native")]
+pub mod native;
 mod outbound;
 mod replay;
 mod request;

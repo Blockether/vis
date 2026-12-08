@@ -35,14 +35,9 @@
     "branches": 1386
   },
   "vis-events": {
-    "files": 13,
-    "loc": 3061,
-    "branches": 413
-  },
-  "vis-events-native": {
-    "files": 2,
-    "loc": 733,
-    "branches": 152
+    "files": 15,
+    "loc": 3794,
+    "branches": 565
   },
   "vis-gateway": {
     "files": 155,

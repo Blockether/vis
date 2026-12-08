@@ -1,18 +1,30 @@
 [package]
 name = "vis-events"
-description = "Vis event envelope, subscriptions and replay. No I/O."
+description = "Vis event streams and replay with an optional native file adapter."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+native = ["dep:rustix", "dep:tokio"]
+
 [dependencies]
 futures-core = { version = "0.3", default-features = false }
 serde_json = "1"
+tokio = { version = "1", features = ["rt", "sync", "time"], optional = true }
 vis-codec = { path = "../vis-codec" }
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", default-features = false, features = ["fs", "std"], optional = true }
+
 [dev-dependencies]
+tokio = { version = "1", features = ["macros", "test-util"] }
 vis-testkit = { path = "../../test/vis-testkit" }
+
+[[test]]
+name = "files"
+required-features = ["native"]
 
 [lints]
 workspace = true

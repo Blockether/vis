@@ -1,7 +1,7 @@
 use super::{FLOOR_LOCK, record_lock};
+use crate::{Event, Kind};
 use serde_json::{Value, json};
 use std::{fs, io, path::Path};
-use vis_events::{Event, Kind};
 
 fn read(path: &Path) -> Option<Value> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
