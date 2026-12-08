@@ -281,6 +281,11 @@
         {
           "pages": [
             {
+              "blurb": "Find the GraalVM build instructions and reachability metadata tools for the former Clojure gateway.",
+              "page": "jvm-native-image",
+              "title": "Legacy JVM native builds"
+            },
+            {
               "blurb": "Report a problem with useful evidence, and keep credentials and private code out of the report.",
               "page": "reporting-bugs",
               "title": "Reporting a bug"
