@@ -694,11 +694,6 @@ impl Installed {
         if let Some(text) = &mut definition.description {
             extensions.description(text);
         }
-        let prompts = extensions.prompts(facts).await;
-        if let Some(catalog) = &catalog {
-            catalog.prompts.replace(Some(prompts.clone()));
-        }
-        let projects = extensions.guidance_roots.clone();
         let live = Rc::new(RefCell::new(None));
         let folds = Rc::default();
         let mut lazy = LazyWorker {
@@ -731,8 +726,16 @@ impl Installed {
         if let Some(pin) = migration {
             lazy.migrate(id, &pin).await?;
         }
-        let (base, mut input, standing) = self.prompt_parts(facts, &projects).await?;
-        input.extensions = prompts;
+        let (base, mut input, standing) = self
+            .prompt_parts(facts, &lazy.extensions.guidance_roots)
+            .await?;
+        let child = standing
+            .get("agent")
+            .is_some_and(|agent| agent["role"] == "subagent");
+        input.extensions = lazy.extensions.prompts(facts, child).await;
+        if let Some(catalog) = &lazy.catalog {
+            catalog.prompts.replace(Some(input.extensions.clone()));
+        }
         base.guides.add(&mut input, &prompt, &standing, false);
         prompt_inspector::apply_standing(&mut input, &standing, &prompt);
         let mut active = self.active_prompts.borrow_mut();

@@ -217,6 +217,20 @@ struct Prompt {
     text: vis_engine::prompt::Extension,
 }
 
+fn callback_slot(
+    text: &mut vis_engine::prompt::Extension,
+    child: bool,
+) -> Option<&mut Option<String>> {
+    let scoped = if child {
+        &mut text.subagent
+    } else {
+        &mut text.leader
+    };
+    [&mut text.common, scoped]
+        .into_iter()
+        .find(|field| field.is_some())
+}
+
 struct Export {
     worker: usize,
     target: String,
@@ -1760,15 +1774,13 @@ impl Extensions {
     pub(in crate::host) async fn prompts(
         &self,
         facts: &vis_core::store::SessionFacts,
+        child: bool,
     ) -> Vec<vis_engine::prompt::Extension> {
         let mut result = Vec::new();
         for Prompt { worker, text } in &self.prompts {
             let mut text = text.clone();
             if let Some(worker) = *worker {
-                let Some(slot) = [&mut text.common, &mut text.leader, &mut text.subagent]
-                    .into_iter()
-                    .find(|value| value.is_some())
-                else {
+                let Some(slot) = callback_slot(&mut text, child) else {
                     result.push(text);
                     continue;
                 };
@@ -2198,6 +2210,23 @@ mod tests {
         assert_eq!(Extensions::advertised_alias(&declared), None);
         declared["tools"] = json!([{"hidden":false}]);
         assert_eq!(Extensions::advertised_alias(&declared), Some("fixture"));
+    }
+
+    #[test]
+    fn callback_only_runs_for_its_audience() {
+        for audience in ["all", "leader", "subagent"] {
+            let declared =
+                json!({"name":"fixture", "prompt":{"handler":"prompt", "audience":audience}});
+            let mut prompt = extension_prompt(&declared, None, true).unwrap();
+            assert_eq!(
+                callback_slot(&mut prompt, false).is_some(),
+                audience != "subagent"
+            );
+            assert_eq!(
+                callback_slot(&mut prompt, true).is_some(),
+                audience != "leader"
+            );
+        }
     }
 
     #[test]
