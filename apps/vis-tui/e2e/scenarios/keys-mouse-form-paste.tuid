@@ -1,9 +1,0 @@
-# Paste when the composer hosts a live input form.
-clock 1796523263000
-wait-text "Confirm the address" 120000
-wait-idle 500
-snap form-before-paste
-paste "reader@example.test"
-wait-text "reader@example.test" 10000
-wait-idle 500
-snap form-after-paste

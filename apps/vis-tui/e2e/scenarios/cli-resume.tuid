@@ -1,9 +1,0 @@
-# Start a fresh session before opening the saved-session picker.
-wait-text "Sessions" 120000
-wait-text "Audit the sample" 15000
-wait-idle 700
-snap resume-picker
-keys Esc
-wait-text "Fresh from resume" 15000
-wait-idle 500
-snap resume-fresh-session

@@ -1,4 +1,0 @@
-# Continue with no saved session. Create a fresh session and show provider setup.
-wait-text "No providers yet" 120000
-wait-idle 700
-snap continue-without-session

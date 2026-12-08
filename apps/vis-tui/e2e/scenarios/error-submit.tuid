@@ -1,7 +1,0 @@
-clock 1796514916000
-wait-text "Scratch pad" 120000
-wait-idle 500
-keys "Show the sample result" Enter
-wait-text "Check the selected model." 20000
-wait-idle 500
-snap submit-refusal

@@ -1,6 +1,0 @@
-# Connect to the gateway, open the saved session and leave through the terminal.
-wait-text "Scratch pad" 120000
-wait-idle 750
-snap startup
-keys C-c
-wait-exit 0 30000

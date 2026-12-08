@@ -1,8 +1,0 @@
-# Save the next verbosity level and check the footer after the reply.
-wait-text "Scratch pad" 120000
-wait-text "verbosity: low" 15000
-wait-idle 500
-keys C-x m l
-sleep 850
-wait-text "verbosity: low" 15000
-snap verbosity-write

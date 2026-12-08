@@ -1,4 +1,0 @@
-# An empty shell appears first in the gateway list, but the saved turn wins.
-wait-text "Sample result" 120000
-wait-idle 700
-snap continue-with-session

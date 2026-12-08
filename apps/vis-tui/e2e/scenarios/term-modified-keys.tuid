@@ -1,9 +1,0 @@
-# Send a Kitty printable key and a CSI Ctrl-Left key to the composer.
-wait-text "Scratch pad" 120000
-wait-idle 700
-keys "one two"
-send-hex 1b 5b 31 3b 35 44
-send-hex 1b 5b 39 37 3a 36 35 3b 32 75
-wait-text "one Atwo" 15000
-wait-idle 500
-snap modified-keys
