@@ -172,6 +172,8 @@ Each progress note has a digest for the steps after it. A row like `1 mutation �
 
 A Task is one operation, such as Bash or a tool call. **Background** lists Tasks in the open session. Calls Vis waits for show after 3 seconds. Other Tasks show at once. Find subagents in the agent team.
 
+In the terminal, expand **TEAM** in a past turn to see each agent’s last progress note, status, and work time. Select an agent with a session to open its conversation. These rows stay available if the leader’s turn fails.
+
 | Action | How |
 |---|---|
 | See running count | Check the chip under the message box, such as **■ 2 background**. |

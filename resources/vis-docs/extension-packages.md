@@ -97,6 +97,8 @@ Each session gets its project's tools, providers, environment, and toggles, wher
 Python uses the package environment or declared uv project. PEP 723 wheels and shared sync use
 `~/.vis/python/packages` across projects on that gateway.
 
+On Unix, installed extensions in the same session can share a runtime process when the jail is off. They must use the same runtime and grants, and the runtime must support package sharing. Each package keeps its own state and temporary directory. Jailed extensions and reviewed loose files run in separate processes.
+
 After source or config edits, run `/reload` in the project session. It reloads that project and shared
 global extensions. Other projects keep their local catalogs.
 
