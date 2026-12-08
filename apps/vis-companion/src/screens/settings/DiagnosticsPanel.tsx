@@ -19,7 +19,7 @@ function DiagnosticFact({ label, value }: { label: string; value: string }) {
         <Text variant="meta">{label}</Text>
       </dt>
       <dd className="max-w-[70%] break-words text-right text-white">
-        <Text variant="meta" tone="inherit">
+        <Text variant="meta" ink="inherit">
           {value}
         </Text>
       </dd>

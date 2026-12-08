@@ -11,7 +11,7 @@ import { createPortal } from 'react-dom';
 import { useEdgeBack } from '../../lib/edge-back';
 import { CloseButton } from './button';
 import { closeWith, overlayLayer, sessionLayer } from './layers';
-import { LIST_EDGE, Text } from './text';
+import { LIST_EDGE, Text } from '@/components/ui/text';
 
 /**
  * ONE DESKTOP BOX for every dialog: the same height, whatever is inside it.
@@ -350,7 +350,7 @@ export function DialogHeader({
           {title}
         </h2>
         {subtitle && (
-          <Text id={subtitleId} as="p" variant="meta" tone="inherit" className="truncate">
+          <Text id={subtitleId} as="p" variant="meta" ink="inherit" className="truncate">
             {subtitle}
           </Text>
         )}

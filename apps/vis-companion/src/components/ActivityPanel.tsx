@@ -6,7 +6,7 @@ import { InlineMarkdown, Markdown, SyntaxCodeBlock } from './ChatContent';
 import { LoadMore } from '@/components/ui/button';
 import { Disclosure, Fold } from '@/components/ui/collapsible';
 import { CopyChip } from '@/components/ui/copy-button';
-import { BandLabel, BandTally } from '@/components/ui/text';
+import { Text } from '@/components/ui/text';
 import type {
   ActivityDiffEvidence,
   ActivityProjection,
@@ -141,7 +141,7 @@ export function ActivityTally({
   placement?: 'inline' | 'trailing';
 }) {
   return (
-    <BandTally placement={placement}>
+    <Text variant="tally" className={placement === 'trailing' ? 'ml-auto min-w-0 break-words text-right' : undefined}>
       {parts.map((part, index) => (
         <Fragment key={part.text}>
           {index ? ' · ' : null}
@@ -151,7 +151,7 @@ export function ActivityTally({
           </span>
         </Fragment>
       ))}
-    </BandTally>
+    </Text>
   );
 }
 
@@ -1628,7 +1628,7 @@ export function ActivityPanel({
           aria-label={open ? 'Collapse Activity' : 'Expand Activity'}
           onClick={() => setOpen((value) => !value)}
         >
-          <BandLabel className="shrink-0">ACTIVITY</BandLabel>
+          <Text variant="band-label" className="shrink-0">ACTIVITY</Text>
         </Disclosure>
         <CopyChip
           key={historyKey}

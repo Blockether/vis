@@ -490,7 +490,7 @@ export function VoicesPanel({
                         target="_blank"
                         rel="noopener noreferrer"
                       >
-                        <Text variant="description" tone="inherit">
+                        <Text variant="description" ink="inherit">
                           Read the source and licence
                         </Text>
                       </a>

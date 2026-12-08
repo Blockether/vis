@@ -35,7 +35,7 @@ import { Input } from '@/components/ui/input';
 import { ChoiceRow, ListRow } from '@/components/ui/item';
 import { KeyCap } from '@/components/ui/kbd';
 import { Spinner } from '@/components/ui/spinner';
-import { BandLabel } from '@/components/ui/text';
+import { Text } from '@/components/ui/text';
 import { Chip } from '@/components/ui/toggle';
 import { InlineMarkdown } from './ChatContent';
 import { HumanInputFieldRow } from './HumanInputPrompt';
@@ -2407,7 +2407,7 @@ export function LiveViewPanel({
             >
               {/* The band's own word never gives way: a squeezed row printed "R…" and spent the
                   width on the name beside it. Furniture keeps its width; the PROSE truncates. */}
-              <BandLabel className="shrink-0">RUN</BandLabel>
+              <Text variant="band-label" className="shrink-0">RUN</Text>
               <span className="min-w-0 shrink truncate">{view.title}</span>
               {summary && (
                 <span className="min-w-0 flex-1 truncate text-dialog-hint">{summary}</span>

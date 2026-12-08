@@ -2,7 +2,7 @@ import type { Compat } from '../lib/compat';
 import { machineLabel } from '../lib/fleet';
 import type { GatewayConn } from '../lib/types';
 import { Button } from '@/components/ui/button';
-import { BandLabel } from '@/components/ui/text';
+import { Text } from '@/components/ui/text';
 
 interface Props {
   compat: Compat;
@@ -76,7 +76,7 @@ export function IncompatibleScreen({ compat, conn }: Props) {
 
       {compat.remedy.length > 0 && (
         <section>
-          <BandLabel>How to fix it</BandLabel>
+          <Text variant="band-label">How to fix it</Text>
           <ul className="mt-2 divide-y divide-edge border-y border-edge">
             {compat.remedy.map((step) => (
               <li key={step} className="break-words px-1 py-2.5 text-body text-white">

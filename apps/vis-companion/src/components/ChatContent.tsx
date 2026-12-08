@@ -101,7 +101,7 @@ import { Disclosure, Fold } from '@/components/ui/collapsible';
 import { CopyChip } from '@/components/ui/copy-button';
 import { ListRow } from '@/components/ui/item';
 import { Spinner } from '@/components/ui/spinner';
-import { BandLabel, BandTally, PROSE } from '@/components/ui/text';
+import { PROSE, Text } from '@/components/ui/text';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import { councilMarkdown } from '../lib/council-markdown';
@@ -1424,7 +1424,7 @@ const ToolCard = memo(function ToolCard({
   // one-way, so re-collapsing keeps the parsed body for the next open, and
   // "Copy result" copies `body` (the string), never the DOM.
   const [wasOpened, setWasOpened] = useState(false);
-  const stateTone = interrupted ? 'hint' : 'default';
+  const stateInk = interrupted ? 'hint' : 'default';
   const stateClass = interrupted
     ? 'text-dialog-hint'
     : running
@@ -1449,7 +1449,7 @@ const ToolCard = memo(function ToolCard({
             aria-label={resultOpen ? 'Collapse error details' : 'Expand error details'}
             onClick={() => setResultOpen((open) => !open)}
           >
-            <BandLabel tone="err">Failed</BandLabel>
+            <Text variant="band-label" ink="error">Failed</Text>
           </Disclosure>
           {duration && (
             <span className="ml-auto font-mono text-ui text-code-duration">{duration}</span>
@@ -1465,20 +1465,20 @@ const ToolCard = memo(function ToolCard({
     return (
       <div data-code-result className="min-w-0 bg-code pb-1 text-meta text-code-result">
         {interrupted ? (
-          <BandLabel tone={stateTone}>{stateLabel}</BandLabel>
+          <Text variant="band-label" ink={stateInk}>{stateLabel}</Text>
         ) : (
           <Disclosure
             isOpen={resultOpen}
             tone="execution"
             inlineChevron
             tally={
-              !resultOpen && resultLines > 0 ? <BandTally> +{resultLines} more</BandTally> : undefined
+              !resultOpen && resultLines > 0 ? <Text variant="tally"> +{resultLines} more</Text> : undefined
             }
             className="min-w-0"
             aria-label={resultOpen ? 'Collapse result' : 'Expand result'}
             onClick={() => setResultOpen((open) => !open)}
           >
-            <BandLabel tone={stateTone}>RESULT</BandLabel>
+            <Text variant="band-label" ink={stateInk}>RESULT</Text>
           </Disclosure>
         )}
         <Fold isOpen={resultShown}>
@@ -1495,7 +1495,7 @@ const ToolCard = memo(function ToolCard({
       {stateLabel ? (
         <ToolSummary className={stateClass}>{stateLabel}</ToolSummary>
       ) : (
-        !running && <BandLabel className="min-w-0 flex-1">RESULT</BandLabel>
+        !running && <Text variant="band-label" className="min-w-0 flex-1">RESULT</Text>
       )}
       {duration && (
         <span className="ml-auto shrink-0 font-mono text-ui tabular-nums text-code-duration mouse:text-meta">
@@ -1580,7 +1580,7 @@ const FailedCards = memo(function FailedCards({ cards }: { cards: TranscriptForm
             aria-label={open ? 'Collapse all error details' : 'Expand all error details'}
             onClick={() => setOpen((shown) => !shown)}
           >
-            <BandLabel tone="err">Failed ×{failures.length}</BandLabel>
+            <Text variant="band-label" ink="error">Failed ×{failures.length}</Text>
           </Disclosure>
           {failures.every((card) => formatDuration(card.duration_ms) != null) && (
             <span className="ml-auto font-mono text-ui text-code-duration">
@@ -1638,7 +1638,7 @@ const CollapsibleFormCode = memo(function CollapsibleFormCode({
 }) {
   const [expanded, setExpanded] = useState(false);
   const lineCount = value ? value.split('\n').length : 0;
-  const interruptionLabel = interrupted ? <BandTally> (interrupted)</BandTally> : null;
+  const interruptionLabel = interrupted ? <Text variant="tally"> (interrupted)</Text> : null;
   return (
     <section className="relative z-0 min-w-0 bg-code px-3" data-execution-code>
       <div className="flex min-h-9 min-w-0 items-center gap-2 mouse:min-h-7">
@@ -1647,16 +1647,16 @@ const CollapsibleFormCode = memo(function CollapsibleFormCode({
             isOpen={expanded}
             tone="execution"
             inlineChevron
-            tally={!expanded ? <BandTally> +{lineCount} more</BandTally> : undefined}
+            tally={!expanded ? <Text variant="tally"> +{lineCount} more</Text> : undefined}
             className="min-w-0 flex-1"
             aria-label={expanded ? 'Collapse code' : 'Expand code'}
             onClick={() => setExpanded((open) => !open)}
           >
-            <BandLabel>CODE</BandLabel>
+            <Text variant="band-label">CODE</Text>
             {interruptionLabel}
           </Disclosure>
         ) : (
-          <BandLabel className="min-w-0 flex-1">CODE</BandLabel>
+          <Text variant="band-label" className="min-w-0 flex-1">CODE</Text>
         )}
         {duration && (
           <span className="shrink-0 whitespace-nowrap font-mono text-ui tabular-nums text-code-duration mouse:text-meta">
@@ -2196,7 +2196,7 @@ export const ThinkingBand = memo(function ThinkingBand({
           tone="thinking"
           inlineChevron
           className="mb-1"
-          tally={!expanded ? <BandTally> +{hiddenRows} more</BandTally> : undefined}
+          tally={!expanded ? <Text variant="tally"> +{hiddenRows} more</Text> : undefined}
           onClick={() => setExpandRequested((value) => !value)}
         >
           <span className="min-w-0 truncate">THINKING</span>
@@ -3172,7 +3172,7 @@ function DigestLiveControl({
   return (
     <>
       {/* A flex item drops a plain leading space, so the separator uses no-break spaces. */}
-      <BandTally>
+      <Text variant="tally">
         {'\u00a0·\u00a0'}
         <TextButton
           isTally
@@ -3185,7 +3185,7 @@ function DigestLiveControl({
         >
           {count > 1 ? `${count} live` : 'live'}
         </TextButton>
-      </BandTally>
+      </Text>
       {opened && view && <LiveView views={[view]} client={client} sid={sid} onClose={close} />}
       {opened && !view && record && (
         <LiveRunDialog client={client} sid={sid} attachment={record} onClose={close} />

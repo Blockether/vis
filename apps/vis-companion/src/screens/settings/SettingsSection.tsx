@@ -213,7 +213,7 @@ export function SettingsDisclosure({
       {...props}
     >
       <span className="min-w-0 flex-1">
-        <Text variant="label" tone="inherit" className="block">
+        <Text variant="label" ink="inherit" className="block">
           {label}
         </Text>
         <Text variant="meta" className="block truncate">

@@ -301,7 +301,7 @@ export function PresetsField({
       )}
       {error && (
         <p className="text-err" role="alert">
-          <Text variant="description" tone="inherit">{error}</Text>
+          <Text variant="description" ink="inherit">{error}</Text>
         </p>
       )}
     </div>

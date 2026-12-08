@@ -432,7 +432,7 @@ export function ValueSetting({
       </div>
       {fieldError && (
         <p className="text-err" role="alert">
-          <Text variant="description" tone="inherit">
+          <Text variant="description" ink="inherit">
             {fieldError}
           </Text>
         </p>
@@ -1746,7 +1746,7 @@ export function McpServersPanel({
                       className={`shrink-0 ${state.tone === 'text-ok' ? 'text-dialog-hint' : state.tone}`}
                       title={state.label}
                     >
-                      <Text variant="meta" tone="inherit">
+                      <Text variant="meta" ink="inherit">
                         {server.enabled && !needsSignIn ? state.word : ''}
                       </Text>
                     </span>
@@ -1885,7 +1885,7 @@ function McpServerDetails({ id, server }: { id: string; server: McpServer }) {
         <Fragment key={term}>
           <Text variant="meta">{term}</Text>
           <span className="min-w-0 wrap-anywhere text-dialog-foreground">
-            <Text variant="meta" tone="inherit" title={value}>
+            <Text variant="meta" ink="inherit" title={value}>
               {(term === 'Command' || term === 'Directory' ? homeifyPath(value) : value)
                 .split(/(\/)/)
                 .map((part, index) => (

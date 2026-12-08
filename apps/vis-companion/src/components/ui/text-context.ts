@@ -1,7 +1,7 @@
 import { createContext } from 'react';
 
 /**
- * Rows one level under a subheading, such as the settings of one extension: labels,
- * options, descriptions and metadata take one step smaller, so the subheading leads.
+ * Labels, options, descriptions and metadata use one smaller type size under a
+ * subheading. This keeps the subheading at the top of the reading order.
  */
 export const CompactText = createContext(false);

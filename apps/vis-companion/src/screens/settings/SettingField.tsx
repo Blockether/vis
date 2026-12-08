@@ -181,7 +181,7 @@ function AccessGroup({ setting, children }: { setting: Toggle; children: ReactNo
           onClick={() => setOpen((open) => !open)}
         >
           <span className="min-w-0 flex-1">
-            <Text variant="label" tone="inherit" className="block">
+            <Text variant="label" ink="inherit" className="block">
               {setting.label}<SettingTag />
             </Text>
             {setting.description && (

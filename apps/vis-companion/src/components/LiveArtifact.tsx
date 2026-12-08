@@ -26,7 +26,7 @@ import type { IterationAttachment } from '../lib/types';
 import { LiveViewPanel, RunDialog } from './LiveView';
 import { ExecutionAction } from '@/components/ui/button';
 import { ListRow } from '@/components/ui/item';
-import { BandLabel, Text } from '@/components/ui/text';
+import { Text } from '@/components/ui/text';
 
 /** Under this, the whole record is folded patch by patch — the honest replay. */
 export const LIVE_RECORD_FOLD_LIMIT = 1_000_000;
@@ -291,7 +291,7 @@ export const LiveRunRow = memo(function LiveRunRow({
     <>
       {embedded ? (
         <ExecutionAction onClick={open} aria-label={`Open run ${name}`}>
-          <BandLabel>RUN</BandLabel>
+          <Text variant="band-label">RUN</Text>
           <span className="min-w-0 flex-1 truncate">{name}</span>
           {sizeLabel && <span className="shrink-0 text-dialog-hint">{sizeLabel}</span>}
         </ExecutionAction>

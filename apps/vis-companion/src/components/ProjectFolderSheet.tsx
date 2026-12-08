@@ -468,7 +468,7 @@ export function ProjectFolderSheet({
         onMouseDown={holdField}
       >
         {error ? (
-          <Text as="p" variant="description" tone="inherit" className={`py-3 text-err ${SHEET_EDGE}`}>{error}</Text>
+          <Text as="p" variant="description" ink="inherit" className={`py-3 text-err ${SHEET_EDGE}`}>{error}</Text>
         ) : busy && !listing ? (
           <MenuNote>
             <Spinner tone="accent" />

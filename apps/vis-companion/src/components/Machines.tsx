@@ -758,12 +758,12 @@ export function MachineRows({
                   <span
                     className={`flex min-w-0 flex-1 items-center gap-2 ${isOnline || isChecking ? '' : hv.textClass}`}
                   >
-                    <Text variant="label" tone={isOnline || isChecking ? undefined : 'inherit'} className="truncate">
+                    <Text variant="label" ink={isOnline || isChecking ? undefined : 'inherit'} className="truncate">
                       {name}
                     </Text>
                     {!isOnline && (
                       <span className={`shrink-0 ${hv.textClass}`} title={hv.why ?? hv.label}>
-                        <Text variant="meta" tone="inherit">
+                        <Text variant="meta" ink="inherit">
                           ({hv.label.toLowerCase()})
                         </Text>
                       </span>
@@ -782,7 +782,7 @@ export function MachineRows({
                   </span>
                   {isOnline && hv.ms != null && (
                     <span className={`shrink-0 ${hv.textClass}`} title={hv.why ?? hv.label}>
-                      <Text variant="meta" tone="inherit">
+                      <Text variant="meta" ink="inherit">
                         {`${hv.ms}ms`}
                       </Text>
                     </span>
@@ -1067,7 +1067,7 @@ function PairingProgress({
                 {hostOf(probe.url)}
               </Text>
               <span className={`shrink-0 ${view.textClass}`}>
-                <Text variant="meta" tone="inherit">
+                <Text variant="meta" ink="inherit">
                   {view.note}
                 </Text>
               </span>

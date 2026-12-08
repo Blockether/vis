@@ -9,7 +9,7 @@ import {
 } from 'react';
 import { iconControlClass } from './classes';
 import { IsNestedChoice } from './item-context';
-import { Text } from './text';
+import { Text } from '@/components/ui/text';
 
 /**
  * A full-width row that opens or selects a provider, model, gateway, artifact
@@ -387,13 +387,13 @@ export function ChoiceCell({
     >
       {isLeaf ? (
         <>
-          <Text variant="option" tone="inherit" className="min-w-0 truncate">
+          <Text variant="option" ink="inherit" className="min-w-0 truncate">
             {title}
           </Text>
           {sub && (
             <Text
               variant="meta"
-              tone={isSelected ? 'inherit' : 'default'}
+              ink={isSelected ? 'inherit' : 'default'}
               className="ml-auto min-w-0 truncate"
             >
               {sub}
@@ -402,13 +402,13 @@ export function ChoiceCell({
         </>
       ) : (
         <span className="min-w-0">
-          <Text variant="option" tone="inherit" className="block truncate">
+          <Text variant="option" ink="inherit" className="block truncate">
             {title}
           </Text>
           {sub && (
             <Text
               variant="meta"
-              tone={isSelected ? 'inherit' : 'default'}
+              ink={isSelected ? 'inherit' : 'default'}
               className="block truncate"
             >
               {sub}

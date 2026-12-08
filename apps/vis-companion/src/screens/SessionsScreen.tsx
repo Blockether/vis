@@ -2519,7 +2519,7 @@ function SearchPageEnd({ isPaging, hasFailed, onReach }: {
           <LoadMore label="Try loading more results again" tone="error" onClick={onReach}>
             Try again
           </LoadMore>
-          <Text as="p" variant="description" tone="inherit" role="status" className="mt-1 text-center text-err">
+          <Text as="p" variant="description" ink="inherit" role="status" className="mt-1 text-center text-err">
             Could not load more results.
           </Text>
         </>
