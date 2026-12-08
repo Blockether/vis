@@ -11,6 +11,7 @@ Valid speech and transcription requests return HTTP 425 while the [model prepare
 ## Operations
 
 Typed calls wait for jobs and return records. Generated methods send one request and return its response.
+`Voice.update` and `Voice.delete` change or remove the voice that `Voice.get` returns.
 
 | Task | Typed call | Generated method |
 |---|---|---|
