@@ -654,10 +654,40 @@ except PermissionError:
             "after\n"
         );
         assert_eq!(fs::read_to_string(denied).unwrap(), "protected\n");
+        // User report: every block read RAW EXECUTION. Each verb is now an Activity row.
+        let activity = step.forms[0]
+            .result
+            .activity
+            .as_ref()
+            .expect("block Activity");
+        assert_schema("activity", "projection", activity);
+        let rows: Vec<_> = activity["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    row["operation"].as_str().unwrap(),
+                    row["state"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("cat", "succeeded"),
+                ("patch", "succeeded"),
+                ("patch", "failed"),
+                ("bash", "succeeded"),
+            ]
+        );
         let activities = activities.borrow();
         let (run, items) = activities.first().expect("tool Activity");
         assert_eq!(run.run_id, "r");
-        let Some(ActivityRecord::Shell(shell)) = items.first() else {
+        let Some(ActivityRecord::Shell(shell)) = items
+            .iter()
+            .find(|item| matches!(item, ActivityRecord::Shell(_)))
+        else {
             panic!("expected a shell result")
         };
         assert_schema("shell-result", "shell_result", shell);

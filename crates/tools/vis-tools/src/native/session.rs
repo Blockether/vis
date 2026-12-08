@@ -66,6 +66,19 @@ pub enum ActivityRecord {
         patterns: Vec<Option<String>>,
     },
     Shell(Value),
+    /// One finished call of a file or search verb, as its Activity row.
+    Row(Value),
+}
+
+impl ActivityRecord {
+    /// The Activity row that a client shows for this record.
+    fn row(&self) -> Value {
+        match self {
+            Self::Listing { listings, .. } => crate::activity_rows::listing(listings),
+            Self::Shell(snapshot) => crate::activity_rows::shell(snapshot),
+            Self::Row(row) => row.clone(),
+        }
+    }
 }
 
 struct Lease {
@@ -224,6 +237,9 @@ impl Activity for Reports {
     }
     fn shell(&self, _caller: &Caller, snapshot: &Value) {
         self.append(ActivityRecord::Shell(snapshot.clone()));
+    }
+    fn call(&self, _caller: &Caller, row: Value) {
+        self.append(ActivityRecord::Row(row));
     }
 }
 
@@ -739,6 +755,9 @@ impl driver::Tools for Session {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner),
             );
+            // The final Activity of the block: the engine shows it and keeps it for replay.
+            let activity =
+                crate::activity_rows::projection(records.iter().map(ActivityRecord::row).collect());
             if !records.is_empty() {
                 (self.publish)(&invocation.run, records);
             }
@@ -753,6 +772,7 @@ impl driver::Tools for Session {
                     .as_ref()
                     .is_some_and(|fault| fault.code == "deadline"),
                 error: result.error.map(|fault| fault.message),
+                activity,
                 attachments: std::mem::take(
                     &mut *lease
                         .attachments

@@ -1,5 +1,6 @@
 //! Host tool behavior over host-owned file, search, process and time ports.
 
+mod activity_rows;
 mod attachments;
 mod discovery;
 mod file;
@@ -185,6 +186,8 @@ fn integer(value: &Value) -> Option<String> {
 pub trait Activity {
     fn listing(&self, _caller: &Caller, _listings: &[Listing], _patterns: &[Option<String>]) {}
     fn shell(&self, _caller: &Caller, _snapshot: &Value) {}
+    /// One finished call of a file or search verb, as its Activity row.
+    fn call(&self, _caller: &Caller, _row: Value) {}
 }
 
 /// Reserve a new shell Task number for this session across all native actors.
@@ -469,6 +472,16 @@ impl<'a> Tools<'a> {
                 name
             },
         )?;
+        let result = self.run_verb(caller, replay);
+        if let Some(activity) = self.activity
+            && let Some(row) = activity_rows::call(replay, result.as_ref().err())
+        {
+            activity.call(caller, row);
+        }
+        result
+    }
+
+    fn run_verb(&self, caller: &Caller, replay: &Replay) -> Result<Window, Error> {
         match replay.tool.as_str() {
             "grep" => search::grep(self, caller, replay),
             "ls" => listing::ls(self, caller, replay),
