@@ -34,6 +34,8 @@ def write():
 
 @ext.tool
 def read():
+    snapshot = vis.context.routes().get_session_context(vis.Session.current().id)
+    assert snapshot["session_utilization"]["latest_measured_input_tokens"] == 30, snapshot
     item = vis.Attachment.get(vis.state.get("attachment"))
     return {"text": item.read().decode(), "id": item.id, "mode": ordinary.get(), "pid": os.getpid()}
 

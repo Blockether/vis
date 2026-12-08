@@ -178,7 +178,11 @@ impl Bus {
                                         .map(|row| (200, row))
                                 }
                                 Door::SdkRequest if own_session_read(&request.payload, scope) => {
-                                    session_read(&gateway, scope.ok_or_else(denied)?).await
+                                    session_read(
+                                        &gateway,
+                                        request.payload["route"].as_str().ok_or_else(invalid)?,
+                                    )
+                                    .await
                                 }
                                 Door::SdkRequest if request.payload["route"] != "/v1/events" => {
                                     let (sid, upload) = sdk_upload(request.payload, scope)?;
@@ -458,13 +462,16 @@ fn bash_call(frame: &Value, sid: &str) -> Result<BashCall, ApiError> {
     })
 }
 
-/// True for `GET /v1/sessions/<id>` of the extension's bound session. The SDK
-/// `Session.read` sends it; vis-review reads the agent role of its session.
+/// A bound extension can read its own session record and public context.
 fn own_session_read(frame: &Value, session: Option<&str>) -> bool {
     let text = |key| frame.get(key).and_then(Value::as_str);
     let route = text("route").and_then(|route| route.strip_prefix("/v1/sessions/"));
     text("method") == Some("GET")
-        && session.is_some_and(|sid| route == Some(sid))
+        && session.is_some_and(|sid| {
+            route
+                .and_then(|path| path.strip_prefix(sid))
+                .is_some_and(|tail| matches!(tail, "" | "/context"))
+        })
         && frame.as_object().is_some_and(|fields| {
             fields
                 .keys()
@@ -472,9 +479,9 @@ fn own_session_read(frame: &Value, session: Option<&str>) -> bool {
         })
 }
 
-/// Read the session record through the fixed in-process route.
-async fn session_read(gateway: &Gateway, sid: &str) -> Result<(u16, Value), ApiError> {
-    let mut req = vis_core::Request::new("GET", &format!("/v1/sessions/{sid}")).owned_stdio();
+/// Forward a read admitted by `own_session_read`.
+async fn session_read(gateway: &Gateway, route: &str) -> Result<(u16, Value), ApiError> {
+    let mut req = vis_core::Request::new("GET", route).owned_stdio();
     req.headers.insert(
         "x-vis-protocol",
         gateway
@@ -632,6 +639,17 @@ mod tests {
         // User report: the vis-review hook failed with Gateway HTTP 403.
         let read = |route: &str| serde_json::json!({"method": "GET", "route": route});
         assert!(own_session_read(&read("/v1/sessions/own"), Some("own")));
+        assert!(own_session_read(
+            &read("/v1/sessions/own/context"),
+            Some("own")
+        ));
+        for route in [
+            "/v1/sessions/other/context",
+            "/v1/sessions/owner/context",
+            "/v1/sessions/own/context/../turns",
+        ] {
+            assert!(!own_session_read(&read(route), Some("own")), "{route}");
+        }
         assert!(!own_session_read(&read("/v1/sessions/other"), Some("own")));
         assert!(!own_session_read(
             &read("/v1/sessions/own/turns"),

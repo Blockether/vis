@@ -1418,6 +1418,14 @@ impl LazyWorker {
         let Some(fields) = data["session"].as_object_mut() else {
             return Ok(());
         };
+        if let Some(measured) = self
+            .store
+            .session_utilization(sid.clone())
+            .await
+            .map_err(|error| io::Error::other(format!("{error:?}")))?
+        {
+            fields.insert("utilization".into(), measured);
+        }
         if let Some(position) = self.position {
             fields.insert("turn".into(), json!(position));
             fields.insert(

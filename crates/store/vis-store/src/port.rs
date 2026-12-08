@@ -204,6 +204,8 @@ pub trait AttachmentStore {
 pub trait UsageStore {
     fn session_turn_stats(&self, sid: &str) -> Result<Option<TurnStats>>;
     fn all_session_turn_stats(&self, listed_only: bool) -> Result<BTreeMap<String, TurnStats>>;
+    /// Input tokens and request health of the latest measured call on the current branch.
+    fn session_last_measurement(&self, sid: &str) -> Result<Option<(i64, Value)>>;
     fn session_usage(&self, sid: &str, include_empty: bool) -> Result<Option<SessionUsage>>;
     fn session_subagent_usage(&self, sid: &str) -> Result<Option<SubagentUsage>>;
     fn session_extension_usage(&self, sid: &str) -> Result<Option<ExtensionUsage>>;

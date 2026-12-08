@@ -5,6 +5,13 @@ use super::*;
 use vis_core::store::context::{Parent, Snapshot, snapshot};
 
 impl NativeStore {
+    pub(crate) fn session_utilization(&self, sid: String) -> StoreFuture<'_, Option<Value>> {
+        self.call(move |w| {
+            let saved = w.db.session_latest_ctx(&sid)?;
+            utilization(&*w.db, &sid, saved.as_ref())
+        })
+    }
+
     pub(crate) fn merge_turn_context(
         &self,
         run: vis_engine::driver::Run,
@@ -14,11 +21,31 @@ impl NativeStore {
     }
 }
 
+/// A pre-upgrade turn stored the measurement only on its iteration.
+fn utilization(db: &dyn db::Store, sid: &str, saved: Option<&Value>) -> db::Result<Option<Value>> {
+    if let Some(view) = saved
+        .and_then(|ctx| ctx.get("session_utilization"))
+        .filter(|v| v.is_object())
+    {
+        return Ok(Some(view.clone()));
+    }
+    Ok(db
+        .session_last_measurement(sid)?
+        .and_then(|(tokens, health)| {
+            Some(json!({
+                "latest_measured_input_tokens": tokens,
+                "model_input_limit": health["model_input_limit"].as_u64()?,
+                "auto_compress_above": health["budget_tokens"].as_u64()?,
+            }))
+        }))
+}
+
 pub(super) struct Facts {
     page: db::SessionPageFacts,
     served: Option<(String, String)>,
     scope: (i64, i64),
     saved: Option<Value>,
+    measured: Option<Value>,
 }
 
 pub(super) fn read(db: &dyn db::Store, sid: &str) -> db::Result<Option<Facts>> {
@@ -26,6 +53,7 @@ pub(super) fn read(db: &dyn db::Store, sid: &str) -> db::Result<Option<Facts>> {
         return Ok(None);
     };
     let saved = db.session_latest_ctx(sid)?;
+    let measured = utilization(db, sid, saved.as_ref())?;
     let last = db.session_context_tail(sid)?;
     let (turn, iter) = last
         .as_ref()
@@ -35,6 +63,7 @@ pub(super) fn read(db: &dyn db::Store, sid: &str) -> db::Result<Option<Facts>> {
         served: last.and_then(|tip| tip.provider.zip(tip.model)),
         scope: (turn, iter),
         saved,
+        measured,
     }))
 }
 
@@ -45,6 +74,7 @@ impl Facts {
             served,
             scope,
             saved,
+            measured,
         } = self;
         let vcs_kind = page.root.as_deref().map(crate::host::vc::vcs_kind);
         let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -52,7 +82,7 @@ impl Facts {
             .root
             .as_ref()
             .map(|root| home_relative(Path::new(root), home.as_deref()));
-        snapshot(Snapshot {
+        let mut view = snapshot(Snapshot {
             sid,
             channel: &page.session.channel,
             root: shown.as_deref(),
@@ -75,7 +105,11 @@ impl Facts {
             scope,
             goal: page.session.goal.as_ref(),
             saved: saved.as_ref(),
-        })
+        });
+        if let Some(measured) = measured {
+            view["session_utilization"] = measured;
+        }
+        view
     }
 }
 
@@ -104,6 +138,65 @@ pub(crate) fn home_relative(path: &Path, home: Option<&Path>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pre_upgrade_measurement_reaches_session_context_until_replaced() {
+        use db::{IterationStore, SessionStore, TurnStore};
+        let db = vis_store_sqlite::SqliteStore::memory().unwrap();
+        let sid = db
+            .session_create(&db::NewSession {
+                root: "/work".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let create = || {
+            db.turn_create(&db::NewTurn {
+                session_id: sid.clone(),
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        let turn = create();
+        assert!(utilization(&db, &sid, None).unwrap().is_none());
+        for tokens in [84000, 380291] {
+            db.iteration_append(&db::NewIteration {
+                turn_id: turn.clone(),
+                tokens: Some(db::Tokens {
+                    input: Some(tokens),
+                    ..Default::default()
+                }),
+                request_health: Some(json!({"model_input_limit":1000000,"budget_tokens":900000})),
+                ..Default::default()
+            })
+            .unwrap();
+        }
+        db.turn_finish(
+            &turn,
+            &db::FinishTurn {
+                status: Some(db::TurnStatus::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let next = create();
+        let prior = json!({"model_input_limit":1000000,"auto_compress_above":900000,"latest_measured_input_tokens":380291});
+        let view = || read(&db, &sid).unwrap().unwrap().project(&sid);
+        assert_eq!(view()["session_utilization"], prior);
+        assert_eq!(utilization(&db, &sid, None).unwrap(), Some(prior));
+        let current = json!({"model_input_limit":1000000,"auto_compress_above":900000,"latest_measured_input_tokens":23104});
+        let state = db.turn_states(&next).unwrap()[0].state_id.clone();
+        let fields = serde_json::Map::from_iter([("session_utilization".into(), current.clone())]);
+        assert!(db.turn_merge_ctx(&next, &state, fields).unwrap());
+        db.turn_finish(
+            &next,
+            &db::FinishTurn {
+                status: Some(db::TurnStatus::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(view()["session_utilization"], current);
+    }
 
     #[test]
     fn root_under_home_reads_as_tilde() {

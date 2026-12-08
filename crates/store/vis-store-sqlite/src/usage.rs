@@ -18,6 +18,16 @@ const DESCENDANT_CALLS:&str="CROSS JOIN session_state st ON st.session_soul_id=c
     CROSS JOIN session_turn_state s ON s.id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1)
     CROSS JOIN session_turn_iteration i ON i.session_turn_state_id=s.id";
 
+const LAST_MEASUREMENT: &str = "WITH RECURSIVE walk(next_state_id,hit) AS (
+            SELECT (SELECT id FROM session_state WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1),NULL
+            UNION ALL SELECT st.parent_state_id,(SELECT i.rowid FROM session_turn_soul q CROSS JOIN session_turn_iteration i ON i.rowid=(
+                SELECT j.rowid FROM session_turn_iteration j WHERE j.session_turn_state_id=(SELECT s.id FROM session_turn_state s
+                WHERE s.session_turn_soul_id=q.id ORDER BY s.version DESC LIMIT 1) AND j.input_tokens>0 ORDER BY j.position DESC LIMIT 1)
+                WHERE q.session_state_id=st.id AND (?2 IS NULL OR q.id<>?2) ORDER BY q.position DESC LIMIT 1)
+            FROM walk w CROSS JOIN session_state st ON st.id=w.next_state_id WHERE w.hit IS NULL)";
+const MEASURED_CALL: &str = "FROM walk w CROSS JOIN session_turn_iteration i ON i.rowid=w.hit
+            CROSS JOIN session_turn_state s ON s.id=i.session_turn_state_id CROSS JOIN session_turn_soul q ON q.id=s.session_turn_soul_id WHERE w.hit IS NOT NULL";
+
 fn stats(r: &Row<'_>) -> rusqlite::Result<TurnStats> {
     let status: Option<String> = r.get(3)?;
     Ok(TurnStats {
@@ -103,15 +113,7 @@ impl SqliteStore {
         sid: &str,
         current_turn: Option<&str>,
     ) -> vis_store::Result<Option<PreviousRequestUsage>> {
-        self.read(|db| one(db,"WITH RECURSIVE walk(next_state_id,hit) AS (
-            SELECT (SELECT id FROM session_state WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1),NULL
-            UNION ALL SELECT st.parent_state_id,(SELECT i.rowid FROM session_turn_soul q CROSS JOIN session_turn_iteration i ON i.rowid=(
-                SELECT j.rowid FROM session_turn_iteration j WHERE j.session_turn_state_id=(SELECT s.id FROM session_turn_state s
-                WHERE s.session_turn_soul_id=q.id ORDER BY s.version DESC LIMIT 1) AND j.input_tokens>0 ORDER BY j.position DESC LIMIT 1)
-                WHERE q.session_state_id=st.id AND (?2 IS NULL OR q.id<>?2) ORDER BY q.position DESC LIMIT 1)
-            FROM walk w CROSS JOIN session_state st ON st.id=w.next_state_id WHERE w.hit IS NULL)
-            SELECT q.id,q.position,i.position,i.input_tokens FROM walk w CROSS JOIN session_turn_iteration i ON i.rowid=w.hit
-            CROSS JOIN session_turn_state s ON s.id=i.session_turn_state_id CROSS JOIN session_turn_soul q ON q.id=s.session_turn_soul_id WHERE w.hit IS NOT NULL",
+        self.read(|db| one(db,&format!("{LAST_MEASUREMENT} SELECT q.id,q.position,i.position,i.input_tokens {MEASURED_CALL}"),
             params![sid,current_turn],|r|Ok(PreviousRequestUsage{last_request_turn_id:r.get(0)?,last_request_turn_position:r.get(1)?,last_request_iteration:r.get(2)?,last_request_tokens:r.get(3)?})))
     }
 }
@@ -143,6 +145,20 @@ impl UsageStore for SqliteStore {
             Ok(rows(db, &sql, [], |r| Ok((r.get(0)?, stats(r)?)))?
                 .into_iter()
                 .collect())
+        })
+    }
+
+    fn session_last_measurement(&self, sid: &str) -> vis_store::Result<Option<(i64, Value)>> {
+        self.read(|db| {
+            let item = one(
+                db,
+                &format!(
+                    "{LAST_MEASUREMENT} SELECT i.input_tokens,i.request_health {MEASURED_CALL}"
+                ),
+                params![sid, Option::<String>::None],
+                |r| Ok((r.get(0)?, blob_json(r, "request_health")?)),
+            )?;
+            Ok(item.and_then(|(tokens, health)| Some((tokens, health?))))
         })
     }
 
