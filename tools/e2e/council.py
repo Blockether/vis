@@ -12,6 +12,7 @@ from threading import Event
 from time import sleep
 
 from session_history import History
+from council_folds import CouncilFolds, MEASURED
 
 LIVE = runpy.run_path(str(Path(__file__).with_name("live-providers.py")))
 PROVIDER = importlib.import_module("provider")
@@ -549,6 +550,7 @@ def main():
     mode.add_argument("--leader-terminal", action="store_true", help="Test leader stop and failure only.")
     mode.add_argument("--task-continuity", action="store_true", help="Read the same Task in a later turn.")
     mode.add_argument("--read-session", action="store_true", help="Read saved history as a leader and subagent.")
+    mode.add_argument("--fold-pressure", action="store_true", help="Fold each agent's settled work under pressure.")
     args = parser.parse_args()
     if args.task_continuity and not args.package:
         parser.error("The Task proof requires --package.")
@@ -564,8 +566,11 @@ def main():
     parent_started, child_started, advance, corrected, child_done = (Event() for _ in range(5))
 
     history = History()
+    folds = CouncilFolds()
 
     def chat(body):
+        if args.fold_pressure:
+            return folds.reply(body, tool)
         if args.read_session:
             return history.reply(body, tool)
         if args.task_continuity:
@@ -575,7 +580,8 @@ def main():
         return scripted_council(body, sent, release, started, file_requests, parent_ready)
 
     tool_key = "tool_call"
-    with tempfile.TemporaryDirectory(prefix="vg-council-") as temp, PROVIDER.provider(chat=chat) as port:
+    usage = {"prompt_tokens": MEASURED} if args.fold_pressure else {}
+    with tempfile.TemporaryDirectory(prefix="vg-council-") as temp, PROVIDER.provider(chat=chat, **usage) as port:
         args.config = f"""providers:
   - id: script
     base_url: http://127.0.0.1:{port}/v1
@@ -602,6 +608,10 @@ def main():
             shutil.copytree(args.package, state / "runtimes" / RUNTIME / args.package.name, symlinks=True)
         with LIVE["gateway"](args, state, root / "user", reuse=args.text_only,
                              extra_env={"VIS_GATEWAY_RESOURCES": str(args.resources)}) as host:
+            if args.fold_pressure:
+                folds.check(host, project_dir, session, start, completed)
+                print("The leader and subagent followed pressure hints and folded their own steps.")
+                return
             if args.read_session:
                 history.check(host, project_dir, session, start, completed)
                 print("The leader and subagent read saved history in a jailed session worker.")

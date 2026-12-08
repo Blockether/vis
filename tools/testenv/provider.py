@@ -163,7 +163,8 @@ class Script(BaseHTTPRequestHandler):
                 if monotonic() >= deadline:
                     return self.reply({"error": {"message": "The fixture stream did not open"}}, 504)
         header = {"id": "script-completion", "created": 0, "model": MODEL}
-        usage = {"prompt_tokens": 30, "completion_tokens": 6, "total_tokens": 36}
+        tokens = self.server.prompt_tokens
+        usage = {"prompt_tokens": tokens, "completion_tokens": 6, "total_tokens": tokens + 6}
         if not body.get("stream") and not hold:
             message = dict(delta)
             if tool:
@@ -340,11 +341,13 @@ def council_script(messages):
 
 
 @contextmanager
-def provider(browser_origin=None, *, council=False, chat=None, tool_ready=None, text_ready=None, hold=None):
+def provider(browser_origin=None, *, council=False, chat=None, tool_ready=None, text_ready=None, hold=None,
+             prompt_tokens=30):
     with ThreadingHTTPServer(("127.0.0.1", 0), Script) as server:
         server.browser_origin = browser_origin
         server.council = council
         server.chat = chat
+        server.prompt_tokens = prompt_tokens
         server.tool_ready = tool_ready
         server.text_ready = text_ready
         server.hold = hold
