@@ -134,7 +134,6 @@ fn same_body(old: &Bubble, new: &Bubble) -> bool {
         && old.agent_name == new.agent_name
         && old.request_kind == new.request_kind
         && old.council == new.council
-        && old.show_thinking == new.show_thinking
         && old.show_iterations == new.show_iterations
 }
 

@@ -67,7 +67,6 @@ pub struct Bubble {
     pub agent_name: String,
     pub request_kind: String,
     pub council: Value,
-    pub show_thinking: bool,
     pub show_iterations: bool,
     progress: Option<std::sync::Arc<status::LiveProgress>>,
 }
@@ -95,7 +94,6 @@ impl Bubble {
             agent_name: "Vis".into(),
             request_kind: String::new(),
             council: Value::Null,
-            show_thinking: false,
             show_iterations: true,
             progress: None,
         }
@@ -328,7 +326,6 @@ pub struct TranscriptState {
     saved_pictures: BTreeMap<String, Option<saved_picture::Picture>>,
     picture_pending: Option<String>,
     pub time_offset: Option<time::UtcOffset>,
-    pub show_thinking: bool,
     reading_older: bool,
     cols: usize,
     rows: usize,
@@ -623,14 +620,12 @@ impl TranscriptState {
                 native: self.native,
                 clock_ms: self.clock_ms,
                 time_offset: self.time_offset,
-                show_thinking: self.show_thinking,
                 ..Self::default()
             };
         }
         let mut bubbles = projection::session_bubbles(
             session,
             self.time_offset.unwrap_or(time::UtcOffset::UTC),
-            self.show_thinking,
             &self.saved_pictures,
         );
         let mut effects = self.pages.walk(&mut bubbles);

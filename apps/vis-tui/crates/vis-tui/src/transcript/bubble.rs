@@ -674,19 +674,12 @@ fn iteration(
         rows.extend(prose::rows(prose_text, cols, 0, LayoutKind::Answer));
     }
     // A run reads the reasoning of all its steps as one band.
-    let thinking = if bubble.show_thinking {
-        run.iter()
-            .filter_map(|(_, s)| nonblank(text(s, "thinking")))
-            .collect::<Vec<_>>()
-            .join("\n\n")
-    } else {
-        String::new()
-    };
-    let digest_thinking = (bubble.progress.is_some() || bubble.status == "cancelled")
-        && run
-            .iter()
-            .any(|(_, s)| nonblank(text(s, "thinking")).is_some());
-    if forms.is_empty() && thinking.is_empty() && !digest_thinking && errors.is_empty() {
+    let thinking = run
+        .iter()
+        .filter_map(|(_, s)| nonblank(text(s, "thinking")))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    if forms.is_empty() && thinking.is_empty() && errors.is_empty() {
         for &(index, step) in run {
             artifact::recorded_rows(rows, step, cols);
             artifact::files(rows, bubble, step, index, cols, folds);

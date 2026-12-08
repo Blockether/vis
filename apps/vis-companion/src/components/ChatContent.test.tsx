@@ -2005,6 +2005,7 @@ describe('steps between progress notes', () => {
     fireEvent.click(first);
     const [band] = painted.container.querySelectorAll('.bg-thinking-surface');
     const [opened] = traces(painted.container);
+    expect(band).toHaveTextContent('THINKING');
     expect(first).toHaveAttribute('aria-expanded', 'true');
     expect(first).toHaveAttribute(
       'aria-label',

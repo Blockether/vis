@@ -819,7 +819,7 @@ fn steps_between_two_notes_share_one_digest() {
     let run = |head: u64| json!({"head": head, "kind": "steps"});
     bubble.iterations = vec![
         json!({"assistant_prose": "First note.", "forms": [observe(1)], "run": run(1)}),
-        json!({"forms": [raw(2)], "run": run(1)}),
+        json!({"thinking": "Inspect the second path.", "forms": [raw(2)], "run": run(1)}),
         json!({"forms": [observe(3), observe(4)], "run": run(1)}),
         json!({"assistant_prose": "Second note.", "forms": [raw(5)], "run": run(4)}),
         json!({"forms": [raw(6)], "run": run(4)}),
@@ -843,6 +843,7 @@ fn steps_between_two_notes_share_one_digest() {
         .collect::<Vec<_>>()
         .join("\n");
     let (first, second) = open.split_once("Second note.").unwrap();
+    assert!(first.contains("Inspect the second path."));
     assert_eq!(first.matches("CODE").count(), 4);
     assert_eq!(second.matches("CODE").count(), 0);
 }

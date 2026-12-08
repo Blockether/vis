@@ -2186,7 +2186,7 @@ export const ThinkingBand = memo(function ThinkingBand({
           own smaller step it stretched that span's line box, and the centred row then set
           the word THINKING half a pixel lower whenever the count was there — the label
           stepped under the cursor that clicked it. Same order as CODE and RESULT. */}
-      {collapsible && (
+      {collapsible ? (
         <CollapsibleTrigger
           open={expanded}
           variant="thinking"
@@ -2197,6 +2197,8 @@ export const ThinkingBand = memo(function ThinkingBand({
         >
           <span className="min-w-0 truncate">THINKING</span>
         </CollapsibleTrigger>
+      ) : (
+        <div className="mb-1 font-mono text-chip">THINKING</div>
       )}
       {/* Sentences that normalization makes into paragraphs keep this pinned gap;
           consecutive authored lines in a paragraph keep zero gap. The collapsed
