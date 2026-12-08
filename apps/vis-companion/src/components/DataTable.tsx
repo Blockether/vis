@@ -505,17 +505,16 @@ export const DataTable = memo(function DataTable({
             <thead>
               <tr>
                 <th scope="col" className={`${HEAD_CELL} left-0 z-20 border-r border-edge`}>
-                  <button
-                    type="button"
+                  <Button
+                    variant="table-select-all"
                     tabIndex={-1}
                     onClick={toggleAll}
                     aria-label={
                       selected.size > 0 ? 'Clear selection' : 'Select every row on this page'
                     }
-                    className="h-full w-full px-2 text-right text-chip font-bold text-code-foreground"
                   >
                     #
-                  </button>
+                  </Button>
                 </th>
                 {header.map((cellLabel, index) => (
                   <th
@@ -530,20 +529,18 @@ export const DataTable = memo(function DataTable({
                     }
                     className={`${HEAD_CELL} ${index > 0 ? COLUMN_RULE : ''} ${aligns[index] ? 'text-right' : 'text-left'}`}
                   >
-                    <button
-                      type="button"
+                    <Button
+                      variant="table-sort"
                       onClick={() => toggleSort(index)}
                       aria-label={`Sort by ${cellLabel || `column ${index + 1}`}`}
-                      className={`flex h-full w-full max-w-[34ch] items-center gap-1 px-2 text-meta font-semibold text-code-foreground ${
-                        aligns[index] ? 'justify-end' : 'justify-start'
-                      }`}
+                      className={aligns[index] ? 'justify-end' : 'justify-start'}
                     >
                       <span className="truncate">{cellLabel || ' '}</span>
                       <SortIcon
                         dir={sort?.index === index ? sort.dir : undefined}
                         className={sort?.index === index ? 'size-3' : 'size-3 opacity-50'}
                       />
-                    </button>
+                    </Button>
                   </th>
                 ))}
               </tr>
@@ -561,16 +558,15 @@ export const DataTable = memo(function DataTable({
                     <td
                       className={`${BODY_CELL} sticky left-0 z-10 border-r border-edge ${picked ? 'bg-panel-2' : 'bg-panel'}`}
                     >
-                      <button
-                        type="button"
+                      <Button
+                        variant="table-select-row"
                         tabIndex={-1}
                         aria-pressed={picked}
                         aria-label={`Select row ${range.first + offset}`}
                         onClick={() => toggleRow(row.key)}
-                        className="flex h-full w-full items-center justify-end px-2 text-chip tabular-nums text-dialog-hint"
                       >
                         {picked ? <CheckIcon className="size-3" /> : range.first + offset}
-                      </button>
+                      </Button>
                     </td>
                     {header.map((_, index) => {
                       const value = row.cells[index] ?? '';

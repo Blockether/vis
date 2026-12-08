@@ -6,6 +6,9 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { ItemChoiceCell, ItemConfirm } from '@/components/ui/item';
 import { Select } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
+import { textareaVariants } from '@/components/ui/textarea-variants';
+import { cn } from '@/lib/utils';
 import { TrashIcon } from '../components/icons';
 import { FormLabel } from './settings/SettingsLayout';
 import {
@@ -36,9 +39,6 @@ import {
   type FilterDraft,
   type TriggerDraft,
 } from '../lib/automations';
-
-const TEXT_AREA =
-  'min-h-32 w-full resize-y rounded-none border border-field-edge bg-input p-3 font-mono text-body text-white focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent/30 disabled:text-muted';
 
 /** Codes, paths and addresses: no automatic capitals or corrections. */
 const CODE_INPUT = { autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false } as const;
@@ -108,23 +108,22 @@ function TriggerFields({
               {TRIGGER_KIND_OPTIONS.map((option, index) => {
                 const isOn = trigger.kind === option.value;
                 return (
-                  <button
+                  <Button
                     key={option.value}
-                    type="button"
+                    variant="automation-trigger-kind"
                     role="radio"
                     aria-checked={isOn}
                     disabled={busy || (option.value === 'webhook' && isWebhookTaken)}
                     onClick={() => !isOn && onChange({ kind: option.value })}
-                    className={`min-h-8 min-w-0 flex-1 truncate px-1 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 disabled:opacity-45 motion-reduce:transition-none mouse:min-h-7 ${
-                      index > 0 ? 'border-l border-field-edge' : ''
-                    } ${
+                    className={cn(
+                      index > 0 && 'border-l border-field-edge',
                       isOn
                         ? 'bg-accent font-bold text-accent-foreground'
-                        : 'text-dialog-hint enabled:hover:text-white'
-                    }`}
+                        : 'text-dialog-hint enabled:hover:text-white',
+                    )}
                   >
                     {option.label}
-                  </button>
+                  </Button>
                 );
               })}
             </div>
@@ -439,19 +438,15 @@ export function AutomationForm({
       >
         {STEPS.map((item, index) => (
           <li key={item.id}>
-            <button
-              type="button"
+            <Button
+              variant="automation-step"
               aria-current={index === at ? 'step' : undefined}
               disabled={busy || index > reached}
               onClick={() => go(index)}
-              className={`min-h-7 transition-colors duration-150 disabled:opacity-45 motion-reduce:transition-none mouse:min-h-6 ${
-                index === at
-                  ? 'font-bold text-accent-ink'
-                  : 'text-dialog-hint enabled:hover:text-white'
-              }`}
+              className={index === at ? 'font-bold text-accent-ink' : 'text-dialog-hint enabled:hover:text-white'}
             >
               {`${index + 1}. ${item.label}`}
-            </button>
+            </Button>
           </li>
         ))}
       </ol>
@@ -539,11 +534,11 @@ export function AutomationForm({
               label="Prompt"
               hint="Vis gets this request at each run. With a webhook, {pull_request.title} inserts a value from the payload."
             >
-              <textarea
+              <Textarea
                 value={draft.prompt}
                 rows={6}
                 disabled={busy}
-                className={TEXT_AREA}
+                className={textareaVariants({ size: 'prompt' })}
                 onChange={(event) => change({ prompt: event.target.value })}
               />
             </FormLabel>

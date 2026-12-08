@@ -26,6 +26,7 @@ import { useFileActions } from './Media';
 import { Button } from '@/components/ui/button';
 import { DialogHeader } from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/spinner';
+import { cn } from '@/lib/utils';
 import { useGalleryStep, type GalleryPicture } from '../lib/gallery';
 import { useStickyOverlay } from '../lib/sticky-overlay';
 
@@ -110,11 +111,10 @@ export function ExpandableImage({
 
   return (
     <>
-      <button
+      <Button
         type="button"
-        className={`${
-          children ? 'flex min-w-0 items-center gap-1.5' : 'block'
-        } max-w-full cursor-zoom-in appearance-none border-0 bg-transparent p-0 text-left ${frameClassName}`}
+        variant="image-zoom"
+        className={cn(children ? 'flex min-w-0 items-center gap-1.5' : 'block', frameClassName)}
         onClick={() => setOpen(true)}
         aria-label={`Open ${alt} full screen`}
       >
@@ -128,7 +128,7 @@ export function ExpandableImage({
           className={className}
         />
         {children}
-      </button>
+      </Button>
       {open && (
         <ImageViewer
           src={src}

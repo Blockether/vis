@@ -606,13 +606,14 @@ function GroupBand({
           rather than as a caption. That rail is the ONLY place this colour is painted
           in the list: a dot beside the name repeated what the edge already says. */}
       <span aria-hidden className={`w-1 shrink-0 ${groupSwatch(color)}`} />
-      <button
+      <Button
+        variant="group-disclosure"
         type="button"
         aria-expanded={isOpen}
         aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${name}`}
         aria-describedby={!isRenaming && statuses.length > 0 ? statusId : undefined}
         onClick={onToggle}
-        className={`flex min-w-0 items-center gap-0 py-1.5 pl-3 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white ${isRenaming ? '' : 'flex-1'}`}
+        className={isRenaming ? undefined : 'flex-1'}
       >
         {/* The child fold sits beside the leading rail; its name lines up with the project title. */}
         <span className={`mr-2 ${LIST_MARK}`}>
@@ -640,7 +641,7 @@ function GroupBand({
             )}
           </span>
         )}
-      </button>
+      </Button>
       {isRenaming && <NameField name={name} onRename={onRename} onCancel={onCancelRename} />}
       <HeaderActions align="center">
         <Button
@@ -2912,12 +2913,12 @@ export const ProjectGroup = memo(function ProjectGroup({
                     className="grid grid-cols-4 justify-items-center gap-1 p-2"
                   >
                     {GROUP_COLORS.map((color) => (
-                      <button
+                      <Button
                         key={color}
+                        variant="group-colour"
                         type="button"
                         aria-label={`${color[0].toUpperCase()}${color.slice(1)}`}
                         aria-pressed={color === groupColor(band.color)}
-                        className="flex min-h-11 min-w-11 shrink-0 items-center justify-center mouse:min-h-9 mouse:min-w-9"
                         onClick={() =>
                           void attempt(
                             () => getClient(conn).updateSessionGroup(band.id, { color }),
@@ -2930,7 +2931,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                             color === groupColor(band.color) ? 'ring-2 ring-inset ring-accent' : ''
                           }`}
                         />
-                      </button>
+                      </Button>
                     ))}
                   </div>
                   {failure && <DropdownMenuNote>{failure}</DropdownMenuNote>}

@@ -19,6 +19,7 @@ import { axisLabel, axisMarks, formatDuration as formatAgentTime } from '../lib/
 export { axisMarks, formatAgentTime };
 import { Markdown } from './ChatContent';
 import { ChevronIcon, MARK_NUDGE, TimelineIcon } from './icons';
+import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 
@@ -236,27 +237,6 @@ export function TeamLine({ agents, clock, action, labelId }: { agents: readonly 
  */
 export function hasTimeline(agents: readonly Subagent[], leader?: LeaderLane): boolean {
   return (agents.length > 1 || (agents.length > 0 && leader != null)) && !!chartSpan(agents, Date.now(), leader);
-}
-
-/**
- * The control that swaps the notes of a team for its timeline, and back: a quiet mark at the end of the team line,
- * so the line reads as status first (user decision). It takes the page ink, with no border, while the timeline shows.
- */
-export function TimelineToggle({ isOn, onToggle }: { isOn: boolean; onToggle: () => void }) {
-  return (
-    <button
-      type="button"
-      aria-label="Timeline"
-      title="Timeline"
-      aria-pressed={isOn}
-      onClick={onToggle}
-      className={`pointer-events-auto relative -my-0.5 inline-flex min-h-6 min-w-6 shrink-0 items-center justify-end pr-0.5 after:absolute after:-inset-2 after:content-[""] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 mouse:after:content-none ${
-        isOn ? 'text-white' : 'text-dialog-hint hover:text-white'
-      }`}
-    >
-      <TimelineIcon className="size-3.5" />
-    </button>
-  );
 }
 
 // A wide screen: the `sm` width of the theme. A row there shows the note of its agent beside its
@@ -508,8 +488,6 @@ const CELL_RULE = 'relative self-stretch after:absolute after:-inset-y-1 after:-
 // The TIME cell of a chart row also has the hairline before it, after the time bar.
 const TIME_RULES = `${CELL_RULE} before:absolute before:-inset-y-1 before:-left-1.5 before:w-px before:bg-edge`;
 
-const FOCUS = 'rounded-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent';
-
 // The widths of the columns, in `ch` of the monospace font. ROLE is the same for every team. TITLE
 // fits the team: its heading is the least width, and the bold title gets one more `ch`. TIME fits
 // `59m 59s (waited 59m 59s)` when a leader row shows, so it keeps one width while its clock ticks.
@@ -634,12 +612,14 @@ function PhoneAgentTable({ rows, now, onSelect, leader }: TableProps) {
         const time = agentTime(agent, now);
         return (
           <li key={agent.session_id}>
-            <button
+            <Button
               type="button"
               data-agent-row={agent.session_id}
               disabled={!hasStarted(agent)}
               onClick={() => onSelect(agent.session_id)}
-              className={`group ${FOCUS} ${PHONE_ROW}`}
+              variant="agent-row"
+              size="sm"
+              className={PHONE_ROW}
             >
               <span className={`order-1 uppercase ${role.ink}`}>{role.text}</span>
               <Tooltip className="order-4 col-span-2 min-w-0" content={taskNote(agent.task)}>
@@ -651,7 +631,7 @@ function PhoneAgentTable({ rows, now, onSelect, leader }: TableProps) {
                 </Tooltip>
               )}
               <PhoneEnd status={status} time={time === undefined ? undefined : formatAgentTime(time)} />
-            </button>
+            </Button>
           </li>
         );
       })}
@@ -672,12 +652,13 @@ function WideAgentTable(props: TableProps) {
           const time = agentTime(agent, now);
           return (
             <li key={agent.session_id}>
-              <button
+              <Button
                 type="button"
                 data-agent-row={agent.session_id}
                 disabled={!hasStarted(agent)}
                 onClick={() => onSelect(agent.session_id)}
-                className={`group py-1 text-left enabled:hover:bg-white/5 ${FOCUS} ${WIDE_ROW}`}
+                variant="agent-row"
+                className={WIDE_ROW}
               >
                 <span className={`uppercase ${CELL_RULE} ${role.ink}`}>{role.text}</span>
                 <Tooltip className={`min-w-0 ${CELL_RULE}`} content={taskNote(agent.task)}>
@@ -688,7 +669,7 @@ function WideAgentTable(props: TableProps) {
                 </Tooltip>
                 <span className={`whitespace-nowrap text-right text-dialog-hint tabular-nums ${CELL_RULE}`}>{time === undefined ? '' : formatAgentTime(time)}</span>
                 <StatusWord status={status} />
-              </button>
+              </Button>
             </li>
           );
         })}
@@ -763,12 +744,13 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
             const parts = bars.get(agent.session_id) ?? [];
             return (
               <li key={agent.session_id}>
-                <button
+                <Button
                   type="button"
                   data-agent-row={agent.session_id}
                   disabled={!hasStarted(agent)}
                   onClick={() => onSelect(agent.session_id)}
-                  className={`group py-1 text-left enabled:hover:bg-white/5 ${FOCUS} ${CHART_ROW}`}
+                  variant="agent-row"
+                  className={CHART_ROW}
                 >
                   <span className={`group-enabled:group-hover:underline ${CELL_RULE} ${role.ink}`}>
                     {keys[index]}
@@ -781,7 +763,7 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
                   </span>
                   <span className={`whitespace-nowrap text-right text-dialog-hint tabular-nums ${TIME_RULES}`}>{time === undefined ? '' : formatAgentTime(time)}</span>
                   <StatusWord status={status} />
-                </button>
+                </Button>
               </li>
             );
           })}
@@ -851,13 +833,18 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
   const table = <AgentTable rows={rows} now={now} onSelect={onOpen} isTimeline={isTimeline ?? isOwnTimeline} leader={leader} />;
   const isTimelineOn = isOpen && isOwnTimeline;
   const toggle = hasTimeline(rows, leader) ? (
-    <TimelineToggle
-      isOn={isTimelineOn}
-      onToggle={() => {
+    <Button
+      variant="team-timeline"
+      aria-label="Timeline"
+      title="Timeline"
+      aria-pressed={isTimelineOn}
+      onClick={() => {
         setOwnTimeline(!isTimelineOn);
         if (!isTimelineOn) setOpen(true);
       }}
-    />
+    >
+      <TimelineIcon className="size-3.5" />
+    </Button>
   ) : undefined;
   return placement === 'transcript' ? (
     <section
@@ -867,13 +854,13 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
     >
       {/* The fold control lies under the whole line, so the timeline control can stand inside it. */}
       <div className="relative flex min-w-0 items-baseline gap-2 bg-panel px-3 py-1 sm:py-1.5">
-        <button
+        <Button
           type="button"
           aria-expanded={isOpen}
           aria-controls={body}
           aria-labelledby={`${line}-team ${line}-time`}
           onClick={() => setOpen((value) => !value)}
-          className="absolute inset-0 rounded-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
+          variant="team-fold"
         />
         <span className="pointer-events-none relative flex min-w-0 flex-1 items-baseline gap-2">
           <ChevronIcon open={isOpen} className={`size-3 shrink-0 text-dialog-hint ${MARK_NUDGE}`} />

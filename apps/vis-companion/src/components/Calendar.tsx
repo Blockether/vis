@@ -15,7 +15,9 @@ import { createPortal } from 'react-dom';
 import { useBackLayer } from '../lib/edge-back';
 import { CalendarIcon, ChevronIcon, DotIcon } from './icons';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { useAnchoredLayer } from '@/components/ui/use-anchored-layer';
+import { cn } from '@/lib/utils';
 
 const DAY_MS = 86_400_000;
 
@@ -113,9 +115,6 @@ function splitMoment(value: string): { day: string; hour: number; minute: number
     : { day: '', hour: 9, minute: 0 };
 }
 
-const NAV_BUTTON =
-  'grid h-9 min-w-9 shrink-0 place-items-center px-1.5 text-dialog-hint outline-none transition-colors duration-150 hover:text-accent-ink focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent motion-reduce:transition-none mouse:h-7 mouse:min-w-7';
-
 /**
  * One month as a grid of days. A press or Enter chooses a day; the arrows move a day
  * or a week, Home and End go to the ends of the week, and Page Up and Page Down move a
@@ -192,21 +191,20 @@ export function Calendar({
           {monthTitle(month)}
         </span>
         {month !== monthOf(today) && (
-          <button type="button" className={`${NAV_BUTTON} text-meta font-bold uppercase`} onClick={() => move(today)}>
+          <Button variant="calendar-nav" className="text-meta font-bold uppercase" onClick={() => move(today)}>
             Today
-          </button>
+          </Button>
         )}
-        <button
-          type="button"
+        <Button
+          variant="calendar-nav"
           aria-label="Previous month"
-          className={NAV_BUTTON}
           onClick={() => setFocus(addMonths(focus, -1))}
         >
           <ChevronIcon back className="size-3.5" />
-        </button>
-        <button type="button" aria-label="Next month" className={NAV_BUTTON} onClick={() => setFocus(addMonths(focus, 1))}>
+        </Button>
+        <Button variant="calendar-nav" aria-label="Next month" onClick={() => setFocus(addMonths(focus, 1))}>
           <ChevronIcon className="size-3.5" />
-        </button>
+        </Button>
       </div>
       <div ref={gridRef} role="grid" aria-labelledby={titleId} onKeyDown={onGridKeyDown}>
         <div role="row" className="grid grid-cols-7">
@@ -228,7 +226,7 @@ export function Calendar({
               const isChosen = day === value;
               const isToday = day === today;
               const isUnavailable = isBefore(day);
-              const tone = isChosen
+              const dayFace = isChosen
                 ? 'bg-accent font-bold text-accent-foreground'
                 : isUnavailable
                   ? 'cursor-not-allowed text-muted opacity-50'
@@ -237,21 +235,19 @@ export function Calendar({
                     : 'text-white hover:text-accent-ink';
               return (
                 <span key={day} role="gridcell" aria-selected={isChosen} className="grid">
-                  <button
-                    type="button"
+                  <Button
+                    variant="calendar-day"
                     data-day={day}
                     tabIndex={day === focus ? 0 : -1}
                     aria-label={dayName(day)}
                     aria-current={isToday ? 'date' : undefined}
                     aria-disabled={isUnavailable || undefined}
                     onClick={() => choose(day)}
-                    className={`relative grid h-10 place-items-center text-body tabular-nums outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset motion-reduce:transition-none mouse:h-8 mouse:text-ui ${
-                      isChosen ? 'focus-visible:ring-accent-foreground' : 'focus-visible:ring-accent'
-                    } ${tone}`}
+                    className={cn(isChosen ? 'focus-visible:ring-accent-foreground' : 'focus-visible:ring-accent', dayFace)}
                   >
                     {Number(day.slice(8))}
                     {isToday && !isChosen && <DotIcon className="absolute bottom-1 left-1/2 size-1 -translate-x-1/2" />}
-                  </button>
+                  </Button>
                 </span>
               );
             })}
@@ -309,8 +305,10 @@ function TimeSegment({
     }
   };
   return (
-    <input
+    <Input
       ref={inputRef}
+      size="time-segment"
+      className="contents before:content-none after:content-none"
       type="text"
       role="spinbutton"
       inputMode="numeric"
@@ -347,7 +345,6 @@ function TimeSegment({
         // A full segment, or a digit that no second digit can follow, moves on.
         if (digits.length === 2 || Number(digits) * 10 > max) nextRef?.current?.focus();
       }}
-      className="h-8 w-9 rounded-none border border-field-edge bg-input text-center font-mono text-body tabular-nums text-white transition-[border-color,box-shadow] duration-150 focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent/30 disabled:text-muted motion-reduce:transition-none mouse:h-7 mouse:text-ui"
     />
   );
 }
@@ -476,10 +473,10 @@ export function DateTimeField({
 
   return (
     <>
-      <button
+      <Button
         ref={triggerRef}
         id={id}
-        type="button"
+        variant="date-time-trigger"
         aria-label={label}
         aria-haspopup="dialog"
         aria-expanded={isOpen}
@@ -494,7 +491,6 @@ export function DateTimeField({
           setToday(fixedToday ?? localDay(Date.now()));
           setOpen(true);
         }}
-        className="relative flex h-8 w-full min-w-0 items-center gap-2 rounded-none border border-field-edge bg-input px-2.5 text-left font-mono text-ui text-white after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] enabled:hover:text-accent-ink focus-visible:border-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 disabled:cursor-not-allowed disabled:text-muted data-[state=open]:border-accent sm:px-3 mouse:h-7 mouse:after:content-none"
       >
         <CalendarIcon className="size-3.5 shrink-0 text-dialog-hint" />
         <span className={`min-w-0 flex-1 truncate ${day ? '' : 'text-dialog-hint'}`}>
@@ -511,7 +507,7 @@ export function DateTimeField({
           )}
         </span>
         <ChevronIcon open className={`size-3 shrink-0 ${isOpen ? 'rotate-180' : ''}`} />
-      </button>
+      </Button>
       {isOpen &&
         createPortal(
           <div

@@ -24,7 +24,6 @@ import {
   ZenIcon,
 } from './icons';
 import { Button, SidebarToggle } from '@/components/ui/button';
-import { BAND_EDGE_CLASS } from '@/components/ui/classes';
 
 const GOAL_STATUS = Object.fromEntries(
   gatewaySchema.$defs.session_goal.properties.status.oneOf.map(({ const: status, title }) => [
@@ -86,9 +85,9 @@ function GoalTime({ goal }: { goal: SessionGoal }) {
  */
 function BackButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <button type="button" aria-label={label} className={BAND_EDGE_CLASS} onClick={onClick}>
+    <Button variant="band-back" type="button" aria-label={label} onClick={onClick}>
       <ChevronIcon back className="size-4" aria-hidden />
-    </button>
+    </Button>
   );
 }
 
@@ -100,17 +99,17 @@ function BackButton({ label, onClick }: { label: string; onClick: () => void }) 
  */
 function ParentMark({ onClick }: { onClick: () => void }) {
   return (
-    <button
+    <Button
+      variant="parent-mark"
       type="button"
       tabIndex={-1}
       aria-hidden
       title="Open the parent session"
       data-parent-link
-      className="flex shrink-0 items-center self-stretch pl-[calc(0.75rem+env(safe-area-inset-left))] pr-2 text-white"
       onClick={onClick}
     >
       <ChevronIcon back className="size-6" />
-    </button>
+    </Button>
   );
 }
 
@@ -279,17 +278,17 @@ export function SessionHeader({
           {/* A subagent session names its path from the leader instead of its title, and the
               path opens the parent session. */}
           {path && openParent ? (
-            <button
+            <Button
+              variant="parent-path"
               type="button"
               title="Open the parent session"
               data-parent-link
-              className="block max-w-full truncate rounded-none text-left group-has-[[data-parent-link]:hover]/parent:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
               onClick={backToParent}
             >
               <PathStep step={path.parent} />
               {' → '}
               <PathStep step={path.self} />
-            </button>
+            </Button>
           ) : (
             model.title
           )}

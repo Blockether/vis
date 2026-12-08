@@ -54,10 +54,6 @@ const SHEET_EDGE = 'px-3';
 const LOCATION_FIELD =
   'flex h-8 min-w-0 items-center gap-0.5 border border-field-edge bg-input pl-2.5 pr-1 font-mono text-ui transition-[border-color,box-shadow] duration-150 focus-within:border-accent focus-within:ring-1 focus-within:ring-accent/30 motion-reduce:transition-none sm:pl-3 mouse:h-7';
 
-/** A crumb inside the field keeps a 44px touch target through invisible reach. */
-const CRUMB =
-  'relative max-w-40 shrink-0 truncate px-0.5 transition-colors duration-150 after:absolute after:inset-x-0 after:-top-1.5 after:-bottom-1.5 after:content-[""] focus-visible:bg-hover focus-visible:outline-none motion-reduce:transition-none mouse:after:content-none';
-
 /** Text that starts like a path is a path; anything else filters the folder on screen. */
 export function isPathQuery(query: string): boolean {
   return query.startsWith('~') || query.startsWith('/');
@@ -400,19 +396,15 @@ export function ProjectFolderSheet({
                 const isHere = index === shown.length - 1;
                 return (
                   <span key={crumb.path} className="flex min-w-0 shrink-0 items-center">
-                    <button
+                    <Button
+                      variant={isHere ? 'folder-crumb-current' : 'folder-crumb'}
                       type="button"
                       disabled={isHere}
                       aria-current={isHere ? 'location' : undefined}
-                      className={`${CRUMB} ${
-                        isHere
-                          ? 'font-bold text-white'
-                          : 'text-accent-ink mouse:hover:text-white'
-                      }`}
                       onClick={() => enter(crumb.path)}
                     >
                       {crumb.label}
-                    </button>
+                    </Button>
                     {crumb.label !== '/' && (
                       <span className="text-dialog-hint" aria-hidden>
                         /

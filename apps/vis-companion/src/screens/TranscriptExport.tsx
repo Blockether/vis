@@ -13,7 +13,7 @@ import {
 import { TranscriptOutline } from '../components/TranscriptOutline';
 import { SyntaxCodeBlock } from '../components/ChatContent';
 import { ChevronIcon } from '../components/icons';
-import { BAND_EDGE_CLASS } from '@/components/ui/classes';
+import { Button } from '@/components/ui/button';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { councilRequestContent } from '../lib/council-request';
 import type { GatewayClient } from '../lib/gateway';
@@ -62,26 +62,24 @@ export function TranscriptExport({ data, client }: { data: TranscriptExportData;
           aria-label="Subagent path"
           className="flex min-h-13 shrink-0 items-stretch border-b border-edge-strong bg-panel-2"
         >
-          <button
-            type="button"
+          <Button
+            variant="sidebar"
             aria-label="Back to the parent session"
-            className={BAND_EDGE_CLASS}
             onClick={() => openDepth(opened.length - 1)}
           >
             <ChevronIcon back className="size-4" aria-hidden />
-          </button>
+          </Button>
           <ol className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 self-center py-1.5 pr-4 text-title font-semibold text-white mouse:text-body">
             {[LEADER_STEP, ...steps].map((step, depth) => (
               <li key={depth} className="flex min-w-0 items-center gap-x-2">
                 {depth > 0 && <span aria-hidden="true">→</span>}
                 {depth < opened.length ? (
-                  <button
-                    type="button"
-                    className="min-w-0 truncate rounded-none text-left hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+                  <Button
+                    variant="subagent-path"
                     onClick={() => openDepth(depth)}
                   >
                     <PathStep step={step} />
-                  </button>
+                  </Button>
                 ) : (
                   <span aria-current="page" className="min-w-0 truncate">
                     <PathStep step={step} />
@@ -191,18 +189,17 @@ function SessionTranscript({ data, client, top, onOpen }: {
                     <ol className="divide-y divide-edge border-t border-edge-strong font-mono text-ui">
                       {failures.map((failure, index) => (
                         <li key={`${failure.scope}-${index}`} className="py-3">
-                          <button
-                            type="button"
+                          <Button
+                            variant="tool-failure"
                             title={failure.message}
                             onClick={() => jumpToTurn(failure.turnId)}
-                            className="flex min-h-8 w-full min-w-0 items-baseline gap-2 text-left mouse:min-h-6 mouse:hover:text-accent-ink"
                           >
                             <span className="shrink-0 tabular-nums text-dialog-hint">{failure.scope}</span>
                             <span className="shrink-0 text-dialog-hint" aria-hidden="true">
                               ·
                             </span>
                             <span className="min-w-0 truncate text-err">{failure.message}</span>
-                          </button>
+                          </Button>
                           {failure.code && <FailureCode near={near} code={failure.code} language={failure.language} />}
                         </li>
                       ))}

@@ -122,10 +122,10 @@ function MessageList({
         );
         return (
           <li key={`${hit.side}-${hit.at ?? index}`}>
-            <button
+            <Button
+              variant="message-result"
               type="button"
               onClick={onOpen}
-              className="block w-full py-2 pl-4 pr-3 text-left active:bg-hover focus-visible:bg-hover focus-visible:outline-none"
             >
               <span className="flex items-baseline gap-2 font-mono text-meta">
                 <span
@@ -197,7 +197,7 @@ function MessageList({
                   </ReactMarkdown>
                 )}
               </span>
-            </button>
+            </Button>
           </li>
         );
       })}

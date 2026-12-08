@@ -53,7 +53,9 @@ import {
   type PreviewAnchor,
 } from '../lib/transcript-outline';
 import { JustifiedProse } from './JustifiedProse';
+import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
+import { cn } from '@/lib/utils';
 
 /** An estimate of the height of one row, used only until the open card is measured. */
 const ROW_ESTIMATE = 36;
@@ -578,15 +580,13 @@ export function TranscriptOutline({
 
   return (
     <>
-      <button
+      <Button
         ref={railRef}
-        type="button"
+        variant="transcript-outline-rail"
         aria-label="Jump to a message"
         aria-haspopup="dialog"
         aria-expanded={isOpen}
-        className={`flex w-8 touch-none select-none flex-col items-center gap-0.75 py-3 transition-opacity duration-200 [-webkit-touch-callout:none] focus-visible:bg-hover focus-visible:opacity-100 focus-visible:outline-none motion-reduce:transition-none ${
-          shown || isOpen || preview ? '' : 'max-sm:opacity-0'
-        } ${className}`}
+        className={cn(!shown && !isOpen && !preview && 'max-sm:opacity-0', className)}
         onClick={onRailClick}
         onPointerDown={onRailDown}
         onPointerMove={onRailMove}
@@ -605,7 +605,7 @@ export function TranscriptOutline({
             }`}
           />
         ))}
-      </button>
+      </Button>
       {place &&
         createPortal(
           <div
@@ -640,19 +640,15 @@ export function TranscriptOutline({
                 {rows.map((entry, index) => {
                   const isCurrent = entry.id === currentId;
                   return (
-                    <button
+                    <Button
                       key={entry.id}
-                      type="button"
+                      variant="transcript-outline-row"
                       data-outline-id={entry.id}
                       aria-current={isCurrent ? 'true' : undefined}
                       aria-describedby={
                         preview?.entry.id === entry.id && !preview.scrub ? previewId : undefined
                       }
-                      className={`flex w-full items-baseline gap-2 px-3 py-2.5 text-left text-ui transition-colors duration-150 focus-visible:bg-hover focus-visible:text-dialog-foreground focus-visible:outline-none motion-reduce:transition-none mouse:py-1.5 ${
-                        isCurrent
-                          ? 'font-bold text-dialog-foreground'
-                          : 'text-dialog-hint mouse:hover:text-dialog-foreground'
-                      }`}
+                      className={isCurrent ? 'font-bold text-dialog-foreground' : 'text-dialog-hint mouse:hover:text-dialog-foreground'}
                       onClick={() => jump(entry.id, base + index)}
                       onPointerEnter={(event) => {
                         if (event.pointerType === 'mouse') {
@@ -672,7 +668,7 @@ export function TranscriptOutline({
                           council
                         </span>
                       )}
-                    </button>
+                    </Button>
                   );
                 })}
               </>

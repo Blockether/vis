@@ -145,19 +145,20 @@ function LogEntryRow({ entry }: { entry: LiveLogEntry }) {
     >
       {entry.detail ? (
         <>
-          <button
+          <Button
             type="button"
             aria-expanded={isOpen}
             aria-controls={detailId}
             aria-label={`${isOpen ? 'Hide' : 'Show'} detail of ${entry.message}`}
             onClick={() => setOpen(!isOpen)}
-            className={`${ROW} cursor-pointer select-none app-focus-ring`}
+            variant="log-detail"
+            className={ROW}
           >
             <span className="grid h-4 w-3 shrink-0 place-items-center text-dialog-hint">
               <ChevronIcon open={isOpen} className="size-3 opacity-70" />
             </span>
             {columns}
-          </button>
+          </Button>
           <CollapsibleContent open={isOpen} id={detailId} className="mb-1 ml-5">
             <pre
               tabIndex={0}

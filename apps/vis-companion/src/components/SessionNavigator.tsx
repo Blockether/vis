@@ -230,15 +230,16 @@ export function EditableName({
   const [draft, setDraft] = useState<string | null>(null);
   if (draft === null)
     return (
-      <button
+      <Button
+        variant="editable-name"
         type="button"
         aria-label={label}
         title={label}
         onClick={() => setDraft(value)}
-        className={`${face} text-left mouse:hover:text-accent-ink focus-visible:outline-none focus-visible:underline`}
+        className={face}
       >
         {value}
-      </button>
+      </Button>
     );
   const commit = () => {
     setDraft(null);
@@ -363,12 +364,12 @@ export function ProjectCrumb({
   return (
     <span className="relative flex min-w-0 flex-1 items-center py-1 pl-4 pr-2 mouse:pr-2.5">
       {disclosure && (
-        <button
+        <Button
+          variant="project-disclosure"
           type="button"
           aria-expanded={disclosure.isOpen}
           aria-label={disclosure.label}
           onClick={disclosure.onToggle}
-          className="absolute inset-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white"
         />
       )}
       <span className={`pointer-events-none relative mr-2 ${LIST_MARK}`}>
@@ -737,7 +738,8 @@ export function MachineTab({
   const now = useClock(isAgeShown, MACHINE_AGE_TICK_MS);
   const age = isAgeShown && lastActivityAt != null ? shortAge(lastActivityAt, now) : null;
   return (
-    <button
+    <Button
+      variant={isDown ? 'machine-tab-offline' : isOn ? 'machine-tab-selected' : 'machine-tab'}
       type="button"
       aria-pressed={isDown ? undefined : isOn}
       aria-label={label}
@@ -749,15 +751,6 @@ export function MachineTab({
       // and what came back are read out where the finger already is.
       aria-live={isDown ? 'polite' : undefined}
       onClick={onClick}
-      // The focus ring is drawn INSIDE the tab: the scrolling strip clips anything outside it.
-      // The selected tab uses a fill without changing the frame.
-      className={`relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-none border border-field-edge px-2.5 font-mono text-meta transition-colors duration-150 after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] focus-visible:outline-2 focus-visible:-outline-offset-1 motion-reduce:transition-none mouse:h-7 mouse:after:content-none ${
-        isDown
-          ? 'text-err-ink focus-visible:outline-err-ink'
-          : isOn
-            ? 'bg-accent/15 font-bold text-white focus-visible:outline-white'
-            : 'text-dialog-hint hover:border-accent hover:text-white focus-visible:outline-white'
-      }`}
     >
       {children}
       {hasUnread && (
@@ -776,7 +769,7 @@ export function MachineTab({
         </span>
       )}
       {note && <span className={isNoteError ? 'text-err' : 'opacity-80'}>{note}</span>}
-    </button>
+    </Button>
   );
 }
 

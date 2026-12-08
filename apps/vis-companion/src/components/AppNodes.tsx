@@ -77,6 +77,8 @@ import { Button } from '@/components/ui/button';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { CopyButton } from '@/components/ui/copy-button';
 import { DropdownMenu, type DropdownMenuEntry } from '@/components/ui/dropdown-menu';
+import { Textarea } from '@/components/ui/textarea';
+import { textareaVariants } from '@/components/ui/textarea-variants';
 import { useReviewPref, useReviewState } from '../lib/review-memory';
 import { CODE_DEFAULT_CLASS, highlightSegments, languageOfPath, type SyntaxSegment } from '../lib/syntax';
 
@@ -97,9 +99,6 @@ export interface AppNodeActions {
   /** The app is closed or its owner is not connected: show, do not act. */
   isReadOnly: boolean;
 }
-
-const TEXTAREA =
-  'block w-full resize-y border border-field-edge bg-input px-2.5 py-1 font-mono text-ui text-white placeholder:text-dialog-hint focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent/30 disabled:text-muted';
 
 const STATUS_INK: Record<AppActionStatus, string> = {
   idle: 'text-dialog-hint',
@@ -248,12 +247,12 @@ export function DraftEditor({
         }
       }}
     >
-      <textarea
+      <Textarea
         autoFocus={!wasFocused}
         onFocus={() => setFocused(true)}
         rows={3}
         placeholder={placeholder}
-        className={TEXTAREA}
+        className={textareaVariants({ size: 'comment-draft' })}
         value={text}
         aria-invalid={isTooLong || Boolean(failureReason) || undefined}
         aria-label={label}
@@ -473,9 +472,9 @@ function Gutter({
       data-line-number={line.anchor.line}
     >
       {canComment ? (
-        <button
+        <Button
           type="button"
-          className="diff-line-button app-focus-ring"
+          variant="diff-line"
           aria-label={`Comment on ${path} ${line.anchor.side === 'old' ? 'old ' : ''}line ${line.anchor.line}`}
           onClick={(event) => onActivate(line, event.shiftKey)}
           onPointerDown={(event) => {
@@ -483,7 +482,7 @@ function Gutter({
           }}
         >
           {side === 'old' ? line.old_line : line.anchor.line}
-        </button>
+        </Button>
       ) : side === 'old' ? (
         line.old_line
       ) : (
@@ -492,9 +491,9 @@ function Gutter({
       {/* A pointer gets the control on the line under it. The keyboard and a touch
           screen select the line first, through its number, and then get the control. */}
       {canComment && (selected || !isDrafting) && (
-        <button
+        <Button
           type="button"
-          className="diff-add-comment app-focus-ring"
+          variant="diff-comment"
           {...(selected ? { 'aria-label': 'Add comment' } : { 'aria-hidden': true, tabIndex: -1, 'data-hover-only': '' })}
           onClick={() => onComment(line)}
           onPointerDown={(event) => {
@@ -502,7 +501,7 @@ function Gutter({
           }}
         >
           <PlusIcon className="size-3" />
-        </button>
+        </Button>
       )}
     </td>
   );
@@ -849,16 +848,16 @@ function FileHeader({ file, canFold, isOpen, onToggle }: FileHeaderProps) {
   }
   return (
     <header className={`diff-file-header ${isOpen ? 'is-open' : ''}`}>
-      <button
+      <Button
         type="button"
-        className="diff-fold app-focus-ring"
+        variant="diff-fold"
         aria-expanded={isOpen}
         aria-label={`${isOpen ? 'Fold' : 'Unfold'} ${file.path}`}
         onClick={onToggle}
       >
         <ChevronIcon open={isOpen} className="size-4 text-dialog-hint" />
         {label}
-      </button>
+      </Button>
       <CopyButton
         value={file.path}
         label={`Copy path ${file.path}`}
@@ -1520,7 +1519,7 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
             </div>
             {fileTree(files, treeFolded).map((row) =>
               row.kind === 'folder' ? (
-                <button
+                <Button
                   type="button"
                   aria-label={`Folder ${row.key}`}
                   aria-expanded={!treeFolded.has(row.key)}
@@ -1533,19 +1532,20 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
                     })
                   }
                   key={row.key}
-                  className="diff-tree-folder app-focus-ring"
+                  variant="diff-tree-folder"
                   style={{ paddingLeft: 8 + row.depth * 12 }}
                 >
                   <ChevronIcon open={!treeFolded.has(row.key)} className="size-3" />
                   {row.name}
-                </button>
+                </Button>
               ) : (
-                <button
+                <Button
                   key={row.key}
                   type="button"
                   aria-label={`Open ${row.file.path}`}
                   aria-current={pickedFile === row.file.path ? true : undefined}
-                  className={`diff-tree-file diff-tree-${fileChange(row.file)} app-focus-ring`}
+                  variant="diff-tree-file"
+                  className={`diff-tree-${fileChange(row.file)}`}
                   style={{ paddingLeft: 8 + row.depth * 12 }}
                   onClick={() => {
                     setPickedFile(row.file.path);
@@ -1562,7 +1562,7 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
                     {row.name}
                   </span>
                   <span className="diff-tree-status">{CHANGE_MARK[fileChange(row.file)].letter}</span>
-                </button>
+                </Button>
               ),
             )}
           </nav>
@@ -1727,9 +1727,9 @@ function DiffCommand({ node, commands }: { node: LiveNode; commands?: DiffComman
   const Icon = node.icon && COMMAND_ICONS[node.icon];
   const shortcut = commands?.keys?.get(node.id);
   return (
-    <button
+    <Button
       type="button"
-      className={Icon ? 'app-focus-ring' : 'diff-command app-focus-ring'}
+      variant={Icon ? 'diff-action' : 'diff-command'}
       data-node-id={node.id}
       data-variant={node.variant}
       aria-label={Icon ? node.label : undefined}
@@ -1752,7 +1752,7 @@ function DiffCommand({ node, commands }: { node: LiveNode; commands?: DiffComman
       {Icon === RefreshIcon ? <RefreshIcon isBusy={pending} className="size-3.5" /> : Icon ? (
         <Icon className="size-3.5" />
       ) : <span className="min-w-0 truncate">{node.label}</span>}
-    </button>
+    </Button>
   );
 }
 
@@ -1868,77 +1868,77 @@ function DiffToolbar({
         {iconActions.map((node) => (
           <DiffCommand key={node.id} node={node} commands={commands} />
         ))}
-        <button
+        <Button
           type="button"
-          className="app-focus-ring"
+          variant="diff-action"
           aria-label={allFolded ? 'Expand all' : 'Collapse all'}
           title={allFolded ? 'Expand all' : 'Collapse all'}
           onClick={onFold}
         >
           {allFolded ? <ExpandAllIcon className="size-3.5" /> : <CollapseAllIcon className="size-3.5" />}
-        </button>
+        </Button>
         <div className="diff-layout" role="group" aria-label="Diff layout">
-          <button
+          <Button
             type="button"
-            className="app-focus-ring"
+            variant="diff-action"
             aria-label="Unified"
             title="Stacked"
             aria-pressed={!split}
             onClick={() => onSplit(false)}
           >
             <UnifiedDiffIcon className="size-3.5" />
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
-            className="app-focus-ring"
+            variant="diff-action"
             aria-label="Split"
             title="Split"
             aria-pressed={split}
             onClick={() => onSplit(true)}
           >
             <SideBySideIcon className="size-3.5" />
-          </button>
+          </Button>
         </div>
-        <button
+        <Button
           type="button"
-          className="app-focus-ring"
+          variant="diff-action"
           aria-label="Wrap"
           title="Wrap lines"
           aria-pressed={wrap}
           onClick={onWrap}
         >
           <WrapIcon className="size-3.5" />
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
-          className="app-focus-ring"
+          variant="diff-action"
           aria-label="Hide whitespace changes"
           title={hideWhitespace ? 'Show whitespace changes' : 'Hide whitespace changes'}
           aria-pressed={hideWhitespace}
           onClick={onWhitespace}
         >
           <WhitespaceIcon className="size-3.5" />
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
-          className="app-focus-ring"
+          variant="diff-action"
           aria-label="Hide test files"
           title={hideTests ? 'Show test files' : 'Hide test files'}
           aria-pressed={hideTests}
           onClick={onTests}
         >
           <TestFilesIcon className="size-3.5" />
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
-          className="app-focus-ring"
+          variant="diff-action"
           aria-label="Files"
           title="File tree"
           aria-pressed={tree}
           onClick={onTree}
         >
           <FileTreeIcon className="size-3.5" />
-        </button>
+        </Button>
         {iconMenus.map((node) => (
           <DiffCommand key={node.id} node={node} commands={commands} />
         ))}

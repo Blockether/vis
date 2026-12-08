@@ -5,7 +5,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type ReactNode,
 } from 'react';
 
 import { fetchArtifact } from '../lib/artifact-fetch';
@@ -14,6 +13,7 @@ import { openPdf, type PdfPages, type PdfRangeSource, type RenderedPage } from '
 import { FIT_SCALE, type Transform } from '../lib/zoom-pan';
 import { isKeyboardInputElement } from '../lib/viewport';
 import { useZoomPan, ZOOM_FRAME_CLASS, ZOOMED_CLASS } from '../lib/zoom-surface';
+import { Button } from '@/components/ui/button';
 import type { DocumentChrome } from './MarkdownArtifact';
 import { ChevronIcon, MinusIcon, PlusIcon } from './icons';
 
@@ -274,9 +274,9 @@ export const PdfReader = memo(function PdfReader({
           className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-0.5 border border-dialog-edge bg-panel p-0.5 font-mono text-chip text-white shadow-float"
         >
           <span className="hidden mouse:contents">
-            <PagerButton label="Previous page" disabled={page <= 1} onClick={() => turn(-1)}>
+            <Button variant="pdf-pager" aria-label="Previous page" title="Previous page" disabled={page <= 1} onClick={() => turn(-1)}>
               <ChevronIcon back className="size-3" />
-            </PagerButton>
+            </Button>
           </span>
           <span
             className="box-content px-2 py-1.5 text-center tabular-nums mouse:px-1 mouse:py-0"
@@ -285,56 +285,28 @@ export const PdfReader = memo(function PdfReader({
             {position}
           </span>
           <span className="hidden mouse:contents">
-            <PagerButton
-              label="Next page"
+            <Button
+              variant="pdf-pager"
+              aria-label="Next page"
+              title="Next page"
               disabled={pageCount === 0 || page >= pageCount}
               onClick={() => turn(1)}
             >
               <ChevronIcon className="size-3" />
-            </PagerButton>
+            </Button>
             <span aria-hidden="true" className="w-2" />
-            <PagerButton label="Zoom out" onClick={() => zoomBy(1 / 1.35)}>
+            <Button variant="pdf-pager" aria-label="Zoom out" title="Zoom out" onClick={() => zoomBy(1 / 1.35)}>
               <MinusIcon className="size-3" />
-            </PagerButton>
-            <PagerButton label="Reset zoom" isWide onClick={reset}>
+            </Button>
+            <Button variant="pdf-pager" size="inline" aria-label="Reset zoom" title="Reset zoom" onClick={reset}>
               <span ref={labelRef}>100%</span>
-            </PagerButton>
-            <PagerButton label="Zoom in" onClick={() => zoomBy(1.35)}>
+            </Button>
+            <Button variant="pdf-pager" aria-label="Zoom in" title="Zoom in" onClick={() => zoomBy(1.35)}>
               <PlusIcon className="size-3" />
-            </PagerButton>
+            </Button>
           </span>
         </nav>
       </div>
     ),
   });
 });
-
-/** One cell of the floating pager: 24px by 32px, close to its label, with a 36px by 44px reach. */
-function PagerButton({
-  label,
-  isWide = false,
-  disabled = false,
-  onClick,
-  children,
-}: {
-  label: string;
-  isWide?: boolean;
-  disabled?: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      disabled={disabled}
-      onClick={onClick}
-      className={`relative grid h-8 place-items-center bg-transparent font-bold text-current transition-colors duration-150 after:absolute after:-inset-1.5 after:content-[""] enabled:hover:bg-current/10 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-55 motion-reduce:transition-none ${
-        isWide ? 'box-content min-w-[4ch] px-1' : 'w-6'
-      }`}
-    >
-      {children}
-    </button>
-  );
-}

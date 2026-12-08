@@ -1,8 +1,9 @@
 import { useId, useState } from 'react';
 import { useCommands } from '../lib/commands';
 import type { Subagent, TeamClock } from '../lib/types';
-import { TeamLine, TimelineToggle, TurnAgents, currentTurn, dockTeams, hasTimeline, longestClock, type TeamProps } from './AgentTeam';
-import { ChevronIcon, MARK_NUDGE } from './icons';
+import { TeamLine, TurnAgents, currentTurn, dockTeams, hasTimeline, longestClock, type TeamProps } from './AgentTeam';
+import { ChevronIcon, MARK_NUDGE, TimelineIcon } from './icons';
+import { Button } from '@/components/ui/button';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 
 /**
@@ -44,7 +45,9 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, ...team 
   const clock = longestClock(teams.map((team) => clocks?.get(currentTurn(team[0]))), Date.now());
   const head = teams.some((team) => currentTurn(team[0]) === runningTurnId) ? leader : undefined;
   const toggle = hasTimeline(members, head) ? (
-    <TimelineToggle isOn={open && isTimeline} onToggle={switchTimeline} />
+    <Button variant="team-timeline" aria-label="Timeline" title="Timeline" aria-pressed={open && isTimeline} onClick={switchTimeline}>
+      <TimelineIcon className="size-3.5" />
+    </Button>
   ) : undefined;
   return (
     <section
@@ -54,13 +57,13 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, ...team 
     >
       {/* The fold control lies under the whole line, so the timeline control can stand inside it. */}
       <div className="relative flex min-w-0 items-baseline gap-2 px-3 py-1">
-        <button
+        <Button
           type="button"
           aria-expanded={open}
           aria-controls={body}
           aria-labelledby={`${line}-team ${line}-time`}
           onClick={() => setOpen((value) => !value)}
-          className="absolute inset-0 rounded-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
+          variant="team-fold"
         />
         <span className="pointer-events-none relative flex min-w-0 flex-1 items-baseline gap-2">
           <ChevronIcon open={open} className={`size-3 shrink-0 text-dialog-hint ${MARK_NUDGE}`} />

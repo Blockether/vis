@@ -828,15 +828,16 @@ export function MediaRecording({
             {lines.length > 0 ? (
               <div className="min-w-0 border-l border-edge-strong bg-code px-3 py-2">
                 {lines.map((line, index) => (
-                  <button
+                  <Button
                     key={`${line.start}:${line.end}:${line.text}`}
                     type="button"
                     onClick={() => playFromRef.current?.(line.start)}
                     aria-current={index === activeLine ? 'true' : undefined}
-                    className={`block w-full min-w-0 cursor-pointer whitespace-pre-wrap break-words border-0 py-0.5 text-left text-meta italic ${PROSE} ${index === activeLine ? 'bg-accent text-accent-foreground' : 'bg-transparent text-dialog-hint mouse:hover:text-accent'}`}
+                    variant="transcript-line"
+                    className={PROSE}
                   >
                     {line.text}
-                  </button>
+                  </Button>
                 ))}
               </div>
             ) : (

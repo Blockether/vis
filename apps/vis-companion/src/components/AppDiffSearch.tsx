@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
   anchorKey,
   findDiffMatches,
@@ -138,7 +140,10 @@ export function DiffSearch({ search }: { search: ReturnType<typeof useDiffSearch
         }
       }}
     >
-      <input
+      <Input
+        size="diff-search"
+        // The input stays a flex item of the search bar.
+        className="contents before:content-none after:content-none"
         autoFocus
         ref={input}
         aria-label="Find in diff"
@@ -147,42 +152,42 @@ export function DiffSearch({ search }: { search: ReturnType<typeof useDiffSearch
         value={query}
         onChange={(event) => onQuery(event.target.value)}
       />
-      <button
+      <Button
         type="button"
-        className="app-focus-ring"
+        variant="diff-action"
         aria-label="Match case"
         title="Match case"
         aria-pressed={Boolean(searchOptions.caseSensitive)}
         onClick={() => toggleSearchOption('caseSensitive')}
       >
         Aa
-      </button>
-      <button
+      </Button>
+      <Button
         type="button"
-        className="app-focus-ring"
+        variant="diff-action"
         aria-label="Whole word"
         title="Whole word"
         aria-pressed={Boolean(searchOptions.wholeWord)}
         onClick={() => toggleSearchOption('wholeWord')}
       >
         Ab|
-      </button>
-      <button
+      </Button>
+      <Button
         type="button"
-        className="app-focus-ring"
+        variant="diff-action"
         aria-label="Regular expression"
         title="Regular expression"
         aria-pressed={Boolean(searchOptions.regex)}
         onClick={() => toggleSearchOption('regex')}
       >
         .*
-      </button>
+      </Button>
       <output aria-live="polite">
         {matches.length ? `${(matchIndex % matches.length) + 1} of ${matches.length}` : 'No results'}
       </output>
-      <button
+      <Button
         type="button"
-        className="app-focus-ring"
+        variant="diff-action"
         aria-label="Previous match"
         title="Previous match (Shift+Enter or ⌘/Ctrl+Shift+G)"
         aria-keyshortcuts="Shift+Enter Meta+Shift+g Control+Shift+g"
@@ -190,13 +195,13 @@ export function DiffSearch({ search }: { search: ReturnType<typeof useDiffSearch
         onClick={() => moveMatch(-1)}
       >
         Previous
-      </button>
-      <button type="submit" className="app-focus-ring" aria-label="Next match" title="Next match (Enter or ⌘/Ctrl+G)" aria-keyshortcuts="Enter Meta+g Control+g" disabled={!matches.length}>
+      </Button>
+      <Button type="submit" variant="diff-action" aria-label="Next match" title="Next match (Enter or ⌘/Ctrl+G)" aria-keyshortcuts="Enter Meta+g Control+g" disabled={!matches.length}>
         Next
-      </button>
-      <button type="button" className="app-focus-ring" title="Close find (Escape)" aria-keyshortcuts="Escape" onClick={closeFind}>
+      </Button>
+      <Button type="button" variant="diff-action" title="Close find (Escape)" aria-keyshortcuts="Escape" onClick={closeFind}>
         Close
-      </button>
+      </Button>
     </form>
   );
 }

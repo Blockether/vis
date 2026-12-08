@@ -325,22 +325,20 @@ function KeyLegend({
       {shortcuts.map((shortcut) => {
         const label = shortcutLabel(shortcut, shortcut.node_id ? nodeLabel(nodes, shortcut.node_id) : undefined);
         return (
-          <button
+          <Button
             key={shortcut.key}
             type="button"
             // The cap is decorative, so the name says the key: `Next, key n`.
             aria-label={shortcutName(shortcut, label)}
             aria-keyshortcuts={ariaShortcut(shortcut.key)}
             data-shortcut-key={shortcut.key}
-            // A finger gets a whole 44px box; a mouse gets a 20px face in a wrapped row.
-            className={`inline-flex h-11 min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-1.5 font-mono text-meta font-bold normal-case tracking-normal transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 motion-reduce:transition-none mouse:-mx-1 mouse:h-5 mouse:min-h-5 mouse:min-w-0 mouse:px-1 ${
-              lit === shortcut.key ? 'text-accent-ink' : 'text-dialog-hint hover:text-white'
-            }`}
+            variant="shortcut"
+            data-lit={lit === shortcut.key ? '' : undefined}
             onClick={() => onPress(shortcut)}
           >
             <Kbd keyName={shortcut.key} lit={lit === shortcut.key} />
             <span>{label}</span>
-          </button>
+          </Button>
         );
       })}
     </div>

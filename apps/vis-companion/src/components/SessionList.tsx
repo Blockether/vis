@@ -11,6 +11,7 @@ import {
 
 import { Alert } from '@/components/ui/alert';
 import { CollapsibleContent } from '@/components/ui/collapsible';
+import { Button } from '@/components/ui/button';
 import { ItemConfirm } from '@/components/ui/item';
 import { LIST_EDGE } from '@/components/ui/text';
 import { SessionHealth } from './SessionHealth';
@@ -245,11 +246,12 @@ function SessionRowSurface({
     );
   }
   return (
-    <button
+    <Button
+      variant="session-row"
       type="button"
       aria-current={isCurrent ? 'page' : isPreviewed ? 'true' : undefined}
       aria-pressed={onSelectionClick ? isSelected : undefined}
-      className={`${layout} data-pressed:bg-hover active:bg-hover focus-visible:bg-hover focus-visible:outline-none`}
+      className={layout}
       data-session-id={sessionId}
       data-row-surface=""
       data-pressed={isPressed ? '' : undefined}
@@ -270,7 +272,7 @@ function SessionRowSurface({
       }}
     >
       {children}
-    </button>
+    </Button>
   );
 }
 

@@ -7,6 +7,8 @@
 
 import { memo, useState, type CSSProperties, type ReactNode } from 'react';
 
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { pictureFacts, pictureSource } from '../lib/app-image';
 import {
   canvasItemMinHeight,
@@ -145,33 +147,30 @@ function ItemMedia({ media }: { media: LiveCanvasMedia }) {
 function MediaPlayer({ media }: { media: LiveCanvasMedia }) {
   const [isStarted, setIsStarted] = useState(false);
   const isVideo = media.kind === 'video';
-  const frame = `pointer-events-auto mt-2 block w-full border border-field-edge ${
-    isVideo ? 'aspect-video bg-black' : 'h-8'
-  }`;
+  const frame = cn('pointer-events-auto mt-2 w-full border border-field-edge', isVideo ? 'aspect-video bg-black' : 'h-8');
   if (isStarted) {
     return isVideo ? (
       <video
         data-canvas-control=""
         src={media.url}
         aria-label={media.alt}
-        className={frame}
+        className={cn('block', frame)}
         controls
         autoPlay
         playsInline
       />
     ) : (
-      <audio data-canvas-control="" src={media.url} aria-label={media.alt} className={frame} controls autoPlay />
+      <audio data-canvas-control="" src={media.url} aria-label={media.alt} className={cn('block', frame)} controls autoPlay />
     );
   }
   return (
-    <button
+    <Button
       type="button"
       data-canvas-control=""
       data-canvas-media={media.kind}
       aria-label={`Play the ${isVideo ? 'video' : 'sound'}: ${media.alt}`}
-      className={`${frame} group/media relative flex cursor-pointer items-center text-left ${
-        isVideo ? 'justify-center text-[#f5f6f8]' : `gap-2 px-2 ${TEXT}`
-      }`}
+      variant="canvas-media"
+      className={cn(frame, isVideo ? 'justify-center text-[#f5f6f8]' : ['gap-2 px-2', TEXT])}
       onClick={() => setIsStarted(true)}
     >
       <span
@@ -192,7 +191,7 @@ function MediaPlayer({ media }: { media: LiveCanvasMedia }) {
         {media.alt}
       </span>
       {!isVideo && <SpeakerIcon className={`size-3.5 shrink-0 ${HINT}`} />}
-    </button>
+    </Button>
   );
 }
 
@@ -249,40 +248,30 @@ function TalkMark({
   /** The corner of a shape: its outline, not the empty corner of its box. */
   corner?: CSSProperties;
 }) {
-  // Keep the lower edge above the item as the mark grows against the camera.
-  const reach =
-    'origin-[calc(100%-0.625rem)_100%] scale-[var(--cv-mark,1)] after:absolute after:left-1/2 after:top-1/2 after:min-h-full after:min-w-full after:w-[calc(44px*var(--cv-hit,1))] after:h-[calc(44px*var(--cv-hit,1))] after:-translate-x-1/2 after:-translate-y-1/2 mouse:after:w-[calc(24px*var(--cv-hit,1))] mouse:after:h-[calc(24px*var(--cv-hit,1))]';
-  const face = isOpen
-    ? 'border-accent bg-accent text-accent-foreground'
-    : 'border-field-edge bg-ink text-[color:var(--cv-ink)] hover:border-accent';
   if (!state) {
     return (
-      <button
+      <Button
         type="button"
         data-canvas-talk="add"
         aria-label={`Comment on ${title}`}
         title="Comment"
         aria-expanded={isOpen}
-        className={`pointer-events-none absolute -right-2.5 bottom-[calc(100%+2px)] z-10 flex size-5 cursor-pointer items-center justify-center border opacity-0 transition-opacity duration-150 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent [[data-canvas][data-commenting=true]_&]:pointer-events-auto [[data-canvas][data-commenting=true]_&]:opacity-100 mouse:group-hover/item:pointer-events-auto mouse:group-hover/item:opacity-100 motion-reduce:transition-none ${
-          isOpen ? 'pointer-events-auto opacity-100' : ''
-        } ${face} ${reach}`}
+        variant="canvas-add-comment"
         style={corner}
         onClick={onOpen}
       >
         <PlusIcon className="size-3" />
-      </button>
+      </Button>
     );
   }
   return (
-    <button
+    <Button
       type="button"
       data-canvas-talk={state}
       aria-label={`${count} ${count === 1 ? 'comment' : 'comments'} on ${title}, ${TALK_WORD[state]}`}
       title="Comments"
       aria-expanded={isOpen}
-      className={`absolute -right-2.5 bottom-[calc(100%+2px)] z-10 flex h-5 min-w-5 cursor-pointer items-center gap-1 border px-1 font-mono text-meta font-bold tabular-nums transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none ${
-        state === 'resolved' && !isOpen ? 'border-dashed' : ''
-      } ${face} ${reach}`}
+      variant="canvas-comments"
       style={corner}
       onClick={onOpen}
     >
@@ -294,7 +283,7 @@ function TalkMark({
         <AppIcon name="chat" className="size-3" />
       )}
       {count}
-    </button>
+    </Button>
   );
 }
 
@@ -631,12 +620,12 @@ function Item({
       >
         {isShape && <ShapeOutline card={card} box={box} isSelected={isSelected} />}
         {onSelect && (
-          <button
+          <Button
             type="button"
             data-canvas-select={card.id}
             aria-pressed={isSelected}
             aria-label={card.title}
-            className="absolute inset-0 cursor-pointer transition-colors duration-150 hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent/60 motion-reduce:transition-none"
+            variant="canvas-select"
             style={
               isShape ? { clipPath: `path('${canvasShapePath(card.shape, box.width, box.height)}')` } : undefined
             }

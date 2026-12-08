@@ -271,10 +271,10 @@ export function PenToolbar({
       className={`flex flex-col items-center gap-2 rounded-none border border-dialog-edge bg-panel px-0 py-1 shadow-float sm:p-1 ${className}`}
     >
       {PEN_COLORS.map((pen) => (
-        <button
+        <Button
           key={pen.token}
           type="button"
-          className="flex min-h-11 min-w-11 shrink-0 items-center justify-center mouse:min-h-7 mouse:min-w-7"
+          variant="pen-color"
           onClick={() => onColor(pen.token)}
           aria-label={pen.label}
           aria-pressed={color === pen.token}
@@ -284,7 +284,7 @@ export function PenToolbar({
               color === pen.token ? 'ring-2 ring-accent' : ''
             }`}
           />
-        </button>
+        </Button>
       ))}
       <Button
         size="icon"

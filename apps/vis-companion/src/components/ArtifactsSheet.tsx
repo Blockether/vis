@@ -592,14 +592,7 @@ function Thumb({
   );
 }
 
-/**
- * A tile: picture on top, name and provenance under it.
- *
- * `w-full`, because a <button> sizes to fit its CONTENT and a truncated name
- * otherwise sticks out over the next cell. A recorded file renders the same
- * geometry as a plain element — the app has no reader for a `.log`, and an
- * openable-looking tile that does nothing is worse than an honest row.
- */
+/** Show the preview above the file name and provenance. */
 function Tile({
   client,
   sid,
@@ -613,8 +606,6 @@ function Tile({
   onOpen: (artifact: SessionArtifact) => void;
   onVersions: (artifact: SessionArtifact) => void;
 }) {
-  const shell =
-    'flex min-h-11 w-full min-w-0 flex-col border border-field-edge bg-panel text-left';
   const versions = artifact.versions ?? [];
   const body = (
     <>
@@ -627,12 +618,8 @@ function Tile({
       </span>
     </>
   );
-  // THE DOT. Only an artifact that HAS a history offers to open one, and it is a
-  // sibling of the tile rather than a child: a button inside a button is invalid
-  // HTML, and the browser would hand the version menu's clicks to the tile. Position
-  // belongs to its wrapper too. `IconButton` is `relative` so its invisible hit slop
-  // has an anchor; putting `absolute` on that same node lets CSS order choose one and
-  // can send the control back into grid flow below the tile.
+  // Use two sibling buttons so the version action does not open the tile.
+  // Position the wrapper so the version button stays relative for its touch target.
   const dots = versions.length > 1 && (
     <span className="absolute top-1 right-1 block">
       <Button
@@ -648,14 +635,13 @@ function Tile({
   );
   return (
     <div className="relative min-w-0">
-      <button
-        type="button"
+      <Button
+        variant="artifact-tile"
         onClick={() => onOpen(artifact)}
         aria-label={`Open ${describeArtifact(artifact)}`}
-        className={`${shell} group/artifact transition-colors focus-visible:outline-2 focus-visible:outline-accent`}
       >
         {body}
-      </button>
+      </Button>
       {dots}
     </div>
   );

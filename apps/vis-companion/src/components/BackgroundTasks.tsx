@@ -314,10 +314,10 @@ function BackgroundRow({ task, time, isEnded, isCurrent, isCancelling, onSelect,
     <div aria-current={isCurrent || undefined} className={`${ROW} ${isCurrent ? 'bg-hover' : ''}`}>
       <span className={`uppercase text-dialog-hint ${CELL_RULE}`}>{task.kind}</span>
       <span className={`min-w-0 ${CELL_RULE}`}>
-        <button type="button" title={name} onClick={onSelect}
-          className={`block w-full truncate text-left font-bold focus-visible:outline-none ${isEnded ? 'text-dialog-hint' : 'text-white mouse:hover:text-accent-ink'}`}>
+        <Button variant="background-task-name" title={name} onClick={onSelect}
+          className={isEnded ? 'text-dialog-hint' : 'text-white mouse:hover:text-accent-ink'}>
           {name}
-        </button>
+        </Button>
       </span>
       <span className={`whitespace-nowrap text-right tabular-nums text-dialog-hint ${CELL_RULE}`}>{time}</span>
       <span className="flex justify-end">

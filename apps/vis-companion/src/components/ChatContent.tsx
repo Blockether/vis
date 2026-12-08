@@ -638,16 +638,17 @@ const MarkdownPiece = memo(function MarkdownPiece({
     const open = onOpenAttachment ?? artifactLinks?.open;
     if (!open) return <span className={MARKDOWN_LINK}>{label}</span>;
     return (
-      <button
+      <Button
+        variant="artifact-link"
         type="button"
         title={title}
-        className={`${MARKDOWN_LINK} inline text-left`}
+        className={MARKDOWN_LINK}
         onPointerDown={local ? (event) => event.stopPropagation() : undefined}
         onPointerUp={local ? (event) => event.stopPropagation() : undefined}
         onClick={() => open(attachmentId)}
       >
         {label}
-      </button>
+      </Button>
     );
   };
   return (

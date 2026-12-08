@@ -1,9 +1,10 @@
 import { useId, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { ChevronIcon } from '../../components/icons';
-import { iconControlClass } from '@/components/ui/classes';
+import { Button } from '@/components/ui/button';
 import { ItemChoiceCell } from '@/components/ui/item';
 import { IsNestedChoice } from '@/components/ui/item-context';
 import { Text } from '@/components/ui/text';
+import { cn } from '@/lib/utils';
 
 /**
  * One engine row with separate selection and settings controls.
@@ -39,20 +40,16 @@ export function SettingsChoiceDisclosure({
         showSelectionMark={false}
         onClick={onSelect}
       />
-      <button
-        type="button"
+      <Button
+        variant="settings-choice-disclosure"
         aria-label={`Settings for ${title}`}
         aria-expanded={isOpen}
         aria-controls={controls}
         onClick={onToggle}
-        className={`${iconControlClass} grid min-h-11 w-11 place-items-center transition-[background-color,color] duration-150 active:bg-accent-2 motion-reduce:transition-none mouse:min-h-8 mouse:w-10 ${
-          isSelected
-            ? 'bg-accent text-accent-foreground'
-            : 'bg-input text-dialog-hint enabled:hover:text-white'
-        }`}
+        className={isSelected ? 'bg-accent text-accent-foreground' : 'bg-input text-dialog-hint enabled:hover:text-white'}
       >
         <ChevronIcon open={isOpen} className="size-3 shrink-0" />
-      </button>
+      </Button>
     </div>
   );
 }
@@ -154,13 +151,12 @@ export function SettingsHeader({
   );
   if (disclosure && action) {
     return (
-      <div className={`${layout} relative`}>
-        <button
-          type="button"
+      <div className={cn(layout, 'relative')}>
+        <Button
+          variant="settings-header-overlay"
           aria-label={disclosure.label}
           aria-expanded={disclosure.isOpen}
           onClick={disclosure.onToggle}
-          className="peer absolute inset-0 focus-visible:bg-hover focus-visible:outline-none"
         />
         <span className="pointer-events-none flex min-w-0 flex-auto items-center transition-colors duration-150 peer-hover:text-accent-ink motion-reduce:transition-none">
           {children}
@@ -173,15 +169,15 @@ export function SettingsHeader({
     );
   }
   return disclosure ? (
-    <button
-      type="button"
+    <Button
+      variant="settings-header"
       aria-label={disclosure.label}
       aria-expanded={disclosure.isOpen}
       onClick={disclosure.onToggle}
-      className={`${layout} w-full text-left transition-colors duration-150 enabled:hover:text-accent-ink focus-visible:bg-hover focus-visible:outline-none motion-reduce:transition-none`}
+      className={layout}
     >
       {content}
-    </button>
+    </Button>
   ) : (
     <div className={layout}>{content}</div>
   );
@@ -198,7 +194,6 @@ export function SettingsDisclosure({
   label,
   value,
   isOpen,
-  className = '',
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
   label: string;
@@ -206,10 +201,9 @@ export function SettingsDisclosure({
   isOpen: boolean;
 }) {
   return (
-    <button
-      type="button"
+    <Button
+      variant="settings-disclosure"
       aria-expanded={isOpen}
-      className={`flex min-h-12 w-full min-w-0 items-center gap-3 px-3 py-2 text-left sm:px-4 transition-colors duration-150 enabled:hover:text-accent-ink focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent motion-reduce:transition-none mouse:min-h-10 ${className}`}
       {...props}
     >
       <span className="min-w-0 flex-1">
@@ -221,6 +215,6 @@ export function SettingsDisclosure({
         </Text>
       </span>
       <ChevronIcon open={isOpen} className="size-3 shrink-0 text-dialog-hint" />
-    </button>
+    </Button>
   );
 }

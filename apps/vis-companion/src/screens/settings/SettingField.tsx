@@ -173,11 +173,10 @@ function AccessGroup({ setting, children }: { setting: Toggle; children: ReactNo
   return (
     <fieldset className="min-w-0 space-y-3">
       <legend className="w-full">
-        <button
-          type="button"
+        <Button
+          variant="access-disclosure"
           aria-expanded={isOpen}
           aria-controls={isOpen ? bodyId : undefined}
-          className="flex w-full min-w-0 items-center gap-2 text-left transition-colors duration-150 enabled:hover:text-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent motion-reduce:transition-none"
           onClick={() => setOpen((open) => !open)}
         >
           <span className="min-w-0 flex-1">
@@ -194,7 +193,7 @@ function AccessGroup({ setting, children }: { setting: Toggle; children: ReactNo
           <span className="flex size-8 shrink-0 items-center justify-center mouse:size-7">
             <ChevronIcon open={isOpen} className="size-3 text-dialog-hint" />
           </span>
-        </button>
+        </Button>
       </legend>
       <CollapsibleContent open={isOpen} id={bodyId} className="space-y-3 ps-3 sm:ps-4">
         {children}

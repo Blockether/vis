@@ -69,7 +69,7 @@ import { BrandLogo } from '../components/BrandLogo';
 import { Alert } from '@/components/ui/alert';
 import { Button, LoadMore } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
-import { MicIcon, SendIcon, StopIcon, ZenIcon } from '../components/icons';
+import { ArrowDownIcon, MicIcon, SendIcon, StopIcon, ZenIcon } from '../components/icons';
 import { ZenPictures } from '../components/ZenPictures';
 import { setZenMode, useZenMode } from '../lib/transcript-display';
 import { useCommands } from '../lib/commands';
@@ -81,7 +81,6 @@ import { APP_REVEAL_WAIT_MS, pickedSessionApp, revealedApp, sessionApps, type Ap
 import { canOpenApp } from '../lib/app-view';
 import { FilePreview } from '../components/FilePreview';
 import { HumanInputPrompt } from '../components/HumanInputPrompt';
-import { JumpToLatestButton } from '../components/JumpToLatestButton';
 import { TranscriptOutline } from '../components/TranscriptOutline';
 import { PasteEditor } from '../components/PasteEditor';
 import { BackgroundTasks } from '../components/BackgroundTasks';
@@ -6595,11 +6594,14 @@ export function SessionScreen({
               tray and composer no matter how tall they grow. Hidden while a
               completion list occupies the same strip. */}
             {showJump && !fileMatches.length && !slashMatches.length && (
-              <JumpToLatestButton
-                remaining={remainingMessages}
+              <Button
+                variant="jump-to-latest"
                 className="absolute bottom-full left-1/2 z-20 mb-2 -translate-x-1/2"
                 onClick={() => scrollToEnd('smooth')}
-              />
+              >
+                <ArrowDownIcon className="size-3" />
+                {remainingMessages} {remainingMessages === 1 ? 'message' : 'messages'}
+              </Button>
             )}
 
             {/* The live team of this session, above the composer. */}

@@ -573,18 +573,12 @@ export function SwipeActions({
         }}
       >
         {actions.map((action) => (
-          <button
+          <Button
             key={action.key}
+            variant={action.tone === 'danger' ? 'swipe-action-destructive' : action.tone === 'accent' ? 'swipe-action-accent' : 'swipe-action'}
             type="button"
             aria-label={action.name ?? action.label}
             title={action.name ?? action.label}
-            className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-1 border-l border-edge-strong font-mono text-chip font-bold uppercase tracking-[0.08em] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 motion-reduce:transition-none ${
-              action.tone === 'danger'
-                ? 'bg-err-surface text-err-ink'
-                : action.tone === 'accent'
-                  ? 'bg-accent/15 text-accent-ink'
-                  : 'bg-hover text-white'
-            }`}
             onClick={(event) => {
               const anchor = event.currentTarget;
               close(false);
@@ -593,7 +587,7 @@ export function SwipeActions({
           >
             <span aria-hidden="true">{action.icon}</span>
             <span className="max-w-full truncate px-0.5">{action.label}</span>
-          </button>
+          </Button>
         ))}
       </div>
     </div>
