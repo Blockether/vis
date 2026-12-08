@@ -493,7 +493,7 @@ Omit `router` to use these defaults for retries, network timeouts, and budgets.
 ```yaml
 router:
   rate_limit:
-    same_provider_delays_ms: [2000, 3000, 6000]
+    same_provider_delays_ms: [1000, 2000, 4000, 8000, 15000, 15000]
     is_respect_retry_after: true
     is_fallback_provider: true    # may a rate-limited turn move to another provider
   network:
