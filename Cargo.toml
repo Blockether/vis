@@ -249,6 +249,14 @@ strip = "symbols"
 [profile.dev]
 debug = "line-tables-only"
 
+# The installer tests unpack large debug binaries. Optimize the inflate and CRC code,
+# so that each unpack takes a second, not ten.
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.vis-agent]
+opt-level = 2
+
 # The terminal client is tuned for speed, not size.
 [profile.release.package.vis-tui]
 opt-level = 3

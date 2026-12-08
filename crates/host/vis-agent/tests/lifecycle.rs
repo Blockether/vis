@@ -6,7 +6,8 @@
 use std::{
     env, fs,
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
+    thread,
 };
 
 const COMMIT_A: &str = "1111111111111111111111111111111111111111";
@@ -38,6 +39,107 @@ fn sha256(path: &Path) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+/// One engine version: this test's binary with a marker at the end.
+fn engine(marker: &str) -> Vec<u8> {
+    let mut bytes = fs::read(env!("CARGO_BIN_EXE_vis-agent")).unwrap();
+    bytes.extend(format!("\nVIS-TEST-MARKER {marker}\n").as_bytes());
+    bytes
+}
+
+/// Build the release folder `<tag>` with the archive and its SHA256SUMS in `root/built`.
+fn build_release(root: &Path, tag: &str, version: &str, commit: &str, track: &str) -> PathBuf {
+    let stage = root.join("stage").join(tag);
+    let _ = fs::remove_dir_all(&stage);
+    fs::create_dir_all(stage.join("runtimes/demo/1.0.0")).unwrap();
+    let mut files: Vec<(String, Vec<u8>, bool)> = vec![
+        (exe("vis-agent-native"), engine(version), true),
+        (exe("vis-tui"), engine(&format!("tui {version}")), true),
+        (
+            "vis-agent-native.build".to_owned(),
+            format!("{version} {commit} {track} 2026-12-07T00:00:00Z\n").into_bytes(),
+            false,
+        ),
+        ("LICENSE".to_owned(), b"Apache-2.0\n".to_vec(), false),
+        (
+            "runtimes/demo/1.0.0/vis-runtime.json".to_owned(),
+            br#"{"id":"demo","version":"1.0.0"}"#.to_vec(),
+            false,
+        ),
+        (
+            format!("runtimes/demo/1.0.0/{}/file.txt", "deep".repeat(30)),
+            b"long name".to_vec(),
+            false,
+        ),
+    ];
+    let mut rows = Vec::new();
+    for (name, data, executable) in &files {
+        let path = stage.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, data).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = if *executable { 0o755 } else { 0o644 };
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        }
+        #[cfg(not(unix))]
+        let _ = executable;
+        rows.push(format!(
+            r#"{{"file":"{name}","bytes":{},"sha256":"{}"}}"#,
+            data.len(),
+            sha256(&path)
+        ));
+    }
+    let manifest = format!(
+        r#"{{"target":"{}","edition":"vis-micro","version":"{version}","commit":"{commit}","inference_stub":false,"runtimes":[],"unavailable_runtimes":[],"files":[{}]}}"#,
+        target(),
+        rows.join(",")
+    );
+    fs::write(stage.join("manifest.json"), manifest).unwrap();
+    files.push(("manifest.json".to_owned(), Vec::new(), false));
+    let out = root.join("built").join(tag);
+    fs::create_dir_all(&out).unwrap();
+    let extension = if cfg!(windows) { "zip" } else { "tar.gz" };
+    let asset = format!("vis-micro-{version}-{}.{extension}", target());
+    let mut tar = Command::new("tar");
+    if cfg!(windows) {
+        tar.args(["-a", "-c", "-f"]).arg(out.join(&asset));
+    } else {
+        tar.args(["-c", "-f", "-"]).stdout(Stdio::piped());
+    }
+    // macOS tar adds AppleDouble files for extended attributes without this.
+    tar.env("COPYFILE_DISABLE", "1");
+    tar.arg("-C").arg(&stage);
+    for (name, _, _) in &files {
+        tar.arg(name);
+    }
+    let mut tar = tar.spawn().unwrap();
+    if !cfg!(windows) {
+        // The fastest gzip level: the archive holds large debug binaries.
+        let gzip = Command::new("gzip")
+            .arg("-1")
+            .stdin(tar.stdout.take().unwrap())
+            .stdout(fs::File::create(out.join(&asset)).unwrap())
+            .status()
+            .unwrap();
+        assert!(gzip.success());
+    }
+    assert!(tar.wait().unwrap().success());
+    // The installer scripts download this binary alone.
+    let standalone = exe(&format!("vis-agent-{}", target()));
+    fs::write(out.join(&standalone), engine(version)).unwrap();
+    fs::write(
+        out.join("SHA256SUMS"),
+        format!(
+            "{}  {asset}\n{}  {standalone}\n",
+            sha256(&out.join(&asset)),
+            sha256(&out.join(&standalone))
+        ),
+    )
+    .unwrap();
+    out
 }
 
 struct World {
@@ -127,93 +229,31 @@ impl World {
         )
     }
 
-    /// One engine version: this test's binary with a marker at the end.
-    fn engine(&self, marker: &str) -> Vec<u8> {
-        let mut bytes = fs::read(env!("CARGO_BIN_EXE_vis-agent")).unwrap();
-        bytes.extend(format!("\nVIS-TEST-MARKER {marker}\n").as_bytes());
-        bytes
-    }
-
     /// Publish a release folder `<tag>` with the archive and its SHA256SUMS.
     fn release(&self, tag: &str, version: &str, commit: &str, track: &str) {
-        let stage = self.root.join("stage").join(tag);
-        let _ = fs::remove_dir_all(&stage);
-        fs::create_dir_all(stage.join("runtimes/demo/1.0.0")).unwrap();
-        let mut files: Vec<(String, Vec<u8>, bool)> = vec![
-            (exe("vis-agent-native"), self.engine(version), true),
-            (exe("vis-tui"), self.engine(&format!("tui {version}")), true),
-            (
-                "vis-agent-native.build".to_owned(),
-                format!("{version} {commit} {track} 2026-12-07T00:00:00Z\n").into_bytes(),
-                false,
-            ),
-            ("LICENSE".to_owned(), b"Apache-2.0\n".to_vec(), false),
-            (
-                "runtimes/demo/1.0.0/vis-runtime.json".to_owned(),
-                br#"{"id":"demo","version":"1.0.0"}"#.to_vec(),
-                false,
-            ),
-            (
-                format!("runtimes/demo/1.0.0/{}/file.txt", "deep".repeat(30)),
-                b"long name".to_vec(),
-                false,
-            ),
-        ];
-        let mut rows = Vec::new();
-        for (name, data, executable) in &files {
-            let path = stage.join(name);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(&path, data).unwrap();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let mode = if *executable { 0o755 } else { 0o644 };
-                fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
-            }
-            #[cfg(not(unix))]
-            let _ = executable;
-            rows.push(format!(
-                r#"{{"file":"{name}","bytes":{},"sha256":"{}"}}"#,
-                data.len(),
-                sha256(&path)
-            ));
-        }
-        let manifest = format!(
-            r#"{{"target":"{}","edition":"vis-micro","version":"{version}","commit":"{commit}","inference_stub":false,"runtimes":[],"unavailable_runtimes":[],"files":[{}]}}"#,
-            target(),
-            rows.join(",")
+        self.publish(build_release(&self.root, tag, version, commit, track));
+    }
+
+    /// Build a release in a thread while the test goes on. `publish` the result.
+    fn build_later(
+        &self,
+        tag: &str,
+        version: &str,
+        commit: &'static str,
+        track: &str,
+    ) -> thread::JoinHandle<PathBuf> {
+        let (root, tag, version, track) = (
+            self.root.clone(),
+            tag.to_owned(),
+            version.to_owned(),
+            track.to_owned(),
         );
-        fs::write(stage.join("manifest.json"), manifest).unwrap();
-        files.push(("manifest.json".to_owned(), Vec::new(), false));
-        let out = self.releases.join(tag);
-        fs::create_dir_all(&out).unwrap();
-        let extension = if cfg!(windows) { "zip" } else { "tar.gz" };
-        let asset = format!("vis-micro-{version}-{}.{extension}", target());
-        let mut tar = Command::new("tar");
-        if cfg!(windows) {
-            tar.args(["-a", "-c", "-f"]);
-        } else {
-            tar.arg("-czf");
-        }
-        // macOS tar adds AppleDouble files for extended attributes without this.
-        tar.env("COPYFILE_DISABLE", "1");
-        tar.arg(out.join(&asset)).arg("-C").arg(&stage);
-        for (name, _, _) in &files {
-            tar.arg(name);
-        }
-        assert!(tar.status().unwrap().success());
-        // The installer scripts download this binary alone.
-        let standalone = exe(&format!("vis-agent-{}", target()));
-        fs::write(out.join(&standalone), self.engine(version)).unwrap();
-        fs::write(
-            out.join("SHA256SUMS"),
-            format!(
-                "{}  {asset}\n{}  {standalone}\n",
-                sha256(&out.join(&asset)),
-                sha256(&out.join(&standalone))
-            ),
-        )
-        .unwrap();
+        thread::spawn(move || build_release(&root, &tag, &version, commit, &track))
+    }
+
+    /// Move a built release folder into the release folder.
+    fn publish(&self, built: PathBuf) {
+        fs::rename(&built, self.releases.join(built.file_name().unwrap())).unwrap();
     }
 
     fn selected(&self) -> String {
@@ -242,6 +282,11 @@ impl Drop for World {
 fn install_update_switch_rollback_uninstall() {
     let world = World::new("main");
     let bootstrap = PathBuf::from(env!("CARGO_BIN_EXE_vis-agent"));
+    // Build the later releases while the test runs. Each one appears at its step.
+    let beta = format!("beta-{COMMIT_BETA}");
+    let v020 = world.build_later("v0.2.0", "0.2.0", COMMIT_B, "release");
+    let v030 = world.build_later("v0.3.0", "0.3.0", COMMIT_A, "release");
+    let beta_release = world.build_later(&beta, "0.2.1-beta.1", COMMIT_BETA, "beta");
     world.release("v0.1.0", "0.1.0", COMMIT_A, "release");
     fs::write(world.releases.join("latest"), "v0.1.0\n").unwrap();
 
@@ -296,7 +341,7 @@ fn install_update_switch_rollback_uninstall() {
     assert!(text.contains("v0.1.0  (installed)"), "{text}");
 
     // A new release: the update replaces the running command too.
-    world.release("v0.2.0", "0.2.0", COMMIT_B, "release");
+    world.publish(v020.join().unwrap());
     fs::write(world.releases.join("latest"), "v0.2.0\n").unwrap();
     world.ok(&world.command(), &["update"]);
     assert_eq!(world.command_marker(), "0.2.0");
@@ -310,7 +355,7 @@ fn install_update_switch_rollback_uninstall() {
     assert!(text.contains("already up to date"), "{text}");
 
     // A damaged archive changes nothing.
-    world.release("v0.3.0", "0.3.0", COMMIT_A, "release");
+    world.publish(v030.join().unwrap());
     let sums = world.releases.join("v0.3.0/SHA256SUMS");
     let text = fs::read_to_string(&sums).unwrap();
     fs::write(&sums, format!("{}{}", "0".repeat(64), &text[64..])).unwrap();
@@ -324,8 +369,7 @@ fn install_update_switch_rollback_uninstall() {
     // Switch to an older release, to the beta by its commit prefix, and back.
     world.ok(&world.command(), &["switch", "v0.1.0"]);
     assert_eq!(world.command_marker(), "0.1.0");
-    let beta = format!("beta-{COMMIT_BETA}");
-    world.release(&beta, "0.2.1-beta.1", COMMIT_BETA, "beta");
+    world.publish(beta_release.join().unwrap());
     fs::write(
         world.releases.join("installer/native-beta"),
         format!("{beta}\n"),
@@ -626,63 +670,74 @@ fn desktop_platform() -> (&'static str, &'static str) {
     }
 }
 
+/// Build a fake desktop release `v<version>` of the Vis repository in `root/built`.
+#[cfg(unix)]
+fn build_desktop(root: &Path, version: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let (platform, extension) = desktop_platform();
+    let out = root.join("built/desktop").join(format!("v{version}"));
+    fs::create_dir_all(&out).unwrap();
+    let asset = out.join(format!("vis-companion-{version}-{platform}.{extension}"));
+    // The app writes its arguments to VIS_TEST_MARKER and stops.
+    let script = format!("#!/bin/sh\necho \"desktop {version} $*\" > \"$VIS_TEST_MARKER\"\n");
+    if extension == "dmg" {
+        let stage = root.join("stage").join(format!("desktop-{version}"));
+        let macos = stage.join("Vis.app/Contents/MacOS");
+        fs::create_dir_all(&macos).unwrap();
+        fs::write(macos.join("pake-vis"), &script).unwrap();
+        fs::set_permissions(macos.join("pake-vis"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(
+            stage.join("Vis.app/Contents/Info.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\
+             <key>CFBundleIdentifier</key><string>com.blockether.viscompanion.desktop</string>\
+             <key>CFBundleExecutable</key><string>pake-vis</string></dict></plist>\n",
+        )
+        .unwrap();
+        let status = Command::new("hdiutil")
+            .args([
+                "create",
+                "-quiet",
+                "-ov",
+                "-format",
+                "UDZO",
+                "-volname",
+                "Vis",
+                "-srcfolder",
+            ])
+            .arg(&stage)
+            .arg(&asset)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    } else {
+        fs::write(&asset, &script).unwrap();
+    }
+    let name = asset.file_name().unwrap().to_string_lossy().into_owned();
+    fs::write(
+        out.join("SHA256SUMS"),
+        format!("{}  {name}\n", sha256(&asset)),
+    )
+    .unwrap();
+    out
+}
+
 #[cfg(unix)]
 impl World {
-    /// Publish a fake desktop release `v<version>` of the Vis repository.
-    fn desktop_release(&self, version: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
-        let (platform, extension) = desktop_platform();
-        let out = self
-            .root
-            .join("desktop-releases")
-            .join(format!("v{version}"));
-        fs::create_dir_all(&out).unwrap();
-        let asset = out.join(format!("vis-companion-{version}-{platform}.{extension}"));
-        // The app writes its arguments to VIS_TEST_MARKER and stops.
-        let script = format!("#!/bin/sh\necho \"desktop {version} $*\" > \"$VIS_TEST_MARKER\"\n");
-        if extension == "dmg" {
-            let stage = self.root.join("stage").join(format!("desktop-{version}"));
-            let macos = stage.join("Vis.app/Contents/MacOS");
-            fs::create_dir_all(&macos).unwrap();
-            fs::write(macos.join("pake-vis"), &script).unwrap();
-            fs::set_permissions(macos.join("pake-vis"), fs::Permissions::from_mode(0o755)).unwrap();
-            fs::write(
-                stage.join("Vis.app/Contents/Info.plist"),
-                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\
-                 <key>CFBundleIdentifier</key><string>com.blockether.viscompanion.desktop</string>\
-                 <key>CFBundleExecutable</key><string>pake-vis</string></dict></plist>\n",
-            )
-            .unwrap();
-            let status = Command::new("hdiutil")
-                .args([
-                    "create",
-                    "-quiet",
-                    "-ov",
-                    "-format",
-                    "UDZO",
-                    "-volname",
-                    "Vis",
-                    "-srcfolder",
-                ])
-                .arg(&stage)
-                .arg(&asset)
-                .status()
-                .unwrap();
-            assert!(status.success());
-        } else {
-            fs::write(&asset, &script).unwrap();
-        }
-        let name = asset.file_name().unwrap().to_string_lossy().into_owned();
-        fs::write(
-            out.join("SHA256SUMS"),
-            format!("{}  {name}\n", sha256(&asset)),
-        )
-        .unwrap();
-        fs::write(
-            self.root.join("desktop-releases/latest"),
-            format!("v{version}\n"),
-        )
-        .unwrap();
+    /// Build a desktop release in a thread while the test goes on.
+    fn build_desktop_later(&self, version: &str) -> thread::JoinHandle<PathBuf> {
+        let (root, version) = (self.root.clone(), version.to_owned());
+        thread::spawn(move || build_desktop(&root, &version))
+    }
+
+    /// Move a built desktop release into the release folder and make it the latest.
+    fn publish_desktop(&self, built: thread::JoinHandle<PathBuf>) -> PathBuf {
+        let built = built.join().unwrap();
+        let tag = built.file_name().unwrap().to_string_lossy().into_owned();
+        let releases = self.root.join("desktop-releases");
+        fs::create_dir_all(&releases).unwrap();
+        let out = releases.join(&tag);
+        fs::rename(&built, &out).unwrap();
+        fs::write(releases.join("latest"), format!("{tag}\n")).unwrap();
         out
     }
 
@@ -707,10 +762,12 @@ impl World {
 fn desktop_component_installs_updates_and_opens() {
     let world = World::new("desktop");
     let bootstrap = PathBuf::from(env!("CARGO_BIN_EXE_vis-agent"));
+    // Build the app images in parallel. Each release appears at its step.
+    let [v091, v092, v093] = ["0.9.1", "0.9.2", "0.9.3"].map(|v| world.build_desktop_later(v));
     world.release("v0.1.0", "0.1.0", COMMIT_A, "release");
     fs::write(world.releases.join("latest"), "v0.1.0\n").unwrap();
     fs::create_dir_all(world.root.join("apps")).unwrap();
-    world.desktop_release("0.9.1");
+    world.publish_desktop(v091);
     let text = world.ok(
         &bootstrap,
         &["install", "--components", "desktop", "--no-modify-path"],
@@ -728,7 +785,7 @@ fn desktop_component_installs_updates_and_opens() {
     }
 
     // An engine update refreshes the app, also when the engine is current.
-    world.desktop_release("0.9.2");
+    world.publish_desktop(v092);
     let text = world.ok(&world.command(), &["update"]);
     assert!(
         text.contains("updated the desktop app: 0.9.1 -> 0.9.2"),
@@ -737,7 +794,7 @@ fn desktop_component_installs_updates_and_opens() {
     assert_eq!(world.desktop_current(), "0.9.2");
 
     // A changed download is refused and the installed app stays.
-    let bad = world.desktop_release("0.9.3");
+    let bad = world.publish_desktop(v093);
     let sums = bad.join("SHA256SUMS");
     let line = fs::read_to_string(&sums).unwrap();
     fs::write(&sums, format!("{}{}", "0".repeat(64), &line[64..])).unwrap();
