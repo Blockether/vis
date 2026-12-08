@@ -37,5 +37,4 @@ extensions:
     version: "0.20.0"
   vis-review:
     source: https://github.com/Blockether/vis-review
-    # 0.2.1 is a reviewed commit; Extension Center approves only 0.2.0 so far.
-    revision: 1673cfb673cdddcada3007e6eb01a25c0fd84e8f
+    revision: 244eb22d6200fb919b20ddaf1702830a496a308a
