@@ -1094,6 +1094,80 @@ fn version_control_never_blocks_a_session_route() {
 }
 
 #[test]
+fn a_session_refusal_names_the_missing_jail_resources() {
+    use serde_json::{Value, json};
+    let mut test = TestHome {
+        root: std::env::temp_dir().join(format!(
+            "vis-gateway-resources-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        )),
+        daemon: None,
+    };
+    let state = test.root.join("vis-home");
+    let manifest =
+        vis_testkit::load_fixture("runtime-package")["valid"]["Session role only"]["value"].clone();
+    let id = manifest["id"].as_str().unwrap();
+    let package = state
+        .join("runtimes")
+        .join(id)
+        .join(manifest["version"].as_str().unwrap());
+    let program = package.join(manifest["commands"]["session"][0].as_str().unwrap());
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    fs::write(&program, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(package.join("vis-runtime.json"), manifest.to_string()).unwrap();
+    fs::write(state.join("config.yml"), "providers:\n  - id: local\n    base_url: http://127.0.0.1:9/v1\n    api_style: openai-compatible-chat\n    models:\n      - name: test\n").unwrap();
+    // A relative path resolves against the gateway folder, so it can name nothing.
+    let missing = test.root.join("no-jail-resources");
+    let mut daemon = cli(&test.root)
+        .env("VIS_GATEWAY_RESOURCES", &missing)
+        .args(["gateway", "start", "--host", "127.0.0.1", "--port", "0"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdout = daemon.stdout.take().unwrap();
+    test.daemon = Some(daemon);
+    let mut line = String::new();
+    BufReader::new(stdout).read_line(&mut line).unwrap();
+    let port = line
+        .strip_prefix("vis-agent gateway listening on http://127.0.0.1:")
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    for _ in 0..100 {
+        let wire = exchange(
+            port,
+            b"GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        );
+        if wire.starts_with("HTTP/1.1 200 ") {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let refused = send_json(
+        port,
+        "POST",
+        "/v1/sessions",
+        json!({"root":test.root,"runtime_id":id}),
+        400,
+    );
+    let error = &refused["error"];
+    assert_eq!(error["type"], "runtime-unavailable", "{refused}");
+    assert_eq!(error["runtime_id"], Value::from(id), "{refused}");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.contains(&missing.display().to_string())
+            && message.contains("VIS_GATEWAY_RESOURCES"),
+        "{message}"
+    );
+}
+
+#[test]
 fn workspace_slash_is_local_and_does_not_follow_links_outside_the_root() {
     use serde_json::{Value, json};
     let mut test = TestHome {

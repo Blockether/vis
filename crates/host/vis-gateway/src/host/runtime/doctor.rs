@@ -199,7 +199,7 @@ async fn inspect(
         .map_err(io::Error::other)?;
     let (Some(package), Some(resources)) = (
         packages.into_iter().find(|row| row.descriptor().id == id),
-        resources,
+        resources.ok(),
     ) else {
         return Ok((vec![], vec![]));
     };

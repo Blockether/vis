@@ -89,6 +89,8 @@ pub(crate) struct Installed {
     pinned_versions: RefCell<BTreeMap<(String, String), Arc<Package>>>,
     active_prompts: RefCell<BTreeMap<String, Weak<crate::turns::LiveCapabilities>>>,
     resources: Option<PathBuf>,
+    /// Why `resources` is absent, with the path that the gateway looked for.
+    resources_error: Option<String>,
     tokenizer: tokenizer::Cache,
     pub(crate) shells: sdk_shell::Shells,
     gateway: RefCell<Weak<vis_core::Gateway>>,
@@ -118,14 +120,15 @@ impl Installed {
         let discover_from = home.clone();
         let (packages, resources) = crate::host::spawn_blocking(move || discover(&discover_from))
             .await
-            .unwrap_or_default();
+            .unwrap_or_else(|error| (Vec::new(), Err(error.to_string())));
         Self {
             store,
             home,
             configuration,
             packages: packages.into_iter().map(Arc::new).collect(),
             pinned_versions: Default::default(),
-            resources,
+            resources_error: resources.as_ref().err().cloned(),
+            resources: resources.ok(),
             active_prompts: Default::default(),
             skill_gates: Default::default(),
             tokenizer: Default::default(),
@@ -280,8 +283,16 @@ impl Installed {
             input.runtime_artifact_digest = Some(pin);
             package
         } else if let Some(package) = self.package(&id) {
-            if !can_run(&package) || self.resources.is_none() {
+            if !can_run(&package) {
                 return Err(runtime_unavailable(&id));
+            }
+            if let Some(error) = self.resources_error.as_deref() {
+                return Err(ApiError::new(
+                    400,
+                    "runtime-unavailable",
+                    format!("Session runtime is not available: {}. {error}", json!(id)),
+                )
+                .extra("runtime_id", id.as_str()));
             }
             let store = self.home.join("runtimes");
             let selected = Arc::clone(&package);
@@ -870,10 +881,12 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn discover(home: &Path) -> (Vec<Package>, Option<PathBuf>) {
+fn discover(home: &Path) -> (Vec<Package>, Result<PathBuf, String>) {
     let resources = env::current_exe()
-        .ok()
-        .and_then(|path| bundle_resources(path.parent()?).ok());
+        .map_err(|error| error.to_string())
+        .and_then(|path| {
+            bundle_resources(path.parent().unwrap_or(&path)).map_err(|error| error.to_string())
+        });
     let packages = discover_installed(home)
         .unwrap_or_default()
         .into_iter()
