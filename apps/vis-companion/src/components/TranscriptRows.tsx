@@ -18,8 +18,8 @@ export const TRANSCRIPT_SCROLLER_CLASS =
  * beside the text, and `empty` centres the new-session cue instead of the turns.
  */
 export function transcriptColumnClass({ zen, outline, empty }: { zen: boolean; outline: boolean; empty: boolean }): string {
-  return `transcript-column mx-auto min-h-full w-full pt-4 sm:pt-6 ${zen ? 'zen-column' : 'max-w-3xl mouse:max-w-6xl'} ${outline ? 'has-outline' : ''} ${
-    empty ? 'flex flex-col pb-4 sm:pb-6' : 'flex flex-col justify-end pb-10'
+  return `transcript-column mx-auto min-h-full w-full ${zen ? 'zen-column' : 'max-w-3xl mouse:max-w-6xl'} ${outline ? 'has-outline' : ''} ${
+    empty ? 'flex flex-col py-4 sm:py-6' : 'flex flex-col justify-end pb-10'
   }`;
 }
 
@@ -39,17 +39,15 @@ export const OUTLINE_RAIL_CLASS =
  */
 export function StoredTurnRow({
   turn,
-  isFirst,
   ...answer
 }: Omit<ComponentProps<typeof AssistantMessage>, 'turn'> & {
   turn: TranscriptTurn;
-  isFirst: boolean;
 }) {
   const request = turn.request ?? '';
   // A turn skips its own paint, in `AssistantMessage` (`useMeasuredPaintSkip`), never from
   // this wrapper: the size a skip stands in for has to be the one that turn MEASURED.
   return (
-    <div className={isFirst ? '' : 'mt-10'} data-turn-id={turn.turn_id}>
+    <div data-turn-id={turn.turn_id}>
       {(turn.request_kind === 'council' || request || (turn.attachments?.length ?? 0) > 0) && (
         <UserMessage
           position={turn.position}

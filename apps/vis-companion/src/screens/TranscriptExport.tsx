@@ -218,12 +218,11 @@ function SessionTranscript({ data, client, top, onOpen }: {
               )}
             </div>
             {turns.length === 0 && <p className="text-body text-dialog-hint">This session has no turns.</p>}
-            {turns.map((turn, index) => (
+            {turns.map((turn) => (
               <ExportTurnRow
                 key={turn.turn_id}
                 near={near}
                 turn={turn}
-                isFirst={index === 0}
                 agentName={session.agent_name}
                 settled
                 whole
@@ -560,7 +559,7 @@ function ExportTurnRow({
     <div
       ref={boxRef}
       data-turn-id={turn.turn_id}
-      className={`overflow-clip ${row.isFirst ? '' : 'mt-10'}`}
+      className="overflow-clip pt-[1lh]"
       style={{ height, contentVisibility: 'auto', containIntrinsicSize: `auto ${height}px` }}
     >
       <div className="whitespace-pre-wrap break-words text-body text-dialog-hint">

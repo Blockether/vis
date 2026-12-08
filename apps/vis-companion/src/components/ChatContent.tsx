@@ -2132,11 +2132,6 @@ export function observeBox(box: Element, measure: () => (() => void) | void): ()
   };
 }
 
-// Rails align with role headings; content keeps a consistent inner gutter.
-const RAIL_SPINE = 'ml-0';
-// Unstroked media begins just inside the two-pixel rail.
-const RAIL_SPINE_PAPER = 'ml-0.5';
-// The human's words keep the role bar, but no surface and no justified edge.
 const USER_PROSE = 'hyphens-auto [hyphenate-limit-chars:6_3_3] text-pretty';
 
 export const ThinkingBand = memo(function ThinkingBand({
@@ -3328,7 +3323,7 @@ function DeliveredUserInputBand({
   sid?: string;
 }) {
   return (
-    <div className="mb-2.5 min-w-0" data-transcript-user-input>
+    <div className="mb-2.5 min-w-0 pt-[1lh]" data-transcript-user-input>
       {/* User report: `You` sat on its own row below `Queued`; it leads the one header row. */}
       <div className="mb-1.5 font-mono text-meta font-bold">
         <span className="text-you-role">You</span>
@@ -3337,7 +3332,7 @@ function DeliveredUserInputBand({
         <span className="font-normal text-dialog-hint"> · sent now · iter {step}</span>
       </div>
       <div
-        className={`${RAIL_SPINE} border-l border-you-role pl-3 text-left text-ui text-you-message-foreground mouse:text-title`}
+        className="text-left text-ui text-you-message-foreground mouse:text-title"
       >
         {messages.map((message, index) => (
           <DeliveredMessage
@@ -5366,7 +5361,7 @@ function UserAttachments({
 function UserFileAttachments({ files, stored }: { files: TranscriptAttachment[]; stored: StoredBytes }) {
   if (!files.length) return null;
   return (
-    <div className={`mt-2.5 min-w-0 ${RAIL_SPINE_PAPER}`}>
+    <div className="mt-2.5 min-w-0">
       <DocStack>
         {files.map((attachment, index) => (
           <UserFileAttachment
@@ -5425,7 +5420,7 @@ function UserMediaAttachments({
     );
   };
   return (
-    <div className={`mt-2.5 min-w-0 ${RAIL_SPINE_PAPER}`}>
+    <div className="mt-2.5 min-w-0">
       {/* The clip the user sent replays from the SAME DB-owned bytes as a
           picture, so it survives a restart after the source file is gone. */}
       {/* A recording the user sent replays from those same bytes — it just
@@ -5594,7 +5589,7 @@ export const UserMessage = memo(function UserMessage({
   // paths and URLs that the renderer cannot scope separately, so `break-words` remains
   // the last-resort overflow guard while hyphenation keeps the rag even.
   return (
-    <article className="mt-4 w-full" data-transcript-message>
+    <article className="w-full pt-[1lh]" data-transcript-message>
       <UserMessageHeading
         isCouncil={isCouncil}
         council={council}
@@ -5605,13 +5600,9 @@ export const UserMessage = memo(function UserMessage({
         position={position}
         createdAt={createdAt}
       />
-      {/* A message that is ONLY an attachment has no body, and the bubble painted
-          for it anyway was a bare strip of paper with the role's rail down its
-          side — a blank quotation standing over the file the human actually sent.
-          The rail carries on down the attachment blocks below. */}
       {isCouncil || hasBody ? (
         <div
-          className={`${RAIL_SPINE} block whitespace-pre-wrap break-words border-l border-you-role pl-3 text-left text-ui mouse:text-title text-you-message-foreground ${USER_PROSE}`}
+          className={`block whitespace-pre-wrap break-words text-left text-ui mouse:text-title text-you-message-foreground ${USER_PROSE}`}
         >
           {isCouncil ? (
             <UserCouncilMessageBody

@@ -5669,7 +5669,6 @@ export function SessionScreen({
         <StoredTurnRow
           key={turn.turn_id}
           turn={turn}
-          isFirst={index === 0}
           agentName={sessionAgentName}
           onFork={turn.turn_id ? () => void forkThrough(turn.turn_id) : undefined}
           isForking={forkingTurnId === turn.turn_id}
@@ -5735,7 +5734,7 @@ export function SessionScreen({
     const restored = runningTurn.createdAt !== undefined && runningTurn.createdAt < openedAt;
     return (
       <div
-        className={`${turns.length ? 'mt-10 ' : ''}${restored ? '' : transcriptEnterClass}`}
+        className={restored ? undefined : transcriptEnterClass}
         data-live="true"
         data-turn-id={runningTurn.id}
       >
@@ -5786,7 +5785,6 @@ export function SessionScreen({
     runningTurnId,
     paintedRunningTurn,
     hidePendingPrompt,
-    turns.length,
     openedAt,
     client,
     sid,
@@ -5808,7 +5806,6 @@ export function SessionScreen({
       client.cachedSentAttachments(sid, settlingTurn.id);
     return (
       <div
-        className={turns.length ? 'mt-10' : undefined}
         data-settling="true"
         data-turn-id={settlingTurn.id}
       >
@@ -5844,7 +5841,6 @@ export function SessionScreen({
     settlingTurn,
     attachmentRows,
     recordingMetadata,
-    turns.length,
     client,
     sid,
     traceViews,
