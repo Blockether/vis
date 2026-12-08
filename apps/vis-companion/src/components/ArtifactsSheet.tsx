@@ -59,10 +59,10 @@ import { ZipArchive } from './ZipArchive';
 import { ReferenceAttachment } from './ReferenceAttachment';
 import { IconButton, LoadMore } from '@/components/ui/button';
 import { DialogHeader } from '@/components/ui/dialog';
-import { ListRow } from '@/components/ui/item';
+import { Item } from '@/components/ui/item';
 import { overlayLayer } from '@/components/ui/layers';
 import { Text } from '@/components/ui/text';
-import { Chip } from '@/components/ui/toggle';
+import { Toggle } from '@/components/ui/toggle';
 
 /**
  * Two documents produced by the same turn have to stay distinguishable at a
@@ -693,9 +693,9 @@ function FilterStrip({
           const count = list.filter((entry) => filter.kinds.includes(entry.kind)).length;
           const on = filter.label === active;
           return (
-            <Chip
+            <Toggle
               key={filter.label}
-              isOn={on}
+              pressed={on}
               onClick={() => onPick(filter.label)}
               disabled={!count}
               aria-label={`${filter.label}, ${count} artifacts`}
@@ -704,7 +704,7 @@ function FilterStrip({
               <span aria-hidden="true" className={on ? 'text-accent-foreground/70' : ''}>
                 {count}
               </span>
-            </Chip>
+            </Toggle>
           );
         })}
       </div>
@@ -1112,8 +1112,8 @@ function ArtifactVersions({
       <ul aria-label={`Versions of ${artifact.name}`} className="flex flex-col gap-2 p-3 sm:p-4">
         {versions.map((version, position) => (
           <li key={version.key}>
-            <ListRow
-              isFramed
+            <Item
+              variant="outline"
               onClick={() => onOpen(version)}
               aria-label={`Open ${describeArtifact(version)}`}
               className="gap-3"
@@ -1125,7 +1125,7 @@ function ArtifactVersions({
               {position === 0 && (
                 <span className="font-mono text-chip text-accent-ink">latest</span>
               )}
-            </ListRow>
+            </Item>
           </li>
         ))}
       </ul>

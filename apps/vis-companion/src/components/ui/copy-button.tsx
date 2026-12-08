@@ -1,17 +1,21 @@
+import { Slot, Slottable } from '@radix-ui/react-slot';
 import {
+  forwardRef,
   useEffect,
   useRef,
   useState,
+  type ButtonHTMLAttributes,
   type MouseEvent,
   type ReactNode,
 } from 'react';
+import { cn } from '@/lib/utils';
 import { useTapPress } from '../../lib/use-tap-press';
 import { AlertIcon, CheckIcon, CopyIcon, ImageIcon } from '../icons';
 import { IconButton } from './button';
-import { iconControlClass } from './classes';
+import { copyEdgeClass, copyValueVariants } from './copy-button-variants';
 import { Spinner } from './spinner';
 
-/** A Capacitor app, not a browser: read off the injected global so no plugin loads here. */
+/** Read the injected Capacitor global to avoid loading a plugin. */
 function isNativeShell(): boolean {
   const capacitor = (globalThis as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
   return capacitor?.isNativePlatform?.() === true;
@@ -22,7 +26,7 @@ function clipboardBlob(result: string | Blob, type: string): Blob {
   return typeof result === 'string' ? new Blob([result], { type }) : result;
 }
 
-/** Puts `value` on the clipboard; throws when the browser cannot. Outside the component, so the compiler memoizes `CopyChip`. */
+/** Write to the clipboard. Keep this function outside the component for the React Compiler. */
 async function writeClipboard(
   value: string | ((signal: AbortSignal) => Promise<string | Blob>),
   type: 'text/plain' | 'image/png',
@@ -32,7 +36,7 @@ async function writeClipboard(
   if (typeof value === 'string') {
     await navigator.clipboard.writeText(value);
   } else if (type === 'image/png' && isNativeShell()) {
-    // A native WebView cannot put a picture on the system clipboard; the plugin can.
+    // Use the plugin to write a picture to the system clipboard from a native WebView.
     const picture = await value(signal);
     signal.throwIfAborted();
     const { copyImage } = await import('../../lib/image-share');
@@ -58,43 +62,40 @@ async function writeClipboard(
 }
 
 /**
- * Copies a value without activating the surrounding header or disclosure.
- * Without children, uses the app's quiet icon button and a checkmark on success.
- * Children retain a visible value, such as a session id.
+ * Copy without activating the surrounding header. An icon shows the result.
+ * Pass children to keep a value, such as a session ID, visible.
  */
-export function CopyChip({
+export const CopyButton = forwardRef<HTMLButtonElement, Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type' | 'value' | 'onError'> & {
+  asChild?: boolean;
+  /** Text or a lazy source that stops when the control unmounts. */
+  value: string | ((signal: AbortSignal) => Promise<string | Blob>);
+  /** The clipboard format. */
+  type?: 'text/plain' | 'image/png';
+  label: string;
+  /** An empty message clears the previous failure. */
+  onError?: (message: string) => void;
+  /** Small joins the screen header. Both sizes keep the same touch height. */
+  size?: 'default' | 'sm';
+  /** Edge keeps its icon on the execution band's trailing inset. */
+  variant?: 'default' | 'edge';
+  children?: ReactNode;
+}>(function CopyButton({
+  asChild = false,
   value,
   type = 'text/plain',
   label,
   title,
   onError,
-  density = 'default',
-  edge = false,
-  className = '',
+  size = 'default',
+  variant = 'default',
+  className,
   children,
-}: {
-  /** Text to copy, or a lazy source cancelled when the control unmounts. */
-  value: string | ((signal: AbortSignal) => Promise<string | Blob>);
-  /** What lands on the clipboard: text, or a PNG picture from a lazy source. */
-  type?: 'text/plain' | 'image/png';
-  /** What the control is called: "Copy code", "Copy session id". */
-  label: string;
-  /** Hover text, when there is more to say than the label — the full id. */
-  title?: string;
-  /** Show copy failures beside the owning content; an empty message clears the previous failure. */
-  onError?: (message: string) => void;
-  /**
-   * Both contexts share the 32px touch / 28px pointer face and 44px touch reach.
-   * `compact` joins screen-header chrome; the default labels a value on a card.
-   */
-  density?: 'default' | 'compact';
-  /** Execution-band copy: fixed trailing inset, with touch reach into the outer gutter. */
-  edge?: boolean;
-  /** Placement only; the chip's own face is fixed. */
-  className?: string;
-  /** Visible value at rest; omit for an icon-only copy action. */
-  children?: ReactNode;
-}) {
+  disabled,
+  onClick,
+  onPointerDown,
+  onPointerUp,
+  ...props
+}, ref) {
   const [isCopied, setIsCopied] = useState(false);
   const [isCopying, setIsCopying] = useState(false);
   const [error, setError] = useState('');
@@ -109,6 +110,8 @@ export function CopyChip({
     [],
   );
   async function copy(event: MouseEvent<HTMLButtonElement>) {
+    onClick?.(event);
+    if (event.defaultPrevented || disabled) return;
     event.preventDefault();
     event.stopPropagation();
     if (pending.current) return;
@@ -139,109 +142,81 @@ export function CopyChip({
       setIsCopying(false);
     }
   }
-  const tapPress = useTapPress(copy, isCopying);
-  const statusLabel = isCopying
-    ? 'Copying…'
-    : isCopied
-      ? 'Copied'
-      : error
-        ? 'Copy failed. Try again.'
-        : label;
-  const statusTitle = error || (isCopying || isCopied ? statusLabel : (title ?? label));
-  const failure =
-    error && !onError ? (
-      <span role="alert" className="sr-only">
-        {error} Try again.
-      </span>
-    ) : null;
-  if (children === undefined) {
-    const icon = isCopying ? (
-      <Spinner />
-    ) : isCopied ? (
-      <CheckIcon className="size-3 text-ok" />
-    ) : error ? (
-      <AlertIcon className="size-3 text-err-ink" />
-    ) : type === 'image/png' ? (
-      <ImageIcon className="size-3" />
-    ) : (
-      <CopyIcon className="size-3" />
-    );
-    if (edge) {
-      // Reserve less space before the glyph; keep the 44px touch target in the outer gutter.
-      return (
-        <button
-          type="button"
-          aria-label={statusLabel}
-          title={statusTitle}
-          aria-busy={isCopying || undefined}
-          disabled={isCopying}
-          {...tapPress}
-          className={`${iconControlClass} grid h-auto w-8 shrink-0 self-stretch items-center justify-items-end bg-transparent text-dialog-hint transition-colors duration-150 enabled:hover:text-white pl-0 pr-3 -mr-3 after:absolute after:top-0 after:bottom-0 after:left-0 after:-right-3 after:content-[""] motion-reduce:transition-none sm:w-9 sm:pl-0 sm:pr-4 sm:-mr-4 sm:after:-right-2 mouse:h-auto mouse:w-7 mouse:after:content-none ${className}`}
-        >
-          {icon}
-          {failure}
-        </button>
-      );
-    }
+  const isDisabled = disabled || isCopying;
+  const tapPress = useTapPress(copy, isDisabled, onPointerDown, onPointerUp);
+  const status = isCopying ? 'copying' : isCopied ? 'copied' : error ? 'error' : 'idle';
+  const statusLabel = {
+    copying: 'Copying…',
+    copied: 'Copied',
+    error: 'Copy failed. Try again.',
+    idle: label,
+  }[status];
+  const statusTitle = error || (status === 'idle' ? title ?? label : statusLabel);
+  const failure = error && !onError ? (
+    <span role="alert" className="sr-only">
+      {error} Try again.
+    </span>
+  ) : null;
+  const iconOnly = children === undefined;
+  const compact = size === 'sm';
+  // The filled face uses the border for status. Status ink on the fill has low contrast.
+  const icon = {
+    copying: <Spinner />,
+    copied: <CheckIcon className={cn('size-3', (iconOnly || compact) && 'text-ok')} />,
+    error: <AlertIcon className={cn('size-3', (iconOnly || compact) && 'text-err-ink')} />,
+    idle: iconOnly && type === 'image/png'
+      ? <ImageIcon className="size-3" />
+      : <CopyIcon className={cn('size-3', !iconOnly && 'opacity-60')} />,
+  }[status];
+  const stateProps = {
+    'data-slot': 'copy-button',
+    'aria-busy': isCopying || undefined,
+    disabled: isDisabled,
+    title: statusTitle,
+  };
+
+  if (iconOnly && variant === 'default') {
     return (
       <IconButton
+        ref={ref}
         label={statusLabel}
-        title={statusTitle}
-        aria-busy={isCopying || undefined}
-        disabled={isCopying}
+        {...stateProps}
         variant="quiet"
-        density={density}
+        density={compact ? 'compact' : 'default'}
         onClick={copy}
+        onPointerDown={onPointerDown}
+        onPointerUp={onPointerUp}
         className={className}
+        {...props}
       >
         {icon}
         {failure}
       </IconButton>
     );
   }
-  // ONE control, two rhythms. On a card's band it keeps its own paper, because that band
-  // is content and the chip is the only control on it. A SCREEN's band is CHROME: the
-  // chip drops its paper for the page's ink and joins the row of quiet controls every
-  // other header in the app already wears.
-  //
-  // The word stays; only the mark answers the press, so the chip never says "Copied"
-  // twice. The minimum width keeps the box steady while the word is THERE. Where a
-  // phone header has room for the mark alone, the box goes square instead of holding a
-  // word's worth of air open beside the control next to it.
-  const face =
-    density === 'compact'
-      ? `min-w-11 border-transparent bg-transparent mouse:min-w-7 sm:min-w-[6ch] ${
-          isCopied ? 'text-ok' : 'text-white enabled:hover:text-accent-ink'
-        }`
-      : `min-w-[6ch] bg-button text-button-foreground ${
-          isCopied ? 'border-ok' : error ? 'border-err' : 'border-field-edge'
-        }`;
-  // On the filled face, ok and err ink fall under 3:1 in light themes (1.4:1 in
-  // tokyonight-day), so the state shows in the edge and the word, not in the ink.
-  const markInk = density === 'compact' ? { ok: 'text-ok', err: 'text-err-ink' } : { ok: '', err: '' };
-  return (
-    <button
-      type="button"
-      onClick={copy}
-      aria-label={statusLabel}
-      title={statusTitle}
-      aria-busy={isCopying || undefined}
-      disabled={isCopying}
-      className={`relative inline-flex h-8 items-center justify-center gap-1 rounded-none border px-2 text-center font-mono text-ui transition-colors duration-150 after:absolute after:inset-x-0 after:-top-[7px] after:-bottom-[7px] after:content-[""] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 motion-reduce:transition-none mouse:h-7 mouse:text-meta mouse:after:content-none ${face} ${className}`}
-    >
-      {isCopying ? (
-        <Spinner />
-      ) : isCopied ? (
-        <CheckIcon className={`size-3 ${markInk.ok}`} />
-      ) : error ? (
-        <AlertIcon className={`size-3 ${markInk.err}`} />
-      ) : (
-        <CopyIcon className="size-3 opacity-60" />
-      )}
-      <span className={`min-w-0 truncate ${density === 'compact' ? 'hidden sm:inline' : ''}`}>
-        {children}
-      </span>
-      {failure}
-    </button>
+
+  const Component = asChild ? Slot : 'button';
+  // The edge reaches into the outer gutter. The visible value keeps its narrower face.
+  const face = iconOnly ? copyEdgeClass : copyValueVariants({ size, status });
+  const valueLabel = (content: ReactNode) => (
+    <span className={cn('min-w-0 truncate', compact && 'hidden sm:inline')}>{content}</span>
   );
-}
+  return (
+    <Component
+      ref={ref}
+      type={asChild ? undefined : 'button'}
+      aria-label={statusLabel}
+      {...stateProps}
+      {...(iconOnly ? tapPress : { onClick: copy, onPointerDown, onPointerUp })}
+      className={cn(face, className)}
+      {...props}
+    >
+      {icon}
+      {!iconOnly && (asChild
+        ? <Slottable child={children}>{valueLabel}</Slottable>
+        : valueLabel(children))}
+      {failure}
+    </Component>
+  );
+});
+CopyButton.displayName = 'CopyButton';

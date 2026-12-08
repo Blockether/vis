@@ -1,7 +1,7 @@
 import { useId, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { ChevronIcon } from '../../components/icons';
 import { iconControlClass } from '@/components/ui/classes';
-import { ChoiceCell } from '@/components/ui/item';
+import { ItemChoiceCell } from '@/components/ui/item';
 import { IsNestedChoice } from '@/components/ui/item-context';
 import { Text } from '@/components/ui/text';
 
@@ -30,11 +30,11 @@ export function SettingsChoiceDisclosure({
 }) {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_2.75rem] mouse:grid-cols-[minmax(0,1fr)_2.5rem]">
-      <ChoiceCell
+      <ItemChoiceCell
         title={title}
         sub={sub}
         aria-label={`${title} ${sub}`}
-        isSelected={isSelected}
+        selected={isSelected}
         isLeaf
         showSelectionMark={false}
         onClick={onSelect}

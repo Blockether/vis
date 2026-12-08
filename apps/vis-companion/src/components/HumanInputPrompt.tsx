@@ -14,9 +14,9 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { ChoiceList, ChoiceRow } from '@/components/ui/item';
+import { ItemGroup, ItemChoice } from '@/components/ui/item';
 import { Select } from '@/components/ui/select';
-import { ChoiceSegments, ToggleGroup } from '@/components/ui/toggle-group';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { COMMAND_ICONS } from './icons';
 import { Clipboard } from '@capacitor/clipboard';
 import { Capacitor } from '@capacitor/core';
@@ -579,15 +579,31 @@ export function HumanInputFieldRow({
           aria-describedby={describedBy}
           aria-invalid={error ? true : undefined}
           aria-required={!field.is_multiple && field.is_required ? true : undefined}
-          options={options.map((option) => {
-            const Icon = option.icon && COMMAND_ICONS[option.icon];
-            return { ...option, icon: Icon ? <Icon className="size-4 shrink-0" /> : undefined };
+          {...(field.is_multiple ? {
+            type: 'multiple',
+            value: chosen,
+            onValueChange: (next: string[]) => onChange(field.id, next),
+          } : {
+            type: 'single',
+            value: typeof value === 'string' ? value : undefined,
+            onValueChange: (next: string) => onChange(field.id, next),
           })}
-          value={typeof value === 'string' || Array.isArray(value) ? value : undefined}
-          isMultiple={field.is_multiple}
           disabled={disabled}
-          onToggle={(option) => onChange(field.id, field.is_multiple ? toggleHumanInputOption(field, values, option) : option)}
-        />
+        >
+          {options.map((option) => {
+            const Icon = option.icon && COMMAND_ICONS[option.icon];
+            return (
+              <ToggleGroupItem
+                key={option.value}
+                value={option.value}
+                aria-label={Icon ? option.label : undefined}
+                title={Icon ? option.label : undefined}
+              >
+                {Icon ? <Icon className="size-4 shrink-0" /> : <span className="truncate">{option.label}</span>}
+              </ToggleGroupItem>
+            );
+          })}
+        </ToggleGroup>
       </FieldShell>
     );
   }
@@ -674,20 +690,25 @@ export function HumanInputFieldRow({
     if (!isMulti && isShortChoice(options)) {
       return (
         <FieldShell field={field} {...(error ? { error } : {})}>
-          <ChoiceSegments
+          <ToggleGroup
+            type="single"
+            variant="segments"
             aria-label={field.label}
             disabled={disabled}
-            options={options}
             value={picked}
             onValueChange={(next) => onChange(field.id, next)}
-          />
+          >
+            {options.map((option) => (
+              <ToggleGroupItem key={option.value} value={option.value}>{option.label}</ToggleGroupItem>
+            ))}
+          </ToggleGroup>
         </FieldShell>
       );
     }
     const selected = new Set(chosen);
     return (
       <FieldShell field={field} {...(error ? { error } : {})}>
-        <ChoiceList role={isMulti ? 'group' : 'radiogroup'} aria-label={field.label}>
+        <ItemGroup role={isMulti ? 'group' : 'radiogroup'} aria-label={field.label}>
           {options.map((option) => {
             const on = isMulti ? selected.has(option.value) : value === option.value;
             return isMulti ? (
@@ -705,9 +726,9 @@ export function HumanInputFieldRow({
                 {option.label}
               </Checkbox>
             ) : (
-              <ChoiceRow
+              <ItemChoice
                 key={option.value}
-                isOn={on}
+                checked={on}
                 disabled={disabled}
                 role="radio"
                 aria-checked={on}
@@ -719,10 +740,10 @@ export function HumanInputFieldRow({
                 onClick={() => onChange(field.id, option.value)}
               >
                 {option.label}
-              </ChoiceRow>
+              </ItemChoice>
             );
           })}
-        </ChoiceList>
+        </ItemGroup>
       </FieldShell>
     );
   }

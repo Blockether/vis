@@ -27,7 +27,7 @@ import { Alert } from '@/components/ui/alert';
 import { CloseButton, IconButton } from '@/components/ui/button';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { ChoiceCell } from '@/components/ui/item';
+import { ItemChoiceCell } from '@/components/ui/item';
 import { Switch } from '@/components/ui/switch';
 import { Text } from '@/components/ui/text';
 import { AddMachine, MachineRows, useFleetHealth } from '../components/Machines';
@@ -550,22 +550,22 @@ export function SettingsDialog({
                       Dark`, `Vis Light`, so a trailing `light`/`dark` restated the last word
                       of its own row six times down the list. The name is the whole answer. */}
                   {isAutoThemeShown && (
-                    <ChoiceCell
+                    <ItemChoiceCell
                       title="Auto"
                       sub="Follows the system"
                       variant="list"
-                      isSelected={pref === AUTO_THEME_PREF}
+                      selected={pref === AUTO_THEME_PREF}
                       isLeaf
                       disabled={pending?.startsWith('theme:') ?? false}
                       onClick={() => void chooseTheme(AUTO_THEME_PREF)}
                     />
                   )}
                   {themeChoices.map((choice) => (
-                    <ChoiceCell
+                    <ItemChoiceCell
                       key={choice.id}
                       title={choice.label}
                       variant="list"
-                      isSelected={pref === choice.id}
+                      selected={pref === choice.id}
                       isLeaf
                       disabled={pending?.startsWith('theme:') ?? false}
                       onClick={() => void chooseTheme(choice.id)}

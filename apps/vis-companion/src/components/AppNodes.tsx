@@ -74,8 +74,8 @@ import { MediaNodeView } from './AppMedia';
 import { ariaShortcut } from '../lib/app-shortcuts';
 import { BandSlotContext } from '@/components/ui/band-slot';
 import { Button } from '@/components/ui/button';
-import { Fold } from '@/components/ui/collapsible';
-import { CopyChip } from '@/components/ui/copy-button';
+import { CollapsibleContent } from '@/components/ui/collapsible';
+import { CopyButton } from '@/components/ui/copy-button';
 import { DropdownMenu, type DropdownItem } from '@/components/ui/dropdown-menu';
 import { useReviewPref, useReviewState } from '../lib/review-memory';
 import { CODE_DEFAULT_CLASS, highlightSegments, languageOfPath, type SyntaxSegment } from '../lib/syntax';
@@ -835,11 +835,11 @@ function FileHeader({ file, canFold, isOpen, onToggle }: FileHeaderProps) {
           <span className="size-4 shrink-0" aria-hidden />
           {label}
         </div>
-        <CopyChip
+        <CopyButton
           value={file.path}
           label={`Copy path ${file.path}`}
           title="Copy file path"
-          density="compact"
+          size="sm"
           className="diff-copy"
         />
         <span className="flex-1" />
@@ -859,11 +859,11 @@ function FileHeader({ file, canFold, isOpen, onToggle }: FileHeaderProps) {
         <ChevronIcon open={isOpen} className="size-4 text-dialog-hint" />
         {label}
       </button>
-      <CopyChip
+      <CopyButton
         value={file.path}
         label={`Copy path ${file.path}`}
         title="Copy file path"
-        density="compact"
+        size="sm"
         className="diff-copy"
       />
       <span className="flex-1" />
@@ -1588,7 +1588,7 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
               aria-label={file.path}
             >
               <FileHeader file={file} canFold={canFold(file)} isOpen={!folded.has(file.path)} onToggle={() => toggle(file.path)} />
-              <Fold isOpen={!folded.has(file.path)}>{() => (<>
+              <CollapsibleContent open={!folded.has(file.path)}>{() => (<>
               {previews.get(file.path)?.map((preview, at) => (
                 <div key={`${preview.id}:${at}`} className="p-2">
                   {preview.type === 'image' ? <ImageNodeView node={preview} /> : <MediaNodeView node={preview} />}
@@ -1659,7 +1659,7 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
                 </div>
                 </NearChunk>
               )}
-              </>)}</Fold>
+              </>)}</CollapsibleContent>
             </section>
           ))}
         </div>

@@ -13,9 +13,9 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { ViewParagraph } from './ViewLayout';
 import { Input } from '@/components/ui/input';
-import { ConfirmRow } from '@/components/ui/item';
-import { ToggleGroup } from '@/components/ui/toggle-group';
 import { Tooltip } from '@/components/ui/tooltip';
+import { ItemConfirm } from '@/components/ui/item';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { ProjectStatusCounts } from './SessionNavigator';
 
 // Regression, user report (project status values ran together and only LIVE was
@@ -54,7 +54,7 @@ describe('ConfirmRow', () => {
     const user = userEvent.setup();
     const onKeep = vi.fn();
     const onConfirm = vi.fn();
-    render(<ConfirmRow question="Delete alpha?" confirmLabel="Yes, delete" onKeep={onKeep} onConfirm={onConfirm} />);
+    render(<ItemConfirm question="Delete alpha?" confirmLabel="Yes, delete" onKeep={onKeep} onConfirm={onConfirm} />);
 
     expect(screen.getByRole('button', { name: 'No, keep' })).toHaveFocus();
     await user.keyboard('{Enter}');
@@ -65,14 +65,14 @@ describe('ConfirmRow', () => {
   it('ignores a held Enter, a busy answer and Enter with a modifier', () => {
     const onConfirm = vi.fn();
     const { rerender } = render(
-      <ConfirmRow question="Delete alpha?" confirmLabel="Yes, delete" onKeep={() => {}} onConfirm={onConfirm} />,
+      <ItemConfirm question="Delete alpha?" confirmLabel="Yes, delete" onKeep={() => {}} onConfirm={onConfirm} />,
     );
     const keep = screen.getByRole('button', { name: 'No, keep' });
     // The repeat of the key that opened the question must not answer it.
     fireEvent.keyDown(keep, { key: 'Enter', repeat: true });
     fireEvent.keyDown(keep, { key: 'Enter', metaKey: true });
     rerender(
-      <ConfirmRow question="Delete alpha?" confirmLabel="Deleting..." isBusy onKeep={() => {}} onConfirm={onConfirm} />,
+      <ItemConfirm question="Delete alpha?" confirmLabel="Deleting..." isBusy onKeep={() => {}} onConfirm={onConfirm} />,
     );
     fireEvent.keyDown(keep, { key: 'Enter' });
     expect(onConfirm).not.toHaveBeenCalled();
@@ -82,7 +82,7 @@ describe('ConfirmRow', () => {
     const user = userEvent.setup();
     const onKeep = vi.fn();
     const onConfirm = vi.fn();
-    render(<ConfirmRow question="Delete alpha?" confirmLabel="Yes, delete" onKeep={onKeep} onConfirm={onConfirm} />);
+    render(<ItemConfirm question="Delete alpha?" confirmLabel="Yes, delete" onKeep={onKeep} onConfirm={onConfirm} />);
 
     await user.tab();
     expect(screen.getByRole('button', { name: 'Yes, delete' })).toHaveFocus();
@@ -97,7 +97,7 @@ describe('ConfirmRow', () => {
 it('moves single-toggle focus without selecting until Space or Enter', async () => {
   const user = userEvent.setup();
   const onToggle = vi.fn();
-  render(<><ToggleGroup aria-label="Layout" options={[{ value: 'list', label: 'List' }, { value: 'grid', label: 'Grid' }]} value="list" onToggle={onToggle} /><button>Next field</button></>);
+  render(<><ToggleGroup type="single" aria-label="Layout" value="list" onValueChange={onToggle}><ToggleGroupItem value="list">List</ToggleGroupItem><ToggleGroupItem value="grid">Grid</ToggleGroupItem></ToggleGroup><button>Next field</button></>);
   const list = screen.getByRole('radio', { name: 'List' });
   const grid = screen.getByRole('radio', { name: 'Grid' });
   await user.tab();

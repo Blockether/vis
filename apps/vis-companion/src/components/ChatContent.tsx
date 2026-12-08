@@ -97,9 +97,9 @@ import {
   MetaButton,
   TextButton,
 } from '@/components/ui/button';
-import { Disclosure, Fold } from '@/components/ui/collapsible';
-import { CopyChip } from '@/components/ui/copy-button';
-import { ListRow } from '@/components/ui/item';
+import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
+import { CopyButton } from '@/components/ui/copy-button';
+import { Item } from '@/components/ui/item';
 import { Spinner } from '@/components/ui/spinner';
 import { PROSE, Text } from '@/components/ui/text';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
@@ -306,7 +306,7 @@ const DiffBlock = memo(function DiffBlock({
         <div
           className={`absolute right-0 z-10 bg-code pr-2 ${compact ? 'top-0 mouse:top-0.5' : 'top-0.5 mouse:top-1'}`}
         >
-          <CopyChip value={value} label="Copy code" />
+          <CopyButton value={value} label="Copy code" />
         </div>
       )}
       <div
@@ -452,7 +452,7 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
         <div
           className={`absolute right-0 z-10 bg-code pr-2 ${compact ? 'top-0 mouse:top-0.5' : 'top-0.5 mouse:top-1'}`}
         >
-          <CopyChip value={copyValue ?? source} label="Copy code" />
+          <CopyButton value={copyValue ?? source} label="Copy code" />
         </div>
       )}
       {/* Long lines wrap instead of scrolling sideways. Reported: scrolling a session with long
@@ -1441,24 +1441,24 @@ const ToolCard = memo(function ToolCard({
         className={`min-w-0 px-3 text-meta text-code-error-result ${embedded ? 'bg-code' : 'bg-result'} ${embedded ? '' : 'pb-1'}`}
       >
         <div className="flex min-h-8 items-center gap-2">
-          <Disclosure
-            isOpen={resultOpen}
-            tone="execution"
+          <CollapsibleTrigger
+            open={resultOpen}
+            variant="execution"
             inlineChevron
             className="min-w-0"
             aria-label={resultOpen ? 'Collapse error details' : 'Expand error details'}
             onClick={() => setResultOpen((open) => !open)}
           >
             <Text variant="band-label" ink="error">Failed</Text>
-          </Disclosure>
+          </CollapsibleTrigger>
           {duration && (
             <span className="ml-auto font-mono text-ui text-code-duration">{duration}</span>
           )}
           {resultOpen && !embedded && isCopyable && (
-            <CopyChip value={body} label="Copy result" density="compact" edge />
+            <CopyButton value={body} label="Copy result" size="sm" variant="edge" />
           )}
         </div>
-        <Fold isOpen={resultOpen} className={embedded ? 'pb-1' : ''}>{() => <pre className="m-0 whitespace-pre-wrap break-words font-mono">{body}</pre>}</Fold>
+        <CollapsibleContent open={resultOpen} className={embedded ? 'pb-1' : ''}>{() => <pre className="m-0 whitespace-pre-wrap break-words font-mono">{body}</pre>}</CollapsibleContent>
       </div>
     );
   if (embedded)
@@ -1467,9 +1467,9 @@ const ToolCard = memo(function ToolCard({
         {interrupted ? (
           <Text variant="band-label" ink={stateInk}>{stateLabel}</Text>
         ) : (
-          <Disclosure
-            isOpen={resultOpen}
-            tone="execution"
+          <CollapsibleTrigger
+            open={resultOpen}
+            variant="execution"
             inlineChevron
             tally={
               !resultOpen && resultLines > 0 ? <Text variant="tally"> +{resultLines} more</Text> : undefined
@@ -1479,15 +1479,15 @@ const ToolCard = memo(function ToolCard({
             onClick={() => setResultOpen((open) => !open)}
           >
             <Text variant="band-label" ink={stateInk}>RESULT</Text>
-          </Disclosure>
+          </CollapsibleTrigger>
         )}
-        <Fold isOpen={resultShown}>
+        <CollapsibleContent open={resultShown}>
           {() => (
             <Markdown compact nested>
               {body}
             </Markdown>
           )}
-        </Fold>
+        </CollapsibleContent>
       </div>
     );
   const headline = (
@@ -1529,7 +1529,7 @@ const ToolCard = memo(function ToolCard({
           className="size-3 shrink-0 group-open:rotate-90 text-accent-ink"
         />
         {headline}
-        {isCopyable && <CopyChip value={body} label="Copy result" className="shrink-0" />}
+        {isCopyable && <CopyButton value={body} label="Copy result" className="shrink-0" />}
       </summary>
       {/* Tool payloads retain the compact code/diff scale, below message prose. */}
       {wasOpened && (
@@ -1572,23 +1572,23 @@ const FailedCards = memo(function FailedCards({ cards }: { cards: TranscriptForm
         className={`min-w-0 bg-code px-3 text-meta text-code-error-result${open ? ' pb-1' : ''}`}
       >
         <div className="flex min-h-8 items-center gap-2">
-          <Disclosure
-            isOpen={open}
-            tone="execution"
+          <CollapsibleTrigger
+            open={open}
+            variant="execution"
             inlineChevron
             className="min-w-0"
             aria-label={open ? 'Collapse all error details' : 'Expand all error details'}
             onClick={() => setOpen((shown) => !shown)}
           >
             <Text variant="band-label" ink="error">Failed ×{failures.length}</Text>
-          </Disclosure>
+          </CollapsibleTrigger>
           {failures.every((card) => formatDuration(card.duration_ms) != null) && (
             <span className="ml-auto font-mono text-ui text-code-duration">
               {formatDuration(failures.reduce((total, card) => total + card.duration_ms!, 0))}
             </span>
           )}
         </div>
-        <Fold isOpen={open}>
+        <CollapsibleContent open={open}>
           {() => failures.map((card, index) => (
             <pre
               key={index}
@@ -1599,7 +1599,7 @@ const FailedCards = memo(function FailedCards({ cards }: { cards: TranscriptForm
               {resultBody(card)}
             </pre>
           ))}
-        </Fold>
+        </CollapsibleContent>
       </div>
     </>
   );
@@ -1643,9 +1643,9 @@ const CollapsibleFormCode = memo(function CollapsibleFormCode({
     <section className="relative z-0 min-w-0 bg-code px-3" data-execution-code>
       <div className="flex min-h-9 min-w-0 items-center gap-2 mouse:min-h-7">
         {showCode ? (
-          <Disclosure
-            isOpen={expanded}
-            tone="execution"
+          <CollapsibleTrigger
+            open={expanded}
+            variant="execution"
             inlineChevron
             tally={!expanded ? <Text variant="tally"> +{lineCount} more</Text> : undefined}
             className="min-w-0 flex-1"
@@ -1654,7 +1654,7 @@ const CollapsibleFormCode = memo(function CollapsibleFormCode({
           >
             <Text variant="band-label">CODE</Text>
             {interruptionLabel}
-          </Disclosure>
+          </CollapsibleTrigger>
         ) : (
           <Text variant="band-label" className="min-w-0 flex-1">CODE</Text>
         )}
@@ -1663,10 +1663,10 @@ const CollapsibleFormCode = memo(function CollapsibleFormCode({
             {duration}
           </span>
         )}
-        {showCode && <CopyChip value={value} label="Copy code" density="compact" edge />}
+        {showCode && <CopyButton value={value} label="Copy code" size="sm" variant="edge" />}
       </div>
       {showCode ? (
-        <Fold isOpen={expanded}>{() => (<>
+        <CollapsibleContent open={expanded}>{() => (<>
         <div data-code-body className={hasActivity ? undefined : 'last:pb-2'}>
           <SyntaxCodeBlock
             value={value}
@@ -1678,7 +1678,7 @@ const CollapsibleFormCode = memo(function CollapsibleFormCode({
           />
         </div>
         {children}
-        </>)}</Fold>
+        </>)}</CollapsibleContent>
       ) : children}
     </section>
   );
@@ -2191,16 +2191,16 @@ export const ThinkingBand = memo(function ThinkingBand({
           the word THINKING half a pixel lower whenever the count was there — the label
           stepped under the cursor that clicked it. Same order as CODE and RESULT. */}
       {collapsible && (
-        <Disclosure
-          isOpen={expanded}
-          tone="thinking"
+        <CollapsibleTrigger
+          open={expanded}
+          variant="thinking"
           inlineChevron
           className="mb-1"
           tally={!expanded ? <Text variant="tally"> +{hiddenRows} more</Text> : undefined}
           onClick={() => setExpandRequested((value) => !value)}
         >
           <span className="min-w-0 truncate">THINKING</span>
-        </Disclosure>
+        </CollapsibleTrigger>
       )}
       {/* Sentences that normalization makes into paragraphs keep this pinned gap;
           consecutive authored lines in a paragraph keep zero gap. The collapsed
@@ -2742,15 +2742,15 @@ export const AttachmentRail = memo(function AttachmentRail({
       )}
       {head && (
         <div className="mt-2 min-w-0">
-          <Disclosure isOpen={open} onClick={() => setOpen((current) => !current)}>
+          <CollapsibleTrigger open={open} onClick={() => setOpen((current) => !current)}>
             <ArrowOutIcon className="size-3 shrink-0 opacity-70" />
             <span className="min-w-0 truncate">
               {head.name}
               {head.count > 1 ? ` ×${head.count}` : ''}
             </span>
             {rest > 0 && <span className="shrink-0 opacity-70">+{rest} more</span>}
-          </Disclosure>
-          <Fold isOpen={open}>
+          </CollapsibleTrigger>
+          <CollapsibleContent open={open}>
             <ul className="grid min-w-0 gap-0.5 pl-4">
               {files.map((file) => {
                 const iterationId = file.attachment.iteration_id;
@@ -2795,7 +2795,7 @@ export const AttachmentRail = memo(function AttachmentRail({
                 );
               })}
             </ul>
-          </Fold>
+          </CollapsibleContent>
         </div>
       )}
     </>
@@ -3088,10 +3088,10 @@ function StepDigest({
   const failed = counts.failed > 0 || counts.cancelled > 0;
   return (
     <div className="flex min-w-0 items-center" data-digest-row>
-      <Disclosure
-        tone="chronology"
-        density="comfortable"
-        isOpen={isOpen}
+      <CollapsibleTrigger
+        variant="chronology"
+        size="lg"
+        open={isOpen}
         className={`w-auto! ${failed ? 'text-err-ink!' : ''}`}
         aria-label={[
           `${isOpen ? 'Collapse' : 'Expand'} steps`,
@@ -3103,7 +3103,7 @@ function StepDigest({
         onClick={onToggle}
       >
         <ActivityTally parts={parts} />
-      </Disclosure>
+      </CollapsibleTrigger>
       {children}
       {/* The live control continues the counts, so only the time stands at the right. */}
       {duration && (
@@ -3918,9 +3918,9 @@ export function SpeechBlock({ text }: { text: string }) {
           one row of wave and clock — and the reader opens it for the text, so the
           name is the app's field caption, caps at chip size, and keeps its chevron
           because it still opens something. */}
-      <Disclosure isOpen={open} tone="caption" onClick={() => setOpen((was) => !was)}>
+      <CollapsibleTrigger open={open} variant="caption" onClick={() => setOpen((was) => !was)}>
         Transcript
-      </Disclosure>
+      </CollapsibleTrigger>
       <section className="border border-edge-strong bg-panel">
         {/* ONE band, and everything the reader can PRESS rides in it. The transport
             LEADS the row: the gesture comes before the shape it moves, and the clock
@@ -3948,7 +3948,7 @@ export function SpeechBlock({ text }: { text: string }) {
             <span className="hidden sm:inline"> / {speechTime(duration)}</span>
           </span>
         </div>
-        <Fold isOpen={open}>
+        <CollapsibleContent open={open}>
           <div className="border-t border-edge">
             <p
               lang={language}
@@ -3958,7 +3958,7 @@ export function SpeechBlock({ text }: { text: string }) {
             </p>
             {error && <p className="px-2.5 pb-2 font-mono text-meta text-err">{error}</p>}
           </div>
-        </Fold>
+        </CollapsibleContent>
       </section>
     </div>
   );
@@ -4076,14 +4076,14 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
 
       {hasDiagnostics && (
         <div className="border-t border-edge px-1">
-          <Disclosure
-            isOpen={diagnosticsOpen}
-            tone="caption"
+          <CollapsibleTrigger
+            open={diagnosticsOpen}
+            variant="caption"
             onClick={() => setDiagnosticsOpen((open) => !open)}
           >
             Diagnostics
-          </Disclosure>
-          <Fold isOpen={diagnosticsOpen}>
+          </CollapsibleTrigger>
+          <CollapsibleContent open={diagnosticsOpen}>
             <div className="space-y-2 px-2 pb-3 font-mono text-meta text-dialog-hint">
               {code && (
                 <p>
@@ -4114,7 +4114,7 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
                 </div>
               )}
             </div>
-          </Fold>
+          </CollapsibleContent>
         </div>
       )}
     </section>
@@ -5172,7 +5172,7 @@ function UserFileAttachment({
   const verb = archive ? archiveOpenVerb() : artifactShareVerb(name, media);
   return (
     <div>
-      <ListRow
+      <Item
         disabled={busy || (!url && !onLoad)}
         aria-label={`${verb} ${name}`}
         onClick={async () => {
@@ -5203,7 +5203,7 @@ function UserFileAttachment({
           </span>
         </span>
         <span className="font-mono text-ui text-accent-ink">{busy ? 'Preparing…' : verb}</span>
-      </ListRow>
+      </Item>
       {(notice || (!url && !onLoad)) && (
         <p role="status" className="px-3 pb-2 font-mono text-ui text-dialog-hint">
           {!url && !onLoad ? 'File bytes unavailable.' : notice}
@@ -5251,15 +5251,15 @@ function CouncilRequestBody({ children }: { children: string }) {
         </div>
       </div>
       {preview?.overflows && (
-        <Disclosure
-          isOpen={expanded}
+        <CollapsibleTrigger
+          open={expanded}
           aria-controls={bodyId}
-          density="comfortable"
+          size="lg"
           className="mt-1 whitespace-normal"
           onClick={toggle}
         >
           {expanded ? 'Show less' : 'Show full message'}
-        </Disclosure>
+        </CollapsibleTrigger>
       )}
     </>
   );
@@ -5503,16 +5503,16 @@ function UserMessageHeading({
       </span>
       <div className="flex items-center gap-2">
         {hasCouncilNote && hasCouncilEntries && (
-          <Disclosure
-            isOpen={councilOpen}
+          <CollapsibleTrigger
+            open={councilOpen}
             aria-controls={councilDetailsId}
             onClick={onToggleCouncil}
           >
             {councilOpen ? 'Hide Council messages' : 'Show Council messages'}
-          </Disclosure>
+          </CollapsibleTrigger>
         )}
         {councilContent !== undefined && (hasCouncilNote || hasCouncilEntries) && (
-          <CopyChip value={councilContent} label="Copy Council message" />
+          <CopyButton value={councilContent} label="Copy Council message" />
         )}
         <TurnStamp position={position} createdAt={createdAt} />
       </div>
@@ -5533,14 +5533,14 @@ function UserCouncilMessageBody({
     <>
       <div className="truncate">{council.note}</div>
       {council.entries?.length ? (
-        <Fold id={detailsId} isOpen={isOpen}>
+        <CollapsibleContent id={detailsId} open={isOpen}>
           {() => council.entries?.map((entry) => (
             <div key={entry.entry_id} className="mt-2">
               {entry.note !== undefined && <div className="font-bold">{entry.note}</div>}
               <CouncilRequestBody>{entry.content}</CouncilRequestBody>
             </div>
           ))}
-        </Fold>
+        </CollapsibleContent>
       ) : null}
     </>
   );

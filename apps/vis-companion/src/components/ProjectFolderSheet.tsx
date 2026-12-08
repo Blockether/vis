@@ -26,7 +26,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { Text } from '@/components/ui/text';
-import { Chip } from '@/components/ui/toggle';
+import { Toggle } from '@/components/ui/toggle';
 import { AnchoredPanel, MenuHeading, MenuItem, MenuNote } from '@/components/ui/menu';
 import type { MenuPosition } from '../lib/anchored-menu';
 import { FolderPlusIcon, ProjectsIcon, SearchIcon } from './icons';
@@ -453,12 +453,12 @@ export function ProjectFolderSheet({
           )}
         </div>
         <div className="flex items-center gap-2">
-          <Chip isOn={isGitOnly} onClick={() => setGitOnly(!isGitOnly)}>
+          <Toggle pressed={isGitOnly} onClick={() => setGitOnly(!isGitOnly)}>
             Git only
-          </Chip>
-          <Chip isOn={isEmptyHidden} onClick={() => setEmptyHidden(!isEmptyHidden)}>
+          </Toggle>
+          <Toggle pressed={isEmptyHidden} onClick={() => setEmptyHidden(!isEmptyHidden)}>
             Hide empty
-          </Chip>
+          </Toggle>
         </div>
       </div>
 

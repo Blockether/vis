@@ -14,7 +14,7 @@ import type { IterationAttachment } from '../lib/types';
 import { OverlayScreen } from './DocArtifact';
 import { FullScreenIcon } from './icons';
 import { TextButton } from '@/components/ui/button';
-import { ListRow } from '@/components/ui/item';
+import { Item } from '@/components/ui/item';
 
 /** The tallest that an inline view can make itself. */
 const INLINE_MAX_HEIGHT = 720;
@@ -197,10 +197,10 @@ export const McpAppAttachment = memo(function McpAppAttachment({
     <div className="min-w-0">
       {mode === 'fullscreen' ? (
         <>
-          <ListRow onClick={() => setMode('fullscreen')} title={name} aria-label={`MCP app ${name}`}>
+          <Item onClick={() => setMode('fullscreen')} title={name} aria-label={`MCP app ${name}`}>
             <FullScreenIcon className="size-4 shrink-0 text-accent-ink" />
             <span className="min-w-0 flex-1 truncate font-mono text-ui text-muted">{name}</span>
-          </ListRow>
+          </Item>
           <OverlayScreen title={name} subtitle={subtitle} onClose={close}>
             <McpAppFrame client={client} sid={sid} attachment={attachment} envelope={envelope} mode="fullscreen" onMode={setMode} />
           </OverlayScreen>

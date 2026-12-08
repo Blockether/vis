@@ -1,5 +1,5 @@
 import { IconButton } from '@/components/ui/button';
-import { Disclosure, Fold } from '@/components/ui/collapsible';
+import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
@@ -196,9 +196,9 @@ function AccessGroup({ setting, children }: { setting: Toggle; children: ReactNo
           </span>
         </button>
       </legend>
-      <Fold isOpen={isOpen} id={bodyId} className="space-y-3 ps-3 sm:ps-4">
+      <CollapsibleContent open={isOpen} id={bodyId} className="space-y-3 ps-3 sm:ps-4">
         {children}
-      </Fold>
+      </CollapsibleContent>
     </fieldset>
   );
 }
@@ -228,10 +228,10 @@ function Entry({ index, count, name, detail, isAdded, children }: {
   const bodyId = useId();
   return (
     <div className="border border-edge-strong">
-      <Disclosure
-        isOpen={isOpen}
+      <CollapsibleTrigger
+        open={isOpen}
         aria-controls={isOpen ? bodyId : undefined}
-        density="comfortable"
+        size="lg"
         className="px-3"
         onClick={() => setOpen((open) => !open)}
       >
@@ -239,10 +239,10 @@ function Entry({ index, count, name, detail, isAdded, children }: {
         <span className="shrink-0 italic">({detail})</span>
         {count > 1 && ' '}
         {count > 1 && <span className="ms-auto shrink-0 tabular-nums">{index + 1} / {count}</span>}
-      </Disclosure>
-      <Fold isOpen={isOpen} id={bodyId} className="space-y-2 border-t border-edge-strong p-3">
+      </CollapsibleTrigger>
+      <CollapsibleContent open={isOpen} id={bodyId} className="space-y-2 border-t border-edge-strong p-3">
         {children}
-      </Fold>
+      </CollapsibleContent>
     </div>
   );
 }

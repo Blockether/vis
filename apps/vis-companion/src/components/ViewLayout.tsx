@@ -1,7 +1,7 @@
 import { useId, type HTMLAttributes, type ReactNode } from 'react';
 import type { ViewFlexLayout, ViewGridLayout } from '../lib/view';
 import { GRID_COLUMN_LIMIT, GRID_TRACK, LAYOUT_GAP } from '../lib/view-layout';
-import { Disclosure, Fold } from '@/components/ui/collapsible';
+import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { PROSE } from '@/components/ui/text';
 
 export function ViewFlex({
@@ -67,13 +67,13 @@ export function ViewCollapsible({ label, description, icon, isOpen, onToggle, ch
   const id = useId();
   return (
     <div className="min-w-0 rounded-none border border-edge-strong">
-      <Disclosure aria-controls={id} isOpen={isOpen} inlineChevron tone="branch" density="comfortable" className="justify-between px-4 py-3 [&>svg:last-child]:mt-0.5 [&>svg:last-child]:self-start" onClick={onToggle}>
+      <CollapsibleTrigger aria-controls={id} open={isOpen} inlineChevron variant="branch" size="lg" className="justify-between px-4 py-3 [&>svg:last-child]:mt-0.5 [&>svg:last-child]:self-start" onClick={onToggle}>
         <span className="min-w-0">
           <span className="flex items-center gap-2">{icon}{label}</span>
           {description && <span className="block text-ui font-normal text-dialog-hint">{description}</span>}
         </span>
-      </Disclosure>
-      <Fold id={id} isOpen={isOpen} className="border-t border-edge-strong px-4 py-3">{children}</Fold>
+      </CollapsibleTrigger>
+      <CollapsibleContent id={id} open={isOpen} className="border-t border-edge-strong px-4 py-3">{children}</CollapsibleContent>
     </div>
   );
 }

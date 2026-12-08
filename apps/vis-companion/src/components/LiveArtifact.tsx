@@ -25,8 +25,8 @@ import { useStickyOverlay } from '../lib/sticky-overlay';
 import type { IterationAttachment } from '../lib/types';
 import { LiveViewPanel, RunDialog } from './LiveView';
 import { ExecutionAction } from '@/components/ui/button';
-import { ListRow } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
+import { Item } from '@/components/ui/item';
 
 /** Under this, the whole record is folded patch by patch — the honest replay. */
 export const LIVE_RECORD_FOLD_LIMIT = 1_000_000;
@@ -296,7 +296,7 @@ export const LiveRunRow = memo(function LiveRunRow({
           {sizeLabel && <span className="shrink-0 text-dialog-hint">{sizeLabel}</span>}
         </ExecutionAction>
       ) : (
-        <ListRow onClick={open} title={name} aria-label={`Open run ${name}`}>
+        <Item onClick={open} title={name} aria-label={`Open run ${name}`}>
           <span className="shrink-0 border border-edge-strong px-1.5 text-chip text-accent-ink">
             RUN
           </span>
@@ -304,7 +304,7 @@ export const LiveRunRow = memo(function LiveRunRow({
           {sizeLabel ? (
             <span className="shrink-0 font-mono text-chip text-footer-muted">{sizeLabel}</span>
           ) : null}
-        </ListRow>
+        </Item>
       )}
       {/* The opened run is a DIALOG over the transcript, not a second screen: the box
           every other dialog opens in on a desktop, the whole glass on a phone. */}

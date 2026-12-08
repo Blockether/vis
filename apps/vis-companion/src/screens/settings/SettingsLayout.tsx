@@ -1,7 +1,7 @@
 import { Children, createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 import { SettingsHeader } from './SettingsSection';
-import { Fold } from '@/components/ui/collapsible';
+import { CollapsibleContent } from '@/components/ui/collapsible';
 import { Text } from '@/components/ui/text';
 
 export function FormLabel({
@@ -131,7 +131,7 @@ export function SettingsColumn({
           {titleBlock}
         </SettingsHeader>
       </header>
-      {fold ? <Fold isOpen={fold.isOpen}>{body}</Fold> : body}
+      {fold ? <CollapsibleContent open={fold.isOpen}>{body}</CollapsibleContent> : body}
     </section>
   );
 }
@@ -322,9 +322,9 @@ export function SettingsPanel({
       {/* A visible body owns one header divider; an empty body adds no second rule.
           A closed fold leaves the page when its close motion ends. */}
       {fold ? (
-        <Fold isOpen={fold.isOpen} onOpened={revealGrown} className="divide-y divide-edge border-t border-edge-strong empty:hidden">
+        <CollapsibleContent open={fold.isOpen} onOpened={revealGrown} className="divide-y divide-edge border-t border-edge-strong empty:hidden">
           {children}
-        </Fold>
+        </CollapsibleContent>
       ) : (
         <div className="overflow-hidden divide-y divide-edge border-t border-edge-strong empty:hidden">
           {children}

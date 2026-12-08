@@ -1,0 +1,17 @@
+import { cva } from 'class-variance-authority';
+
+// Chip uses the outline variant and default size. The pressed state adds the amber fill.
+export const toggleVariants = cva(
+  'relative inline-flex shrink-0 items-center justify-center gap-1.5 border px-2 font-mono font-bold transition-colors duration-150 after:absolute after:inset-x-0 after:-top-[7px] after:-bottom-[7px] after:content-[""] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:transition-none mouse:after:content-none',
+  {
+    variants: {
+      variant: { outline: '' },
+      size: { default: 'min-h-8 min-w-11 text-ui mouse:min-h-7 mouse:min-w-7 mouse:text-meta' },
+      pressed: {
+        true: 'border-accent bg-accent text-accent-foreground',
+        false: 'border-field-edge bg-transparent text-dialog-hint enabled:hover:text-white',
+      },
+    },
+    defaultVariants: { variant: 'outline', size: 'default' },
+  },
+);

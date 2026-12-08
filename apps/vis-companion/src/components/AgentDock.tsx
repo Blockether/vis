@@ -3,7 +3,7 @@ import { useCommands } from '../lib/commands';
 import type { Subagent, TeamClock } from '../lib/types';
 import { TeamLine, TimelineToggle, TurnAgents, currentTurn, dockTeams, hasTimeline, longestClock, type TeamProps } from './AgentTeam';
 import { ChevronIcon, MARK_NUDGE } from './icons';
-import { Fold } from '@/components/ui/collapsible';
+import { CollapsibleContent } from '@/components/ui/collapsible';
 
 /**
  * The subagents of the running turn, above the composer, folded to one line: the time of
@@ -67,9 +67,9 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, ...team 
           <TeamLine agents={members} clock={clock} action={toggle} labelId={line} />
         </span>
       </div>
-      <Fold id={body} isOpen={open} className="max-h-[40dvh] space-y-2 overflow-y-auto border-t border-edge-strong px-3 sm:px-0">
+      <CollapsibleContent id={body} open={open} className="max-h-[40dvh] space-y-2 overflow-y-auto border-t border-edge-strong px-3 sm:px-0">
         <TurnAgents agents={members} placement="dock" isTimeline={isTimeline} leader={head} {...team} />
-      </Fold>
+      </CollapsibleContent>
     </section>
   );
 }

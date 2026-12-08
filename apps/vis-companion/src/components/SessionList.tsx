@@ -10,8 +10,8 @@ import {
 } from 'react';
 
 import { Alert } from '@/components/ui/alert';
-import { Fold } from '@/components/ui/collapsible';
-import { ConfirmRow } from '@/components/ui/item';
+import { CollapsibleContent } from '@/components/ui/collapsible';
+import { ItemConfirm } from '@/components/ui/item';
 import { LIST_EDGE } from '@/components/ui/text';
 import { SessionHealth } from './SessionHealth';
 import {
@@ -646,7 +646,7 @@ export const SessionRow = memo(function SessionRow({
       {/* Rename is direct manipulation: the row stays put and only its title becomes ink
           with a caret. Metadata, status, and disclosure do not blink out around it. */}
       {deletion ? (
-        <ConfirmRow
+        <ItemConfirm
           question={
             deletion.count && deletion.count > 1
               ? `Delete ${deletion.count} selected sessions?`
@@ -934,7 +934,7 @@ export const SessionRow = memo(function SessionRow({
           </Alert>
         </div>
       )}
-      <Fold isOpen={statsOpen}>{() => <SessionStats session={session} conn={conn} />}</Fold>
+      <CollapsibleContent open={statsOpen}>{() => <SessionStats session={session} conn={conn} />}</CollapsibleContent>
     </div>
   );
 });

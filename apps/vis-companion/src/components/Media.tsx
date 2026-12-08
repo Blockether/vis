@@ -50,7 +50,7 @@ import {
   ShareIcon,
 } from './icons';
 import { BandButton, IconButton } from '@/components/ui/button';
-import { Disclosure, Fold } from '@/components/ui/collapsible';
+import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { Spinner } from '@/components/ui/spinner';
 import { PROSE } from '@/components/ui/text';
 
@@ -814,15 +814,15 @@ export function MediaRecording({
       </div>
       {spoken ? (
         <div className="mt-1.5 min-w-0">
-          <Disclosure
-            isOpen={isTranscriptOpen}
-            tone="step"
+          <CollapsibleTrigger
+            open={isTranscriptOpen}
+            variant="step"
             bleed
             onClick={() => setIsTranscriptOpen(!isTranscriptOpen)}
           >
             TRANSCRIPTION
-          </Disclosure>
-          <Fold isOpen={isTranscriptOpen}>
+          </CollapsibleTrigger>
+          <CollapsibleContent open={isTranscriptOpen}>
             {lines.length > 0 ? (
               <div className="min-w-0 border-l border-edge-strong bg-code px-3 py-2">
                 {lines.map((line, index) => (
@@ -844,7 +844,7 @@ export function MediaRecording({
                 {`“${transcript}”`}
               </p>
             )}
-          </Fold>
+          </CollapsibleContent>
         </div>
       ) : null}
     </figure>

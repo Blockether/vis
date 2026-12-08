@@ -7,8 +7,8 @@ import {
 import { Button, IconButton } from '@/components/ui/button';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { ListRow } from '@/components/ui/item';
-import { Chip } from '@/components/ui/toggle';
+import { Item } from '@/components/ui/item';
+import { Toggle } from '@/components/ui/toggle';
 import { automations, destinations, machines, projects, sessions, type Destination, type Machine, type Session } from './navigation-data';
 
 const icons = {
@@ -56,11 +56,11 @@ const statusClass = { live: 'bg-ok', unread: 'bg-accent', waiting: 'bg-warn', id
 
 export function SessionRow({ session, current, onSelect }: { session: Session; current: boolean; onSelect: (session: Session) => void }) {
   return (
-    <ListRow density="compact" isSelected={current} aria-current={current ? 'page' : undefined} onClick={() => onSelect(session)}>
+    <Item size="sm" selected={current} aria-current={current ? 'page' : undefined} onClick={() => onSelect(session)}>
       <span className={`size-1.5 shrink-0 ${statusClass[session.state]}`} role="img" aria-label={session.state} />
       <span className="min-w-0 flex-1 truncate text-ui">{session.title}</span>
       <span className="shrink-0 font-mono text-meta text-footer-muted">{session.age}</span>
-    </ListRow>
+    </Item>
   );
 }
 
@@ -75,11 +75,11 @@ export function SessionList({ active, onSelect }: { active: Session; onSelect: (
           <IconButton label="New session" disabled><PlusIcon className="size-4" /></IconButton>
         </div>
         <div aria-label="Machine filter" role="group" className="flex gap-1.5 overflow-x-auto py-1">
-          <Chip isOn={filter === 'all'} onClick={() => setFilter('all')}>All machines</Chip>
+          <Toggle pressed={filter === 'all'} onClick={() => setFilter('all')}>All machines</Toggle>
           {machines.map((machine) => (
-            <Chip key={machine.id} title={machine.address} aria-description={machine.id === 'remote' ? machine.address : undefined} isOn={filter === machine.id} onClick={() => setFilter(machine.id)} className="max-w-34">
+            <Toggle key={machine.id} title={machine.address} aria-description={machine.id === 'remote' ? machine.address : undefined} pressed={filter === machine.id} onClick={() => setFilter(machine.id)} className="max-w-34">
               <span className="truncate">{machine.name}</span>
-            </Chip>
+            </Toggle>
           ))}
         </div>
       </header>

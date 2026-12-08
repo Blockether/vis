@@ -19,7 +19,7 @@ import {
 import type { LiveImageNode, LivePicture } from '../lib/live-view';
 import { ExpandableImage } from './ImageViewer';
 import { ImageIcon, SideBySideIcon, SwipeHandleIcon, SwipeIcon } from './icons';
-import { Chip } from '@/components/ui/toggle';
+import { Toggle } from '@/components/ui/toggle';
 
 /** No picture grows past this part of the screen height. */
 const MAX_HEIGHT = '70vh';
@@ -174,10 +174,10 @@ function CompareModes({
   return (
     <div role="group" aria-label={label} className="flex gap-1.5">
       {IMAGE_COMPARE_MODES.map((one) => (
-        <Chip key={one} isOn={one === mode} onClick={() => onMode(one)}>
+        <Toggle key={one} pressed={one === mode} onClick={() => onMode(one)}>
           {one === 'side' ? <SideBySideIcon className="size-3.5" /> : <SwipeIcon className="size-3.5" />}
           {IMAGE_COMPARE_WORDS[one]}
-        </Chip>
+        </Toggle>
       ))}
     </div>
   );

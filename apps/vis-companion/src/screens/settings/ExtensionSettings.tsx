@@ -2,7 +2,7 @@ import { useContext, useId, useState, type ReactNode } from 'react';
 import { RefreshIcon } from '../../components/icons';
 import { Alert } from '@/components/ui/alert';
 import { Button, IconButton } from '@/components/ui/button';
-import { Disclosure, Fold } from '@/components/ui/collapsible';
+import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { Text } from '@/components/ui/text';
 import { CompactText } from '@/components/ui/text-context';
 import { GatewayError, type GatewayClient } from '../../lib/gateway';
@@ -272,10 +272,10 @@ export function ExtensionsPanel({
           <Text as="p" variant="description" className="break-words">{status.summary.join(' ')}</Text>
           {status.details.length > 0 && (
             <>
-              <Disclosure isOpen={isDetailsOpen} onClick={() => setDetailsOpen((open) => !open)}>
+              <CollapsibleTrigger open={isDetailsOpen} onClick={() => setDetailsOpen((open) => !open)}>
                 Details
-              </Disclosure>
-              <Fold isOpen={isDetailsOpen}>
+              </CollapsibleTrigger>
+              <CollapsibleContent open={isDetailsOpen}>
                 <ul className="space-y-1">
                   {status.details.map((line) => (
                     <li key={line}>
@@ -283,7 +283,7 @@ export function ExtensionsPanel({
                     </li>
                   ))}
                 </ul>
-              </Fold>
+              </CollapsibleContent>
             </>
           )}
           {isReported && openProject && (

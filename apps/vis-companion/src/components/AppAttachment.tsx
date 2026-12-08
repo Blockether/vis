@@ -44,7 +44,7 @@ import { AppIcon, ChevronIcon } from './icons';
 import { BandSlotContext } from '@/components/ui/band-slot';
 import { BandButton, ExecutionAction } from '@/components/ui/button';
 import { DialogContent, DialogHeader, Dialog, DialogPaneHeader } from '@/components/ui/dialog';
-import { ListRow } from '@/components/ui/item';
+import { Item } from '@/components/ui/item';
 import { KeyCap } from '@/components/ui/kbd';
 import { closeWith } from '@/components/ui/layers';
 import { Text } from '@/components/ui/text';
@@ -827,11 +827,11 @@ export const AppAttachmentRow = memo(function AppAttachmentRow({
       {word && <span className="shrink-0 text-meta text-footer-muted">{word}</span>}
     </ExecutionAction>
   ) : (
-    <ListRow onClick={open} disabled={!isOpenable} title={name} aria-label={`Open app ${name}`} className={APP_ROW_FOCUS}>
+    <Item onClick={open} disabled={!isOpenable} title={name} aria-label={`Open app ${name}`} className={APP_ROW_FOCUS}>
       <AppIcon name={known?.icon} className="size-4 shrink-0 text-accent-ink" />
       <span className="min-w-0 flex-1 truncate font-mono text-ui text-muted">{name}</span>
       {word && <span className="shrink-0 font-mono text-meta text-footer-muted">{word}</span>}
-    </ListRow>
+    </Item>
   );
   return (
     <div ref={place} className="min-w-0">
@@ -878,7 +878,7 @@ export function AppListRow({
   const word = stateWord(view);
   const isOpenable = canOpenApp(view);
   return (
-    <ListRow
+    <Item
       onClick={() => {
         if (isOpenable) onOpen(view);
       }}
@@ -890,7 +890,7 @@ export function AppListRow({
       <AppIcon name={view.icon} className="size-4 shrink-0 text-accent-ink" />
       <span className="min-w-0 flex-1 truncate font-mono text-ui text-white">{view.title}</span>
       {word && <span className="shrink-0 font-mono text-meta text-footer-muted">{word}</span>}
-    </ListRow>
+    </Item>
   );
 }
 

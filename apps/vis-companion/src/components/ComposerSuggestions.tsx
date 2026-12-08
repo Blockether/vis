@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 
 import type { FileSuggestion, SlashCommand } from '../lib/types';
-import { OptionRow } from '@/components/ui/item';
+import { ItemOption } from '@/components/ui/item';
 
 type FileSuggestions = {
   kind: 'files';
@@ -70,9 +70,9 @@ export function ComposerSuggestions(props: ComposerSuggestionsProps) {
       </div>
       {files
         ? props.items.map((file, index) => (
-            <OptionRow
+            <ItemOption
               key={file.name}
-              isActive={index === selectedIndex}
+              selected={index === selectedIndex}
               className="grid-cols-[1fr_auto] items-center"
               onClick={() => props.onSelect(file)}
             >
@@ -92,12 +92,12 @@ export function ComposerSuggestions(props: ComposerSuggestionsProps) {
                   .filter(Boolean)
                   .join(' · ')}
               </span>
-            </OptionRow>
+            </ItemOption>
           ))
         : props.items.map((command, index) => (
-            <OptionRow
+            <ItemOption
               key={command.name}
-              isActive={index === selectedIndex}
+              selected={index === selectedIndex}
               className="grid-cols-[7.5rem_1fr] items-start sm:grid-cols-[10rem_1fr]"
               onClick={() => props.onSelect(command)}
             >
@@ -115,7 +115,7 @@ export function ComposerSuggestions(props: ComposerSuggestionsProps) {
               >
                 {command.doc}
               </span>
-            </OptionRow>
+            </ItemOption>
           ))}
     </div>
   );

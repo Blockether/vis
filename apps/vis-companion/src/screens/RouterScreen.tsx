@@ -3,10 +3,10 @@ import type { GatewayClient } from '../lib/gateway';
 import type { ModelPref, RouterProvider } from '../lib/types';
 import { Alert } from '@/components/ui/alert';
 import { CloseButton } from '@/components/ui/button';
-import { Fold } from '@/components/ui/collapsible';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
+import { CollapsibleContent } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
-import { ListRow } from '@/components/ui/item';
+import { Item } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
 import { CheckIcon, SearchIcon } from '../components/icons';
 import {
@@ -252,7 +252,7 @@ export function ProviderRouterDialog({
 
               return (
                 <div key={provider.id}>
-                  <ListRow
+                  <Item
                     className="min-w-0 gap-3"
                     onClick={() => setExpanded(open ? null : provider.id)}
                     aria-expanded={open}
@@ -265,9 +265,9 @@ export function ProviderRouterDialog({
                       isOpen={open}
                       isRankShown={false}
                     />
-                  </ListRow>
+                  </Item>
 
-                  <Fold isOpen={open} className="border-t border-edge-strong bg-panel-2">
+                  <CollapsibleContent open={open} className="border-t border-edge-strong bg-panel-2">
                     <ProviderLimitMeters
                       provider={provider}
                       now={now}
@@ -287,7 +287,7 @@ export function ProviderRouterDialog({
                         ))}
                       </ul>
                     )}
-                  </Fold>
+                  </CollapsibleContent>
                 </div>
               );
             })}
@@ -313,10 +313,10 @@ function ModelRow({
   onPick: () => void;
 }) {
   return (
-    <ListRow
-      density="compact"
+    <Item
+      size="sm"
       className="min-w-0 gap-3"
-      isSelected={isActive}
+      selected={isActive}
       disabled={isBusy}
       aria-pressed={isActive}
       onClick={onPick}
@@ -332,6 +332,6 @@ function ModelRow({
       <span className="flex w-4 shrink-0 justify-center text-accent-ink" aria-hidden>
         {isActive && <CheckIcon className="size-4" />}
       </span>
-    </ListRow>
+    </Item>
   );
 }

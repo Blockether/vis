@@ -4,9 +4,9 @@ import { ToneMark } from './ViewTone';
 import { TONE_WORD } from '../lib/view-ink';
 import { InlineMarkdown, Markdown, SyntaxCodeBlock } from './ChatContent';
 import { LoadMore } from '@/components/ui/button';
-import { Disclosure, Fold } from '@/components/ui/collapsible';
-import { CopyChip } from '@/components/ui/copy-button';
 import { Text } from '@/components/ui/text';
+import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
+import { CopyButton } from '@/components/ui/copy-button';
 import type {
   ActivityDiffEvidence,
   ActivityProjection,
@@ -364,16 +364,16 @@ function ActivityFileRow({ id, diff }: { id: string; diff?: ActivityDiffEvidence
     );
   return (
     <li className="min-w-0">
-      <Disclosure
-        isOpen={open}
-        tone="chronology"
+      <CollapsibleTrigger
+        open={open}
+        variant="chronology"
         bleed
         aria-label={`${open ? 'Collapse' : 'Expand'} the diff of ${id}`}
         onClick={() => setOpen((wasOpen) => !wasOpen)}
       >
         <ActivityPath id={id} />
-      </Disclosure>
-      <Fold isOpen={open}>{() => <ActivityDiff diff={diff} />}</Fold>
+      </CollapsibleTrigger>
+      <CollapsibleContent open={open}>{() => <ActivityDiff diff={diff} />}</CollapsibleContent>
     </li>
   );
 }
@@ -815,17 +815,17 @@ function ActivitySectionView({ section, running, className, isRich }: {
     <section data-activity-section className={`min-w-0 ${isRich ? '' : 'pl-4.5'} ${className}`}>
       <h5 className={`min-w-0 text-meta text-code-result ${isRich ? ACTIVITY_TEXT_INSET : ''} ${stacked ? 'grid grid-cols-[minmax(0,1fr)]' : separateSummary ? 'flex items-baseline gap-x-1.5' : ''}`}>
         {hasContent ? (
-          <Disclosure
-            isOpen={open}
-            tone="execution"
-            density="compact"
+          <CollapsibleTrigger
+            open={open}
+            variant="execution"
+            size="sm"
             inlineChevron
             className={stacked ? 'col-start-1 row-start-1 min-w-0 items-start [&>svg]:mt-[1lh]' : linkedSummary ? 'min-w-0 w-auto! max-w-[45%]' : 'min-w-0 max-w-full'}
             tally={separateSummary ? undefined : summary || undefined}
             onClick={() => setOpen(!open)}
           >
             {label}
-          </Disclosure>
+          </CollapsibleTrigger>
         ) : (
           <div className="col-start-1 row-start-1 flex min-h-6 min-w-0 flex-auto items-start gap-x-2">
             {label}
@@ -835,9 +835,9 @@ function ActivitySectionView({ section, running, className, isRich }: {
         {separateSummary && summary}
       </h5>
       {hasContent && (
-        <Fold isOpen={open} className={isRich ? 'pt-2' : undefined}>
+        <CollapsibleContent open={open} className={isRich ? 'pt-2' : undefined}>
           {() => <ActivityBody content={section.content} running={running} isRich={isRich} />}
-        </Fold>
+        </CollapsibleContent>
       )}
     </section>
   );
@@ -1080,10 +1080,10 @@ function ActivityStep({
           } ${linkedSummary && !rich ? 'flex items-baseline gap-x-2' : ''}`}
         >
           {openable ? (
-            <Disclosure
-              isOpen={open}
-              tone="execution"
-              density="compact"
+            <CollapsibleTrigger
+              open={open}
+              variant="execution"
+              size="sm"
               inlineChevron
               className={linkedSummary && !rich ? 'min-w-0 w-auto! max-w-[45%]' : 'min-w-0 max-w-full'}
               tally={detail}
@@ -1093,7 +1093,7 @@ function ActivityStep({
               }}
             >
               {label}
-            </Disclosure>
+            </CollapsibleTrigger>
           ) : (
             <div
               className={`flex min-h-6 items-center gap-x-2 ${linkedSummary && !rich ? 'min-w-0 max-w-[45%]' : ''}`}
@@ -1127,7 +1127,7 @@ function ActivityStep({
       {!open && running && terminal && terminal.lines.length > 0 && (
         <ActivityTerminal block={terminal} tail={ACTIVITY_TERMINAL_TAIL} />
       )}
-      <Fold isOpen={open}>
+      <CollapsibleContent open={open}>
         {() => (
           <div className={rich ? 'pb-3' : 'contents'}>
             {/* A phone has no room for the aside in the head line, so an open step shows it first. */}
@@ -1174,7 +1174,7 @@ function ActivityStep({
             )}
           </div>
         )}
-      </Fold>
+      </CollapsibleContent>
     </li>
   );
 }
@@ -1366,18 +1366,18 @@ function ActivityGroup({
       data-activity-arguments={!singleton && repeated ? group.id : undefined}
     >
       {!singleton && (
-        <Disclosure
-          tone="execution"
-          density="compact"
+        <CollapsibleTrigger
+          variant="execution"
+          size="sm"
           inlineChevron
-          isOpen={open}
+          open={open}
           tally={factsTally}
           onClick={() => setOpen((value) => !value)}
         >
           <span className="min-w-0 break-words font-semibold">{title}</span>
-        </Disclosure>
+        </CollapsibleTrigger>
       )}
-      <Fold isOpen={expanded}>{() => (
+      <CollapsibleContent open={expanded}>{() => (
         <ol
           className={singleton ? 'min-w-0' : 'min-w-0 pl-3'}
           aria-label={singleton ? undefined : `${title} operations`}
@@ -1396,7 +1396,7 @@ function ActivityGroup({
                 />
               ))}
         </ol>
-      )}</Fold>
+      )}</CollapsibleContent>
     </li>
   );
 }
@@ -1619,18 +1619,18 @@ export function ActivityPanel({
   return (
     <section className="isolate min-w-0" aria-live="off" data-activity-axis>
       <div className="flex min-w-0 items-center gap-2">
-        <Disclosure
+        <CollapsibleTrigger
           className="min-w-0 flex-1"
-          tone="execution"
+          variant="execution"
           inlineChevron
           tally={<ActivityTally parts={tally} placement="trailing" />}
-          isOpen={open}
+          open={open}
           aria-label={open ? 'Collapse Activity' : 'Expand Activity'}
           onClick={() => setOpen((value) => !value)}
         >
           <Text variant="band-label" className="shrink-0">ACTIVITY</Text>
-        </Disclosure>
-        <CopyChip
+        </CollapsibleTrigger>
+        <CopyButton
           key={historyKey}
           value={
             hasHistory
@@ -1639,8 +1639,8 @@ export function ActivityPanel({
           }
           label="Copy activity"
           onError={setCopyError}
-          density="compact"
-          edge
+          size="sm"
+          variant="edge"
         />
       </div>
       {copyError && (

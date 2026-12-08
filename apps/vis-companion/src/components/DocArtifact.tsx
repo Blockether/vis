@@ -24,7 +24,7 @@ import { ChevronIcon } from './icons';
 import { useFileActions } from './Media';
 import { BandButton } from '@/components/ui/button';
 import { DialogHeader } from '@/components/ui/dialog';
-import { ListRow } from '@/components/ui/item';
+import { Item } from '@/components/ui/item';
 import { overlayLayer } from '@/components/ui/layers';
 import { Text } from '@/components/ui/text';
 import { useStickyOverlay } from '../lib/sticky-overlay';
@@ -604,8 +604,8 @@ export const DocOverlay = memo(function DocOverlay({
         >
           {cuts.map((cut, at) => (
             <li key={`${cut.iteration_id ?? 'iter'}-${cut.index}`}>
-              <ListRow
-                isFramed
+              <Item
+                variant="outline"
                 onClick={() => {
                   onPick?.(at);
                   setHistory(false);
@@ -624,7 +624,7 @@ export const DocOverlay = memo(function DocOverlay({
                     {at === shownAt ? 'reading' : 'latest'}
                   </span>
                 ) : null}
-              </ListRow>
+              </Item>
             </li>
           ))}
         </ul>
@@ -722,7 +722,7 @@ export const DocPreview = memo(function DocPreview({
     <>
       {/* The row IS the control, so the whole line is the target a finger gets:
           `ListRow` is the app's one pressable row and owns that box. */}
-      <ListRow onClick={open} title={name} aria-label={`Open ${name}`}>
+      <Item onClick={open} title={name} aria-label={`Open ${name}`}>
         <span className="shrink-0 border border-edge-strong px-1.5 text-chip text-warn">
           {docKindLabel(mime, name)}
         </span>
@@ -736,7 +736,7 @@ export const DocPreview = memo(function DocPreview({
           <span className="shrink-0 font-mono text-chip text-footer-muted">{sizeLabel}</span>
         ) : null}
         <ChevronIcon className="size-3 shrink-0 text-footer-muted opacity-70" />
-      </ListRow>
+      </Item>
       {/* The opened document is a SCREEN, not a part of the transcript: it is
           portalled out of the turn, so the composer strip the session screen pins
           to the bottom cannot paint on top of it — into the viewport-pinned shell

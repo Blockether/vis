@@ -30,9 +30,9 @@ import { onWake } from '../../lib/wake';
 import { SettingsChoiceDisclosure, SettingsChoiceGroup, SettingsDisclosure } from './SettingsSection';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Fold } from '@/components/ui/collapsible';
+import { CollapsibleContent } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
-import { ChoiceCell, ConfirmRow } from '@/components/ui/item';
+import { ItemChoiceCell, ItemConfirm } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
 import { SwipeActions } from '../../components/SwipeActions';
 import { FormLabel, SettingsPanel } from './SettingsLayout';
@@ -365,12 +365,12 @@ export function VoicesPanel({
         )}
 
         {voices.length > 0 && (
-          <ChoiceCell
+          <ItemChoiceCell
             className="w-full"
             isLeaf
             title="Engine default"
             sub="whatever this machine picks"
-            isSelected={prefs?.gatewayVoice == null}
+            selected={prefs?.gatewayVoice == null}
             onClick={() => void chooseVoice(null)}
           />
         )}
@@ -447,7 +447,7 @@ export function VoicesPanel({
                     : []
                 }
               >
-                <ChoiceCell
+                <ItemChoiceCell
                   className="w-full min-w-0"
                   isLeaf
                   title={name}
@@ -457,7 +457,7 @@ export function VoicesPanel({
                   ]
                     .filter(Boolean)
                     .join(' · ')}
-                  isSelected={prefs?.gatewayVoice === voice.id}
+                  selected={prefs?.gatewayVoice === voice.id}
                   showSelectionMark={!model || model.status === 'ready'}
                   leadingAction={leadingAction}
                   disabled={!!model && model.status !== 'ready'}
@@ -496,7 +496,7 @@ export function VoicesPanel({
                       </a>
                     )}
                   </div>
-                  <ConfirmRow
+                  <ItemConfirm
                     question={`Accept ${voice.license ?? 'these terms'} and download ${voice.label ?? voice.id}?`}
                     confirmLabel="Accept and download"
                     isBusy={pending === `install:${voice.id}`}
@@ -506,7 +506,7 @@ export function VoicesPanel({
                 </div>
               )}
               {confirming === voice.id && (
-                <ConfirmRow
+                <ItemConfirm
                   question={`Forget ${voice.label ?? voice.id}?`}
                   confirmLabel="Forget"
                   isBusy={pending === voice.id}
@@ -1065,17 +1065,17 @@ export function SpeechEnginesPanel({
             aria-controls="speech-asr-engines"
             onClick={() => setOpen((current) => (current === 'asr' ? null : 'asr'))}
           />
-          <Fold isOpen={open === 'asr'} id="speech-asr-engines" className="border-t border-edge-strong">
+          <CollapsibleContent open={open === 'asr'} id="speech-asr-engines" className="border-t border-edge-strong">
             {asrEngines.length > 0 ? (
               <div className="grid grid-cols-1 gap-px bg-edge">
                 {asrEngines.map((engine) => {
                   const reading = listening[engine.id] ?? null;
                   return (
                     <div key={engine.id} className="grid bg-input">
-                      <ChoiceCell
+                      <ItemChoiceCell
                         title={gatewayEngineLabel(engine)}
                         sub={engineWord(reading)}
-                        isSelected={engine.id === asrEngine}
+                        selected={engine.id === asrEngine}
                         isLeaf
                         onClick={() => void choose('asr', engine.id)}
                       />
@@ -1102,7 +1102,7 @@ export function SpeechEnginesPanel({
                 />
               </>
             )}
-          </Fold>
+          </CollapsibleContent>
         </div>
 
         <div>
@@ -1113,7 +1113,7 @@ export function SpeechEnginesPanel({
             aria-controls="speech-tts-engines"
             onClick={() => setOpen((current) => (current === 'tts' ? null : 'tts'))}
           />
-          <Fold isOpen={open === 'tts'} id="speech-tts-engines" className="border-t border-edge-strong">
+          <CollapsibleContent open={open === 'tts'} id="speech-tts-engines" className="border-t border-edge-strong">
             <section role="group" aria-label="TTS engines" className="min-w-0">
               <div className="grid grid-cols-1 divide-y divide-edge">
                 <div data-speech-engine="device" className="grid bg-input">
@@ -1126,7 +1126,7 @@ export function SpeechEnginesPanel({
                     onSelect={() => void choose('tts', null)}
                     onToggle={() => toggleTtsSettings('device')}
                   />
-                  <Fold isOpen={openTtsSettings.has('device')} id="speech-tts-settings-device" className="grid">
+                  <CollapsibleContent open={openTtsSettings.has('device')} id="speech-tts-settings-device" className="grid">
                     {voices === null && (
                       <div className="border-t border-edge-strong px-3 py-4 sm:px-4">
                         <Text as="p" variant="description">
@@ -1144,10 +1144,10 @@ export function SpeechEnginesPanel({
                     {voices !== null && voices.length > 0 && (
                       <SettingsChoiceGroup label="Voices" isNested>
                         <div className="grid grid-cols-1 gap-px bg-edge">
-                          <ChoiceCell
+                          <ItemChoiceCell
                             title="System default"
                             sub="the voice this device prefers"
-                            isSelected={prefs.deviceVoice === null}
+                            selected={prefs.deviceVoice === null}
                             isLeaf
                             leadingAction={{
                               label:
@@ -1172,13 +1172,13 @@ export function SpeechEnginesPanel({
                           {deviceList.map((voice) => {
                             const isPlaying = playingDeviceVoice === voice.id;
                             return (
-                              <ChoiceCell
+                              <ItemChoiceCell
                                 key={voice.id}
                                 title={voice.label}
                                 sub={[voice.language, voice.isDefault ? 'device default' : null]
                                   .filter(Boolean)
                                   .join(' · ')}
-                                isSelected={prefs.deviceVoice === voice.id}
+                                selected={prefs.deviceVoice === voice.id}
                                 isLeaf
                                 leadingAction={{
                                   label: isPlaying
@@ -1213,11 +1213,11 @@ export function SpeechEnginesPanel({
                     <SettingsChoiceGroup label="Speech rate" isNested>
                       <div className="grid grid-cols-3 gap-px bg-edge">
                         {SPEECH_RATES.map((rate) => (
-                          <ChoiceCell
+                          <ItemChoiceCell
                             key={rate}
                             title={`${rate}×`}
                             sub={SPEECH_RATE_WORDS[String(rate)] ?? 'speed'}
-                            isSelected={prefs.rate === rate}
+                            selected={prefs.rate === rate}
                             onClick={() => void chooseDeviceSetting(() => setSpeechRate(rate))}
                           />
                         ))}
@@ -1231,7 +1231,7 @@ export function SpeechEnginesPanel({
                         onPrepare={() => undefined}
                       />
                     )}
-                  </Fold>
+                  </CollapsibleContent>
                 </div>
                 {ttsEngines.map((engine) => {
                   const reading = speaking[engine.id] ?? null;
@@ -1249,7 +1249,7 @@ export function SpeechEnginesPanel({
                         onSelect={() => void choose('tts', engine.id)}
                         onToggle={() => toggleTtsSettings(engine.id)}
                       />
-                      <Fold isOpen={isSettingsOpen} id={settingsId} className="grid">
+                      <CollapsibleContent open={isSettingsOpen} id={settingsId} className="grid">
                         <EngineProblem
                           engineName={gatewayEngineName(engine)}
                           reading={reading}
@@ -1266,13 +1266,13 @@ export function SpeechEnginesPanel({
                             onChange={onChange}
                           />
                         )}
-                      </Fold>
+                      </CollapsibleContent>
                     </div>
                   );
                 })}
               </div>
             </section>
-          </Fold>
+          </CollapsibleContent>
         </div>
       </div>
     </SettingsPanel>

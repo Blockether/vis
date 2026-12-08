@@ -20,8 +20,8 @@ import {
 } from '../lib/automations';
 import { Alert } from '@/components/ui/alert';
 import { Button, IconButton, MetaButton } from '@/components/ui/button';
-import { CopyChip } from '@/components/ui/copy-button';
-import { ConfirmRow, ListRow } from '@/components/ui/item';
+import { CopyButton } from '@/components/ui/copy-button';
+import { ItemConfirm, Item } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
 import {
   AutomationsIcon,
@@ -210,7 +210,7 @@ export function AutomationsWorkspace({
           {list?.automations.map((automation) => (
             // The row opens the details. Edit opens the form at once.
             <div key={automation.id} className="flex items-center pr-2">
-              <ListRow
+              <Item
                 className="min-w-0 flex-1"
                 disabled={busy}
                 onClick={() => open(automation.id)}
@@ -224,7 +224,7 @@ export function AutomationsWorkspace({
                     {automationSummary(automation)}
                   </Text>
                 </span>
-              </ListRow>
+              </Item>
               {/* The extension owns the definition, so the row has no Edit. */}
               {!automation.owner && (
                 <IconButton
@@ -421,7 +421,7 @@ function AutomationDetail({
               <code className="min-w-0 flex-1 select-all break-all font-mono text-body text-white">
                 {secret.secret}
               </code>
-              <CopyChip value={secret.secret} label={`Copy ${secret.kind} secret`} />
+              <CopyButton value={secret.secret} label={`Copy ${secret.kind} secret`} />
             </div>
             <Button variant="secondary" onClick={() => setSecret(null)}>
               Hide secret
@@ -449,7 +449,7 @@ function AutomationDetail({
             <Fact label="Webhook">
               <span className="flex items-start gap-2">
                 <span className="min-w-0 flex-1 break-all">{webhookUrl}</span>
-                <CopyChip value={webhookUrl} label="Copy webhook address" />
+                <CopyButton value={webhookUrl} label="Copy webhook address" />
               </span>
             </Fact>
           )}
@@ -519,7 +519,7 @@ function AutomationDetail({
         </section>
         {owner &&
           (isDeleteAsked ? (
-            <ConfirmRow
+            <ItemConfirm
               question={`Delete ${automation.name}?`}
               cost={`The automation comes back when the extension ${owner.extension} loads again. Pause it to stop its runs.`}
               keepLabel="Keep automation"

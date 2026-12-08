@@ -19,8 +19,8 @@ import { axisLabel, axisMarks, formatDuration as formatAgentTime } from '../lib/
 export { axisMarks, formatAgentTime };
 import { Markdown } from './ChatContent';
 import { ChevronIcon, MARK_NUDGE, TimelineIcon } from './icons';
-import { Fold } from '@/components/ui/collapsible';
 import { Tooltip } from '@/components/ui/tooltip';
+import { CollapsibleContent } from '@/components/ui/collapsible';
 
 /** The roles of the agents contract, in its order. A role is a label: it sets no limit. */
 export const ROLES: readonly { const: string; title: string }[] = agentsSchema.$defs.role.oneOf;
@@ -880,9 +880,9 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
           <TeamLine agents={rows} clock={clock} action={toggle} labelId={line} />
         </span>
       </div>
-      <Fold id={body} isOpen={isOpen} className="border-t border-edge-strong px-3 sm:px-0">
+      <CollapsibleContent id={body} open={isOpen} className="border-t border-edge-strong px-3 sm:px-0">
         {table}
-      </Fold>
+      </CollapsibleContent>
     </section>
   ) : table;
 }

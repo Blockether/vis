@@ -5,8 +5,8 @@
 
 import { useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { CloseButton } from '@/components/ui/button';
-import { Disclosure, Fold } from '@/components/ui/collapsible';
-import { Chip } from '@/components/ui/toggle';
+import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
+import { Toggle } from '@/components/ui/toggle';
 import { ResizeEdge } from './ResizeEdge';
 import { clampWidth, useChosenWidth } from '../lib/chosen-width';
 import { LiveView, ToneMark, runSummary, runTone } from './LiveView';
@@ -65,10 +65,10 @@ export function LiveViewList({
           <li key={view.id} className="min-w-0 border-b border-edge px-3" data-live-view={view.id}>
             <span className="flex min-w-0 items-center gap-2">
               <ToneMark tone={runTone(view.nodes)} />
-              <Disclosure
+              <CollapsibleTrigger
                 className="min-w-0 flex-1"
-                isOpen={isOpen}
-                tone="branch"
+                open={isOpen}
+                variant="branch"
                 inlineChevron
                 aria-label={view.title}
                 tally={
@@ -79,12 +79,12 @@ export function LiveViewList({
                 onClick={() => toggle(view.id)}
               >
                 <span className="min-w-0 truncate text-body font-semibold text-white">{view.title}</span>
-              </Disclosure>
+              </CollapsibleTrigger>
             </span>
             <div className="-mx-3 min-w-0">
-              <Fold isOpen={isOpen} className="pb-2">
+              <CollapsibleContent open={isOpen} className="pb-2">
                 <LiveView views={[view]} client={client} sid={sid} inPanel />
-              </Fold>
+              </CollapsibleContent>
             </div>
           </li>
         );
@@ -140,18 +140,18 @@ export function LivePanel({
             {owners.map((owner) => {
               const isSelected = owner === current;
               return (
-                <Chip
+                <Toggle
                   key={owner}
                   role="tab"
                   data-owner={owner}
-                  isOn={isSelected}
+                  pressed={isSelected}
                   aria-pressed={undefined}
                   aria-selected={isSelected}
                   tabIndex={isSelected ? 0 : -1}
                   onClick={() => setTab(owner)}
                 >
                   {owner}
-                </Chip>
+                </Toggle>
               );
             })}
           </div>

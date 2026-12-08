@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { CopyChip } from '@/components/ui/copy-button';
+import { CopyButton } from '@/components/ui/copy-button';
 
 afterEach(() => {
   cleanup();
@@ -33,7 +33,7 @@ it('starts async clipboard writing inside the press and waits for the complete v
   const toggle = vi.fn();
   render(
     <div onClick={toggle}>
-      <CopyChip value={value} label="Copy activity" edge />
+      <CopyButton value={value} label="Copy activity" variant="edge" />
     </div>,
   );
   expect(value).not.toHaveBeenCalled();
@@ -61,7 +61,7 @@ it('reports a failed load and retries without copying partial text', async () =>
     .mockRejectedValueOnce(new Error('Reconnect to copy activity.'))
     .mockResolvedValueOnce('Complete activity');
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
-  render(<CopyChip value={value} label="Copy activity" />);
+  render(<CopyButton value={value} label="Copy activity" />);
   fireEvent.click(screen.getByRole('button', { name: 'Copy activity' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Reconnect to copy activity.');
   expect(writeText).not.toHaveBeenCalled();
@@ -81,7 +81,7 @@ it('aborts pending copy on unmount and never writes stale data', async () => {
   );
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
-  const view = render(<CopyChip value={value} label="Copy activity" />);
+  const view = render(<CopyButton value={value} label="Copy activity" />);
   fireEvent.click(screen.getByRole('button', { name: 'Copy activity' }));
   await waitFor(() => expect(value).toHaveBeenCalledTimes(1));
   view.unmount();
@@ -112,7 +112,7 @@ it.each(['write', 'item'])(
       throw new Error('Clipboard access denied.');
     });
     vi.stubGlobal('navigator', { ...navigator, clipboard: { write } });
-    render(<CopyChip value={value} label="Copy activity" />);
+    render(<CopyButton value={value} label="Copy activity" />);
     fireEvent.click(screen.getByRole('button', { name: 'Copy activity' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Clipboard access denied.');
     expect(value.mock.calls[0][0].aborted).toBe(true);

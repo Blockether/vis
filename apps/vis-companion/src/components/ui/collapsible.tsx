@@ -1,142 +1,89 @@
+import { Slot, Slottable } from '@radix-ui/react-slot';
 import {
+  forwardRef,
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
   type ButtonHTMLAttributes,
+  type HTMLAttributes,
   type ReactNode,
 } from 'react';
+import { cn } from '@/lib/utils';
 import { ChevronIcon } from '../icons';
-import { BAND_NAME } from './classes';
+import { collapsibleTriggerVariants } from './collapsible-variants';
 
 /**
- * A TRACE ROW YOU EXPAND, and there is only one of it.
- *
- * A tool step's header, the THINKING band and an attachment rail's summary all
- * ask the same question — "show me the rest of this" — and each spelled its own
- * answer: three chevrons (one of them a rotated `›`), three heights, three
- * hovers, and only two of them tagged `data-disclosure-toggle`, which is what
- * the transcript uses to keep the scroll anchored when a row opens.
- *
- * `tone` is the ink of the thing it opens, because that is the only difference —
- * ink INCLUDING the slant: the reasoning a thinking band opens is set in italic,
- * so that band's own name is italic, and bold with it. Its size is the size of
- * `BandLabel`: THINKING, CODE and ACTIVITY head one trace at one text size, as the
- * TUI paints all three through the same bold band label.
- *
- * `chronology` is the odd one because what it opens is not a band at all: it is
- * one step of a run, a sentence in the transcript's own result ink, so the row
- * keeps the weight it is read at and only the chevron says it opens.
- *
- * A `caption` also stops at its own words (`w-auto`): every other tone fills the row
- * it shares, but a caption owns the space above a block, and a press target running
- * the whole width of that block would open the text from empty paper.
- * `caption` is the name of a block that stands OUTSIDE it, over its top-left
- * corner: caps at chip size in hint ink, the caption this app already writes over
- * a field. A framed transport is the loud thing on that row, so its own name steps
- * off the frame instead of competing inside it.
- *
- * Execution and Thinking rows keep the chevron immediately after the NAME, never in a
- * reserved leading column and never at a row edge: what the row adds to that name — a
- * count, a summary, an elapsed time — follows the chevron in `tally`, so the mark that
- * opens the row stands where its words begin. Execution bands are 36px on touch, with
- * invisible reach to 44px, and 28px with a pointer.
- * Compact operation rows use a 24px face with invisible reach to those targets.
- * Place compact rows in an isolated container: the reach stays behind visible
- * controls and content, so adjacent rows never intercept each other's faces.
- * Other bands retain their existing 32px / 24px rhythm.
+ * The transcript uses `data-disclosure-toggle` to hold scroll position when a row opens.
+ * Execution and thinking put the chevron after the name and before the tally.
+ * A caption opens from its own words. The other triggers fill the row.
+ * Put small operation rows in an isolated container so the extra touch area
+ * stays behind visible controls.
  */
-export function Disclosure({
-  isOpen,
-  tone = 'muted',
-  bleed = false,
-  inlineChevron = false,
-  alignsWithMarks = false,
-  tally,
-  density = 'default',
-  className = '',
-  children,
-  ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & {
-  isOpen: boolean;
-  tone?: 'step' | 'thinking' | 'muted' | 'caption' | 'branch' | 'chronology' | 'execution';
-  /**
-   * Gives the row's own gutter back: the chevron lines its ink up with the card's
-   * leading edge while the press target keeps the padding a finger needs. It is
-   * the row's spacing, so it belongs to the row rather than to a `-ml-2 px-2`
-   * pair spelled at a call site, where the two halves can drift apart.
-   *
-   * The paper reaches LEFT and stays flush RIGHT, so the width grows back exactly
-   * what the margin took: a fill that began at the chevron's own ink read as a
-   * row with nothing in front of it, and one that then stopped eight pixels short
-   * of the column it sits in read as a row missing its last eight pixels.
-   */
+export const CollapsibleTrigger = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement> & {
+  asChild?: boolean;
+  open: boolean;
+  onOpenChange?: (open: boolean) => void;
+  variant?: 'step' | 'thinking' | 'muted' | 'caption' | 'branch' | 'chronology' | 'execution';
+  size?: 'default' | 'sm' | 'lg';
+  /** Keep the chevron on the leading edge and the target flush on the trailing edge. */
   bleed?: boolean;
-  /** Keep the chevron immediately after the label, not at either row edge. */
+  /** Put the chevron after the label. */
   inlineChevron?: boolean;
-  /**
-   * Puts the label on the words column of rows that start with a 12px mark and an 8px
-   * gap. The chevron then keeps that 20px step, not its own 18px step, so a live table
-   * can show heads and rows in one column.
-   */
+  /** Align the label with rows that start with a 12px mark and 8px gap. */
   alignsWithMarks?: boolean;
-  /** Optional metadata after the chevron, so hiding it never shifts the label or icon. */
+  /** Metadata after the chevron. */
   tally?: ReactNode;
-  /** Compact operation rows or comfortable 44px touch / 28px mouse controls. */
-  density?: 'default' | 'compact' | 'comfortable';
-}) {
-  const ink =
-    tone === 'step'
-      ? `${BAND_NAME} text-white enabled:hover:text-accent-ink`
-      : tone === 'thinking'
-        ? 'font-bold italic tracking-[0.07em] text-thinking enabled:hover:text-dialog-hint-key'
-        : tone === 'caption'
-          ? 'uppercase tracking-[0.08em] text-dialog-hint enabled:hover:text-accent-ink'
-          : tone === 'branch'
-            ? 'font-bold text-white enabled:hover:text-accent-ink'
-            : tone === 'chronology' || tone === 'execution'
-              ? 'text-code-result enabled:hover:text-accent-ink'
-              : 'text-footer-muted enabled:hover:text-accent-ink';
-  const size =
-    density === 'compact'
-      ? 'relative min-h-6 text-ui mouse:text-meta after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:-inset-y-0.5'
-      : density === 'comfortable'
-        ? 'min-h-11 text-ui mouse:min-h-7'
-        : tone === 'execution'
-          ? 'relative min-h-9 text-ui mouse:min-h-7 after:absolute after:inset-x-0 after:-inset-y-1 after:-z-10 after:content-[""] mouse:after:inset-y-0'
-          : `min-h-8 mouse:min-h-6 ${tone === 'step' || tone === 'branch' || tone === 'thinking' ? 'text-ui' : 'text-chip'}`;
+}>(function CollapsibleTrigger({
+  asChild = false,
+  open,
+  onOpenChange,
+  variant = 'muted',
+  size,
+  bleed,
+  inlineChevron = false,
+  alignsWithMarks,
+  tally,
+  className,
+  children,
+  disabled,
+  onClick,
+  ...props
+}, ref) {
+  const Component = asChild ? Slot : 'button';
+  const trailingChevron = inlineChevron || variant === 'execution' || variant === 'thinking';
   return (
-    <button
-      type="button"
+    <Component
+      ref={ref}
+      type={asChild ? undefined : 'button'}
+      data-slot="collapsible-trigger"
       data-disclosure-toggle
-      aria-expanded={isOpen}
-      className={`flex min-w-0 cursor-pointer select-none items-center ${alignsWithMarks ? 'gap-2' : 'gap-1.5'} text-left font-mono ${size} transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 motion-reduce:transition-none ${tone === 'caption' ? 'w-auto' : bleed ? 'w-[calc(100%_+_0.5rem)]' : 'w-full'} ${bleed ? '-ml-2 px-2' : ''} ${ink} ${className}`}
+      aria-expanded={open}
+      disabled={disabled}
+      className={cn(collapsibleTriggerVariants({ variant, size, bleed, alignsWithMarks }), className)}
+      onClick={(event) => {
+        onClick?.(event);
+        if (!event.defaultPrevented && !disabled) onOpenChange?.(!open);
+      }}
       {...props}
     >
-      {!inlineChevron && tone !== 'execution' && tone !== 'thinking' && (
-        <ChevronIcon open={isOpen} className="size-3 shrink-0 opacity-70" />
-      )}
-      {children}
-      {(inlineChevron || tone === 'execution' || tone === 'thinking') && (
-        <ChevronIcon open={isOpen} className="size-3 shrink-0" />
-      )}
+      {!trailingChevron && <ChevronIcon open={open} className="size-3 shrink-0 opacity-70" />}
+      {asChild ? <Slottable>{children}</Slottable> : children}
+      {trailingChevron && <ChevronIcon open={open} className="size-3 shrink-0" />}
       {tally}
-    </button>
+    </Component>
   );
-}
+});
+CollapsibleTrigger.displayName = 'CollapsibleTrigger';
 
 /**
- * THE ONE MOTION OF A FOLD. A chevron's body grows from its top and shrinks back, so a
- * press shows motion, not a jump. The body mounts at its open and leaves when the close
- * motion ends; while it closes it is inert. `isKept` holds a closed body mounted and
- * hides it at once: a machine that goes offline keeps its running sign-in. `onOpened`
- * runs when the open motion ends.
- *
- * The height is an animation, not a transition of the layout, so rows that arrive while
- * it runs (a project's first page, a team's agents) cannot make it jump: the motion turns
- * toward the new height from where it stands. Rows that arrive within `FOLD_SETTLE_MS` of
- * the open grow the same way. Later growth, such as streamed output, is not delayed.
+ * The content mounts when it opens and leaves when the close animation ends.
+ * It is inert during close. Kept content hides at once. This keeps a sign-in
+ * running when a machine goes offline. The open callback runs after the motion.
+ * A resize during opening or the settle window starts from the visible height.
+ * Later growth, such as streamed output, appears at once.
  */
 const FOLD_MS = 200;
 
@@ -144,17 +91,20 @@ const FOLD_EASE = 'cubic-bezier(0.22,0.61,0.36,1)';
 
 const FOLD_SETTLE_MS = 1000;
 
-export function Fold({ isOpen, id, isKept = false, className = '', onOpened, children }: {
-  isOpen: boolean; id?: string; isKept?: boolean; className?: string; onOpened?: () => void;
+export const CollapsibleContent = forwardRef<HTMLDivElement, Omit<HTMLAttributes<HTMLDivElement>, 'children'> & {
+  open: boolean;
+  isKept?: boolean;
+  onOpened?: () => void;
   /** A function renders only while the body is mounted. */
   children: ReactNode | (() => ReactNode);
-}) {
+}>(function CollapsibleContent({ open, isKept = false, className = '', onOpened, children, ...props }, forwardedRef) {
   const ref = useRef<HTMLDivElement>(null);
+  useImperativeHandle(forwardedRef, () => ref.current as HTMLDivElement, []);
   const bodyRef = useRef<HTMLDivElement>(null);
   const motion = useRef<Animation | null>(null);
-  const wasOpen = useRef(isOpen);
-  const [isMounted, setMounted] = useState(isOpen);
-  if (isOpen && !isMounted) setMounted(true);
+  const wasOpen = useRef(open);
+  const [isMounted, setMounted] = useState(open);
+  if (open && !isMounted) setMounted(true);
   // The latest callback, so a new one each render does not restart the motion or its window.
   const opened = useRef(onOpened);
   useLayoutEffect(() => {
@@ -186,20 +136,20 @@ export function Fold({ isOpen, id, isKept = false, className = '', onOpened, chi
   useLayoutEffect(() => {
     const fold = ref.current;
     const body = bodyRef.current;
-    if (!fold || !body || wasOpen.current === isOpen) return;
-    wasOpen.current = isOpen;
+    if (!fold || !body || wasOpen.current === open) return;
+    wasOpen.current = open;
     const full = body.getBoundingClientRect().height;
     // A running motion holds the height on screen; without one, the fold was at rest.
-    const from = motion.current ? fold.getBoundingClientRect().height : isOpen ? 0 : full;
-    if (!move(from, isOpen ? full : 0, isOpen)) {
-      if (isOpen) opened.current?.();
+    const from = motion.current ? fold.getBoundingClientRect().height : open ? 0 : full;
+    if (!move(from, open ? full : 0, open)) {
+      if (open) opened.current?.();
       else setMounted(false);
     }
-  }, [isOpen, move]);
+  }, [open, move]);
   useEffect(() => {
     const fold = ref.current;
     const body = bodyRef.current;
-    if (!isOpen || !fold || !body || typeof ResizeObserver === 'undefined') return;
+    if (!open || !fold || !body || typeof ResizeObserver === 'undefined') return;
     const openedAt = performance.now();
     let height = body.getBoundingClientRect().height;
     const observer = new ResizeObserver(() => {
@@ -212,19 +162,21 @@ export function Fold({ isOpen, id, isKept = false, className = '', onOpened, chi
     });
     observer.observe(body);
     return () => observer.disconnect();
-  }, [isOpen, move]);
+  }, [open, move]);
   const isShown = isMounted || isKept;
   return (
     <div
       ref={ref}
-      id={id}
-      aria-hidden={!isOpen}
-      inert={!isOpen}
-      hidden={!isOpen && isKept}
-      // `clip`, not `hidden`: a sticky heading inside still sticks to the page's scroller.
-      className={`overflow-clip ${isOpen ? '' : 'h-0'}`}
+      data-slot="collapsible-content"
+      aria-hidden={!open}
+      inert={!open}
+      hidden={!open && isKept}
+      // Clipping lets sticky headings use the page scroller.
+      className={cn('overflow-clip', !open && 'h-0')}
+      {...props}
     >
       <div ref={bodyRef} className={className}>{isShown && (typeof children === 'function' ? children() : children)}</div>
     </div>
   );
-}
+});
+CollapsibleContent.displayName = 'CollapsibleContent';

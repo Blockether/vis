@@ -15,9 +15,9 @@ import { openExternalUrl } from '../lib/desktop';
 import { useClock } from '../lib/clock';
 import { Alert } from '@/components/ui/alert';
 import { Button, IconButton, MetaButton } from '@/components/ui/button';
-import { Fold } from '@/components/ui/collapsible';
+import { CollapsibleContent } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
-import { ConfirmRow, ListRow } from '@/components/ui/item';
+import { ItemConfirm, Item } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
 import {
   AccountKeyIcon,
@@ -1280,10 +1280,10 @@ export function AddProviderPicker({ auth, onClose }: { auth: ProviderAuth; onClo
         {presets.map((preset) => {
           const adding = pending === `add:${preset.id}`;
           return (
-            <ListRow
+            <Item
               key={preset.id}
-              isFramed
-              density="compact"
+              variant="outline"
+              size="sm"
               disabled={adding}
               onClick={() => {
                 if (preset.is_local) {
@@ -1306,7 +1306,7 @@ export function AddProviderPicker({ auth, onClose }: { auth: ProviderAuth; onClo
                   {adding ? 'Adding…' : presetHint(preset)}
                 </Text>
               </span>
-            </ListRow>
+            </Item>
           );
         })}
       </div>
@@ -1549,7 +1549,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
             // What removing COSTS, inside the frame that asks it: the daemon runs
             // the provider's own logout AND drops its config entry, so this is the
             // sign-out too, for every device on that machine.
-            <ConfirmRow
+            <ItemConfirm
               key={provider.id}
               question={`Remove ${provider.label}?`}
               cost="This removes the provider from the gateway for all paired devices."
@@ -1647,9 +1647,9 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
               }
             >
               <div className="min-w-0">
-                <ListRow
+                <Item
                   ref={provider.id === focusId ? focusRef : undefined}
-                  isSelected={provider.id === focusId}
+                  selected={provider.id === focusId}
                   aria-current={provider.id === focusId || undefined}
                   className="min-w-0 gap-3"
                   aria-expanded={authed ? isOpen : undefined}
@@ -1675,10 +1675,10 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
                     mark={authed ? (mark ?? '') : null}
                     isOpen={authed ? isOpen : undefined}
                   />
-                </ListRow>
+                </Item>
               </div>
             </SwipeActions>
-            <Fold isOpen={isOpen} id={panelId}>
+            <CollapsibleContent open={isOpen} id={panelId}>
               <div
                 role="region"
                 aria-label={`${provider.label} limits`}
@@ -1709,7 +1709,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
                   />
                 )}
               </div>
-            </Fold>
+            </CollapsibleContent>
             <ProviderNotice auth={auth} provider={provider} />
           </div>
         );

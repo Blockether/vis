@@ -18,8 +18,8 @@ import { DataTable, parseCsv } from './DataTable';
 import { ChevronIcon } from './icons';
 import { MediaShareButton } from './Media';
 import { TextBody } from './TextArtifact';
-import { Fold } from '@/components/ui/collapsible';
-import { ListRow } from '@/components/ui/item';
+import { CollapsibleContent } from '@/components/ui/collapsible';
+import { Item } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
 
 const TEXT_EXTENSIONS = new Set([
@@ -197,9 +197,9 @@ export function ZipArchive({ blob, name }: { blob: Blob; name: string }) {
           return (
             <li key={`${entry.offset}:${entry.name}`} className="border-b border-edge">
               <div className="flex items-center gap-2 pr-3 sm:pr-4">
-                <ListRow
-                  density="compact"
-                  isSelected={isOpen}
+                <Item
+                  size="sm"
+                  selected={isOpen}
                   aria-expanded={isOpen}
                   className="min-w-0 flex-1"
                   onClick={() => setSelected(isOpen ? null : entry.name)}
@@ -211,7 +211,7 @@ export function ZipArchive({ blob, name }: { blob: Blob; name: string }) {
                       {entry.encrypted ? 'encrypted' : attachmentBytes(entry.size)}
                     </span>
                   </span>
-                </ListRow>
+                </Item>
                 {canExtractZipEntry(entry) ? (
                   <MediaShareButton
                     name={entry.name.split('/').pop() || entry.name}
@@ -220,7 +220,7 @@ export function ZipArchive({ blob, name }: { blob: Blob; name: string }) {
                   />
                 ) : null}
               </div>
-              <Fold isOpen={isOpen}>{() => <EntryPreview buffer={archive.buffer} entry={entry} />}</Fold>
+              <CollapsibleContent open={isOpen}>{() => <EntryPreview buffer={archive.buffer} entry={entry} />}</CollapsibleContent>
             </li>
           );
         })}

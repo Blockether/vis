@@ -1,0 +1,28 @@
+import { cva } from 'class-variance-authority';
+import { iconControlClass } from './classes';
+
+// CopyChip: edge uses the edge variant. Default size stays default and compact uses sm.
+export const copyEdgeClass = [
+  iconControlClass,
+  'grid h-auto w-8 shrink-0 self-stretch items-center justify-items-end bg-transparent text-dialog-hint transition-colors duration-150 enabled:hover:text-white pl-0 pr-3 -mr-3 after:absolute after:top-0 after:bottom-0 after:left-0 after:-right-3 after:content-[""] motion-reduce:transition-none sm:w-9 sm:pl-0 sm:pr-4 sm:-mr-4 sm:after:-right-2 mouse:h-auto mouse:w-7 mouse:after:content-none',
+];
+
+export const copyValueVariants = cva(
+  'relative inline-flex h-8 items-center justify-center gap-1 rounded-none border px-2 text-center font-mono text-ui transition-colors duration-150 after:absolute after:inset-x-0 after:-top-[7px] after:-bottom-[7px] after:content-[""] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 motion-reduce:transition-none mouse:h-7 mouse:text-meta mouse:after:content-none',
+  {
+    variants: {
+      size: {
+        default: 'min-w-[6ch] bg-button text-button-foreground',
+        sm: 'min-w-11 border-transparent bg-transparent mouse:min-w-7 sm:min-w-[6ch]',
+      },
+      status: { idle: '', copying: '', copied: '', error: '' },
+    },
+    compoundVariants: [
+      { size: 'default', status: ['idle', 'copying'], className: 'border-field-edge' },
+      { size: 'default', status: 'copied', className: 'border-ok' },
+      { size: 'default', status: 'error', className: 'border-err' },
+      { size: 'sm', status: ['idle', 'copying', 'error'], className: 'text-white enabled:hover:text-accent-ink' },
+      { size: 'sm', status: 'copied', className: 'text-ok' },
+    ],
+  },
+);

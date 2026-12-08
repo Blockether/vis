@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { canvasPngBlob } from '../lib/image-file';
-import { CopyChip } from '@/components/ui/copy-button';
+import { CopyButton } from '@/components/ui/copy-button';
 
 // A `mermaid` fence is a PICTURE, and both surfaces paint it as one: the TUI
 // ranks and draws the flowchart with box-drawing glyphs,
@@ -169,7 +169,7 @@ export const MermaidBlock = memo(function MermaidBlock({
         <div
           className={`absolute right-0 z-10 flex bg-code pr-2 ${compact ? 'top-0 mouse:top-0.5' : 'top-0.5 mouse:top-1'}`}
         >
-          <CopyChip
+          <CopyButton
             type="image/png"
             value={async () => {
               if (!block.current) throw new Error('The diagram is gone.');
@@ -177,7 +177,7 @@ export const MermaidBlock = memo(function MermaidBlock({
             }}
             label="Copy diagram as image"
           />
-          <CopyChip value={source} label="Copy diagram source" />
+          <CopyButton value={source} label="Copy diagram source" />
         </div>
       )}
       <div

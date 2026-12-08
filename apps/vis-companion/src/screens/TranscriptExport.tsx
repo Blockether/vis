@@ -14,7 +14,7 @@ import { TranscriptOutline } from '../components/TranscriptOutline';
 import { SyntaxCodeBlock } from '../components/ChatContent';
 import { ChevronIcon } from '../components/icons';
 import { BAND_EDGE_CLASS } from '@/components/ui/classes';
-import { Disclosure, Fold } from '@/components/ui/collapsible';
+import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { councilRequestContent } from '../lib/council-request';
 import type { GatewayClient } from '../lib/gateway';
 import {
@@ -172,22 +172,22 @@ function SessionTranscript({ data, client, top, onOpen }: {
           >
             <div className="mb-8">
               <section aria-label="Session metrics" className="border-b border-edge-strong">
-                <Disclosure tone="step" isOpen={showsMetrics} onClick={() => setShowsMetrics((open) => !open)}>
+                <CollapsibleTrigger variant="step" open={showsMetrics} onClick={() => setShowsMetrics((open) => !open)}>
                   Metrics
-                </Disclosure>
-                <Fold isOpen={showsMetrics}>{() => <SessionStatsPanel session={session} usage={data.usage} phase="ready" wide />}</Fold>
+                </CollapsibleTrigger>
+                <CollapsibleContent open={showsMetrics}>{() => <SessionStatsPanel session={session} usage={data.usage} phase="ready" wide />}</CollapsibleContent>
               </section>
               {failures.length > 0 && (
                 <section aria-label="Failed tools" className="border-b border-edge-strong">
-                  <Disclosure
-                    tone="step"
-                    isOpen={showsFailures}
+                  <CollapsibleTrigger
+                    variant="step"
+                    open={showsFailures}
                     onClick={() => setShowsFailures((open) => !open)}
                     tally={<span className="font-normal text-dialog-hint">{failures.length}</span>}
                   >
                     Failed tools
-                  </Disclosure>
-                  <Fold isOpen={showsFailures}>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent open={showsFailures}>
                     <ol className="divide-y divide-edge border-t border-edge-strong font-mono text-ui">
                       {failures.map((failure, index) => (
                         <li key={`${failure.scope}-${index}`} className="py-3">
@@ -207,7 +207,7 @@ function SessionTranscript({ data, client, top, onOpen }: {
                         </li>
                       ))}
                     </ol>
-                  </Fold>
+                  </CollapsibleContent>
                 </section>
               )}
             </div>

@@ -4,7 +4,7 @@ import { Alert } from '@/components/ui/alert';
 import { Button, CloseButton, IconButton } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
-import { ChoiceCell, ConfirmRow } from '@/components/ui/item';
+import { ItemChoiceCell, ItemConfirm } from '@/components/ui/item';
 import { Select } from '@/components/ui/select';
 import { TrashIcon } from '../components/icons';
 import { FormLabel } from './settings/SettingsLayout';
@@ -206,11 +206,11 @@ function TriggerFields({
         <>
           <Choices label={`${label} signature`}>
             {SIGNATURE_OPTIONS.map((option) => (
-              <ChoiceCell
+              <ItemChoiceCell
                 key={option.value}
                 title={option.label}
                 sub={option.hint}
-                isSelected={trigger.signature === option.value}
+                selected={trigger.signature === option.value}
                 disabled={busy}
                 onClick={() => onChange({ signature: option.value })}
               />
@@ -459,11 +459,11 @@ export function AutomationForm({
         {step.id === 'start' && first && (
           <Choices label="What starts it">
             {TRIGGER_CHOICES.map((choice) => (
-              <ChoiceCell
+              <ItemChoiceCell
                 key={choice.value}
                 title={choice.label}
                 sub={choice.hint}
-                isSelected={first.kind === choice.value}
+                selected={first.kind === choice.value}
                 disabled={busy || (choice.value === 'webhook' && webhookAt > 0)}
                 onClick={() => {
                   changeTrigger(0, { kind: choice.value });
@@ -551,11 +551,11 @@ export function AutomationForm({
           <>
             <Choices label="Session">
               {TARGET_OPTIONS.map((option) => (
-                <ChoiceCell
+                <ItemChoiceCell
                   key={option.value}
                   title={option.label}
                   sub={option.hint}
-                  isSelected={draft.target === option.value}
+                  selected={draft.target === option.value}
                   disabled={busy}
                   onClick={() => change({ target: option.value })}
                 />
@@ -590,11 +590,11 @@ export function AutomationForm({
           <>
             <Choices label="Model">
               {ANSWER_OPTIONS.map((option) => (
-                <ChoiceCell
+                <ItemChoiceCell
                   key={option.value}
                   title={option.label}
                   sub={option.hint}
-                  isSelected={draft.answer === option.value}
+                  selected={draft.answer === option.value}
                   disabled={busy}
                   onClick={() => change({ answer: option.value })}
                 />
@@ -675,7 +675,7 @@ export function AutomationForm({
         )}
         {input && automation && onDelete &&
           (isDeleteAsked ? (
-            <ConfirmRow
+            <ItemConfirm
               question={`Delete ${automation.name}?`}
               keepLabel="Keep automation"
               confirmLabel={busy ? 'Deleting...' : 'Delete'}
@@ -696,7 +696,7 @@ export function AutomationForm({
           ))}
       </div>
       {isCancelAsked ? (
-        <ConfirmRow
+        <ItemConfirm
           question={isNew ? 'Discard this automation?' : 'Discard your changes?'}
           keepLabel="Keep editing"
           confirmLabel="Discard"

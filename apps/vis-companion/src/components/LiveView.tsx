@@ -28,15 +28,15 @@ import {
 } from './ViewLayout';
 import { BandSlotContext } from '@/components/ui/band-slot';
 import { Button, ExecutionAction, TextButton } from '@/components/ui/button';
-import { Disclosure, Fold } from '@/components/ui/collapsible';
-import { CopyChip } from '@/components/ui/copy-button';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
+import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
+import { CopyButton } from '@/components/ui/copy-button';
 import { Input } from '@/components/ui/input';
-import { ChoiceRow, ListRow } from '@/components/ui/item';
+import { ItemChoice, Item } from '@/components/ui/item';
 import { KeyCap } from '@/components/ui/kbd';
 import { Spinner } from '@/components/ui/spinner';
 import { Text } from '@/components/ui/text';
-import { Chip } from '@/components/ui/toggle';
+import { Toggle } from '@/components/ui/toggle';
 import { InlineMarkdown } from './ChatContent';
 import { HumanInputFieldRow } from './HumanInputPrompt';
 import { AppCommandMenu, DiffNodeView, ThreadNodeView, type AppNodeActions } from './AppNodes';
@@ -409,7 +409,7 @@ function StatRow({ node }: { node: LiveStatNode }) {
               {stat.tone !== 'idle' && <span className="sr-only">{TONE_WORD[stat.tone]}</span>}
               {stat.value_text.length > LONG_VALUE && (
                 <span className="flex h-[1lh] shrink-0 items-center">
-                  <CopyChip value={stat.value_text} label={`Copy ${stat.label}`} />
+                  <CopyButton value={stat.value_text} label={`Copy ${stat.label}`} />
                 </span>
               )}
             </dd>
@@ -980,7 +980,7 @@ function LogRows({
           <Button type="submit" variant="secondary" density="panel">
             Search
           </Button>
-          <CopyChip
+          <CopyButton
             label="Copy"
             onError={setCopyError}
             value={async () =>
@@ -991,7 +991,7 @@ function LogRows({
             }
           >
             Copy
-          </CopyChip>
+          </CopyButton>
         </span>
       </form>
       {copyError && (
@@ -1271,9 +1271,9 @@ const LiveTableRow = memo(function LiveTableRow({
             under a thumb — its invisible slop still answers at 44px — and 32px under a
             pointer, the height the head and the parent rows beside it already keep. */}
         {isSelectable ? (
-          <ListRow
+          <Item
             inset="live-view"
-            density="compact"
+            size="sm"
             aria-pressed={isSelected}
             aria-label={`Select ${row.cells[0] || row.id}`}
           >
@@ -1290,7 +1290,7 @@ const LiveTableRow = memo(function LiveTableRow({
                 ))}
               <RowName row={row} />
             </span>
-          </ListRow>
+          </Item>
         ) : (
           <span className="flex min-w-[18ch] items-start gap-2 px-(--live-view-inset) py-1.5">
             <span className={`flex min-w-0 flex-1 items-start gap-2 ${mark}`}>
@@ -1407,9 +1407,9 @@ const LiveTableChunk = memo(function LiveTableChunk({
         return (
           <tr key={`group:${item.id}`}>
             <td className="px-(--live-view-inset) py-1" colSpan={span}>
-              <Disclosure
-                isOpen={item.isOpen}
-                tone="branch"
+              <CollapsibleTrigger
+                open={item.isOpen}
+                variant="branch"
                 alignsWithMarks
                 aria-label={item.label}
                 onClick={() => onToggleGroup(item.id)}
@@ -1424,7 +1424,7 @@ const LiveTableChunk = memo(function LiveTableChunk({
                 <span className="ml-auto shrink-0 pl-2 font-normal text-meta text-dialog-hint">
                   {held}
                 </span>
-              </Disclosure>
+              </CollapsibleTrigger>
             </td>
           </tr>
         );
@@ -1817,8 +1817,8 @@ function CardTile({
   const frame = 'block w-full min-w-0 space-y-1 border border-edge-strong px-3 py-2.5 text-left';
   if (!node.is_selectable) return <div className={frame}>{body}</div>;
   return (
-    <ChoiceRow
-      isOn={false}
+    <ItemChoice
+      checked={false}
       mark={null}
       variant="card"
       data-node-id={node.id}
@@ -1836,7 +1836,7 @@ function CardTile({
       }}
     >
       <span className="block space-y-1">{body}</span>
-    </ChoiceRow>
+    </ItemChoice>
   );
 }
 
@@ -1878,8 +1878,8 @@ function ActionButton({
   };
   if (node.is_selected !== undefined) {
     return (
-      <Chip
-        isOn={node.is_selected}
+      <Toggle
+        pressed={node.is_selected}
         data-node-id={node.id}
         aria-label={shortcut || isBare ? node.label : undefined}
         aria-keyshortcuts={shortcut ? ariaShortcut(shortcut.key) : undefined}
@@ -1891,7 +1891,7 @@ function ActionButton({
         {Icon && <Icon className="size-4" />}
         {!isBare && node.label}
         <NodeKey shortcut={shortcut} />
-      </Chip>
+      </Toggle>
     );
   }
   return (
@@ -2119,25 +2119,25 @@ function NodeCell({
       {isLiveInputNode(node) ? (
         <LiveInput node={node} presentation={presentation} isInline={compact} />
       ) : isDisclosure ? (
-        <Disclosure
+        <CollapsibleTrigger
           className="max-w-fit"
-          isOpen={isOpen}
-          tone="branch"
+          open={isOpen}
+          variant="branch"
           inlineChevron
-          density="comfortable"
+          size="lg"
           aria-label={label}
           aria-controls={isOpen ? contentId : undefined}
           onClick={() => presentation.toggle(node.id, !isOpen)}
           tally={<span className="font-normal text-ui text-dialog-hint">{node.total_lines} lines</span>}
         >
           <NodeLabel>{label}</NodeLabel>
-        </Disclosure>
+        </CollapsibleTrigger>
       ) : (
         node.label && node.type !== 'button' && node.type !== 'card' &&
         node.type !== 'diff' && node.type !== 'board' && <NodeLabel>{node.label}</NodeLabel>
       )}
       {node.type === 'log' && !isOpen && <LogErrors node={node} label={label} />}
-      {!isLiveInputNode(node) && (isDisclosure ? <Fold isOpen={isOpen}>{body}</Fold> : body)}
+      {!isLiveInputNode(node) && (isDisclosure ? <CollapsibleContent open={isOpen}>{body}</CollapsibleContent> : body)}
     </div>
   );
 }

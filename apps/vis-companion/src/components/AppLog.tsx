@@ -21,9 +21,9 @@ import { ChevronIcon, FullScreenIcon, LogIcon, MoreIcon } from './icons';
 import { Menu, MenuItem } from '@/components/ui/menu';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import { BandButton } from '@/components/ui/button';
-import { Fold } from '@/components/ui/collapsible';
-import { CopyChip } from '@/components/ui/copy-button';
-import { Chip } from '@/components/ui/toggle';
+import { CollapsibleContent } from '@/components/ui/collapsible';
+import { CopyButton } from '@/components/ui/copy-button';
+import { Toggle } from '@/components/ui/toggle';
 
 /** The ink of each level: errors and warnings stand out, debug steps back. */
 const LEVEL_INK: Record<LiveLogLevel, string> = {
@@ -156,7 +156,7 @@ function LogEntryRow({ entry }: { entry: LiveLogEntry }) {
             </span>
             {columns}
           </button>
-          <Fold isOpen={isOpen} id={detailId} className="mb-1 ml-5">
+          <CollapsibleContent open={isOpen} id={detailId} className="mb-1 ml-5">
             <pre
               tabIndex={0}
               aria-label={`Detail of ${entry.message}`}
@@ -164,7 +164,7 @@ function LogEntryRow({ entry }: { entry: LiveLogEntry }) {
             >
               {entry.detail}
             </pre>
-          </Fold>
+          </CollapsibleContent>
         </>
       ) : (
         <div className={ROW}>
@@ -201,13 +201,13 @@ export function AppLogPanel({
       <div className="flex flex-wrap items-center gap-1.5 px-3 py-2">
         <div role="group" aria-label="Filter log by level" className="flex flex-wrap gap-1.5">
           {APP_LOG_FILTERS.filter((one) => one === 'all' || counts[one] > 0).map((one) => (
-            <Chip key={one} isOn={one === active} onClick={() => setFilter(one)}>
+            <Toggle key={one} pressed={one === active} onClick={() => setFilter(one)}>
               {FILTER_WORDS[one]}
               <span className="font-normal tabular-nums">{counts[one]}</span>
-            </Chip>
+            </Toggle>
           ))}
         </div>
-        <CopyChip value={logText(shown)} label="Copy all" className="ml-auto" />
+        <CopyButton value={logText(shown)} label="Copy all" className="ml-auto" />
       </div>
       <ol
         aria-label="Log entries"

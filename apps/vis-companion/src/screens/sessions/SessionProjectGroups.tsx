@@ -53,7 +53,7 @@ import {
   UploadIcon,
 } from '../../components/icons';
 import { Button, IconButton, LoadMore, TextButton } from '@/components/ui/button';
-import { Fold } from '@/components/ui/collapsible';
+import { CollapsibleContent } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
 import { menuPosition, pointerAnchor, type AnchorBox, type MenuPosition } from '../../lib/anchored-menu';
 import {
@@ -2498,7 +2498,7 @@ export const ProjectGroup = memo(function ProjectGroup({
           </p>
         )}
         {/* Rows own their internal dividers; the wrapper closes the final session. */}
-        <Fold isOpen={paintsSets}>
+        <CollapsibleContent open={paintsSets}>
           <div
             ref={rowsRef}
             className="border-b border-edge bg-set-sessions"
@@ -2554,7 +2554,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                         }}
                         onCancelRename={() => setRenamingGroupId(null)}
                       />
-                      <Fold isOpen={isBandOpen}>{() => {
+                      <CollapsibleContent open={isBandOpen}>{() => {
                         const shelf = shelfRows(nestAgentSessions(held), shelfLimits[band.id] ?? SHELF_ROWS);
                         // The rows the gateway kept back are hidden as well.
                         const hidden = shelf.hidden + (filed.rest.get(band.id)?.sessions ?? 0);
@@ -2574,7 +2574,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                         </LoadMore>
                       )}
                         </>);
-                      }}</Fold>
+                      }}</CollapsibleContent>
                     </SessionDropArea>
                   );
                 })}
@@ -2617,7 +2617,7 @@ export const ProjectGroup = memo(function ProjectGroup({
               )}
             </SessionDropArea>
           </div>
-        </Fold>
+        </CollapsibleContent>
       </section>
       {settingsTarget && <ScopedSettingsDialog key={`${settingsTarget.scope}:${settingsTarget.target_id}`} client={getClient(conn)} target={settingsTarget} onClose={() => setSettingsTarget(null)} />}
       {menu && (

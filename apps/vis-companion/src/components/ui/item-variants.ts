@@ -1,0 +1,70 @@
+import { cva } from 'class-variance-authority';
+
+// ListRow: unframed uses default, framed uses outline. Regular uses default, compact uses sm.
+export const itemVariants = cva(
+  'flex w-full min-w-0 items-center gap-2 text-left transition-colors duration-150 enabled:hover:text-accent-ink enabled:active:bg-hover focus-visible:bg-hover focus-visible:outline-none disabled:cursor-default disabled:opacity-50 motion-reduce:transition-none',
+  {
+    variants: {
+      variant: { default: '', outline: 'border' },
+      size: {
+        default: 'min-h-12 py-2',
+        sm: 'relative min-h-9 py-0.5 after:absolute after:inset-x-0 after:-inset-y-1 after:content-[""] mouse:min-h-8 mouse:py-0 mouse:after:content-none',
+      },
+      inset: { regular: 'px-3 sm:px-4', 'live-view': 'px-(--live-view-inset)' },
+      selected: { true: 'bg-panel-2', false: '' },
+    },
+    compoundVariants: [
+      { variant: 'outline', selected: true, className: 'border-accent' },
+      { variant: 'outline', selected: false, className: 'border-edge-strong bg-panel' },
+    ],
+    defaultVariants: { variant: 'default', size: 'default', inset: 'regular', selected: false },
+  },
+);
+
+// ChoiceRow keeps its row, card and bare variants.
+export const itemChoiceVariants = cva(
+  'relative flex min-h-11 min-w-0 items-center gap-2 border text-left font-mono text-ui transition-colors duration-150 focus-visible:z-[2] focus-visible:border-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 disabled:cursor-not-allowed disabled:text-muted motion-reduce:transition-none mouse:min-h-7',
+  {
+    variants: {
+      variant: {
+        row: 'w-full px-2.5 py-1',
+        card: 'w-full px-3 py-2.5',
+        bare: '-ml-px w-fit max-w-full border-transparent py-1 text-white enabled:hover:text-accent-ink',
+      },
+      checked: { true: '', false: '' },
+    },
+    compoundVariants: [
+      { variant: ['row', 'card'], checked: true, className: 'z-[1] border-accent bg-hover text-accent-ink' },
+      { variant: ['row', 'card'], checked: false, className: 'border-field-edge bg-input text-white enabled:hover:text-accent-ink enabled:active:bg-hover' },
+    ],
+    defaultVariants: { variant: 'row' },
+  },
+);
+
+// OptionRow: the active keyboard option uses the selected face.
+export const itemOptionVariants = cva(
+  'grid min-h-9 w-full gap-3 border-t border-edge px-3 py-1.5 text-left transition-colors duration-150 motion-reduce:transition-none',
+  {
+    variants: {
+      selected: {
+        true: 'bg-accent text-accent-foreground',
+        false: 'text-dialog-foreground enabled:hover:text-accent-ink',
+      },
+    },
+  },
+);
+
+// ChoiceCell keeps its cell and list variants. Both use the same selected fill.
+export const itemChoiceCellFill = cva('', {
+  variants: {
+    variant: { cell: '', list: '' },
+    selected: {
+      true: 'bg-accent text-accent-foreground',
+      false: 'text-white enabled:hover:text-accent-ink',
+    },
+  },
+  compoundVariants: [
+    { variant: 'cell', selected: false, className: 'bg-input' },
+    { variant: 'list', selected: false, className: 'bg-panel' },
+  ],
+});

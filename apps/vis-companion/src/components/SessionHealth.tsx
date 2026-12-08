@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import { humanizeCount } from '../lib/usage';
 import type { SessionHealthData } from '../lib/types';
-import { Disclosure, Fold } from '@/components/ui/collapsible';
+import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { Text } from '@/components/ui/text';
 
 /** Context pressure, prompt provenance and filesystem access in session metrics. */
@@ -101,9 +101,9 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
       <div className="mt-4 border-t border-edge-strong py-2.5">
         {estimatedInput !== undefined ? (
           <>
-            <Disclosure
-              tone="branch"
-              isOpen={partsOpen}
+            <CollapsibleTrigger
+              variant="branch"
+              open={partsOpen}
               aria-controls={`${id}-parts`}
               onClick={() => setPartsOpen(!partsOpen)}
             >
@@ -113,8 +113,8 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
                   {isPrepared ? 'Prepared request' : 'Logical request'} · not measured usage
                 </span>
               </span>
-            </Disclosure>
-            <Fold isOpen={partsOpen} id={`${id}-parts`} className="pb-3 pl-4.5">
+            </CollapsibleTrigger>
+            <CollapsibleContent open={partsOpen} id={`${id}-parts`} className="pb-3 pl-4.5">
               <dl className="mb-4 space-y-2 text-ui">
                 <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                   <dt className="text-dialog-hint">Local estimate</dt>
@@ -166,7 +166,7 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
                   : 'Estimates cover messages and tools before provider adaptation. '}
                 The context meter uses provider-reported input, including cached input.
               </Text>
-            </Fold>
+            </CollapsibleContent>
           </>
         ) : (
           <p className="py-3 text-ui text-dialog-hint">Prompt breakdown unavailable</p>
@@ -174,9 +174,9 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
 
         {roots ? (
           <>
-            <Disclosure
-              tone="branch"
-              isOpen={rootsOpen}
+            <CollapsibleTrigger
+              variant="branch"
+              open={rootsOpen}
               aria-controls={`${id}-roots`}
               onClick={() => setRootsOpen(!rootsOpen)}
             >
@@ -187,8 +187,8 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
                   with guidance estimates
                 </span>
               </span>
-            </Disclosure>
-            <Fold isOpen={rootsOpen} id={`${id}-roots`} className="pb-3 pl-4.5">
+            </CollapsibleTrigger>
+            <CollapsibleContent open={rootsOpen} id={`${id}-roots`} className="pb-3 pl-4.5">
               <ul className="space-y-3 text-ui">
                 {roots.map((item) => (
                   <li key={item.path}>
@@ -208,7 +208,7 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
               <Text as="p" variant="description" className="mt-3">
                 Disk estimates do not add to context usage. They do not show which files the agent loaded.
               </Text>
-            </Fold>
+            </CollapsibleContent>
           </>
         ) : (
           <p className="py-3 text-ui text-dialog-hint">Linked filesystem details unavailable</p>

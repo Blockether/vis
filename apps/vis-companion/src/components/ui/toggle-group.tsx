@@ -1,97 +1,150 @@
-import { useState, type HTMLAttributes, type ReactNode } from 'react';
+import { Slot } from '@radix-ui/react-slot';
+import {
+  Children,
+  forwardRef,
+  isValidElement,
+  useContext,
+  useState,
+  type ButtonHTMLAttributes,
+  type HTMLAttributes,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
+import { cn } from '@/lib/utils';
+import { ToggleGroupContext, type ToggleGroupVariant } from './toggle-group-context';
+import { toggleGroupItemVariants, toggleGroupVariants } from './toggle-group-variants';
+
+type ToggleGroupProps = HTMLAttributes<HTMLDivElement> & {
+  asChild?: boolean;
+  variant?: ToggleGroupVariant;
+  disabled?: boolean;
+} & (
+  | { type: 'single'; value: string | undefined; onValueChange: (value: string) => void }
+  | { type: 'multiple'; value: readonly string[]; onValueChange: (value: string[]) => void }
+);
+
+type ToggleGroupItemProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  asChild?: boolean;
+  value: string;
+};
+
+function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
+  const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-slot="toggle-group-item"]:not(:disabled)')];
+  const current = items.findIndex((item) => item === event.target);
+  if (current < 0) return;
+  const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1
+    : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
+  const next = step ? (current + step + items.length) % items.length
+    : event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : -1;
+  if (next < 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  items[next]?.focus();
+}
 
 /**
- * A short exclusive choice as one strip of joined cells. The amber fill marks the chosen
- * cell, so a cell needs no mark. The caller owns the value. On a narrow screen the cells
- * wrap and still share their frame lines.
+ * Both layouts share their frame lines. Default groups move focus with arrow keys.
+ * The segments layout keeps each cell in the tab order.
  */
-export function ChoiceSegments({
-  options,
+export const ToggleGroup = forwardRef<HTMLDivElement, ToggleGroupProps>(function ToggleGroup({
+  asChild = false,
+  variant = 'default',
+  disabled = false,
+  className,
+  children,
+  onKeyDown,
+  type,
   value,
   onValueChange,
-  disabled = false,
   ...props
-}: Pick<HTMLAttributes<HTMLDivElement>, 'aria-label' | 'aria-labelledby' | 'aria-describedby'> & {
-  options: readonly { value: string; label: string }[];
-  value: string | undefined;
-  onValueChange: (value: string) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <div role="radiogroup" className="flex max-w-full flex-wrap pl-px pt-px" {...props}>
-      {options.map((option) => {
-        const isOn = option.value === value;
-        return (
-          <button
-            key={option.value}
-            type="button"
-            role="radio"
-            aria-checked={isOn}
-            disabled={disabled}
-            className={`relative -ml-px -mt-px flex min-h-11 min-w-16 items-center justify-center border px-3 font-mono text-ui transition-colors duration-150 focus-visible:z-[2] focus-visible:border-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transition-none mouse:min-h-7 ${
-              isOn
-                ? 'z-[1] border-accent bg-accent text-accent-foreground'
-                : 'border-field-edge bg-input text-white enabled:hover:text-accent-ink enabled:active:bg-hover'
-            }`}
-            onClick={() => onValueChange(option.value)}
-          >
-            {option.label}
-          </button>
-        );
-      })}
-    </div>
+}, ref) {
+  const [focused, setFocused] = useState<string>();
+  const values = new Set(type === 'multiple' ? value : value === undefined ? [] : [value]);
+  const groupChildren = asChild && isValidElement<{ children?: ReactNode }>(children)
+    ? children.props.children : children;
+  const items = Children.toArray(groupChildren).flatMap((child) =>
+    isValidElement<ToggleGroupItemProps>(child) && typeof child.props.value === 'string'
+      ? [child.props] : [],
   );
-}
+  const enabled = items.filter((item) => !item.disabled);
+  const tabStop = enabled.find((item) => item.value === focused)
+    ?? enabled.find((item) => values.has(item.value)) ?? enabled[0];
 
-export function ToggleGroup({ options, value, isMultiple, disabled, onToggle, ...props }: {
-  options: readonly { value: string; label: string; icon?: ReactNode }[];
-  value: string | string[] | undefined;
-  isMultiple?: boolean;
-  disabled?: boolean;
-  onToggle: (value: string) => void;
-} & Pick<HTMLAttributes<HTMLDivElement>, 'id' | 'aria-label' | 'aria-labelledby' | 'aria-describedby' | 'aria-invalid' | 'aria-required'>) {
-  const selected = (option: string) => Array.isArray(value) ? value.includes(option) : value === option;
-  const [tabStop, setTabStop] = useState<string>();
-  const selectedOption = options.find((option) => selected(option.value));
-  const current = options.find((option) => option.value === tabStop) ?? selectedOption ?? options[0];
+  const Component = asChild ? Slot : 'div';
   return (
-    <div
-      {...props}
-      role={isMultiple ? 'group' : 'radiogroup'}
-      className="flex min-w-0 max-w-full flex-wrap pl-px [&>*]:max-w-full"
-      onKeyDown={(event) => {
-        if (disabled || !(event.target instanceof HTMLButtonElement)) return;
-        const buttons = [...event.currentTarget.querySelectorAll('button')];
-        const at = buttons.indexOf(event.target);
-        const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
-        const next = step ? (at + step + buttons.length) % buttons.length : event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : -1;
-        if (next < 0) return;
-        event.preventDefault();
-        event.stopPropagation();
-        buttons[next]?.focus();
-      }}
-    >
-      {options.map((option) => {
-        const on = selected(option.value);
-        return (
-          <button
-            key={option.value}
-            type="button"
-            role={isMultiple ? undefined : 'radio'}
-            aria-checked={isMultiple ? undefined : on}
-            aria-pressed={isMultiple ? on : undefined}
-            aria-label={option.icon ? option.label : undefined}
-            title={option.icon ? option.label : undefined}
-            tabIndex={isMultiple || option === current ? undefined : -1}
-            onFocus={isMultiple ? undefined : () => setTabStop(option.value)}
-            disabled={disabled}
-            onClick={() => onToggle(option.value)}
-            className={`relative -ml-px inline-flex h-8 min-w-0 items-center justify-center border px-2.5 font-mono text-ui rounded-none focus-visible:z-[2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-45 mouse:h-7 ${on ? 'z-[1] border-accent bg-accent text-accent-foreground' : 'border-field-edge bg-input text-white enabled:hover:text-accent-ink'}`}
-          >
-            {option.icon ?? <span className="truncate">{option.label}</span>}
-          </button>
-        );
-      })}
-    </div>
+    <ToggleGroupContext.Provider value={{
+      type,
+      variant,
+      disabled,
+      values,
+      tabStop: tabStop?.value,
+      onFocus: setFocused,
+      onPress: (item) => {
+        if (type === 'single') {
+          onValueChange(item);
+        } else {
+          const selected = new Set(values);
+          if (selected.has(item)) selected.delete(item);
+          else selected.add(item);
+          onValueChange(items.map(({ value }) => value).filter((value) => selected.has(value)));
+        }
+      },
+    }}>
+      <Component
+        ref={ref}
+        data-slot="toggle-group"
+        role={type === 'multiple' ? 'group' : 'radiogroup'}
+        className={cn(toggleGroupVariants({ variant }), className)}
+        onKeyDown={(event) => {
+          onKeyDown?.(event);
+          if (!event.defaultPrevented && !disabled && variant === 'default') moveFocus(event);
+        }}
+        {...props}
+      >
+        {children}
+      </Component>
+    </ToggleGroupContext.Provider>
   );
-}
+});
+ToggleGroup.displayName = 'ToggleGroup';
+
+export const ToggleGroupItem = forwardRef<HTMLButtonElement, ToggleGroupItemProps>(function ToggleGroupItem({
+  asChild = false,
+  value,
+  disabled,
+  className,
+  onClick,
+  onFocus,
+  ...props
+}, ref) {
+  const group = useContext(ToggleGroupContext);
+  if (!group) throw new Error('ToggleGroupItem requires a ToggleGroup.');
+  const pressed = group.values.has(value);
+  const single = group.type === 'single';
+  const roving = single && group.variant === 'default';
+  const isDisabled = disabled || group.disabled;
+  const Component = asChild ? Slot : 'button';
+  return (
+    <Component
+      ref={ref}
+      type={asChild ? undefined : 'button'}
+      data-slot="toggle-group-item"
+      role={single ? 'radio' : undefined}
+      aria-checked={single ? pressed : undefined}
+      aria-pressed={single ? undefined : pressed}
+      tabIndex={roving && value !== group.tabStop ? -1 : undefined}
+      onFocus={(event) => {
+        onFocus?.(event);
+        if (roving) group.onFocus(value);
+      }}
+      disabled={isDisabled}
+      onClick={(event) => {
+        onClick?.(event);
+        if (!event.defaultPrevented && !isDisabled) group.onPress(value);
+      }}
+      className={cn(toggleGroupItemVariants({ variant: group.variant, pressed }), className)}
+      {...props}
+    />
+  );
+});
+ToggleGroupItem.displayName = 'ToggleGroupItem';

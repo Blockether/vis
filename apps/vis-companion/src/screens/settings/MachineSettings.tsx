@@ -39,13 +39,13 @@ import {
 } from '../../components/icons';
 import { Alert } from '@/components/ui/alert';
 import { Button, IconButton, MetaButton } from '@/components/ui/button';
-import { Fold } from '@/components/ui/collapsible';
+import { CollapsibleContent } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
-import { ConfirmRow, ListRow } from '@/components/ui/item';
+import { ItemConfirm, Item } from '@/components/ui/item';
 import { Select } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Text } from '@/components/ui/text';
-import { Chip } from '@/components/ui/toggle';
+import { Toggle as ToggleControl } from '@/components/ui/toggle';
 import {
   AddProviderButton,
   AddProviderPicker,
@@ -225,7 +225,7 @@ export function SecretSetting({
   };
   if (isRemoveAsked && onRemove)
     return (
-      <ConfirmRow
+      <ItemConfirm
         question={`Remove ${toggle.label}?`}
         cost={toggle.inherited_source && toggle.inherited_source !== 'default'
           ? `The ${toggle.inherited_source} value applies again.`
@@ -1397,14 +1397,14 @@ export function McpServersPanel({
       {!editing && (
         <div className="grid grid-cols-2 gap-1" role="group" aria-label="MCP transport">
           {(['stdio', 'streamable_http'] as const).map((kind) => (
-            <Chip
+            <ToggleControl
               key={kind}
-              isOn={transport === kind}
+              pressed={transport === kind}
               onClick={() => setTransport(kind)}
               className="w-full"
             >
               {kind === 'stdio' ? 'Local command' : 'Streamable HTTP'}
-            </Chip>
+            </ToggleControl>
           ))}
         </div>
       )}
@@ -1569,7 +1569,7 @@ export function McpServersPanel({
           // delete asks. A cost sentence made it taller than the row it replaces.
           if (confirming?.name === server.name)
             return confirming.kind === 'remove' ? (
-              <ConfirmRow
+              <ItemConfirm
                 key={server.name}
                 question={isScoped ? `Use inherited definition for ${server.name}?` : `Remove ${server.name}?`}
                 confirmLabel={isScoped ? 'Use inherited' : 'Yes, remove'}
@@ -1581,7 +1581,7 @@ export function McpServersPanel({
                 }}
               />
             ) : (
-              <ConfirmRow
+              <ItemConfirm
                 key={server.name}
                 question={`Sign out of ${server.name}?`}
                 confirmLabel="Yes, sign out"
@@ -1712,7 +1712,7 @@ export function McpServersPanel({
                     }
                     onCheckedChange={() => void toggle(server)}
                   />
-                  <ListRow
+                  <Item
                     className="min-w-0 flex-1 gap-3"
                     aria-expanded={isOpen}
                     aria-controls={isOpen ? panelId : undefined}
@@ -1755,12 +1755,12 @@ export function McpServersPanel({
                       className="size-3 shrink-0 text-dialog-hint"
                       aria-hidden
                     />
-                  </ListRow>
+                  </Item>
                 </div>
               </SwipeActions>
-              <Fold isOpen={isOpen && !(showForm && editing?.name === server.name)}>
+              <CollapsibleContent open={isOpen && !(showForm && editing?.name === server.name)}>
                 <McpServerDetails id={panelId} server={server} />
-              </Fold>
+              </CollapsibleContent>
               {showForm && editing?.name === server.name && form}
             </div>
           );

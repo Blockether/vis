@@ -30,10 +30,10 @@ import { warm } from '../lib/warm';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Fold } from '@/components/ui/collapsible';
-import { CopyChip } from '@/components/ui/copy-button';
+import { CollapsibleContent } from '@/components/ui/collapsible';
+import { CopyButton } from '@/components/ui/copy-button';
 import { Input } from '@/components/ui/input';
-import { ConfirmRow, ListRow } from '@/components/ui/item';
+import { ItemConfirm, Item } from '@/components/ui/item';
 import { Spinner } from '@/components/ui/spinner';
 import { Text } from '@/components/ui/text';
 import {
@@ -655,7 +655,7 @@ export function MachineRows({
 
         if (forgetting === conn.url)
           return (
-            <ConfirmRow
+            <ItemConfirm
               key={conn.url}
               question={`Forget ${name}?`}
               confirmLabel="Yes, forget"
@@ -676,7 +676,7 @@ export function MachineRows({
         const isStatic = isOnline && Boolean(renderPanel) && !isFleet;
         const isOpen = isOnline && wantsPanel(conn);
         const keepsPanel = kept.has(panelKey(conn));
-        const Row = isStatic ? 'div' : ListRow;
+        const Row = isStatic ? 'div' : Item;
         // The open row and the "you are here" row wear one paper: a list does one of
         // the two, and a machine standing out of it looks the same either way.
         const isMarked = isOpen || conn.url === selectedUrl;
@@ -729,7 +729,7 @@ export function MachineRows({
                   slab, and its own settings hang under that slab. */}
               <div className={`min-w-0 ${isMarked ? 'bg-panel-2' : ''}`}>
                 <Row
-                  {...(!isStatic && { isSelected: isMarked })}
+                  {...(!isStatic && { selected: isMarked })}
                   onClick={
                     isStatic
                       ? undefined
@@ -803,14 +803,14 @@ export function MachineRows({
               </div>
             </SwipeActions>
             {renderPanel && (
-              <Fold
+              <CollapsibleContent
                 id={panelId}
-                isOpen={isOpen}
+                open={isOpen}
                 isKept={keepsPanel}
                 className={`min-w-0 ${isFleet ? 'border-l border-edge-strong' : ''}`}
               >
                 {() => renderPanel(conn)}
-              </Fold>
+              </CollapsibleContent>
             )}
           </div>
         );
@@ -1144,9 +1144,9 @@ export function PairCommand({ value, isInline = false }: { value: string; isInli
           </Fragment>
         ))}
       </code>
-      <CopyChip value={value} label="Copy command" density="compact">
+      <CopyButton value={value} label="Copy command" size="sm">
         Copy
-      </CopyChip>
+      </CopyButton>
     </div>
   );
 }
