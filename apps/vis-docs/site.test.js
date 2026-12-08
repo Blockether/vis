@@ -8,7 +8,7 @@ import { security } from './headers.js';
 import { createTestHarness } from 'wrangler';
 import sharp from 'sharp';
 import { manualRedirects } from './manual-redirects.mjs';
-import { visVersion } from '../vis-companion/scripts/version.mjs';
+import { installerPath } from '../vis-companion/scripts/version.mjs';
 
 const htmlFiles = readdirSync('dist').filter((file) => file.endsWith('.html'));
 const stage = '../../target/docs-runtime-packages';
@@ -308,8 +308,7 @@ test('desktop badge headings match the mobile font height and top inset', async 
 });
 
 test('desktop badges download the current release installers in the documentation', () => {
-  const version = visVersion();
-  const release = `https://github.com/Blockether/vis/releases/download/v${version}/vis-companion-${version}`;
+  const release = `https://github.com/Blockether/vis/${installerPath()}`;
   const installers = {
     windows: `${release}-windows-x64.msi`,
     macos: `${release}-macos-universal.dmg`,

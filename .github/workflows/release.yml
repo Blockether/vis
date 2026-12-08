@@ -368,8 +368,20 @@ jobs:
   # The gate of a release: each archive is built and verified, and each operating
   # system installs, uses, updates and removes it. A publish job must need this job.
   # It has no `if`, so one failed or skipped job in `needs` skips it.
+  # The desktop Companion installers. The publish job attaches them and lists
+  # them in SHA256SUMS, where vis-agent finds the desktop app.
+  companion:
+    uses: ./.github/workflows/desktop-companion.yml
+    with:
+      tag: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+      attach: false
+    secrets: inherit
+    permissions:
+      contents: write
+      id-token: write
+
   ready:
-    needs: [build, tui, install]
+    needs: [build, tui, install, companion]
     runs-on: ubuntu-24.04
     steps:
       - run: echo "All release archives passed."
@@ -393,6 +405,10 @@ jobs:
         with:
           path: artifacts
           pattern: release-*
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: vis-companion-desktop-*
       - name: Attach the archives and the installers to the draft
         run: |
           set -euo pipefail
@@ -400,7 +416,7 @@ jobs:
           mkdir -p "$out"
           find artifacts -type f ! -name SHA256SUMS -exec cp {} "$out/" \;
           cp install.sh install.ps1 "$out/"
-          (cd "$out" && sha256sum -- * | sort -k2) > "$RUNNER_TEMP/SHA256SUMS"
-          mv "$RUNNER_TEMP/SHA256SUMS" "$out/SHA256SUMS"
+          # One SHA256SUMS for all assets, the desktop installers included.
+          bin/release --sums "$out" "${GITHUB_REF_NAME#v}"
           ls -l "$out"
           gh release upload "$GITHUB_REF_NAME" "$out"/* --clobber --repo "$GITHUB_REPOSITORY"

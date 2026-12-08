@@ -549,9 +549,51 @@ def stage_runtimes(argv):
 
 
 
+# The desktop Companion installers that each release carries, by platform.
+DESKTOP_INSTALLERS = ("macos-universal.dmg", "linux-x64.AppImage", "linux-arm64.AppImage", "windows-x64.msi")
+
+
+def check_sums(folder, version):
+    """Stop unless SHA256SUMS lists each other file of `folder` with its hash, and
+    the folder has the desktop installers of `version`. vis-agent finds the
+    desktop app only by its line in SHA256SUMS."""
+    rows = {}
+    for line in (folder / "SHA256SUMS").read_text().splitlines():
+        digest, _, name = line.partition("  ")
+        rows[name] = digest
+    for name in (f"vis-companion-{version}-{suffix}" for suffix in DESKTOP_INSTALLERS):
+        if not (folder / name).is_file():
+            raise ValueError(f"The release has no desktop installer {name}.")
+    for path in sorted(folder.iterdir()):
+        if path.name == "SHA256SUMS":
+            continue
+        if path.name not in rows:
+            raise ValueError(f"SHA256SUMS has no line for {path.name}.")
+        if rows.pop(path.name) != hashlib.sha256(path.read_bytes()).hexdigest():
+            raise ValueError(f"SHA256SUMS has a wrong hash for {path.name}.")
+    if rows:
+        raise ValueError(f"SHA256SUMS lists files that the release does not have: {', '.join(sorted(rows))}.")
+
+
+def write_sums(folder, version):
+    """Write one SHA256SUMS for all files of `folder`, then check it."""
+    lines = [f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}"
+             for path in sorted(folder.iterdir()) if path.name != "SHA256SUMS"]
+    (folder / "SHA256SUMS").write_text("\n".join(lines) + "\n")
+    check_sums(folder, version)
+
+
 def main():
     if sys.argv[1:2] == ["--stage-runtimes"]:
         stage_runtimes(sys.argv[2:])
+        return
+    if sys.argv[1:2] == ["--sums"]:
+        if len(sys.argv) != 4:
+            sys.exit("usage: release --sums FOLDER VERSION")
+        try:
+            write_sums(Path(sys.argv[2]), sys.argv[3])
+        except (OSError, ValueError) as err:
+            sys.exit(f"release: {err}")
         return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", nargs="?", choices=TARGETS, help="Defaults to the native Rust target.")

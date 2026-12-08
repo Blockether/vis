@@ -3,10 +3,11 @@ name: Desktop companion
 # Packages Vis Companion for universal macOS, Linux x64/ARM64 and Windows x64
 # with Pake — the same web bundle the phones get, wrapped in a Tauri window
 # (see apps/vis-companion/scripts/desktop-package.mjs for the flags and asset names).
-# A regular release or a native beta attaches all installers to its unpublished
-# draft. Only the complete-product gate of release.yml or beta-native.yml publishes
-# it. Branch dispatches build without publishing; dispatched tag recovery may update
-# a draft, never an already published version.
+# A build for a vX.Y.Z tag names the installers with the tag version.
+# release.yml calls this workflow with `attach: false`: its publish job attaches
+# the installers with one SHA256SUMS for all assets. A dispatch on a tag attaches
+# the installers to the draft itself; then SHA256SUMS must be written again.
+# Branch dispatches build without publishing.
 
 on:
   workflow_call:
@@ -15,6 +16,10 @@ on:
         description: "Release tag to attach the installers to (defaults to the calling ref)"
         type: string
         required: false
+      attach:
+        description: "Attach the installers to the draft. release.yml attaches them itself."
+        type: boolean
+        default: true
   workflow_dispatch:
     inputs:
       tag:
@@ -62,13 +67,19 @@ jobs:
 
       - name: Decide where this build lands
         id: target
+        env:
+          ATTACH: ${{ inputs.attach == false && 'false' || 'true' }}
         run: |
           ref='${{ inputs.tag || github.ref_name }}'
           case "$ref" in
-            v[0-9]*) echo 'publish=true' >> "$GITHUB_OUTPUT"; echo "attaching to $ref" ;;
+            v[0-9]*)
+              # The installers and the app carry the version of the tag.
+              echo "VIS_RELEASE_VERSION=${ref#v}" >> "$GITHUB_ENV"
+              echo "publish=$ATTACH" >> "$GITHUB_OUTPUT"; echo "release $ref, attach: $ATTACH"
+              ;;
             beta-*)
               [[ "$ref" =~ ^beta-[0-9a-f]{40}$ ]] || exit 1
-              echo 'publish=true' >> "$GITHUB_OUTPUT"; echo "attaching to $ref"
+              echo "publish=$ATTACH" >> "$GITHUB_OUTPUT"; echo "beta $ref, attach: $ATTACH"
               ;;
             *) echo 'publish=false' >> "$GITHUB_OUTPUT"; echo "dry run on $ref: packaging, publishing nothing" ;;
           esac

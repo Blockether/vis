@@ -24,8 +24,20 @@ export const repoRoot = join(appDir, '..', '..');
 export const visVersionFile = join(repoRoot, 'Cargo.toml');
 const packageFile = join(appDir, 'package.json');
 const packageLockFile = join(appDir, 'package-lock.json');
-/** The product version: `[workspace.package] version` in the repo-root Cargo.toml. */
+const changelogFile = join(repoRoot, 'CHANGELOG.md');
+/**
+ * The product version: `[workspace.package] version` in the repo-root Cargo.toml.
+ * A release build sets `VIS_RELEASE_VERSION` from its tag, so the app and its
+ * installers carry the version of the tag.
+ */
 export function visVersion() {
+  const release = process.env.VIS_RELEASE_VERSION?.trim();
+  if (release) {
+    if (!/^\d+\.\d+\.\d+$/.test(release)) {
+      throw new Error(`VIS_RELEASE_VERSION "${release}" is not a release version X.Y.Z`);
+    }
+    return release;
+  }
   const manifest = readFileSync(visVersionFile, 'utf8');
   const section = /^\[workspace\.package\]\s*$([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(manifest)?.[1] ?? '';
   const raw = /^version\s*=\s*"([^"]*)"/m.exec(section)?.[1] ?? '';
@@ -69,20 +81,37 @@ export function syncPackageVersion({ quiet = false } = {}) {
   return version;
 }
 
+/** The newest release: the first `## X.Y.Z` heading of CHANGELOG.md. */
+export function releaseVersion() {
+  const version = /^## (\d+\.\d+\.\d+)\s*$/m.exec(readFileSync(changelogFile, 'utf8'))?.[1];
+  if (!version) throw new Error(`${changelogFile} has no "## X.Y.Z" release heading`);
+  return version;
+}
+
+// A release whose desktop installers carry another version. The 1.0.1 release
+// carries the installers of 1.0.0. Delete this entry at the next release.
+const installerVersions = { '1.0.1': '1.0.0' };
+
+/** The path of the desktop installers of `release`, without the platform suffix. */
+export function installerPath(release = releaseVersion()) {
+  return `releases/download/v${release}/vis-companion-${installerVersions[release] ?? release}`;
+}
+
 // The desktop install badges download the installers of the current release.
 const installerLinkFiles = [join(repoRoot, 'resources', 'vis-docs', 'quickstart.md')];
 
 /**
- * Point the desktop installer links in `files` at the product version release.
+ * Point the desktop installer links in `files` at the newest release of CHANGELOG.md.
  * The docs site test rejects drift, so a release commit must carry them.
  */
 export function syncInstallerLinks({ quiet = false, files = installerLinkFiles } = {}) {
-  const version = visVersion();
-  const link = /(releases\/download\/v)\d+\.\d+\.\d+(\/vis-companion-)\d+\.\d+\.\d+/g;
+  const version = releaseVersion();
+  const path = installerPath(version);
+  const link = /releases\/download\/v\d+\.\d+\.\d+\/vis-companion-\d+\.\d+\.\d+/g;
   for (const file of files) {
     const text = readFileSync(file, 'utf8');
-    const next = text.replace(link, `$1${version}$2${version}`);
-    if (!next.includes(`releases/download/v${version}/vis-companion-${version}`)) {
+    const next = text.replace(link, path);
+    if (!next.includes(path)) {
       throw new Error(`${file} has no desktop installer link to rewrite`);
     }
     if (next !== text) {

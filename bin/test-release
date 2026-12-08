@@ -410,6 +410,24 @@ class ReleaseTest(unittest.TestCase):
         sums = (output / target / "SHA256SUMS").read_text()
         self.assertIn(f"  vis-agent-{target}\n", sums)
 
+    def test_sums_list_every_desktop_installer(self):
+        # Report: the 1.0.1 SHA256SUMS had no desktop installer, so vis-agent found no desktop app.
+        folder = self.work / "assets"
+        folder.mkdir()
+        for name in ["vis-micro-1.2.3-x86_64-unknown-linux-gnu.tar.gz", "install.sh",
+                     *(f"vis-companion-1.2.3-{suffix}" for suffix in RELEASE["DESKTOP_INSTALLERS"])]:
+            (folder / name).write_bytes(name.encode())
+        RELEASE["write_sums"](folder, "1.2.3")
+        self.assertIn("  vis-companion-1.2.3-macos-universal.dmg\n", (folder / "SHA256SUMS").read_text())
+        sums = folder / "SHA256SUMS"
+        sums.write_text("".join(line + "\n" for line in sums.read_text().splitlines()
+                                if not line.endswith("windows-x64.msi")))
+        with self.assertRaisesRegex(ValueError, "no line for vis-companion-1.2.3-windows-x64.msi"):
+            RELEASE["check_sums"](folder, "1.2.3")
+        (folder / "vis-companion-1.2.3-windows-x64.msi").unlink()
+        with self.assertRaisesRegex(ValueError, "no desktop installer vis-companion-1.2.3-windows-x64.msi"):
+            RELEASE["write_sums"](folder, "1.2.3")
+
     def test_release_std_selects_only_verified_targets(self):
         build = Path(__file__).with_name("build")
         for target, override, expected in (
