@@ -64,6 +64,11 @@ print("Child session:", worker.session_id)
                 (with_setting / "vis.yml").write_text("toggles:\n  introspection: false\n")
             self.sent.clear()
             owner = session(host, with_setting)
+            if self.enabled:
+                code = f'print(read_session("vis_session_id#{self.target}", turn=1)["turn"]["answer"])'
+                result = host.send(owner + "/run", {"code": code})
+                assert not result["is_error"] and result["result"].strip() == "Saved answer.", result
+                assert host.send(owner + "/turns")["turns"] == []
             self.leader = owner.rsplit("/", 1)[1]
             trace = completed(host, start(host, owner, f"Read a saved session record vis_session_id#{self.target}"),
                               "leader verified")
