@@ -63,9 +63,13 @@ mod tests {
             decode(r#"{"jsonrpc":"2.0","id":1,"result":null}"#, 1).unwrap(),
             Value::Null
         );
-        assert!(decode(r#"{"jsonrpc":"2.0","id":2,"result":null}"#, 1).is_err());
-        assert!(decode(r#"{"jsonrpc":"2.0","id":1,"result":{},"error":{}}"#, 1).is_err());
-        assert!(decode(r#"{"jsonrpc":"1.0","id":1,"result":{}}"#, 1).is_err());
+        for reply in [
+            r#"{"jsonrpc":"2.0","id":2,"result":null}"#,
+            r#"{"jsonrpc":"2.0","id":1,"result":{},"error":{}}"#,
+            r#"{"jsonrpc":"1.0","id":1,"result":{}}"#,
+        ] {
+            assert!(decode(reply, 1).is_err(), "{reply}");
+        }
         let e = decode(
             r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"private"}}"#,
             1,

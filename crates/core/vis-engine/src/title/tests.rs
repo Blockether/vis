@@ -59,24 +59,23 @@ fn local_titles_follow_the_mode() {
 
 #[test]
 fn the_source_drops_commands_fences_and_image_tokens() {
-    assert_eq!(title_source("/new-session  Plan the port"), "Plan the port");
-    assert_eq!(title_source("/new-session"), "/new-session");
-    assert_eq!(title_source("/usr/bin/foo is slow"), "/usr/bin/foo is slow");
-    assert_eq!(title_source("[IMAGE #1] [IMAGE #2]"), "Image attachment");
-    assert_eq!(
-        title_source("Look at [IMAGE #1] [IMAGE #0]"),
-        "Look at   [IMAGE #0]"
-    );
-    assert_eq!(
-        title_source("Check this\n```vis-image\n/tmp/clip-1.png\nimage/png\n```\nplease"),
-        "Check this\n\n\nplease"
-    );
     let only = "```vis-image\n/tmp/clip-1.png\n```";
-    assert_eq!(title_source(only), only);
-    assert_eq!(
-        title_source("```vis-image\n/tmp/a.png\n````\nstill open"),
-        "```vis-image\n/tmp/a.png\n````\nstill open"
-    );
+    let open = "```vis-image\n/tmp/a.png\n````\nstill open";
+    for (input, expected) in [
+        ("/new-session  Plan the port", "Plan the port"),
+        ("/new-session", "/new-session"),
+        ("/usr/bin/foo is slow", "/usr/bin/foo is slow"),
+        ("[IMAGE #1] [IMAGE #2]", "Image attachment"),
+        ("Look at [IMAGE #1] [IMAGE #0]", "Look at   [IMAGE #0]"),
+        (
+            "Check this\n```vis-image\n/tmp/clip-1.png\nimage/png\n```\nplease",
+            "Check this\n\n\nplease",
+        ),
+        (only, only),
+        (open, open),
+    ] {
+        assert_eq!(title_source(input), expected, "{input:?}");
+    }
 }
 
 #[test]

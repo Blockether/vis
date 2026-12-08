@@ -360,61 +360,41 @@ fn notices_name_the_file_and_key_of_each_rejected_or_ignored_value() {
         })
     };
     use vis_config::Severity::{Error, Warning};
-    assert!(
-        has(Error, "/home/.vis/config.yml", "", "not valid YAML"),
-        "{notices:#?}"
-    );
-    assert!(has(
-        Warning,
-        "/home/.vis/vis.yml",
-        "",
-        "/home/.vis/config.yaml"
-    ));
-    assert!(has(Warning, "/repo/vis.yml", "default_provider", "ignores"));
-    assert!(has(Error, "/repo/vis.yml", "bogus_top", "Unknown field"));
-    assert!(has(
-        Error,
-        "/repo/vis.yml",
-        "filesystem.roots[0].optionl",
-        "optional"
-    ));
-    assert!(has(Error, "/repo/vis.yml", "jail.filesytem", "filesystem"));
-    assert!(has(
-        Error,
-        "/repo/vis.yml",
-        "jail.network.allowed_domain",
-        "allowed_domains"
-    ));
-    assert!(has(
-        Error,
-        "/repo/vis.yml",
-        "jail.network.inbound_ports[0]",
-        "Minimum"
-    ));
-    assert!(has(
-        Error,
-        "/repo/vis.yml",
-        "filesystem.roots[1].id",
-        "more than once"
-    ));
-    assert!(has(
-        Error,
-        "/repo/vis.yml",
-        "filesystem.roots[2].runtime_settings.demo.root_alias",
-        "_path"
-    ));
-    assert!(has(
-        Error,
-        "/repo/vis.yml",
-        "jail.filesystem.allow[1]",
-        "missing"
-    ));
-    assert!(has(
-        Error,
-        "/repo/.vis/config.yml",
-        "grep.include-gitignored-paths",
-        "include_gitignored_paths"
-    ));
+    let project = "/repo/vis.yml";
+    for (severity, file, key, part) in [
+        (Error, "/home/.vis/config.yml", "", "not valid YAML"),
+        (Warning, "/home/.vis/vis.yml", "", "/home/.vis/config.yaml"),
+        (Warning, project, "default_provider", "ignores"),
+        (Error, project, "bogus_top", "Unknown field"),
+        (Error, project, "filesystem.roots[0].optionl", "optional"),
+        (Error, project, "jail.filesytem", "filesystem"),
+        (
+            Error,
+            project,
+            "jail.network.allowed_domain",
+            "allowed_domains",
+        ),
+        (Error, project, "jail.network.inbound_ports[0]", "Minimum"),
+        (Error, project, "filesystem.roots[1].id", "more than once"),
+        (
+            Error,
+            project,
+            "filesystem.roots[2].runtime_settings.demo.root_alias",
+            "_path",
+        ),
+        (Error, project, "jail.filesystem.allow[1]", "missing"),
+        (
+            Error,
+            "/repo/.vis/config.yml",
+            "grep.include-gitignored-paths",
+            "include_gitignored_paths",
+        ),
+    ] {
+        assert!(
+            has(severity, file, key, part),
+            "{file} {key} {part}: {notices:#?}"
+        );
+    }
     let text = vis_config::report(&notices);
     assert!(text.starts_with("Invalid Vis configuration in /home/.vis/config.yml:\n\n  - "));
     assert!(text.contains("Ignored Vis configuration in /home/.vis/vis.yml:"));
@@ -509,21 +489,20 @@ fn the_new_model_key_wins_over_an_older_key_and_a_notice_names_the_conflict() {
 }
 
 #[test]
-fn a_config_with_only_the_new_model_keys_has_no_notices() {
-    let (_, notices) = model_notices(concat!(
-        "providers:\n  - id: p\n    is_vision_supported: true\n    models:\n      - name: m\n",
-        "        is_tools_supported: true\n        is_reasoning_supported: true\n",
-        "        is_vision_supported: false\n        is_parallel_tool_calls_supported: false\n",
-        "        label: Chat\n        pricing: {input: 1.0, output: 2.0}\n",
-    ));
-    assert_eq!(notices, []);
-}
-
-#[test]
-fn the_provider_keys_that_the_providers_read_have_no_notices() {
-    let (_, notices) = model_notices(concat!(
-        "providers:\n  - id: code\n    base_url: https://cloudcode.example\n",
-        "    cloud_project: my-project\n    models: []\n",
-    ));
-    assert_eq!(notices, []);
+fn supported_provider_and_model_keys_have_no_notices() {
+    for text in [
+        concat!(
+            "providers:\n  - id: p\n    is_vision_supported: true\n    models:\n      - name: m\n",
+            "        is_tools_supported: true\n        is_reasoning_supported: true\n",
+            "        is_vision_supported: false\n        is_parallel_tool_calls_supported: false\n",
+            "        label: Chat\n        pricing: {input: 1.0, output: 2.0}\n",
+        ),
+        concat!(
+            "providers:\n  - id: code\n    base_url: https://cloudcode.example\n",
+            "    cloud_project: my-project\n    models: []\n",
+        ),
+    ] {
+        let (_, notices) = model_notices(text);
+        assert_eq!(notices, [], "{text}");
+    }
 }

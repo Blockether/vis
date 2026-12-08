@@ -435,31 +435,34 @@ mod tests {
             trigger_key: key.into(),
             ..Run::default()
         };
-        assert!(retries(&row("temporary", None), &run("cron:1")));
-        assert!(!retries(&row("temporary", None), &run("cron:1:retry")));
-        assert!(!retries(&row("persistent", None), &run("cron:1")));
         let owner = Owner {
             extension: "e".into(),
             key: "k".into(),
             root: "/".into(),
         };
-        assert!(!retries(&row("temporary", Some(owner)), &run("cron:1")));
+        for (mode, owner, key, expected) in [
+            ("temporary", None, "cron:1", true),
+            ("temporary", None, "cron:1:retry", false),
+            ("persistent", None, "cron:1", false),
+            ("temporary", Some(owner), "cron:1", false),
+        ] {
+            let automation = row(mode, owner);
+            assert_eq!(retries(&automation, &run(key)), expected, "{mode} {key}");
+        }
     }
 
     #[test]
     fn a_turn_that_asks_for_input_fails_the_run() {
-        assert_eq!(
-            outcome(&json!({"status":"suspended","is_needs_input":true})),
-            Some(("failed", true))
-        );
-        assert_eq!(
-            outcome(&json!({"status":"needs_input"})),
-            Some(("failed", true))
-        );
-        assert_eq!(
-            outcome(&json!({"status":"completed"})),
-            Some(("completed", false))
-        );
-        assert_eq!(outcome(&json!({"status":"streaming"})), None);
+        for (turn, expected) in [
+            (
+                json!({"status":"suspended","is_needs_input":true}),
+                Some(("failed", true)),
+            ),
+            (json!({"status":"needs_input"}), Some(("failed", true))),
+            (json!({"status":"completed"}), Some(("completed", false))),
+            (json!({"status":"streaming"}), None),
+        ] {
+            assert_eq!(outcome(&turn), expected, "{turn}");
+        }
     }
 }

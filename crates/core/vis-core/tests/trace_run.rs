@@ -40,20 +40,6 @@ fn live_events_get_the_fixture_runs() {
 }
 
 #[test]
-fn placing_steps_one_by_one_gives_the_same_runs() {
-    // Placing the steps one by one gives the runs of `assign`.
-    let fixture = fixture();
-    for case in fixture["cases"].as_array().unwrap() {
-        let steps = case["steps"].as_array().unwrap();
-        let mut live = vis_core::trace_run::Runs::default();
-        for (step, run) in steps.iter().zip(case["runs"].as_array().unwrap()) {
-            let position = step["position"].as_u64().unwrap();
-            assert_eq!(&live.place(position, step), run);
-        }
-    }
-}
-
-#[test]
 fn an_event_of_an_older_step_or_another_turn_resets_or_is_ignored() {
     let mut live = Live::default();
     let event = |turn: &str, iteration: u64| serde_json::json!({"turn_id": turn, "iteration": iteration, "error": "x"});

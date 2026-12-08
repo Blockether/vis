@@ -32,9 +32,13 @@ fn wire_exact_bytes() {
         wire::json_str(&floats).unwrap(),
         "[1.1754944E-38,1.4E-45,0.1,-0.0,4.9E-324,1.7976931348623157E308]"
     );
-    assert!(wire::parse_json("  \r\n\t ").is_none());
-    assert!(wire::parse_json("{\"a\":}").is_none());
-    assert_eq!(wire::parse_json("null"), Some(Value::Null));
+    for (input, expected) in [
+        ("  \r\n\t ", None),
+        ("{\"a\":}", None),
+        ("null", Some(Value::Null)),
+    ] {
+        assert_eq!(wire::parse_json(input), expected, "{input:?}");
+    }
 }
 
 #[test]
@@ -92,26 +96,15 @@ fn ordered_and_aggregate_dialects() {
         wire::aggregate_json_str(&input).unwrap(),
         r#"{"asked?":"é/界","event/type":"visa/x","x":[3,2,1],"z":[1,10,2]}"#
     );
-    assert_eq!(
-        wire::aggregate_json_str(&v(json!("py-state"))).unwrap(),
-        "\"py-state\""
-    );
-    assert_eq!(
-        wire::aggregate_json_str(&E::F64(f64::NAN)),
-        Err(wire::Error::AggregateValue)
-    );
-    assert_eq!(
-        wire::aggregate_json_str(&E::Approximate(1.0 / 3.0)),
-        Err(wire::Error::AggregateValue)
-    );
-    assert_eq!(
-        wire::aggregate_json_str(&v(json!([10000000.0]))).unwrap(),
-        "[1.0E7]"
-    );
-    assert_eq!(
-        wire::aggregate_json_str(&E::Decimal("1.230".into())).unwrap(),
-        "1.230"
-    );
+    for (input, expected) in [
+        (v(json!("py-state")), Ok("\"py-state\"".into())),
+        (E::F64(f64::NAN), Err(wire::Error::AggregateValue)),
+        (E::Approximate(1.0 / 3.0), Err(wire::Error::AggregateValue)),
+        (v(json!([10000000.0])), Ok("[1.0E7]".into())),
+        (E::Decimal("1.230".into()), Ok("1.230".into())),
+    ] {
+        assert_eq!(wire::aggregate_json_str(&input), expected, "{input:?}");
+    }
     assert_eq!(wire::json_str(&E::Decimal("1.230".into())).unwrap(), "1.23");
     assert_eq!(
         wire::json_str(&E::Decimal("1E10000".into())).unwrap(),

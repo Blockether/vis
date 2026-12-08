@@ -187,22 +187,19 @@ mod tests {
 
     #[test]
     fn relay_never_accepts_lookalike_loopback_or_user_info() {
-        assert_eq!(
-            usable_relay(" http://[::1]:8080/ "),
-            Some("http://[::1]:8080")
-        );
-        assert_eq!(
-            usable_relay("https://push.example.com/relay/"),
-            Some("https://push.example.com/relay")
-        );
-        for url in [
-            "http://localhost.example.com",
-            "http://localhost@evil.example",
-            "http://127.0.0.1:42@evil",
-            "https://token@relay.example",
-            "http://[::1]example",
+        for (url, expected) in [
+            (" http://[::1]:8080/ ", Some("http://[::1]:8080")),
+            (
+                "https://push.example.com/relay/",
+                Some("https://push.example.com/relay"),
+            ),
+            ("http://localhost.example.com", None),
+            ("http://localhost@evil.example", None),
+            ("http://127.0.0.1:42@evil", None),
+            ("https://token@relay.example", None),
+            ("http://[::1]example", None),
         ] {
-            assert_eq!(usable_relay(url), None, "{url}");
+            assert_eq!(usable_relay(url), expected, "{url}");
         }
     }
 

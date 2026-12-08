@@ -216,23 +216,24 @@ mod tests {
     }
 
     #[test]
-    fn literal_wins_over_parameter() {
+    fn literal_and_parameter_routes_match() {
         assert_eq!(route_path(Method::Get, "/healthz"), "/healthz");
-        let Found::Route(route, params) = find(Method::Get, "/v1/sessions/abc/turns/t1") else {
-            panic!("no route")
-        };
-        assert_eq!(route.path, "/v1/sessions/:sid/turns/:tid");
-        assert_eq!(params.get("sid"), Some("abc"));
-        assert_eq!(params.get("tid"), Some("t1"));
-    }
-
-    #[test]
-    fn rest_segment_takes_slashes() {
-        let Found::Route(route, params) = find(Method::Get, "/docs/a/b.md") else {
-            panic!("no route")
-        };
-        assert_eq!(route.path, "/docs/*path");
-        assert_eq!(params.get("path"), Some("a/b.md"));
+        for (path, pattern, expected) in [
+            (
+                "/v1/sessions/abc/turns/t1",
+                "/v1/sessions/:sid/turns/:tid",
+                &[("sid", "abc"), ("tid", "t1")][..],
+            ),
+            ("/docs/a/b.md", "/docs/*path", &[("path", "a/b.md")]),
+        ] {
+            let Found::Route(route, params) = find(Method::Get, path) else {
+                panic!("no route for {path}")
+            };
+            assert_eq!(route.path, pattern, "{path}");
+            for &(key, value) in expected {
+                assert_eq!(params.get(key), Some(value), "{path}: {key}");
+            }
+        }
     }
 
     #[test]
@@ -241,10 +242,8 @@ mod tests {
             find(Method::Delete, "/healthz"),
             Found::WrongMethod
         ));
-        assert!(matches!(find(Method::Get, "/nope"), Found::Missing));
-        assert!(matches!(
-            find(Method::Get, "/v1/sessions//turns"),
-            Found::Missing
-        ));
+        for path in ["/nope", "/v1/sessions//turns"] {
+            assert!(matches!(find(Method::Get, path), Found::Missing), "{path}");
+        }
     }
 }

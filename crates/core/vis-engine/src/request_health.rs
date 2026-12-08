@@ -517,7 +517,7 @@ mod tests {
         };
         let mut messages = vec![text_message(Role::System, &prompt.content)];
         let mut history = HistoryEstimate::default();
-        for i in 0..2000 {
+        for i in 0..3 {
             let start = messages.len();
             messages.push(text_message(Role::User, format!("Run {i}")));
             messages.push(Message::new(

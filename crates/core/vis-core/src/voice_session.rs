@@ -142,14 +142,13 @@ mod tests {
             .ok(),
             Some(Control::Start(3, 42))
         );
-        assert!(parse_control(br#"{"type":"transcript","text":"new task"}"#).is_err());
-        assert!(parse_control(br#"{"type":"heartbeat","extra":true}"#).is_err());
-        assert!(
-            parse_control(
-                br#"{"type":"utterance.end","capture_generation":4294967296,"utterance_id":42}"#
-            )
-            .is_err()
-        );
+        for input in [
+            r#"{"type":"transcript","text":"new task"}"#,
+            r#"{"type":"heartbeat","extra":true}"#,
+            r#"{"type":"utterance.end","capture_generation":4294967296,"utterance_id":42}"#,
+        ] {
+            assert!(parse_control(input.as_bytes()).is_err(), "{input}");
+        }
     }
 
     #[test]

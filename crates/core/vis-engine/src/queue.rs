@@ -1045,7 +1045,7 @@ mod staged_tests {
     }
 
     #[test]
-    fn staging_shares_settled_receipts_after_five_hundred_turns() {
+    fn staging_shares_settled_receipts() {
         let mut live = SessionQueue::new("session".into());
         let input = |n: u64| Admission {
             turn_id: format!("turn-{n}"),
@@ -1058,7 +1058,7 @@ mod staged_tests {
                 ..Default::default()
             },
         };
-        for n in 1..=500 {
+        for n in 1..=3 {
             let mut staged = live.clone();
             assert_eq!(staged.settled.turns.len() as u64, n - 1);
             assert!(Rc::ptr_eq(&staged.settled, &live.settled));

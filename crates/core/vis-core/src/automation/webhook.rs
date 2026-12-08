@@ -239,18 +239,17 @@ mod tests {
         h.insert("webhook-id", "test-id");
         h.insert("webhook-timestamp", "50");
         h.insert("webhook-signature", format!("v1,invalid {sig}"));
-        assert_eq!(
-            verify("standard", "secret", &h, b"{\"a\":1}", 50_000),
-            Ok(())
-        );
-        assert_eq!(
-            verify("standard", "secret", &h, b"{\"a\": 1}", 50_000),
-            Err(BAD)
-        );
-        assert_eq!(
-            verify("standard", "secret", &h, b"{\"a\":1}", 351_000),
-            Err(OLD)
-        );
+        for (body, time, expected) in [
+            (r#"{"a":1}"#, 50_000, Ok(())),
+            (r#"{"a": 1}"#, 50_000, Err(BAD)),
+            (r#"{"a":1}"#, 351_000, Err(OLD)),
+        ] {
+            assert_eq!(
+                verify("standard", "secret", &h, body.as_bytes(), time),
+                expected,
+                "{time} {body}"
+            );
+        }
     }
 
     #[test]

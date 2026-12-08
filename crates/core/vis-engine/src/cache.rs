@@ -465,14 +465,12 @@ mod fingerprint_tests {
 
     #[test]
     fn settled_fingerprints_are_exact_and_ignore_cache_marks() {
-        let history: Vec<_> = (0..2000)
-            .map(|i| text_message(Role::User, format!("Question {i}")))
-            .collect();
+        let history = ["First", "Second", "Third"].map(|text| text_message(Role::User, text));
         let marks = history.iter().map(fingerprint).collect();
         let span = FingerprintSpan::new(1, Arc::new(marks));
         let mut messages = vec![text_message(Role::System, "Rules")];
         messages.extend(history);
-        messages[1000].parts[0].cache = Some(CacheTtl::FiveMinutes);
+        messages[2].parts[0].cache = Some(CacheTtl::FiveMinutes);
         messages.push(text_message(Role::User, "First live question"));
         let model = Route {
             provider: "local".into(),

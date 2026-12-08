@@ -886,19 +886,25 @@ impl Policy for Overflow {
 
 #[test]
 fn context_overflow_uses_smallest_fitting_fold_without_charging_an_iteration() {
-    let error = failure(vis_providers::error::FailureKind::ContextOverflow);
-    let host = Scripted::new(vec![
-        Script::Frames(vec![ProviderFrame::Classified(Box::new(error))]),
-        reply("done"),
-    ]);
-    let result =
-        terminal(run_ready(run_turn(host.ports(&Overflow), plan(), &Cancel::default())).unwrap());
-    assert_eq!(result.iteration_count, 1);
-    assert_eq!(
-        host.requests.borrow()[1].request.messages,
-        [text_message(Role::User, "Folded 3")]
-    );
-    assert!(host.sleeps.borrow().is_empty());
+    for (input, limit, expected) in [(None, None, "Folded 3"), (Some(155), Some(150), "Folded 1")] {
+        let mut error = failure(vis_providers::error::FailureKind::ContextOverflow);
+        error.recovery.reported_input = input;
+        error.recovery.reported_limit = limit;
+        let host = Scripted::new(vec![
+            Script::Frames(vec![ProviderFrame::Classified(Box::new(error))]),
+            reply("done"),
+        ]);
+        let result = terminal(
+            run_ready(run_turn(host.ports(&Overflow), plan(), &Cancel::default())).unwrap(),
+        );
+        assert_eq!(result.iteration_count, 1, "{expected}");
+        assert_eq!(
+            host.requests.borrow()[1].request.messages,
+            [text_message(Role::User, expected)],
+            "{input:?} / {limit:?}"
+        );
+        assert!(host.sleeps.borrow().is_empty(), "{expected}");
+    }
 }
 
 #[test]
@@ -943,25 +949,6 @@ fn replay_guard_compares_the_original_requests_after_tool_steps() {
     assert_eq!(result.status, Status::Failed);
     assert_eq!(host.invocations.borrow().len(), 2);
     assert_eq!(host.requests.borrow().len(), 3);
-}
-
-#[test]
-fn preflight_count_guides_the_overflow_fold() {
-    let mut error = failure(vis_providers::error::FailureKind::ContextOverflow);
-    error.recovery.reported_input = Some(155);
-    error.recovery.reported_limit = Some(150);
-    let host = Scripted::new(vec![
-        Script::Frames(vec![ProviderFrame::Classified(Box::new(error))]),
-        reply("done"),
-    ]);
-    let result =
-        terminal(run_ready(run_turn(host.ports(&Overflow), plan(), &Cancel::default())).unwrap());
-    assert_eq!(result.iteration_count, 1);
-    assert_eq!(
-        host.requests.borrow()[1].request.messages,
-        [text_message(Role::User, "Folded 1")]
-    );
-    assert!(host.sleeps.borrow().is_empty());
 }
 
 #[test]

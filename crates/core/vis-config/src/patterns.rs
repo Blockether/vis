@@ -128,18 +128,24 @@ mod tests {
 
     #[test]
     fn matching_keeps_unicode_whitespace_and_separator_rules() {
-        assert!(!matches(r".*\S.*", "\u{00a0}\u{2003}"));
-        assert!(matches(r".*\S.*", "\u{00a0}λ"));
-        assert!(matches(r"^[^\u0000-\u001f\u007f]+$", "\u{0085}"));
-        assert!(!matches(
-            r"^(?=.*\S)[^\u0000-\u001f\u007f-\u009f]+$",
-            "a\u{0085}"
-        ));
         let origin = r"^https?://[^\s/?#@]+(?:/[^\s?#@]*)?$";
-        assert!(matches(origin, "https://[::1]:8080/v1/path"));
-        assert!(!matches(origin, "https://user@example.com/v1"));
-        assert!(!matches(origin, "https://example.com/v1\u{2003}path"));
-        assert_eq!(identifier_prefix("_A12é"), 4);
-        assert_eq!(identifier_prefix("1A"), 0);
+        for (pattern, text, expected) in [
+            (r".*\S.*", "\u{00a0}\u{2003}", false),
+            (r".*\S.*", "\u{00a0}λ", true),
+            (r"^[^\u0000-\u001f\u007f]+$", "\u{0085}", true),
+            (
+                r"^(?=.*\S)[^\u0000-\u001f\u007f-\u009f]+$",
+                "a\u{0085}",
+                false,
+            ),
+            (origin, "https://[::1]:8080/v1/path", true),
+            (origin, "https://user@example.com/v1", false),
+            (origin, "https://example.com/v1\u{2003}path", false),
+        ] {
+            assert_eq!(matches(pattern, text), expected, "{pattern} {text:?}");
+        }
+        for (text, expected) in [("_A12é", 4), ("1A", 0)] {
+            assert_eq!(identifier_prefix(text), expected, "{text}");
+        }
     }
 }

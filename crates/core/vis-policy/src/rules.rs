@@ -262,21 +262,19 @@ mod windows_tests {
 
     #[test]
     fn windows_globs_split_at_slash_or_backslash() {
-        assert_eq!(
-            split_glob_for(r"C:\work\src\**\*.rs", true),
-            Some((r"C:\work\src", r"**\*.rs"))
-        );
-        assert_eq!(split_glob_for(r"C:\*.rs", true), Some((r"C:\", "*.rs")));
-        assert_eq!(
-            split_glob_for(r"\\?\C:\*.rs", true),
-            Some((r"\\?\C:\", "*.rs"))
-        );
-        assert_eq!(
-            split_glob_for(r"\\?\UNC\server\share/src\*.rs", true),
-            Some((r"\\?\UNC\server\share/src", "*.rs"))
-        );
-        assert_eq!(split_glob_for(r"\\?\C:\work", true), None);
-        assert_eq!(split_glob_for(r"src\*.rs", true), Some(("src", "*.rs")));
+        for (glob, expected) in [
+            (r"C:\work\src\**\*.rs", Some((r"C:\work\src", r"**\*.rs"))),
+            (r"C:\*.rs", Some((r"C:\", "*.rs"))),
+            (r"\\?\C:\*.rs", Some((r"\\?\C:\", "*.rs"))),
+            (
+                r"\\?\UNC\server\share/src\*.rs",
+                Some((r"\\?\UNC\server\share/src", "*.rs")),
+            ),
+            (r"\\?\C:\work", None),
+            (r"src\*.rs", Some(("src", "*.rs"))),
+        ] {
+            assert_eq!(split_glob_for(glob, true), expected, "{glob}");
+        }
     }
 
     #[test]
@@ -284,17 +282,24 @@ mod windows_tests {
         let recursive = rule_pattern(r"C:\work\src", r"**\*.rs", true).unwrap();
         let direct = rule_pattern(r"C:\work", "src/*.rs", true).unwrap();
         let unc = rule_pattern(r"\\server\share", r"src\[!0]?*.rs", true).unwrap();
-        let matches = |pattern: &Regex, name| pattern.is_match(&glob_name(name, true));
-        assert!(matches(&recursive, r"C:\work\src\a\b.rs"));
-        assert!(matches(&recursive, r"C:\work\src/a/b.rs"));
-        assert!(!matches(&recursive, r"C:\work\other\b.rs"));
-        assert!(!matches(&recursive, r"D:\work\src\a\b.rs"));
-        assert!(matches(&direct, r"C:\work\src\b.rs"));
-        assert!(!matches(&direct, r"C:\work\src\a\b.rs"));
-        assert!(matches(&unc, r"\\server\share\src\b1.rs"));
-        assert!(!matches(&unc, r"\\server\share\src\01.rs"));
-        assert!(!matches(&unc, r"\\server\share\src\b\1.rs"));
-        assert!(!matches(&unc, r"\\server\other\src\b1.rs"));
+        for (pattern, path, expected) in [
+            (&recursive, r"C:\work\src\a\b.rs", true),
+            (&recursive, r"C:\work\src/a/b.rs", true),
+            (&recursive, r"C:\work\other\b.rs", false),
+            (&recursive, r"D:\work\src\a\b.rs", false),
+            (&direct, r"C:\work\src\b.rs", true),
+            (&direct, r"C:\work\src\a\b.rs", false),
+            (&unc, r"\\server\share\src\b1.rs", true),
+            (&unc, r"\\server\share\src\01.rs", false),
+            (&unc, r"\\server\share\src\b\1.rs", false),
+            (&unc, r"\\server\other\src\b1.rs", false),
+        ] {
+            assert_eq!(
+                pattern.is_match(&glob_name(path, true)),
+                expected,
+                "{pattern} {path}"
+            );
+        }
     }
 
     #[test]

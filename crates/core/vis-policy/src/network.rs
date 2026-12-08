@@ -241,36 +241,43 @@ mod tests {
             }],
             ..Network::default()
         };
-        assert_eq!(
-            policy.decide("x.example.org", None, None, None),
-            Err(NetworkRefusal::Host)
-        );
-        assert_eq!(
-            policy.decide("notexample.org", None, None, None),
-            Err(NetworkRefusal::Host)
-        );
-        assert_eq!(
-            policy.decide("Example.ORG.", None, None, Some(9000)),
-            Err(NetworkRefusal::Port)
-        );
-        assert_eq!(
-            policy.decide(
+        for (host, method, path, port, expected) in [
+            ("x.example.org", None, None, None, Err(NetworkRefusal::Host)),
+            (
+                "notexample.org",
+                None,
+                None,
+                None,
+                Err(NetworkRefusal::Host),
+            ),
+            (
+                "Example.ORG.",
+                None,
+                None,
+                Some(9000),
+                Err(NetworkRefusal::Port),
+            ),
+            (
                 "api.example.org",
                 Some("POST"),
                 Some("/api/search/v1/items"),
-                Some(443)
+                Some(443),
+                Ok(()),
             ),
-            Ok(())
-        );
-        assert_eq!(
-            policy.decide(
+            (
                 "api.example.org",
                 Some("POST"),
                 Some("/api/delete/x"),
-                Some(443)
+                Some(443),
+                Err(NetworkRefusal::Method),
             ),
-            Err(NetworkRefusal::Method)
-        );
+        ] {
+            assert_eq!(
+                policy.decide(host, method, path, port),
+                expected,
+                "{host} {method:?} {path:?} {port:?}"
+            );
+        }
     }
 
     #[test]

@@ -210,12 +210,13 @@ mod tests {
 
     #[test]
     fn command_arguments_keep_spaces_in_paths_and_match_a_whole_word() {
-        assert_eq!(
-            parse(" /cd  child folder "),
-            Some((Command::Cd, "child folder"))
-        );
-        assert_eq!(parse(" /cd "), Some((Command::Cd, "")));
-        assert_eq!(parse("/cdir"), None);
-        assert_eq!(parse("Show /cd"), None);
+        for (input, expected) in [
+            (" /cd  child folder ", Some((Command::Cd, "child folder"))),
+            (" /cd ", Some((Command::Cd, ""))),
+            ("/cdir", None),
+            ("Show /cd", None),
+        ] {
+            assert_eq!(parse(input), expected, "{input:?}");
+        }
     }
 }
