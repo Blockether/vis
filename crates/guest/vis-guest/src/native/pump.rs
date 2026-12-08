@@ -50,6 +50,7 @@ const CALL_DEPTH: usize = 16;
 const MAX_ID: u64 = 9_007_199_254_740_991;
 const START: Duration = Duration::from_secs(10);
 const REQUEST: Duration = Duration::from_secs(5);
+const DEFAULT_EVAL_MS: u64 = 300_000;
 const EXTENSION_START: Duration = Duration::from_secs(30);
 const STATE: Duration = Duration::from_secs(15);
 const PARK_ACK: Duration = Duration::from_secs(1);
@@ -683,9 +684,11 @@ impl Live {
             }
             Operation::Call(call) => {
                 state.admit_call(call, &mode)?;
-                if let CallMode::Timed(limit) = mode {
-                    budget = limit;
-                }
+                budget = match mode {
+                    CallMode::Timed(limit) => limit,
+                    _ if call.kind == CallKind::Tool => Duration::from_millis(DEFAULT_EVAL_MS),
+                    _ => budget,
+                };
                 if let Some(parent) = state.active.take() {
                     state.parents.push(parent);
                 }
@@ -714,7 +717,7 @@ impl Live {
                     .limits
                     .get("timeout_ms")
                     .and_then(Value::as_u64)
-                    .unwrap_or(300_000);
+                    .unwrap_or(DEFAULT_EVAL_MS);
                 budget = Duration::from_millis(millis.clamp(1, 35 * 60 * 1000));
                 state.active = Some(Active {
                     block: CallId(eval.block.clone()),
@@ -1849,8 +1852,13 @@ mod tests {
             live.request(Operation::Call(unbound)).unwrap_err().code,
             "runtime-protocol"
         );
+        let started = Instant::now();
         let work = request(&live, call);
         assert_eq!(wire_read(&mut guest)["op"], "call");
+        assert!(
+            live.state.lock().unwrap().active.as_ref().unwrap().until
+                >= started + Duration::from_secs(300)
+        );
         wire_send(
             &mut guest,
             json!({"id":1,"op":"host_call","call":"fixture-call","service":"fs.read","payload":{}}),
