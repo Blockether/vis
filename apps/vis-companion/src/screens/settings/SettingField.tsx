@@ -691,10 +691,10 @@ function NetworkRules({
               <Select
                 aria-label={`Rule ${index + 1} methods`}
                 className="w-full"
-                values={Array.isArray(row.methods) ? row.methods.map(String) : []}
+                value={Array.isArray(row.methods) ? row.methods.map(String) : []}
                 noneLabel="As the access allows"
                 options={methodOptions(Array.isArray(row.methods) ? row.methods.map(String) : [])}
-                onValuesChange={(next) => update(index, 'methods', next)}
+                onValueChange={(next) => update(index, 'methods', next)}
               />
             </CardField>
             <StringList

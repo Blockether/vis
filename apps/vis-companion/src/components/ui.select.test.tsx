@@ -308,8 +308,8 @@ function GroupFilter() {
     <>
       <Select
         aria-label="Groups"
-        values={values}
-        onValuesChange={setValues}
+        value={values}
+        onValueChange={setValues}
         noneLabel="All groups"
         options={groupChoices}
       />

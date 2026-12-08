@@ -4,7 +4,7 @@ import { useRef, useState, type ChangeEvent } from 'react';
 import { useCommands } from '../lib/commands';
 import { keepKeyboard } from '../lib/keyboard';
 import { CameraIcon, ClipIcon, ImageIcon, PlusIcon } from './icons';
-import { MenuItem } from '@/components/ui/menu';
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { ComposerButton } from '@/components/ui/button';
 
 export type ComposerAttachmentSource = 'camera' | 'media' | 'files';
@@ -88,17 +88,17 @@ export function ComposerAttachmentPicker({
               onMouseDown={keepKeyboard}
               className="absolute bottom-full left-0 z-30 mb-1.5 w-max min-w-40 overflow-hidden rounded-none border border-dialog-edge bg-panel shadow-float transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none"
             >
-              <MenuItem
+              <DropdownMenuItem
                 title="Take a photo"
                 icon={<CameraIcon />}
                 onSelect={() => pickNative('camera')}
               />
-              <MenuItem
+              <DropdownMenuItem
                 title="Photos or videos"
                 icon={<ImageIcon />}
                 onSelect={() => pickNative('media')}
               />
-              <MenuItem title="Files" icon={<ClipIcon />} onSelect={() => pickNative('files')} />
+              <DropdownMenuItem title="Files" icon={<ClipIcon />} onSelect={() => pickNative('files')} />
             </div>
           </>
         )}

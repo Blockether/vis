@@ -4,14 +4,14 @@ import { describe, expect, it } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { dismissTopLayer } from '../../lib/edge-back';
-import { Menu } from './menu';
+import { DropdownMenu, DropdownMenuContent } from '@/components/ui/dropdown-menu';
 
 function OpenMenu() {
   const [isOpen, setIsOpen] = useState(true);
   return isOpen ? (
-    <Menu label="Session actions" at={{ left: 8, top: 8 }} onDismiss={() => setIsOpen(false)}>
+    <DropdownMenu open onOpenChange={() => setIsOpen(false)}><DropdownMenuContent label="Session actions" at={{ left: 8, top: 8 }}>
       <button type="button">Export</button>
-    </Menu>
+    </DropdownMenuContent></DropdownMenu>
   ) : null;
 }
 

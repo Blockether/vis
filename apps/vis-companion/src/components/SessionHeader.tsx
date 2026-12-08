@@ -8,7 +8,7 @@ import { useClock } from '../lib/clock';
 import { appStateWord, canOpenApp } from '../lib/app-view';
 import { isIosNativeApp } from '../lib/host';
 import { markSessionId } from '../lib/session-id';
-import { Menu, MenuItem } from '@/components/ui/menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import {
   AlertIcon,
@@ -342,13 +342,13 @@ export function SessionHeader({
         </IconButton>
       </div>
       {menu && (
-        <Menu label="Session actions" at={menu} onDismiss={closeMenu}>
+        <DropdownMenu open onOpenChange={closeMenu}><DropdownMenuContent label="Session actions" at={menu}>
           {apps?.items.map((app) => {
             const isOpen = app.id === apps.openId;
             // An open app can always close. A closed row opens only an app that can open.
             const isRefused = !isOpen && !canOpenApp(app);
             return (
-              <MenuItem
+              <DropdownMenuItem
                 key={app.id}
                 title={app.title}
                 meta={app.id === apps.reviewId ? '⌘/Ctrl+D' : undefined}
@@ -365,7 +365,7 @@ export function SessionHeader({
             );
           })}
           {model.artifacts.count > 0 && (
-            <MenuItem
+            <DropdownMenuItem
               // The row NAMES what pressing it does, and the count rides that name
               // rather than a badge: "Artifacts" with a bare "3" welded to it is what a
               // screen reader would have read out as one token.
@@ -380,7 +380,7 @@ export function SessionHeader({
           {/* THE ID IS A VERB HERE, not a caption with a chip beside it. Every row in
               this menu is a mark and then the thing pressing it does, one under the
               other; the id itself rides this row's own line as the fact it copies. */}
-          <MenuItem
+          <DropdownMenuItem
             title="Copy session id"
             meta={shortId}
             icon={
@@ -401,7 +401,7 @@ export function SessionHeader({
             {copy === 'copied' ? 'Session id copied' : copy === 'failed' ? 'Could not copy the session id' : ''}
           </span>
           {commands.exportSession && (
-            <MenuItem
+            <DropdownMenuItem
               title="Export"
               icon={<DownloadIcon className="size-3.5" />}
               isNavigation
@@ -414,7 +414,7 @@ export function SessionHeader({
             />
           )}
           {commands.zen && (
-            <MenuItem
+            <DropdownMenuItem
               title="Zen mode"
               icon={<ZenIcon className="size-3.5" />}
               onSelect={() => {
@@ -424,9 +424,9 @@ export function SessionHeader({
             />
           )}
           {commands.settings && (
-            <MenuItem title="Settings" icon={<SettingsIcon className="size-3.5" />} onSelect={() => { closeMenu(); commands.settings?.(); }} />
+            <DropdownMenuItem title="Settings" icon={<SettingsIcon className="size-3.5" />} onSelect={() => { closeMenu(); commands.settings?.(); }} />
           )}
-        </Menu>
+        </DropdownMenuContent></DropdownMenu>
       )}
     </header>
   );

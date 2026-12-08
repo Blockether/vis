@@ -8,7 +8,7 @@ import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { useCommands } from '../lib/commands';
 import { chordLabel, KEYMAP_VERBS } from '../lib/keymap';
 import { keepKeyboard } from '../lib/keyboard';
-import { Menu, MenuHeading, MenuNote } from '@/components/ui/menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuNote } from '@/components/ui/dropdown-menu';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import { Button, MetaButton } from '@/components/ui/button';
 import { KeyCap } from '@/components/ui/kbd';
@@ -272,11 +272,11 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
         {total} in background
       </MetaButton>
       {menu && (
-        <Menu label="Background tasks" at={menu} onDismiss={dismiss}>
+        <DropdownMenu open onOpenChange={dismiss}><DropdownMenuContent label="Background tasks" at={menu}>
           <div ref={content} tabIndex={-1} data-command-popover className="select-none outline-none [overflow-anchor:none]">
-            <MenuHeading tone="accent">
+            <DropdownMenuLabel variant="accent">
               <span className="flex justify-between gap-3"><span>Background · {total}</span><span>{toggleChord}</span></span>
-            </MenuHeading>
+            </DropdownMenuLabel>
             {output ? <TaskOutput client={client} sid={sid} task={output} ended={outputEnded} /> : (
               <>
                 {held.map(({ task, endedAt }) => (
@@ -285,13 +285,13 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
                     onSelect={() => endedAt === undefined && hasView(task) ? openView(task) : setSelectedId(task.id)}
                     onStop={() => void cancel(task)} />
                 ))}
-              {error && <MenuNote><span role="alert">{error}</span></MenuNote>}
+              {error && <DropdownMenuNote><span role="alert">{error}</span></DropdownMenuNote>}
                 <ListFooter showStopAll={showStopAll} confirming={confirming} canStopAll={canStopAll} scope={scope}
                   enter={enterAction(current, hasView)} onAsk={() => setConfirming(true)} onYes={stopAll} onNo={() => setConfirming(false)} />
               </>
             )}
           </div>
-        </Menu>
+        </DropdownMenuContent></DropdownMenu>
       )}
     </>
   );
@@ -410,10 +410,10 @@ function TaskOutput({ client, sid, task, ended }: { client: GatewayClient; sid: 
       <div className="border-b border-edge-strong px-3 py-2 font-mono text-ui font-bold text-white">
         <span className="block truncate" title={name}>{name}</span>
       </div>
-      {failed && <MenuNote><span role="alert">Could not read the output.</span></MenuNote>}
-      {lines === undefined && !failed && <MenuNote>Reading the output…</MenuNote>}
-      {lines === null && <MenuNote>This task keeps no output.</MenuNote>}
-      {lines?.length === 0 && <MenuNote>No output yet.</MenuNote>}
+      {failed && <DropdownMenuNote><span role="alert">Could not read the output.</span></DropdownMenuNote>}
+      {lines === undefined && !failed && <DropdownMenuNote>Reading the output…</DropdownMenuNote>}
+      {lines === null && <DropdownMenuNote>This task keeps no output.</DropdownMenuNote>}
+      {lines?.length === 0 && <DropdownMenuNote>No output yet.</DropdownMenuNote>}
       {!!lines?.length && (
         <pre aria-label={`Output of ${name}`} className="m-0 whitespace-pre-wrap break-all px-3 py-2 font-mono text-meta text-dialog-foreground">
           {lines.join('\n')}

@@ -34,7 +34,7 @@ import {
   ThinkingIcon,
   TrashIcon,
 } from './icons';
-import { Menu, MenuHeading, MenuItem } from '@/components/ui/menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import { SwipeActions, type SwipeAction } from './SwipeActions';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
@@ -1361,14 +1361,14 @@ function ProviderModelMenu({
     held ?? provider.default_model ?? provider.fallback_model,
   );
   return (
-    <Menu label={`Models on ${provider.label}`} at={at} onDismiss={onDismiss}>
-      <MenuHeading>
+    <DropdownMenu open onOpenChange={onDismiss}><DropdownMenuContent label={`Models on ${provider.label}`} at={at}>
+      <DropdownMenuLabel>
         {role === 'fallback'
           ? `Fall back to ${provider.label} on…`
           : `Run every turn on ${provider.label}…`}
-      </MenuHeading>
+      </DropdownMenuLabel>
       {models.map((model) => (
-        <MenuItem
+        <DropdownMenuItem
           key={model}
           title={model}
           badge={isHeld && model === held ? 'in use' : undefined}
@@ -1379,14 +1379,14 @@ function ProviderModelMenu({
         />
       ))}
       {role === 'fallback' && provider.is_fallback && (
-        <MenuItem
+        <DropdownMenuItem
           title="Clear fallback"
           hint="Every turn stays on the default provider"
-          tone="danger"
+          variant="destructive"
           onSelect={onClear}
         />
       )}
-    </Menu>
+    </DropdownMenuContent></DropdownMenu>
   );
 }
 
@@ -1433,10 +1433,10 @@ function ProviderThinkingMenu({
 }) {
   const { setting, choices, current } = providerThinkingChoices(provider, simplified);
   return (
-    <Menu label={`Thinking on ${provider.label}`} at={at} onDismiss={onDismiss}>
-      <MenuHeading>{`Default thinking on ${provider.label}…`}</MenuHeading>
+    <DropdownMenu open onOpenChange={onDismiss}><DropdownMenuContent label={`Thinking on ${provider.label}`} at={at}>
+      <DropdownMenuLabel>{`Default thinking on ${provider.label}…`}</DropdownMenuLabel>
       {choices.map((choice) => (
-        <MenuItem
+        <DropdownMenuItem
           key={choice}
           title={choice}
           badge={choice === current ? 'in use' : undefined}
@@ -1445,14 +1445,14 @@ function ProviderThinkingMenu({
         />
       ))}
       {current && (
-        <MenuItem
+        <DropdownMenuItem
           title="Use the built-in level"
           hint="Sessions on this provider use the gateway's built-in level"
-          tone="danger"
+          variant="destructive"
           onSelect={() => onSelect(setting, null)}
         />
       )}
-    </Menu>
+    </DropdownMenuContent></DropdownMenu>
   );
 }
 

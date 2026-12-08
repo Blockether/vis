@@ -641,10 +641,10 @@ export function AutomationForm({
               <FormLabel label="Callback events">
                 <Select
                   aria-label="Callback events"
-                  values={draft.callbackEvents}
+                  value={draft.callbackEvents}
                   noneLabel="All run events"
                   disabled={busy}
-                  onValuesChange={(callbackEvents) => change({ callbackEvents })}
+                  onValueChange={(callbackEvents) => change({ callbackEvents })}
                   options={RUN_EVENT_OPTIONS}
                 />
               </FormLabel>

@@ -12,7 +12,7 @@ import {
   SpeakerIcon,
   StopIcon,
 } from './icons';
-import { Menu, MenuItem } from '@/components/ui/menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import { Button, IconButton } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -384,8 +384,8 @@ export function LiveVoicePanelContent({
             <MoreIcon className="size-3.5" />
           </IconButton>
           {menu && view && (
-            <Menu label="More voice controls" at={menu} onDismiss={() => setMenu(null)}>
-              <MenuItem
+            <DropdownMenu open onOpenChange={() => setMenu(null)}><DropdownMenuContent label="More voice controls" at={menu}>
+              <DropdownMenuItem
                 title={view.outputMuted ? 'Unmute speech' : 'Mute speech'}
                 icon={<SpeakerIcon className="size-3.5" />}
                 onSelect={() => {
@@ -393,17 +393,17 @@ export function LiveVoicePanelContent({
                   onOutputMute(!view.outputMuted);
                 }}
               />
-              <MenuItem
+              <DropdownMenuItem
                 title="Cancel voice task"
                 icon={<CloseIcon className="size-3.5" />}
-                tone="danger"
+                variant="destructive"
                 disabled={!view.turnId}
                 onSelect={() => {
                   setMenu(null);
                   if (view.turnId) onCancelTask(view.turnId);
                 }}
               />
-            </Menu>
+            </DropdownMenuContent></DropdownMenu>
           )}
         </div>
       ) : (

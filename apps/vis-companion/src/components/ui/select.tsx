@@ -1,3 +1,4 @@
+import { Slot } from '@radix-ui/react-slot';
 import {
   forwardRef,
   useId,
@@ -8,8 +9,10 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { cn } from '@/lib/utils';
 import { useBackLayer } from '../../lib/edge-back';
 import { CheckIcon, ChevronIcon } from '../icons';
+import { selectVariants } from './select-variants';
 import { showOption, useAnchoredLayer } from './use-anchored-layer';
 
 /** The tallest an open list grows, in CSS pixels, before it scrolls inside itself. */
@@ -40,48 +43,50 @@ function openingOption(list: HTMLElement) {
  * parent; the phone's back closes the list first. Callers own the saved value;
  * rejected saves never replace it optimistically here.
  *
- * Given `values` instead of `value`, it is a filter that holds any number of choices:
+ * With an array value, it is a filter that holds any number of choices:
  * Enter, Space or a tap toggles one and the list stays open for the next, and the
  * `noneLabel` row at the top clears them all and closes it.
  */
 export const Select = forwardRef<
   HTMLButtonElement,
-  Pick<
-    ButtonHTMLAttributes<HTMLButtonElement>,
-    'id' | 'aria-label' | 'aria-labelledby' | 'aria-describedby' | 'aria-busy' | 'disabled' | 'className'
-  > & {
+  Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'value'> & {
     options: readonly { value: string; label: string; disabled?: boolean }[];
+    variant?: 'default';
+    size?: 'default';
+    asChild?: boolean;
   } & (
-      | {
-          value: string;
-          onValueChange: (value: string) => void;
-          /** What the trigger says while the value names no option. */
-          placeholder?: string;
-          values?: never;
-          onValuesChange?: never;
-          noneLabel?: never;
-        }
-      | {
-          values: readonly string[];
-          onValuesChange: (values: string[]) => void;
-          /** What the trigger says while nothing is chosen, and the row that clears the choices. */
-          noneLabel: string;
-          value?: never;
-          onValueChange?: never;
-          placeholder?: never;
-        }
-    )
+    | {
+        value: string;
+        onValueChange: (value: string) => void;
+        /** The trigger text when the value has no matching option. */
+        placeholder?: string;
+        noneLabel?: never;
+      }
+    | {
+        value: readonly string[];
+        onValueChange: (values: string[]) => void;
+        /** The trigger text when the selection is empty and the row that clears it. */
+        noneLabel: string;
+        placeholder?: never;
+      }
+  )
 >(function Select(
   {
     value,
     onValueChange,
-    values,
-    onValuesChange,
-    noneLabel = '',
+    noneLabel,
     placeholder = '',
     options,
     disabled = false,
-    className = '',
+    className,
+    variant,
+    size,
+    asChild,
+    children,
+    onPointerDown,
+    onClick,
+    onKeyDown,
+    type = 'button',
     ...props
   },
   ref,
@@ -106,19 +111,20 @@ export const Select = forwardRef<
   const triggerId = props.id ?? generatedId;
   const listboxId = `${generatedId}-listbox`;
   const unavailable = disabled || options.length === 0;
-  const isChosen = (option: string) => (values ? values.includes(option) : option === value);
+  const multiple = noneLabel !== undefined;
+  const isChosen = (option: string) => (multiple ? value.includes(option) : option === value);
   const chosen = options.filter((option) => isChosen(option.value));
-  const label = !values
+  const label = !multiple
     ? options.length === 0
       ? 'No options available'
       : (chosen[0]?.label ?? (value || placeholder))
-    : values.length === 0
+    : value.length === 0
       ? noneLabel
       : chosen.length > 0
         ? chosen.map((option) => option.label).join(', ')
-        : `${values.length} selected`;
+        : `${value.length} selected`;
   const rows: SelectRow[] = [
-    ...(values ? [{ key: 'none', value: null, label: noneLabel, disabled: false, isChosen: values.length === 0 }] : []),
+    ...(multiple ? [{ key: 'none', value: null, label: noneLabel, disabled: false, isChosen: value.length === 0 }] : []),
     ...options.map((option) => ({
       key: `option:${option.value}`,
       value: option.value,
@@ -166,14 +172,15 @@ export const Select = forwardRef<
 
   const commit = (row: SelectRow, element: HTMLElement) => {
     if (row.disabled) return;
-    if (values && row.value !== null) {
+    if (multiple) {
       const option = row.value;
-      onValuesChange?.(values.includes(option) ? values.filter((entry) => entry !== option) : [...values, option]);
-      element.focus({ preventScroll: true });
-      return;
-    }
-    if (values) onValuesChange?.([]);
-    else if (row.value !== null && row.value !== value) onValueChange?.(row.value);
+      if (option !== null) {
+        onValueChange(value.includes(option) ? value.filter((entry) => entry !== option) : [...value, option]);
+        element.focus({ preventScroll: true });
+        return;
+      }
+      onValueChange([]);
+    } else if (row.value !== null && row.value !== value) onValueChange(row.value);
     dismiss();
   };
 
@@ -224,12 +231,14 @@ export const Select = forwardRef<
     }
   };
 
+  const Trigger = asChild ? Slot : 'button';
   return (
     <>
-      <button
+      <Trigger
         {...props}
         ref={triggerRef}
-        type="button"
+        type={type}
+        data-slot="select-trigger"
         role="combobox"
         id={triggerId}
         title={label}
@@ -239,6 +248,8 @@ export const Select = forwardRef<
         aria-controls={isOpen ? listboxId : undefined}
         data-state={isOpen ? 'open' : 'closed'}
         onPointerDown={(event) => {
+          onPointerDown?.(event);
+          if (event.defaultPrevented) return;
           const gesture = gestureRef.current;
           if (unavailable || event.button !== 0 || event.ctrlKey) return;
           if (isOpen) {
@@ -256,6 +267,8 @@ export const Select = forwardRef<
           }
         }}
         onClick={(event) => {
+          onClick?.(event);
+          if (event.defaultPrevented) return;
           const gesture = gestureRef.current;
           // A click with `detail` 0 comes from a keyboard or an assistive tool, never from the press above.
           const isPressEnd = event.detail > 0 && (gesture.dismissedPress || gesture.pressOpened);
@@ -266,6 +279,8 @@ export const Select = forwardRef<
           else setOpen(true);
         }}
         onKeyDown={(event) => {
+          onKeyDown?.(event);
+          if (event.defaultPrevented) return;
           if (isOpen) {
             // The open list owns the keys, also before the focus reaches it.
             event.stopPropagation();
@@ -279,11 +294,15 @@ export const Select = forwardRef<
           event.preventDefault();
           setOpen(true);
         }}
-        className={`relative inline-flex h-8 min-w-11 max-w-full items-center justify-between gap-2 self-center rounded-none border border-field-edge bg-input px-2.5 font-mono text-ui text-white after:absolute after:inset-x-0 after:-inset-y-1.5 sm:px-3 after:content-[''] enabled:hover:text-accent-ink focus-visible:border-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 disabled:cursor-not-allowed disabled:text-muted data-[state=open]:border-accent mouse:h-7 mouse:after:content-none ${className}`}
+        className={cn(selectVariants({ variant, size }), className)}
       >
-        <span className="min-w-0 truncate text-left">{label}</span>
-        <ChevronIcon open className={`size-3 shrink-0 ${isOpen ? 'rotate-180' : ''}`} />
-      </button>
+        {asChild ? children : (
+          <>
+            <span className="min-w-0 truncate text-left">{label}</span>
+            <ChevronIcon open className={cn('size-3 shrink-0', isOpen && 'rotate-180')} />
+          </>
+        )}
+      </Trigger>
       {isOpen &&
         createPortal(
           <div
@@ -297,17 +316,19 @@ export const Select = forwardRef<
             <div
               ref={listRef}
               id={listboxId}
+              data-slot="select-content"
               role="listbox"
               tabIndex={-1}
               aria-label={props['aria-label']}
               aria-labelledby={props['aria-labelledby'] ?? (props['aria-label'] ? undefined : triggerId)}
-              aria-multiselectable={values ? true : undefined}
+              aria-multiselectable={multiple ? true : undefined}
               className="absolute max-w-[min(24rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain rounded-none border border-dialog-edge bg-panel font-mono text-ui text-white shadow-float"
               onKeyDown={onListKeyDown}
             >
               {rows.map((row, index) => (
                 <div
                   key={row.key}
+                  data-slot="select-item"
                   role="option"
                   data-index={index}
                   tabIndex={row.disabled ? undefined : -1}
@@ -330,3 +351,4 @@ export const Select = forwardRef<
     </>
   );
 });
+Select.displayName = 'Select';

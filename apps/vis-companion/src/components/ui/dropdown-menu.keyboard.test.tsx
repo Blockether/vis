@@ -2,7 +2,7 @@
 import { render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { Menu } from './menu';
+import { DropdownMenu, DropdownMenuContent } from '@/components/ui/dropdown-menu';
 
 const keyboard = vi.hoisted(() => ({ inset: 0 }));
 vi.mock('../../lib/viewport', () => ({ useKeyboardInset: () => keyboard.inset }));
@@ -17,7 +17,7 @@ afterEach(() => {
 });
 
 function panel(at: { left: number; top?: number; bottom?: number }) {
-  const content = () => <Menu label="Groups in vis" at={at} onDismiss={() => {}}>Group name</Menu>;
+  const content = () => <DropdownMenu open onOpenChange={() => {}}><DropdownMenuContent label="Groups in vis" at={at}>Group name</DropdownMenuContent></DropdownMenu>;
   const view = render(content());
   const dialog = screen.getByRole('dialog', { name: 'Groups in vis' });
   return { dialog, update: () => view.rerender(content()) };

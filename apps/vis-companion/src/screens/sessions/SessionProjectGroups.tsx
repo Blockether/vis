@@ -35,7 +35,7 @@ import {
   SectionHeader,
   sessionStatusTone,
 } from '../../components/SessionNavigator';
-import { Menu, MenuItem, MenuNote } from '@/components/ui/menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuNote } from '@/components/ui/dropdown-menu';
 import { MENU_WIDTH, PANEL_SIZES } from '@/components/ui/menu-sizes';
 import { ScopedSettingsDialog } from '../settings/ScopedSettingsDialog';
 import type { SettingsTarget } from '../../lib/types';
@@ -178,8 +178,8 @@ function FirstGroupVerbs({ isShown, onNew, onReveal }: {
   if (!isShown) return null;
   return (
     <>
-      <MenuItem title="New group" icon={<ProjectsIcon className="size-3.5" />} onSelect={onNew} />
-      <MenuItem title="Show archived groups" icon={<ArchiveIcon className="size-3.5" />} onSelect={onReveal} />
+      <DropdownMenuItem title="New group" icon={<ProjectsIcon className="size-3.5" />} onSelect={onNew} />
+      <DropdownMenuItem title="Show archived groups" icon={<ArchiveIcon className="size-3.5" />} onSelect={onReveal} />
     </>
   );
 }
@@ -2219,12 +2219,12 @@ export const ProjectGroup = memo(function ProjectGroup({
           isDraggable={!isMoving && (session.group_id ? !isGroupRevealing : !isSessionRevealing)}
         />
         {isMoving && moveMenu && (
-          <Menu
+          <DropdownMenu open onOpenChange={() => {
+              if (!moving.current) setMoveMenu(null);
+            }}>
+          <DropdownMenuContent
             label={`Move ${rowTitle(session)} to group`}
             at={moveMenu.at}
-            onDismiss={() => {
-              if (!moving.current) setMoveMenu(null);
-            }}
           >
             <div
               ref={moveChoicesRef}
@@ -2245,7 +2245,7 @@ export const ProjectGroup = memo(function ProjectGroup({
               }}
             >
               {bands.filter((band) => band.id !== session.group_id).map((band) => (
-                <MenuItem
+                <DropdownMenuItem
                   key={band.id}
                   title={band.name}
                   icon={<Swatch color={band.color} />}
@@ -2254,7 +2254,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                 />
               ))}
               {session.group_id && (
-                <MenuItem
+                <DropdownMenuItem
                   title="Take out of its group"
                   icon={<ProjectsIcon className="size-3.5" />}
                   disabled={moveBusy}
@@ -2263,7 +2263,8 @@ export const ProjectGroup = memo(function ProjectGroup({
               )}
               {moveFailure && <p role="status" className="px-3 py-2 font-mono text-meta text-err">{moveFailure}</p>}
             </div>
-          </Menu>
+          </DropdownMenuContent>
+          </DropdownMenu>
         )}
       </Fragment>
     );
@@ -2621,7 +2622,8 @@ export const ProjectGroup = memo(function ProjectGroup({
       </section>
       {settingsTarget && <ScopedSettingsDialog key={`${settingsTarget.scope}:${settingsTarget.target_id}`} client={getClient(conn)} target={settingsTarget} onClose={() => setSettingsTarget(null)} />}
       {menu && (
-        <Menu
+        <DropdownMenu open onOpenChange={() => setMenu(null)}>
+        <DropdownMenuContent
           label={
             menu.step.kind === 'project' || menu.step.kind === 'drop-project'
               ? project
@@ -2634,7 +2636,6 @@ export const ProjectGroup = memo(function ProjectGroup({
                 } in ${project}`
           }
           at={menu.at}
-          onDismiss={() => setMenu(null)}
         >
           {(() => {
             const step = menu.step;
@@ -2642,7 +2643,7 @@ export const ProjectGroup = memo(function ProjectGroup({
             if (step.kind === 'root')
               return (
                 <>
-                  <MenuItem
+                  <DropdownMenuItem
                     title="New group"
                     icon={<ProjectsIcon className="size-3.5" />}
                     onSelect={() => {
@@ -2650,7 +2651,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                       goTo({ kind: 'new' });
                     }}
                   />
-                  <MenuItem
+                  <DropdownMenuItem
                     title={isGroupRevealed ? 'Hide archived groups' : 'Show archived groups'}
                     icon={<ArchiveIcon className="size-3.5" />}
                     onSelect={() => {
@@ -2658,13 +2659,13 @@ export const ProjectGroup = memo(function ProjectGroup({
                       setMenu(null);
                     }}
                   />
-                  {failure && <MenuNote>{failure}</MenuNote>}
+                  {failure && <DropdownMenuNote>{failure}</DropdownMenuNote>}
                 </>
               );
             if (step.kind === 'sessions')
               return (
                 <>
-                  <MenuItem
+                  <DropdownMenuItem
                     title="New session"
                      icon={<NewSessionIcon className="size-3.5" />}
                     disabled={creating?.at === creationKey(base, root)}
@@ -2673,7 +2674,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                       void onNewSession(conn, root);
                     }}
                   />
-                  <MenuItem
+                  <DropdownMenuItem
                     title="Import snapshot"
                     note="(.vissnap, or ATIF .json)"
                     icon={<UploadIcon className="size-3.5" />}
@@ -2682,7 +2683,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                       importSnapshot(conn, root);
                     }}
                   />
-                  <MenuItem
+                  <DropdownMenuItem
                     title={isSessionRevealed ? 'Hide archived sessions' : 'Show archived sessions'}
                     icon={<ArchiveIcon className="size-3.5" />}
                     onSelect={() => {
@@ -2691,7 +2692,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                     }}
                   />
                   {rowActions.commands.archive && !isSessionRevealing && (
-                    <MenuItem
+                    <DropdownMenuItem
                       title={searching ? 'Archive all matches' : 'Archive all'}
                       icon={<ArchiveIcon className="size-3.5" />}
                       disabled={isBusy}
@@ -2700,7 +2701,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                       }
                     />
                   )}
-                  {failure && <MenuNote>{failure}</MenuNote>}
+                  {failure && <DropdownMenuNote>{failure}</DropdownMenuNote>}
                 </>
               );
             if (step.kind === 'archive-all') {
@@ -2710,34 +2711,34 @@ export const ProjectGroup = memo(function ProjectGroup({
                   : null;
               return (
                 <>
-                  <MenuItem
+                  <DropdownMenuItem
                     title={step.count > 0 ? 'Keep them' : 'Back'}
                     icon={<ArchiveIcon className="size-3.5" />}
                     disabled={isBusy}
                     onSelect={() => goTo({ kind: 'sessions' })}
                   />
                   {step.count > 0 ? (
-                    <MenuItem
+                    <DropdownMenuItem
                       title={isBusy ? 'Archiving...' : `Archive ${step.count} ${step.count === 1 ? 'session' : 'sessions'}`}
-                      tone="danger"
+                      variant="destructive"
                       icon={<ArchiveIcon className="size-3.5" />}
                       disabled={isBusy}
                       onSelect={() => void archiveAll(false, step.ids)}
                     />
                   ) : (
-                    <MenuNote>No sessions to archive.</MenuNote>
+                    <DropdownMenuNote>No sessions to archive.</DropdownMenuNote>
                   )}
-                  {stay && <MenuNote>{stay}</MenuNote>}
-                  {failure && <MenuNote>{failure}</MenuNote>}
+                  {stay && <DropdownMenuNote>{stay}</DropdownMenuNote>}
+                  {failure && <DropdownMenuNote>{failure}</DropdownMenuNote>}
                 </>
               );
             }
             if (step.kind === 'archived-all')
               return (
-                <MenuNote>
+                <DropdownMenuNote>
                   {`Archived ${step.archived} ${step.archived === 1 ? 'session' : 'sessions'}. `}
                   {`${step.working} working ${step.working === 1 ? 'session stays' : 'sessions stay'} in the list.`}
-                </MenuNote>
+                </DropdownMenuNote>
               );
             if (step.kind === 'new')
               return (
@@ -2757,7 +2758,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                       )
                     }
                   />
-                  {failure && <MenuNote>{failure}</MenuNote>}
+                  {failure && <DropdownMenuNote>{failure}</DropdownMenuNote>}
                 </>
               );
             // THE PROJECT'S OWN VERBS. Renaming edits the name in its header, like a group's;
@@ -2767,7 +2768,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                 <>
                   {projectActions && group.projectId && (
                     <>
-                      <MenuItem
+                      <DropdownMenuItem
                         title="Rename project"
                         icon={<PencilIcon className="size-3.5" />}
                         onSelect={() => {
@@ -2775,7 +2776,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                           setIsRenamingProject(true);
                         }}
                       />
-                      <MenuItem
+                      <DropdownMenuItem
                         title="Change folder"
                         icon={<ProjectsIcon className="size-3.5" />}
                         onSelect={() => {
@@ -2802,7 +2803,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                       setMenu(null);
                     }}
                   />
-                  <MenuItem
+                  <DropdownMenuItem
                     title="Copy path"
                     icon={<CopyIcon className="size-3.5" />}
                     onSelect={() =>
@@ -2812,22 +2813,22 @@ export const ProjectGroup = memo(function ProjectGroup({
                       )
                     }
                   />
-                  <MenuItem title="Settings" icon={<SettingsIcon className="size-3.5" />} onSelect={() => { setMenu(null); setSettingsTarget({ scope: 'project', target_id: root, label: project }); }} />
+                  <DropdownMenuItem title="Settings" icon={<SettingsIcon className="size-3.5" />} onSelect={() => { setMenu(null); setSettingsTarget({ scope: 'project', target_id: root, label: project }); }} />
                   {projectActions && (
-                    <MenuItem
+                    <DropdownMenuItem
                       title={batch ? `Delete ${batch.length} projects` : 'Delete project'}
-                      tone="danger"
+                      variant="destructive"
                       icon={<TrashIcon className="size-3.5" />}
                       onSelect={() => goTo({ kind: 'drop-project' })}
                     />
                   )}
-                  {failure && <MenuNote>{failure}</MenuNote>}
+                  {failure && <DropdownMenuNote>{failure}</DropdownMenuNote>}
                 </>
               );
             if (step.kind === 'drop-project')
               return (
                 <>
-                  <MenuItem
+                  <DropdownMenuItem
                     title={batch ? 'Keep them' : 'Keep the project'}
                     icon={<ProjectsIcon className="size-3.5" />}
                     disabled={isBusy}
@@ -2838,7 +2839,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                       ? batch.reduce((sum, one) => sum + one.tally.count, 0)
                       : tally.count;
                     return (
-                      <MenuItem
+                      <DropdownMenuItem
                         title={
                           isBusy
                             ? 'Deleting...'
@@ -2847,7 +2848,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                               : 'Delete it and its sessions'
                         }
                         meta={`${count} ${count === 1 ? 'session' : 'sessions'}`}
-                        tone="danger"
+                        variant="destructive"
                         icon={<TrashIcon className="size-3.5" />}
                         disabled={isBusy}
                         onSelect={() =>
@@ -2858,13 +2859,13 @@ export const ProjectGroup = memo(function ProjectGroup({
                       />
                     );
                   })()}
-                  {failure && <MenuNote>{failure}</MenuNote>}
+                  {failure && <DropdownMenuNote>{failure}</DropdownMenuNote>}
                 </>
               );
             const band = bands.find((one) => one.id === step.id);
             // The group was deleted under the sheet, or by another client of the
             // machine: the step says so instead of offering verbs with nothing behind them.
-            if (!band) return <MenuNote>That group is gone.</MenuNote>;
+            if (!band) return <DropdownMenuNote>That group is gone.</DropdownMenuNote>;
             const here: MenuStep = { kind: 'group', id: band.id };
             const bandArchived = band.archived;
             // DELETING ASKS. A group is a folder to some people and a batch of work to
@@ -2876,18 +2877,18 @@ export const ProjectGroup = memo(function ProjectGroup({
               const drop = (sessions: 'detach' | 'with-sessions') => deleteGroup(band.id, sessions);
               return (
                 <>
-                  <MenuItem
+                  <DropdownMenuItem
                     title="Keep its sessions"
                     icon={<ProjectsIcon className="size-3.5" />}
                     onSelect={() => drop('detach')}
                   />
-                  <MenuItem
+                  <DropdownMenuItem
                     title="Delete its sessions too"
-                    tone="danger"
+                    variant="destructive"
                     icon={<TrashIcon className="size-3.5" />}
                     onSelect={() => drop('with-sessions')}
                   />
-                  {failure && <MenuNote>{failure}</MenuNote>}
+                  {failure && <DropdownMenuNote>{failure}</DropdownMenuNote>}
                 </>
               );
             }
@@ -2928,14 +2929,14 @@ export const ProjectGroup = memo(function ProjectGroup({
                       </button>
                     ))}
                   </div>
-                  {failure && <MenuNote>{failure}</MenuNote>}
+                  {failure && <DropdownMenuNote>{failure}</DropdownMenuNote>}
                 </>
               );
             // A group starts its own sessions from the same menu as its other actions.
             return (
               <>
                 {!bandArchived && (
-                  <MenuItem
+                  <DropdownMenuItem
                     title="New session"
                      icon={<NewSessionIcon className="size-3.5" />}
                     disabled={creating?.at === creationKey(base, root, band.id)}
@@ -2946,7 +2947,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                   />
                 )}
                 {!bandArchived && (
-                  <MenuItem
+                  <DropdownMenuItem
                     title="Import snapshot"
                     note="(.vissnap, or ATIF .json)"
                     icon={<UploadIcon className="size-3.5" />}
@@ -2956,7 +2957,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                     }}
                   />
                 )}
-                <MenuItem
+                <DropdownMenuItem
                   title="Rename group"
                   icon={<PencilIcon className="size-3.5" />}
                   onSelect={() => {
@@ -2964,12 +2965,12 @@ export const ProjectGroup = memo(function ProjectGroup({
                     setRenamingGroupId(band.id);
                   }}
                 />
-                <MenuItem
+                <DropdownMenuItem
                   title="Choose colour"
                   icon={<PaletteIcon className="size-3.5" />}
                   onSelect={() => goTo({ kind: 'colour', id: band.id })}
                 />
-                <MenuItem
+                <DropdownMenuItem
                   title={bandArchived ? 'Unarchive group' : 'Archive group'}
                   icon={<ArchiveIcon className="size-3.5" />}
                   onSelect={() =>
@@ -2988,10 +2989,10 @@ export const ProjectGroup = memo(function ProjectGroup({
                     }, 'close')
                   }
                 />
-                <MenuItem title="Settings" icon={<SettingsIcon className="size-3.5" />} onSelect={() => { setMenu(null); setSettingsTarget({ scope: 'group', target_id: band.id, label: band.name }); }} />
-                <MenuItem
+                <DropdownMenuItem title="Settings" icon={<SettingsIcon className="size-3.5" />} onSelect={() => { setMenu(null); setSettingsTarget({ scope: 'group', target_id: band.id, label: band.name }); }} />
+                <DropdownMenuItem
                   title="Delete group"
-                  tone="danger"
+                  variant="destructive"
                   icon={<TrashIcon className="size-3.5" />}
                   // An empty group, archived sessions included, has nothing to ask about (#361).
                   onSelect={() =>
@@ -3000,11 +3001,12 @@ export const ProjectGroup = memo(function ProjectGroup({
                       : goTo({ kind: 'delete', id: band.id })
                   }
                 />
-                {failure && <MenuNote>{failure}</MenuNote>}
+                {failure && <DropdownMenuNote>{failure}</DropdownMenuNote>}
               </>
             );
           })()}
-        </Menu>
+        </DropdownMenuContent>
+        </DropdownMenu>
       )}
     </>
   );

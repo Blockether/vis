@@ -18,7 +18,7 @@ import {
 import type { LiveLogEntry, LiveLogLevel } from '../lib/live-view';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { ChevronIcon, FullScreenIcon, LogIcon, MoreIcon } from './icons';
-import { Menu, MenuItem } from '@/components/ui/menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import { BandButton } from '@/components/ui/button';
 import { CollapsibleContent } from '@/components/ui/collapsible';
@@ -91,9 +91,9 @@ export function AppBandMenu({
         </span>
       </BandButton>
       {menu && (
-        <Menu label={`${title} actions`} at={menu} onDismiss={() => setMenu(null)}>
+        <DropdownMenu open onOpenChange={() => setMenu(null)}><DropdownMenuContent label={`${title} actions`} at={menu}>
           {hasLog && (
-            <MenuItem
+            <DropdownMenuItem
               title={isLogOpen ? 'Hide log' : 'Show log'}
               badge={errors > 0 ? `${errors} ${errors === 1 ? 'error' : 'errors'}` : undefined}
               icon={<LogIcon className="size-3.5" />}
@@ -101,13 +101,13 @@ export function AppBandMenu({
             />
           )}
           {onFullScreen && (
-            <MenuItem
+            <DropdownMenuItem
               title="Full screen"
               icon={<FullScreenIcon className="size-3.5" />}
               onSelect={() => pick(onFullScreen)}
             />
           )}
-        </Menu>
+        </DropdownMenuContent></DropdownMenu>
       )}
     </>
   );

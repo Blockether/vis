@@ -4,7 +4,7 @@ import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { FastIcon, ReasoningIcon, ThinkingIcon, VerbosityIcon } from './icons';
 import { useCommands } from '../lib/commands';
 import { keepKeyboard } from '../lib/keyboard';
-import { Menu, MenuItem } from '@/components/ui/menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import { MetaButton } from '@/components/ui/button';
 
@@ -102,9 +102,9 @@ function ReasoningChoice({ control }: { control: ChoiceControl }) {
         </span>
       </MetaButton>
       {menu && (
-        <Menu label={control.label} at={menu} onDismiss={close}>
+        <DropdownMenu open onOpenChange={close}><DropdownMenuContent label={control.label} at={menu}>
           {control.choices.map((choice) => (
-            <MenuItem
+            <DropdownMenuItem
               key={choice}
               title={choice}
               badge={choice === control.value ? 'current' : undefined}
@@ -114,7 +114,7 @@ function ReasoningChoice({ control }: { control: ChoiceControl }) {
               }}
             />
           ))}
-        </Menu>
+        </DropdownMenuContent></DropdownMenu>
       )}
     </>
   );

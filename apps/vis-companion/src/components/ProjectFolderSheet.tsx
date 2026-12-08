@@ -27,7 +27,8 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { Text } from '@/components/ui/text';
 import { Toggle } from '@/components/ui/toggle';
-import { AnchoredPanel, MenuHeading, MenuItem, MenuNote } from '@/components/ui/menu';
+import { DropdownMenuLabel, DropdownMenuItem, DropdownMenuNote } from '@/components/ui/dropdown-menu';
+import { Popover, PopoverContent } from '@/components/ui/popover';
 import type { MenuPosition } from '../lib/anchored-menu';
 import { FolderPlusIcon, ProjectsIcon, SearchIcon } from './icons';
 import type { GatewayClient } from '../lib/gateway';
@@ -351,7 +352,7 @@ export function ProjectFolderSheet({
   };
 
   const row = (entry: BrowseEntry) => (
-    <MenuItem
+    <DropdownMenuItem
       key={entry.path}
       icon={<ProjectsIcon className="size-4" />}
       title={`${entry.name}/`}
@@ -363,23 +364,23 @@ export function ProjectFolderSheet({
   );
 
   return (
-    <AnchoredPanel
+    <Popover open onOpenChange={onCancel}>
+    <PopoverContent
       size="browse"
       role="dialog"
       label={`${words.title} on ${label}`}
       at={at}
-      onDismiss={onCancel}
     >
       {/* The band does NOT name the machine: the panel opens FROM that machine's rail.
           The name stays in the panel's `aria-label` and the way out. A `pick` hangs
           from the field that it fills, so it needs no title: Escape and the scrim close it. */}
       {mode !== 'pick' && (
-        <MenuHeading
+        <DropdownMenuLabel
           onClose={onCancel}
           closeLabel={`Close ${words.close} on ${label}`}
         >
           {words.title}
-        </MenuHeading>
+        </DropdownMenuLabel>
       )}
 
       <div
@@ -470,17 +471,17 @@ export function ProjectFolderSheet({
         {error ? (
           <Text as="p" variant="description" ink="inherit" className={`py-3 text-err ${SHEET_EDGE}`}>{error}</Text>
         ) : busy && !listing ? (
-          <MenuNote>
+          <DropdownMenuNote>
             <Spinner tone="accent" />
             Reading folders...
-          </MenuNote>
+          </DropdownMenuNote>
         ) : (
           <div>
             {isPlacesShown && (
               <>
-                <MenuHeading tone="quiet">Places</MenuHeading>
+                <DropdownMenuLabel variant="muted">Places</DropdownMenuLabel>
                 {places.map(([place, count]) => (
-                  <MenuItem
+                  <DropdownMenuItem
                     key={place}
                     icon={<ProjectsIcon className="size-4" />}
                     title={`${homeify(place, home).replace(/\/$/, '')}/`}
@@ -493,29 +494,29 @@ export function ProjectFolderSheet({
             )}
             {repos.length > 0 && (
               <>
-                <MenuHeading tone="quiet">Git repos</MenuHeading>
+                <DropdownMenuLabel variant="muted">Git repos</DropdownMenuLabel>
                 {repos.map(row)}
               </>
             )}
             {others.length > 0 && (
               <>
-                <MenuHeading tone="quiet">Other folders</MenuHeading>
+                <DropdownMenuLabel variant="muted">Other folders</DropdownMenuLabel>
                 {others.map(row)}
               </>
             )}
             {rows.length === 0 && (
-              <MenuNote>
+              <DropdownMenuNote>
                 {(listing?.entries ?? []).length === 0
                   ? 'No folders in here.'
                   : query.trim()
                     ? 'No folder here matches that.'
                     : 'No folders match these filters.'}
-              </MenuNote>
+              </DropdownMenuNote>
             )}
           </div>
         )}
         {listing?.is_truncated && (
-          <MenuNote>List is incomplete. Type the folder path.</MenuNote>
+          <DropdownMenuNote>List is incomplete. Type the folder path.</DropdownMenuNote>
         )}
       </div>
 
@@ -537,6 +538,7 @@ export function ProjectFolderSheet({
           )}
         </Button>
       </footer>
-    </AnchoredPanel>
+    </PopoverContent>
+    </Popover>
   );
 }

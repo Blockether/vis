@@ -647,9 +647,9 @@ export function HumanInputFieldRow({
               disabled={disabled}
               aria-describedby={describedBy}
               options={options}
-              values={chosen}
+              value={chosen}
               noneLabel={empty}
-              onValuesChange={(next) => {
+              onValueChange={(next) => {
                 const selected = new Set(next);
                 onChange(field.id, options.map(({ value }) => value).filter((value) => selected.has(value)));
               }}

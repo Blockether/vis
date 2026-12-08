@@ -76,7 +76,7 @@ import { BandSlotContext } from '@/components/ui/band-slot';
 import { Button } from '@/components/ui/button';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { CopyButton } from '@/components/ui/copy-button';
-import { DropdownMenu, type DropdownItem } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, type DropdownMenuEntry } from '@/components/ui/dropdown-menu';
 import { useReviewPref, useReviewState } from '../lib/review-memory';
 import { CODE_DEFAULT_CLASS, highlightSegments, languageOfPath, type SyntaxSegment } from '../lib/syntax';
 
@@ -1684,15 +1684,15 @@ export interface DiffCommandActions {
   renderToggle?: (node: LiveInputNode) => ReactNode;
 }
 
-function menuItems(nodes: readonly LiveNode[], keys?: ReadonlyMap<string, LiveShortcut>): DropdownItem[] {
-  return nodes.flatMap<DropdownItem>((node) => {
+function menuItems(nodes: readonly LiveNode[], keys?: ReadonlyMap<string, LiveShortcut>): DropdownMenuEntry[] {
+  return nodes.flatMap<DropdownMenuEntry>((node) => {
     if (node.type === 'divider') return [{ id: node.id, label: '', isSeparator: true }];
     if (node.type !== 'menu' && node.type !== 'button') return [];
     const Icon = node.icon && COMMAND_ICONS[node.icon];
     const item = { id: node.id, label: node.label, icon: Icon && <Icon className="size-3.5 shrink-0" /> };
     if (node.type === 'menu') return [{ ...item, children: menuItems(node.children, keys) }];
     const shortcut = keys?.get(node.id);
-    return [{ ...item, disabled: node.is_disabled, checked: node.is_selected, danger: node.variant === 'destructive', shortcut: shortcut && ariaShortcut(shortcut.key) }];
+    return [{ ...item, disabled: node.is_disabled, checked: node.is_selected, variant: node.variant === 'destructive' ? 'destructive' : undefined, shortcut: shortcut && ariaShortcut(shortcut.key) }];
   });
 }
 
@@ -1706,7 +1706,7 @@ export function AppCommandMenu({ node, isSettled, onActivate, keys }: DiffComman
       icon={Icon && <Icon className="size-4" />}
       items={menuItems(node.children, keys)}
       disabled={isSettled || pending || !onActivate}
-      onChoose={async (id) => {
+      onSelect={async (id) => {
         if (!onActivate || pending) return;
         setPending(true);
         await (async () => {

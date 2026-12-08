@@ -46,7 +46,7 @@ import {
   TrashIcon,
 } from './icons';
 import { SwipeActions, type SwipeAction } from './SwipeActions';
-import { Menu, MenuHeading, MenuItem } from '@/components/ui/menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 
 /**
@@ -471,12 +471,12 @@ function AddressMenu({
   const name = machineLabel(conn);
   const urls = addressesOf(conn);
   return (
-    <Menu label={`Addresses on ${name}`} at={at} onDismiss={onDismiss}>
-      <MenuHeading>Bind {name} to…</MenuHeading>
+    <DropdownMenu open onOpenChange={onDismiss}><DropdownMenuContent label={`Addresses on ${name}`} at={at}>
+      <DropdownMenuLabel>Bind {name} to…</DropdownMenuLabel>
       {urls.map((url) => {
         const state = reach[url] ?? 'checking';
         return (
-          <MenuItem
+          <DropdownMenuItem
             key={url}
             title={hostOf(url)}
             hint={REACH_HINT[reachOf(url)]}
@@ -487,7 +487,7 @@ function AddressMenu({
         );
       })}
       {conn.pinned && (
-        <MenuItem
+        <DropdownMenuItem
           title="Automatic"
           hint="Follow the most durable address that answers"
           icon={<SortIcon className="size-4" />}
@@ -496,7 +496,7 @@ function AddressMenu({
           }
         />
       )}
-    </Menu>
+    </DropdownMenuContent></DropdownMenu>
   );
 }
 /**

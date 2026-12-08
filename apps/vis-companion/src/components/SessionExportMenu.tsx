@@ -14,7 +14,7 @@ import {
 } from '../lib/session-export';
 import type { Notices } from '../lib/use-notices';
 import { DownloadIcon, ShareIcon } from './icons';
-import { Menu, MenuHeading, MenuItem } from '@/components/ui/menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 
 /** What each way to keep an export does, as the hint of its row. */
@@ -55,14 +55,14 @@ function ChoiceMenu({
     return () => window.removeEventListener('keydown', onKey, true);
   }, [onDismiss]);
   return (
-    <Menu label={label} at={at} onDismiss={onDismiss}>
-      <MenuHeading closeLabel={`Close ${label}`} onClose={onDismiss}>
+    <DropdownMenu open onOpenChange={onDismiss}><DropdownMenuContent label={label} at={at}>
+      <DropdownMenuLabel closeLabel={`Close ${label}`} onClose={onDismiss}>
         {heading}
-      </MenuHeading>
+      </DropdownMenuLabel>
       <div ref={choices} className="[&>*:last-child]:border-b-0">
         {children}
       </div>
-    </Menu>
+    </DropdownMenuContent></DropdownMenu>
   );
 }
 
@@ -83,7 +83,7 @@ export function SessionExportMenu({
   return (
     <ChoiceMenu label={`Export ${name}`} heading="Export as…" at={at} onDismiss={onDismiss}>
       {SESSION_EXPORT_FORMATS.map((format) => (
-        <MenuItem
+        <DropdownMenuItem
           key={format.id}
           title={format.title}
           hint={format.hint}
@@ -150,7 +150,7 @@ export function useSessionExport(notices: Notices): {
   const menu = made ? (
     <ChoiceMenu label="Keep the export" heading="The export is ready" at={made.at} onDismiss={drop}>
       {made.ways.map((way) => (
-        <MenuItem
+        <DropdownMenuItem
           key={way}
           title={way}
           hint={WAY_HINTS[way]}

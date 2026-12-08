@@ -13,7 +13,7 @@ import { flushSync } from 'react-dom';
 import { ICON_END, LIST_EDGE_END } from './SessionNavigator';
 import { DotsIcon } from './icons';
 import { IconButton } from '@/components/ui/button';
-import { Menu, MenuItem } from '@/components/ui/menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import {
   menuPosition,
@@ -210,7 +210,7 @@ function RowActionMenu({
         <DotsIcon className="size-3.5" />
       </IconButton>
       {at && (
-        <Menu label={label ? `${label} actions` : 'Row actions'} at={at} onDismiss={dismiss}>
+        <DropdownMenu open onOpenChange={dismiss}><DropdownMenuContent label={label ? `${label} actions` : 'Row actions'} at={at}>
           <div
             ref={panelRef}
             onKeyDown={(event) => {
@@ -233,11 +233,11 @@ function RowActionMenu({
             }}
           >
             {actions.map((action) => (
-              <MenuItem
+              <DropdownMenuItem
                 key={action.key}
                 title={action.name ?? action.label}
                 icon={action.icon}
-                tone={action.tone === 'danger' ? 'danger' : 'default'}
+                variant={action.tone === 'danger' ? 'destructive' : 'default'}
                 onSelect={() => {
                   const anchor = triggerRef.current;
                   dismiss();
@@ -246,7 +246,7 @@ function RowActionMenu({
               />
             ))}
           </div>
-        </Menu>
+        </DropdownMenuContent></DropdownMenu>
       )}
     </>
   );

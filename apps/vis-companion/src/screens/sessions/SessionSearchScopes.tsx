@@ -183,8 +183,8 @@ export function SessionSearchScopes({ scope, machine = null, report = null }: {
             <ScopeChoice id={`${id}groups`} label="Groups">
               <Select
                 aria-labelledby={`${id}groups`}
-                values={scope.filters.groups}
-                onValuesChange={scope.setGroups}
+                value={scope.filters.groups}
+                onValueChange={scope.setGroups}
                 noneLabel="All groups"
                 options={scope.options}
                 className="w-full"
