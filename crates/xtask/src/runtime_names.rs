@@ -144,17 +144,9 @@ fn scan(root: &Path) -> io::Result<Scan> {
     Ok(scan)
 }
 
-// These files contain recorded SDK exchanges, not contract or gateway code.
+// This file contains recorded SDK exchanges, not contract or gateway code.
 fn sdk_recording(path: &str) -> bool {
     path == "contract/fixtures/sdk-exchanges.json"
-        || path
-            .strip_prefix("contract/fixtures/sdk-exchanges.json.parts/")
-            .is_some_and(|name| {
-                name == "manifest.json"
-                    || name.strip_suffix(".part").is_some_and(|index| {
-                        index.len() == 4 && index.bytes().all(|c| c.is_ascii_digit())
-                    })
-            })
 }
 
 fn neutral(path: &str) -> bool {
@@ -257,12 +249,6 @@ mod tests {
     #[test]
     fn skip_only_the_recorded_sdk_answer() {
         assert!(sdk_recording("contract/fixtures/sdk-exchanges.json"));
-        assert!(sdk_recording(
-            "contract/fixtures/sdk-exchanges.json.parts/0000.part"
-        ));
-        assert!(!sdk_recording(
-            "contract/fixtures/sdk-exchanges.json.parts/new.part"
-        ));
         assert!(!sdk_recording("contract/fixtures/gateway-stream.json"));
     }
 

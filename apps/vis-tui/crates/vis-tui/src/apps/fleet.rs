@@ -203,15 +203,8 @@ mod tests {
     use std::sync::LazyLock;
 
     static VIEW: LazyLock<Value> = LazyLock::new(|| {
-        // The fixture is stored in ordered parts of at most 1 MB.
-        let text = [
-            include_str!("../../../../../../contract/fixtures/sdk-exchanges.json.parts/0000.part"),
-            include_str!("../../../../../../contract/fixtures/sdk-exchanges.json.parts/0001.part"),
-            include_str!("../../../../../../contract/fixtures/sdk-exchanges.json.parts/0002.part"),
-            include_str!("../../../../../../contract/fixtures/sdk-exchanges.json.parts/0003.part"),
-        ]
-        .concat();
-        let sdk: Value = serde_json::from_str(&text).unwrap();
+        let text = include_str!("../../../../../../contract/fixtures/sdk-exchanges.json");
+        let sdk: Value = serde_json::from_str(text).unwrap();
         sdk["exchanges"]["GET /v1/apps/:view-id"][0]["response"]["body"]["json"]["view"].clone()
     });
 

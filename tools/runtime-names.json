@@ -741,7 +741,6 @@
     "bin/sign-macos-release": 1,
     "bin/size-link-map": 1,
     "bin/size-report": 1,
-    "bin/split-fixtures": 1,
     "bin/stage-inference": 1,
     "bin/stage-linux-jail-test": 1,
     "bin/test-env": 2,

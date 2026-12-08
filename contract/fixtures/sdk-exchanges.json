@@ -1,0 +1,1108 @@
+{
+  "version": 1,
+  "exchanges": {
+    "GET /v1/apps": [
+      {
+        "request": {
+          "path": "/v1/apps",
+          "headers": {
+            "x-vis-client-id": "fixture",
+            "x-vis-min-gateway-protocol": "22",
+            "x-vis-protocol": "23"
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": {
+            "json": {
+              "views": []
+            }
+          }
+        }
+      }
+    ],
+    "GET /v1/apps/:view-id": [
+      {
+        "request": {
+          "path": "/v1/apps/4cc8de53-8819-49d4-abb1-a1a0b1b349d8",
+          "headers": {
+            "content-type": "application/json",
+            "x-vis-client-id": "a",
+            "x-vis-min-gateway-protocol": "22",
+            "x-vis-protocol": "23"
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": {
+            "json": {
+              "view": {
+                "seq": 1,
+                "channel_ids": [
+                  "tui",
+                  "app"
+                ],
+                "key": "19e69109-8aa4-4ebe-8dfe-5326bbc0ccf6",
+                "placement": "attachment",
+                "id": "4cc8de53-8819-49d4-abb1-a1a0b1b349d8",
+                "extension": "sdk-lease/a",
+                "scope": "global",
+                "nodes": [
+                  {
+                    "label": "Run",
+                    "clicks": 0,
+                    "id": "go",
+                    "is_disabled": false,
+                    "action": "activate",
+                    "type": "button"
+                  }
+                ],
+                "title": "SDK view",
+                "created_at": 1796504133615,
+                "timeout_ms": 0
+              }
+            }
+          }
+        }
+      }
+    ],
+    "GET /v1/capabilities": [
+      {
+        "request": {
+          "path": "/v1/capabilities",
+          "headers": {}
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": {
+            "json": {
+              "owner_turn_wait": true,
+              "protocol": {
+                "protocol": 23,
+                "min_client": 23,
+                "build": "ac792eeed7b7",
+                "version": "dev",
+                "min_gateway": 22
+              },
+              "compatibility": {
+                "gateway_min_client": 23,
+                "client_name": "client",
+                "is_compatible": false,
+                "upgrade": "client",
+                "client_version": null,
+                "gateway_version": "dev",
+                "gateway_protocol": 23,
+                "client_protocol": null,
+                "reason": "unknown",
+                "behind": null,
+                "client_min_gateway": null
+              },
+              "session_runtime_selection": true,
+              "addresses": [
+                "http://100.109.18.77:7890",
+                "http://192.168.0.90:7890",
+                "http://127.0.0.1:7890"
+              ],
+              "session_create_client_extensions": true,
+              "version": 1,
+              "attachment_update_event": "turn.attachment_updated",
+              "features": {
+                "chat": {
+                  "enabled": true
+                },
+                "speech": {
+                  "transport": "audio/wav",
+                  "selected": "piper-local",
+                  "engines": [
+                    {
+                      "voices": [
+                        {
+                          "license": "LicenseRef-public-domain",
+                          "model": {
+                            "status": "absent"
+                          },
+                          "is_sample_preparable": true,
+                          "source_url": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/kristin/medium",
+                          "label": "Kristin (en-US)",
+                          "id": "kristin",
+                          "language": "en-US"
+                        },
+                        {
+                          "license": "LicenseRef-public-domain",
+                          "model": {
+                            "status": "absent"
+                          },
+                          "is_sample_preparable": true,
+                          "source_url": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_GB/cori/high",
+                          "label": "Cori (en-GB)",
+                          "id": "cori",
+                          "language": "en-GB"
+                        },
+                        {
+                          "license": "LicenseRef-public-domain",
+                          "model": {
+                            "status": "absent"
+                          },
+                          "is_sample_preparable": true,
+                          "source_url": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/john/medium",
+                          "label": "John (en-US)",
+                          "id": "john",
+                          "language": "en-US"
+                        },
+                        {
+                          "license": "LicenseRef-public-domain",
+                          "model": {
+                            "status": "absent"
+                          },
+                          "is_sample_preparable": true,
+                          "source_url": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/ljspeech/high",
+                          "label": "LJ (en-US)",
+                          "id": "ljspeech",
+                          "language": "en-US"
+                        },
+                        {
+                          "is_opt_in": true,
+                          "license": "CC-BY-NC-SA-4.0",
+                          "model": {
+                            "status": "absent"
+                          },
+                          "source_url": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/ryan/high",
+                          "label": "Ryan (en-US, high)",
+                          "id": "ryan",
+                          "notice": "RyanSpeech is CC BY-NC-SA 4.0: non-commercial use only, with attribution, and anything derived from it carries the same licence. Vis never mirrors this voice and never installs it on its own.",
+                          "language": "en-US"
+                        }
+                      ],
+                      "label": "Piper (local)",
+                      "id": "piper-local"
+                    },
+                    {
+                      "voices": [
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Alba (English)",
+                          "clip_text": "How am I doing? How's it going? How can I help? Need anything? Not right now. Sorry, I can't. Maybe later. I'm afraid not. I couldn't.",
+                          "id": "alba",
+                          "language": "en"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Marius (English)",
+                          "clip_text": "know if it's the first ten seconds or the last ten seconds that you're going to use. It says it's the last ten seconds, and if that's the case and I'd showed up previously, there would just be ten seconds.",
+                          "id": "marius",
+                          "language": "en"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Javert (English)",
+                          "clip_text": "I would like to buy an avocado. One that is green on the outside and green",
+                          "id": "javert",
+                          "language": "en"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Fantine (English)",
+                          "clip_text": "If the red of the second bow falls upon the green of the first, the result is to give a bow with an abnormally wide yellow band, since red and green light when mixed form yellow.",
+                          "id": "fantine",
+                          "language": "en"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Eponine (English)",
+                          "clip_text": "If the red of the second bow falls upon the green of the first, the result is to give a bow with an abnormally wide yellow band, since red and green light when mixed form yellow.",
+                          "id": "eponine",
+                          "language": "en"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Azelma (English)",
+                          "clip_text": "If the red of the second bow falls upon the green of the first, the result is to give a bow with an abnormally wide yellow band, since red and green light when mixed form yellow.",
+                          "id": "azelma",
+                          "language": "en"
+                        }
+                      ],
+                      "is_voice_import": true,
+                      "label": "Pocket TTS (local)",
+                      "id": "pocket-tts-local"
+                    },
+                    {
+                      "voices": [
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Carter (English)",
+                          "id": "carter",
+                          "language": "en"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Emma (English)",
+                          "id": "emma",
+                          "language": "en"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Davis (English)",
+                          "id": "davis",
+                          "language": "en"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Frank (English)",
+                          "id": "frank",
+                          "language": "en"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Grace (English)",
+                          "id": "grace",
+                          "language": "en"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Mike (English)",
+                          "id": "mike",
+                          "language": "en"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Samuel (Indian English)",
+                          "id": "samuel",
+                          "language": "en-IN"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "German man",
+                          "id": "de-man",
+                          "language": "de"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "German woman",
+                          "id": "de-woman",
+                          "language": "de"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Spanish man",
+                          "id": "sp-man",
+                          "language": "es"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Spanish woman",
+                          "id": "sp-woman",
+                          "language": "es"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "French man",
+                          "id": "fr-man",
+                          "language": "fr"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "French woman",
+                          "id": "fr-woman",
+                          "language": "fr"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Italian man",
+                          "id": "it-man",
+                          "language": "it"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Italian woman",
+                          "id": "it-woman",
+                          "language": "it"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Japanese man",
+                          "id": "jp-man",
+                          "language": "ja"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Japanese woman",
+                          "id": "jp-woman",
+                          "language": "ja"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Korean man",
+                          "id": "kr-man",
+                          "language": "ko"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Korean woman",
+                          "id": "kr-woman",
+                          "language": "ko"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Dutch man",
+                          "id": "nl-man",
+                          "language": "nl"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Dutch woman",
+                          "id": "nl-woman",
+                          "language": "nl"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Polish man",
+                          "id": "pl-man",
+                          "language": "pl"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Polish woman",
+                          "id": "pl-woman",
+                          "language": "pl"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Portuguese man",
+                          "id": "pt-man",
+                          "language": "pt"
+                        },
+                        {
+                          "is_sample_preparable": true,
+                          "label": "Portuguese woman",
+                          "id": "pt-woman",
+                          "language": "pt"
+                        }
+                      ],
+                      "label": "VibeVoice (local)",
+                      "id": "vibevoice-local"
+                    },
+                    {
+                      "voices": [
+                        {
+                          "model": {
+                            "status": "absent"
+                          },
+                          "label": "Ryan (lively man, English)",
+                          "id": "ryan",
+                          "language": "en"
+                        },
+                        {
+                          "model": {
+                            "status": "absent"
+                          },
+                          "label": "Aiden (American man)",
+                          "id": "aiden",
+                          "language": "en"
+                        },
+                        {
+                          "model": {
+                            "status": "absent"
+                          },
+                          "label": "Serena (warm woman, Chinese)",
+                          "id": "serena",
+                          "language": "zh"
+                        },
+                        {
+                          "model": {
+                            "status": "absent"
+                          },
+                          "label": "Vivian (bright woman, Chinese)",
+                          "id": "vivian",
+                          "language": "zh"
+                        },
+                        {
+                          "model": {
+                            "status": "absent"
+                          },
+                          "label": "Uncle Fu (deep man, Chinese)",
+                          "id": "uncle_fu",
+                          "language": "zh"
+                        },
+                        {
+                          "model": {
+                            "status": "absent"
+                          },
+                          "label": "Dylan (Beijing man)",
+                          "id": "dylan",
+                          "language": "zh"
+                        },
+                        {
+                          "model": {
+                            "status": "absent"
+                          },
+                          "label": "Eric (Sichuan man)",
+                          "id": "eric",
+                          "language": "zh"
+                        },
+                        {
+                          "model": {
+                            "status": "absent"
+                          },
+                          "label": "Ono Anna (Japanese woman)",
+                          "id": "ono_anna",
+                          "language": "ja"
+                        },
+                        {
+                          "model": {
+                            "status": "absent"
+                          },
+                          "label": "Sohee (Korean woman)",
+                          "id": "sohee",
+                          "language": "ko"
+                        }
+                      ],
+                      "is_voice_import": true,
+                      "label": "Qwen3-TTS (local)",
+                      "id": "qwen3-tts-local"
+                    }
+                  ],
+                  "progress": "sse",
+                  "is_async": true,
+                  "model": {
+                    "status": "absent"
+                  },
+                  "synthesis": "gateway-local",
+                  "inline_max_chars": 280,
+                  "max_chars": 20000,
+                  "progress_event": "speech.job",
+                  "is_enabled": true,
+                  "phases": [
+                    "uploading",
+                    "queued",
+                    "preparing",
+                    "synthesizing",
+                    "done",
+                    "failed"
+                  ]
+                },
+                "push": {
+                  "devices": 0,
+                  "apns": {
+                    "key_source": "keychain",
+                    "environment": "production",
+                    "missing": [],
+                    "is_available": true,
+                    "topic": "com.blockether.viscompanion"
+                  },
+                  "provider": "apns+fcm",
+                  "relay": {
+                    "url": "https://vis.relay.blockether.com",
+                    "is_insecure": false,
+                    "source": "default",
+                    "is_available": true
+                  },
+                  "environment": "production",
+                  "web_push": {
+                    "application_server_key": "BPlwsy2MrU7hY_gB7P_5X5cYTJcwjr4qk50Qu4v0QbFPstT0pO9GcOP3g2hLbJFtSylRxHVqCRpy6XHJBbAwEM4",
+                    "subject": "mailto:vis@localhost",
+                    "source": "generated",
+                    "missing": [],
+                    "is_available": true
+                  },
+                  "missing": [],
+                  "is_available": true,
+                  "fcm": {
+                    "source": "keychain",
+                    "project_id": "vis-play-release",
+                    "missing": [],
+                    "is_available": true
+                  },
+                  "topic": "com.blockether.viscompanion"
+                },
+                "voice": {
+                  "transport": "audio/wav",
+                  "selected": "parakeet-local",
+                  "engines": [
+                    {
+                      "label": "Parakeet (local)",
+                      "id": "parakeet-local"
+                    },
+                    {
+                      "label": "VibeVoice ASR (local)",
+                      "id": "vibevoice-asr-local"
+                    }
+                  ],
+                  "progress": "sse",
+                  "is_async": true,
+                  "model": {
+                    "status": "absent"
+                  },
+                  "enabled": true,
+                  "transcription": "gateway-local",
+                  "progress_event": "voice.job",
+                  "phases": [
+                    "uploading",
+                    "queued",
+                    "preparing",
+                    "transcribing",
+                    "done",
+                    "failed"
+                  ]
+                },
+                "attachments": {
+                  "transport": "inline-base64",
+                  "max_audio_bytes": 67108864,
+                  "audio_media_types": [
+                    "audio/aac",
+                    "audio/aiff",
+                    "audio/amr",
+                    "audio/flac",
+                    "audio/mp4",
+                    "audio/mpeg",
+                    "audio/ogg",
+                    "audio/wav",
+                    "audio/x-caf"
+                  ],
+                  "max_files": 8,
+                  "enabled": true,
+                  "max_file_bytes": 26214400,
+                  "max_video_bytes": 33554432,
+                  "video_media_types": [
+                    "video/mp4",
+                    "video/quicktime"
+                  ],
+                  "media_types": [
+                    "image/jpeg",
+                    "image/png",
+                    "image/gif",
+                    "image/webp",
+                    "image/bmp",
+                    "image/heic",
+                    "image/heif",
+                    "image/avif",
+                    "application/csv",
+                    "application/gzip",
+                    "application/pdf",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    "application/x-csv",
+                    "application/x-gzip",
+                    "application/x-ndjson",
+                    "application/x-zip",
+                    "application/x-zip-compressed",
+                    "application/xhtml+xml",
+                    "application/zip",
+                    "text/comma-separated-values",
+                    "text/csv",
+                    "text/html",
+                    "text/markdown",
+                    "text/tab-separated-values",
+                    "text/tsv",
+                    "text/x-csv",
+                    "text/x-markdown",
+                    "text/x-tsv",
+                    "video/mp4",
+                    "video/quicktime",
+                    "audio/aac",
+                    "audio/aiff",
+                    "audio/amr",
+                    "audio/flac",
+                    "audio/mp4",
+                    "audio/mpeg",
+                    "audio/ogg",
+                    "audio/wav",
+                    "audio/x-caf"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    ],
+    "GET /v1/providers/:provider-id/limits": [
+      {
+        "request": {
+          "path": "/v1/providers/fixture/limits",
+          "headers": {
+            "x-vis-client-id": "fixture",
+            "x-vis-min-gateway-protocol": "22",
+            "x-vis-protocol": "23"
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": {
+            "json": {
+              "report": {
+                "dynamic": {
+                  "note": "Provider is not registered.",
+                  "limits": []
+                },
+                "static": {},
+                "status": "unknown-provider",
+                "provider_id": "fixture",
+                "fetched_at_ms": 1796504088535
+              }
+            }
+          }
+        }
+      }
+    ],
+    "GET /v1/sessions/:sid/activity/:aid/export": [
+      {
+        "request": {
+          "path": "/v1/sessions/d536af21-a8e8-4439-88fb-674b0dae223b/activity/125c554e-a5a2-4939-98cc-f5670c127083/export",
+          "headers": {
+            "x-vis-client-id": "fixture",
+            "x-vis-min-gateway-protocol": "22",
+            "x-vis-protocol": "23"
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "content-disposition": "attachment; filename=\"activity-125c554e-a5a2-4939-98cc-f5670c127083.txt\"",
+            "content-type": "text/plain; charset=utf-8",
+            "x-vis-activity-revision": "2"
+          },
+          "body": {
+            "text": "ACTIVITY\n\nwrite [succeeded] (0ms)\n  Write example"
+          }
+        }
+      }
+    ],
+    "GET /v1/sessions/:sid/keybindings": [
+      {
+        "request": {
+          "path": "/v1/sessions/e90ac360-aa8d-4304-ae55-00585da64a9f/keybindings",
+          "headers": {
+            "x-vis-client-id": "fixture",
+            "x-vis-min-gateway-protocol": "22",
+            "x-vis-protocol": "23"
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": {
+            "json": {
+              "keybindings": []
+            }
+          }
+        }
+      }
+    ],
+    "GET /v1/sessions/:sid/tasks/:task-id": [
+      {
+        "request": {
+          "path": "/v1/sessions/8005028c-5012-450c-938d-ec4ece19874d/tasks/t1",
+          "headers": {}
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": {
+            "json": {
+              "task": {
+                "origin": {},
+                "id": "t1",
+                "started_at": 1796504152865,
+                "detached": false,
+                "name": "t1 server.read",
+                "kind": "mcp",
+                "state": "running",
+                "view_ids": [],
+                "session_id": "8005028c-5012-450c-938d-ec4ece19874d"
+              }
+            }
+          }
+        }
+      },
+      {
+        "request": {
+          "path": "/v1/sessions/ea0afa56-2f59-49a7-9187-fe1a2d408005/tasks/t1",
+          "headers": {}
+        },
+        "response": {
+          "status": 404,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": {
+            "json": {
+              "error": {
+                "message": "unknown Task",
+                "type": "task-not-found"
+              }
+            }
+          }
+        }
+      }
+    ],
+    "GET /v1/sessions/:sid/turns": [
+      {
+        "request": {
+          "path": "/v1/sessions/e90ac360-aa8d-4304-ae55-00585da64a9f/turns",
+          "headers": {
+            "x-vis-client-id": "fixture",
+            "x-vis-min-gateway-protocol": "22",
+            "x-vis-protocol": "23"
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": {
+            "json": {
+              "turns": [
+                {
+                  "role": "assistant",
+                  "position": 1,
+                  "cost": {
+                    "total_cost": 0.0
+                  },
+                  "council": null,
+                  "iteration_count": 0,
+                  "status": "completed",
+                  "request": "Show the result.",
+                  "request_kind": "user",
+                  "content": [
+                    {
+                      "type": "prose",
+                      "markdown": "Ready."
+                    }
+                  ],
+                  "duration_ms": 0,
+                  "created_at": 1796504088495,
+                  "session_id": "e90ac360-aa8d-4304-ae55-00585da64a9f",
+                  "turn_id": "246984a5-4285-4956-a345-e12ed6c8ca43",
+                  "completed_at": 1796504088495,
+                  "tokens": {
+                    "output": 0,
+                    "reasoning": 0,
+                    "input_regular": 0,
+                    "input": 0,
+                    "cache_created": 0,
+                    "cached": 0
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    ],
+    "GET /v1/sessions/:sid/workspace": [
+      {
+        "request": {
+          "path": "/v1/sessions/e90ac360-aa8d-4304-ae55-00585da64a9f/workspace",
+          "headers": {
+            "x-vis-client-id": "fixture",
+            "x-vis-min-gateway-protocol": "22",
+            "x-vis-protocol": "23"
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": {
+            "json": {
+              "workspace": {
+                "label": null,
+                "id": "f0dcf9eb-b8dc-4934-b19a-b0da83e074c2",
+                "root": "/fixture/work",
+                "git": {
+                  "is_workspace": false
+                },
+                "agent_name": "Vis"
+              }
+            }
+          }
+        }
+      }
+    ],
+    "PATCH /v1/projects/:pid/sessions": [
+      {
+        "request": {
+          "path": "/v1/projects/a3595e26-cf63-468e-9643-93ea953b2918/sessions",
+          "headers": {
+            "content-type": "application/json",
+            "x-vis-client-id": "owner",
+            "x-vis-min-gateway-protocol": "22",
+            "x-vis-protocol": "23"
+          },
+          "body": {
+            "json": {
+              "order": [
+                "cf6ca6a1-3491-4418-811b-c4b1bd898fbb"
+              ]
+            }
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": {
+            "json": {
+              "count": 1,
+              "project_id": "a3595e26-cf63-468e-9643-93ea953b2918"
+            }
+          }
+        }
+      }
+    ],
+    "POST /v1/apps/:view-id/actions": [
+      {
+        "request": {
+          "path": "/v1/apps/4cc8de53-8819-49d4-abb1-a1a0b1b349d8/actions",
+          "headers": {
+            "content-type": "application/json",
+            "x-vis-client-id": "a",
+            "x-vis-min-gateway-protocol": "22",
+            "x-vis-protocol": "23"
+          },
+          "body": {
+            "json": {
+              "node_id": "go",
+              "action": "activate"
+            }
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": {
+            "json": {
+              "node_id": "go",
+              "view_id": "4cc8de53-8819-49d4-abb1-a1a0b1b349d8",
+              "action": "activate",
+              "is_accepted": true
+            }
+          }
+        }
+      }
+    ],
+    "POST /v1/projects/actions/ensure": [
+      {
+        "request": {
+          "path": "/v1/projects/actions/ensure",
+          "headers": {
+            "content-type": "application/json",
+            "x-vis-client-id": "fixture",
+            "x-vis-min-gateway-protocol": "22",
+            "x-vis-protocol": "23"
+          },
+          "body": {
+            "json": {
+              "root": "/fixture/work"
+            }
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": {
+            "json": {
+              "workspace_root": "/fixture/work",
+              "session_count": 1,
+              "id": "0784b43f-884c-4875-ac9a-c13db7476a1f",
+              "owner_id": "local",
+              "position": 1,
+              "name": "vis-sdk-recording10391281581385656071",
+              "archived_at": null,
+              "created_at": 1796504088508,
+              "color": null
+            }
+          }
+        }
+      }
+    ],
+    "POST /v1/sessions": [
+      {
+        "request": {
+          "path": "/v1/sessions",
+          "headers": {
+            "content-type": "application/json",
+            "x-vis-client-id": "fixture",
+            "x-vis-min-gateway-protocol": "22",
+            "x-vis-protocol": "23"
+          },
+          "body": {
+            "json": {
+              "root": "/fixture/work",
+              "title": "First session",
+              "runtime_id": "sample"
+            }
+          }
+        },
+        "response": {
+          "status": 201,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": {
+            "json": {
+              "origin": null,
+              "external_id": null,
+              "group_id": null,
+              "id": "42c0b6cd-7501-4c92-9854-ce6cb57b0e7e",
+              "workspace_id": null,
+              "title": "First session",
+              "channel": "api",
+              "runtime_id": "sample",
+              "goal": null
+            }
+          }
+        }
+      }
+    ],
+    "POST /v1/sessions/:sid/cancel-current": [
+      {
+        "request": {
+          "path": "/v1/sessions/e90ac360-aa8d-4304-ae55-00585da64a9f/cancel-current",
+          "headers": {
+            "content-type": "application/json",
+            "x-vis-client-id": "fixture",
+            "x-vis-min-gateway-protocol": "22",
+            "x-vis-protocol": "23"
+          },
+          "body": {
+            "json": {
+              "idempotency_key": "owner"
+            }
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": {
+            "json": {
+              "accepted": false,
+              "reason": "no_running_turn"
+            }
+          }
+        }
+      }
+    ],
+    "POST /v1/sessions/:sid/drain-queue": [
+      {
+        "request": {
+          "path": "/v1/sessions/e90ac360-aa8d-4304-ae55-00585da64a9f/drain-queue",
+          "headers": {
+            "x-vis-client-id": "fixture",
+            "x-vis-min-gateway-protocol": "22",
+            "x-vis-protocol": "23"
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": {
+            "json": {
+              "turn": null
+            }
+          }
+        }
+      }
+    ],
+    "POST /v1/sessions/:sid/keybindings/run": [
+      {
+        "request": {
+          "path": "/v1/sessions/e90ac360-aa8d-4304-ae55-00585da64a9f/keybindings/run",
+          "headers": {
+            "content-type": "application/json",
+            "x-vis-client-id": "fixture",
+            "x-vis-min-gateway-protocol": "22",
+            "x-vis-protocol": "23"
+          },
+          "body": {
+            "json": {
+              "key": "a",
+              "extension": "fixture"
+            }
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": {
+            "json": {
+              "status": "ok"
+            }
+          }
+        }
+      }
+    ],
+    "POST /v1/sessions/:sid/tasks/:task-id/cancel": [
+      {
+        "request": {
+          "path": "/v1/sessions/8005028c-5012-450c-938d-ec4ece19874d/tasks/t1/cancel",
+          "headers": {}
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": {
+            "json": {
+              "requested": true
+            }
+          }
+        }
+      }
+    ],
+    "POST /v1/web/launches": [
+      {
+        "request": {
+          "path": "/v1/web/launches",
+          "headers": {
+            "x-vis-client-id": "fixture",
+            "x-vis-min-gateway-protocol": "22",
+            "x-vis-protocol": "23"
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": {
+            "json": {
+              "expires_at_ms": 1796504392649,
+              "code": "[redacted]",
+              "gateway_id": "e7ac0786668e0ff0"
+            }
+          }
+        }
+      }
+    ]
+  }
+}

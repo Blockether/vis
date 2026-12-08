@@ -123,15 +123,8 @@ async fn http_uses_bearer_lease_and_protocol_headers() {
 }
 
 static EXCHANGES: LazyLock<Value> = LazyLock::new(|| {
-    // The fixture is stored in ordered parts of at most 1 MB.
-    let text = [
-        include_str!("../../../../../contract/fixtures/sdk-exchanges.json.parts/0000.part"),
-        include_str!("../../../../../contract/fixtures/sdk-exchanges.json.parts/0001.part"),
-        include_str!("../../../../../contract/fixtures/sdk-exchanges.json.parts/0002.part"),
-        include_str!("../../../../../contract/fixtures/sdk-exchanges.json.parts/0003.part"),
-    ]
-    .concat();
-    serde_json::from_str(&text).unwrap()
+    let text = include_str!("../../../../../contract/fixtures/sdk-exchanges.json");
+    serde_json::from_str(text).unwrap()
 });
 
 struct Exchange {
