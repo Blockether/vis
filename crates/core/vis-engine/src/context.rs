@@ -25,6 +25,7 @@ const RESERVED: &[&str] = &[
     "goal_objective",
     "apps",
     "utilization",
+    "omitted_images",
 ];
 
 /// Canonical fields that can be bound by the runtime or rendered into the prompt.
@@ -46,6 +47,7 @@ pub fn session_view(view: &Fields) -> Fields {
     }
     for key in [
         "utilization",
+        "omitted_images",
         "root",
         "vc",
         "access",

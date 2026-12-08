@@ -31,6 +31,7 @@ pub(crate) mod folds;
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 pub(crate) mod guest_files;
+mod image_replay;
 pub(crate) mod restart;
 mod snapshots;
 mod tool_output;

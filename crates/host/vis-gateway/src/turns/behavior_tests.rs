@@ -803,3 +803,104 @@ fn queue_routes_edit_delete_resume_drain_and_send_now() {
         h.stop().await;
     });
 }
+
+#[test]
+fn produced_images_reach_later_turns_without_the_four_image_cutoff() {
+    run(async {
+        for count in [7, 20] {
+            let home = Home::new();
+            let script = Rc::new(Script::default());
+            let h = Harness::start(
+                &home,
+                "images.db",
+                Scripted {
+                    script: script.clone(),
+                    titles: false,
+                },
+                "",
+            )
+            .await;
+            let sid = h.session(Some("Image replay")).await;
+            let session_id = sid.clone();
+            {
+                use vis_store::{IterationStore, TurnStore};
+                let db =
+                    vis_store_sqlite::SqliteStore::open(home.0.join("images.db").to_str().unwrap())
+                        .unwrap();
+                let turn = db
+                    .turn_create(&vis_store::NewTurn {
+                        session_id,
+                        ..Default::default()
+                    })
+                    .unwrap();
+                db.iteration_append(&vis_store::NewIteration {
+                turn_id: turn.clone(),
+                attachments: (0..count).map(|i| vis_store::NewAttachment {
+                    filename: Some(format!("case-{i}.png")),
+                    media_type: "image/png".into(),
+                    audience: Some("both".into()),
+                    base64: Some("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9kiZsAAAAASUVORK5CYII=".into()),
+                    tool_call_id: Some("pictures".into()),
+                    ..Default::default()
+                }).collect(),
+                ..Default::default()
+            }).unwrap();
+                db.turn_finish(
+                    &turn,
+                    &vis_store::FinishTurn {
+                        status: Some(vis_store::TurnStatus::Done),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            }
+            for _ in 0..2 {
+                script.reply("I can inspect the pictures.");
+                let turn = h
+                    .submit(
+                        &sid,
+                        json!({"request":"Inspect the pictures from the previous turn."}),
+                    )
+                    .await;
+                h.until(async || {
+                    status(&h, &sid, turn["turn_id"].as_str().unwrap()).await == "completed"
+                })
+                .await;
+                let calls = script.calls.borrow();
+                let images = calls
+                    .last()
+                    .unwrap()
+                    .request
+                    .messages
+                    .iter()
+                    .flat_map(|m| &m.parts)
+                    .filter(|p| matches!(p.content, Content::Image { .. }))
+                    .count();
+                assert_eq!(images, count.min(16));
+                let text = calls
+                    .last()
+                    .unwrap()
+                    .request
+                    .messages
+                    .iter()
+                    .flat_map(|m| &m.parts)
+                    .filter_map(|p| {
+                        if let Content::Text { text } = &p.content {
+                            Some(text.as_str())
+                        } else {
+                            None
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                assert_eq!(text.matches("\"omitted_images\"").count(), 1);
+                assert_eq!(
+                    text.matches("image replay budget").count(),
+                    count.saturating_sub(16)
+                );
+                drop(calls);
+            }
+            h.stop().await;
+        }
+    });
+}

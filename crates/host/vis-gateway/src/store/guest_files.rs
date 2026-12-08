@@ -341,8 +341,39 @@ impl Attachments for GuestFiles {
     }
 
     fn reinspect(&self, caller: &Caller, row: &Value) -> Result<bool, Error> {
-        Ok(self
+        if !self
             .bytes(caller, row)?
-            .is_some_and(|bytes| vis_tools::native::file_image(&bytes).is_some()))
+            .is_some_and(|bytes| vis_tools::native::file_image(&bytes).is_some())
+        {
+            return Ok(false);
+        }
+        let owner = self.active.owner(caller)?;
+        let Some(id) = row["id"].as_str().map(str::to_owned) else {
+            return Ok(false);
+        };
+        self.store
+            .call_blocking(move |w| {
+                let saved =
+                    w.db.session_latest_ctx(&owner.run.session_id)?
+                        .unwrap_or_default();
+                let mut shown = saved
+                    .get("image_reinspections")
+                    .and_then(Value::as_object)
+                    .cloned()
+                    .unwrap_or_default();
+                shown.insert(
+                    id,
+                    json!({"turn_id":owner.run.turn_id,"iteration":owner.iteration}),
+                );
+                w.db.turn_merge_ctx(
+                    &owner.run.turn_id,
+                    &owner.run.run_id,
+                    serde_json::Map::from_iter([(
+                        "image_reinspections".into(),
+                        Value::Object(shown),
+                    )]),
+                )
+            })
+            .map_err(failed)
     }
 }

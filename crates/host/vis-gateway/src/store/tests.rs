@@ -210,19 +210,19 @@ async fn keeps_a_long_text_history_warm_past_the_fingerprint_limit() {
 }
 
 #[tokio::test]
-async fn tool_images_use_only_inline_model_visible_bytes_of_the_requested_iteration() {
+async fn replayed_images_filter_audience_and_report_unreadable_payloads() {
     const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9kiZsAAAAASUVORK5CYII=";
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
-    let turn = store
+    let run = store
         .call(|w| {
             let session_id = w.db.session_create(&db::NewSession {
                 root: "/images".into(),
                 ..Default::default()
             })?;
             let turn = w.db.turn_create(&db::NewTurn {
-                session_id,
+                session_id: session_id.clone(),
                 ..Default::default()
             })?;
             let image = |audience: &str| db::NewAttachment {
@@ -249,17 +249,34 @@ async fn tool_images_use_only_inline_model_visible_bytes_of_the_requested_iterat
                 ],
                 ..Default::default()
             })?;
-            Ok(turn)
+            Ok(vis_engine::driver::Run {
+                session_id,
+                run_id: w.db.turn_states(&turn)?[0].state_id.clone(),
+                turn_id: turn,
+            })
         })
         .await
         .unwrap();
-    let images = store.tool_images(turn.clone(), 1).await.unwrap();
+    let replay = store.replay_images(run.clone(), 2, vec![]).await.unwrap();
+    let images: Vec<_> = replay
+        .parts
+        .into_iter()
+        .filter(|p| matches!(p.content, vis_providers::canonical::Content::Image { .. }))
+        .collect();
+    assert_eq!(replay.omitted.len(), 2);
     let expected = vis_providers::canonical::Part::from(vis_providers::canonical::Content::Image {
         url: format!("data:image/png;base64,{PNG}"),
         detail: None,
     });
     assert_eq!(images, [expected.clone(), expected]);
-    assert!(store.tool_images(turn, 2).await.unwrap().is_empty());
+    assert!(
+        store
+            .replay_images(run, 1, vec![])
+            .await
+            .unwrap()
+            .parts
+            .is_empty()
+    );
     drop(store);
     worker.join().unwrap();
 }
@@ -3288,6 +3305,107 @@ async fn the_trace_and_the_transcript_carry_the_run_of_each_step() {
     .await;
     assert_eq!(runs(&transcript["turns"][0]["iterations"]), expected);
     drop(g);
+    drop(store);
+    worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn show_attachment_reinspection_survives_store_restart() {
+    use vis_engine::driver::{Invocation, Run};
+    use vis_providers::canonical::{Content, ToolCall};
+    use vis_tools::Attachments;
+    let home = Shadow::new();
+    let path = home.0.join("images.db").to_string_lossy().into_owned();
+    let (store, opened, worker) = NativeStore::start(path.clone(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let (run, id) = store.call(|w| {
+        let session_id = w.db.session_create(&db::NewSession { root: "/images".into(), ..Default::default() })?;
+        let turn_id = w.db.turn_create(&db::NewTurn { session_id: session_id.clone(), ..Default::default() })?;
+        let run_id = w.db.turn_states(&turn_id)?[0].state_id.clone();
+        w.db.iteration_append(&db::NewIteration { turn_id: turn_id.clone(), attachments: vec![db::NewAttachment {
+            filename: Some("hidden.png".into()), media_type: "image/png".into(), audience: Some("user".into()),
+            base64: Some("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9kiZsAAAAASUVORK5CYII=".into()),
+            tool_call_id: Some("image".into()), ..Default::default()
+        }], ..Default::default() })?;
+        let id = w.db.session_attachments_meta(&session_id)?[0].attachment.info.id.clone();
+        Ok((Run { session_id, turn_id, run_id }, id))
+    }).await.unwrap();
+    let active = guest_files::Active::default();
+    let files = guest_files::GuestFiles {
+        store: store.clone(),
+        active: active.clone(),
+    };
+    let call = Invocation {
+        run: run.clone(),
+        iteration: 2,
+        index: 0,
+        call: ToolCall {
+            id: "show".into(),
+            name: "python_execution".into(),
+            input: Value::Null,
+        },
+        source: String::new(),
+        provider: None,
+    };
+    let caller = vis_tools::Caller {
+        session: run.session_id.clone(),
+        namespace: vis_guest::Namespace("session".into()),
+        call: Some(vis_guest::CallId("show".into())),
+    };
+    assert!(
+        store
+            .replay_images(run.clone(), 2, vec![])
+            .await
+            .unwrap()
+            .parts
+            .is_empty()
+    );
+    tokio::task::spawn_blocking(move || {
+        let _activation = active.begin(&call);
+        let row = files
+            .rows(&caller, false)
+            .unwrap()
+            .into_iter()
+            .find(|r| r["id"] == id)
+            .unwrap();
+        assert!(files.reinspect(&caller, &row).unwrap());
+        assert!(files.reinspect(&caller, &row).unwrap());
+    })
+    .await
+    .unwrap();
+    let turn = run.turn_id.clone();
+    store
+        .call(move |w| {
+            w.db.iteration_append(&db::NewIteration {
+                turn_id: turn,
+                ..Default::default()
+            })
+        })
+        .await
+        .unwrap();
+    drop(store);
+    worker.join().unwrap();
+    let (store, opened, worker) = NativeStore::start(path, home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let replay = store.replay_images(run.clone(), 3, vec![]).await.unwrap();
+    assert_eq!(
+        replay
+            .parts
+            .iter()
+            .filter(|p| matches!(p.content, Content::Image { .. }))
+            .count(),
+        1
+    );
+    let session_id = run.session_id;
+    let ctx = store
+        .call(move |w| {
+            Ok(super::context::read(&*w.db, &session_id)?
+                .unwrap()
+                .project(&session_id))
+        })
+        .await
+        .unwrap();
+    assert_eq!(ctx["session_omitted_images"]["items"], json!([]));
     drop(store);
     worker.join().unwrap();
 }

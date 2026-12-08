@@ -233,36 +233,7 @@ fn user_attachment(row: serde_json::Map<String, Value>) -> Option<db::NewAttachm
     })
 }
 
-fn image_part((media, bytes): (String, Vec<u8>)) -> Option<vis_providers::canonical::Part> {
-    let mime = vis_tools::native::file_image(&bytes)?;
-    if mime != media {
-        return None;
-    }
-    let data = vis_codec::storage::base64_encode(&bytes);
-    Some(
-        vis_providers::canonical::Content::Image {
-            url: format!("data:{mime};base64,{data}"),
-            detail: None,
-        }
-        .into(),
-    )
-}
-
 impl NativeStore {
-    pub(crate) fn tool_images(
-        &self,
-        turn: String,
-        position: i64,
-    ) -> StoreFuture<'_, Vec<vis_providers::canonical::Part>> {
-        self.call(move |w| {
-            Ok(w.db
-                .tool_images(&turn, position)?
-                .into_iter()
-                .filter_map(image_part)
-                .collect())
-        })
-    }
-
     pub(crate) fn bind_council(
         &self,
         sid: String,

@@ -524,3 +524,12 @@ fn requested_child_audience_and_existing_child_each_select_the_child_guide() {
         );
     }
 }
+
+#[test]
+fn omitted_images_are_session_state_not_repeated_standing_or_delta_notes() {
+    let raw = json!({"session_omitted_images":{"items":[{"id":"picture","reason":"image replay budget"}]}});
+    let session = context::session_view(raw.as_object().unwrap());
+    assert_eq!(session["omitted_images"], raw["session_omitted_images"]);
+    assert!(!context::standing_context(&session).contains_key("omitted_images"));
+    assert!(!context::delta_context(&session).contains_key("omitted_images"));
+}

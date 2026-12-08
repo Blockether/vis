@@ -2033,23 +2033,18 @@ impl driver::Policy for TurnPolicy {
         &self,
         mut request: driver::CallRequest,
     ) -> Result<driver::CallRequest, RunError> {
-        if request.iteration > 1 {
-            let position = i64::try_from(request.iteration.saturating_sub(1)).unwrap_or(i64::MAX);
-            let images = self
-                .host
-                .0
-                .store
-                .tool_images(request.run.turn_id.clone(), position)
-                .await
-                .map_err(|_| RunError::Store("Cannot read tool images.".into()))?;
-            if !images.is_empty() {
-                request
-                    .request_mut()
-                    .messages
-                    .push(Message::new(Role::User, images));
-                request.cache = None;
-            }
-        }
+        let ledger = self
+            .folds
+            .as_ref()
+            .map(|f| f.borrow().clone())
+            .unwrap_or_default();
+        self.host
+            .0
+            .store
+            .replay_images(request.run.clone(), request.iteration, ledger)
+            .await
+            .map_err(|_| RunError::Store("Cannot read replay images.".into()))?
+            .project(&mut request);
         Ok(request)
     }
 

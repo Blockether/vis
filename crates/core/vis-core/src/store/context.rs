@@ -34,6 +34,7 @@ const SAVED_FIELDS: &[&str] = &[
     "session_apps",
     "session_extension_context",
     "session_utilization",
+    "session_omitted_images",
 ];
 
 pub fn snapshot(input: Snapshot<'_>) -> Value {
