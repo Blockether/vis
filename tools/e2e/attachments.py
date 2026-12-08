@@ -2,18 +2,34 @@
 """Check confined guest attachment creation, lookup and commit with a loopback model."""
 
 import argparse
+import base64
 from collections import Counter
 import json
 from pathlib import Path
 import runpy
 import shutil
+import struct
 import tempfile
 import urllib.request
+import zlib
 
 LIVE = runpy.run_path(str(Path(__file__).with_name("live-providers.py")))
+SSE = runpy.run_path(str(Path(__file__).with_name("sdk-bash.py")))
 PROMPT = "Check guest file attachments."
 FIRST = "attachment bytes from disk"
 SECOND = "attachment bytes in memory"
+
+
+def pixel(value):
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    header = struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(bytes([0, value]))) + chunk(b"IEND", b""))
+
+
+PICTURES = {name: pixel(shade) for name, shade in (("both", 0), ("model", 128), ("user", 255))}
 SOURCES = {
     "create": f"""
 a = attach('note.txt')
@@ -32,6 +48,12 @@ assert read_attachment(b) == {SECOND.encode()!r}
 assert [row['version'] for row in list_attachments('note.txt')] == [1, 2]
 print('read stored and pending attachment versions')
 """,
+    "images": """
+attach('both.png')
+attach('model.png', audience='model')
+attach('user.png', audience='user')
+print('attached three images')
+""",
 }
 
 
@@ -43,7 +65,8 @@ def chat(body, attempts):
         return {"content": "The worker was not offered."}, "stop"
     seen = {m.get("tool_call_id"): str(m.get("content")) for m in messages if m.get("role") == "tool"}
     for ident, expected in (("create", "created and read pending attachment"),
-                            ("inspect", "read stored and pending attachment versions")):
+                            ("inspect", "read stored and pending attachment versions"),
+                            ("images", "attached three images")):
         if ident not in seen:
             attempts[ident] += 1
             if attempts[ident] > 1:
@@ -53,6 +76,12 @@ def chat(body, attempts):
             }}]}, "tool_calls"
         if expected not in seen[ident]:
             return {"content": "The guest attachment check failed."}, "stop"
+    images = [part["image_url"]["url"] for m in messages if isinstance(m.get("content"), list)
+              for part in m["content"] if part.get("type") == "image_url"]
+    expected_images = ["data:image/png;base64," + base64.b64encode(PICTURES[name]).decode()
+                       for name in ("both", "model")]
+    if Counter(images) != Counter(expected_images):
+        return {"content": f"Expected both and model PNGs. Received {len(images)} image parts."}, "stop"
     return {"content": "The guest attachment check passed."}, "stop"
 
 
@@ -60,7 +89,18 @@ def run(host, project_dir):
     sid = host.send("/v1/sessions", {"channel": "tui", "root": str(project_dir),
                                      "runtime_id": "python"}, timeout=30)["id"]
     turns = f"/v1/sessions/{sid}/turns"
-    tid = host.send(turns, {"request": PROMPT, "idempotency_key": "guest-attachments"})["turn_id"]
+    live_images = []
+    with SSE["open_events"](host, sid, timeout=60) as stream:
+        assert SSE["first_frame"](stream)["type"] == "subscription.ready"
+        tid = host.send(turns, {"request": PROMPT, "idempotency_key": "guest-attachments"})["turn_id"]
+        while True:
+            frame = SSE["first_frame"](stream)
+            if frame.get("turn_id") != tid:
+                continue
+            if frame["type"] == "iteration.completed":
+                live_images.extend(row for row in frame.get("attachments", []) if row["filename"].endswith(".png"))
+            if frame["type"] in ("turn.completed", "turn.failed", "turn.cancelled"):
+                break
     turn = f"{turns}/{tid}"
     try:
         end = host.await_value(turn, lambda v: v["status"] in {"completed", "cancelled", "failed"})
@@ -70,10 +110,14 @@ def run(host, project_dir):
         end, host.send(turn + "/trace"))
     session = f"/v1/sessions/{sid}"
     rows = host.send(session + "/artifacts")["artifacts"]
-    rows.sort(key=lambda r: r["version"])
+    rows = sorted((r for r in rows if r["filename"] == "note.txt"), key=lambda r: r["version"])
     assert [r["version"] for r in rows] == [1, 2], rows
     assert all(r["turn_id"] == tid and r["filename"] == "note.txt" for r in rows), rows
-    for row, expected in zip(rows, (FIRST, SECOND), strict=True):
+    assert [row["filename"] for row in live_images] == ["both.png", "user.png"], live_images
+    files = list(zip(rows, (FIRST.encode(), SECOND.encode())))
+    for row in live_images:
+        files.append((row, PICTURES[Path(row["filename"]).stem]))
+    for row, expected in files:
         path = f"{session}/iterations/{row['iteration_id']}/attachments/{row['index']}"
         headers = {
             "authorization": "Bearer " + (host.home / "gateway.token").read_text().strip(),
@@ -82,7 +126,7 @@ def run(host, project_dir):
         }
         client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with client.open(urllib.request.Request(host.url + path, headers=headers), timeout=5) as response:
-            assert response.read() == expected.encode()
+            assert response.read() == expected
 
 
 def main():
@@ -101,6 +145,8 @@ def main():
         project_dir = root / "project"
         project_dir.mkdir()
         (project_dir / "note.txt").write_text(FIRST)
+        for name, data in PICTURES.items():
+            (project_dir / f"{name}.png").write_bytes(data)
         args.config = f"""providers:
   - id: script
     base_url: http://127.0.0.1:{port}/v1
@@ -109,6 +155,7 @@ def main():
     models:
       - name: script-chat
         is_tools_supported: true
+        is_vision_supported: true
 """
         state = root / "state"
         dest = state / "runtimes" / "python" / args.runtime_package.name
@@ -116,7 +163,7 @@ def main():
         env = {"VIS_GATEWAY_RESOURCES": str(args.resources)}
         with LIVE["gateway"](args, state, root / "user", reuse=True, extra_env=env) as host:
             run(host, project_dir)
-    print("The confined guest read pending and committed attachments with the same filename.")
+    print("The guest read attachment versions. The next provider request contained both model-visible PNGs.")
 
 
 if __name__ == "__main__":
