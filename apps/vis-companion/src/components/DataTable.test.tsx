@@ -66,50 +66,42 @@ describe('vis-table fence', () => {
 });
 
 describe('CSV parsing', () => {
-  it('keeps quoted commas, doubled quotes and embedded newlines in one cell', () => {
-    const grid = parseCsv('name,note\n"Doe, Jane","say ""hi""\nagain"\n');
-    expect(grid).toEqual([
-      ['name', 'note'],
-      ['Doe, Jane', 'say "hi"\nagain'],
-    ]);
-  });
-
-  it('pads ragged rows so every row has the same arity', () => {
-    expect(parseCsv('a,b,c\n1\n')).toEqual([
-      ['a', 'b', 'c'],
-      ['1', '', ''],
-    ]);
-  });
-
-  it('accepts CRLF and ignores a trailing newline', () => {
-    expect(parseCsv('a,b\r\n1,2\r\n')).toEqual([
-      ['a', 'b'],
-      ['1', '2'],
-    ]);
-  });
-
-  it('detects the semicolon columns in a UTF-8 spreadsheet export', () => {
-    expect(parseCsv('\ufefflp;stanowisko;firma\r\n1;Koordynator;EOL Energia\r\n')).toEqual([
-      ['lp', 'stanowisko', 'firma'],
-      ['1', 'Koordynator', 'EOL Energia'],
-    ]);
+  it.each([
+    [
+      'quoted commas, escaped quotes and embedded newlines',
+      'name,note\n"Doe, Jane","say ""hi""\nagain"\n',
+      [['name', 'note'], ['Doe, Jane', 'say "hi"\nagain']],
+    ],
+    ['ragged rows', 'a,b,c\n1\n', [['a', 'b', 'c'], ['1', '', '']]],
+    ['CRLF and a trailing newline', 'a,b\r\n1,2\r\n', [['a', 'b'], ['1', '2']]],
+    [
+      'semicolons in a UTF-8 export',
+      '\ufefflp;stanowisko;firma\r\n1;Koordynator;EOL Energia\r\n',
+      [['lp', 'stanowisko', 'firma'], ['1', 'Koordynator', 'EOL Energia']],
+    ],
+  ])('parses CSV with %s', (_case, input, expected) => {
+    expect(parseCsv(input)).toEqual(expected);
   });
 });
 
 describe('numbers', () => {
-  it('reads formatting — separators, currency, percent — as number, not text', () => {
-    expect(csvNumber('1,234.5')).toBe(1234.5);
-    expect(csvNumber(' $12 ')).toBe(12);
-    expect(csvNumber('45%')).toBe(45);
-    expect(csvNumber('-3')).toBe(-3);
-    expect(csvNumber('abc')).toBeNull();
-    expect(csvNumber('')).toBeNull();
+  it.each([
+    ['1,234.5', 1234.5],
+    [' $12 ', 12],
+    ['45%', 45],
+    ['-3', -3],
+    ['abc', null],
+    ['', null],
+  ])('reads the numeric value of %j', (value, expected) => {
+    expect(csvNumber(value)).toBe(expected);
   });
 
-  it('calls a column numeric only when every non-blank cell is one', () => {
-    expect(isNumericColumn([['9'], ['10'], ['']], 0)).toBe(true);
-    expect(isNumericColumn([['9'], ['n/a']], 0)).toBe(false);
-    expect(isNumericColumn([[''], ['']], 0)).toBe(false);
+  it.each([
+    [[['9'], ['10'], ['']], true],
+    [[['9'], ['n/a']], false],
+    [[[''], ['']], false],
+  ])('classifies the numeric column %j', (cells, expected) => {
+    expect(isNumericColumn(cells, 0)).toBe(expected);
   });
 });
 
@@ -143,15 +135,19 @@ describe('sorting', () => {
 describe('paging', () => {
   const many = rows(Array.from({ length: 60 }, (_, i) => [String(i)]));
 
-  it('counts pages, and an empty sheet still has page 1/1', () => {
-    expect(pageCount(60, 25)).toBe(3);
-    expect(pageCount(50, 25)).toBe(2);
-    expect(pageCount(0, 25)).toBe(1);
+  it.each([
+    [60, 3],
+    [50, 2],
+    [0, 1],
+  ])('counts pages for %i rows', (count, expected) => {
+    expect(pageCount(count, 25)).toBe(expected);
   });
 
-  it('clamps a page past the end back onto the last one', () => {
-    expect(clampPage(9, 60, 25)).toBe(2);
-    expect(clampPage(-4, 60, 25)).toBe(0);
+  it.each([
+    [9, 2],
+    [-4, 0],
+  ])('clamps page %i to the available range', (page, expected) => {
+    expect(clampPage(page, 60, 25)).toBe(expected);
   });
 
   it('slices exactly one page, the last one short', () => {
@@ -161,10 +157,12 @@ describe('paging', () => {
     expect(pageRows(many, 2, 25).length).toBe(10);
   });
 
-  it('reports a 1-based inclusive range', () => {
-    expect(pageRange(60, 0, 25)).toEqual({ first: 1, last: 25 });
-    expect(pageRange(60, 2, 25)).toEqual({ first: 51, last: 60 });
-    expect(pageRange(0, 0, 25)).toEqual({ first: 0, last: 0 });
+  it.each([
+    [60, 0, { first: 1, last: 25 }],
+    [60, 2, { first: 51, last: 60 }],
+    [0, 0, { first: 0, last: 0 }],
+  ])('reports a 1-based inclusive range for %i rows on page index %i', (count, page, expected) => {
+    expect(pageRange(count, page, 25)).toEqual(expected);
   });
 });
 

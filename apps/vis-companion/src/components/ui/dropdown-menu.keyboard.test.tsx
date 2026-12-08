@@ -37,16 +37,11 @@ describe('a menu above the phone keyboard', () => {
     expect(dialog).toHaveStyle({ '--menu-top': '224px' });
   });
 
-  it('lifts a panel whose heading is covered by the keyboard', () => {
-    const { dialog, update } = panel({ top: 600, left: 12 });
-    keyboard.inset = 300;
-    update();
-    expect(dialog).toHaveStyle({ '--menu-bottom': '312px' });
-    expect(dialog.style.getPropertyValue('--menu-top')).toBe('');
-  });
-
-  it('lifts a panel when too little room remains to use the form below its heading', () => {
-    const { dialog, update } = panel({ top: 490, left: 12 });
+  it.each([
+    ['covers its heading', 600],
+    ['leaves too little room below its heading', 490],
+  ])('lifts a panel when the keyboard %s', (_reason, top) => {
+    const { dialog, update } = panel({ top, left: 12 });
     keyboard.inset = 300;
     update();
     expect(dialog).toHaveStyle({ '--menu-bottom': '312px' });

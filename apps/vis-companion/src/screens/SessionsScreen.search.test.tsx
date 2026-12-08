@@ -77,18 +77,6 @@ describe('search asks the active gateway once per pause', () => {
     expect(superseded.signal?.aborted).toBe(true);
   });
 
-  // While a query is live the header reports the SEARCH instead of the scope's totals —
-  // that tally is the only proof the query left this gateway.
-  it('reports the search in the header, and says so when a machine has no hit', async () => {
-    const view = renderSessionsScreen({ machines: machines([matched]) });
-    restore = view.restore;
-    await screen.findByText('First');
-    expect(screen.getByText('1 session')).toBeVisible();
-
-    view.setQuery('needle');
-    expect(await screen.findByText('1 match')).toBeVisible();
-  });
-
   it('says a machine has no hit, never "No sessions yet"', async () => {
     const view = renderSessionsScreen({ machines: machines([]) });
     restore = view.restore;
@@ -111,6 +99,7 @@ describe('search asks the active gateway once per pause', () => {
     const view = renderSessionsScreen({ machines: machines([matched]) });
     restore = view.restore;
     await screen.findByText('First');
+    expect(screen.getByText('1 session')).toBeVisible();
 
     view.setQuery('needle');
     expect(await screen.findByText('searching...')).toBeVisible();

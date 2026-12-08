@@ -55,11 +55,13 @@ afterEach(() => {
 });
 
 describe('formatBytes', () => {
-  it('picks the largest readable unit', () => {
-    expect(formatBytes(12)).toBe('12 B');
-    expect(formatBytes(1536)).toBe('2 KB');
-    expect(formatBytes(1.5 * MB)).toBe('1.5 MB');
-    expect(formatBytes(3 * 1024 * MB)).toBe('3.0 GB');
+  it.each([
+    [12, '12 B'],
+    [1536, '2 KB'],
+    [1.5 * MB, '1.5 MB'],
+    [3 * 1024 * MB, '3.0 GB'],
+  ])('formats %i bytes as %s', (bytes, expected) => {
+    expect(formatBytes(bytes)).toBe(expected);
   });
 });
 

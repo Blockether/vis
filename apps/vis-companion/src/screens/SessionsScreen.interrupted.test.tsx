@@ -15,16 +15,17 @@ afterEach(() => {
 // the list row flattened that to `idle`, and the gateway's unread count never moved
 // either, so neither the dot nor the NEW badge said anything.
 describe('a session whose last turn was cut off', () => {
-  it('wears a red STOPPED mark in place of the NEW badge', async () => {
+  // Vis session 32bcc713: a Python timeout also marks an unread turn as STOPPED.
+  it.each([
+    ['interrupted', { id: 's-stopped', turn_count: 6, answer_count: 3, was_interrupted: true }],
+    ['failed', { id: 's-failed', turn_count: 3, answer_count: 2, was_failed: true }],
+  ])('marks an unread %s turn as STOPPED', async (outcome, session) => {
     const view = renderSessionsScreen({
       machines: [
         {
           sessions: [
             listSession({
-              id: 's-stopped',
-              turn_count: 6,
-              answer_count: 3,
-              was_interrupted: true,
+              ...session,
               is_unread: true,
               unread_answers: 1,
             }),
@@ -36,33 +37,10 @@ describe('a session whose last turn was cut off', () => {
 
     expect(await screen.findByText('STOPPED')).toBeInTheDocument();
     expect(screen.queryByText('NEW')).not.toBeInTheDocument();
-    // One mark per row: a chip beside the title used to repeat the status mark.
-    expect(screen.queryByText('stopped')).not.toBeInTheDocument();
-  });
-
-  // Vis session 32bcc713: a Python timeout failed the turn without cancellation.
-  // The unread error must be visible as STOPPED, not an ordinary NEW answer.
-  it('marks an unread failed turn as STOPPED', async () => {
-    const view = renderSessionsScreen({
-      machines: [
-        {
-          sessions: [
-            listSession({
-              id: 's-failed',
-              turn_count: 3,
-              answer_count: 2,
-              was_failed: true,
-              is_unread: true,
-              unread_answers: 1,
-            }),
-          ],
-        },
-      ],
-    });
-    restore = view.restore;
-
-    expect(await screen.findByText('STOPPED')).toBeInTheDocument();
-    expect(screen.queryByText('NEW')).not.toBeInTheDocument();
+    // A chip beside the title used to repeat the interrupted status.
+    if (outcome === 'interrupted') {
+      expect(screen.queryByText('stopped')).not.toBeInTheDocument();
+    }
   });
 
   it('leaves a live session alone, whatever its last settled turn did', async () => {

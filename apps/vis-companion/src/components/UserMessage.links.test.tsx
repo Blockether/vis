@@ -14,7 +14,7 @@ function links(container: HTMLElement): string[] {
   );
 }
 
-// #446: the TUI reads the same cases, so both clients link the same URLs.
+// #446: link the URLs in the contract fixture.
 it.each(fixture.cases)('links the bare URLs of a sent message: $name', ({ text, links: urls }) => {
   const view = render(
     <OpenPathContext.Provider value={vi.fn()}>

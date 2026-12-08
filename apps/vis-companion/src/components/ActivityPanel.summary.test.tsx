@@ -54,13 +54,14 @@ describe('Activity presentation summary links', () => {
     expect(activityProjectionFromWire(projection)).toEqual(projection);
   });
 
-  it.each(['html', null, 42])('rejects unsupported summary format %s', (format) => {
-    for (const section of [false, true]) {
-      const projection = activity('markdown');
-      const presentation = projection.rows[0].presentation!;
-      Object.assign(section ? presentation.sections![0] : presentation, { summary_format: format });
-      expect(activityProjectionFromWire(projection)).toBeNull();
-    }
+  it.each([
+    ['html', false], [null, false], [42, false],
+    ['html', true], [null, true], [42, true],
+  ])('rejects unsupported summary format %j (section: %s)', (format, section) => {
+    const projection = activity('markdown');
+    const presentation = projection.rows[0].presentation!;
+    Object.assign(section ? presentation.sections![0] : presentation, { summary_format: format });
+    expect(activityProjectionFromWire(projection)).toBeNull();
   });
 
   it.each(['running', 'succeeded', 'failed', 'cancelled'])(

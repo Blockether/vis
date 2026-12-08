@@ -131,28 +131,12 @@ describe('rows under a boolean parent', () => {
         onSpeechChange={async () => DEFAULT_SPEECH_PREFS}
       />,
     );
-    await userEvent.click(await screen.findByRole('switch', { name: 'Council: off' }));
-    expect(save).toHaveBeenCalledExactlyOnceWith('council', 'toggle');
-    expect(await screen.findByRole('switch', { name: 'Subagents: on' })).toBeEnabled();
-  });
-
-  it('shows no row under a parent that is off', async () => {
-    const subagents: Toggle = { id: 'subagents', label: 'Subagents', type: 'boolean', enabled: true };
-    const council: Toggle = { id: 'council', label: 'Council', type: 'boolean', enabled: false, children: [subagents] };
-    vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue({
-      revision: 'toggles-1',
-      groups: [{ id: 'general', title: 'General', toggles: [council] }],
-    });
-    renderOpenBands(
-      <MachineSettings
-        gateway={gateway}
-        speechPrefs={DEFAULT_SPEECH_PREFS}
-        onSpeechChange={async () => DEFAULT_SPEECH_PREFS}
-      />,
-    );
-    await screen.findByRole('switch', { name: 'Council: off' });
+    const parent = await screen.findByRole('switch', { name: 'Council: off' });
     expect(screen.queryByRole('switch', { name: /Subagents/ })).toBeNull();
     expect(screen.queryByText(/to change this/)).toBeNull();
+    await userEvent.click(parent);
+    expect(save).toHaveBeenCalledExactlyOnceWith('council', 'toggle');
+    expect(await screen.findByRole('switch', { name: 'Subagents: on' })).toBeEnabled();
   });
 });
 

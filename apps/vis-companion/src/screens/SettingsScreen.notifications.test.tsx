@@ -140,19 +140,12 @@ afterEach(() => {
 // press did nothing at all -- nothing revoked, and no stored answer for the next
 // sweep to land, leaving that one machine alerting forever.
 describe('disconnecting a machine that knows this device by its relay grant', () => {
-  it('revokes the name that machine is actually holding', async () => {
+  it('revokes the relay grant and stores the new setting', async () => {
     const { unregistered, verb } = await connected();
 
     fireEvent.click(verb);
 
     await waitFor(() => expect(unregistered).toEqual([GRANT]));
-  });
-
-  it("stores this device's answer, so the next sweep keeps it silent", async () => {
-    const { verb } = await connected();
-
-    fireEvent.click(verb);
-
     await waitFor(async () => expect(await getGatewayNotify(MACHINE)).toBe(false));
   });
 });

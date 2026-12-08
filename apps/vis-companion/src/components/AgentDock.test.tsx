@@ -49,8 +49,7 @@ describe('AgentDock', () => {
   });
 });
 
-// User report: a subagent session had two headers. Its one header names the path from the
-// leader, like the TUI header, and opens the parent session.
+// User report: a subagent session had two headers. One header shows the session path.
 describe('agentPath', () => {
   const lead = { parent_id: 'lead', leader_id: 'lead' };
 

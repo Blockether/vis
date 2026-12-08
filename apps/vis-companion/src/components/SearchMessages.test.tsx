@@ -94,8 +94,7 @@ describe('search messages pane', () => {
   });
 });
 
-// User report (paraphrased): in the app and in the TUI, the pane at the right of the session
-// list must always show a part of the conversation, also before a query.
+// User report: the pane must show recent messages before a search.
 describe('search messages pane without a message match', () => {
   const turns: ForkPoint[] = [
     { turn_id: 't1', request: 'First ask', answer: 'First **answer**', created_at: 0 },
@@ -171,7 +170,7 @@ describe('search messages pane without a message match', () => {
     );
     unmount();
 
-    recentPane('', [{ turn_id: 'long', request: 'a'.repeat(500) }]);
+    recentPane('', [{ turn_id: 'long', request: 'a'.repeat(401) }]);
     const text = screen.getByRole('listitem').textContent ?? '';
     expect(text).toMatch(/…$/);
     expect(text.length).toBe('You'.length + 400);

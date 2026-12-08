@@ -97,31 +97,18 @@ afterEach(() => {
 });
 
 describe('a trace backfilling the turns a reader is scrolling into', () => {
-  // Regression, user request (no earlier-steps control in any mode, as in the TUI). The fold
-  // came from a real turn of 1,116 iterations: painted whole, it measured 107,090 px and
-  // 23,806 DOM nodes in Chromium at 393x852. The ramp still mounts every segment of a long
-  // turn in a handful of frames, not one frame per handful.
-  it('never folds separate steps, and still mounts them in a handful of frames', () => {
-    const { frames, segments, folded } = rampFrames(300, { summarize: false });
-
-    // A step that triples until it hurts reaches all 300 segments in well
-    // under twenty paid frames. The old floor-bound controller needed one
-    // frame per two segments.
-    expect(segments).toBe(300);
-    expect(folded).toBe(false);
-    expect(frames).toBeLessThanOrEqual(20);
-  }, 20_000); // The frame-count assertion owns performance, not jsdom wall time.
-
-  // Regression, user request (Compact mode must not hide earlier steps): in Compact
-  // mode the digests already keep a long turn short, so the fold only hid earlier
-  // notes behind a rule. A Compact trace mounts every segment through the ramp.
-  it('never folds a Compact trace, and still mounts it in a handful of frames', () => {
-    const { frames, segments, folded } = rampFrames(300);
+  // Regression: separate steps and Compact mode both hid earlier steps.
+  // The frame limit covers the slow ramp on a long turn.
+  it.each([
+    ['separate steps', { summarize: false }],
+    ['Compact', undefined],
+  ])('mounts every step in %s mode within the frame limit', (_mode, options) => {
+    const { frames, segments, folded } = rampFrames(300, options);
 
     expect(segments).toBe(300);
     expect(folded).toBe(false);
     expect(frames).toBeLessThanOrEqual(20);
-  }, 20_000); // The frame-count assertion owns performance, not jsdom wall time.
+  }, 20_000);
 
   it('keeps the first paint small, so opening a session is not the whole turn', () => {
     const queue: FrameRequestCallback[] = [];

@@ -219,13 +219,16 @@ describe('a turn cancelled from this screen', () => {
     // Cancelling before output arrives must not create an empty answer bubble.
     expect(cancelledRow.querySelector('.bg-answer')).toBeNull();
   });
-  // Regression, reported from the app: cancelling after output started replaced
-  // the streamed trace with an emptier durable row, so work vanished and the rail jumped.
-  it('keeps partial agent work when the cancelled row lands', async () => {
+  // Regression: an empty stored row replaced the streamed work after cancellation.
+  // BLO-170: a row with empty iteration records also replaced that work.
+  it.each([
+    ['gw-partial-cancel', 'cancelled', []],
+    ['gw-hollow-cancel', 'interrupted', [{ position: 0, thinking: '', assistant_prose: '', forms: [] }]],
+  ])('keeps partial agent work when %s settles as %s', async (turnId, status, iterations) => {
     const events = subscriptionHub();
     let finished = false;
     const partial = {
-      id: 'gw-partial-cancel',
+      id: turnId,
       request: 'inspect the failure',
       answer: '',
       iterations: [{ position: 0, thinking: 'PARTIAL AGENT WORK' }],
@@ -233,12 +236,12 @@ describe('a turn cancelled from this screen', () => {
       status: 'running' as const,
     };
     const cancelled = {
-      turn_id: 'gw-partial-cancel',
+      turn_id: turnId,
       request: 'inspect the failure',
-      status: 'cancelled',
+      status,
       created_at: Date.now(),
       content: [],
-      iterations: [],
+      iterations,
     };
 
     renderSessionScreen({
@@ -254,54 +257,7 @@ describe('a turn cancelled from this screen', () => {
     finished = true;
     events.emit({
       type: 'turn.cancelled',
-      turn_id: 'gw-partial-cancel',
-      seq: 6,
-      status: 'cancelled',
-    } as unknown as SseEvent);
-
-    await waitFor(() => expect(document.querySelector('[data-live="true"]')).toBeNull());
-    expect(await shownWork()).toBeInTheDocument();
-    expect(screen.getAllByText('inspect the failure')).toHaveLength(1);
-  });
-  // Regression, BLO-170 follow-up reported from the web app: stopping a turn threw the
-  // reader back to the previous answer, with the work that was on screen gone. A cancel
-  // persists as an `interrupted` row whose iteration records are HOLLOW — the same
-  // positions, holding no prose, no thinking and no steps — and those empty shells
-  // replaced the streamed ones position for position.
-  it('keeps the work when the cancelled row lands as hollow shells', async () => {
-    const events = subscriptionHub();
-    let finished = false;
-    const partial = {
-      id: 'gw-hollow-cancel',
-      request: 'inspect the failure',
-      answer: '',
-      iterations: [{ position: 0, thinking: 'PARTIAL AGENT WORK' }],
-      startedAt: Date.now(),
-      status: 'running' as const,
-    };
-    const cancelled = {
-      turn_id: 'gw-hollow-cancel',
-      request: 'inspect the failure',
-      status: 'interrupted',
-      created_at: Date.now(),
-      content: [],
-      iterations: [{ position: 0, thinking: '', assistant_prose: '', forms: [] }],
-    };
-
-    renderSessionScreen({
-      client: {
-        cachedRunningTurn: () => ({ turn: partial, seq: 5 }),
-        cachedTranscript: () => [],
-        transcript: () => Promise.resolve(finished ? [cancelled] : []),
-      },
-      subscriptions: { subscribeSession: events.subscribeSession },
-    });
-
-    expect(await shownWork()).toBeInTheDocument();
-    finished = true;
-    events.emit({
-      type: 'turn.cancelled',
-      turn_id: 'gw-hollow-cancel',
+      turn_id: turnId,
       seq: 6,
       status: 'cancelled',
     } as unknown as SseEvent);

@@ -209,7 +209,7 @@ describe('links in a framed page', () => {
 
   it('accepts only a non-empty error text', () => {
     expect(docErrorText({ type: 'vis-doc-error', message: ' boom ' })).toBe('boom');
-    expect(docErrorText({ type: 'vis-doc-error', message: 'x'.repeat(400) })).toHaveLength(300);
+    expect(docErrorText({ type: 'vis-doc-error', message: 'x'.repeat(301) })).toHaveLength(300);
     expect(docErrorText({ type: 'vis-doc-error', message: ' ' })).toBeNull();
     expect(docErrorText({ type: 'vis-doc-error', message: 1 })).toBeNull();
     expect(docErrorText({ type: 'vis-doc-open', message: 'boom' })).toBeNull();
@@ -230,13 +230,15 @@ describe('links in a framed page', () => {
     frame.remove();
   });
 
-  it('accepts only a note of text within the bound', () => {
-    expect(docAgentNote({ type: 'vis-doc-agent-note', text: ' Row 3 ' })).toBe(' Row 3 ');
-    expect(docAgentNote({ type: 'vis-doc-agent-note', text: '' })).toBe('');
-    expect(docAgentNote({ type: 'vis-doc-agent-note', text: 'x'.repeat(VIEW_AGENT_NOTE_MAX + 1) })).toBeNull();
-    expect(docAgentNote({ type: 'vis-doc-agent-note', text: 1 })).toBeNull();
-    expect(docAgentNote({ type: 'vis-doc-error', text: 'Row 3' })).toBeNull();
-    expect(docAgentNote(null)).toBeNull();
+  it.each([
+    ['surrounding spaces', { type: 'vis-doc-agent-note', text: ' Row 3 ' }, ' Row 3 '],
+    ['empty text', { type: 'vis-doc-agent-note', text: '' }, ''],
+    ['text past the limit', { type: 'vis-doc-agent-note', text: 'x'.repeat(VIEW_AGENT_NOTE_MAX + 1) }, null],
+    ['a number', { type: 'vis-doc-agent-note', text: 1 }, null],
+    ['a different event type', { type: 'vis-doc-error', text: 'Row 3' }, null],
+    ['no event', null, null],
+  ])('reads an agent note with %s', (_case, event, expected) => {
+    expect(docAgentNote(event)).toBe(expected);
   });
 
   async function framedDoc(onAgentNote?: (text: string) => void) {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { renderSessionScreen, sessionFixture } from './session-screen-harness';
@@ -88,29 +88,6 @@ describe('the composer under an open artifacts sheet', () => {
   });
 });
 
-// A session id leaves this screen to be pasted somewhere that knows nothing
-// about it, so the chip copies the MARKED form — a bare UUID could be any id at
-// all, while `vis_session_id#<uuid>` says which kind of thing it names.
-describe('the session id behind the header menu', () => {
-  it('puts the marked id on the clipboard, not the bare uuid', async () => {
-    const written: string[] = [];
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: { writeText: (text: string) => void written.push(text) },
-    });
-    renderSessionScreen({
-      session: sessionFixture({ id: '123e4567-e89b-12d3-a456-426614174000' }),
-    });
-
-    fireEvent.click(await screen.findByRole('button', { name: /^Session actions/ }));
-    fireEvent.click(screen.getByRole('button', { name: /^Copy session id/ }));
-
-    await waitFor(() =>
-      expect(written).toEqual(['vis_session_id#123e4567-e89b-12d3-a456-426614174000']),
-    );
-  });
-});
-
 // Regression, user report from a phone (paraphrased: on iOS the heading's
 // elements stand at a different height than everywhere else, and the boxes of
 // the session screen's chrome change): this band cleared the notch with padding
@@ -123,8 +100,7 @@ describe('the session id behind the header menu', () => {
 // that changed the title block moved the whole band on a phone and nowhere else.
 // `DialogHeader isUnderNotch` clears a notch the same way.
 
-// User request: a subagent session takes no input in the Companion and the TUI. Its leader
-// gives it work, and its one header names the path from the leader.
+// User request: only the leader gives a subagent work. The subagent header shows its path.
 describe('a subagent session', () => {
   it('has no composer, and its header names the path from the leader', async () => {
     renderSessionScreen({

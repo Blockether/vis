@@ -149,8 +149,7 @@ describe('spoken transcript', () => {
 });
 
 describe('Markdown thinking breaks', () => {
-  // The engine's `reasoning->ast` turns a single authored newline into `[:br]`, and the
-  // TUI paints it as its own row. `hardBreaks` is how the web card honours that contract.
+  // The reasoning view preserves each authored newline.
   it('keeps every authored newline as its own line', () => {
     const html = renderToStaticMarkup(
       <Markdown compact hardBreaks>
@@ -1332,18 +1331,14 @@ describe('the attachment rail', () => {
       />,
     );
 
-  it('paints one page of artifacts and offers the rest', () => {
-    const html = rail(20, 64 * 1024);
-    expect(html).toContain('report-5.pdf');
-    expect(html).not.toContain('report-6.pdf');
-    expect(text(html)).toContain('Load 14 more');
-  });
-
-  it('pages on WEIGHT before it ever reaches the count', () => {
-    const html = rail(6, 3 * 1024 * 1024);
-    expect(html).toContain('report-1.pdf');
-    expect(html).not.toContain('report-2.pdf');
-    expect(text(html)).toContain('4 more');
+  it.each([
+    ['count', 20, 64 * 1024, 'report-5.pdf', 'report-6.pdf', 'Load 14 more'],
+    ['weight', 6, 3 * 1024 * 1024, 'report-1.pdf', 'report-2.pdf', '4 more'],
+  ])('pages artifacts by %s', (_limit, count, size, last, next, remaining) => {
+    const html = rail(count, size);
+    expect(html).toContain(last);
+    expect(html).not.toContain(next);
+    expect(text(html)).toContain(remaining);
   });
 
   // Regression, issue vis_session_id#83d1d828-d2a1-45b2-bbdc-4a5fea1ec354: iOS left a
@@ -1518,19 +1513,16 @@ describe('the attachment rail', () => {
       />,
     );
 
-  it('answers a saved revision with the SAME one row', () => {
+  it('keeps one row for a revised artifact and shows its latest version and size', () => {
     const html = revised();
     expect(html.split('aria-label="Open README.md"').length - 1).toBe(1);
-    // One artifact is one row and no header at all — nothing to report a group of.
-    expect(text(html)).not.toContain('documents');
-    expect(text(html)).not.toContain('25.1KB');
-  });
-
-  it('makes the row say the version moved, and weighs the newest cut', () => {
-    const html = revised();
-    expect(text(html)).toContain('v2');
-    expect(text(html)).toContain('12.4KB');
-    expect(text(html)).not.toContain('12.7KB');
+    const caption = text(html);
+    // One artifact has one row.
+    expect(caption).not.toContain('documents');
+    expect(caption).not.toContain('25.1KB');
+    expect(caption).toContain('v2');
+    expect(caption).toContain('12.4KB');
+    expect(caption).not.toContain('12.7KB');
   });
 
   it('still reports a GROUP, counting artifacts and not cuts', () => {

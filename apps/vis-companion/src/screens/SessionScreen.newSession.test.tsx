@@ -55,7 +55,7 @@ describe('/new-session', () => {
     await runNewSession('/new-session Fix the login');
 
     await waitFor(() => expect(onOpenSession).toHaveBeenCalledWith('created', true));
-    // The project root. Like the TUI command, it keeps no group.
+    // Start the session in the project root without a group.
     expect(createSession).toHaveBeenCalledWith({
       channel: 'web',
       root: '/Users/dev/notes',

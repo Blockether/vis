@@ -1505,9 +1505,7 @@ describe('ProjectGroup groups', () => {
     expect(client.assignSessionGroup).not.toHaveBeenCalled();
   });
 
-  // Regression, user report (paraphrased: "groups gather sessions, so every live group must
-  // always show; only archived groups, which pile up, may be paged, the same in the app and
-  // the TUI"). The live wall is one list with no steps over it, read whole from the gateway.
+  // Regression, user report: only archived groups can be paged.
   // Regression, live gateway log: each poll of a project carried all 615 sessions of one
   // band (about 560 KB) while the band painted at most 60 of them. The gateway now sends a
   // shelf only as deep as the band paints, and counts the rest.

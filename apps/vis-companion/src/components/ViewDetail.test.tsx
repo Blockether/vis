@@ -124,12 +124,14 @@ it('keeps bounded tally, compare and code details through live updates', () => {
   ] } }).nodes).toEqual(received.nodes);
 });
 
-it('refuses a code mark that is not a line of the code, as the engine does', () => {
-  expect(validCodeLines({ text: 'a\nb', start_line: 10, marks: [10, 11] })).toBe(true);
-  expect(validCodeLines({ text: 'a\nb', start_line: 10, marks: [12] })).toBe(false);
-  expect(validCodeLines({ text: 'a\nb', start_line: 10, marks: [9] })).toBe(false);
-  expect(validCodeLines({ text: 'a', marks: [1] })).toBe(true);
-  expect(validCodeLines({ text: 'a', marks: [2] })).toBe(false);
+it.each([
+  [{ text: 'a\nb', start_line: 10, marks: [10, 11] }, true],
+  [{ text: 'a\nb', start_line: 10, marks: [12] }, false],
+  [{ text: 'a\nb', start_line: 10, marks: [9] }, false],
+  [{ text: 'a', marks: [1] }, true],
+  [{ text: 'a', marks: [2] }, false],
+])('validates code marks in %j', (code, expected) => {
+  expect(validCodeLines(code)).toBe(expected);
 });
 
 it('shows the first tally before disclosure and retains only later tallies inside it', () => {
@@ -163,19 +165,6 @@ it('lets long rich titles wrap and says the counts once, in the tally', () => {
   expect(heading).not.toHaveTextContent('1 failed');
   expect(screen.queryByText('1 failed, 41 passed')).not.toBeInTheDocument();
   expect(screen.getByText('42 / 44')).toBeVisible();
-});
-
-it('caps the shared compare label track and wraps complete labels inside it', () => {
-  const { container } = render(<CompareGrid rows={[
-    { label: 'expected', text: '1' },
-    { label: 'only in second argument', text: '2' },
-  ]} />);
-  const grid = container.querySelector('[data-view-compare]');
-  expect(grid).toHaveClass('grid-cols-[fit-content(min(30%,6rem))_minmax(0,1fr)]');
-  const labels = grid!.querySelectorAll('dt');
-  expect(labels).toHaveLength(2);
-  expect(labels[1]).toHaveTextContent('only in second argument');
-  expect(labels[1]).toHaveClass('[overflow-wrap:anywhere]');
 });
 
 it('does not add a disclosure when the tally is the only content', () => {

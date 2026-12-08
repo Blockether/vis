@@ -254,3 +254,33 @@ describe('hands-free microphone gesture', () => {
     expect(liveVoiceCapabilities).not.toHaveBeenCalled();
   });
 });
+
+// The `Talk to Vis` App Intent (the Action Button) opens a session with a Talk nonce.
+describe('a session opened by a Talk link', () => {
+  it('requests hands-free voice', async () => {
+    renderSessionScreen({
+      client: {
+        cachedCapabilities: () => capabilities,
+        capabilities: () => Promise.resolve(capabilities),
+        liveVoiceCapabilities: async () => ({ enabled: false, available: false }),
+      },
+      talk: '1500',
+    });
+
+    expect(await screen.findByText('Hands-free voice is unavailable on this gateway.')).toBeInTheDocument();
+  });
+
+  it('stays in dictation without a Talk link', async () => {
+    const liveVoiceCapabilities = vi.fn(async () => ({ enabled: false, available: false }));
+    renderSessionScreen({
+      client: {
+        cachedCapabilities: () => capabilities,
+        capabilities: () => Promise.resolve(capabilities),
+        liveVoiceCapabilities,
+      },
+    });
+
+    expect(await screen.findByRole('button', { name: /dictate message/i })).toBeInTheDocument();
+    expect(liveVoiceCapabilities).not.toHaveBeenCalled();
+  });
+});

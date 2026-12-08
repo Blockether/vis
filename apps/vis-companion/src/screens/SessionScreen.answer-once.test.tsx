@@ -12,12 +12,8 @@ function painted(text: string): number {
   return (document.body.textContent ?? '').split(text).length - 1;
 }
 
-// Regression, issue #145: a turn whose LAST iteration is prose-only used to paint
-// its answer TWICE — the live stream stayed on the iteration that produced it
-// while the identical Markdown settled as the turn's answer under a fresh block
-// id. It was reported against the TUI; this pins the same guarantee here, where
-// the same three copies of one answer meet: the streamed live prose, the terminal
-// frame's own content, and the persisted row that replaces the bubble.
+// Regression, issue #145: the streamed prose, terminal frame and stored row
+// can carry the same answer. The transcript must show it once.
 describe('an answer that arrives more than once', () => {
   const ANSWER = 'The final answer, in prose, with no code form.';
   const bubble = {
@@ -162,12 +158,8 @@ describe('an answer its own trace repeats', () => {
   });
 });
 
-// Regression, issue #145 in the carrier only the TUI normalized: a settled row that
-// carries NO content blocks paints its answer from the LAST iteration's own
-// `answer` (`fallbackAnswer`), while the trace beside it paints that iteration's
-// `assistant_prose` — one answer at two widths again. The TUI promotes exactly this
-// prose into a content block on the way in (`terminal-content`) and then drops the
-// trace copy, so the app owes the same one-copy guarantee on the same shape.
+// Regression, issue #145: a stored row with no content blocks can repeat the
+// answer in its last iteration's answer and assistant_prose fields.
 describe('an answer promoted out of a content-less row', () => {
   const ANSWER = 'The suite is green and the pin is unchanged.';
 

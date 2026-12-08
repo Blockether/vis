@@ -290,10 +290,12 @@ describe('the settled run in the transcript', () => {
     expect(c.liveViewLog).toHaveBeenCalledWith('s1', fixture.id, 'tail', 0, 200, 'error');
   });
 
-  it('names the run out of the file the close filed it under', () => {
-    expect(liveRunName('release.live.ndjson')).toBe('release');
-    expect(liveRunName('scan.LIVE.NDJSON')).toBe('scan');
-    expect(liveRunName(undefined)).toBe('run');
+  it.each([
+    ['release.live.ndjson', 'release'],
+    ['scan.LIVE.NDJSON', 'scan'],
+    [undefined, 'run'],
+  ])('names the run from %s', (file, expected) => {
+    expect(liveRunName(file)).toBe(expected);
   });
 
   // The Activity-receipt replay case that stood here is gone with the shape it

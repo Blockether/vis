@@ -295,3 +295,90 @@ describe('gateway-backed project pages', () => {
     }
   });
 });
+
+const onScreen = (height: number) => {
+  window.innerHeight = height;
+  return renderSessionsScreen({ machines: [{ sessions: rows }] });
+};
+
+const expectRows = async (height: number, count: number) => {
+  const view = onScreen(height);
+  try {
+    await waitFor(() => expect(view.getByText('alpha 00')).toBeVisible());
+    expect(shown(view)).toHaveLength(count);
+  } finally {
+    view.unmount();
+    view.restore();
+  }
+};
+
+// A fine pointer uses the desktop row height.
+const onADesk = () => {
+  const previous = window.matchMedia;
+  window.matchMedia = ((query: string) => ({
+    matches: query.includes('pointer: fine'),
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  })) as never;
+  return () => {
+    window.matchMedia = previous;
+  };
+};
+
+describe('project page size', () => {
+  // Regression, session 482fd0f2-1bee-4203-a959-9f3cd2ae80a5: a short phone
+  // window showed only three sessions per project.
+  it.each([
+    [390, 15],
+    [568, 15],
+    [844, 15],
+    [1200, 18],
+  ])('fits %i px of screen with %i project rows', async (height, count) => {
+    await expectRows(height, count);
+  });
+
+  it('keeps the row the reader is on when the screen changes shape', async () => {
+    const view = onScreen(844);
+    try {
+      await waitFor(() => expect(view.getByText('alpha 00')).toBeVisible());
+      fireEvent.click(view.getByLabelText('Next page'));
+      await waitFor(() => expect(view.getByText('alpha 15')).toBeVisible());
+      fireEvent.click(view.getByLabelText('Next page'));
+      // Page 3 of 3 at fifteen rows a page: the reader is holding `alpha 30`.
+      await waitFor(() => expect(view.getByText('alpha 30')).toBeVisible());
+
+      // The device is turned, and the step under the pager grows. A page NUMBER
+      // kept across that would name a different stretch, so the row index is kept.
+      window.innerHeight = 1200;
+      fireEvent(window, new Event('resize'));
+      await waitFor(() => expect(shown(view)).toHaveLength(18));
+      expect(view.getByText('alpha 30')).toBeVisible();
+    } finally {
+      view.unmount();
+      view.restore();
+    }
+  });
+});
+
+// Regression, user report: two top insets left less room for rows on desktop.
+describe('a desk cuts a page for the room it really has', () => {
+  it('fills the window the single top inset leaves', async () => {
+    const restoreDensity = onADesk();
+    const view = onScreen(900);
+    try {
+      await waitFor(() => expect(view.getByText('alpha 00')).toBeVisible());
+      // The wider sidebar exposes row metadata, while inline pages free their old band.
+      // Its footer and next-project peek leave room for thirteen two-line rows.
+      expect(shown(view)).toHaveLength(13);
+    } finally {
+      view.unmount();
+      view.restore();
+      restoreDensity();
+    }
+  });
+});

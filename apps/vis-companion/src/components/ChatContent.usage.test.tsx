@@ -79,7 +79,7 @@ describe('goal usage footer', () => {
     },
   );
 
-  // Zen mode keeps only the transcript: the turn summary goes, as in the TUI.
+  // Zen mode hides the turn summary.
   it('hides the summary in Zen mode and shows it again after Zen mode', () => {
     setZenMode(true);
     try {
