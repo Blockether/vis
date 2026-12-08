@@ -8,7 +8,7 @@ use crate::{
     paths::{self, Layout},
     source::Source,
     state::{self, PathEntry, Record},
-    track::{self, Switch, Track, Wanted},
+    track::{self, Part, Target, Track, Wanted},
     ui::{self, Ctx, fail},
     uninstall,
 };
@@ -43,7 +43,6 @@ pub(crate) fn launcher(ctx: &Ctx, args: &[String]) -> Option<io::Result<ExitCode
     let (name, spec, help, run): (&str, cli::Spec, &str, Runner) = match command.as_str() {
         "install" => ("install", cli::INSTALL, cli::INSTALL_HELP, install),
         "update" | "upgrade" => ("update", cli::UPDATE, cli::UPDATE_HELP, update_command),
-        "switch" => ("switch", cli::SWITCH, cli::SWITCH_HELP, switch),
         "rollback" => ("rollback", cli::NONE, cli::ROLLBACK_HELP, rollback),
         "apparmor" => ("apparmor", cli::NONE, cli::APPARMOR_HELP, apparmor_command),
         "uninstall" => (
@@ -91,12 +90,30 @@ fn emit(output: &vis_gateway::vis_cli::Output) -> ExitCode {
 type Runner = fn(&Ctx, &Parsed) -> io::Result<()>;
 
 fn update_command(ctx: &Ctx, parsed: &Parsed) -> io::Result<()> {
-    update(
-        ctx,
-        parsed,
-        parsed.positional.first().map(String::as_str),
-        parsed.value("track"),
-    )
+    if parsed.flag("list") {
+        return list(ctx);
+    }
+    // `--track` is not in the help: older desktop apps and scripts pass it.
+    let hidden = parsed.value("track");
+    let Some(identifier) = parsed.positional.first() else {
+        return update(ctx, parsed, None, hidden);
+    };
+    match track::target(identifier).map_err(|lines| fail(&lines))? {
+        Target::Latest => update(ctx, parsed, None, hidden),
+        Target::Track(track) => update(ctx, parsed, None, Some(track.name())),
+        Target::Tag(tag) => update(ctx, parsed, Some(&tag), hidden),
+        Target::CommitPrefix(prefix) => {
+            let source = Source::new(&ctx.env)?;
+            let tags = source.beta_tags(&prefix).map_err(|error| {
+                fail(&[
+                    format!("update: {error}"),
+                    "Give the full 40-character commit: vis-agent update <commit>".to_owned(),
+                ])
+            })?;
+            let tag = track::match_commit_prefix(&prefix, &tags).map_err(|lines| fail(&lines))?;
+            update(ctx, parsed, Some(&tag), hidden)
+        }
+    }
 }
 
 fn uninstall_command(ctx: &Ctx, parsed: &Parsed) -> io::Result<()> {
@@ -151,6 +168,17 @@ fn choice(ctx: &Ctx, parsed: &Parsed, plan: track::Plan) -> io::Result<Choice> {
         })?,
         None => state::runtimes(&ctx.layout),
     };
+    let only = parsed
+        .value("only")
+        .map(Part::parse)
+        .transpose()
+        .map_err(|lines| fail(&lines))?;
+    if only.is_some() && plan.track != Track::Dev {
+        return Err(fail(&[
+            "--only works on the dev track".to_owned(),
+            "A release or beta ships every part in one archive. Run: vis-agent update".to_owned(),
+        ]));
+    }
     if plan.track == Track::Dev && runtimes != "all" && runtimes != "none" {
         return Err(fail(&[
             "runtime packages by ID require a release build".to_owned(),
@@ -164,6 +192,7 @@ fn choice(ctx: &Ctx, parsed: &Parsed, plan: track::Plan) -> io::Result<Choice> {
         components,
         runtimes,
         keep_gateway: parsed.flag("keep-gateway"),
+        only,
     })
 }
 
@@ -177,10 +206,17 @@ fn run_choice(ctx: &Ctx, choice: &Choice) -> io::Result<()> {
             install::release(ctx, &source, choice)?;
         }
     }
-    ctx.say(&format!(
-        "installed the {} track (components: {})",
-        choice.track, choice.components
-    ));
+    match choice.only {
+        Some(part) => ctx.say(&format!(
+            "installed the {} of the {} track; the other parts are unchanged",
+            part.name(),
+            choice.track
+        )),
+        None => ctx.say(&format!(
+            "installed the {} track (components: {})",
+            choice.track, choice.components
+        )),
+    }
     install::clean_runtime_store(ctx);
     desktop::after_update(ctx, choice.track, &choice.components);
     Ok(())
@@ -280,11 +316,11 @@ fn next_steps(ctx: &Ctx, choice: &Choice, pinned: bool) {
     ctx.print(&format!("Run: vis-agent help{tui}\n"));
     if !pinned {
         ctx.print(&format!(
-            "Update this track: vis-agent update --track {}\n",
+            "Update this track: vis-agent update {}\n",
             choice.track
         ));
     }
-    ctx.print("Return to the latest complete stable release: vis-agent update --track release\n");
+    ctx.print("Return to the latest complete stable release: vis-agent update release\n");
 }
 
 fn install(ctx: &Ctx, parsed: &Parsed) -> io::Result<()> {
@@ -342,30 +378,6 @@ fn restore(layout: &Layout, previous: Option<&Record>) {
         || fs::remove_file(layout.file(state::RECORD)),
         |record| record.write(layout),
     );
-}
-
-fn switch(ctx: &Ctx, parsed: &Parsed) -> io::Result<()> {
-    let Some(identifier) = parsed.positional.first() else {
-        // As in Vis: the help, and exit status 1 with no other message.
-        ctx.print(cli::SWITCH_HELP);
-        return Err(ui::silent());
-    };
-    match track::switch(identifier).map_err(|lines| fail(&lines))? {
-        Switch::List => list(ctx),
-        Switch::Track(track) => update(ctx, parsed, None, Some(track.name())),
-        Switch::Tag(tag) => update(ctx, parsed, Some(&tag), None),
-        Switch::CommitPrefix(prefix) => {
-            let source = Source::new(&ctx.env)?;
-            let tags = source.beta_tags(&prefix).map_err(|error| {
-                fail(&[
-                    format!("switch: {error}"),
-                    "Give the full 40-character commit: vis-agent switch <commit>".to_owned(),
-                ])
-            })?;
-            let tag = track::match_commit_prefix(&prefix, &tags).map_err(|lines| fail(&lines))?;
-            update(ctx, parsed, Some(&tag), None)
-        }
-    }
 }
 
 fn list(ctx: &Ctx) -> io::Result<()> {

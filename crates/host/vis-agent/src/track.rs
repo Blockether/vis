@@ -91,8 +91,8 @@ pub(crate) struct Plan {
 
 /// Choose the track and the build of an update.
 ///
-/// Without `--track`, a version names its track; else the update follows the
-/// recorded track (release when none is recorded).
+/// A track or a version names the track; else the update follows the recorded
+/// track (release when none is recorded).
 pub(crate) fn plan(
     target: Option<&str>,
     track: Option<&str>,
@@ -114,7 +114,7 @@ pub(crate) fn plan(
                 return Err(vec![
                     format!("'{tag}' is not a beta tag"),
                     "A beta tag is beta-<commit> with the full 40-character commit.".to_owned(),
-                    "See the published betas: vis-agent switch list".to_owned(),
+                    "See the published betas: vis-agent update --list".to_owned(),
                 ]);
             }
             Wanted::Tag(tag.to_owned())
@@ -124,7 +124,7 @@ pub(crate) fn plan(
             None => {
                 return Err(vec![
                     format!("'{text}' is not a released version"),
-                    "Use vX.Y.Z, beta-<commit>, or --track dev for main source".to_owned(),
+                    "Use vX.Y.Z, beta-<commit>, or dev for main source".to_owned(),
                 ]);
             }
         },
@@ -158,43 +158,85 @@ fn tag_of(wanted: &Wanted) -> &str {
     }
 }
 
-/// What `vis-agent switch <identifier>` selects.
+/// What `vis-agent update <identifier>` selects.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Switch {
-    List,
+pub(crate) enum Target {
+    /// The newest build of the recorded track.
+    Latest,
     Track(Track),
     Tag(String),
     /// 7 to 39 hexadecimal digits of a beta commit. A lookup finds the tag.
     CommitPrefix(String),
 }
 
-pub(crate) fn switch(identifier: &str) -> Result<Switch, Vec<String>> {
-    if identifier == "list" {
-        return Ok(Switch::List);
+pub(crate) fn target(identifier: &str) -> Result<Target, Vec<String>> {
+    if identifier == "latest" {
+        return Ok(Target::Latest);
     }
     if let Some(track) = Track::parse(identifier) {
-        return Ok(Switch::Track(track));
+        return Ok(Target::Track(track));
     }
     let lower = identifier.to_ascii_lowercase();
     if (7..=40).contains(&lower.len()) && hex(&lower) {
         return Ok(if lower.len() == 40 {
-            Switch::Tag(format!("beta-{lower}"))
+            Target::Tag(format!("beta-{lower}"))
         } else {
-            Switch::CommitPrefix(lower)
+            Target::CommitPrefix(lower)
         });
     }
     if beta_tag_valid(identifier) {
-        return Ok(Switch::Tag(identifier.to_owned()));
+        return Ok(Target::Tag(identifier.to_owned()));
     }
     if identifier.starts_with('v')
         && let Some(tag) = release_tag(identifier)
     {
-        return Ok(Switch::Tag(tag));
+        return Ok(Target::Tag(tag));
     }
     Err(vec![
         format!("'{identifier}' is not a version or a track"),
-        "Run: vis-agent switch list".to_owned(),
+        "Run: vis-agent update --list".to_owned(),
     ])
+}
+
+/// The part of an installation that `update --only` builds. The other part
+/// comes from the selected build.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Part {
+    Gateway,
+    Tui,
+}
+
+impl Part {
+    pub(crate) fn parse(text: &str) -> Result<Self, Vec<String>> {
+        match text.trim() {
+            "gateway" => Ok(Self::Gateway),
+            "tui" => Ok(Self::Tui),
+            other => Err(vec![
+                format!("unknown part '{other}'"),
+                "Use --only gateway or --only tui; without --only, update builds both.".to_owned(),
+            ]),
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Gateway => "gateway",
+            Self::Tui => "tui",
+        }
+    }
+}
+
+/// The wire protocol of one part: what it speaks and the oldest peer it takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Protocol {
+    pub(crate) protocol: u64,
+    /// The oldest client for a gateway, the oldest gateway for a client.
+    pub(crate) oldest_peer: u64,
+}
+
+/// Whether a terminal client and a gateway can talk, as the client checks it.
+pub(crate) fn compatible(gateway: Protocol, tui: Protocol) -> bool {
+    tui.protocol >= gateway.oldest_peer && gateway.protocol >= tui.oldest_peer
 }
 
 /// The one beta tag among `tags` that starts with `beta-<prefix>`.
@@ -210,8 +252,8 @@ pub(crate) fn match_commit_prefix(prefix: &str, tags: &[String]) -> Result<Strin
         [one] => Ok((*one).clone()),
         [] => Err(vec![
             format!("no beta was built from commit {prefix}"),
-            "A release is selected by its version, for example vis-agent switch v0.2.0.".to_owned(),
-            "Run: vis-agent switch list".to_owned(),
+            "A release is selected by its version, for example vis-agent update v0.2.0.".to_owned(),
+            "Run: vis-agent update --list".to_owned(),
         ]),
         many => Err(vec![
             format!("commit {prefix} matches {} betas", many.len()),
@@ -448,21 +490,45 @@ mod tests {
     }
 
     #[test]
-    fn switch_identifiers() {
+    fn update_identifiers() {
         let beta = format!("beta-{C}");
         for (id, expected) in [
-            ("list", Switch::List),
-            ("beta", Switch::Track(Track::Beta)),
-            ("v0.2.0", Switch::Tag("v0.2.0".to_owned())),
-            (&C.to_uppercase(), Switch::Tag(beta.clone())),
-            ("ABCDEF1", Switch::CommitPrefix("abcdef1".to_owned())),
-            (&beta, Switch::Tag(beta.clone())),
+            ("latest", Target::Latest),
+            ("beta", Target::Track(Track::Beta)),
+            ("dev", Target::Track(Track::Dev)),
+            ("v0.2.0", Target::Tag("v0.2.0".to_owned())),
+            (&C.to_uppercase(), Target::Tag(beta.clone())),
+            ("ABCDEF1", Target::CommitPrefix("abcdef1".to_owned())),
+            (&beta, Target::Tag(beta.clone())),
         ] {
-            assert_eq!(switch(id).unwrap(), expected, "{id}");
+            assert_eq!(target(id).unwrap(), expected, "{id}");
         }
-        for id in ["abc", "0.2.0", "main"] {
-            assert!(switch(id).is_err(), "{id}");
+        for id in ["abc", "0.2.0", "main", "list"] {
+            assert!(target(id).is_err(), "{id}");
         }
+    }
+
+    #[test]
+    fn only_names_one_part() {
+        assert_eq!(Part::parse("gateway").unwrap(), Part::Gateway);
+        assert_eq!(Part::parse("tui").unwrap(), Part::Tui);
+        for text in ["web", "gateway,tui", ""] {
+            assert!(Part::parse(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_client_and_a_gateway_talk_when_each_accepts_the_other() {
+        let at = |protocol, oldest_peer| Protocol {
+            protocol,
+            oldest_peer,
+        };
+        assert!(compatible(at(24, 24), at(24, 24)));
+        assert!(compatible(at(25, 24), at(24, 24)));
+        // The gateway needs a newer client.
+        assert!(!compatible(at(25, 25), at(24, 24)));
+        // The client needs a newer gateway.
+        assert!(!compatible(at(24, 24), at(25, 25)));
     }
 
     #[test]

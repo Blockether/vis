@@ -67,16 +67,31 @@ On macOS, use `shasum -a 256 --check --ignore-missing SHA256SUMS`.
 ## Update Vis
 
 `vis-agent update` installs the newest build on your track and replaces the launcher.
-Builds share settings, sessions, and extensions. An idle managed gateway stops unless you
-pass `--keep-gateway`. Busy and manually started gateways stay up.
+Name a track or a version to change what you run: Vis installs it at once and follows that
+track from then on. Builds share settings, sessions, and extensions. An idle managed gateway
+stops unless you pass `--keep-gateway`. Busy and manually started gateways stay up.
 
 ```bash
-vis-agent switch list      # installed build, tracks, and published versions
-vis-agent switch release   # newest stable release
-vis-agent switch v1.2.3    # one release
+vis-agent update           # newest build of your track
+vis-agent update --list    # installed build, tracks, and published versions
+vis-agent update release   # newest stable release
+vis-agent update dev       # build main here
+vis-agent update v1.2.3    # one release
+vis-agent update 7b015e3   # the published beta of that commit
 ```
 
-The `dev` track builds `main` and needs Git and Cargo.
+The `dev` track builds `main` and needs Git and Cargo. It builds the gateway and the terminal
+client one after the other. To build one of them, pass `--only`:
+
+```bash
+vis-agent update dev --only gateway   # build the gateway, keep the terminal client
+vis-agent update dev --only tui       # build the terminal client, keep the gateway
+```
+
+The kept part comes from the installed dev build. The update stops before it builds when the
+two parts could not talk to each other, and when the installed build does not say which
+protocol its part speaks. Build both once with `vis-agent update dev`. A release or a beta
+ships every part in one archive, so `--only` works on the `dev` track only.
 
 ### Go back to the previous release
 
@@ -86,7 +101,7 @@ vis-agent rollback
 
 `vis-agent rollback` selects the previous build from disk. Vis keeps that build and its runtimes.
 
-When you update or switch builds, Vis removes old runtime packages and archives only if the
+When you update, Vis removes old runtime packages and archives only if the
 selected runtimes can open their saved sessions. If a running gateway needs the runtime store,
 Vis waits until a later gateway start to retry. Vis lists what it kept during the update.
 A build from before this cleanup cannot read pins for packages already removed by a newer build.

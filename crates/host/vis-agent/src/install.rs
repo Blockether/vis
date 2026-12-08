@@ -10,7 +10,7 @@ use crate::{
     source::Source,
     state::{self, Record},
     sums::{self, Sums},
-    track::{self, Selection, Stamp, Track, Wanted},
+    track::{self, Part, Selection, Stamp, Track, Wanted},
     ui::{Ctx, fail, fail1},
 };
 use serde_json::Value;
@@ -33,6 +33,8 @@ pub(crate) struct Choice {
     pub(crate) components: String,
     pub(crate) runtimes: String,
     pub(crate) keep_gateway: bool,
+    /// Build only this part on the dev track; the other comes from the selected build.
+    pub(crate) only: Option<Part>,
 }
 
 impl Choice {
@@ -96,7 +98,7 @@ pub(crate) fn resolve(ctx: &Ctx, source: &Source, choice: &Choice) -> io::Result
             if !source.has_release(tag)? {
                 return Err(fail(&[
                     format!("{} has no published release {tag}", source.describe()),
-                    "No other version was installed. See the versions: vis-agent switch list"
+                    "No other version was installed. See the versions: vis-agent update --list"
                         .to_owned(),
                 ]));
             }
@@ -145,7 +147,7 @@ fn find_archive(
                 format!("no {edition} archive for {target} in {tag}"),
                 format!("Checked {}", source.describe()),
                 "Release archives exist for macOS arm64 and x64, Linux arm64 and x64, and Windows x64.".to_owned(),
-                "For a source build use vis-agent update --track dev.".to_owned(),
+                "For a source build use vis-agent update dev.".to_owned(),
             ])
         })?;
     Ok((sums, asset))
@@ -173,9 +175,8 @@ fn download_checked(
 
 /// Install the release or beta build that `choice` names.
 pub(crate) fn release(ctx: &Ctx, source: &Source, choice: &Choice) -> io::Result<Stamp> {
-    let target = paths::host_target().ok_or_else(|| {
-        fail1("this platform has no Vis release; use vis-agent update --track dev")
-    })?;
+    let target = paths::host_target()
+        .ok_or_else(|| fail1("this platform has no Vis release; use vis-agent update dev"))?;
     let extension = paths::archive_extension(target);
     let tag = resolve(ctx, source, choice)?;
     let pinned_beta = matches!(choice.wanted, Wanted::Tag(_)) && choice.track == Track::Beta;

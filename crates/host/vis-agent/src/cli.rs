@@ -1,5 +1,5 @@
 //! Arguments and help of the commands that this binary owns: install, update,
-//! switch, rollback and uninstall. The engine owns every other command.
+//! rollback and uninstall. The engine owns every other command.
 use std::collections::BTreeMap;
 
 pub(crate) const INSTALL_HELP: &str = "\
@@ -28,18 +28,26 @@ State and bundles live in $VIS_HOME/install (default ~/.vis/install,
 ";
 
 pub(crate) const UPDATE_HELP: &str = "\
-Usage: vis-agent update|upgrade [vX.Y.Z|beta-<commit>|latest] [--track release|beta|dev]
-                               [--keep-gateway]
+Usage: vis-agent update|upgrade [release|beta|dev|vX.Y.Z|beta-<commit>|<commit>]
+                               [--only gateway|tui] [--keep-gateway]
                                [--components LIST] [--runtimes LIST]
+       vis-agent update --list
   `upgrade` is an alias of `update`.
-  --track NAME  release  newest complete stable release
-                beta     newest published beta
-                dev      newest main source, built here with Cargo
-                Without --track, the update stays on the recorded track
-                (release when none is recorded).
-  vX.Y.Z        install that version on the release track only.
-  beta-<commit> install exactly that published beta. A missing, incomplete or
+  (none)        the newest build of the recorded track (release when none is
+                recorded).
+  release       the newest complete stable release, and follow that track.
+  beta          the newest published beta, and follow that track.
+  dev           the newest main source, built here with Cargo, and follow that
+                track.
+  vX.Y.Z        exactly that stable release.
+  beta-<commit> exactly that published beta. A missing, incomplete or
                 unverified beta stops the update.
+  <commit>      the published beta of that commit: 7 to 40 hex characters.
+  --list        show the installed build, the tracks and the published
+                versions, and change nothing.
+  --only PART   on the dev track, build only the gateway or only the terminal
+                client. The other part comes from the installed dev build. The
+                update stops when the two parts cannot talk to each other.
   --keep-gateway
                 leave a running gateway alone. Otherwise an idle managed gateway
                 is released before its runtime is replaced. Busy or user-owned
@@ -51,22 +59,6 @@ Usage: vis-agent update|upgrade [vX.Y.Z|beta-<commit>|latest] [--track release|b
                 copy all bundled runtime packages (default), none, or IDs.
   The update replaces this command too. vis-agent rollback selects the
   preceding build. Each download must match the SHA256SUMS of its release.
-";
-
-pub(crate) const SWITCH_HELP: &str = "\
-Usage: vis-agent switch list
-       vis-agent switch <identifier> [--keep-gateway] [--components LIST] [--runtimes LIST]
-
-  list           Show the installed build and every identifier you can select.
-  release        Newest complete stable release.
-  beta           Newest published beta.
-  dev            Newest main source, built here with Cargo.
-  vX.Y.Z         That stable release.
-  beta-<commit>  That published beta build.
-  <commit>       The published beta of that commit: 7 to 40 hex characters.
-
-  A switch installs the build it names and records the selection, so later
-  launches and updates use it.
 ";
 
 pub(crate) const ROLLBACK_HELP: &str = "\
@@ -98,8 +90,7 @@ Usage: vis-agent uninstall [--yes] [--keep-data] [--dry-run]
 pub(crate) const HELP_SECTION: &str = "
 INSTALLATION
   install          Install the vis-agent command and a release (install --help)
-  update           Install the newest build of the track, and this command with it
-  switch           Select a release, a beta or the dev track (switch list)
+  update           Install a build: the newest of the track, a track, or a version (update --list)
   rollback         Select the preceding build again
   uninstall        Remove Vis from this computer
   apparmor         Let the Linux jail make user namespaces under AppArmor
@@ -120,24 +111,17 @@ pub(crate) const COMPLETION: &[Extra] = &[
     },
     Extra {
         name: "update",
-        doc: "Install the newest build of the track, and this command with it",
+        doc: "Install a build: the newest of the track, a track, or a version",
         values: UPDATE.values,
         flags: UPDATE.flags,
-        positional: None,
+        positional: Some("update"),
     },
     Extra {
         name: "upgrade",
-        doc: "Install the newest build of the track (alias of update)",
+        doc: "Install a build (alias of update)",
         values: UPDATE.values,
         flags: UPDATE.flags,
-        positional: None,
-    },
-    Extra {
-        name: "switch",
-        doc: "Select a release, a beta or the dev track",
-        values: SWITCH.values,
-        flags: SWITCH.flags,
-        positional: Some("switch"),
+        positional: Some("update"),
     },
     Extra {
         name: "rollback",
@@ -281,8 +265,8 @@ pub(crate) fn parse(command: &str, args: &[String], spec: Spec) -> Result<Parsed
         }
         if parsed.positional.len() >= spec.positional {
             let mut lines = vec![format!("{command}: one identifier at a time")];
-            if command == "switch" {
-                lines.push("Run: vis-agent switch list".to_owned());
+            if matches!(command, "update" | "upgrade") {
+                lines.push("Run: vis-agent update --list".to_owned());
             }
             return Err(lines);
         }
@@ -297,15 +281,10 @@ pub(crate) const INSTALL: Spec = Spec {
     positional: 0,
 };
 
+/// `track` stays for older desktop apps and scripts. The help leaves it out.
 pub(crate) const UPDATE: Spec = Spec {
-    values: &["track", "components", "runtimes"],
-    flags: &["keep-gateway"],
-    positional: 1,
-};
-
-pub(crate) const SWITCH: Spec = Spec {
-    values: &["components", "runtimes"],
-    flags: &["keep-gateway"],
+    values: &["track", "components", "runtimes", "only"],
+    flags: &["keep-gateway", "list"],
     positional: 1,
 };
 
@@ -358,7 +337,7 @@ mod tests {
         );
     }
 
-    /// The argument errors of Vis for rollback, uninstall and switch.
+    /// The argument errors of Vis for rollback, uninstall and update.
     #[test]
     fn errors_follow_vis() {
         for (command, text, spec, expected) in [
@@ -376,12 +355,12 @@ mod tests {
                 &["uninstall: unknown argument: --bogus"][..],
             ),
             (
-                "switch",
+                "update",
                 "a b",
-                SWITCH,
+                UPDATE,
                 &[
-                    "switch: one identifier at a time",
-                    "Run: vis-agent switch list",
+                    "update: one identifier at a time",
+                    "Run: vis-agent update --list",
                 ][..],
             ),
         ] {

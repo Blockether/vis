@@ -83,8 +83,7 @@ Scripts forward arguments to `vis-agent install`. Set `VIS_AGENT_TAG` to pick th
 | Command | Result |
 | --- | --- |
 | `vis-agent install` | Copy the command to `--install-dir` (default `VIS_INSTALL_DIR`, else `~/.local/bin`, or `%LOCALAPPDATA%\Vis\bin` on Windows). Install a release and add the folder to `PATH`. |
-| `vis-agent update` (`upgrade`) | Install the newest build of the recorded track. This also replaces the command. |
-| `vis-agent switch list\|release\|beta\|dev\|vX.Y.Z\|beta-<commit>\|<commit>` | Show or select a build. |
+| `vis-agent update` (`upgrade`) `[release\|beta\|dev\|vX.Y.Z\|beta-<commit>\|<commit>]` | Install the newest build of the recorded track, or the track or build it names, and follow that track. This also replaces the command. `--list` shows the builds. `--only gateway\|tui` builds one part on the dev track. |
 | `vis-agent rollback` | Select the previous build. |
 | `vis-agent uninstall [--yes] [--keep-data] [--dry-run]` | Stop the gateway and remove what the installer made. |
 | `vis-agent tui` | Start the terminal client with a local gateway. |
@@ -92,11 +91,13 @@ Scripts forward arguments to `vis-agent install`. Set `VIS_AGENT_TAG` to pick th
 
 | Option | Commands and values |
 | --- | --- |
-| `--track` | `install`, `update`. Values `release\|beta\|dev`. |
+| `--track` | `install`. Values `release\|beta\|dev`. `update` takes the track as a positional argument and keeps `--track` only for older desktop apps and scripts. |
 | `--version` | `install` only. Values `vX.Y.Z\|beta-<commit>`. Give the tag as a positional argument to `update`. |
 | `--components` | `install`, `update`. Values `tui,web,desktop\|all\|none`. |
 | `--runtimes` | `install`, `update`. Values `all\|none\|<ids>`. |
-| `--keep-gateway` | `install`, `update`. Skips `gateway stop --if-idle` before switching. |
+| `--keep-gateway` | `install`, `update`. Skips `gateway stop --if-idle` before the new build is selected. |
+| `--only` | `update` on the dev track. Values `gateway\|tui`. |
+| `--list` | `update`. Show the installed build and the published builds. |
 | `--install-dir`, `--no-modify-path` | `install` only. |
 
 State lives in `$VIS_HOME/install` (default `~/.vis/install` or `%LOCALAPPDATA%\Vis\install` on Windows).

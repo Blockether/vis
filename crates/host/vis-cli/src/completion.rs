@@ -116,6 +116,7 @@ pub fn kind_of(path: &[&str], name: &str) -> Option<&'static str> {
         (_, "runtime" | "runtimes") | (["set", "runtime"], "id") => "runtimes",
         (_, "track") => "tracks",
         (_, "components") => "components",
+        (_, "only") => "parts",
         (_, "channel") => "channels",
         (_, "scope") => "scopes",
         (_, "transport") => "transports",
@@ -138,11 +139,15 @@ pub fn static_values(kind: &str) -> Option<&'static [(&'static str, &'static str
             ("beta", "Newest published beta."),
             ("dev", "Newest main source, built here with Cargo."),
         ],
-        "switch" => &[
-            ("list", "Show the installed build and every identifier."),
+        "update" => &[
+            ("latest", "Newest build of the recorded track."),
             ("release", "Newest complete stable release."),
             ("beta", "Newest published beta."),
             ("dev", "Newest main source, built here with Cargo."),
+        ],
+        "parts" => &[
+            ("gateway", "Build only the gateway on the dev track."),
+            ("tui", "Build only the terminal client on the dev track."),
         ],
         "components" => &[
             ("tui,web", "The default."),
@@ -593,16 +598,16 @@ mod tests {
         flags: &["keep-gateway"],
         positional: None,
     };
-    const SWITCH: Extra = Extra {
-        name: "switch",
-        doc: "Select a build.",
-        values: &[],
-        flags: &[],
-        positional: Some("switch"),
+    const UPDATE: Extra = Extra {
+        name: "update",
+        doc: "Install a build.",
+        values: &["only"],
+        flags: &["list"],
+        positional: Some("update"),
     };
 
     fn run(line: &str, current: &str) -> Vec<String> {
-        candidates(&words(line), current, &[INSTALL, SWITCH], &mut values)
+        candidates(&words(line), current, &[INSTALL, UPDATE], &mut values)
             .unwrap()
             .into_iter()
             .map(|c| c.value)
@@ -617,7 +622,7 @@ mod tests {
             "gateway",
             "providers",
             "install",
-            "switch",
+            "update",
             "help",
         ] {
             assert!(root.iter().any(|v| v == name), "{name}: {root:?}");
@@ -637,7 +642,8 @@ mod tests {
             ("--gateway h:1 sessions", "sh", &["show"][..]),
             ("-p --session-id", "", &["3a7b2c1d-0000"][..]),
             ("install --track", "b", &["beta"][..]),
-            ("switch", "l", &["list"][..]),
+            ("update", "l", &["latest"][..]),
+            ("update --only", "t", &["tui"][..]),
         ] {
             assert_eq!(run(line, current), expected, "{line} {current}");
         }

@@ -67,15 +67,30 @@ fn argument_errors_follow_vis() {
         "vis-agent: uninstall: unknown argument: --bogus\n"
     );
 
-    let out = home.run(&["switch"]);
-    assert_eq!(out.status.code(), Some(1));
-    assert!(text(&out.stdout).starts_with("Usage: vis-agent switch list"));
-    assert!(out.stderr.is_empty(), "{}", text(&out.stderr));
-
-    let out = home.run(&["switch", "a", "b"]);
+    let out = home.run(&["update", "a", "b"]);
     assert_eq!(
         text(&out.stderr),
-        "vis-agent: switch: one identifier at a time\n  Run: vis-agent switch list\n"
+        "vis-agent: update: one identifier at a time\n  Run: vis-agent update --list\n"
+    );
+
+    let out = home.run(&["update", "main"]);
+    assert_eq!(
+        text(&out.stderr),
+        "vis-agent: 'main' is not a version or a track\n  Run: vis-agent update --list\n"
+    );
+
+    // A release ships every part in one archive, so --only is for dev builds.
+    let out = home.run(&["update", "release", "--only", "gateway"]);
+    assert!(
+        text(&out.stderr).starts_with("vis-agent: --only works on the dev track\n"),
+        "{}",
+        text(&out.stderr)
+    );
+    let out = home.run(&["update", "dev", "--only", "web"]);
+    assert!(
+        text(&out.stderr).starts_with("vis-agent: unknown part 'web'\n"),
+        "{}",
+        text(&out.stderr)
     );
 }
 
@@ -110,11 +125,17 @@ fn complete_reads_both_command_trees() {
         .lines()
         .map(|l| l.split('\t').next().unwrap_or_default().to_owned())
         .collect();
-    for name in ["install", "update", "switch", "tui", "sessions", "gateway"] {
+    for name in ["install", "update", "tui", "sessions", "gateway"] {
         assert!(words.iter().any(|w| w == name), "{name}: {words:?}");
     }
-    let out = home.run(&["__complete", "switch", "=be"]);
+    assert!(!words.iter().any(|w| w == "switch"), "{words:?}");
+    let out = home.run(&["__complete", "update", "=be"]);
     assert_eq!(text(&out.stdout), "beta\tNewest published beta.\n");
+    let out = home.run(&["__complete", "update", "--only", "=g"]);
+    assert_eq!(
+        text(&out.stdout),
+        "gateway\tBuild only the gateway on the dev track.\n"
+    );
     let out = home.run(&["__complete", "providers", "status", "=openai"]);
     assert!(
         text(&out.stdout).starts_with("openai\t"),

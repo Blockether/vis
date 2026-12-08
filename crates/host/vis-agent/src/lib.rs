@@ -1,5 +1,5 @@
 //! The public `vis-agent` command: one binary with the engine, the
-//! gateway, the installer, update, switch, rollback and uninstall.
+//! gateway, the installer, update, rollback and uninstall.
 //!
 //! The same binary has two roles. Installed as the public command (the path in
 //! `$VIS_HOME/install/install.json`), it starts the engine of the selected bundle
@@ -16,6 +16,7 @@ mod dev;
 mod forward;
 mod http;
 mod install;
+mod parts;
 mod pathenv;
 mod paths;
 mod running;

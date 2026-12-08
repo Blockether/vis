@@ -1,4 +1,4 @@
-//! Install, update (with self-update), switch, roll back and uninstall from a
+//! Install, update (with self-update), roll back and uninstall from a
 //! local release folder, in a temporary home. No network, no real gateway.
 //!
 //! The fake releases contain this test's own `vis-agent` binary as the engine,
@@ -293,7 +293,7 @@ impl Drop for World {
 }
 
 #[test]
-fn install_update_switch_rollback_uninstall() {
+fn install_update_rollback_uninstall() {
     let world = World::new("main");
     let bootstrap = PathBuf::from(env!("CARGO_BIN_EXE_vis-agent"));
     // Build the later releases while the test runs. Each one appears at its step.
@@ -350,7 +350,7 @@ fn install_update_switch_rollback_uninstall() {
     // The public command starts the selected engine; `tui --version` runs the client.
     let text = world.ok(&world.command(), &["tui", "--version"]);
     assert!(text.contains("vis-agent dev"), "{text}");
-    let text = world.ok(&world.command(), &["switch", "list"]);
+    let text = world.ok(&world.command(), &["update", "--list"]);
     assert!(text.contains("installed vis 0.1.0"), "{text}");
     assert!(text.contains("v0.1.0  (installed)"), "{text}");
 
@@ -403,8 +403,8 @@ fn install_update_switch_rollback_uninstall() {
     let output = world.run(&world.command(), &["update", "v9.9.9"]);
     assert!(String::from_utf8_lossy(&output.stderr).contains("has no published release v9.9.9"));
 
-    // Switch to an older release, to the beta by its commit prefix, and back.
-    world.ok(&world.command(), &["switch", "v0.1.0"]);
+    // Update to an older release, to the beta by its commit prefix, and back.
+    world.ok(&world.command(), &["update", "v0.1.0"]);
     assert_eq!(world.command_marker(), "0.1.0");
     world.publish(beta_release.join().unwrap());
     fs::write(
@@ -412,7 +412,7 @@ fn install_update_switch_rollback_uninstall() {
         format!("{beta}\n"),
     )
     .unwrap();
-    world.ok(&world.command(), &["switch", "abcdef0"]);
+    world.ok(&world.command(), &["update", "abcdef0"]);
     assert_eq!(world.command_marker(), "0.2.1-beta.1");
     assert_eq!(
         fs::read_to_string(world.vis_home().join("install/track")).unwrap(),
@@ -420,9 +420,12 @@ fn install_update_switch_rollback_uninstall() {
     );
     world.ok(
         &world.command(),
-        &["update", "--track", "release", "--components", "none"],
+        &["update", "release", "--components", "none"],
     );
     assert_eq!(world.command_marker(), "0.2.0");
+    // Older desktop apps still pass --track, which the help leaves out.
+    let text = world.ok(&world.command(), &["update", "--track", "release"]);
+    assert!(text.contains("already up to date"), "{text}");
     let bundle = world
         .selected()
         .split("bundle=")
@@ -652,7 +655,20 @@ fn dev_track_builds_from_source() {
             .unwrap()
             .success()
     );
-    git(&["add", "Cargo.toml", "Cargo.lock", "src/main.rs"]);
+    fs::create_dir_all(repo.join("contract/schema")).unwrap();
+    fs::write(
+        repo.join("contract/schema/gateway.json"),
+        r#"{"$defs":{"handshake":{"properties":{"protocol":{"const":24},
+            "min_client":{"const":24},"min_gateway":{"const":24}}}}}"#,
+    )
+    .unwrap();
+    git(&[
+        "add",
+        "Cargo.toml",
+        "Cargo.lock",
+        "src/main.rs",
+        "contract/schema/gateway.json",
+    ]);
     git(&["commit", "-q", "-m", "fake gateway"]);
 
     let url = format!("file://{}", repo.to_string_lossy().replace('\\', "/"));
@@ -661,23 +677,34 @@ fn dev_track_builds_from_source() {
     } else {
         url
     };
-    let mut command = Command::new(&bootstrap);
-    command
-        .args(["update", "--track", "dev"])
-        .env("HOME", world.home())
-        .env("USERPROFILE", world.home())
-        .env("LOCALAPPDATA", world.root.join("local"))
-        .env("VIS_GATEWAY_REPO_URL", &url)
-        .env("VIS_BUILD_JOBS", "2")
-        .env_remove("VIS_HOME")
-        .env_remove("CARGO_TARGET_DIR");
-    let output = command.output().unwrap();
-    eprintln!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    let dev = |args: &[&str]| {
+        let mut command = Command::new(&bootstrap);
+        command
+            .args(args)
+            .env("HOME", world.home())
+            .env("USERPROFILE", world.home())
+            .env("LOCALAPPDATA", world.root.join("local"))
+            .env("VIS_GATEWAY_REPO_URL", &url)
+            .env("VIS_BUILD_JOBS", "2")
+            .env_remove("VIS_HOME")
+            .env_remove("CARGO_TARGET_DIR");
+        let output = command.output().unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        eprintln!("{text}");
+        (output.status.success(), text)
+    };
+    // --only keeps one part of an installed dev build, and there is none yet.
+    let (ok, text) = dev(&["update", "dev", "--only", "gateway"]);
+    assert!(
+        !ok && text.contains("--only gateway needs an installed dev build"),
+        "{text}"
     );
-    assert!(output.status.success());
+    let (ok, text) = dev(&["update", "dev"]);
+    assert!(ok, "{text}");
     let selected = world.selected();
     assert!(selected.contains(" dev @"), "{selected}");
     assert!(selected.contains(" rollback=v0.1.0."), "{selected}");
@@ -690,9 +717,27 @@ fn dev_track_builds_from_source() {
         fs::read_to_string(world.vis_home().join("install/track")).unwrap(),
         "dev\n"
     );
+    // The dev bundle records the protocol of the gateway it built.
+    let parts = fs::read_to_string(bundle.join("parts.json")).unwrap();
+    assert!(parts.contains("\"gateway\""), "{parts}");
     // The command is now the dev build; the bootstrap switches back.
     world.ok(&bootstrap, &["rollback"]);
     assert_eq!(world.command_marker(), "0.1.0");
+
+    // On a dev build, a gateway alone builds; a client alone needs the client selected.
+    let (ok, text) = dev(&["update", "dev"]);
+    assert!(ok, "{text}");
+    let (ok, text) = dev(&["update", "dev", "--only", "gateway"]);
+    assert!(
+        ok && text.contains("installed the gateway of the dev track"),
+        "{text}"
+    );
+    assert!(world.selected().contains(" dev @"), "{}", world.selected());
+    let (ok, text) = dev(&["update", "dev", "--only", "tui"]);
+    assert!(
+        !ok && text.contains("--only tui builds the terminal client"),
+        "{text}"
+    );
 }
 
 /// The asset platform of this computer, as the Vis releases name it.

@@ -705,7 +705,7 @@ fn dev_build(ctx: &Ctx, platform: &Platform, dir: &Path) -> io::Result<String> {
     if !companion.join("package.json").is_file() {
         return Err(fail(&[
             "desktop: no Vis source of the dev track".to_owned(),
-            "Run: vis-agent update --track dev".to_owned(),
+            "Run: vis-agent update dev".to_owned(),
         ]));
     }
     let version = state::read_line(&source.join("VIS_VERSION")).unwrap_or_default();

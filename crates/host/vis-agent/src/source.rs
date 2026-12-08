@@ -111,7 +111,7 @@ impl Source {
             Some(text) => text.trim().to_owned(),
             None => {
                 return Err(io::Error::other(
-                    "no native beta is published\n  Use the release track: vis-agent update --track release",
+                    "no native beta is published\n  Use the release track: vis-agent update release",
                 ));
             }
         };

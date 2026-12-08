@@ -6,8 +6,8 @@
 //! accident. A checkout with local changes is kept aside, never overwritten.
 use crate::{
     install::{self, Choice, Staging},
-    paths,
-    track::{self, Stamp},
+    parts, paths,
+    track::{self, Part, Stamp},
     ui::{Ctx, fail, fail1},
 };
 use std::io;
@@ -145,12 +145,185 @@ fn instant() -> String {
 pub(crate) fn install(ctx: &Ctx, choice: &Choice) -> io::Result<Stamp> {
     require("git", "Install Git.")?;
     require("cargo", "Install Rust with rustup: https://rustup.rs")?;
+    let wants_tui = track::has_component(&choice.components, "tui");
+    if choice.only == Some(Part::Tui) && !wants_tui {
+        return Err(fail(&[
+            "--only tui builds the terminal client, which is not selected".to_owned(),
+            "Add it: vis-agent update dev --only tui --components tui,web".to_owned(),
+        ]));
+    }
+    // Check the build that `--only` keeps before anything is fetched or built.
+    let kept = choice
+        .only
+        .map(|part| kept_build(ctx, part, wants_tui))
+        .transpose()?;
+    let (engine, commit, source, gateway) = match &kept {
+        Some(kept) if choice.only == Some(Part::Tui) => (
+            kept.bundle.join(paths::engine_file()),
+            kept.stamp.commit.clone(),
+            None,
+            kept.other.clone(),
+        ),
+        _ => {
+            let other = kept.as_ref().and_then(|kept| kept.other.as_ref());
+            let (built, commit, source, protocol) = build_gateway(ctx, choice, other)?;
+            let gateway = protocol.map(|protocol| parts::Built {
+                commit: commit.clone(),
+                protocol,
+            });
+            (built, commit, Some(source), gateway)
+        }
+    };
+    let (tui, tui_part) = terminal_client(ctx, choice, wants_tui, kept.as_ref(), gateway.as_ref())?;
+    let build = Build {
+        engine,
+        tui,
+        gateway,
+        tui_part,
+        source,
+    };
+    assemble(ctx, choice, &build, &commit)
+}
+
+/// The executables and the part records of a dev build.
+struct Build {
+    engine: PathBuf,
+    tui: Option<PathBuf>,
+    gateway: Option<parts::Built>,
+    tui_part: Option<parts::Built>,
+    /// The gateway source; None when the gateway comes from the installed build.
+    source: Option<PathBuf>,
+}
+
+/// The terminal client of the bundle: none, the one `--only gateway` keeps,
+/// or a new build checked against the gateway that `--only tui` keeps.
+fn terminal_client(
+    ctx: &Ctx,
+    choice: &Choice,
+    wants_tui: bool,
+    kept: Option<&Kept>,
+    gateway: Option<&parts::Built>,
+) -> io::Result<(Option<PathBuf>, Option<parts::Built>)> {
+    if !wants_tui {
+        return Ok((None, None));
+    }
+    if let Some(kept) = kept.filter(|_| choice.only == Some(Part::Gateway)) {
+        let file = kept
+            .other
+            .as_ref()
+            .map(|_| kept.bundle.join(paths::tui_file()));
+        return Ok((file, kept.other.clone()));
+    }
+    let checked = choice.only == Some(Part::Tui);
+    let (built, part) = build_tui(ctx, checked, gateway.map(|gateway| gateway.protocol))?;
+    Ok((Some(built), part))
+}
+
+/// Stage, check and select the bundle of a dev build.
+fn assemble(ctx: &Ctx, choice: &Choice, build: &Build, commit: &str) -> io::Result<Stamp> {
+    let _lock = install::Lock::take(&ctx.layout)?;
+    let staging = Staging::new(&ctx.layout)?;
+    let bundle = staging.path().join("bundle");
+    fs::create_dir_all(&bundle)?;
+    copy_resources(ctx, &bundle)?;
+    // A kept gateway keeps the jail, the runtime packages and the manual of its bundle.
+    if let Some(source) = &build.source {
+        stage_jail(ctx, source, &bundle);
+        stage_runtimes(ctx, source, &bundle);
+        render_manual(ctx, source, &bundle);
+    }
+    install::replace_executable(&build.engine, &bundle.join(paths::engine_file()))?;
+    if let Some(tui) = &build.tui {
+        install::replace_executable(tui, &bundle.join(paths::tui_file()))?;
+    }
+    parts::write(&bundle, build.gateway.as_ref(), build.tui_part.as_ref())?;
+    let version = engine_version(&bundle).unwrap_or_else(|| "dev".to_owned());
+    let stamp = Stamp {
+        version,
+        commit: commit.to_owned(),
+        track: "dev".to_owned(),
+        instant: instant(),
+    };
+    fs::write(bundle.join(paths::STAMP), format!("{}\n", stamp.line()))?;
+    install::smoke(ctx, &bundle, &stamp.version)?;
+    let tag = format!("dev-{}", commit.get(..12).unwrap_or(commit));
+    install::finish(ctx, staging, &stamp, choice, &tag)?;
+    Ok(stamp)
+}
+
+/// The installed dev build that `update --only part` keeps, with the record of
+/// the part it does not build.
+struct Kept {
+    bundle: PathBuf,
+    stamp: Stamp,
+    /// The kept part. None when the terminal client is kept but not installed.
+    other: Option<parts::Built>,
+}
+
+fn kept_build(ctx: &Ctx, part: Part, wants_tui: bool) -> io::Result<Kept> {
+    let again = "Build both parts once: vis-agent update dev".to_owned();
+    let selection = crate::state::selection(&ctx.layout)
+        .filter(|selection| selection.stamp.track == "dev")
+        .ok_or_else(|| {
+            fail(&[
+                format!("--only {} needs an installed dev build", part.name()),
+                again.clone(),
+            ])
+        })?;
+    let bundle = ctx.layout.bundle(&selection.bundle);
+    let (other, file) = match part {
+        Part::Gateway => (Part::Tui, paths::tui_file()),
+        Part::Tui => (Part::Gateway, paths::engine_file()),
+    };
+    if other == Part::Tui && !(wants_tui && bundle.join(&file).is_file()) {
+        if wants_tui {
+            ctx.warn("the installed dev build has no terminal client to keep");
+        }
+        return Ok(Kept {
+            bundle,
+            stamp: selection.stamp,
+            other: None,
+        });
+    }
+    let built = parts::read(&bundle, other).filter(|_| bundle.join(&file).is_file());
+    let Some(built) = built else {
+        return Err(fail(&[
+            format!(
+                "the installed dev build does not record its {}, so --only cannot keep it",
+                other.name()
+            ),
+            again,
+        ]));
+    };
+    ctx.say(&format!(
+        "keeping the {} of {}",
+        other.name(),
+        built.commit.get(..12).unwrap_or(&built.commit)
+    ));
+    Ok(Kept {
+        bundle,
+        stamp: selection.stamp,
+        other: Some(built),
+    })
+}
+
+/// Build the gateway of the newest source. With `kept_tui`, stop before Cargo
+/// when that terminal client could not talk to it.
+fn build_gateway(
+    ctx: &Ctx,
+    choice: &Choice,
+    kept_tui: Option<&parts::Built>,
+) -> io::Result<(PathBuf, String, PathBuf, Option<track::Protocol>)> {
     let gateway_url = ctx
         .env
         .text("VIS_GATEWAY_REPO_URL")
         .unwrap_or_else(|| GATEWAY_REPO.to_owned());
     let source = ctx.layout.file("src");
     let commit = checkout(ctx, &gateway_url, &source)?;
+    let protocol = parts::from_source(&source, Part::Gateway);
+    if let Some(tui) = kept_tui {
+        parts::check(protocol, Some(tui.protocol))?;
+    }
     state_write(ctx, "ref", &commit)?;
     let features = ["-p", "vis-agent", "--bin", "vis-agent"];
     ctx.say(&format!(
@@ -165,35 +338,7 @@ pub(crate) fn install(ctx: &Ctx, choice: &Choice) -> io::Result<Stamp> {
     if !built.is_file() {
         return Err(fail1(format!("Cargo did not produce {}", built.display())));
     }
-    let tui = if track::has_component(&choice.components, "tui") {
-        Some(build_tui(ctx)?)
-    } else {
-        None
-    };
-    let _lock = install::Lock::take(&ctx.layout)?;
-    let staging = Staging::new(&ctx.layout)?;
-    let bundle = staging.path().join("bundle");
-    fs::create_dir_all(&bundle)?;
-    copy_resources(ctx, &bundle)?;
-    stage_jail(ctx, &source, &bundle);
-    stage_runtimes(ctx, &source, &bundle);
-    render_manual(ctx, &source, &bundle);
-    install::replace_executable(&built, &bundle.join(paths::engine_file()))?;
-    if let Some(tui) = tui {
-        install::replace_executable(&tui, &bundle.join(paths::tui_file()))?;
-    }
-    let version = engine_version(&bundle).unwrap_or_else(|| "dev".to_owned());
-    let stamp = Stamp {
-        version,
-        commit: commit.clone(),
-        track: "dev".to_owned(),
-        instant: instant(),
-    };
-    fs::write(bundle.join(paths::STAMP), format!("{}\n", stamp.line()))?;
-    install::smoke(ctx, &bundle, &stamp.version)?;
-    let tag = format!("dev-{}", commit.get(..12).unwrap_or(&commit));
-    install::finish(ctx, staging, &stamp, choice, &tag)?;
-    Ok(stamp)
+    Ok((built, commit, source, protocol))
 }
 
 /// The jail pin of the source. Its `tag` names the jail release that the code loads.
@@ -340,14 +485,23 @@ fn tui_workspace(source: &Path) -> Option<PathBuf> {
         .then(|| source.to_owned())
 }
 
-/// Build the Rust terminal client from the Vis repository.
-fn build_tui(ctx: &Ctx) -> io::Result<PathBuf> {
+/// Build the Rust terminal client from the Vis repository. With `checked`,
+/// stop before Cargo when the client could not talk to the kept `gateway`.
+fn build_tui(
+    ctx: &Ctx,
+    checked: bool,
+    gateway: Option<track::Protocol>,
+) -> io::Result<(PathBuf, Option<parts::Built>)> {
     let url = ctx
         .env
         .text("VIS_REPO_URL")
         .unwrap_or_else(|| VIS_REPO.to_owned());
     let source = ctx.layout.file("tui-src");
     let commit = checkout(ctx, &url, &source)?;
+    let protocol = parts::from_source(&source, Part::Tui);
+    if checked {
+        parts::check(gateway, protocol)?;
+    }
     let root = tui_workspace(&source).ok_or_else(|| {
         fail1(format!(
             "the Vis source at {commit} has no Rust terminal client"
@@ -365,15 +519,15 @@ fn build_tui(ctx: &Ctx) -> io::Result<PathBuf> {
             error.to_string(),
             "On Linux, the terminal client needs pkg-config and the ALSA headers (libasound2-dev)."
                 .to_owned(),
-            "Or install without it: vis-agent update --track dev --components none".to_owned(),
+            "Or install without it: vis-agent update dev --components none".to_owned(),
         ])
     })?;
     let built = root.join("target").join("release").join(paths::tui_file());
-    if built.is_file() {
-        Ok(built)
-    } else {
-        Err(fail1(format!("Cargo did not produce {}", built.display())))
+    if !built.is_file() {
+        return Err(fail1(format!("Cargo did not produce {}", built.display())));
     }
+    let part = protocol.map(|protocol| parts::Built { commit, protocol });
+    Ok((built, part))
 }
 
 /// The sandbox and runtime resources come from the selected release bundle: a
@@ -390,6 +544,7 @@ fn copy_resources(ctx: &Ctx, bundle: &Path) -> io::Result<()> {
         paths::STAMP.to_owned(),
         paths::MANIFEST.to_owned(),
         install::CHOICE_FILE.to_owned(),
+        parts::FILE.to_owned(),
     ];
     for entry in fs::read_dir(&from)? {
         let entry = entry?;

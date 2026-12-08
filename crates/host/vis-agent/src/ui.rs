@@ -36,11 +36,6 @@ pub(crate) fn fail1(line: impl Into<String>) -> io::Error {
     io::Error::other(line.into())
 }
 
-/// A failure that the command already explained. `report` prints nothing for it.
-pub(crate) fn silent() -> io::Error {
-    io::Error::other(String::new())
-}
-
 pub(crate) fn report(env: &Env, error: &io::Error) {
     if error.to_string().is_empty() {
         return;

@@ -53,9 +53,9 @@ DESKTOP APP
 
 UPDATES
   vis-agent update               Install the newest build of the recorded track (release).
-  --track release|beta|dev       Release, green-CI native beta, or main.
-  vis-agent switch list          Show the installed build and every version you can select.
-  vis-agent switch <identifier>  Install and run that release, beta or dev build from now on.
+  vis-agent update <identifier>  Install a track (release, beta, dev) or a version, and follow it.
+  vis-agent update --list        Show the installed build and every version you can select.
+  vis-agent update dev --only X  Build only the gateway or only the tui on the dev track.
   vis-agent uninstall            Remove Vis, its data and the desktop app (--keep-data keeps data).
 
 CONFIGURATION
