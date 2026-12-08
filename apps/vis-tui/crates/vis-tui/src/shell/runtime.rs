@@ -79,6 +79,7 @@ pub struct Runtime {
     pub live_band_area: Option<Rect>,
     pub agents: Vec<Agent>,
     pub clocks: Vec<TeamClock>,
+    team_leader: Option<model::LeaderTurn>,
     pub background: Background,
     pub(super) background_prefix: Option<Option<crate::composer::keymap::Group>>,
     pub(super) task_log: Option<(crate::network::TaskLog, Option<std::time::Instant>)>,
@@ -251,6 +252,16 @@ impl Runtime {
         if let Some(session) = app.active_session() {
             (self.agents, self.clocks) =
                 model::wire_rows(&session.team.agents, &session.team.clocks);
+            self.team_leader = session
+                .active_turn
+                .as_ref()
+                .filter(|turn| {
+                    turn.turn
+                        .id
+                        .as_deref()
+                        .is_some_and(|id| self.agents.iter().any(|a| a.current_turn() == Some(id)))
+                })
+                .map(model::LeaderTurn::running);
             if !self.agents.is_empty() {
                 self.team.docks.entry(session.id.clone()).or_default();
             }
@@ -286,6 +297,7 @@ impl Runtime {
                 self.transcript_effect(&mut input, &session.id, effect);
             }
         } else {
+            self.team_leader = None;
             self.agents.clear();
             self.clocks.clear();
             self.background = Background::default();
@@ -356,7 +368,7 @@ impl Runtime {
                 agents: &self.agents,
                 running_turn,
                 clocks: &self.clocks,
-                leader: None,
+                leader: self.team_leader.as_ref(),
                 now: now as i64,
                 max_lines: None,
                 chords,
@@ -835,6 +847,7 @@ impl Runtime {
             TranscriptEffect::OpenLink { url, .. } | TranscriptEffect::OpenPath(url) => {
                 input.requests.push(Feature::OpenTarget(url))
             }
+            TranscriptEffect::OpenSession(sid) => input.open = Some(sid),
             TranscriptEffect::OpenTable { title, csv } => {
                 if !self.dialogs.is_active() {
                     dialogs::update(
@@ -1590,9 +1603,28 @@ mod tests {
             event: crate::state::ingress::decode(ready, 1000),
             now_ms: 1000,
         });
+        for event in [
+            json!({"type":"turn.started","turn_id":"turn","session_id":"parent"}),
+            json!({"type":"content.block.delta","turn_id":"turn","session_id":"parent",
+                   "iteration":1,"block_id":"reply:assistant-prose:1","field":"markdown",
+                   "offset":0,"text":"Checking the worker logs."}),
+        ] {
+            app.reduce(Message::Gateway {
+                event: crate::state::ingress::decode(event, 1000),
+                now_ms: 1000,
+            });
+        }
         let mut runtime = Runtime::default();
         runtime.sync(&app, 1000);
         assert_eq!(runtime.team.docks["parent"].mode, dock::Mode::Folded);
         assert_eq!(runtime.background.stop_scope(), "Stop 1 task?");
+        let chords = runtime.chords();
+        let dock = runtime
+            .team_input("parent", Some("turn"), &chords, 1000)
+            .dock;
+        assert_eq!(
+            dock.leader.unwrap().row().unwrap().note,
+            "Checking the worker logs."
+        );
     }
 }

@@ -302,7 +302,12 @@ fn header<'a>(
     for (show_extra, show_clock) in [(true, true), (true, false), (false, false)] {
         let mut p = left.clone();
         p.push(text("  ", Dim));
-        p.extend(rows.iter().take(3).map(|r| text("●", Ink::Tone(r.tone()))));
+        for (i, row) in rows.iter().take(3).enumerate() {
+            if i > 0 {
+                p.push(text(" ", Dim));
+            }
+            p.push(text("●", Ink::Tone(row.tone())));
+        }
         if show_extra && extra > 0 {
             p.push(text(
                 format!(" +{extra}{}", if iw > PHONE { " more" } else { "" }),
@@ -977,4 +982,27 @@ pub(super) fn tone_color(
         super::paint::color(palette, Ink::Tone(tone).role().0),
         bg,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn header_leaves_one_cell_between_agent_dots() {
+        let agents = vec![model::Agent::default(); 3];
+        let rows: Vec<_> = agents
+            .iter()
+            .enumerate()
+            .map(|(i, a)| Row::agent(i + 1, None, a, &agents))
+            .collect();
+        let (segments, _) = header(80, Mode::Table, &rows, None, &Chords::default());
+        let positions: Vec<_> = segments
+            .iter()
+            .filter(|(_, part)| part.text == "●")
+            .map(|(x, _)| *x)
+            .collect();
+        assert_eq!(positions.len(), 3);
+        assert!(positions.windows(2).all(|pair| pair[1] - pair[0] == 2));
+    }
 }

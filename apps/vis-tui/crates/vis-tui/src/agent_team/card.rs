@@ -85,7 +85,7 @@ pub fn render(
     for agent in agents.iter().take(3) {
         let color = super::dock::tone_color(palette, agent.tone(), background);
         paint(x, "●", ink(color, background));
-        x += 1;
+        x += 2;
     }
     if agents.len() > 3 {
         let more = format!("+{} more", agents.len() - 3);
