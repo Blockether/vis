@@ -51,6 +51,11 @@ pub struct Submission {
     pub attachments: Vec<serde_json::Map<String, Value>>,
     pub comments: Vec<serde_json::Map<String, Value>>,
     pub display_request: Option<String>,
+    /// The root of this turn when it is not the session root. Only the gateway
+    /// sets it: a `/skill:` turn of a skill of a nested project runs in that
+    /// project. It is not a wire key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_root: Option<String>,
 }
 
 /// The host checks archive status and resolves uploads and comments before admission.

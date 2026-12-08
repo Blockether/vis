@@ -60,6 +60,29 @@ pub(crate) struct RuntimePrompt {
     pub(crate) folds: Rc<RefCell<Vec<vis_engine::fold::Intent>>>,
 }
 
+/// The facts of one turn. A `/skill:` turn of a skill of a nested project runs
+/// in that project: its folder is the root of the turn.
+pub(crate) fn turn_facts(facts: &SessionFacts, turn: &Turn) -> Option<SessionFacts> {
+    let root = turn_root(facts.root.as_deref()?, turn.input.turn_root.as_deref()?)?;
+    Some(SessionFacts {
+        root: Some(root.to_owned()),
+        ..facts.clone()
+    })
+}
+
+/// The root of a turn. It must be a folder below the session root.
+fn turn_root<'a>(session: &str, root: &'a str) -> Option<&'a str> {
+    use std::path::{Component, Path};
+    let path = Path::new(root);
+    let plain = path.components().all(|part| {
+        matches!(
+            part,
+            Component::RootDir | Component::Prefix(_) | Component::Normal(_)
+        )
+    });
+    (plain && path != Path::new(session) && path.starts_with(session)).then_some(root)
+}
+
 pub(crate) trait Factories {
     fn attach(&self, _gateway: &Rc<Gateway>) {}
     fn input_limit(&self, _: &canonical::Route, _: &driver::CallRequest) -> Option<i64> {
@@ -735,6 +758,8 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             None
         };
         let facts = current.as_ref().unwrap_or(facts);
+        let rooted = launch.and_then(|turn| turn_facts(facts, turn));
+        let facts = rooted.as_ref().unwrap_or(facts);
         let execution = match launch {
             Some(turn)
                 if !self.0.draining.get()
@@ -2186,6 +2211,17 @@ pub(crate) async fn council_group(gw: &Gateway, facts: &SessionFacts) -> Option<
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_turn_root_must_be_a_folder_below_the_session_root() {
+        let root = |value: &str| super::turn_root("/repo", value).map(str::to_owned);
+        assert_eq!(root("/repo/apps/web").as_deref(), Some("/repo/apps/web"));
+        assert_eq!(root("/repo"), None);
+        assert_eq!(root("/"), None);
+        assert_eq!(root("/repo2"), None);
+        assert_eq!(root("/repo/../etc"), None);
+        assert_eq!(root("/repo-web/apps"), None);
+    }
+
     #[tokio::test]
     async fn terminal_event_removes_live_status_before_queue_cleanup() {
         use super::*;

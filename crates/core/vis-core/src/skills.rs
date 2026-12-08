@@ -13,6 +13,9 @@ use serde_json::{Value, json};
 pub const SETTING_PREFIX: &str = "skills_";
 /// The slash prefix of a skill request.
 pub const SLASH: &str = "/skill:";
+/// The key of a turn request that holds the root of the turn. Only the
+/// gateway sets it.
+pub const TURN_ROOT: &str = "turn_root";
 /// The setting group of the skill switches.
 pub const GROUP: &str = "skills";
 
@@ -150,6 +153,10 @@ pub fn parse(request: &str) -> Option<(&str, &str)> {
 /// Replace a `/skill:<name> [task]` request with the text for the model. The
 /// person continues to see the request that they wrote.
 pub async fn expand(g: &Gateway, facts: &SessionFacts, body: &mut Value) -> Result<(), ApiError> {
+    // Only a skill of a nested project sets the root of a turn.
+    if let Some(input) = body.as_object_mut() {
+        input.remove(TURN_ROOT);
+    }
     let Some(request) = body["request"].as_str().map(str::to_owned) else {
         return Ok(());
     };
@@ -180,7 +187,22 @@ pub async fn expand(g: &Gateway, facts: &SessionFacts, body: &mut Value) -> Resu
         body["display_request"] = Value::String(request);
     }
     body["request"] = Value::String(text);
+    if let Some(project) = nested(skill, facts.root.as_deref())
+        && let Some(input) = body.as_object_mut()
+    {
+        input.insert(TURN_ROOT.into(), Value::String(project.to_owned()));
+    }
     Ok(())
+}
+
+/// The project folder of a skill when it is below the session root. A
+/// `/skill:` turn of such a skill runs in that folder, as the session root.
+/// The folder of a skill above the session root is never a turn root: it
+/// would give the turn more files than the session has.
+pub fn nested<'a>(skill: &'a Skill, root: Option<&str>) -> Option<&'a str> {
+    let root = std::path::Path::new(root?);
+    owner(skill, Some(&root.to_string_lossy()))
+        .filter(|owner| std::path::Path::new(owner).starts_with(root))
 }
 
 /// The text for the model of a `/skill:<name> [task]` request. It names the
@@ -264,6 +286,20 @@ mod tests {
             own_setting: true,
             ..Skill::default()
         }
+    }
+
+    #[test]
+    fn only_a_skill_below_the_session_root_sets_the_turn_root() {
+        let root = Some("/repo");
+        assert_eq!(
+            nested(&skill("web", Some("/repo/apps/web")), root),
+            Some("/repo/apps/web")
+        );
+        assert_eq!(nested(&skill("own", Some("/repo")), root), None);
+        assert_eq!(nested(&skill("up", Some("/")), root), None);
+        assert_eq!(nested(&skill("near", Some("/repo2/x")), root), None);
+        assert_eq!(nested(&skill("user", None), root), None);
+        assert_eq!(nested(&skill("web", Some("/repo/apps/web")), None), None);
     }
 
     #[test]

@@ -110,6 +110,7 @@ impl NativeTurns {
                 if !slot.queue.restore_running(turn.clone()) {
                     continue;
                 }
+                let facts = turn_facts(&facts, &turn).unwrap_or(facts);
                 let mut execution = self
                     .0
                     .factories

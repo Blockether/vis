@@ -106,15 +106,21 @@ def check(host, args, root, session_root, bodies):
     names = slashes(host, sid)
     for name in ("/skill:root-review", "/skill:web-check", "/skill:fixture-skills/browse"):
         assert name in names, names
-    row, _, user = run_turn(host, sid, "/skill:web-check fix the build", bodies)
+    row, system, user = run_turn(host, sid, "/skill:web-check fix the build", bodies)
     assert user.startswith('Use the skill "web-check" for this task: read it with doc("web-check")'), user
     assert f"belongs to the project at {session_root / 'apps/web'}." in user, user
     assert str(session_root / "apps/web/.claude/skills/web-check/scripts/check.sh") in user, user
     assert user.endswith("Task: fix the build"), user
     assert row.get("display_request") == "/skill:web-check fix the build", row
-    _, _, user = run_turn(host, sid, "/skill:fixture-skills/browse", bodies)
+    # The turn of a nested project skill runs in that project, as the old Vis did.
+    assert "  web-check — Use to check the web app." in system, system
+    assert f"  root-review [{session_root}] — " in system, system
+    _, system, user = run_turn(host, sid, "/skill:fixture-skills/browse", bodies)
     assert user.startswith('Use the skill "fixture-skills/browse"'), user
+    # The next turn runs at the session root again.
+    assert "  web-check [apps/web] — " in system, system
     print("/skill:<name> gives the model the skill, its project, its files and the task.")
+    print("A nested project skill runs its turn in its project. The next turn is at the root.")
 
     # 3. The settings have a switch for each skill. A package skill is in its extension.
     catalog = host.send(f"/v1/settings?scope=session&target_id={sid}", timeout=120)
