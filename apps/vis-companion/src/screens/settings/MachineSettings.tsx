@@ -37,7 +37,7 @@ import {
   StopIcon,
   TrashIcon,
 } from '../../components/icons';
-import { Banner } from '@/components/ui/alert';
+import { Alert } from '@/components/ui/alert';
 import { Button, IconButton, MetaButton } from '@/components/ui/button';
 import { Fold } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
@@ -844,7 +844,7 @@ export function MachineSettings({
     <div className="min-w-0 touch-pan-y divide-y divide-edge overflow-x-hidden border-t border-edge-strong">
       {err && (
         <div className="p-3 sm:p-4">
-          <Banner kind="err">{err}</Banner>
+          <Alert variant="destructive">{err}</Alert>
         </div>
       )}
 
@@ -1515,12 +1515,12 @@ export function McpServersPanel({
         </>
       )}
       {test?.needs_auth && (
-        <Banner kind="warn">{test.name} requires OAuth. Save it, then select Sign in.</Banner>
+        <Alert variant="warning">{test.name} requires OAuth. Save it, then select Sign in.</Alert>
       )}
       {test && !test.needs_auth && (
-        <Banner kind="ok">
+        <Alert variant="success">
           Validated {test.name}: {test.tools.length} tools discovered.
-        </Banner>
+        </Alert>
       )}
       <div className="flex flex-wrap justify-end gap-2 border-t border-edge-strong pt-2">
         <Button variant="secondary" disabled={busy !== null} onClick={() => closeForm()}>
@@ -1555,7 +1555,7 @@ export function McpServersPanel({
       <div ref={listRef} className="divide-y divide-edge">
         {error && (
           <div className="p-3">
-            <Banner kind="err">{error}</Banner>
+            <Alert variant="destructive">{error}</Alert>
           </div>
         )}
         {servers?.map((server) => {
@@ -1956,8 +1956,8 @@ function ProvidersPanel({
     >
       {(fleetErr || fleetNote) && (
         <div className="space-y-2 p-3 sm:p-4">
-          {fleetErr && <Banner kind="err">{fleetErr.text}</Banner>}
-          {fleetNote && <Banner kind="ok">{fleetNote.text}</Banner>}
+          {fleetErr && <Alert variant="destructive">{fleetErr.text}</Alert>}
+          {fleetNote && <Alert variant="success">{fleetNote.text}</Alert>}
         </div>
       )}
 

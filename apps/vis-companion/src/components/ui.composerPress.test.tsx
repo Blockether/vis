@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { Button, ComposerButton } from '@/components/ui/button';
-import { Modal } from '@/components/ui/dialog';
+import { Dialog } from '@/components/ui/dialog';
 import { renderSessionScreen } from '../screens/session-screen-harness';
 
 /**
@@ -125,9 +125,9 @@ describe('a modal opened by a touch', () => {
       <>
         <Button onClick={() => setIsOpen(true)}>Open settings</Button>
         {isOpen && (
-          <Modal onDismiss={() => setIsOpen(false)}>
+          <Dialog onOpenChange={() => setIsOpen(false)}>
             <p>Settings</p>
-          </Modal>
+          </Dialog>
         )}
       </>
     );

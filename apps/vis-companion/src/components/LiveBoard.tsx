@@ -8,10 +8,10 @@ import {
 } from '../lib/board';
 import type { LiveBoardNode } from '../lib/live-view';
 import { Markdown } from './ChatContent';
-import { Banner } from '@/components/ui/alert';
+import { Alert } from '@/components/ui/alert';
 import { Button, IconButton, MetaButton, SurfaceButton } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { DialogFrame, Modal } from '@/components/ui/dialog';
+import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
 import { CommitInput, Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
@@ -212,10 +212,10 @@ function IssueDetail({ issue, node, issues, close, edit, remove, move, error }: 
     ['Epic', epic?.title ?? issue.epic ?? 'No epic'], ['Points', issue.points ?? 'None'],
     ['Labels', issue.labels?.join(', ') || 'None'], ['Due date', issue.due ?? 'None'], ['Flagged', issue.is_flagged ? 'Yes' : 'No'],
   ];
-  return <Modal size="split" onDismiss={close}>
-    <DialogFrame title={issue.key ?? 'Issue details'} onClose={close} manageFocus>
+  return <Dialog variant="split" onOpenChange={close}>
+    <DialogContent title={issue.key ?? 'Issue details'} onClose={close} manageFocus>
       <div className="grid gap-6 p-4 text-dialog-foreground sm:grid-cols-[minmax(0,1fr)_minmax(12rem,36%)] sm:p-6">
-        {error && <div className="col-span-full"><Banner kind="err" role="alert">{error}</Banner></div>}
+        {error && <div className="col-span-full"><Alert variant="destructive" role="alert">{error}</Alert></div>}
         <div className="grid min-w-0 content-start gap-5">
           {edit ? <Field label="Title"><CommitInput required maxLength={ISSUE_LIMITS.title.maxLength}
             value={values.title} onCommit={(title) => change({ title })} /></Field> : <h3 className="text-title font-semibold">{values.title}</h3>}
@@ -243,8 +243,8 @@ function IssueDetail({ issue, node, issues, close, edit, remove, move, error }: 
           </> : <Button type="button" variant="danger" onClick={() => setConfirmation(true)}>Delete issue</Button>}
         </div>}
       </div>
-    </DialogFrame>
-  </Modal>;
+    </DialogContent>
+  </Dialog>;
 }
 
 function InlineCreate({ column, create }: { column: BoardColumn; create: (values: BoardIssueChange) => Promise<boolean> }) {
@@ -501,7 +501,7 @@ export function LiveBoard({ node, seq, onSelect, onAction }: {
     onPointerDown={start} onPointerUpCapture={blockRelease} onClickCapture={(event) => {
       if (event.detail > 0 && blockClick()) { event.preventDefault(); event.stopPropagation(); }
     }}>
-    {failure && !selected && <Banner kind="err" role="alert">{failure}</Banner>}
+    {failure && !selected && <Alert variant="destructive" role="alert">{failure}</Alert>}
     {node.columns.length === 0 ? <Text as="p" variant="description" className="py-4 text-center">No columns.</Text> :
       <div className={`overflow-x-auto overscroll-x-contain py-2.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent max-sm:max-h-[72dvh] max-sm:overflow-y-auto ${drag ? '' : 'max-sm:snap-x max-sm:snap-proximity'}`} data-board-scroll tabIndex={0} role="region" aria-label="Board columns">
         <div className="grid min-w-full gap-2.5" style={{ gridTemplateColumns: node.columns.map((column) => closedColumnIds.has(column.id) ? '2.75rem' : 'minmax(var(--board-column-width), 1fr)').join(' ') }}>
@@ -564,14 +564,14 @@ export function LiveBoard({ node, seq, onSelect, onAction }: {
           </div>)}
         </div>
       </div>}
-    {toMove && <Modal size="fit" onDismiss={closeOverlay}>
-      <DialogFrame title={`Move ${toMove.key ?? 'issue'}`} onClose={closeOverlay} manageFocus>
+    {toMove && <Dialog variant="fit" onOpenChange={closeOverlay}>
+      <DialogContent title={`Move ${toMove.key ?? 'issue'}`} onClose={closeOverlay} manageFocus>
         <div className="grid gap-3 p-4 sm:p-6">
           <p className="text-body text-dialog-foreground">{toMove.title}</p>
           <MovePicker issue={toMove} issues={issues} columns={node.columns} onMove={(place) => move(toMove.id, place)} close={closeOverlay} />
         </div>
-      </DialogFrame>
-    </Modal>}
+      </DialogContent>
+    </Dialog>}
     {selected && !overlay && <IssueDetail key={selected.id} node={node} issue={selected} issues={issues} close={() => choose()} error={failure}
       edit={canEdit ? (values) => edit(values, selected.id) : undefined}
       remove={canEdit ? () => edit({}, selected.id, true) : undefined}

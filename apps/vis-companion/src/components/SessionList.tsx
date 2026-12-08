@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 
-import { Banner } from '@/components/ui/alert';
+import { Alert } from '@/components/ui/alert';
 import { Fold } from '@/components/ui/collapsible';
 import { ConfirmRow } from '@/components/ui/item';
 import { LIST_EDGE } from '@/components/ui/text';
@@ -917,8 +917,8 @@ export const SessionRow = memo(function SessionRow({
       )}
       {(renameError || forkError || copyError || archiveError || deletion?.error) && (
         <div className="px-3 pb-2">
-          <Banner
-            kind="err"
+          <Alert
+            variant="destructive"
             dismiss={{
               label: 'Dismiss message',
               onClick: () => {
@@ -931,7 +931,7 @@ export const SessionRow = memo(function SessionRow({
             }}
           >
             {renameError || forkError || copyError || archiveError || deletion?.error}
-          </Banner>
+          </Alert>
         </div>
       )}
       <Fold isOpen={statsOpen}>{() => <SessionStats session={session} conn={conn} />}</Fold>

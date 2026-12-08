@@ -1,171 +1,101 @@
+import { Slot } from '@radix-ui/react-slot';
+import type { VariantProps } from 'class-variance-authority';
 import {
   createContext,
+  forwardRef,
   useContext,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
+  type ComponentPropsWithoutRef,
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { cn } from '@/lib/utils';
 import { useEdgeBack } from '../../lib/edge-back';
 import { CloseButton } from './button';
+import { dialogHeaderVariants, dialogVariants } from './dialog-variants';
 import { closeWith, overlayLayer, sessionLayer } from './layers';
-import { LIST_EDGE, Text } from '@/components/ui/text';
+import { LIST_EDGE } from './text';
+import { CompactText } from './text-context';
 
-/**
- * ONE DESKTOP BOX for every dialog: the same height, whatever is inside it.
- *
- * A dialog that sizes itself to its content makes the scrim jump — "Manage projects"
- * stood two-thirds of the window tall while the question beside it was a strip. Above
- * `sm:` they are the same rectangle and the CONTENT scrolls inside it; below it a
- * `full` sheet is simply the whole phone.
- */
-const DIALOG_DESKTOP_HEIGHT = 'sm:h-[min(38rem,100%)]';
-
-/**
- * WHETHER THE SHEET AROUND A `DialogFrame` STOPS AT ITS CONTENT — the one thing the
- * frame cannot see about itself. Such a sheet is welded to the BOTTOM edge and starts
- * partway down the glass, so there is no notch above it to clear: padding its top with
- * the safe-area inset hangs 47 dead pixels of panel paper over the title on every
- * iPhone. Default `false`, so a frame opened outside `Modal`, and the full-bleed sheet
- * that IS the whole phone, keep clearing the notch.
- */
+// A sheet that starts below the top edge has no notch above its header.
 const IsContentSheet = createContext(false);
 
-/**
- * THE ONE MODAL: a FULL-SCREEN sheet on a phone, a fixed dialog over a scrim on a desktop.
- *
- * iOS taught the thumb that a surface which arrives from the bottom edge is the one
- * it can reach and flick away, so `Menu` already slid up from there while a dialog
- * with the very same job — "Manage projects" — dropped into the middle of the glass.
- * Two layers, two physics, one hand. The sheet wins below `sm:`: it takes the WHOLE
- * glass, owns both safe areas itself, and travels its own height on the way in.
- *
- * `Menu` is the other half of that contract — a sheet on a phone, a popover under
- * the control it came from. Between them they are every layer this app puts over
- * itself, so no screen writes the safe-area scrim out by hand again; two of them
- * had already drifted into two copies of the same forty characters.
- */
-export function Modal({
-  onDismiss,
-  size = 'full',
+type DialogLayerProps = ComponentPropsWithoutRef<'div'> & {
+  onOpenChange: (open: boolean) => void;
+  /**
+   * Full and split use the full phone height. Fit and wide stop at their content.
+   * On a desktop, fit keeps its content height. The others have a fixed height
+   * so new content does not resize the dialog. Wide and split give two columns more room.
+   */
+  variant?: NonNullable<VariantProps<typeof dialogVariants>['variant']>;
+  /** Use the session pane to keep the session list and header available. */
+  within?: 'app' | 'session';
+};
+
+type DialogProps = DialogLayerProps & {
+  /** A caller that mounts the dialog when needed can omit this prop. */
+  open?: boolean;
+};
+
+export const Dialog = forwardRef<HTMLDivElement, DialogProps>(
+  function Dialog({ open = true, ...props }, ref) {
+    return open ? <DialogLayer {...props} ref={ref} /> : null;
+  },
+);
+Dialog.displayName = 'Dialog';
+
+const DialogLayer = forwardRef<HTMLDivElement, DialogLayerProps>(function DialogLayer({
+  onOpenChange,
+  variant = 'full',
   within = 'app',
   children,
-}: {
-  onDismiss: () => void;
-  /**
-   * `full` is the screen: a list, a browser, anything that wants every pixel.
-   *
-   * `fit` is a short task: a confirmation that should stop at its content. It
-   * rises from the bottom edge on a phone.
-   *
-   * `wide` is for the application's two-column settings (this device and the
-   * machines). Same scrim, same physics, same desktop width, but a fixed
-   * desktop height. Below `sm:` the columns stack and stop at content.
-   *
-   * `split` is a search: the sessions found beside the messages that matched, or
-   * a scoped settings catalog with its search field. It is the whole phone, like
-   * `full`, so neither a late answer nor a query moves the box. From `sm:` up it
-   * takes the width of `wide` at the fixed desktop height.
-   */
-  size?: 'full' | 'fit' | 'wide' | 'split';
-  /**
-   * WHAT THE DIALOG STANDS OVER. `app` is every dialog that belongs to the whole
-   * application — settings, the machine fleet, a confirmation — and it covers the
-   * shell.
-   *
-   * `session` is a dialog about ONE session, and it stands in that session's pane
-   * instead. On a desk that is a list and a transcript side by side, an opened run,
-   * a parked question and the pick of the model THIS session runs on have no business
-   * dimming the list beside them. A `full` or `wide` one takes every pixel of that pane —
-   * the pane is already the bound the desktop box exists to impose — while `fit`
-   * stops at its content, centred in the pane it belongs to.
-   */
-  within?: 'app' | 'session';
-  children: ReactNode;
-}) {
+  className,
+  onPointerDown,
+  onClick,
+  ...props
+}, ref) {
   const { host: portalHost, position } = within === 'session' ? sessionLayer() : overlayLayer();
   const dismissOnClick = useRef(false);
-  // BACK IS A STROKE IN HERE TOO. A dialog that took the glass is a place the reader
-  // arrived at, and a finger drawn in from its left edge is how the phone in their hand
-  // says "back" — so the box rides the finger and the lift dismisses it, exactly as the
-  // same stroke leaves a session. This box IS the layer on top: it drags where it
-  // stands, and what it uncovers is already behind it, so nothing waits under.
-  const { pane: edgeBack } = useEdgeBack(onDismiss, { isLayer: true });
-  // ONLY `full` AND `split` PAPER THE WHOLE PHONE. Reported over settings on an iPhone: with the
-  // application fold closed and three machines listed, two thirds of the glass below the
-  // last row was blank panel. A sheet that stops at its content rises from the bottom
-  // edge instead, and its ceiling is the glass minus the notch it never stands under.
-  const stopsAtContent = size !== 'full' && size !== 'split';
-  // A DIALOG THAT BELONGS TO ONE SESSION TAKES THAT SESSION WHOLE. The desktop box keeps a
-  // question from papering the window, but a session layer is already bounded by the pane it
-  // stands in, so the same cap left an opened run as a small window in the middle of a pane it
-  // could have had. Reported: opening a live run should fill the session it belongs to.
+  const dismiss = () => onOpenChange(false);
+  // A swipe from the left edge moves the top layer with the finger and then dismisses it.
+  // The pane below is already visible as the dialog moves.
+  const { pane: edgeBack } = useEdgeBack(dismiss, { isLayer: true });
+  const stopsAtContent = variant === 'fit' || variant === 'wide';
+  // The session pane already bounds the layer. Give a full run the whole pane.
   const fillsPane = within === 'session' && !stopsAtContent;
-  // A SHEET STANDS ON THE BOTTOM EDGE, keyboard or not. Reported on an iPhone: a sheet
-  // with a one-time code floated above an empty band that waited for the keyboard, and
-  // the band never matched the pad that rose. The keyboard pins the shell, and the sheet
-  // rides that pin.
-  const phoneCeiling = 'max-h-[calc(100%-env(safe-area-inset-top))]';
-  const boxHeight = stopsAtContent
-    ? `${phoneCeiling} ${size === 'fit' ? 'sm:h-auto' : DIALOG_DESKTOP_HEIGHT}`
-    : fillsPane
-      ? 'sm:h-full'
-      : DIALOG_DESKTOP_HEIGHT;
-  const desktopWidth = size === 'wide' || size === 'split'
-    ? 'sm:max-w-4xl mouse:max-w-6xl'
-    : 'sm:max-w-xl';
-  const boxWidth = fillsPane ? 'sm:max-w-none' : desktopWidth;
 
+  // A short sheet rises from the bottom and its height stops below the notch.
+  // The keyboard pins the shell, so the sheet follows it without spare padding.
+  // Keep the layer clear. A backdrop filter made open pickers flicker as the transcript changed.
   return createPortal(
     <div
-      className={`${position} inset-0 z-50 flex justify-center transition-opacity duration-200 starting:opacity-0 motion-reduce:transition-none sm:items-center sm:pb-[max(1rem,env(safe-area-inset-bottom))] sm:pl-[max(1rem,env(safe-area-inset-left))] sm:pr-[max(1rem,env(safe-area-inset-right))] sm:pt-[max(1rem,env(safe-area-inset-top))] ${
-        stopsAtContent ? 'items-end' : 'items-stretch'
-      }`}
       role="presentation"
+      {...props}
+      ref={ref}
+      data-slot="dialog"
+      className={cn(
+        position,
+        'inset-0 z-50 flex justify-center transition-opacity duration-200 starting:opacity-0 motion-reduce:transition-none sm:items-center sm:pb-[max(1rem,env(safe-area-inset-bottom))] sm:pl-[max(1rem,env(safe-area-inset-left))] sm:pr-[max(1rem,env(safe-area-inset-right))] sm:pt-[max(1rem,env(safe-area-inset-top))]',
+        stopsAtContent ? 'items-end' : 'items-stretch',
+        className,
+      )}
       onPointerDown={(event) => {
-        dismissOnClick.current = event.target === event.currentTarget;
+        onPointerDown?.(event);
+        dismissOnClick.current = !event.defaultPrevented && event.target === event.currentTarget;
       }}
       onClick={(event) => {
-        if (dismissOnClick.current && event.target === event.currentTarget) onDismiss();
+        onClick?.(event);
+        if (!event.defaultPrevented && dismissOnClick.current && event.target === event.currentTarget) dismiss();
         dismissOnClick.current = false;
       }}
     >
-      {/* ONE SIZE. On the phone a full dialog IS the screen — full bleed, full height,
-          so a list inside it gets every pixel the glass has and the verbs at its
-          foot are always in the same place. From `sm:` up every dialog that asks one
-          question is the same box (`sm:max-w-xl`, `DIALOG_DESKTOP_HEIGHT`): a question
-          and a file browser that open over the same screen used to be two different
-          rectangles.
-
-          A `fit` dialog is one exception, and it is a SIZE rather than a second
-          modal: same scrim, same physics, same box — it simply stops at its content.
-          Its ceiling is the glass MINUS the notch: a sheet that stops at its content
-          clears no notch itself (`IsContentSheet`), so one grown to its cap — fifteen
-          provider presets — would otherwise stand its title under the clock.
-          `wide` is the other, and it is a LAYOUT rather than a mood: settings stands
-          two columns wide, and 36rem split in half is two columns of nothing.
-          `wide` stops at content on the phone, where a short fleet otherwise left
-          the glass below the last row as blank paper. `split` is a search: `wide`
-          on a desk, `full` on a phone.
-
-           A dialog that stands in ONE SESSION is the third, and it is a PLACE rather than
-           a size: its layer is the session pane, not the window, so the box takes all of
-           it. The question rectangle inside a pane is a small window in the middle of one.
-
-          The scrim is settings' own — its width (`sm:max-w-xl`) and its fade, which
-          arrives rather than snaps on. What it no longer carries is PAINT. Reported,
-          with settings open over a live session: every arriving message made the picker
-          inside the dialog flicker. A `backdrop-filter` re-rasterises everything it
-          covers and everything stacked above it whenever the page beneath changes, and
-          a streaming transcript changes on nearly every frame — so the blur dragged the
-          dialog and its open lists through the transcript's repaint. The ink wash went
-          with it, by the same call: a dialog stands OVER the application without
-          painting on it, and every box carries its own paper. */}
       <div
         ref={edgeBack}
-        className={`flex w-full flex-col ${boxWidth} ${boxHeight}`}
+        className={dialogVariants({ variant: fillsPane ? null : variant, fillsPane })}
         role="presentation"
         onClick={(event) => event.stopPropagation()}
       >
@@ -174,15 +104,24 @@ export function Modal({
     </div>,
     portalHost,
   );
-}
+});
+DialogLayer.displayName = 'DialogLayer';
 
-/**
- * The header of an app that fills a pane beside the chat, drawn like the tab bar of
- * the T3 Code diff panel: a light row with the app's name as a chip, its state, its
- * verbs and the way out. A pane stands beside the chat, not over it, so it does not
- * wear the dark band of a dialog.
- */
-export function PaneHeader({
+type DialogPaneHeaderProps = Omit<ComponentPropsWithoutRef<'header'>, 'title' | 'onClose'> & {
+  title: ReactNode;
+  subtitle?: ReactNode;
+  /** A Back control before the name. */
+  leading?: ReactNode;
+  /** The header draws BandButton cells as 28px squares. */
+  actions?: ReactNode;
+  wrapActions?: boolean;
+  onClose?: () => void;
+  closeLabel?: string;
+};
+
+// Use a light row with a name chip beside the chat. Match the session header height
+// so the close button aligns with the controls beside it.
+export const DialogPaneHeader = forwardRef<HTMLElement, DialogPaneHeaderProps>(function DialogPaneHeader({
   title,
   subtitle,
   leading,
@@ -190,25 +129,21 @@ export function PaneHeader({
   wrapActions = false,
   onClose,
   closeLabel,
-}: {
-  title: ReactNode;
-  subtitle?: ReactNode;
-  /** A Back control before the name. */
-  leading?: ReactNode;
-  /** `BandButton` cells; the header draws them as 28px squares. */
-  actions?: ReactNode;
-  wrapActions?: boolean;
-  onClose?: () => void;
-  closeLabel?: string;
-}) {
+  className,
+  ...props
+}, ref) {
   return (
-    // The height of the session header beside it, so the way out stands on the line of
-    // the header's icons (user report: the close button stood 4px higher).
-    <header role="presentation" className={`pane-header flex shrink-0 items-center gap-1 px-2 text-fg ${wrapActions ? 'app-header-wrap min-h-13' : 'h-13'}`}>
+    <header
+      role="presentation"
+      {...props}
+      ref={ref}
+      data-slot="dialog-pane-header"
+      className={cn('pane-header flex shrink-0 items-center gap-1 px-2 text-fg', wrapActions ? 'app-header-wrap min-h-13' : 'h-13', className)}
+    >
       {leading}
-      <h2 className="pane-header-title flex h-6 min-w-0 shrink items-center rounded-none bg-hover px-2 text-[12px] leading-4 font-medium">
+      <DialogTitle className="pane-header-title flex h-6 min-w-0 shrink items-center rounded-none bg-hover px-2 text-[12px] leading-4 font-medium">
         <span className={wrapActions ? '[overflow-wrap:anywhere]' : 'truncate'}>{title}</span>
-      </h2>
+      </DialogTitle>
       {subtitle && (
         <div className="pane-header-title min-w-0 truncate px-1 text-[12px] leading-4 text-dialog-hint">{subtitle}</div>
       )}
@@ -217,28 +152,40 @@ export function PaneHeader({
       {onClose && closeLabel && <CloseButton label={closeLabel} onClick={onClose} />}
     </header>
   );
-}
+});
+DialogPaneHeader.displayName = 'DialogPaneHeader';
 
-/**
- * THE HEADER OF EVERY SURFACE THAT OPENS OVER ANOTHER, and there is only one of it.
- *
- * There were seven, and no two agreed. Two heights (36px and 48px), two alignments
- * (a centred title in `DialogFrame` and the artifact overlay; a left title with a
- * subtitle in machine settings, application settings, the model picker and the paste
- * editor), two paddings, and four close buttons hand-built at the call site in two
- * different boxes — none of them the shared `CloseButton`.
- *
- * Left wins, because it is the only one of the two shapes that can hold a SUBTITLE,
- * and four of the seven needed one — the gateway a setting belongs to, the model
- * currently pinned, which pasted block is being edited. Centring also cost `px-12` of
- * dead space on both sides to clear a close button that is welded to one of them.
- *
- * The band is the list's own (`min-h-12 mouse:min-h-9`), so a dialog's header and a
- * machine's header are the same height on the same screen. The frame and band have
- * square corners; the lower edge stays full width so the scrolling body meets it
- * on one exact seam.
- */
-export function DialogHeader({
+type DialogHeaderProps = Omit<ComponentPropsWithoutRef<'header'>, 'title' | 'onClose'> & {
+  title: ReactNode;
+  /** Use this ID when the surface uses aria-labelledby. */
+  titleId?: string;
+  subtitle?: ReactNode;
+  subtitleId?: string;
+  wrapActions?: boolean;
+  /** Keep the heading accessible when the subtitle stands alone. */
+  isTitleHidden?: boolean;
+  /** Keep a file name on one line. The full title stays accessible. */
+  isTitleTruncated?: boolean;
+  /** BandButton cells put actions by the title, close to the content they affect. */
+  actions?: ReactNode;
+  /** Put the safe-area inset above the row so the close target stays 48px tall. */
+  isUnderNotch?: boolean;
+  /** Draw a thin line between this band and the band below it. */
+  isStacked?: boolean;
+  /** Put Back before a file name to keep it clear of the Share action. */
+  isCloseLeading?: boolean;
+  /** Match the app bar, clear the macOS window controls and let the reader drag the window. */
+  isWindowTop?: boolean;
+  /** A BandButton cell before the title, such as Back to the chat. */
+  leading?: ReactNode;
+} & (
+  | { onClose: () => void; closeLabel: string }
+  | { onClose?: undefined; closeLabel?: undefined }
+);
+
+// Align the title at the start to make room for a subtitle. Match the list band height
+// and keep a full-width edge where the scrolling body meets the header.
+export const DialogHeader = forwardRef<HTMLElement, DialogHeaderProps>(function DialogHeader({
   title,
   titleId,
   subtitle,
@@ -254,120 +201,89 @@ export function DialogHeader({
   isCloseLeading = false,
   isWindowTop = false,
   leading,
-  className = '',
-}: {
-  title: ReactNode;
-  /** For a surface labelled by `aria-labelledby` rather than `aria-label`. */
-  titleId?: string;
-  subtitle?: ReactNode;
-  subtitleId?: string;
-  wrapActions?: boolean;
-  /** Keep the title accessible without a visible headline above the subtitle. */
-  isTitleHidden?: boolean;
-  /** Keep a filename on one line. The full title remains accessible. */
-  isTitleTruncated?: boolean;
-  /**
-   * What this band OFFERS, standing between the name and the way out: `BandButton`
-   * cells, and nothing else. A dialog's own verbs used to be a docked footer under
-   * the body — the model picker's `Refresh` and `Manage providers` sat a screenful
-   * of empty panel below the last row they act on. In the band they are cells of
-   * the same run the ✕ ends, so all three are the band's height.
-   */
-  actions?: ReactNode;
-  /** The way out. Both halves travel together — see the union below. */
-  /**
-   * This band is the TOP of the screen, so it clears the notch itself. The desktop
-   * has no inset to clear and drops the padding again.
-   *
-   * THE INSET STANDS ABOVE THE BAND'S OWN ROW, NEVER INSIDE IT (`box-content`).
-   * `min-h-12` is a BORDER-BOX minimum, so the safe-area padding was SUBTRACTED from
-   * the band: measured on the image viewer at 390px with a 47px top inset, the band
-   * came out 77px instead of 47+48, its row collapsed to the 30px the title happened
-   * to need, and `CloseButton isBand` — which stretches to that row — shipped 48x30
-   * instead of the 48x48 square it is on every other header, under the app's own
-   * 44px minimum for the one gesture that leaves a screen. Reported as the heading
-   * having the wrong height and the close being a different box from everywhere else.
-   */
-  isUnderNotch?: boolean;
-  /**
-   * This band opens OVER another dialog's band, so it draws the hairline that
-   * tells the two of them apart — an artifact opened inside the artifacts sheet.
-   */
-  isStacked?: boolean;
-  /**
-   * A file viewer leads with the way out and ends with the file's verbs, as Preview,
-   * Quick Look and every PDF reader do. The close then never stands one cell from Share,
-   * where a slip of the pointer closed the file instead of sending it. The leading way out
-   * is a back chevron: it returns to the screen under the viewer.
-   */
-  isCloseLeading?: boolean;
-  /**
-   * This band covers the app bar at the top of the window, so it takes the app bar's
-   * part on the macOS desktop: it has the app bar's height, makes room for the traffic
-   * lights and drags the window.
-   */
-  isWindowTop?: boolean;
-  /** A `BandButton` cell before the title, such as Back to the chat. */
-  leading?: ReactNode;
-  /** Placement only; the band's own face is fixed. */
-  className?: string;
-} & (
-  | {
-      onClose: () => void;
-      /**
-       * The way out is icon-only, so its name is not optional, and three of these
-       * bands can stand over one another: a plain "Close" names all three the same
-       * and a screen reader cannot tell the human which one it is on. Say what it
-       * closes — "Close model picker", "Close report.pdf".
-       */
-      closeLabel: string;
-    }
-  | { onClose?: undefined; closeLabel?: undefined }
-)) {
+  className,
+  ...props
+}, ref) {
+  const close = onClose && closeLabel
+    ? <CloseButton isBand isLeading={isCloseLeading} label={closeLabel} onClick={onClose} />
+    : null;
   return (
     <header
       role="presentation"
+      {...props}
+      ref={ref}
+      data-slot="dialog-header"
       data-tauri-drag-region={isWindowTop || undefined}
-      className={`flex min-h-12 shrink-0 items-stretch overflow-hidden bg-dialog-title text-dialog-title-foreground mouse:min-h-9 ${
-        isUnderNotch ? 'box-content pt-[env(safe-area-inset-top)] sm:pt-0' : ''
-      } ${isWindowTop ? 'titlebar:min-h-12 titlebar:pl-20' : ''} ${isStacked ? 'border-t border-dialog-title-foreground/20' : ''} ${wrapActions ? 'app-header-wrap' : ''} ${className}`}
+      className={cn(dialogHeaderVariants({ isUnderNotch, isWindowTop, isStacked, wrapActions }), className)}
     >
-      {isCloseLeading && onClose && closeLabel && (
-        <CloseButton isBand isLeading label={closeLabel} onClick={onClose} />
-      )}
+      {isCloseLeading && close}
       {leading}
-      <div data-tauri-drag-region={isWindowTop || undefined} className={`min-w-0 flex-1 self-center py-1.5 ${LIST_EDGE}`}>
-        {/* File names keep one row. Questions can wrap to three lines. */}
-        <h2
+      <div data-tauri-drag-region={isWindowTop || undefined} className={cn('min-w-0 flex-1 self-center py-1.5', LIST_EDGE)}>
+        {/* File names use one row. Questions can wrap to three. */}
+        <DialogTitle
           id={titleId}
-          className={
-            isTitleHidden
-              ? 'sr-only'
-              : `font-mono text-title font-semibold tracking-normal ${isTitleTruncated ? 'truncate' : 'line-clamp-3'}`
-          }
+          className={isTitleHidden
+            ? 'sr-only'
+            : cn('font-mono text-title font-semibold tracking-normal', isTitleTruncated ? 'truncate' : 'line-clamp-3')}
           title={typeof title === 'string' ? title : undefined}
         >
           {title}
-        </h2>
+        </DialogTitle>
         {subtitle && (
-          <Text id={subtitleId} as="p" variant="meta" ink="inherit" className="truncate">
+          <DialogDescription id={subtitleId} className="truncate">
             {subtitle}
-          </Text>
+          </DialogDescription>
         )}
       </div>
-      {/* What the band OFFERS, before the way out and in cells of the band's own,
-          standing the band's full height. */}
       {actions}
-      {/* The two travel together by type; the second test is what TypeScript needs
-          to see it, because a destructured union does not narrow on its own. */}
-      {!isCloseLeading && onClose && closeLabel && (
-        <CloseButton isBand label={closeLabel} onClick={onClose} />
-      )}
+      {!isCloseLeading && close}
     </header>
   );
-}
+});
+DialogHeader.displayName = 'DialogHeader';
 
-export function DialogFrame({
+export const DialogTitle = forwardRef<HTMLHeadingElement, ComponentPropsWithoutRef<'h2'> & { asChild?: boolean }>(
+  function DialogTitle({ asChild = false, ...props }, ref) {
+    const Component = asChild ? Slot : 'h2';
+    return <Component {...props} ref={ref} data-slot="dialog-title" />;
+  },
+);
+DialogTitle.displayName = 'DialogTitle';
+
+export const DialogDescription = forwardRef<HTMLParagraphElement, ComponentPropsWithoutRef<'p'> & { asChild?: boolean }>(
+  function DialogDescription({ asChild = false, className, ...props }, ref) {
+    const Component = asChild ? Slot : 'p';
+    const isCompact = useContext(CompactText);
+    return (
+      <Component
+        {...props}
+        ref={ref}
+        data-slot="dialog-description"
+        className={cn('font-mono normal-case tracking-normal', isCompact ? 'text-meta' : 'text-ui', 'font-normal text-inherit', className)}
+      />
+    );
+  },
+);
+DialogDescription.displayName = 'DialogDescription';
+
+type DialogContentProps = Omit<ComponentPropsWithoutRef<'section'>, 'onClose'> & {
+  title: string;
+  subtitle?: ReactNode;
+  describeWithSubtitle?: boolean;
+  wrapActions?: boolean;
+  isTitleHidden?: boolean;
+  /** BandButton cells that act on the body. */
+  actions?: ReactNode;
+  leading?: ReactNode;
+  footer?: ReactNode;
+  onClose?: () => void;
+  /** Name the close action when it does more than close, such as cancel a request. */
+  closeLabel?: string;
+  /** Keep Tab and Escape in the dialog and return focus to the opener on close. */
+  manageFocus?: boolean;
+};
+
+export const DialogContent = forwardRef<HTMLElement, DialogContentProps>(function DialogContent({
   title,
   subtitle,
   describeWithSubtitle = false,
@@ -380,37 +296,12 @@ export function DialogFrame({
   onClose,
   closeLabel,
   manageFocus = false,
-  className = '',
-}: {
-  title: string;
-  /** The line under the title — which machine, which model, which paste. */
-  subtitle?: ReactNode;
-  describeWithSubtitle?: boolean;
-  wrapActions?: boolean;
-  /** Keep the title accessible without a visible headline above the subtitle. */
-  isTitleHidden?: boolean;
-  /**
-   * What this band OFFERS, standing between the name and the way out: `BandButton`
-   * cells, and nothing else. A dialog's own verbs used to be a docked footer under
-   * the body — the model picker's `Refresh` and `Manage providers` sat a screenful
-   * of empty panel below the last row they act on. In the band they are cells of
-   * the same run the ✕ ends, so all three are the band's height.
-   */
-  actions?: ReactNode;
-  leading?: ReactNode;
-  children: ReactNode;
-  footer?: ReactNode;
-  onClose?: () => void;
-  /**
-   * What LEAVING does, when it is not simply "Close <title>": the human-input
-   * dialog's way out CANCELS the request it is asking about.
-   */
-  closeLabel?: string;
-  /** Keep Tab and Escape in the dialog and return focus to the opener on close. */
-  manageFocus?: boolean;
-  className?: string;
-}) {
+  className,
+  onKeyDown,
+  ...props
+}, ref) {
   const frame = useRef<HTMLElement>(null);
+  useImperativeHandle(ref, () => frame.current as HTMLElement, []);
   const subtitleId = useId();
   const description = describeWithSubtitle && subtitle ? subtitleId : undefined;
   useLayoutEffect(() => {
@@ -427,6 +318,7 @@ export function DialogFrame({
   }, [manageFocus]);
 
   const dialogKey = (event: KeyboardEvent<HTMLElement>) => {
+    onKeyDown?.(event);
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
     const dialog = event.currentTarget;
     if (!dialog.contains(event.target as Node)) return;
@@ -446,22 +338,27 @@ export function DialogFrame({
     }
   };
 
-  // A sheet that stops at its content starts partway down the glass, so the notch
-  // is not above it and the top inset is dead space (`IsContentSheet`).
   const isContentSheet = useContext(IsContentSheet);
   return (
     <section
-      className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border-t border-accent bg-panel ${
-        isContentSheet ? '' : 'pt-[env(safe-area-inset-top)]'
-      } pb-[env(safe-area-inset-bottom)] transition-[opacity,transform,translate,scale,rotate] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)] starting:translate-y-full starting:opacity-0 motion-reduce:transition-none sm:border sm:border-dialog-edge sm:pt-0 sm:pb-0 sm:shadow-float sm:duration-200 sm:starting:translate-y-2 ${manageFocus ? 'outline-none' : ''} ${wrapActions ? 'app-header-container' : ''} ${className}`}
       role="dialog"
       aria-modal="true"
       aria-label={title}
       aria-describedby={description}
-      {...(manageFocus ? { ref: frame, tabIndex: -1, onKeyDown: dialogKey } : {})}
+      tabIndex={manageFocus ? -1 : undefined}
+      {...props}
+      ref={frame}
+      data-slot="dialog-content"
+      onKeyDown={manageFocus ? dialogKey : onKeyDown}
+      className={cn(
+        'flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border-t border-accent bg-panel',
+        !isContentSheet && 'pt-[env(safe-area-inset-top)]',
+        'pb-[env(safe-area-inset-bottom)] transition-[opacity,transform,translate,scale,rotate] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)] starting:translate-y-full starting:opacity-0 motion-reduce:transition-none sm:border sm:border-dialog-edge sm:pt-0 sm:pb-0 sm:shadow-float sm:duration-200 sm:starting:translate-y-2',
+        manageFocus && 'outline-none',
+        wrapActions && 'app-header-container',
+        className,
+      )}
     >
-      {/* A dialog knows its own title, so it is never told the name of its own way
-          out — five surfaces used to hand a screen reader the same two words. */}
       <DialogHeader
         title={title}
         leading={leading}
@@ -472,11 +369,7 @@ export function DialogFrame({
         actions={actions}
         {...closeWith(onClose, closeLabel ?? `Close ${title}`)}
       />
-      {/* A COLUMN, so a dialog that lays out its own regions gets a scrolling body and
-          a docked footer. It used to be one plain scroll box: "Manage projects" put its
-          own `flex-1` list and its own `New folder` / `Use project` footer inside it,
-          nothing established a column, so the list grew to its content and the two verbs
-          the sheet exists for scrolled off the bottom of it. */}
+      {/* A flex column lets the body scroll and keeps the footer actions in view. */}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain border-t border-edge-strong">
         {children}
       </div>
@@ -487,4 +380,5 @@ export function DialogFrame({
       )}
     </section>
   );
-}
+});
+DialogContent.displayName = 'DialogContent';

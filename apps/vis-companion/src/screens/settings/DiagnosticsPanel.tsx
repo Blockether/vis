@@ -4,7 +4,7 @@ import { APP_BUILD_COMMIT, APP_BUILD_NUMBER } from '../../lib/build-info';
 import { APP_MIN_GATEWAY_PROTOCOL, APP_PROTOCOL, APP_VERSION } from '../../lib/compat';
 import { RETAINED_LOG_POLICY, exportDiagnostics } from '../../lib/diagnostics';
 import { PERF_BUILD, perfActive, reloadWithStoredPerf, setPerfEnabled } from '../../lib/perf';
-import { Banner } from '@/components/ui/alert';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import { SettingsPanel } from './SettingsLayout';
@@ -101,8 +101,8 @@ export function DiagnosticsPanel({
           <Text as="p" variant="description">
             No credentials or request bodies are recorded.
           </Text>
-          {exported && <Banner kind="ok">{exported}</Banner>}
-          {exportError && <Banner kind="err">{exportError}</Banner>}
+          {exported && <Alert variant="success">{exported}</Alert>}
+          {exportError && <Alert variant="destructive">{exportError}</Alert>}
           <Button
             variant="secondary"
             density="panel"
@@ -119,7 +119,7 @@ export function DiagnosticsPanel({
                 The memory overlay counts what Vis keeps in memory for each session.
                 Switching it reloads Vis.
               </Text>
-              {overlayError && <Banner kind="err">{overlayError}</Banner>}
+              {overlayError && <Alert variant="destructive">{overlayError}</Alert>}
               <Button
                 variant="secondary"
                 density="panel"

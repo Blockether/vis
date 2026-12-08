@@ -45,7 +45,7 @@ import {
   unregisterFromPush,
 } from '../../lib/relay';
 import { getGatewayNotify } from '../../lib/storage';
-import { Banner } from '@/components/ui/alert';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { SettingsPanel } from './SettingsLayout';
@@ -179,17 +179,17 @@ function WebNotificationsPanel({ gateway }: { gateway: GatewayConn }) {
     >
       {hasBanner && (
         <div className="space-y-2 p-3 sm:p-4">
-          {err && <Banner kind="err">{err}</Banner>}
+          {err && <Alert variant="destructive">{err}</Alert>}
 
           {!supported && (
-            <Banner kind="warn">This browser does not support background Web Push.</Banner>
+            <Alert variant="warning">This browser does not support background Web Push.</Alert>
           )}
 
           {blocked && (
-            <Banner kind="warn">
+            <Alert variant="warning">
               Notifications are blocked in this browser — allow them in browser settings and this
               device can connect again.
-            </Banner>
+            </Alert>
           )}
         </div>
       )}
@@ -286,13 +286,13 @@ export function DesktopNotificationsPanel({ gateway }: { gateway: GatewayConn })
     >
       {hasBanner && (
         <div className="space-y-2 p-3 sm:p-4">
-          {err && <Banner kind="err">{err}</Banner>}
+          {err && <Alert variant="destructive">{err}</Alert>}
 
           {blocked && (
-            <Banner kind="warn">
+            <Alert variant="warning">
               macOS is not delivering alerts from Vis — allow them in System Settings, under
               Notifications, and this machine can connect again.
-            </Banner>
+            </Alert>
           )}
         </div>
       )}
@@ -507,34 +507,34 @@ export function NativeNotificationsPanel({
     >
       {hasBanner && (
         <div className="space-y-2 p-3 sm:p-4">
-          {err && <Banner kind="err">{err}</Banner>}
+          {err && <Alert variant="destructive">{err}</Alert>}
 
           {push && !available && refusedRelay && (
-            <Banner kind="warn">
+            <Alert variant="warning">
               This machine relays notifications through {refusedRelay}, which is not https — this
               device will not hand a push grant to an address on the wire. Unset VIS_PUSH_RELAY_URL
               there and it goes back to the relay this app was built with; point it at an https
               address to keep your own.
-            </Banner>
+            </Alert>
           )}
 
           {push && !available && !refusedRelay && (
-            <Banner kind="warn">
+            <Alert variant="warning">
               This machine cannot send notifications — it holds no push credentials and no relay.
-            </Banner>
+            </Alert>
           )}
 
           {!supported && (
-            <Banner kind="warn">
+            <Alert variant="warning">
               Native alerts need the iOS or Android app. The web build can stay open instead.
-            </Banner>
+            </Alert>
           )}
 
           {blocked && (
-            <Banner kind="warn">
+            <Alert variant="warning">
               Notifications are turned off for Vis in system Settings — turn them on there and this
               device can connect again.
-            </Banner>
+            </Alert>
           )}
         </div>
       )}

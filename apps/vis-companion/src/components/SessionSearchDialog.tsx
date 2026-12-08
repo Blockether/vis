@@ -1,7 +1,7 @@
 import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { SearchIcon } from './icons';
 import { CloseButton } from '@/components/ui/button';
-import { DialogFrame, Modal } from '@/components/ui/dialog';
+import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 
 /**
@@ -92,8 +92,8 @@ export function SessionSearchDialog({
     onPick();
   };
   return (
-    <Modal onDismiss={onClose} size="split">
-      <DialogFrame title="Search sessions" onClose={onClose} closeLabel="Close search">
+    <Dialog onOpenChange={onClose} variant="split">
+      <DialogContent title="Search sessions" onClose={onClose} closeLabel="Close search">
         <div className="sticky top-0 z-10 shrink-0 border-b border-edge-strong bg-panel-2 px-3 py-3 sm:px-4">
           <SearchField inputRef={inputRef} value={query} onValue={onQuery} onKeyDown={onFieldKey} />
           {scope && <div className="mt-3">{scope}</div>}
@@ -120,8 +120,8 @@ export function SessionSearchDialog({
             </div>
           </div>
         </div>
-      </DialogFrame>
-    </Modal>
+      </DialogContent>
+    </Dialog>
   );
 }
 

@@ -13,7 +13,7 @@ import { humanMs, legacyQuotaValue, providerQuotaMark } from './provider-limits'
 import { clientAuthFlow, watchAuth, type AuthWatch } from '../lib/oauth';
 import { openExternalUrl } from '../lib/desktop';
 import { useClock } from '../lib/clock';
-import { Banner } from '@/components/ui/alert';
+import { Alert } from '@/components/ui/alert';
 import { Button, IconButton, MetaButton } from '@/components/ui/button';
 import { Fold } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
@@ -1119,8 +1119,8 @@ export function ProviderNotice({
 
   return (
     <div className="space-y-2 border-t border-edge-strong p-3">
-      {err && <Banner kind="err">{err.text}</Banner>}
-      {note && <Banner kind="ok">{note.text}</Banner>}
+      {err && <Alert variant="destructive">{err.text}</Alert>}
+      {note && <Alert variant="success">{note.text}</Alert>}
       {isFlowing && <ProviderFlowPanel key={auth.flow?.flow_id} auth={auth} />}
     </div>
   );

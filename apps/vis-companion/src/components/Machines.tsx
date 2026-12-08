@@ -28,7 +28,7 @@ import { onWake } from '../lib/wake';
 import { hasHardwarePointer } from '../lib/pointer';
 import { warm } from '../lib/warm';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
-import { Banner } from '@/components/ui/alert';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Fold } from '@/components/ui/collapsible';
 import { CopyChip } from '@/components/ui/copy-button';
@@ -1450,7 +1450,7 @@ export function AddMachine({
 
       {msg && (
         <div className="mt-3">
-          <Banner kind={msg.kind}>{msg.text}</Banner>
+          <Alert variant={({ ok: 'success', warn: 'warning', err: 'destructive' } as const)[msg.kind]}>{msg.text}</Alert>
         </div>
       )}
     </div>

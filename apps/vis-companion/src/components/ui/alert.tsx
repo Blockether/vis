@@ -1,42 +1,30 @@
-import type { ReactNode } from 'react';
+import type { VariantProps } from 'class-variance-authority';
+import { forwardRef, type ComponentPropsWithoutRef, type ReactNode } from 'react';
+import { cn } from '@/lib/utils';
+import { alertVariants } from './alert-variants';
 import { CloseButton } from './button';
 
-/**
- * A SHORT STATE MESSAGE, with one optional title band and one way out.
- *
- * Plain banners remain compact prose. A titled banner owns its two-line hierarchy and
- * padding here, while its dismiss control becomes the trailing band cell: no call site
- * can strand the close mark inside spare left/right padding or put the detail back beside
- * the title. `neutral` is for information that is neither success, warning nor failure.
- */
-export function Banner({
-  kind,
+type AlertProps = Omit<ComponentPropsWithoutRef<'div'>, 'title'> & VariantProps<typeof alertVariants> & {
+  title?: ReactNode;
+  dismiss?: { label: string; onClick: () => void };
+};
+
+// Use a short message on its own or add a title band. The band keeps the
+// title above the detail and puts the close control at its trailing edge.
+export const Alert = forwardRef<HTMLDivElement, AlertProps>(function Alert({
+  variant,
   title,
   dismiss,
   role = 'status',
   children,
-}: {
-  kind: 'neutral' | 'ok' | 'warn' | 'err';
-  role?: 'status' | 'alert';
-  title?: ReactNode;
-  dismiss?: { label: string; onClick: () => void };
-  children: ReactNode;
-}) {
-  const colors = {
-    neutral: 'border-edge-strong bg-level-project text-footer-strong',
-    ok: 'border-ok/50 bg-ok/10 text-footer-strong',
-    warn: 'border-warn-strong/60 bg-warn-surface text-warn',
-    err: 'border-err/50 bg-err/10 text-err',
-  }[kind];
+  className,
+  ...props
+}, ref) {
   const isTitled = title !== undefined;
+  const layout = isTitled ? 'flex min-h-12 items-stretch p-0' : dismiss ? 'flex items-center gap-2 py-1 pr-1 pl-3' : 'px-3 py-2';
 
   return (
-    <div
-      className={`border font-mono text-body [overflow-wrap:anywhere] ${colors} ${
-        isTitled ? 'flex min-h-12 items-stretch p-0' : dismiss ? 'flex items-center gap-2 py-1 pr-1 pl-3' : 'px-3 py-2'
-      }`}
-      role={role}
-    >
+    <div {...props} ref={ref} data-slot="alert" role={role} className={cn(alertVariants({ variant }), layout, className)}>
       {isTitled ? (
         <>
           <div className="min-w-0 flex-1 px-3 py-1">
@@ -55,4 +43,5 @@ export function Banner({
       )}
     </div>
   );
-}
+});
+Alert.displayName = 'Alert';

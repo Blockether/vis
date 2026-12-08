@@ -43,7 +43,7 @@ import { AppBandMenu, AppLogPanel } from './AppLog';
 import { AppIcon, ChevronIcon } from './icons';
 import { BandSlotContext } from '@/components/ui/band-slot';
 import { BandButton, ExecutionAction } from '@/components/ui/button';
-import { DialogFrame, DialogHeader, Modal, PaneHeader } from '@/components/ui/dialog';
+import { DialogContent, DialogHeader, Dialog, DialogPaneHeader } from '@/components/ui/dialog';
 import { ListRow } from '@/components/ui/item';
 import { KeyCap } from '@/components/ui/kbd';
 import { closeWith } from '@/components/ui/layers';
@@ -708,7 +708,7 @@ export function AppSurface({
         }}
       >
         {isPane ? (
-          <PaneHeader
+          <DialogPaneHeader
             title={title}
             subtitle={subtitle}
             leading={<>{backButton}<AppMark icon={view?.icon} state={dotState} className="mx-1 size-4 shrink-0" /></>}
@@ -923,8 +923,8 @@ export function AppsListDialog({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   return (
-    <Modal within={within} size="fit" onDismiss={onClose}>
-      <DialogFrame title={title} closeLabel={`Close ${title.toLowerCase()}`} onClose={onClose}>
+    <Dialog within={within} variant="fit" onOpenChange={onClose}>
+      <DialogContent title={title} closeLabel={`Close ${title.toLowerCase()}`} onClose={onClose}>
         {apps.length === 0 ? (
           <Text as="p" variant="description" role="status" className="px-3 py-4 text-center">
             {empty}
@@ -938,7 +938,7 @@ export function AppsListDialog({
             ))}
           </ul>
         )}
-      </DialogFrame>
-    </Modal>
+      </DialogContent>
+    </Dialog>
   );
 }

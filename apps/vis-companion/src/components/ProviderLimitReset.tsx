@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ProviderResetCredits, ProviderResetOutcome } from '../lib/types';
 import { Button } from '@/components/ui/button';
-import { DialogFrame, Modal } from '@/components/ui/dialog';
+import { DialogContent, Dialog } from '@/components/ui/dialog';
 
 export interface ProviderLimitResetProps {
   credits?: ProviderResetCredits;
@@ -119,8 +119,8 @@ export function ProviderLimitReset({
       </div>
       {/* Keep confirmation and results out of the settings flow to avoid layout jumps. */}
       {confirmAccount && (
-        <Modal size="fit" onDismiss={dismiss}>
-          <DialogFrame title="Reset limits" onClose={busy ? undefined : dismiss}>
+        <Dialog variant="fit" onOpenChange={dismiss}>
+          <DialogContent title="Reset limits" onClose={busy ? undefined : dismiss}>
             <div className="space-y-3 p-3 font-mono text-ui text-dialog-foreground">
               <p className="break-all">Account: {confirmAccount}</p>
               {notice ? (
@@ -164,8 +164,8 @@ export function ProviderLimitReset({
                 )}
               </div>
             </div>
-          </DialogFrame>
-        </Modal>
+          </DialogContent>
+        </Dialog>
       )}
     </div>
   );

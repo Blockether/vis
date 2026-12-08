@@ -1,32 +1,37 @@
+import { Slot, Slottable } from '@radix-ui/react-slot';
 import {
+  forwardRef,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
+  type ComponentPropsWithoutRef,
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { cn } from '@/lib/utils';
 import { EDGE_MARGIN, menuPosition, spanningPosition } from '../../lib/anchored-menu';
 
 /** How long a mouse rests on a trigger before its note shows. A desktop tooltip waits this long too. */
-const HOVER_NOTE_DELAY = 500;
+const TOOLTIP_DELAY = 500;
 
 /** A note that closed this recently makes the next one show at once, like desktop tooltips. */
-const HOVER_NOTE_WARM = 400;
+const TOOLTIP_WARM = 400;
 
 /** When the last note closed. One mouse shows one note at a time, so the page shares it. */
-let hoverNoteClosedAt = -Infinity;
+let tooltipClosedAt = -Infinity;
 
 /** The controls that a note spans when its label sits inside one, and rows marked `data-hover-note-frame`. */
-const HOVER_NOTE_FRAME = 'button, a[href], [role="button"], [data-hover-note-frame]';
+const TOOLTIP_FRAME = 'button, a[href], [role="button"], [data-hover-note-frame]';
 
 /** The area that holds a note, such as a session. Without one, the note uses the window. */
-const HOVER_NOTE_BOUNDS = '[data-hover-note-bounds]';
+const TOOLTIP_BOUNDS = '[data-hover-note-bounds]';
 
 /** The room for a note: its area below the own header of that area, else the window. */
-function hoverNoteArea(trigger: HTMLElement): DOMRect {
-  const bounds = trigger.closest(HOVER_NOTE_BOUNDS);
+function tooltipArea(trigger: HTMLElement): DOMRect {
+  const bounds = trigger.closest(TOOLTIP_BOUNDS);
   if (!bounds) return new DOMRect(0, 0, window.innerWidth, window.innerHeight);
   const area = bounds.getBoundingClientRect();
   const head = bounds.querySelector(':scope > header')?.getBoundingClientRect();
@@ -34,26 +39,48 @@ function hoverNoteArea(trigger: HTMLElement): DOMRect {
   return new DOMRect(area.left, top, area.width, Math.max(area.bottom - top, 0));
 }
 
+type TooltipProps = Omit<ComponentPropsWithoutRef<'span'>, 'content'> & {
+  content: ReactNode;
+  asChild?: boolean;
+};
+
 /**
- * THE LONG TEXT BEHIND A SHORT LABEL, shown when a mouse rests on the label.
+ * Show the full label on mouse hover. The browser's title box can cover much of the
+ * window for long text. This tooltip uses the app's floating surface and spans the
+ * nearest control or marked row. Its area starts below the nearest marked header.
+ * When space is short, the bottom fades. Text keeps its line breaks.
  *
- * Use it instead of `title`. The system paints a `title` as its own grey box in a system
- * font, at any size: a long subagent task covered most of the window. This note uses the
- * floating surface of the app. Inside a control, such as a table row, the note spans that
- * control, or a row marked `data-hover-note-frame`, and shows its whole text under or over it, as tall as its area allows: the
- * nearest `data-hover-note-bounds` below its own `header`, such as a session, else the
- * window. Outside a control, the note starts at the label. A note that its area cannot hold fades at its foot. A text note keeps its own line breaks. Only a mouse opens it: a finger has no hover, and its press opens the row.
- * A press, a scroll, Escape or leaving the window closes it. It never takes the pointer
- * or the focus, so the control under it works as before.
+ * A press, scroll, Escape or window blur closes the tooltip. The tooltip takes
+ * neither the pointer nor focus. Touch still opens the control under the label.
  *
- * `className` places the trigger, for example a grid cell. Its child carries the paint.
- *
- * Cut a long label with `line-clamp-1`, not `truncate`. WebKit shows its own grey tooltip over
- * text that `text-overflow: ellipsis` cuts, so a note opened over it showed two boxes.
+ * Use className to place the trigger and style its child for the label. Use
+ * line-clamp-1 on long labels so WebKit does not also show its own tooltip.
  */
-export function HoverNote({ note, children, className = '' }: { note: ReactNode; children: ReactNode; className?: string }) {
+export const Tooltip = forwardRef<HTMLSpanElement, TooltipProps>(function Tooltip({
+  content,
+  children,
+  asChild = false,
+  className,
+  'aria-describedby': describedBy,
+  onPointerEnter,
+  onPointerLeave,
+  ...props
+}, ref) {
+  const Trigger = asChild ? Slot : 'span';
   const [isOpen, setOpen] = useState(false);
   const triggerRef = useRef<HTMLSpanElement>(null);
+  const setTrigger = useCallback((element: HTMLSpanElement | null) => {
+    triggerRef.current = element;
+    if (typeof ref === 'function') {
+      const cleanup: unknown = ref(element);
+      return () => {
+        triggerRef.current = null;
+        if (typeof cleanup === 'function') cleanup();
+        else ref(null);
+      };
+    }
+    if (ref) ref.current = element;
+  }, [ref]);
   const panelRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const timerRef = useRef(0);
@@ -68,11 +95,11 @@ export function HoverNote({ note, children, className = '' }: { note: ReactNode;
     if (!isOpen || !trigger || !panel || !body) return;
     // Place the note before its first paint. A note in a control takes the full width of
     // that control first, so its measured height decides the side.
-    const control = trigger.closest<HTMLElement>(HOVER_NOTE_FRAME);
+    const control = trigger.closest<HTMLElement>(TOOLTIP_FRAME);
     let at;
     if (control) {
       const box = control.getBoundingClientRect();
-      const area = hoverNoteArea(trigger);
+      const area = tooltipArea(trigger);
       panel.style.maxWidth = 'none';
       panel.style.maxHeight = 'none';
       panel.style.width = `${Math.min(box.width, area.width - 2 * EDGE_MARGIN)}px`;
@@ -115,44 +142,53 @@ export function HoverNote({ note, children, className = '' }: { note: ReactNode;
       document.removeEventListener('scroll', shut, true);
       document.removeEventListener('keydown', onKey, true);
       window.removeEventListener('blur', shut);
-      hoverNoteClosedAt = performance.now();
+      tooltipClosedAt = performance.now();
     };
   }, [isOpen]);
 
   return (
-    <span
-      ref={triggerRef}
-      className={className}
-      aria-describedby={isOpen ? id : undefined}
+    <Trigger
+      {...props}
+      ref={setTrigger}
+      data-slot="tooltip-trigger"
+      className={cn(className)}
+      aria-describedby={isOpen ? [describedBy, id].filter(Boolean).join(' ') : describedBy}
       onPointerEnter={(event) => {
-        if (note === null || note === undefined || note === '' || event.pointerType !== 'mouse' || event.buttons !== 0) return;
+        onPointerEnter?.(event);
+        if (event.defaultPrevented || content === null || content === undefined || content === '' || event.pointerType !== 'mouse' || event.buttons !== 0) return;
         window.clearTimeout(timerRef.current);
-        const isWarm = performance.now() - hoverNoteClosedAt < HOVER_NOTE_WARM;
-        timerRef.current = window.setTimeout(() => setOpen(true), isWarm ? 0 : HOVER_NOTE_DELAY);
+        const isWarm = performance.now() - tooltipClosedAt < TOOLTIP_WARM;
+        timerRef.current = window.setTimeout(() => setOpen(true), isWarm ? 0 : TOOLTIP_DELAY);
       }}
-      onPointerLeave={() => {
+      onPointerLeave={(event) => {
+        onPointerLeave?.(event);
         window.clearTimeout(timerRef.current);
         setOpen(false);
       }}
     >
-      {children}
+      {asChild ? <Slottable>{children}</Slottable> : children}
       {isOpen &&
         createPortal(
           <div
             ref={panelRef}
             id={id}
             role="tooltip"
+            data-slot="tooltip-content"
             className="pointer-events-none fixed left-0 top-0 z-[70] flex max-h-[70vh] w-max max-w-[min(30rem,calc(100vw-1.5rem))] flex-col rounded-none border border-dialog-edge bg-panel px-3 py-2 text-left font-mono text-ui font-normal normal-case text-white no-underline shadow-float transition-opacity duration-150 starting:opacity-0 motion-reduce:transition-none"
           >
             <div
               ref={bodyRef}
-              className={`min-h-0 overflow-hidden [overflow-wrap:anywhere] data-[cut=true]:[mask-image:linear-gradient(to_bottom,black_calc(100%_-_2rem),transparent)] ${typeof note === 'string' ? 'whitespace-pre-wrap' : ''}`}
+              className={cn(
+                'min-h-0 overflow-hidden [overflow-wrap:anywhere] data-[cut=true]:[mask-image:linear-gradient(to_bottom,black_calc(100%_-_2rem),transparent)]',
+                typeof content === 'string' && 'whitespace-pre-wrap',
+              )}
             >
-              {note}
+              {content}
             </div>
           </div>,
           document.body,
         )}
-    </span>
+    </Trigger>
   );
-}
+});
+Tooltip.displayName = 'Tooltip';

@@ -20,7 +20,7 @@ export { axisMarks, formatAgentTime };
 import { Markdown } from './ChatContent';
 import { ChevronIcon, MARK_NUDGE, TimelineIcon } from './icons';
 import { Fold } from '@/components/ui/collapsible';
-import { HoverNote } from '@/components/ui/tooltip';
+import { Tooltip } from '@/components/ui/tooltip';
 
 /** The roles of the agents contract, in its order. A role is a label: it sets no limit. */
 export const ROLES: readonly { const: string; title: string }[] = agentsSchema.$defs.role.oneOf;
@@ -614,9 +614,9 @@ function PhoneLeaderRow({ leader, now }: { leader: LeaderLane; now: number }) {
     <li className={PHONE_ROW} data-leader-row data-hover-note-frame>
       <span className={`order-1 font-bold uppercase ${LEADER_INK}`}>{LEADER_ROLE}</span>
       {leader.note && (
-        <HoverNote className="order-5 col-span-2 min-w-0" note={leader.note}>
+        <Tooltip className="order-5 col-span-2 min-w-0" content={leader.note}>
           <span className="line-clamp-2 text-dialog-hint [overflow-wrap:anywhere]">{leader.note}</span>
-        </HoverNote>
+        </Tooltip>
       )}
       <PhoneEnd status={status} time={leaderTime(times)} />
     </li>
@@ -642,13 +642,13 @@ function PhoneAgentTable({ rows, now, onSelect, leader }: TableProps) {
               className={`group ${FOCUS} ${PHONE_ROW}`}
             >
               <span className={`order-1 uppercase ${role.ink}`}>{role.text}</span>
-              <HoverNote className="order-4 col-span-2 min-w-0" note={taskNote(agent.task)}>
+              <Tooltip className="order-4 col-span-2 min-w-0" content={taskNote(agent.task)}>
                 <span className="font-bold [overflow-wrap:anywhere] group-enabled:group-hover:underline">{agentLabel(agent, rows)}</span>
-              </HoverNote>
+              </Tooltip>
               {update && (
-                <HoverNote className="order-5 col-span-2 min-w-0" note={update}>
+                <Tooltip className="order-5 col-span-2 min-w-0" content={update}>
                   <span className="line-clamp-2 text-dialog-hint [overflow-wrap:anywhere]">{update}</span>
-                </HoverNote>
+                </Tooltip>
               )}
               <PhoneEnd status={status} time={time === undefined ? undefined : formatAgentTime(time)} />
             </button>
@@ -680,12 +680,12 @@ function WideAgentTable(props: TableProps) {
                 className={`group py-1 text-left enabled:hover:bg-white/5 ${FOCUS} ${WIDE_ROW}`}
               >
                 <span className={`uppercase ${CELL_RULE} ${role.ink}`}>{role.text}</span>
-                <HoverNote className={`min-w-0 ${CELL_RULE}`} note={taskNote(agent.task)}>
+                <Tooltip className={`min-w-0 ${CELL_RULE}`} content={taskNote(agent.task)}>
                   <span className="font-bold [overflow-wrap:anywhere] group-enabled:group-hover:underline">{agentLabel(agent, rows)}</span>
-                </HoverNote>
-                <HoverNote className={`min-w-0 ${CELL_RULE}`} note={update}>
+                </Tooltip>
+                <Tooltip className={`min-w-0 ${CELL_RULE}`} content={update}>
                   <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint">{update ?? ''}</span>
-                </HoverNote>
+                </Tooltip>
                 <span className={`whitespace-nowrap text-right text-dialog-hint tabular-nums ${CELL_RULE}`}>{time === undefined ? '' : formatAgentTime(time)}</span>
                 <StatusWord status={status} />
               </button>
@@ -705,9 +705,9 @@ function WideLeaderRow({ leader, now }: { leader: LeaderLane; now: number }) {
   return (
     <li className={`border-b border-edge py-1 ${WIDE_ROW}`} data-leader-row data-hover-note-frame>
       <span className={`font-bold uppercase ${CELL_RULE} ${LEADER_INK}`}>{LEADER_ROLE}</span>
-      <HoverNote className={`col-span-2 min-w-0 ${CELL_RULE}`} note={leader.note}>
+      <Tooltip className={`col-span-2 min-w-0 ${CELL_RULE}`} content={leader.note}>
         <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint">{leader.note ?? ''}</span>
-      </HoverNote>
+      </Tooltip>
       <span className={`whitespace-nowrap text-right text-dialog-hint tabular-nums ${CELL_RULE}`}>{leaderTime(times)}</span>
       <StatusWord status={leaderStatus(leader)} />
     </li>
@@ -793,9 +793,9 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
             <span className={`font-bold ${CELL_RULE} ${LEADER_INK}`}>{LEADER_KEY}</span>
             <span className={`font-bold uppercase ${CELL_RULE} ${LEGEND_LAST} ${LEADER_INK}`}>{LEADER_ROLE}</span>
             {times.waited > 0 && <span className="whitespace-nowrap text-dialog-hint sm:hidden">{leaderWaited(times)}</span>}
-            <HoverNote className={`${LEGEND_NOTE} sm:col-span-2`} note={leader.note}>
+            <Tooltip className={`${LEGEND_NOTE} sm:col-span-2`} content={leader.note}>
               <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint">{leader.note ?? ''}</span>
-            </HoverNote>
+            </Tooltip>
           </li>
         )}
         {rows.map((agent, index) => {
@@ -805,12 +805,12 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
             <li key={agent.session_id} className={LEGEND_ROW} data-hover-note-frame>
               <span className={`${CELL_RULE} ${role.ink}`}>{keys[index]}</span>
               <span className={`uppercase ${CELL_RULE} ${LEGEND_LAST} ${role.ink}`}>{role.text}</span>
-              <HoverNote className={`min-w-0 ${CELL_RULE} ${LEGEND_LAST}`} note={taskNote(agent.task)}>
+              <Tooltip className={`min-w-0 ${CELL_RULE} ${LEGEND_LAST}`} content={taskNote(agent.task)}>
                 <span className="font-bold [overflow-wrap:anywhere]">{agentLabel(agent, rows)}</span>
-              </HoverNote>
-              <HoverNote className={LEGEND_NOTE} note={update}>
+              </Tooltip>
+              <Tooltip className={LEGEND_NOTE} content={update}>
                 <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint">{update ?? ''}</span>
-              </HoverNote>
+              </Tooltip>
             </li>
           );
         })}

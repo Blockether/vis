@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { GatewayConn } from '../lib/types';
-import { Banner } from '@/components/ui/alert';
+import { Alert } from '@/components/ui/alert';
 import { CloseButton } from '@/components/ui/button';
 import { AddMachine, MachineRows, useFleetHealth } from '../components/Machines';
 import { ThisComputer } from '../components/ThisComputer';
@@ -83,12 +83,12 @@ export function ConnectScreen({
   return (
     <div className="mx-auto w-full max-w-[1400px] space-y-8 px-[max(0.75rem,env(safe-area-inset-left))] pb-[max(2rem,env(safe-area-inset-bottom))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-4 transition-[opacity,translate] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)] starting:translate-y-1.5 starting:opacity-0 motion-reduce:transition-none sm:space-y-8 sm:px-6 sm:py-6">
       {notice && (
-        <Banner
-          kind="err"
+        <Alert
+          variant="destructive"
           dismiss={onDismissNotice ? { label: 'Dismiss', onClick: onDismissNotice } : undefined}
         >
           {notice}
-        </Banner>
+        </Alert>
       )}
       {conns.length > 0 && (
         <section>

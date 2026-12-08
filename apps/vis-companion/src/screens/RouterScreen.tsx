@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { GatewayClient } from '../lib/gateway';
 import type { ModelPref, RouterProvider } from '../lib/types';
-import { Banner } from '@/components/ui/alert';
+import { Alert } from '@/components/ui/alert';
 import { CloseButton } from '@/components/ui/button';
 import { Fold } from '@/components/ui/collapsible';
-import { DialogFrame, Modal } from '@/components/ui/dialog';
+import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { ListRow } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
@@ -177,8 +177,8 @@ export function ProviderRouterDialog({
     // the whole application it straddled the session list beside the transcript, dimming
     // and covering a list this pick has nothing to do with.
     // A model setting belongs to no session, so its picker stands over the settings.
-    <Modal size="fit" within={onChoose ? 'app' : 'session'} onDismiss={onClose}>
-      <DialogFrame
+    <Dialog variant="fit" within={onChoose ? 'app' : 'session'} onOpenChange={onClose}>
+      <DialogContent
         title="Model"
         // The pin, and only the pin: `Current: ` said what standing under the title of a
         // model picker already says, in 54px this band does not have to give.
@@ -207,8 +207,8 @@ export function ProviderRouterDialog({
 
         {(err || note) && (
           <div className="space-y-2 p-3 sm:p-4">
-            {err && <Banner kind="err">{err.text}</Banner>}
-            {note && <Banner kind="ok">{note.text}</Banner>}
+            {err && <Alert variant="destructive">{err.text}</Alert>}
+            {note && <Alert variant="success">{note.text}</Alert>}
           </div>
         )}
 
@@ -293,8 +293,8 @@ export function ProviderRouterDialog({
             })}
           </div>
         )}
-      </DialogFrame>
-    </Modal>
+      </DialogContent>
+    </Dialog>
   );
 }
 

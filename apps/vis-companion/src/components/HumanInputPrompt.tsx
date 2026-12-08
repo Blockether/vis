@@ -9,10 +9,10 @@ import {
   ViewParagraph,
   ViewSection,
 } from './ViewLayout';
-import { Banner } from '@/components/ui/alert';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { DialogFrame, Modal } from '@/components/ui/dialog';
+import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { ChoiceList, ChoiceRow } from '@/components/ui/item';
 import { Select } from '@/components/ui/select';
@@ -289,8 +289,8 @@ export function HumanInputSheet({
   // The leader session shows the form of a subagent: name who asks.
   const origin = originLabel(request.origin);
   return (
-    <Modal
-      size="fit"
+    <Dialog
+      variant="fit"
       // AND IT STANDS IN THE SESSION THAT ASKED IT. Reported from a wide window: the
       // form covered and dimmed the session list and the header beside the transcript,
       // so the whole application read as blocked while a single session waited. The
@@ -299,9 +299,9 @@ export function HumanInputSheet({
       // A pause with no way out is not dismissed by tapping the glass either: the
       // scrim answers exactly what the header's X and Esc answer, and for an
       // uncancellable request all three do nothing.
-      onDismiss={request.is_cancellable ? onCancel : () => undefined}
+      onOpenChange={request.is_cancellable ? onCancel : () => undefined}
     >
-      <DialogFrame
+      <DialogContent
         title={request.title}
         {...(request.is_cancellable
           ? { onClose: onCancel, closeLabel: 'Cancel this request' }
@@ -310,7 +310,7 @@ export function HumanInputSheet({
           // Pinned: the banner that explains a refusal and the buttons that
           // answer it stay put while the form above them scrolls.
           <div className="space-y-2">
-            {error && <Banner kind="err">{error}</Banner>}
+            {error && <Alert variant="destructive">{error}</Alert>}
             <div className="flex items-center justify-between gap-3">
               <span className="min-w-0 truncate text-chip">
                 {waiting > 0
@@ -390,8 +390,8 @@ export function HumanInputSheet({
             ))}
           </ViewFlex>
         </div>
-      </DialogFrame>
-    </Modal>
+      </DialogContent>
+    </Dialog>
   );
 }
 

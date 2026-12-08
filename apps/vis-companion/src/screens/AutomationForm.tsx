@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { DateTimeField } from '../components/Calendar';
-import { Banner } from '@/components/ui/alert';
+import { Alert } from '@/components/ui/alert';
 import { Button, CloseButton, IconButton } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -455,7 +455,7 @@ export function AutomationForm({
       </ol>
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
         <h3 className="font-mono text-ui font-bold text-white">{question}</h3>
-        {problem && <Banner kind="err">{problem}</Banner>}
+        {problem && <Alert variant="destructive">{problem}</Alert>}
         {step.id === 'start' && first && (
           <Choices label="What starts it">
             {TRIGGER_CHOICES.map((choice) => (

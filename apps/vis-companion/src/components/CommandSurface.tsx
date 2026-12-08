@@ -24,7 +24,7 @@ import {
   type KeymapVerb,
 } from '../lib/keymap';
 import { SearchIcon } from './icons';
-import { DialogFrame, Modal } from '@/components/ui/dialog';
+import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { KeyCap } from '@/components/ui/kbd';
 
@@ -263,8 +263,8 @@ export function CommandPalette({
   };
 
   return (
-    <Modal onDismiss={onClose} size="split" within="session">
-      <DialogFrame title={mode === 'help' ? 'Keyboard shortcuts' : 'Command palette'} onClose={onClose}>
+    <Dialog onOpenChange={onClose} variant="split" within="session">
+      <DialogContent title={mode === 'help' ? 'Keyboard shortcuts' : 'Command palette'} onClose={onClose}>
         <div className="shrink-0 border-b border-edge-strong px-3 py-3 sm:px-4">
           <Input
             ref={inputRef}
@@ -349,7 +349,7 @@ export function CommandPalette({
             );
           })}
         </ul>
-      </DialogFrame>
-    </Modal>
+      </DialogContent>
+    </Dialog>
   );
 }

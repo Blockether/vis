@@ -1,6 +1,6 @@
 import { useContext, useId, useState, type ReactNode } from 'react';
 import { RefreshIcon } from '../../components/icons';
-import { Banner } from '@/components/ui/alert';
+import { Alert } from '@/components/ui/alert';
 import { Button, IconButton } from '@/components/ui/button';
 import { Disclosure, Fold } from '@/components/ui/collapsible';
 import { Text } from '@/components/ui/text';
@@ -80,16 +80,16 @@ export function ExtensionNotice({ group }: { group: ToggleGroup }) {
   return (
     <div className="p-3 sm:p-4">
       {extension.status !== 'loaded' && (
-        <Banner kind={stale ? 'warn' : 'err'}>
+        <Alert variant={stale ? 'warning' : 'destructive'}>
           {stale ? 'Reload failed. Vis uses the last loaded version.' : 'Extension failed to load.'}
           {extension.error ? ` ${extension.error}` : ''}
-        </Banner>
+        </Alert>
       )}
       {review && (
-        <Banner kind="warn">
+        <Alert variant="warning">
           {review.count} access {review.count === 1 ? 'request needs' : 'requests need'} approval.
           Run <code>vis extension requests</code> on this machine to review them.
-        </Banner>
+        </Alert>
       )}
     </div>
   );

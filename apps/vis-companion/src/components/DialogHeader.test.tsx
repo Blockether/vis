@@ -2,7 +2,7 @@
 import { render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { DialogFrame } from '@/components/ui/dialog';
+import { DialogContent } from '@/components/ui/dialog';
 
 afterEach(() => {
   document.body.innerHTML = '';
@@ -20,16 +20,16 @@ afterEach(() => {
 describe('every dialog header is the one dialog header', () => {
   it('can omit the visible headline while keeping the dialog and heading named', () => {
     const view = render(
-      <DialogFrame title="app.ts" subtitle="src/app.ts">
+      <DialogContent title="app.ts" subtitle="src/app.ts">
         <p>body</p>
-      </DialogFrame>,
+      </DialogContent>,
     );
 
     expect(screen.getByRole('heading', { name: 'app.ts' })).not.toHaveClass('sr-only');
     view.rerender(
-      <DialogFrame title="app.ts" subtitle="src/app.ts" isTitleHidden>
+      <DialogContent title="app.ts" subtitle="src/app.ts" isTitleHidden>
         <p>body</p>
-      </DialogFrame>,
+      </DialogContent>,
     );
 
     expect(screen.getByRole('dialog', { name: 'app.ts' })).toBeVisible();

@@ -5,7 +5,7 @@ import {
   SearchIcon, SendIcon, SettingsIcon, StarIcon, TimelineIcon,
 } from '../../components/icons';
 import { Button, IconButton } from '@/components/ui/button';
-import { DialogFrame, Modal } from '@/components/ui/dialog';
+import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { ListRow } from '@/components/ui/item';
 import { Chip } from '@/components/ui/toggle';
@@ -227,11 +227,11 @@ function SettingsContent() {
 
 export function SettingsOverlay({ onClose }: { onClose: () => void }) {
   return (
-    <Modal onDismiss={onClose} size="fit">
-      <DialogFrame title="Settings" closeLabel="Close settings" onClose={onClose} manageFocus>
+    <Dialog onOpenChange={onClose} variant="fit">
+      <DialogContent title="Settings" closeLabel="Close settings" onClose={onClose} manageFocus>
         <div className="p-4"><SettingsContent /></div>
-      </DialogFrame>
-    </Modal>
+      </DialogContent>
+    </Dialog>
   );
 }
 

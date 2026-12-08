@@ -1,42 +1,35 @@
-import type { CSSProperties, ReactNode } from 'react';
+import type { VariantProps } from 'class-variance-authority';
+import { forwardRef, type ComponentPropsWithoutRef, type CSSProperties } from 'react';
+import { cn } from '@/lib/utils';
 import { CloseButton } from './button';
+import { toastFillVariants, toastTrackVariants, toastVariants } from './toast-variants';
+
+type ToastProps = ComponentPropsWithoutRef<'div'> & VariantProps<typeof toastVariants> & {
+  source?: string;
+  onDismiss: () => void;
+  /** The place of this notice in the queue, with the two page turns. */
+  page?: { index: number; total: number; onPrevious: () => void; onNext: () => void };
+  /** The full time on screen and the time left. */
+  countdown?: { durationMs: number; remainingMs: number };
+};
 
 /**
- * ONE TOAST: a short notice that leaves by itself, in the top-left corner of a session.
- *
- * The border carries the level, so the text keeps the plain reading colour. The top row
- * holds the bold title with the extension that sent it, and the close mark in the
- * top-right corner. A grey rule runs under the title, not under the close mark. Long
- * text stops after four lines. When more notices wait, the page counter is in the
- * bottom-right corner. The bar on the bottom edge shrinks for the time that is left
- * over a faint track; it stands still while the notice waits behind another page. A
- * notice without a title or a source keeps the close mark on its first text line.
+ * The border shows the notice level. The close button stays at the end of the first row.
+ * A rule stops at the end of the title, and the message stops after four lines.
+ * The counter shows how many pages wait. The bottom bar shows the time left on this page.
+ * A notice behind the current page keeps its time until it shows again.
  */
-export function Toast({
-  kind,
+export const Toast = forwardRef<HTMLDivElement, ToastProps>(function Toast({
+  variant,
   title,
   source,
   onDismiss,
   page,
   countdown,
   children,
-}: {
-  kind: 'neutral' | 'ok' | 'warn' | 'err';
-  title?: string;
-  source?: string;
-  onDismiss: () => void;
-  /** The place of this notice among the notices that wait, with the two page turns. */
-  page?: { index: number; total: number; onPrevious: () => void; onNext: () => void };
-  /** The time on screen: the whole duration and the part that is left. */
-  countdown?: { durationMs: number; remainingMs: number };
-  children: ReactNode;
-}) {
-  const tone = {
-    neutral: { edge: 'border-link', fill: 'bg-link', track: 'bg-link/30' },
-    ok: { edge: 'border-ok', fill: 'bg-ok', track: 'bg-ok/30' },
-    warn: { edge: 'border-warn-strong', fill: 'bg-warn-strong', track: 'bg-warn-strong/30' },
-    err: { edge: 'border-err', fill: 'bg-err', track: 'bg-err/30' },
-  }[kind];
+  className,
+  ...props
+}, ref) {
   const isPaged = page !== undefined && page.total > 1;
   const isHeaded = Boolean(title || source);
   const close = <CloseButton label="Dismiss" onClick={onDismiss} />;
@@ -45,7 +38,10 @@ export function Toast({
   return (
     <div
       role="status"
-      className={`pointer-events-auto relative border ${countdown ? 'border-b-0' : ''} ${tone.edge} bg-panel pt-1 pr-1 pb-2.5 pl-3 font-mono text-body text-dialog-foreground shadow-float [overflow-wrap:anywhere] transition-[opacity,translate] duration-200 starting:-translate-x-2 starting:opacity-0 motion-reduce:transition-none`}
+      {...props}
+      ref={ref}
+      data-slot="toast"
+      className={cn(toastVariants({ variant }), countdown && 'border-b-0', className)}
     >
       {isHeaded ? (
         <>
@@ -79,13 +75,13 @@ export function Toast({
         </div>
       ) : null}
       {countdown ? (
-        <div aria-hidden="true" className={`absolute -inset-x-px bottom-0 h-1 ${tone.track}`} />
+        <div aria-hidden="true" className={toastTrackVariants({ variant })} />
       ) : null}
       {countdown ? (
         <div
           key={countdown.remainingMs}
           aria-hidden="true"
-          className={`absolute -inset-x-px bottom-0 h-1 origin-left ${tone.fill} animate-toast-countdown`}
+          className={toastFillVariants({ variant })}
           style={
             {
               '--toast-left': String(Math.min(1, countdown.remainingMs / countdown.durationMs)),
@@ -96,4 +92,5 @@ export function Toast({
       ) : null}
     </div>
   );
-}
+});
+Toast.displayName = 'Toast';

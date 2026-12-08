@@ -66,7 +66,7 @@ import { disclosureAnchor, isDisclosureMoving } from '../lib/clamp-motion';
 import { holdWidthWhileResizing } from '../lib/settled-width';
 import { dropOverlayHandovers } from '../lib/sticky-overlay';
 import { BrandLogo } from '../components/BrandLogo';
-import { Banner } from '@/components/ui/alert';
+import { Alert } from '@/components/ui/alert';
 import { ComposerButton, IconButton, LoadMore, TextButton } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { MicIcon, SendIcon, StopIcon, ZenIcon } from '../components/icons';
@@ -6484,7 +6484,7 @@ export function SessionScreen({
                 ref={transcriptRef}
                 className={transcriptColumnClass({ zen, outline: outlineGutter, empty: !turns.length && !runningTurn })}
               >
-                {error && <Banner kind="err">{error}</Banner>}
+                {error && <Alert variant="destructive">{error}</Alert>}
 
                 <>
                   {/* Keep the new-session cue fluid: it shares the scroller's available

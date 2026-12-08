@@ -28,7 +28,7 @@ import {
 } from '../../lib/speech-voices';
 import { onWake } from '../../lib/wake';
 import { SettingsChoiceDisclosure, SettingsChoiceGroup, SettingsDisclosure } from './SettingsSection';
-import { Banner } from '@/components/ui/alert';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Fold } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
@@ -345,8 +345,8 @@ export function VoicesPanel({
       <div className="divide-y divide-edge">
         {(err || note) && (
           <div className="space-y-2 py-3 pl-6 pr-3">
-            {err && <Banner kind="err">{err}</Banner>}
-            {note && <Banner kind="neutral">{note}</Banner>}
+            {err && <Alert variant="destructive">{err}</Alert>}
+            {note && <Alert variant="default">{note}</Alert>}
           </div>
         )}
 
@@ -469,7 +469,7 @@ export function VoicesPanel({
               </SwipeActions>
               {model?.status === 'failed' && model.error && (
                 <div className="border-t border-edge-strong p-3">
-                  <Banner kind="err">{model.error}</Banner>
+                  <Alert variant="destructive">{model.error}</Alert>
                 </div>
               )}
               {confirmingInstall === voice.id && (
@@ -791,8 +791,8 @@ function EngineProblem({
             : 'This machine has no engine for this direction installed.'}
         </Text>
       )}
-      {state?.status === 'failed' && state.error && <Banner kind="err">{state.error}</Banner>}
-      {reading?.error && <Banner kind="err">{reading.error}</Banner>}
+      {state?.status === 'failed' && state.error && <Alert variant="destructive">{state.error}</Alert>}
+      {reading?.error && <Alert variant="destructive">{reading.error}</Alert>}
       {canPrepare && (
         <Button
           variant="primary"
@@ -1053,7 +1053,7 @@ export function SpeechEnginesPanel({
       <div className="divide-y divide-edge">
         {err && (
           <div className="p-3 sm:p-4">
-            <Banner kind="err">{err}</Banner>
+            <Alert variant="destructive">{err}</Alert>
           </div>
         )}
 

@@ -30,7 +30,7 @@ import { BandSlotContext } from '@/components/ui/band-slot';
 import { Button, ExecutionAction, TextButton } from '@/components/ui/button';
 import { Disclosure, Fold } from '@/components/ui/collapsible';
 import { CopyChip } from '@/components/ui/copy-button';
-import { DialogFrame, Modal } from '@/components/ui/dialog';
+import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { ChoiceRow, ListRow } from '@/components/ui/item';
 import { KeyCap } from '@/components/ui/kbd';
@@ -1928,8 +1928,8 @@ function ViewDialog({
   if (!node.is_open || presentation.isSettled) return null;
   const close = () => void presentation.onActivate?.(node.id);
   return (
-    <Modal size="fit" onDismiss={close}>
-      <DialogFrame title={node.label} subtitle={node.description} describeWithSubtitle onClose={close} manageFocus>
+    <Dialog variant="fit" onOpenChange={close}>
+      <DialogContent title={node.label} subtitle={node.description} describeWithSubtitle onClose={close} manageFocus>
           <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
             <ViewFlex>
               {node.children.map((child) => (
@@ -1937,8 +1937,8 @@ function ViewDialog({
               ))}
             </ViewFlex>
           </div>
-      </DialogFrame>
-    </Modal>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -2659,8 +2659,8 @@ export function RunDialog({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose, isActive]);
   return (
-    <Modal within={within} onDismiss={onClose}>
-      <DialogFrame
+    <Dialog within={within} onOpenChange={onClose}>
+      <DialogContent
         title={title}
         leading={leading}
         subtitle={subtitle}
@@ -2673,8 +2673,8 @@ export function RunDialog({
         {/* The run keeps the band's rail: each node brings its own `--live-view-inset`, so
             a second gutter here doubled the side margin on a phone (user report). */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
-      </DialogFrame>
-    </Modal>
+      </DialogContent>
+    </Dialog>
   );
 }
 

@@ -7,6 +7,13 @@ import { useOpenPath } from '../lib/open-path';
 import { fileUrlLink, linkedText, type OpenPath } from './linked-text';
 import { Toast } from '@/components/ui/toast';
 
+const toastVariant = {
+  neutral: 'default',
+  ok: 'success',
+  warn: 'warning',
+  err: 'destructive',
+} as const;
+
 /**
  * The text of a notice. Each bare URL is a link. The path of a kept file is a link too: a
  * press shows the file in the file manager, and `onLost` runs when the file is not there.
@@ -39,7 +46,7 @@ export function NoticeToast({ notices }: { notices: Notices }) {
   return (
     <Toast
       key={notice.id}
-      kind={notice.kind}
+      variant={toastVariant[notice.kind]}
       title={notice.title}
       source={notice.source}
       onDismiss={() => notices.dismiss(notice.id)}

@@ -15,7 +15,7 @@ import { ViewParagraph } from './ViewLayout';
 import { Input } from '@/components/ui/input';
 import { ConfirmRow } from '@/components/ui/item';
 import { ToggleGroup } from '@/components/ui/toggle-group';
-import { HoverNote } from '@/components/ui/tooltip';
+import { Tooltip } from '@/components/ui/tooltip';
 import { ProjectStatusCounts } from './SessionNavigator';
 
 // Regression, user report (project status values ran together and only LIVE was
@@ -173,9 +173,9 @@ describe('Input', () => {
 // `title` box of a long task covered most of the window. The note is the app's own layer.
 describe('HoverNote', () => {
   const note = (label: string) => (
-    <HoverNote note={`${label} task`}>
+    <Tooltip content={`${label} task`}>
       <span>{label}</span>
-    </HoverNote>
+    </Tooltip>
   );
 
   it('shows its note to a resting mouse and closes it on a press', () => {
@@ -251,9 +251,9 @@ describe('HoverNote', () => {
           <header>Session</header>
           <footer>
             <button type="button">
-              <HoverNote note="A long task">
+              <Tooltip content="A long task">
                 <span>Row</span>
-              </HoverNote>
+              </Tooltip>
             </button>
           </footer>
         </section>,

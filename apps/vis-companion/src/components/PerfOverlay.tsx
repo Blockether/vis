@@ -12,7 +12,7 @@ import {
   type PerfReport,
 } from '../lib/perf';
 import { DotIcon, MinusIcon } from './icons';
-import { Banner } from '@/components/ui/alert';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 
 const REFRESH_MS = 2_000;
@@ -306,7 +306,7 @@ export function PerfOverlay({
         ) : null}
         {open && turnOffFailed ? (
           <div className="w-full">
-            <Banner kind="err">This device did not save the setting.</Banner>
+            <Alert variant="destructive">This device did not save the setting.</Alert>
           </div>
         ) : null}
       </header>

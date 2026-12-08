@@ -22,7 +22,7 @@ vi.mock('@capacitor/app', () => ({
 }));
 
 import { renderApp } from './app-harness';
-import { Modal } from '@/components/ui/dialog';
+import { Dialog } from '@/components/ui/dialog';
 import { listSession } from './screens/sessions-screen-harness';
 
 let restore = () => {};
@@ -67,9 +67,9 @@ describe("the phone's back button", () => {
     const view = await openSession();
     const onDismiss = vi.fn();
     const dialog = render(
-      <Modal onDismiss={onDismiss} within="session">
+      <Dialog onOpenChange={onDismiss} within="session">
         <p>an opened run</p>
-      </Modal>,
+      </Dialog>,
     );
 
     act(() => native.back?.());

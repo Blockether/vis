@@ -6,9 +6,9 @@ import type { FileMedia, TranscriptionSegment, WorkspaceFile } from '../lib/type
 import { ArrowOutIcon } from './icons';
 import { ImageViewer } from './ImageViewer';
 import { MediaRecording, mediaMeta, RecordingPlayer } from './Media';
-import { Banner } from '@/components/ui/alert';
+import { Alert } from '@/components/ui/alert';
 import { BandButton } from '@/components/ui/button';
-import { DialogFrame, Modal } from '@/components/ui/dialog';
+import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/spinner';
 import { Text } from '@/components/ui/text';
 
@@ -124,8 +124,8 @@ export function FilePreview({
   if (picture) return <ImageViewer src={picture} name={name} onClose={onClose} />;
 
   return (
-    <Modal within="session" onDismiss={onClose}>
-      <DialogFrame
+    <Dialog within="session" onOpenChange={onClose}>
+      <DialogContent
         title={name}
         subtitle={path}
         isTitleHidden
@@ -140,7 +140,7 @@ export function FilePreview({
         <div className="min-h-0 flex-1 overflow-auto py-1 font-mono text-chip">
           {failure ? (
             <div className="p-3">
-              <Banner kind="err">{failure}</Banner>
+              <Alert variant="destructive">{failure}</Alert>
             </div>
           ) : file === null ? (
             <p className="flex items-center gap-2 p-3 text-dialog-hint">
@@ -194,8 +194,8 @@ export function FilePreview({
             </>
           )}
         </div>
-      </DialogFrame>
-    </Modal>
+      </DialogContent>
+    </Dialog>
   );
 }
 

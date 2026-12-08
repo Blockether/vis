@@ -23,9 +23,9 @@ import { speechOutput } from '../lib/speech';
 import { MinusIcon, PlusIcon, SearchIcon } from '../components/icons';
 import { ZenPictureChoice } from '../components/ZenPictures';
 import { AUTO_THEME_PREF, THEMES } from '../lib/themes.generated';
-import { Banner } from '@/components/ui/alert';
+import { Alert } from '@/components/ui/alert';
 import { CloseButton, IconButton } from '@/components/ui/button';
-import { DialogFrame, Modal } from '@/components/ui/dialog';
+import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { ChoiceCell } from '@/components/ui/item';
 import { Switch } from '@/components/ui/switch';
@@ -369,8 +369,8 @@ export function SettingsDialog({
     // The app's ONE dialog: `Modal` + `DialogFrame`, the same outer component
     // "Manage projects" and every ask already open in. `wide` is the one size that
     // holds two columns of settings side by side; the height is every dialog's.
-    <Modal size="wide" onDismiss={onClose}>
-      <DialogFrame title="Settings" onClose={onClose}>
+    <Dialog variant="wide" onOpenChange={onClose}>
+      <DialogContent title="Settings" onClose={onClose}>
         <div className="sticky top-0 z-10 shrink-0 border-b border-edge-strong bg-panel-2 px-3 py-3 sm:px-4">
           <Input
             ref={searchInput}
@@ -494,7 +494,7 @@ export function SettingsDialog({
           >
             {err && (
               <div className="p-3 sm:p-4">
-                <Banner kind="err">{err}</Banner>
+                <Alert variant="destructive">{err}</Alert>
               </div>
             )}
 
@@ -580,7 +580,7 @@ export function SettingsDialog({
           </SettingsColumn>
         </div>
         </SettingsBandsOpen.Provider>
-      </DialogFrame>
-    </Modal>
+      </DialogContent>
+    </Dialog>
   );
 }

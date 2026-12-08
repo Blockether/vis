@@ -4,9 +4,9 @@ import { onSettingsChanged, type GatewayClient } from '../../lib/gateway';
 import type { SettingDecidedIn, SettingValue, SettingsResponse, SettingsTarget, Toggle, ToggleGroup } from '../../lib/types';
 import { OpenMachineSettings, OpenScopedSettings } from '../../lib/open-settings';
 import { filterSettings, flattenSettings, settingWriteMessage } from '../../lib/setting-tree';
-import { Banner } from '@/components/ui/alert';
+import { Alert } from '@/components/ui/alert';
 import { CloseButton, MetaButton } from '@/components/ui/button';
-import { DialogFrame, Modal } from '@/components/ui/dialog';
+import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Text } from '@/components/ui/text';
 import { McpServersPanel, SettingRow, settingTree } from './MachineSettings';
@@ -145,9 +145,9 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
   return (
     // `split` holds one height on a phone, so a late answer or a search cannot move the sheet.
     <SettingMachine.Provider value={settingMachine}>
-    <Modal size="split" onDismiss={onClose}>
+    <Dialog variant="split" onOpenChange={onClose}>
       {/* Session settings open from their session, so its title would only repeat it. */}
-      <DialogFrame title={`${scope[0].toUpperCase()}${scope.slice(1)} settings`}
+      <DialogContent title={`${scope[0].toUpperCase()}${scope.slice(1)} settings`}
         subtitle={scope === 'session' ? undefined : label ?? data?.label ?? target_id} onClose={onClose}>
         <div className="min-h-0 overflow-y-auto">
           <div className="sticky top-0 z-10 border-b border-edge-strong bg-panel-2 px-3 py-3 sm:px-4">
@@ -178,7 +178,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
           </div>
           {error && (
             <div className="space-y-3 p-3">
-              <Banner kind="err">{error}</Banner>
+              <Alert variant="destructive">{error}</Alert>
               {!data && <MetaButton isPicker onClick={() => void retry()}>Retry</MetaButton>}
             </div>
           )}
@@ -212,8 +212,8 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
             </SettingsBandsOpen.Provider>
           )}
         </div>
-      </DialogFrame>
-    </Modal>
+      </DialogContent>
+    </Dialog>
     </SettingMachine.Provider>
   );
 }

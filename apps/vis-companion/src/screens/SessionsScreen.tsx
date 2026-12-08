@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Banner } from '@/components/ui/alert';
+import { Alert } from '@/components/ui/alert';
 import { LoadMore } from '@/components/ui/button';
 import { overlayLayer } from '@/components/ui/layers';
 import { Text } from '@/components/ui/text';
@@ -2287,15 +2287,15 @@ export function SessionsScreen({
       {/* A pending share belongs to the whole fleet, not the selected machine. */}
       {share && (
         <div className="shrink-0 px-3 pt-3">
-          <Banner
-            kind="neutral"
+          <Alert
+            variant="default"
             title="Sharing"
             dismiss={
               onDiscardShare ? { label: 'Discard the share', onClick: onDiscardShare } : undefined
             }
           >
             {shareSummary(share)} — pick a session, or start a new one
-          </Banner>
+          </Alert>
         </div>
       )}
       {/* The switch stays visible even for a fleet of one: it names the machine
@@ -2376,9 +2376,9 @@ export function SessionsScreen({
             popover is gone, so the word lands on the paper the list is about to fill. */}
         {createError && (
           <div className="border-b border-edge bg-panel-2 px-3 py-2 sm:px-4">
-            <Banner kind="err" dismiss={{ label: 'Dismiss message', onClick: () => setCreateError(null) }}>
+            <Alert variant="destructive" dismiss={{ label: 'Dismiss message', onClick: () => setCreateError(null) }}>
               {createError.message}
-            </Banner>
+            </Alert>
           </div>
         )}
 

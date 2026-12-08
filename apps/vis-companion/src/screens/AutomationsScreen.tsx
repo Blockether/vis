@@ -18,7 +18,7 @@ import {
   type AutomationSecret,
   type AutomationSecretKind,
 } from '../lib/automations';
-import { Banner } from '@/components/ui/alert';
+import { Alert } from '@/components/ui/alert';
 import { Button, IconButton, MetaButton } from '@/components/ui/button';
 import { CopyChip } from '@/components/ui/copy-button';
 import { ConfirmRow, ListRow } from '@/components/ui/item';
@@ -164,12 +164,12 @@ export function AutomationsWorkspace({
     <div className="flex min-h-0 flex-1 flex-col">
       {error && (
         <div className="px-3 pt-3">
-          <Banner kind="err">{error}</Banner>
+          <Alert variant="destructive">{error}</Alert>
         </div>
       )}
       {notice && (
         <div className="px-3 pt-3">
-          <Banner kind="ok">{notice}</Banner>
+          <Alert variant="success">{notice}</Alert>
         </div>
       )}
       {form && (!form.id || editing) ? (
@@ -399,9 +399,9 @@ function AutomationDetail({
         </div>
         {replacing && (
           <div className="space-y-3">
-            <Banner kind="warn">
+            <Alert variant="warning">
               {`The current ${replacing} secret stops working at once. Update every ${replacing === 'webhook' ? 'sender' : 'receiver'} that uses it.`}
-            </Banner>
+            </Alert>
             <div className="flex flex-wrap gap-3">
               <Button variant="danger" disabled={busy} onClick={() => createSecret(replacing)}>
                 Replace {replacing} secret now
@@ -414,9 +414,9 @@ function AutomationDetail({
         )}
         {secret && (
           <div className="space-y-3">
-            <Banner kind="warn" title={`New ${secret.kind} secret`}>
+            <Alert variant="warning" title={`New ${secret.kind} secret`}>
               Copy this secret now. Vis does not show it again.
-            </Banner>
+            </Alert>
             <div className="flex items-start gap-2">
               <code className="min-w-0 flex-1 select-all break-all font-mono text-body text-white">
                 {secret.secret}
@@ -484,7 +484,7 @@ function AutomationDetail({
         </section>
         <section className="space-y-2">
           <h3 className="font-mono text-ui font-bold text-white">Recent runs</h3>
-          {runsError && <Banner kind="err">{runsError}</Banner>}
+          {runsError && <Alert variant="destructive">{runsError}</Alert>}
           {!runs && !runsError && (
             <Text as="p" variant="description" role="status" className="py-4 text-center">Loading runs…</Text>
           )}

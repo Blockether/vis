@@ -1,0 +1,41 @@
+import { cva } from 'class-variance-authority';
+
+// Old kind neutral is default, ok is success, warn is warning and err is destructive.
+export const toastVariants = cva(
+  'pointer-events-auto relative border bg-panel pt-1 pr-1 pb-2.5 pl-3 font-mono text-body text-dialog-foreground shadow-float [overflow-wrap:anywhere] transition-[opacity,translate] duration-200 starting:-translate-x-2 starting:opacity-0 motion-reduce:transition-none',
+  {
+    variants: {
+      variant: {
+        default: 'border-link',
+        success: 'border-ok',
+        warning: 'border-warn-strong',
+        destructive: 'border-err',
+      },
+    },
+    defaultVariants: { variant: 'default' },
+  },
+);
+
+export const toastTrackVariants = cva('absolute -inset-x-px bottom-0 h-1', {
+  variants: {
+    variant: {
+      default: 'bg-link/30',
+      success: 'bg-ok/30',
+      warning: 'bg-warn-strong/30',
+      destructive: 'bg-err/30',
+    },
+  },
+  defaultVariants: { variant: 'default' },
+});
+
+export const toastFillVariants = cva('absolute -inset-x-px bottom-0 h-1 origin-left animate-toast-countdown', {
+  variants: {
+    variant: {
+      default: 'bg-link',
+      success: 'bg-ok',
+      warning: 'bg-warn-strong',
+      destructive: 'bg-err',
+    },
+  },
+  defaultVariants: { variant: 'default' },
+});

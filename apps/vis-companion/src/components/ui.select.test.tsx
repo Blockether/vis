@@ -6,7 +6,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { dismissTopLayer } from '../lib/edge-back';
 import { Button } from '@/components/ui/button';
-import { DialogFrame, Modal } from '@/components/ui/dialog';
+import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Select } from '@/components/ui/select';
 
 const choices = [
@@ -83,11 +83,11 @@ describe('Select', () => {
           if (event.key === 'Escape') dismiss();
         }}
       >
-        <Modal onDismiss={dismiss} size="fit">
-          <DialogFrame title="Sample settings">
+        <Dialog onOpenChange={dismiss} variant="fit">
+          <DialogContent title="Sample settings">
             <BackendChoice />
-          </DialogFrame>
-        </Modal>
+          </DialogContent>
+        </Dialog>
       </div>,
     );
     const trigger = screen.getByRole('combobox', { name: 'Sample mode' });
