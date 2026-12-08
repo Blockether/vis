@@ -479,6 +479,21 @@ enum CallMode {
     Nested(Option<CallId>),
 }
 
+impl CallMode {
+    fn budget(&self, kind: CallKind) -> Duration {
+        match self {
+            Self::Timed(limit) => *limit,
+            Self::Root | Self::Nested(_) => {
+                if kind == CallKind::Tool {
+                    Duration::from_millis(DEFAULT_EVAL_MS)
+                } else {
+                    REQUEST
+                }
+            }
+        }
+    }
+}
+
 impl Live {
     fn request(&self, op: Operation) -> Answer {
         self.request_mode(op, CallMode::Root)
@@ -684,11 +699,7 @@ impl Live {
             }
             Operation::Call(call) => {
                 state.admit_call(call, &mode)?;
-                budget = match mode {
-                    CallMode::Timed(limit) => limit,
-                    _ if call.kind == CallKind::Tool => Duration::from_millis(DEFAULT_EVAL_MS),
-                    _ => budget,
-                };
+                budget = mode.budget(call.kind);
                 if let Some(parent) = state.active.take() {
                     state.parents.push(parent);
                 }

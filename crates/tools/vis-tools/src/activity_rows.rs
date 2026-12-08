@@ -21,12 +21,20 @@ pub(crate) fn call(replay: &Replay, error: Option<&Error>) -> Option<Value> {
     };
     let mut row = quiet(operation, signal, verb, &object);
     if file && !object.is_empty() {
-        row["resources"] = json!([{"type": "file", "id": object}]);
+        put(
+            &mut row,
+            "resources",
+            json!([{"type": "file", "id": object}]),
+        );
     }
     if let Some(error) = error {
-        row["state"] = json!("failed");
-        row["error_summary"] = json!(error.message);
-        row["evidence"] = json!([{"kind": "error", "text": error.message}]);
+        put(&mut row, "state", json!("failed"));
+        put(&mut row, "error_summary", json!(error.message));
+        put(
+            &mut row,
+            "evidence",
+            json!([{"kind": "error", "text": error.message}]),
+        );
     }
     Some(row)
 }
@@ -56,33 +64,47 @@ pub(crate) fn shell(snapshot: &Value) -> Value {
         "command": command.lines().filter(|l| !l.trim().is_empty()).map(clean).collect::<Vec<_>>(),
         "lines": lines,
     });
-    if terminal["command"].as_array().is_none_or(Vec::is_empty) {
-        terminal["command"] = json!(["bash"]);
+    if terminal
+        .get("command")
+        .and_then(Value::as_array)
+        .is_none_or(Vec::is_empty)
+    {
+        put(&mut terminal, "command", json!(["bash"]));
     }
     if omitted > 0 {
-        terminal["omitted_lines"] = json!(omitted);
+        put(&mut terminal, "omitted_lines", json!(omitted));
     }
     let mut presentation = json!({"headline": clean(head), "summary": "", "content": [terminal]});
     let mut row = quiet("bash", "external", "Ran", command);
-    row["presenter"] = json!("bash");
+    put(&mut row, "presenter", json!("bash"));
     if let Some(exit) = exit {
-        presentation["content"][0]["exit"] = json!(exit);
-        presentation["verdict"] = json!(if exit == 0 { "passed" } else { "failed" });
+        if let Some(terminal) = presentation
+            .get_mut("content")
+            .and_then(Value::as_array_mut)
+            .and_then(|rows| rows.first_mut())
+        {
+            put(terminal, "exit", json!(exit));
+        }
+        put(
+            &mut presentation,
+            "verdict",
+            json!(if exit == 0 { "passed" } else { "failed" }),
+        );
         if exit != 0 {
             // A failed command is a failed call: the digest counts it with the others.
-            row["state"] = json!("failed");
+            put(&mut row, "state", json!("failed"));
             if let Some(last) = out.lines().rev().find(|l| !l.trim().is_empty()) {
-                presentation["outcome"] = json!(clean(last));
+                put(&mut presentation, "outcome", json!(clean(last)));
             }
         }
     }
     if let Some(ms) = snapshot["duration_ms"].as_u64() {
-        row["duration_ms"] = json!(ms);
+        put(&mut row, "duration_ms", json!(ms));
     }
     if let Some(id) = snapshot["id"].as_str().filter(|id| !id.is_empty()) {
-        row["handle_id"] = json!(id);
+        put(&mut row, "handle_id", json!(id));
     }
-    row["presentation"] = presentation;
+    put(&mut row, "presentation", presentation);
     row.as_object_mut().map(|r| r.remove("fallback"));
     row
 }
@@ -99,16 +121,20 @@ pub(crate) fn projection(rows: Vec<Value>) -> Option<Value> {
     let rows: Vec<Value> = (1..)
         .zip(rows)
         .map(|(sequence, mut row)| {
-            row["id"] = json!(format!("call-{sequence}"));
-            row["sequence"] = json!(sequence);
-            let state = row["state"].as_str().unwrap_or("succeeded").to_owned();
+            put(&mut row, "id", json!(format!("call-{sequence}")));
+            put(&mut row, "sequence", json!(sequence));
+            let state = row
+                .get("state")
+                .and_then(Value::as_str)
+                .unwrap_or("succeeded")
+                .to_owned();
             if let Some(n) = counts.get_mut(&state) {
-                *n = json!(n.as_u64().unwrap_or_default() + 1);
+                *n = json!(n.as_u64().unwrap_or_default().saturating_add(1));
             }
             row
         })
         .collect();
-    let count = |key: &str| counts[key].as_u64().unwrap_or_default();
+    let count = |key: &str| counts.get(key).and_then(Value::as_u64).unwrap_or_default();
     let state = ["running", "failed", "cancelled"]
         .into_iter()
         .find(|key| count(key) > 0)
@@ -123,7 +149,9 @@ fn quiet(operation: &str, signal: &str, verb: &str, object: &str) -> Value {
         "resources": [], "evidence": [], "fallback": {"headline": verb},
     });
     if !object.trim().is_empty() {
-        row["fallback"]["object"] = json!(object);
+        if let Some(fallback) = row.get_mut("fallback") {
+            put(fallback, "object", json!(object));
+        }
     }
     row
 }
@@ -148,6 +176,12 @@ fn clean(line: &str) -> String {
         .filter(|c| *c == '\t' || !(c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')))
         .take(LINE_CHARS)
         .collect()
+}
+
+fn put(value: &mut Value, key: &str, field: Value) {
+    if let Some(row) = value.as_object_mut() {
+        row.insert(key.into(), field);
+    }
 }
 
 #[cfg(test)]
