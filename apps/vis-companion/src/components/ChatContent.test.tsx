@@ -988,6 +988,27 @@ describe('Activity follows the combined Python source', () => {
     expect(painted.container.textContent).not.toContain('Loading Activity');
   });
 
+  it('shows one code and one result across the steps of a raw gateway run', () => {
+    const run = { head: 1, kind: 'steps' } as const;
+    const painted = renderOpenSteps(
+      <IterationTrace
+        whole
+        showCode
+        iterations={[
+          { id: 'one', position: 1, run, forms: [{ source: 'first_form()', stdout: 'first result' }] },
+          { id: 'two', position: 2, run, forms: [{ source: 'second_form()', stdout: 'second result' }] },
+        ]}
+      />,
+    );
+    fireEvent.click(painted.getByRole('button', { name: 'Expand code' }));
+    fireEvent.click(painted.getByRole('button', { name: 'Expand result' }));
+    const code = painted.container.querySelector('[data-execution-code]')?.textContent;
+    expect(code).toMatch(/first_form\(\)[\s\S]*second_form\(\)/);
+    expect(painted.container.querySelector('[data-code-result]')?.textContent).toMatch(
+      /first result[\s\S]*second result/,
+    );
+  });
+
   it('keeps grouped failures and output while placing an interruption beside CODE', () => {
     const painted = renderOpenSteps(
       <AssistantMessage
