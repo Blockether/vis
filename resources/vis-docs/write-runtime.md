@@ -1,36 +1,29 @@
 # Write a runtime
 
-A Vis runtime is a package that runs session code or extension tools in a separate process.
-The gateway reads `vis-runtime.json` and starts your worker. You can use any language that
-can connect to the control socket and send `vis-runtime/1` messages.
-
-## When to use
-
-- **I want Vis to run code in my language.** [Install and test a runtime package](#install-and-test-a-runtime-package).
-- **I need to know what my worker sends.** [Read the session frames](#session-frames).
+A Vis runtime runs session code or extension tools in a separate process. The gateway starts the
+worker from `vis-runtime.json`. Use any language that speaks `vis-runtime/1` over the control
+socket.
 
 ## Install and test a runtime package
 
-Install only worker code that you trust. Use macOS or Linux with a working process jail.
-Build the worker on the same operating system and CPU as your gateway.
+Install only worker code you trust. Use a working [process jail](jail.md) on macOS or Linux. Build
+for the gateway's OS and CPU.
 
-1. Copy `vis-runtime.json` and the worker file into `<vis-home>/runtimes/<id>/<version>/`.
-   If you set `VIS_HOME`, Vis uses that directory instead of `~/.vis`.
-2. Restart the gateway. Send an authenticated `GET /v1/runtimes` request. Look for an entry with
-   your `id` and the `tool_name` from `session.tool.name`.
-3. Create a session with `POST /v1/sessions`. Put `"runtime_id": "<id>"` in the
-   request with your project `root`. To set the project default instead, put
-   `runtime: <id>` in `vis.yml` and omit `runtime_id`. Existing sessions keep their runtime.
-4. Send `{"code":"Hello, Vis!"}` to `POST /v1/sessions/{sid}/run`. Use the session ID from
-   step 3 in `{sid}`. The response has the `result` that your worker returns.
+1. Copy the descriptor and worker to `<vis-home>/runtimes/<id>/<version>/`. `VIS_HOME` defaults to
+   `~/.vis`.
+2. Restart the gateway. Authenticate to `GET /v1/runtimes` and check its `id` and `tool_name`
+   against your descriptor's `id` and `session.tool.name`.
+3. Send `POST /v1/sessions` with the project `root` and `"runtime_id": "<id>"`. For a project
+   default, set `runtime: <id>` in [`vis.yml`](configuration.md#choose-the-session-runtime) and omit
+   `runtime_id`. Existing sessions keep their runtime.
+4. Send `{"code":"Hello, Vis!"}` to `POST /v1/sessions/{sid}/run` with the new session ID. Check the
+   worker's `result`.
 
-For HTTP credentials and request fields, read [Sessions API](sessions-api.md).
+[HTTP credentials and request fields](sessions-api.md)
 
 ## Package layout
 
-Install each version under `<vis-home>/runtimes/<id>/<version>/`. The gateway discovers the
-newest version for each ID at startup. The directory names must match the descriptor fields.
-For example, a runtime with `id` equal to `my-runtime` and one worker file has this layout:
+Match directory names to the descriptor. At startup, Vis finds the newest version of each ID.
 
 ```text
 my-runtime/1.0.0/
@@ -38,68 +31,63 @@ my-runtime/1.0.0/
   my-worker
 ```
 
-The gateway requires each command to start a regular file inside the package, with no symbolic
-links in its path. This makes the worker launcher part of the package, not a command on `PATH`.
+Commands start regular package files. Vis rejects symlinks in their paths and skips `PATH` lookup.
 
 ## Descriptor fields
 
-The [descriptor schema](https://github.com/Blockether/vis/blob/main/contract/schema/runtime-package.json)
-sets the allowed fields and their limits.
+[Descriptor schema](https://github.com/Blockether/vis/blob/main/contract/schema/runtime-package.json)
 
 | Field | Value |
 | --- | --- |
-| `descriptor_version` | Use `1` for this layout. |
-| `id` | A lowercase letter, then up to 39 lowercase letters, digits, or hyphens. |
-| `version` | The package version. Use a release number such as `1.0.0`. |
-| `display_name` | The name that Vis shows for the runtime. |
-| `language` | The label for the language that the worker runs. |
-| `protocol_version` | Use `1` for `vis-runtime/1`. |
-| `roles` | Use `session` to run session code. The schema also defines `extension` for extension tools and callbacks. |
-| `commands` | Argument arrays. A `session` role needs `session`. An `extension` role needs `package` and `extension`. |
-| `platforms` | Optional command settings by operating system and CPU. See [Platform settings](#platform-settings). |
-| `sandbox` | Optional [requests for access](#sandbox-requests). |
-| `session.tool` | The model tool `name`, its `source_parameter`, and its inline `description`. |
-| `session.state` | Set `ephemeral` to a reason if the worker has no saved state. For saved state, set `format_id` and `format_version`. |
-| `session.prompts` | The inline `core` and `capabilities` text that Vis adds to the session prompt. |
+| `descriptor_version` | `1` |
+| `id` | A lowercase letter, then up to 39 lowercase letters, digits, or hyphens |
+| `version` | Release number, such as `1.0.0` |
+| `display_name` | Runtime name in Vis |
+| `language` | Worker's language label |
+| `protocol_version` | `1` for `vis-runtime/1` |
+| `roles` | `session` for session code, `extension` for tools and callbacks |
+| `commands` | Argument arrays. The `session` role needs `session`. The `extension` role needs `package` and `extension`. |
+| `platforms` | Optional [platform settings](#platform-settings) |
+| `sandbox` | Optional [access requests](#sandbox-requests) |
+| `session.tool` | Model tool `name`, `source_parameter`, and inline `description` |
+| `session.state` | For unsaved state, give a reason in `ephemeral`. For saved state, set `format_id` and `format_version`. |
+| `session.prompts` | Inline `core` and `capabilities` in the session prompt. Vis adds common rules, so list runtime rules only. |
 
-Vis adds the common rules, so put only runtime rules in the runtime prompt.
-Put the description and prompts in `vis-runtime.json`. Each string needs text, not only
-white space. The description can use up to 4096 UTF-8 bytes. Each prompt can use up to
-32768 UTF-8 bytes.
+Write the description and prompts in `vis-runtime.json`. Each needs at least one non-whitespace
+character. The UTF-8 limits are 4096 bytes for the description and 32768 per prompt.
 
-The gateway starts each command without a shell. It replaces `${runtime_dir}` with the runtime
-package path and `${control_socket}` with the socket path for a worker. It also supplies
-`${scratch_dir}` or `${package_dir}` where the launch operation provides those paths.
+The gateway starts commands without a shell and expands these paths.
+
+| Variable | Path |
+| --- | --- |
+| `${runtime_dir}` | Runtime package |
+| `${control_socket}` | Worker control socket |
+| `${scratch_dir}`, `${package_dir}` | Scratch or package directory, if supplied by the launch operation |
 
 ### Platform settings
 
-Use `darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`, or `windows-x64` as keys in `platforms`.
-Under each key, `commands` replaces only the commands that it names.
-`unavailable` lists the operations to disable: `session`, `extension`, or `tool`.
-The name `tool` refers to `commands.package`.
-Keep the default command in `commands`. Do not override and disable it on the same platform.
+Keys in `platforms` are `darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`, and
+`windows-x64`. Keep defaults in `commands`. For each platform and command, override it in
+`commands` or disable it in `unavailable`. Disable `session`, `extension`, or `tool`
+(`commands.package`).
 
-For example, a worker that needs a Unix socket sets `platforms.windows-x64.unavailable` to `["session"]`.
-Vis refuses a session on that platform before it starts a worker. The API returns `409` with `runtime-unsupported-platform`.
-The setting does not affect other operations.
+Set `platforms.windows-x64.unavailable` to `["session"]` for a Unix-socket worker. Session requests
+there return `409 runtime-unsupported-platform` before launch. The setting leaves other operations
+available.
 
 ## Session frames
 
-The gateway opens a Unix socket and passes its path to the worker. The worker connects as a
-client. Send UTF-8 JSON with one object per line on the socket, not on standard output.
-A request has an `id` and `op`. Its reply uses the same `id` and has either `value` or `error`.
-Each side has its own request ID sequence.
+The gateway opens a Unix socket and passes its path to the worker. Connect as a client and send one
+UTF-8 JSON object per line on the socket. Use a separate `id` sequence on each side.
 
-The [protocol schema](https://github.com/Blockether/vis/blob/main/contract/schema/runtime-protocol.json)
-defines the message fields. The next examples show traffic from a worker that copies text. The host binds
-`echo_text` as a host tool. The examples replace block UUIDs with fixed IDs and omit unrelated tool bindings.
+| Frame | Fields |
+| --- | --- |
+| Request | `id`, `op` |
+| Reply | Matching `id` and either `value` or `error` |
+
+[Protocol schema](https://github.com/Blockether/vis/blob/main/contract/schema/runtime-protocol.json). The examples use short block IDs in place of UUIDs and show only the `echo_text` binding.
 
 ### Start the worker and bind tools
-
-The gateway sends `hello` first. The worker confirms the protocol version and lists the optional
-operations it supports. `bind_tools` adds or removes tools by name. Use only a bound name when
-you send `host_call`. The gateway can also send session values in `bind_data.slots`. This worker does not
-use those values.
 
 ```json
 {"id":1,"op":"hello","protocol_version":1,"role":"session","limits":{"frame_bytes":20971520}}
@@ -108,11 +96,11 @@ use those values.
 {"id":2,"value":null}
 ```
 
-### Run a block and call a tool
+The gateway sends `hello` first. Reply with the protocol version and supported optional operations.
+`bind_tools` adds or removes names for `host_call`. Read session values from `bind_data.slots` if
+needed.
 
-The gateway sends `eval` with the source and a time limit. The worker can send `output` events
-while it runs. The `block` in the event and the `call` in `host_call` both match the active block ID.
-The host checks the active block ID and the tool binding before it runs the call.
+### Run a block and call a tool
 
 ```json
 {"id":4,"op":"eval","block":"block-1","source":"tool echo_text Hello, Vis!","limits":{"timeout_ms":300000}}
@@ -122,17 +110,11 @@ The host checks the active block ID and the tool binding before it runs the call
 {"id":4,"value":{"stdout":"Hello, Vis!","value":"Host: Hello, Vis!","settled":true}}
 ```
 
-Return the final `stdout` in the evaluation reply even if you sent an `output` event.
-Set `settled` to `true` when the block has finished.
+`eval` supplies code and a timeout. Match `output.block` and `host_call.call` to the active block
+ID. The host checks that ID and the tool binding. Always return final `stdout`. A finished block
+sets `settled` to `true`.
 
 ### Stop or cancel the worker
-
-The gateway sends `stop` when it closes the worker. For a block in progress, `cancel.call` names
-that block. Handle these messages without blocking. A reply to `cancel` does not finish the block.
-Send the `eval` reply when the block finishes. The gateway waits up to 250 ms for that reply before
-it terminates the worker.
-
-The `eval` with source `wait` starts a second example run.
 
 ```json
 {"id":5,"op":"stop"}
@@ -141,51 +123,46 @@ The `eval` with source `wait` starts a second example run.
 {"id":3,"op":"cancel","call":"block-2"}
 ```
 
+Handle `stop` and `cancel` without blocking. The gateway sends `stop` to close the worker.
+`cancel.call` identifies the active block. Send the `eval` reply when it finishes, even after
+replying to `cancel`. The gateway waits up to 250 ms for that reply before terminating the worker.
+
 ## Sandbox requests
 
-The descriptor requests access. It does not grant access. The gateway runs the session worker
-in a process jail. The runtime package is read-only and the worker gets a writable scratch directory.
+The descriptor requests access. The session jail gives the worker a read-only package and writable
+scratch directory.
 
 | Field | Request |
 | --- | --- |
-| `sandbox.boot_read` | List the package paths the worker needs at startup. The session jail currently adds the full package root as read-only. |
-| `sandbox.allocations` | List the storage areas the worker needs. The session launcher provides scratch space, not descriptor-driven state or cache directories. |
-| `sandbox.environment` | List host variables by `name`. Set `read: true` to request read access to the directory in the variable. The package tool can use approved requests. The session launcher does not use this field. |
-| `sandbox.network` | Request `none`, `proxy`, or `policy` by phase. For `session`, `none` or no value blocks IP network access. `proxy` uses a host proxy if the host offers one. `policy` uses the session jail policy. |
+| `sandbox.boot_read` | Startup paths. The session jail grants read access to the whole package root. |
+| `sandbox.allocations` | Storage needs. The session launcher gives scratch space only, without descriptor-driven state or cache directories. |
+| `sandbox.environment` | Host variables by `name`. `read: true` requests read access to the directory in the variable. The package tool uses approved requests. The session launcher skips this field. |
+| `sandbox.network` | `none`, `proxy`, or `policy` per phase. For `session`, `none` or omission blocks IP access, `proxy` uses a host proxy if offered, and `policy` uses the session jail policy. |
 
-Use `none` if your worker needs no network. Do not copy secret values into the descriptor.
-For control of subprocess access, read [Process jail and network policy](jail.md).
+Keep secrets out of the descriptor.
 
 ## Current limits
 
-- A runtime that saves state must implement `capture`
-  and `restore`. Send state values as base64 strings. The gateway stores the bytes without
-  interpreting them.
-- The package session worker uses a Unix socket and needs a supported process jail. A session
-  worker does not run on Windows.
-- The extension installer does not yet accept a new runtime ID for the `extension` role.
+- For saved state, implement `capture` and `restore`. Send base64 strings. Vis stores the raw bytes.
+- Session workers need Unix sockets and a supported jail. Windows is unsupported.
+- The extension installer rejects new runtime IDs for the `extension` role.
 
 ## Find runtime manuals
 
-Open **Runtime manuals** in the gateway manual to read package setup, extension, and diagnostic
-instructions. This section shows the newest verified release for each installed runtime. A session
-can still use an older release.
-
-Use `apropos` to find these pages by topic. Each page has a handle in the form
-`runtime.<id>.<slug>`. Give the handle to `doc` to read the whole page.
+The gateway's **Runtime manuals** shows setup, extension, and diagnostic pages for each installed
+runtime's newest verified release. Sessions can use older releases. Search with `apropos` and open
+`runtime.<id>.<slug>` with `doc`.
 
 ## Add a manual to a runtime
 
-Use `docs.pages` in `vis-runtime.json` to list up to 64 pages in navigation order. Each page needs
-`slug`, `title`, `blurb`, and a Markdown `path` relative to the package root. Use `label` for a
-short sidebar name. Use `aliases` for up to eight old page names that must still work.
+Set `docs.pages` in `vis-runtime.json` in navigation order.
 
-Start each file with its title and a lead paragraph. Use **When to use** as the first section and
-**See also** as the last. Link to other pages by slug, not by their file path in the package.
-Do not use raw HTML or images. Keep each page at or below 128 KiB and the whole manual at or below
-2 MiB.
+| Field or limit | Value |
+| --- | --- |
+| Required fields | `slug`, `title`, `blurb`, and Markdown `path` relative to the package root |
+| `label` | Short sidebar name |
+| `aliases` | Up to eight old page names |
+| Manual size | Up to 64 pages, 128 KiB per page, 2 MiB total |
 
-## See also
-
-- To choose a runtime for a project, read [Configuration](configuration.md#choose-the-session-runtime).
-- To call a session from a program, read [Sessions API](sessions-api.md).
+Start each page with its title and lead. Put **When to use** first and **See also** last. Link by
+slug. Skip raw HTML and images.

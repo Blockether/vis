@@ -1,33 +1,7 @@
 # Keyboard shortcuts
 
-The Vis terminal app uses **Ctrl+X** shortcuts, also called keybindings, for most commands. Press **Ctrl+X h** to see the
-common ones. The [desktop and phone app](#in-the-desktop-or-phone-app) uses the same keys for the
-commands it supports.
-
-## When to use
-
-- **Shift+Enter sends your message and does not start a new line.** Read
-  [New lines in your terminal](#new-lines-in-your-terminal).
-- **You want a command but do not know its key.** Press **Ctrl+X p** and type part of its name, or
-  find it in [Run a command](#run-a-command).
-- **You want to read an earlier part of a long session.** Read
-  [Move through a session](#move-through-a-session).
-- **You do not know which area gets your keys, or you want to go to Projects.** Read
-  [Move between areas](#move-between-areas).
-- **You want to fork a session, go back to an earlier turn, or move a session to a group.** Use
-  the keys in [Sessions](#sessions) and [In Projects](#in-projects).
-- **You want to dictate a message, or voice recording fails.** Read
-  [Use voice input](#use-voice-input).
-- **You want to see the pictures of a message larger.** Read [View pictures](#view-pictures).
-- **You want to use an app, such as a review, a form, or a game.** Read [Use an app](#use-an-app).
-- **An extension added a key, or a key does something new.** Read
-  [Keys from extensions](#keys-from-extensions).
-- **You want to send an earlier message again, or run a command by key, in the desktop or phone
-  app.** Read [In the desktop or phone app](#in-the-desktop-or-phone-app).
-- **You want to know what a cancel or a quit does to your queued messages.** Read
-  [Control a running session](sessions.md#control-a-running-session).
-- **You want to stop one Task with the keyboard.** Read
-  [Use Background in the terminal](#use-background-in-the-terminal).
+Most Vis terminal commands start with **Ctrl+X**. Press **Ctrl+X h** to show common keybindings.
+[Companion](#in-the-desktop-or-phone-app) shares shortcuts for commands it supports.
 
 ## Send a message or start a new line
 
@@ -38,17 +12,15 @@ commands it supports.
 
 ### New lines in your terminal
 
-Shift+Enter works without setup in Ghostty, kitty, iTerm2, WezTerm, Alacritty, foot, xterm, Konsole,
-and Windows Terminal, including WSL. In Windows Terminal, Alt+Enter switches to full screen.
+| Terminal | New lines |
+|---|---|
+| Ghostty, kitty, iTerm2, WezTerm, Alacritty, foot, xterm, Konsole, and Windows Terminal (including WSL) | Shift+Enter works out of the box. In Windows Terminal, Alt+Enter toggles full screen. |
+| GNOME Terminal and other VTE terminals | Shift+Enter acts like Enter. Use Alt+Enter for a new line. |
+| Terminal on macOS | Under **Settings > Profiles > Keyboard**, turn on **Use Option as Meta key**. Use Option+Enter. |
+| tmux | Add `set -g extended-keys on` to `~/.tmux.conf`. |
 
-Use the key or setting for your terminal:
-
-- **GNOME Terminal and other VTE-based terminals.** Shift+Enter sends Enter. Use Alt+Enter instead.
-- **Terminal on macOS.** Turn on **Use Option as Meta key** under **Settings** > **Profiles** >
-  **Keyboard**. Use Option+Enter.
-- **tmux.** Add `set -g extended-keys on` to `~/.tmux.conf`.
-- **Windows Terminal over SSH.** If you use `ssh` to reach the computer that runs Vis, open **Settings** and select
-  **Open JSON file**. Add this entry to `actions`:
+- **Windows Terminal over SSH.** If you connect with `ssh`, add this entry to `actions` in
+  **Settings > Open JSON file**.
 
   ```json
   { "command": { "action": "sendInput", "input": "\u001b[13;2u" }, "keys": "shift+enter" }
@@ -56,11 +28,8 @@ Use the key or setting for your terminal:
 
 ## Run a command
 
-Press **Ctrl+X** to see the command groups. Press a group key to see its commands, then press a
-command key. For example, after **Ctrl+X**, press **s** for sessions and **n** for a new session.
-Vis hides some commands until you can use them. For example, the fork commands need a turn.
-
-If you know the name but not the key, press **Ctrl+X p** and type part of the name.
+Press **Ctrl+X**, a group key, then a command key. For example, **Ctrl+X s n** starts a session.
+**Ctrl+X p** searches commands by name. Vis hides unavailable commands. Forking needs a turn.
 
 | Keys | Group or command |
 |---|---|
@@ -76,19 +45,17 @@ If you know the name but not the key, press **Ctrl+X p** and type part of the na
 | Ctrl+X p | Open the command palette with every command, then type to filter |
 | Ctrl+X h | Show or hide the keyboard shortcuts |
 
-To close the group list without a command, press **Esc** or **Ctrl+G**.
+Close the groups with **Esc** or **Ctrl+G**.
 
 ### Keys from extensions
 
-Extensions can add keys to existing groups or to **Ctrl+X e**. For example, **Ctrl+X e r** can open
-a `Release` group, where the next key runs a release command. **Ctrl+X h** also lists the added keys.
+Extensions can add keys to existing groups or **Ctrl+X e**. For example, **Ctrl+X e r** can open a
+`Release` group for release commands. **Ctrl+X h** lists added keys.
 
-An extension key can run a chat command without changing your draft. If the key calls an extension
-function instead, Vis shows the result as a notice and adds no message to the transcript.
+Extension keys leave your draft intact. Function results appear as notices outside the transcript.
+Use a verb ID to replace a command’s key. The palette keeps the command.
 
-An extension can also move a command by its verb ID. The old key stops working, but the command
-stays in the palette. Within a group, an extension cannot bind **g** or a digit. If two keys
-conflict, Vis keeps the first and shows one notice.
+Groups reserve **g** and digits. If keys conflict, the first binding wins and Vis shows one notice.
 
 | Verb id | Default key | What it does |
 |---|---|---|
@@ -164,8 +131,8 @@ conflict, Vis keeps the first and shows one notice.
 
 ### Queued messages
 
-Press **Ctrl+X q e** to edit the queue. The line under the queue shows the keys. Press **Esc** to
-return to the prompt, or press any key outside the list to return and run its usual action.
+**Ctrl+X q e** opens the editor and shows its keys. An unlisted key returns to the prompt and runs
+its usual action.
 
 | Keys | What they do |
 |---|---|
@@ -190,14 +157,12 @@ return to the prompt, or press any key outside the list to return and run its us
 | Ctrl+X m f | Turn fast mode on or off for OpenAI Codex models |
 | Ctrl+X m t | Show or hide the thinking summary for Claude models |
 
-The footer's thinking label and **Thinking Summary** in the command palette also toggle the
-summary. Vis shows these controls only for models that support them. Turning off the summary hides
-the thinking text without changing how Claude thinks.
+Click the thinking label or choose **Thinking Summary** in the palette on supported models. Hiding
+the summary keeps Claude's thinking settings.
 
-With **Simplified thinking modes** on, **Ctrl+X m r** cycles through quick, balanced, and deep.
-For models that offer exact thinking levels, turn off **Simplified thinking modes** at the top of
-**Settings**. Then press **Ctrl+X m r** to list those levels. Other models still use the simplified
-levels. You can click the footer's reasoning label instead of pressing the shortcut.
+**Ctrl+X m r** or the footer's reasoning label cycles quick, balanced, and deep with **Simplified
+thinking modes** on. Turn it off at the top of **Settings** to list exact levels on supported
+models. Other models keep the simplified levels.
 
 ### Files, voice and search
 
@@ -215,16 +180,12 @@ levels. You can click the footer's reasoning label instead of pressing the short
 
 ## View pictures
 
-Each picture in a message has a row with its name, type, size, and an **Open externally** button.
-If your terminal supports previews, click the preview to enlarge a picture. kitty, Ghostty,
-WezTerm, Warp, and iTerm2 show previews. Other terminals show the same table without previews.
+Picture rows show name, type, size, and **Open externally**. In kitty, Ghostty, WezTerm, Warp, and
+iTerm2, click a preview to enlarge it.
 
-Press **Ctrl+X a v** to open the session's pictures in a viewer that fills most of the window.
-If your terminal does not support pictures, use **Ctrl+X a o** or **Open externally** to open
-the picture in your computer's picture app.
-
-Turn the mouse wheel to zoom at the pointer. The header shows the zoom, such as `250%`.
-Drag a zoomed picture or move it with the arrow keys.
+**Ctrl+X a v** opens a large viewer. Without terminal image support, use **Ctrl+X a o** or **Open
+externally**. Scroll to zoom at the pointer. The header shows the zoom, such as `250%`. Drag or use
+arrows to pan.
 
 | Keys | What they do |
 |---|---|
@@ -240,11 +201,8 @@ Drag a zoomed picture or move it with the arrow keys.
 
 ## Use an app
 
-An app is a screen that Vis or an extension attaches to a session. A review app, for example,
-lets you draft comments on lines and in threads, then send them together.
-
-Click the app's row in the transcript. With the keyboard, press **Ctrl+X a i**, select the app,
-and press Enter.
+Vis or an extension can attach an app to a session. A review app sends line and thread comments
+together. Click its transcript row or select it with **Ctrl+X a i**, then Enter.
 
 | Keys | What they do |
 |---|---|
@@ -259,49 +217,46 @@ and press Enter.
 
 ### Keys of an app
 
-An app can define keys, such as arrow keys in a game. The row above the status line lists each
-key and its label. When you press an app key, the status line shows its label. A check mark appears
-when the app has an answer. App keys stop working when the app closes.
+An app's keys and labels appear above the status line while it's open. Pressing one shows its label.
+A check mark means an answer arrived.
 
-If an app key takes over a standard key, press **Ctrl+X** first to use the standard action. The
-status line shows that shortcut for each action the app overrides. For example, `C-x s` means
-**Ctrl+X s** still sends the app.
+Prefix an overridden key with **Ctrl+X** to use the standard action. The status line shows the
+shortcut, such as `C-x s` to send.
 
-If the app defines no keys, the terminal assigns digits to tabs and letters from button labels to
-the other buttons. The hint bar lists these keys and labels. The open tab has a `•` marker.
-Unavailable buttons keep their rows.
+Without custom keys, Vis uses digits for tabs and letters from button labels. The hint bar lists
+them. `•` marks the open tab. Unavailable buttons stay visible.
 
-When the gateway saves a draft after Ctrl+S, the app shows `Saved · state N`. After s, the app
-shows `Sent` and the receipt ID. A closed or archived app is read-only. You can view it, but you
-cannot change or send it. Enter and s show `Closed: read only`.
-To build an app, read [Live views](live-views.md#apps).
+**Ctrl+S** shows `Saved · state N` after saving. **s** shows `Sent` with a receipt ID. Closed or
+archived apps are read-only. Enter and **s** show `Closed: read only`.
+
+[Build an app](live-views.md#apps)
 
 ## Use voice input
 
-Connect a microphone before you start Vis. On macOS, grant microphone access to your terminal or
-Vis when macOS asks. Press **Ctrl+X v v** to record, then press it again to add the transcript to
-your message.
+Connect a microphone before starting Vis. On macOS, grant microphone access to Vis or your terminal.
+Press **Ctrl+X v v** to record. Press it again to add the transcript to your draft.
 
-Vis tries the system audio input first. If capture fails on macOS, Vis looks for SoX and FFmpeg on `PATH`, in
-`/opt/homebrew/bin`, and in `/usr/local/bin`. If you have neither recorder, install SoX:
+Vis tries system capture first.
+
+| Platform | Fallback or fix |
+|---|---|
+| macOS | Vis looks for SoX and FFmpeg on `PATH`, in `/opt/homebrew/bin`, and in `/usr/local/bin`. Install one with the command below or `brew install ffmpeg`. |
+| Linux | Vis tries `pw-record` or `parec`. |
+| WSL2 | Vis needs a reachable WSLg audio server. |
 
 ```bash
 brew install sox
 ```
 
-Or run `brew install ffmpeg`. On Linux, Vis falls back to `pw-record` or `parec`. WSL2 requires a
-WSLg audio server that Vis can reach.
-
-To list the devices and recorder paths Vis finds, run:
+List detected devices and recorder paths.
 
 ```bash
 vis-agent tui --check-audio
 ```
 
-The check does not capture audio or test microphone access. If capture still fails on macOS with
-a recorder installed, check **System Settings > Sound > Input**. If macOS denies access, grant it
-under **Privacy & Security > Microphone**. Restart the terminal app if you connect or select a
-different microphone.
+The check lists devices and paths only. If capture still fails on macOS, check **System Settings >
+Sound > Input** and grant access under **Privacy & Security > Microphone**. Restart the terminal
+after changing microphones.
 
 ## Cancel or quit
 
@@ -310,12 +265,12 @@ different microphone.
 | Esc or Ctrl+G | Cancel the running turn, close a dialog, or clear your draft |
 | Ctrl+C | Clear your draft, cancel the running turn, or quit Vis |
 
-For what each key does to the turn and queue, read [Control a running session](sessions.md#control-a-running-session).
+[Turn and queue behavior](sessions.md#control-a-running-session)
 
 ## Use Background in the terminal
 
-Press **Ctrl+X b b** to open **Background** in a terminal at least 40 columns wide. The footer
-shows how many items are active. Hiding the list leaves them running.
+**Ctrl+X b b** opens **Background** at 40 columns or wider. The footer counts active items. Hiding
+the list leaves them running.
 
 | Keys | What they do |
 |---|---|
@@ -327,8 +282,7 @@ shows how many items are active. Hiding the list leaves them running.
 | Esc | Hide the list, or keep the items after Ctrl+X b s |
 | Ctrl+X b b | Hide the list |
 
-For the mouse controls and the desktop or phone app, read
-[Find and cancel a Task](sessions.md#find-and-cancel-a-task).
+[Mouse and Companion controls](sessions.md#find-and-cancel-a-task)
 
 ## Move through a session
 
@@ -341,21 +295,18 @@ For the mouse controls and the desktop or phone app, read
 | Ctrl+X Tab or Ctrl+X Shift+Tab | Fold or unfold every block that folds, such as thinking and tool calls |
 | Ctrl+X b z | Label every fold. Then press the letter of a label to fold or unfold it |
 
-Click **↓ messages** when it appears to jump to the latest message.
-
-On macOS, press Option for Alt. Some terminals need a setting for Option to work as Alt. For
-example, Terminal needs **Use Option as Meta key**.
+Click **↓ messages** to jump to the latest message. On macOS, Alt is Option. Terminal needs **Use
+Option as Meta key**.
 
 ## Move between areas
 
-Press **Ctrl+O** to cycle through Projects, the chat, and the side panel. Only the active area
-gets your keys. The others look dim. If only the chat is open, Ctrl+O does nothing.
+**Ctrl+O** cycles through Projects, chat, and the side panel. Dimmed areas ignore keys. With only
+chat open, focus stays there.
 
 ## In Projects
 
-Press **Ctrl+X b w** to open **Projects**. The keys act on the selected row when **Projects** has
-the focus. Open the sidebar menu with **?** or **Ctrl+H** to run any entry on that row. The menu
-is the same on every row. For mouse controls, read [In the terminal](sessions.md#in-the-terminal).
+Open **Projects** with **Ctrl+X b w**. Keys act on its selected row when focused. **?** or
+**Ctrl+H** opens the same sidebar menu on any row. [Mouse controls](sessions.md#in-the-terminal).
 
 | Keys | What they do |
 |---|---|
@@ -402,11 +353,11 @@ is the same on every row. For mouse controls, read [In the terminal](sessions.md
 | Ctrl+W | Delete the word before the cursor |
 | Ctrl+D | Delete the character after the cursor |
 
-To copy, select text in your terminal. Use your terminal's paste key to paste.
+Select text to copy. Paste with your terminal’s paste key.
 
 ## In the desktop or phone app
 
-Companion uses these message keys on a computer or a tablet with a keyboard.
+Companion supports these keys on computers and tablets with a keyboard.
 
 | Keys | What they do |
 |---|---|
@@ -415,13 +366,12 @@ Companion uses these message keys on a computer or a tablet with a keyboard.
 | Up | Show your previous message in this session. Press again to go further back |
 | Down | Go forward to a newer message, and then back to the text that you typed |
 
-Up recalls history at the first line of your draft. Down goes forward in history at the last
-line. Elsewhere, the arrows move the cursor. The app keeps your 20 newest messages, including
-`/goal` but excluding other commands such as `/reload` and messages from Council.
+Up recalls history from the first line and Down from the last. Elsewhere they move the cursor.
+History keeps 20 messages, including `/goal`. It skips other commands like `/reload` and Council
+messages.
 
-On a phone without a keyboard, use Return for a new line and the send button to send.
-
-Press **Ctrl+X**, even in the message box, to see the next keys at the bottom of the window.
+On a phone, Return adds a line and the send button sends. **Ctrl+X** lists keys at the bottom, even
+in the message box.
 
 | Keys | What they do |
 |---|---|
@@ -431,20 +381,17 @@ Press **Ctrl+X**, even in the message box, to see the next keys at the bottom of
 | Esc or Ctrl+G | Cancel the keys that you started |
 | / | Search your sessions when the cursor is not in a text field |
 
-The app offers only commands you can run now. For example, **Ctrl+X a a** needs an open message
-box. Companion does not have the terminal's group, session metrics, or picture commands. If
-text is selected in a field, **Ctrl+X** cuts it instead of starting a shortcut.
+Commands appear when available. **Ctrl+X a a** needs an open message box. Companion lacks group,
+session metrics, and picture commands. With text selected in a field, **Ctrl+X** cuts it.
 
-Click or tap a picture to enlarge it. To switch between pictures in the same message on a phone,
-swipe left or right.
+Click or tap a picture to enlarge it. Swipe left or right on a phone to browse pictures in the same
+message.
 
 | Keys | What they do |
 |---|---|
 | Left or Right | Show the previous or next picture |
 | Esc | Close the picture viewer |
 
-## See also
-
-- To manage sessions and their queues, read [Sessions](sessions.md).
-- To send your first task in a terminal, follow the [Quickstart](quickstart.md#in-the-terminal).
-- To report a shortcut that fails, read [Reporting a bug](reporting-bugs.md).
+- [Manage sessions and their queues](sessions.md)
+- [Send your first task in a terminal](quickstart.md#in-the-terminal)
+- [Report a shortcut that fails](reporting-bugs.md)

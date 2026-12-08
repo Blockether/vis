@@ -1,64 +1,41 @@
 # Process jail and network policy
 
-The process jail limits the permissions of the commands that Vis runs. It sets the files,
-environment variables, and network connections that a command can use. The jail is off by
-default. It confines managed processes, not trusted extension code.
-The [Python sandbox](python-sandbox.md) has its own permission checks.
-
-## When to use
-
-- **The agent runs code that you did not review, such as the tests of an unfamiliar repository.**
-  [Enable the jail](#enable-the-jail).
-- **Commands must not read secrets such as `.env` files.**
-  [Deny specific files](#deny-specific-files) and
-  [filter environment variables](#environment-filtering).
-- **Commands must reach only the hosts that you approve, or must only read from them.** Set
-  [network egress](#network-egress) rules, down to
-  [method, path, and port](#method-path-and-port-rules).
-- **A development server in the jail must accept connections.** Open
-  [inbound development ports](#inbound-development-ports).
-- **Tests start a local server or stop their own child processes.** Read
-  [Local servers and child processes](#local-servers-and-child-processes).
-- **You run Vis in your own sandbox, and that sandbox denies `/tmp`.**
-  [Set a task runtime directory](#run-vis-inside-your-own-sandbox).
-- **A command is blocked and you need to know why.**
-  [Diagnose the effective policy](#diagnose-the-effective-policy).
+The process jail limits file, environment, and network access for managed commands. It defaults to
+off. The [Python sandbox](python-sandbox.md) has its own checks.
 
 ## Enable the jail
 
-On a [supported host](#platform-enforcement), turn on the jail:
+Set `jail.enabled` on a [supported host](#platform-enforcement).
 
 ```yaml
 jail:
   enabled: true
 ```
 
-After a security edit, run `/reload`. Each active session uses the policy on its next message.
-In `session["access"]`, the agent sees `is_jailed`, the deny rules, the network rules, and
-`changes_require`. In `session["workspace"]["filesystem_roots"]`, it sees one row for each root,
-such as `library_path = ~/library (read) — Shared code.`: the Python name, the path, `(read)` for a
-read-only root, and the description.
+After edits, run `/reload`. Active sessions apply changes on the next message.
 
-To remove `bash(...)`, set `toggles.bash: false`. Other managed processes keep the same policy.
+| Inspect or set | Effect |
+| --- | --- |
+| `session["access"]` | `is_jailed`, deny rules, network rules, and `changes_require` |
+| `session["workspace"]["filesystem_roots"]` | Python name, path, `(read)` for read-only access, and description, e.g. `library_path = ~/library (read) — Shared code.` |
+| `toggles.bash: false` | Removes `bash(...)`. Other managed processes keep the same policy. |
 
 ## What the jail confines
 
 | Execution path | Enforcement |
-|---|---|
-| `bash(...)` and its child processes | OS jail and gateway egress policy |
-| `py3` | With the jail on, CPython guards for files, processes, and sockets. HTTP uses the gateway policy. |
-| Python extension code and its ordinary `subprocess` calls | Trusted host code outside the jail |
+| --- | --- |
+| `bash(...)` and its children | OS jail and gateway egress policy |
+| `py3` | When enabled, CPython guards for files, processes, and sockets. HTTP uses gateway policy. |
+| Trusted Python extensions and ordinary `subprocess` calls | Host code outside this jail. Review extensions like build scripts. |
 
-Review project extension files like build scripts because Vis runs them as plugins. An extension
-can start a jailed child with `Bash(command, is_jailed=True)`. Vis reads the merged configuration
-when it starts each child. Use `ext.grant(...)` for fixed paths such as a JDK or package cache.
-Only that extension's jailed children get the paths. See [Toolchain grants](extension-api.md#toolchain-grants).
+Extensions can start `Bash(command, is_jailed=True)`. Each child gets the merged policy at launch.
+[`ext.grant(...)`](extension-api.md#toolchain-grants) adds fixed paths such as JDKs or caches only
+to that extension's jailed children.
 
 ## Filesystem access
 
-Jailed processes can write in the session root and temporary directories. To add a directory,
-such as a sibling repository, declare it in `filesystem.roots` and add its ID to
-`jail.filesystem.allow`:
+Jailed commands can write to the session root and temp directories. Declare extra roots in
+`filesystem.roots` and add their IDs to `jail.filesystem.allow`.
 
 ```yaml
 filesystem:
@@ -81,64 +58,58 @@ jail:
     allow: [sibling, reference, datasets]
 ```
 
-Use an absolute or home-relative path. An allowed root keeps its declared `access`. Jailed children
-cannot reach unlisted roots except for [runtime grants](#runtime-grants), [tool caches](#tool-caches),
-and the Vis state directory.
+Use absolute or home-relative paths. Allowed roots keep their `access`. Other roots are blocked
+except for [runtime grants](#runtime-grants), [tool caches](#tool-caches), and Vis state.
 
-For a path that exists only on some hosts, use `when.os`, `when.exists`, or `optional: true`.
-You can leave its ID in `allow` when the entry does not apply. Unknown IDs are errors.
-With `search: false`, `grep` skips the root by default but can still search it by path.
-
-Vis grants read and write access to its state directory and skips it in default searches.
-The directory is `~/.vis` unless you set `VIS_HOME`. With a separate `VIS_HOME`, Vis does not
-also grant access to `~/.vis`. Declare the state directory only to change its access.
+| Setting | Effect |
+| --- | --- |
+| `when.os`, `when.exists`, `optional: true` | Allow roots that exist only on some hosts. Their IDs can stay in `allow` when absent. Unknown IDs raise errors. |
+| `search: false` | `grep` skips the root by default. Search it by path. |
+| `VIS_HOME` | State directory, read-write and skipped in default searches. Defaults to `~/.vis`. An override grants only the new directory. Declare it to change its access. |
 
 ### Tool caches
 
-With the jail on, Vis grants the package and toolchain caches that exist on the host. A jailed
-build can then use the packages that it downloaded before. You do not declare these directories.
+Vis grants existing caches automatically. It reads overrides from the gateway environment. Caches
+are writable except rustup and skipped in default searches.
 
 | Tool | Directory | Override |
 | --- | --- | --- |
 | npm | `~/.npm`, or `%LOCALAPPDATA%\npm-cache` on Windows | `npm_config_cache` |
 | pnpm | `~/Library/pnpm/store`, `~/.local/share/pnpm/store`, or `%LOCALAPPDATA%\pnpm\store` | `npm_config_store_dir`, `PNPM_STORE_DIR` |
-| Yarn | The Yarn cache folder of the platform and `~/.yarn/berry/cache` | `YARN_CACHE_FOLDER` |
+| Yarn | Platform cache and `~/.yarn/berry/cache` | `YARN_CACHE_FOLDER` |
 | Bun | `~/.bun/install/cache` | `BUN_INSTALL_CACHE_DIR`, `BUN_INSTALL` |
-| Deno | `~/.deno` and the Deno cache folder of the platform | `DENO_DIR` |
+| Deno | `~/.deno` and platform cache | `DENO_DIR` |
 | uv | `~/.cache/uv`, or `%LOCALAPPDATA%\uv\cache` on Windows | `UV_CACHE_DIR` |
-| pip | The pip cache folder of the platform | `PIP_CACHE_DIR` |
+| pip | Platform pip cache | `PIP_CACHE_DIR` |
 | Cargo | `~/.cargo/registry` and `~/.cargo/git` | `CARGO_HOME` |
-| rustup | `~/.rustup`, read-only | `RUSTUP_HOME` |
+| rustup | `~/.rustup` (read-only) | `RUSTUP_HOME` |
 | Go | `~/go/pkg/mod` | `GOMODCACHE`, `GOPATH` |
 | Maven | `~/.m2/repository` | |
 | Gradle | `~/.gradle/caches` | `GRADLE_USER_HOME` |
 
-The platform cache folder is `~/Library/Caches` on macOS, `XDG_CACHE_HOME` or `~/.cache` on
-Linux, and `%LOCALAPPDATA%` on Windows. Vis reads the overrides from the environment of the gateway.
-Each cache is read-write except `~/.rustup`, and default searches skip it.
+| Platform | Cache base |
+| --- | --- |
+| macOS | `~/Library/Caches` |
+| Linux | `XDG_CACHE_HOME` or `~/.cache` |
+| Windows | `%LOCALAPPDATA%` |
 
-To remove one cache, cover it with `jail.filesystem.deny_read` or `jail.filesystem.deny_write`.
-To remove all of them, set `jail.filesystem.tool_caches: false`. A declared root keeps its own
-access when it contains a cache.
+Block cache access with `jail.filesystem.deny_read` or `jail.filesystem.deny_write`. Turn off all
+automatic grants with `jail.filesystem.tool_caches: false`. Declared roots keep their access.
 
 ### Runtime grants
 
-Vis gives jailed processes read-only access to these host files:
+Jailed processes can read global Git config and includes: `~/.gitconfig`, `~/.config/git/config`,
+`~/.config/git/ignore`, and `~/.config/git/attributes`. Vis respects `XDG_CONFIG_HOME` and
+`GIT_CONFIG_GLOBAL`. Git credential files stay private.
 
-- **The global Git configuration.** To let `git` work in the jail, Vis grants `~/.gitconfig`,
-  `~/.config/git/config`, `~/.config/git/ignore`, `~/.config/git/attributes`, and their `include`
-  files. Vis respects `XDG_CONFIG_HOME` and `GIT_CONFIG_GLOBAL`. This grant does not give access to Git credential files.
+Runtime grants have no Python name. They stay out of default searches and
+`session["workspace"]["filesystem_roots"]` and add no access for Python file tools. Explicit roots
+keep their settings. Deny rules win.
 
-These entries are not in `session["workspace"]["filesystem_roots"]`, because default searches
-skip them and they have no Python name. They do not widen access for Python filesystem tools. Explicit roots keep their access and search settings, and deny rules take precedence. After
-a host toolchain change, run `/reload` to update an existing session.
-
-Environment overrides do not grant access. Add an explicit grant for a toolchain outside the
-allowed roots.
+After toolchain changes, run `/reload`. For toolchains outside allowed roots, grant the paths
+explicitly. Environment overrides alone give no access.
 
 ### Deny specific files
-
-To block files even in allowed roots, set `jail.filesystem.deny_read` and `jail.filesystem.deny_write`:
 
 ```yaml
 jail:
@@ -153,35 +124,29 @@ jail:
       - deploy/production
 ```
 
-Use an absolute path, a home-relative path, or a path relative to the session root. `*` matches
-within one path segment, and `**` crosses directories. A directory rule covers its contents.
-`deny_read` blocks reads and writes. `deny_write` blocks only writes.
+`jail.filesystem.deny_read` blocks reads and writes. `jail.filesystem.deny_write` blocks writes
+only. Use absolute, home-relative, or session-relative paths. `*` stays within a segment, `**`
+crosses directories, and directory rules cover contents.
 
-Vis resolves symlinks and normalizes paths before it applies deny rules. A denied file stays
-blocked through a different root, a relative path, or a symlink. Deny rules override allow lists,
-the session root, and runtime grants.
+Vis normalizes paths and resolves symlinks. Denies win over allowed roots, the session root, and
+runtime grants. One denied path blocks the whole call in tools like `ls`, `grep`, and `py3`, or
+in managed children.
 
-Host tools such as `ls` and `grep`, `py3`, and managed children apply the rules. If a call includes
-one denied path, Vis rejects the entire call. For files that appear after the session starts, enforcement
-depends on the platform:
-
-| Platform | Child processes |
+| Enforcement | New files |
 | --- | --- |
-| macOS | Deny rules also cover new files. |
-| Linux | bubblewrap mounts block files that matched at session start. Vis tools still block all paths that match a rule. |
+| macOS | Deny rules cover new files. |
+| Linux | bubblewrap mounts cover matches at session start. Vis tools enforce every matching rule. |
+| Jail off | Vis tools still enforce denies. Bash and `py3` can open denied paths. |
 
-Keep `jail.enabled` on if you need to enforce a deny rule against code that Vis starts. With the
-jail off, Vis tools still reject denied paths, but Bash and `py3` can open them.
+### Environment filtering
 
-## Environment filtering
+| Jail | Child environment |
+| --- | --- |
+| On | Nonsecret defaults (`PATH`, `HOME`, `LANG`, `TERM`, `TZ`, `TMPDIR`), project values (`.env`, `.env.local`, top-level `environment:`), and session proxy and CA variables |
+| Off | Host environment with project overrides |
 
-With the jail on, a child gets only these variables:
-
-- Nonsecret defaults such as `PATH`, `HOME`, `LANG`, `TERM`, `TZ`, and `TMPDIR`.
-- Project values from `.env`, `.env.local`, and the top-level `environment:` block.
-- The session's proxy and CA variables.
-
-To pass a variable that a command needs, declare it at the top level:
+Vis always drops inherited variables that could run code before jail setup. Declare needed values
+such as `NODE_OPTIONS` in [`environment:`](configuration.md#environment) or `.env`.
 
 ```yaml
 environment:
@@ -189,25 +154,17 @@ environment:
   BUILD_TOKEN: {keychain: vis-build}
 ```
 
-With the jail off, children inherit the host environment and project values override it. Vis
-always drops variables that can run code before the jail starts. For example, children never
-inherit `NODE_OPTIONS` from the process that started Vis. If your project needs it, declare
-`NODE_OPTIONS` under `environment:` or in `.env`. See [Environment](configuration.md#environment)
-for the list of variables.
-
 ## Network egress
 
-The gateway proxy handles HTTP, HTTPS, and proxy-aware TCP for jailed processes. The proxy
-authenticates the session, resolves the host, applies the session policy, and connects to the
-validated address.
+Jailed HTTP, HTTPS, and proxy-aware TCP use the gateway proxy. It authenticates the session,
+resolves the host, checks policy, and connects to the validated address.
 
-Without `jail.network`, the proxy allows public destinations. These rules still apply:
-
-- Link-local, cloud metadata, wildcard, and multicast addresses stay blocked.
-- Private IPv4 ranges, CGNAT, and IPv6 ULA need `allow_private: true`.
-- Loopback services remain available except on gateway control and proxy ports.
-
-Use `allowed_domains` to list approved domains and `denied_domains` to block domains:
+| Destination without `jail.network` | Policy |
+| --- | --- |
+| Public | Allowed |
+| Link-local, cloud metadata, wildcard, or multicast | Blocked |
+| Private IPv4, CGNAT, or IPv6 ULA | Requires `allow_private: true` |
+| Loopback | Allowed except gateway control and proxy ports |
 
 ```yaml
 jail:
@@ -221,13 +178,11 @@ jail:
     allow_private: false
 ```
 
-Wildcard entries match names. Deny rules win and also block the addresses a denied host resolves
-to. Use `exclude_domains` to skip TLS inspection for clients that pin certificates. The proxy
-still checks hosts, ports, and SSRF rules.
+Wildcards in `allowed_domains` and `denied_domains` match names. Denies win and block the resolved
+addresses too. Use `exclude_domains` to skip TLS inspection for certificate pinning. Hosts, ports,
+and SSRF checks still apply.
 
 ### Method, path, and port rules
-
-To restrict a host by HTTP method, path, or destination port, add a rule:
 
 ```yaml
 jail:
@@ -246,33 +201,25 @@ jail:
 
 | `access` | Allowed HTTP methods |
 | --- | --- |
-| `read-only` | `GET`, `HEAD`, and `OPTIONS` |
+| `read-only` | `GET`, `HEAD`, `OPTIONS` |
 | `full` | All |
 | `none` | None |
 
-Use `methods` for an explicit method list and `allow` for exceptions by method and path. `ports`
-applies to HTTP CONNECT, SOCKS, and ordinary HTTP.
+Use `methods` for an explicit list, `allow` for method and path exceptions, and `ports` for HTTP
+CONNECT, SOCKS, and HTTP.
 
-For HTTPS inspection, common HTTP clients get CA environment variables that name a temporary
-session CA. Raw TCP uses SOCKS5 on the same proxy port. The
-proxy checks the host and port but not HTTP methods or paths. If a program ignores proxy variables,
-like `ssh`, configure the proxy in that program.
-
-Some HTTP clients omit proxy credentials. Each Python worker gets its own
-proxy port for that reason. The port stays assigned until the gateway stops, even if the session
-ends. After 256 ports, new Python workers use the shared proxy. Clients that omit credentials then
-get a 407 error until you restart the gateway.
-
-When the gateway stops, it ends the jailed programs it started. On macOS, that includes processes
-that left their parent, such as a server a script started in the background. After a crash, the
-next gateway start ends these programs.
+| Client or event | Proxy and cleanup |
+| --- | --- |
+| Common HTTPS clients | Environment variables point to a temporary session CA for inspection. |
+| Raw TCP | SOCKS5 on the same proxy port checks hosts and ports only. Configure it explicitly in tools like `ssh` that ignore proxy variables. |
+| Python clients without credentials | One port per worker stays assigned until gateway shutdown, even after session end. After 256 ports, new workers use the shared proxy and unauthenticated clients get HTTP 407. Restart the gateway to free ports. |
+| Gateway shutdown | Stops jailed commands it started. On macOS, this includes detached children. After a crash, the next start cleans them up. |
 
 ### Inbound development ports
 
-On Linux, the child has its own network namespace. The host can reach only listed ports. On
-macOS, the child shares the host network stack. The host can already reach loopback listeners
-such as `localhost:5273`. To let the host connect on Linux or let other hosts connect on macOS,
-list the port in `jail.network.inbound_ports`:
+Set `jail.network.inbound_ports` to allow host access to a jailed listener on Linux, or access from
+other hosts on macOS. macOS shares the host stack, so the host can already reach loopback listeners
+such as `localhost:5273`.
 
 ```yaml
 jail:
@@ -283,85 +230,68 @@ jail:
 
 ### Local servers and child processes
 
-On Linux, a server and client in the same jailed command can connect directly over loopback. A
-service on the host's loopback interface needs the proxy because each command has its own network
-namespace.
+| Host | Loopback |
+| --- | --- |
+| Linux | Each command has its own network namespace. A server and client in the same command can connect directly. Host loopback needs the proxy. The host can reach only listed inbound ports. |
+| macOS | Direct access needs a proxy policy that allows loopback at command start. Omit `allowed_domains` or include both `localhost` and `127.0.0.1`. A deny, rule, or project filter on either sends traffic through the proxy. Direct access can reach `::1` or local LAN or VPN addresses, with other hosts blocked. |
+| Windows | No supported process jail. |
 
-On macOS, direct loopback needs a proxy policy that allows loopback when the command starts.
-Either omit `allowed_domains` or include both `localhost` and `127.0.0.1`. If a denied domain,
-rule, or project network filter limits either name, the command uses the proxy instead.
+All gateway control and session proxy ports are blocked direct and proxied, even for local gateways
+started later.
 
-The macOS jail cannot separate loopback from the host's other addresses. Direct connections may
-therefore reach `::1` or a service that listens only on this computer's LAN or VPN address. Other
-computers stay blocked.
-
-Vis blocks all gateway control and session proxy ports, including those for other local gateways
-that start later. The block covers both direct and proxied connections. Windows has no supported
-process jail.
-
-A jailed command can signal processes it started and their descendants, not other processes.
-On Linux, that limit needs kernel 6.12 or later (Landlock ABI 6). On older kernels, the command
-can signal all your user's processes. The gateway logs a warning on startup.
-
-On macOS, `ps` does not run in the jail. To check a process you started, use `kill -0 <pid>`.
+Jailed commands can signal only the processes they start and their descendants. Linux needs kernel
+6.12 (Landlock ABI 6) or newer. On older kernels, commands can signal all your user's processes, and
+the gateway warns on startup. On macOS, use `kill -0 <pid>` to check a child because `ps` cannot run
+in the jail.
 
 ### Project network filters
 
-A trusted Python extension can register `network_filters` for HTTP requests, responses, and SOCKS
-connections. A filter exception denies the request. `/net-probe` checks host policy and registered
-filters without opening a socket. In `py3`, `network_filter(...)` and `network_probe(...)` test
-session-local filters without changing gateway policy. See [Registration](extension-api.md#registration).
+Trusted extensions can register [`network_filters`](extension-api.md#registration) for HTTP requests
+and responses and SOCKS connections. Filter exceptions deny requests. `/net-probe` checks host
+policy and filters without a socket. In `py3`, `network_filter(...)` and `network_probe(...)` test
+session filters without changing gateway policy.
 
 ## Platform enforcement
 
-| Host | Enforcer | Requirement |
-|---|---|---|
-| macOS | Seatbelt through `libvisjail.dylib` | Bundled with the Vis Python runtime |
-| Linux and WSL2 | Embedded bubblewrap through `libvisjail.so` | Bundled with the Vis Python runtime |
-| WSL1 and other systems | No supported OS process jail | Use a supported host for kernel confinement |
+| Host | Enforcer |
+| --- | --- |
+| macOS | Seatbelt via `libvisjail.dylib` |
+| Linux and WSL2 | Embedded bubblewrap via `libvisjail.so` |
+| WSL1 and other systems | Use a supported host for kernel confinement. |
 
-Vis loads the library beside `libvispython`. It applies Seatbelt or bubblewrap before the child
-starts. You do not need a system package, helper executable, or `PATH` entry.
+The Python runtime bundles the library next to `libvispython`. Vis applies it before child startup
+without a system package, helper executable, or `PATH` entry. With the jail on, Vis refuses to start
+a child if enforcement fails or its session policy is unknown.
 
-On Linux, a filtered proxy policy puts the child in a private network namespace with no route.
-If the proxy fails, the child loses network access rather than connecting directly. With the
-jail enabled, Vis refuses to start the child if it cannot enforce the jail or lacks a known
-session policy.
+On Linux, filtered proxy policy uses a private network namespace without routes. A proxy failure
+cuts network access.
 
 ## Run Vis inside your own sandbox
 
-By default, Vis puts temporary files and each Python worker's control socket in the system temp
-directory, usually `/tmp`. If an evaluation runner or container blocks `/tmp`, set
-`VIS_RUNTIME_DIR` to a directory in the task:
+Vis puts temp files and Python control sockets in system temp, usually `/tmp`. Set
+`VIS_RUNTIME_DIR` if that path is blocked.
 
 ```bash
 mkdir -m 700 "$TASK/runtime"
 VIS_RUNTIME_DIR="$TASK/runtime" HOME="$TASK/home" vis-agent -p "Fix the failing test"
 ```
 
-An engine started with the Python SDK's `Client.stdio()` inherits the SDK process's environment,
-including `VIS_RUNTIME_DIR`. Vis refuses to start and reports the cause if the directory fails any of
-these checks. It does not fall back to `/tmp`.
+SDK `Client.stdio()` inherits `VIS_RUNTIME_DIR` and other environment variables. Use an existing
+absolute directory without symlinks, writable only by you. On macOS use `/private/tmp` in place of
+`/tmp`. A failed check stops startup and reports the cause.
 
-- Use an absolute path to an existing directory.
-- Use a path without symlinks. On macOS, use `/private/tmp`, not `/tmp`.
-- Make sure only you can write to the directory.
-
-Inside `VIS_RUNTIME_DIR`, Vis makes a private `tmp` directory with mode 700 and keeps it. Session
-commands get that directory as `TMPDIR`. Vis also makes a private directory with mode 700 for
-each Python worker. It removes that directory once the worker connects or if startup fails.
-
-Other files in `VIS_RUNTIME_DIR` stay in place. Logs and other worker state stay under `HOME`.
-Host tools such as `git` and `uv` keep the environment you give Vis. Set `TMPDIR` for them separately.
-
-A socket path can use at most 102 bytes. If the full path is longer, Vis tries a path relative
-to its working directory. With a long path, start Vis in the directory that `-Duser.dir` names, or
-leave `-Duser.dir` unset. If the relative path is still too long, use a shorter directory so the
-worker can start.
+| Path or limit | Behavior |
+| --- | --- |
+| `VIS_RUNTIME_DIR/tmp` | Private directory, mode 700. Vis keeps it and sets `TMPDIR` for session commands. |
+| Python worker directory | Private, mode 700. Removed on connection or startup failure. |
+| Other files | Stay in place. Logs and other worker state stay under `HOME`. |
+| Host tools like `git` and `uv` | Keep their environment. Set their `TMPDIR` separately. |
+| Socket path | Up to 102 bytes. Vis tries a path relative to its working directory if the full path is too long. Use a shorter directory if the relative path still exceeds the limit. |
 
 ## Executables and the credential store
 
-To block named executables in jailed children, use `jail.deny_exec`:
+Use `jail.deny_exec` to block named executables. Use file and network rules to restrict the
+operations themselves.
 
 ```yaml
 jail:
@@ -369,11 +299,8 @@ jail:
   deny_exec: [curl, wget]
 ```
 
-Blocking an executable does not block the operation. Use filesystem and network rules to restrict
-what commands can do.
-
-By default, jailed children cannot reach the OS credential store. Tools like `gh` and `git`
-credential helpers cannot get credentials from it. To grant access, set:
+Jailed children such as `gh` and Git credential helpers cannot reach the OS credential store by
+default. To grant access, set `jail.keychain: true`.
 
 ```yaml
 jail:
@@ -381,27 +308,21 @@ jail:
   keychain: true
 ```
 
-On macOS, the setting grants Keychain services and read access to the system and user keychain
-databases. On Linux, it exposes the session D-Bus so the Secret Service can respond. For example,
-the service can come from GNOME Keyring or KWallet.
+| Host | Access |
+| --- | --- |
+| macOS | Keychain services and read access to system and user keychain databases |
+| Linux | Session D-Bus for Secret Service, e.g. GNOME Keyring or KWallet |
 
 ## Diagnose the effective policy
 
-1. Inspect `session["access"]` rather than the YAML alone. The effective deny rules are in
-   `session["access"]["filesystem"]["deny_read"]` and `["deny_write"]`. The map omits empty rule
-   lists and default network settings.
-2. If you edited the configuration, run `/reload`. Send a message in each session that needs the
-   new policy.
-3. To check an egress decision, run `/net-probe METHOD URL` or `/net-probe host:port`.
-4. If startup reports a missing enforcer, check the selected Python runtime for your platform's
-   `libvisjail` library.
+1. Check `session["access"]["filesystem"]["deny_read"]` and `["deny_write"]`. The map omits empty
+   rules and default network settings.
+2. After editing `vis.yml`, run `/reload` and send a message in each session. Vis resolves paths
+   and symlinks when building the session environment. The snapshot can reflect live root changes.
+   To widen access after a YAML edit, reload.
+3. Check egress with `/net-probe METHOD URL` or `/net-probe host:port`.
+4. If the enforcer is missing, check the selected Python runtime for your platform's `libvisjail`
+   library.
 
-Vis resolves paths and symlinks when it builds the session environment. The policy snapshot can
-reflect changes to live filesystem roots. An edit to `vis.yml` does not widen existing access until
-`/reload`.
-
-## See also
-
-- To look up `filesystem`, `jail`, `environment`, and toggle keys, see [Configuration](configuration.md).
-- To check which permissions apply in Python, read [Python sandbox](python-sandbox.md).
-- To connect clients and configure authentication, read [Running a gateway](gateway-service.md).
+- [Configuration keys](configuration.md)
+- [Client connections and authentication](gateway-service.md)

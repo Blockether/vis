@@ -1,27 +1,17 @@
 # Python SDK basics
 
-The Vis Python SDK lets you embed a private agent in your program or connect to a session on a
-gateway.
-Scripts and extensions use the same operation names and result types.
+The Python SDK runs a private Vis agent or connects to a gateway. Scripts and extensions share
+operation names and result types.
 
-## When to use
+- [Python API reference](https://vis.blockether.com/python-sdk-api/) (classes, methods, signatures,
+  and annotations from `main`, sometimes ahead of PyPI)
+- [OpenAPI for other languages](index.md#build-in-any-language)
 
-- **Your program needs a private agent.** [Let your program own a private agent](#let-your-program-own-a-private-agent).
-- **Your program needs a checked result, not prose.** [Get a validated result](#get-a-validated-result).
-- **Your program must use a running gateway.** [Connect to a gateway and run a task](#connect-to-a-gateway-and-run-a-task).
-- **Your program already has an event loop.** [Use the async SDK](#use-the-async-sdk).
-- **The agent needs a function from your program.** [Give the agent your functions](#give-the-agent-your-functions).
-
-For a program in another language, use the [OpenAPI document](index.md#build-in-any-language).
-
-For classes, methods, signatures and type annotations, read the
-[generated Python SDK API reference](https://vis.blockether.com/python-sdk-api/). The reference
-follows `main`, so it can show APIs that the newest PyPI release does not have. Import response
-types from `blockether.vis.types` to annotate the data that your program reads.
+Import response types from `blockether.vis.types`.
 
 ## Install the SDK
 
-Use Python 3.12 or newer on Linux or macOS:
+Use Python 3.12 or newer on Linux or macOS.
 
 ```bash
 python3 -m venv .venv
@@ -29,19 +19,15 @@ python3 -m venv .venv
 python -m pip install --upgrade 'vis-agent>=0.8.0'
 ```
 
-A script that connects to a gateway needs only the Python package. Model calls can cost money.
-Before you run a task that calls a model, configure a [provider and model](configuration.md). Set the
-[access policy](jail.md) before the agent reads files.
+Gateway clients need only the package. Configure a [provider and model](configuration.md) before
+paid model calls and an [access policy](jail.md) before file reads.
 
 ### The first start of a private agent
 
-If no installed engine matches the SDK, the SDK downloads the matching release to `~/.vis/sdk`
-and checks its release checksums. The downloaded engine uses about 420 MB of disk space. To disable the download, set
-`VIS_NO_AUTO_INSTALL=1`. To download before the script runs, [install the engine from Python](configuration-api.md#install-the-engine-from-python).
-
-The engine prepares Python extensions on first start. The `startup_timeout` defaults to 120 seconds.
-If startup exceeds that timeout, the SDK raises `errors.VisTimeout`. Set a longer `startup_timeout`
-on `Client.stdio()` if needed.
+| First start | What happens |
+| --- | --- |
+| Missing engine | The SDK downloads the matching release to `~/.vis/sdk` and verifies its checksums. Allow about 420 MB. Set `VIS_NO_AUTO_INSTALL=1` to skip, or [install it in advance](configuration-api.md#install-the-engine-from-python). |
+| Extension setup | The engine prepares Python extensions. The SDK raises `errors.VisTimeout` if startup exceeds `startup_timeout` (default 120 seconds). Increase it on `Client.stdio()`. |
 
 ## Let your program own a private agent
 
@@ -64,10 +50,10 @@ if __name__ == "__main__":
     main()
 ```
 
-`Agent()` starts an engine without an HTTP listener when you enter the context. Exiting stops the
-engine but does not undo file changes.
+Entering the `Agent()` context starts an engine without an HTTP listener. Exiting stops it and keeps
+file changes.
 
-In a program with an event loop, use `AsyncAgent`:
+Use `AsyncAgent` in an event loop.
 
 ```python
 from blockether.vis import AsyncAgent
@@ -82,8 +68,8 @@ async def summarize():
 
 ### Get a validated result
 
-Pass a Pydantic model as `response_model` to validate the answer before Vis returns it. See
-[Handle invalid answers](#handle-invalid-answers) if Vis runs out of retries.
+Pass a Pydantic model as `response_model` to validate the answer before it returns.
+[Handle validation errors](#handle-invalid-answers).
 
 ```python
 # structured_quote.py
@@ -115,12 +101,11 @@ if __name__ == "__main__":
     main()
 ```
 
-With `AsyncAgent`, use `await agent.run(request, response_model=Quote)`.
+With `AsyncAgent`, call `await agent.run(request, response_model=Quote)`.
 
 ### Give the agent your functions
 
-Pass an `Extension` in `extensions` so the agent can call its tools. Each function runs in your
-process and can use your Python objects.
+An `Extension` in `extensions` exposes tools that run in your process and can use your objects.
 
 ```python
 # delivery_task.py
@@ -184,25 +169,22 @@ if __name__ == "__main__":
     main()
 ```
 
-With `AsyncAgent`, pass the same declaration to `AsyncAgent(extensions=[extension])`.
-Use `await agent.run(...)` and `await agent.session` to get the result and session.
+In `AsyncAgent(extensions=[extension])`, use `await agent.run(...)` and `await agent.session`.
 
 ### Refuse a tool call from your application
 
-On the extension that you pass to `Agent`, add `@ext.hook(when="before", op=...)`. Return
-`hooks.block(reason)` to refuse the call. See [Op hooks](extension-api.md#op-hooks) for the
-callback format.
+Add [`@ext.hook(when="before", op=...)`](extension-api.md#op-hooks) to the agent's extension. Return
+`hooks.block(reason)`.
 
 ### Handle invalid answers
 
-If the answer still fails validation after `max_corrections` retries, Vis raises
-`errors.StructuredOutputError`. Catch the error and inspect it before you retry. Another retry
-can cost more model tokens.
+After `max_corrections` failed retries, catch and inspect `errors.StructuredOutputError`. Retrying
+can cost model tokens.
 
 ## Connect to a gateway and run a task
 
-Set `VIS_GATEWAY_URL`, `VIS_GATEWAY_TOKEN`, and `VIS_PROJECT_ROOT` in the process environment.
-Keep the token out of source code. Use a project path on the gateway machine.
+Set environment variables `VIS_GATEWAY_URL`, `VIS_GATEWAY_TOKEN`, and `VIS_PROJECT_ROOT`. Use a
+gateway path and keep the token out of code.
 
 ```python
 # gateway_task.py
@@ -231,9 +213,9 @@ if __name__ == "__main__":
     main()
 ```
 
-The client releases its connection on exit. It does not stop the gateway.
+Context exit disconnects the client and leaves the gateway running.
 
-To run the same task from a coroutine, replace `Client` and `Agent` with `AsyncClient` and `AsyncAgent`:
+For a coroutine, use `AsyncClient` and `AsyncAgent`.
 
 ```python
 import os
@@ -252,19 +234,21 @@ async def main():
 
 ### Share one local gateway between your programs
 
-`Client.local(name="release-review")` starts or reuses a local SDK gateway. The `name` identifies
-state and other data the gateway stores for the client. Call `client.shutdown()` only when no
-other program needs that gateway. For a private engine, use `Client.stdio(root=".")` instead.
-
-`Client.gateway`, `Client.local`, and `Client.stdio` accept a `timeout` in seconds. The default is 30.
-`Client.gateway(url, name=...)` and `AsyncClient.gateway(url, name=...)` set the SDK owner name.
-Calls such as `state.set` use that name when no extension owns the call.
+| Call or option | Effect |
+| --- | --- |
+| `Client.local(name="release-review")` | Starts or reuses a local SDK gateway. The name identifies stored client state and data. |
+| `client.shutdown()` | Stops the shared gateway. Call only once all programs are done. |
+| `Client.stdio(root=".")` | Starts a private engine. |
+| `timeout` on `Client.gateway`, `Client.local`, or `Client.stdio` | Seconds. Default 30. |
+| `Client.gateway(url, name=...)` or `AsyncClient.gateway(url, name=...)` | Sets the SDK owner for calls such as `state.set` when no extension owns them. |
 
 ## List sessions and follow events
 
-In a connected client, `Session.list(limit=10)` returns `sessions` and `next_cursor`. Open a saved
-session with `Session.get(id)`. Pass `session=` for one operation or set the default with
-`client.bind(session=session)`.
+| Call | Effect |
+| --- | --- |
+| `Session.list(limit=10)` | Returns `sessions` and `next_cursor` on a connected client. |
+| `Session.get(id)` | Opens a saved session. |
+| `session=` or `client.bind(session=session)` | Selects a session for one call or sets the default. |
 
 ```python
 from blockether.vis import Client, Session, fs
@@ -277,13 +261,12 @@ with Client.local() as client:
         print(fs.exists("TODO.md"))
 ```
 
-An operation that needs a client raises `errors.NotBound` without one. A session operation raises
-`errors.NoSession` without a session. Use an entity only with its own client.
+Use entities with their own client. Missing bindings raise `errors.NotBound` for a client or
+`errors.NoSession` for a session. [Inspect turns and follow events](sessions-api.md).
 
 ## Use the async SDK
 
-Use `AsyncClient` with `blockether.vis.aio`, not the sync API. Await I/O operations and read
-streams with `async for`. Use `AsyncAgent` where synchronous code uses `Agent`.
+Use `AsyncClient` with `blockether.vis.aio`. Await I/O and read streams with `async for`.
 
 ```python
 import asyncio
@@ -297,9 +280,3 @@ async def main():
 
 asyncio.run(main())
 ```
-
-## See also
-
-- To find sessions, inspect turns, or follow events, read [Sessions API](sessions-api.md).
-- To declare tools and callbacks, read [Extension API](extension-api.md).
-- To build a client in another language, read [Build in any language](index.md#build-in-any-language).
