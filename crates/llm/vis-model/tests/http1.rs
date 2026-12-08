@@ -6,8 +6,8 @@ use tokio::{
     sync::oneshot,
     time::timeout,
 };
+use vis_model::native::NativeHttp;
 use vis_providers::ports::{HttpPort, HttpRequest, HttpResponse, Method, PortError};
-use vis_providers_native::NativeHttp;
 
 async fn read_head(socket: &mut TcpStream) -> String {
     let mut head = Vec::new();

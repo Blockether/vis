@@ -1288,7 +1288,7 @@ impl Flow {
 }
 
 async fn callback(login: Weak<Login>, id: String, redirect: String, listener: TcpListener) {
-    vis_providers_native::oauth_loopback::listen(
+    vis_model::native::oauth_loopback::listen(
         listener,
         &redirect,
         Duration::from_millis(FLOW_MS),

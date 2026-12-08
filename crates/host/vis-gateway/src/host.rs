@@ -56,11 +56,11 @@ use vis_engine::{
     queue::Turn,
     transcript::ToolResult,
 };
+use vis_model::native::NativeHttp;
 use vis_providers::{
     canonical::{CanonicalRequest, Route},
     ports::{HttpPort, LocalFuture},
 };
-use vis_providers_native::NativeHttp;
 
 // Share one Tokio task type across blocking host operations.
 type BlockingResult = Box<dyn std::any::Any + Send>;

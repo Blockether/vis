@@ -13,7 +13,7 @@ use std::{convert::Infallible, rc::Rc, time::Duration};
 use tokio::net::TcpListener;
 use vis_core::{mcp::Definition, testing::ManualClock};
 use vis_mcp::HttpMcp;
-use vis_providers_native::NativeHttp;
+use vis_model::native::NativeHttp;
 
 async fn peer(req: Request<Incoming>) -> Result<Response<Full<Bytes>>, Infallible> {
     assert_eq!(req.method(), "POST");

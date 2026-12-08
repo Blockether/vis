@@ -1,19 +1,81 @@
 [package]
 name = "vis-model"
-description = "Local model driver and provider fleet. No I/O."
+description = "Local model driver and provider fleet with an optional native TLS transport."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [features]
+native = [
+    "dep:getrandom",
+    "dep:http",
+    "dep:httparse",
+    "dep:hyper-util",
+    "dep:rustix",
+    "dep:rustls",
+    "dep:rustls-platform-verifier",
+    "dep:tokio",
+    "dep:tokio-rustls",
+    "dep:vis-core",
+]
+# The model driver path for a WebSocket port.
 websocket = []
+# The native Codex WebSocket transport.
+native-websocket = ["native", "websocket", "dep:futures-util", "dep:tokio-tungstenite"]
 
 [dependencies]
 serde_json = "1"
 vis-codec = { path = "../../core/vis-codec" }
 vis-engine = { path = "../../core/vis-engine" }
 vis-providers = { path = "../vis-providers" }
+vis-core = { path = "../../core/vis-core", optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["sink"], optional = true }
+getrandom = { version = "0.4", optional = true }
+http = { version = "1", optional = true }
+httparse = { version = "1", optional = true }
+hyper-util = { version = "0.1", features = ["client-proxy"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+rustls-platform-verifier = { version = "0.7", optional = true }
+tokio = { version = "1", features = ["net", "rt", "time", "sync", "process", "io-util"], optional = true }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"], optional = true }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "rustls-tls-webpki-roots"], optional = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"], optional = true }
+
+[dev-dependencies]
+vis-testkit = { path = "../../test/vis-testkit" }
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt", "net", "time", "io-util", "sync"] }
+
+[[test]]
+name = "http1"
+required-features = ["native"]
+
+[[test]]
+name = "model"
+required-features = ["native"]
+
+[[test]]
+name = "oauth"
+required-features = ["native"]
+
+[[test]]
+name = "scripted"
+required-features = ["native"]
+
+[[test]]
+name = "tls"
+required-features = ["native"]
+
+[[test]]
+name = "websocket"
+required-features = ["native-websocket"]
 
 [lints]
 workspace = true

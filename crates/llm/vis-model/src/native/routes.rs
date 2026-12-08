@@ -1,10 +1,11 @@
-use crate::{
+use crate::native::{
     credentials::{NativeCredentials, adapter, random_tag},
     host::{
         BindCallback, ConfigChange, ConfiguredProvider, HostHooks, NativeTime, ProjectProviderRow,
         ProviderConfig, sdk_error,
     },
 };
+use crate::{Credentials, Definition, ModelDriver, Resolved, json_request};
 use serde_json::{Value, json};
 use std::{
     cell::RefCell,
@@ -16,7 +17,6 @@ use vis_core::{
     services::{ApiFuture, Probe, ProviderOp, ProviderRoutes, Routing},
     store::{ModelPin, SessionFacts},
 };
-use vis_model::{Credentials, Definition, ModelDriver, Resolved, json_request};
 use vis_providers::{
     catalog::{self, Model},
     limits::{self, empty_report, present_report},
@@ -203,9 +203,9 @@ impl Routes {
                     json!({"auth_state":"degraded","is_authenticated":resolved.credential.is_some()})
                 }
             }
-            Err(vis_model::CredentialError::ReauthenticationRequired) => json!({
+            Err(crate::CredentialError::ReauthenticationRequired) => json!({
                 "auth_state":"rejected","is_authenticated":false,
-                "error":vis_model::CredentialError::REAUTHENTICATION_MESSAGE,
+                "error":crate::CredentialError::REAUTHENTICATION_MESSAGE,
             }),
             Err(_) => unknown_status(),
         };

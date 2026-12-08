@@ -11,12 +11,12 @@ use vis_core::{
 };
 use vis_engine::driver::Run;
 use vis_events::Kind;
-use vis_model::{Notice, Observer, TagsOwned};
-use vis_providers::ports::HttpPort;
-use vis_providers_native::{
+use vis_model::native::{
     ConfigChange, ConfiguredModel, ConfiguredProvider, HostHooks, NativeOptions, NativeProviders,
     OAuthClient, ProviderConfig, native_providers_with_http,
 };
+use vis_model::{Notice, Observer, TagsOwned};
+use vis_providers::ports::HttpPort;
 
 #[cfg(any(
     all(
@@ -66,8 +66,7 @@ pub(super) async fn start(
     options.copilot_enterprise_domain = nonblank_env("VIS_COPILOT_ENTERPRISE_DOMAIN");
     #[cfg(target_os = "macos")]
     if let Some(path) = std::env::var_os("VIS_COPILOT_KEYCHAIN") {
-        options.copilot_keychain =
-            vis_providers_native::macos_copilot_keychain(PathBuf::from(path));
+        options.copilot_keychain = vis_model::native::macos_copilot_keychain(PathBuf::from(path));
     }
     // Public desktop client IDs from the pinned provider registrations.
     options.oauth_clients = [
@@ -395,7 +394,7 @@ impl HostHooks for Hooks {
         &'a self,
         session: &'a str,
         probe: vis_core::services::Probe,
-    ) -> ApiFuture<'a, Vec<vis_providers_native::ProjectProviderRow>> {
+    ) -> ApiFuture<'a, Vec<vis_model::native::ProjectProviderRow>> {
         Box::pin(async move {
             let Some(lease) = self.runtime.provider_scope(session).await? else {
                 return Ok(Vec::new());

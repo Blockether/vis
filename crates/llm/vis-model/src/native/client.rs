@@ -19,7 +19,7 @@ use tokio::{
 use tokio_rustls::TlsConnector;
 use vis_providers::ports::{HttpRequest, Method, PortError};
 
-use crate::wire::{HeadError, Response, Stream, Wire};
+use crate::native::wire::{HeadError, Response, Stream, Wire};
 
 const POOL_LIMIT: usize = 16;
 const IDLE: Duration = Duration::from_secs(12);
@@ -127,7 +127,7 @@ impl Client {
         request: HttpRequest,
     ) -> Result<(u16, Vec<u8>), PortError> {
         let target = Destination::parse(request.url.parse().map_err(|_| PortError::Unavailable)?)?;
-        let head = crate::h2::request_head(&request, &target.uri)?;
+        let head = crate::native::h2::request_head(&request, &target.uri)?;
         let mut io = if target.secure {
             let socket = if let Some(proxy) = self.proxy.intercept(&target.uri) {
                 let mut wire = self.dial(&Destination::parse(proxy.uri().clone())?).await?;
@@ -144,7 +144,7 @@ impl Client {
             }
             tcp(&target).await?
         };
-        crate::h2::post(&mut *io, head, request.body).await
+        crate::native::h2::post(&mut *io, head, request.body).await
     }
 
     /// Deliver only to a public TLS address. This path does not use a proxy or
@@ -353,7 +353,7 @@ fn encode(
         append_proxy_auth(&mut head, proxy_auth);
     }
     head.extend_from_slice(b"\r\n");
-    if head.len() > crate::wire::MAX_HEAD {
+    if head.len() > crate::native::wire::MAX_HEAD {
         return Err(PortError::LimitExceeded);
     }
     Ok(head)

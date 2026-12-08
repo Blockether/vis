@@ -417,7 +417,7 @@ async fn callback_loop(routes: Weak<Routes>, id: String, a: OAuth, listener: Tcp
     let Some(redirect) = redirect_uri(a) else {
         return;
     };
-    crate::oauth_loopback::listen(listener, redirect, Duration::from_secs(900), &|input| {
+    crate::native::oauth_loopback::listen(listener, redirect, Duration::from_secs(900), &|input| {
         let routes = routes.clone();
         let id = id.clone();
         Box::pin(async move {

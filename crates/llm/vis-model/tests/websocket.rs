@@ -1,4 +1,4 @@
-#![cfg(feature = "ws")]
+#![cfg(feature = "native-websocket")]
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{future::poll_fn, time::Duration};
@@ -10,6 +10,7 @@ use tokio_tungstenite::{
         handshake::server::{Request, Response},
     },
 };
+use vis_model::native::NativeWebSocket;
 use vis_providers::{
     canonical::{CanonicalRequest, Content, Message as Transcript, Role, TerminalKind},
     codec::{
@@ -19,7 +20,6 @@ use vis_providers::{
     ports::{PortError, SocketLease, WebSocketPort},
     presets::{ApiStyle, preset},
 };
-use vis_providers_native::NativeWebSocket;
 
 async fn event(lease: &mut SocketLease) -> Option<Result<Vec<u8>, PortError>> {
     timeout(

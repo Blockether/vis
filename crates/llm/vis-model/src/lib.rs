@@ -1,7 +1,10 @@
-//! The turn driver uses provider protocols through local host ports.
+//! The turn driver uses provider protocols through local host ports. The
+//! `native` feature adds the TLS transport of the host (`native`).
 pub mod cache_warmer;
 mod driver;
 mod fleet;
+#[cfg(feature = "native")]
+pub mod native;
 pub mod pricing;
 mod transport;
 

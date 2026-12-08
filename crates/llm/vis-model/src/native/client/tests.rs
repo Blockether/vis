@@ -1,7 +1,7 @@
 #![allow(deprecated)] // Use the same crypto provider as the client.
 
 use super::*;
-use crate::NativeHttp;
+use crate::native::NativeHttp;
 use rustls::{
     RootCertStore, ServerConfig, crypto::ring::default_provider, pki_types::PrivatePkcs8KeyDer,
 };

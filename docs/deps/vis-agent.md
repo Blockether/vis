@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | `vis-gateway` | Run the engine in the same binary | Engine plus about 300 KB for the installer |
 | `vis-guest` (`native`) | Linux jail AppArmor profile and user namespace test | Shared with `vis-gateway` |
-| `vis-providers`, `vis-providers-native` | GitHub HTTPS with the gateway trust store and proxy | Shared with `vis-gateway` |
+| `vis-providers`, `vis-model` (`native`) | GitHub HTTPS with the gateway trust store and proxy | Shared with `vis-gateway` |
 | `miniz_oxide` | Inflate the gzip and ZIP release archives | Already linked |
 | `ring` | Download SHA-256 and random staging names | Shared with `rustls` |
 | `serde_json` | Read `manifest.json`, `install.json` and GitHub releases | Shared |

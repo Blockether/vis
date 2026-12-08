@@ -18,16 +18,16 @@ use vis_engine::{
     queue::{Admission, Event, Previews, RoutePick, SessionQueue, Status, validate_submission},
     transcript::{ToolResult, text_message},
 };
+use vis_model::native::{
+    ConfigChange, ConfiguredModel, ConfiguredProvider, HostHooks, NativeOptions, ProviderConfig,
+    native_providers,
+};
 use vis_model::{Notice, Observer, TagsOwned};
 use vis_providers::{
     canonical::{CanonicalRequest, FinalResponse, Message, Role, ToolDefinition},
     error::Category,
     ports::LocalFuture,
     presets::PRESETS,
-};
-use vis_providers_native::{
-    ConfigChange, ConfiguredModel, ConfiguredProvider, HostHooks, NativeOptions, ProviderConfig,
-    native_providers,
 };
 use vis_testkit::assert_schema;
 
@@ -80,7 +80,7 @@ impl Script {
         style: &str,
         failure: Option<&str>,
         notices: Rc<Notices>,
-    ) -> vis_providers_native::NativeProviders {
+    ) -> vis_model::native::NativeProviders {
         let cfg = |id: &str, base_url: String| ConfiguredProvider {
             id: id.into(),
             base_url: Some(base_url),
@@ -217,7 +217,7 @@ fn plan(prompt: &str) -> TurnPlan {
 
 async fn run(
     ports: &Turn,
-    hub: &vis_providers_native::NativeProviders,
+    hub: &vis_model::native::NativeProviders,
     text: &str,
     cancel: &Cancel,
 ) -> RunResult {
@@ -319,7 +319,7 @@ async fn anthropic_thread_miss_replays_full_history_after_a_tool() {
 }
 
 async fn request_thread(
-    hub: &vis_providers_native::NativeProviders,
+    hub: &vis_model::native::NativeProviders,
     session: &str,
     messages: Vec<Message>,
 ) -> FinalResponse {
@@ -504,8 +504,8 @@ async fn transient_failures_retry_before_using_the_second_provider() {
 
 #[tokio::test]
 async fn rejected_refresh_emits_recorded_iteration_error() {
+    use vis_model::native::native_providers_with_http;
     use vis_providers::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
-    use vis_providers_native::native_providers_with_http;
 
     struct Offline;
     impl HttpPort for Offline {

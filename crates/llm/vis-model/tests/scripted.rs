@@ -5,6 +5,7 @@ use tokio::{
     task::JoinHandle,
     time::timeout,
 };
+use vis_model::native::NativeHttp;
 use vis_providers::{
     canonical::{CanonicalRequest, Content},
     codec::{ProviderFacts, StreamCodec, chat, cloud_code, gemini, messages, responses},
@@ -12,7 +13,6 @@ use vis_providers::{
     ports::{HttpPort, HttpRequest, HttpResponse, Method, PortError},
     sse::{Event, Reader},
 };
-use vis_providers_native::NativeHttp;
 
 async fn read_request(socket: &mut TcpStream) -> String {
     let mut request = Vec::new();

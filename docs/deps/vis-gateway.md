@@ -25,8 +25,7 @@
 | `vis-events` (feature `native`) | Journal files and sequence range reservations | Includes the host file adapter and POSIX record lock |
 | `vis-engine` | Run turns and maintain the session queue | Adds the turn loop to the host |
 | `vis-providers` | Canonical requests and responses at the turn boundary | Shared with the turn engine; no transport |
-| `vis-providers-native` | Outbound HTTP, TLS and provider credentials | Included in the production build measurement below |
-| `vis-model` | Select a provider and run the canonical model call | Included in the production join measurement |
+| `vis-model` (`native`) | Select a provider and run the canonical model call. Outbound HTTP, TLS and provider credentials | Included in the production build measurement below |
 | `vis-mcp` | Read MCP over the shared HTTP port or a jailed stdio service | MCP and client callbacks added 66,800 Micro and 83,216 Full bytes on macOS arm64 |
 | `vis-guest` (`native`) | Neutral worker messages. Launch installed Unix workers and verify Windows CLI packages and grants | Shared parser and digest. Separate worker artifact |
 | `vis-tools` (feature `native`) | Supply worker tool ports and run tools in the session worker and the host | Included in the production join measurement |

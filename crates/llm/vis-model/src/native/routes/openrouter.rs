@@ -1,6 +1,6 @@
 //! The public OpenRouter catalog has no credentials and can survive a restart.
 use super::*;
-use crate::credentials::{read, write_at};
+use crate::native::credentials::{read, write_at};
 use std::{
     cell::Cell,
     fs,
@@ -217,7 +217,7 @@ impl Routes {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{NativeOptions, native_providers_with_http};
+    use crate::native::{NativeOptions, native_providers_with_http};
     use std::{
         collections::VecDeque,
         pin::Pin,
@@ -390,7 +390,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let used = |n: u32| json!({"data":{"limit":10,"usage":n}});
         let script = Script::new([("key", 200, used(1)), ("key", 200, used(2))]);
-        let (_, routes) = crate::host::native_routes(
+        let (_, routes) = crate::native::host::native_routes(
             config(),
             NativeOptions::new(home.path().into()),
             script.clone(),
@@ -417,7 +417,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let good = json!({"data":{"limit":10,"usage":1}});
         let script = Script::new([("key", 200, good), ("key", 429, Value::Null)]);
-        let (_, routes) = crate::host::native_routes(
+        let (_, routes) = crate::native::host::native_routes(
             config(),
             NativeOptions::new(home.path().into()),
             script.clone(),

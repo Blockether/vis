@@ -15,13 +15,13 @@ use vis_engine::{
     driver::{CallRequest, Invocation, Provider, ProviderFrame, ProviderStream, Tools},
     transcript::ToolResult,
 };
+use vis_model::native::NativeHttp;
 use vis_providers::{
     canonical::{CanonicalRequest, Route, StreamEvent, StreamFailure, ToolDefinition},
     codec::{ProviderFacts, StreamCodec, chat},
     ports::{HttpPort, HttpResponse, LocalFuture},
     sse::Reader,
 };
-use vis_providers_native::NativeHttp;
 
 pub(crate) struct FixtureRouting;
 impl vis_core::services::Routing for FixtureRouting {

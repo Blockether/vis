@@ -65,9 +65,9 @@
     "branches": 461
   },
   "vis-model": {
-    "files": 11,
-    "loc": 3469,
-    "branches": 512
+    "files": 27,
+    "loc": 8366,
+    "branches": 1470
   },
   "vis-policy": {
     "files": 4,
@@ -78,11 +78,6 @@
     "files": 21,
     "loc": 8343,
     "branches": 1483
-  },
-  "vis-providers-native": {
-    "files": 16,
-    "loc": 4895,
-    "branches": 958
   },
   "vis-schema": {
     "files": 9,

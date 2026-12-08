@@ -6,9 +6,9 @@ The gateway owns model routes, credentials, quotas, retries and events. `vis-pro
 
 Use `vis-providers` with host ports. Treat Codex source as protocol evidence and keep the Codex workspace out of dependencies.
 
-`vis-providers-native` uses HTTP/1.1 on rustls with ring. Hyper is test-only. It streams bytes without automatic redirects or decompression. It retries a bodyless `GET` once if a reused socket closes before the response. `src/h2.rs` provides HTTP/2 for APNs only.
+`vis_model::native` uses HTTP/1.1 on rustls with ring. Hyper is test-only. It streams bytes without automatic redirects or decompression. It retries a bodyless `GET` once if a reused socket closes before the response. `src/native/h2.rs` provides HTTP/2 for APNs only.
 
-Stock model transports use HTTP/SSE. For Codex WebSocket, enable native `ws` or use `vis-model/websocket` with a custom `ModelDriver::with_websocket` port. See [release sizes](../deps/vis-providers-native.md).
+Stock model transports use HTTP/SSE. For Codex WebSocket, enable `vis-model/native-websocket` or use `vis-model/websocket` with a custom `ModelDriver::with_websocket` port. See [release sizes](../deps/vis-model.md).
 
 Codex HTTP sends the cache key in `session-id` and `prompt_cache_key`. A caller header wins. ChatGPT keys on `session-id`. The repeated 43,000-token prefix got 43,008 cache reads with the header and zero without it. A requested stream uses SSE unless the response declares JSON, even without `Content-Type`.
 
@@ -117,7 +117,7 @@ Tests prove the listed dialect behavior offline. `Open` marks missing proof and 
 | Key | Test |
 | --- | --- |
 | P | `tools/e2e/live-providers.py --presets` checks fixture usage and cost on loopback. OAuth uses synthetic endpoint credentials. |
-| S | `vis-providers-native/tests/model.rs::text_and_tool_turns_over_all_five_styles` |
+| S | `vis-model/tests/model.rs::text_and_tool_turns_over_all_five_styles` |
 | A | `vis-providers/tests/provider_wire.rs::messages_keeps_the_hidden_thought_signature` |
 | R | `vis-providers/tests/codecs.rs::responses_separate_summary_parts_and_fill_missing_deltas_once` |
 | E | GLM cases in `vis-providers/src/reasoning.rs::reasoning_wire_cases` |
@@ -132,8 +132,8 @@ Tests prove the listed dialect behavior offline. `Open` marks missing proof and 
 | K | `vis-providers/tests/fleet.rs::alibaba_token_plan_checks_key_without_claiming_quota` |
 | L | `vis-providers/tests/fleet.rs::quota_pool_lowest_and_codex_spark_are_not_guesses` |
 | OG | `vis-providers/tests/fleet.rs::quota_rows_without_display_value_are_dropped` |
-| OR | `vis-providers-native/src/routes/openrouter.rs::catalog_refresh_is_public_and_auth_checks_the_key` |
-| AU | `vis-providers-native/tests/oauth.rs` runs callback or device exchange on loopback. |
+| OR | `vis-model/src/native/routes/openrouter.rs::catalog_refresh_is_public_and_auth_checks_the_key` |
+| AU | `vis-model/tests/oauth.rs` runs callback or device exchange on loopback. |
 
 ### Shared features
 
@@ -175,7 +175,7 @@ Above the input limit, return the count and limit for emergency folding before g
 
 | Host interface | Setup |
 | --- | --- |
-| `vis_providers_native::native_providers` | Pass plain provider data and explicit Vis home. Adapt `Config::providers()` to `ProviderConfig`. Get the driver, `Services.routing` and `Services.providers`. Pass trusted `OAuthClient` entries at runtime and keep secrets out of config. The `ws` feature enables the native port. The observer writes retries and fallbacks to the turn journal. |
+| `vis_model::native::native_providers` | Pass plain provider data and explicit Vis home. Adapt `Config::providers()` to `ProviderConfig`. Get the driver, `Services.routing` and `Services.providers`. Pass trusted `OAuthClient` entries at runtime and keep secrets out of config. The `ws` feature enables the native port. The observer writes retries and fallbacks to the turn journal. |
 | `HostHooks` | Save config changes and session pins, publish model changes, read project defaults and use the owning SDK view vault. Missing persistence hooks refuse writes. |
 | Native OAuth | Atomically replace owner-only files. Unix uses the Vis POSIX lock and path plus a process-local refresh guard. Timeout leaves rotating tokens alone. Run background device polling on Tokio `LocalSet`. The poll route reads the verdict. PKCE listens on the registered IPv4 loopback port or accepts a pasted redirect when it is busy. Tests use loopback token and metadata endpoints and do not test live rotation. |
 | `NativeOptions::app_callbacks` | Enables an app URI for the selected client. Completion requires full URI and matching state. Stock clients default to loopback. `VIS_ANTHROPIC_APP_CLIENT_ID` or `VIS_ANTIGRAVITY_APP_CLIENT_ID` replaces the stock client with a registered app client. Set the matching `_CLIENT_SECRET` if required. |

@@ -4,7 +4,7 @@ use http::{HeaderName, HeaderValue, Uri};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use vis_providers::ports::{HttpRequest, Method, PortError};
 
-use crate::wire::Stream;
+use crate::native::wire::Stream;
 mod hpack;
 use hpack::LIMIT;
 

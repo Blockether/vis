@@ -1,4 +1,8 @@
-use crate::{NativeHttp, credentials::NativeCredentials, routes::Routes};
+use crate::native::{NativeHttp, credentials::NativeCredentials, routes::Routes};
+use crate::{
+    Configured, Definition, ModelDriver, Observer, RetryPolicy, TagsOwned, Timeouts,
+    TokenizerLoader,
+};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -12,10 +16,6 @@ use vis_core::{
     extensions::ProviderBindings,
     services::{ApiFuture, Probe, ProviderRoutes, Routing},
     store::{ModelPin, SessionFacts},
-};
-use vis_model::{
-    Configured, Definition, ModelDriver, Observer, RetryPolicy, TagsOwned, Timeouts,
-    TokenizerLoader,
 };
 use vis_providers::{
     catalog::Model,
@@ -161,7 +161,7 @@ pub trait HostHooks {
             let Some(bindings) = self.project_bindings(session).await? else {
                 return Ok(None);
             };
-            Ok(crate::routes::bound_provider(bindings, id))
+            Ok(crate::native::routes::bound_provider(bindings, id))
         })
     }
     fn reveal_secret(&self, _handle: String) -> ApiFuture<'_, Option<String>> {
@@ -261,7 +261,7 @@ pub(crate) fn native_routes(
     http: Rc<dyn HttpPort>,
 ) -> (ModelDriver, Rc<Routes>) {
     let time = Rc::new(NativeTime(Instant::now()));
-    let threads = Rc::new(crate::threads::ThreadFiles::new(&options.vis_home));
+    let threads = Rc::new(crate::native::threads::ThreadFiles::new(&options.vis_home));
     let credentials = Rc::new(NativeCredentials::new(
         options.vis_home,
         options.oauth_clients,
@@ -282,8 +282,8 @@ pub(crate) fn native_routes(
     .with_retry_policy(options.retry)
     .with_tokenizer(options.tokenizer)
     .with_thread_cursors(threads);
-    #[cfg(feature = "ws")]
-    let driver = driver.with_websocket(Rc::new(crate::NativeWebSocket::default()));
+    #[cfg(feature = "native-websocket")]
+    let driver = driver.with_websocket(Rc::new(crate::native::NativeWebSocket::default()));
     let driver = driver.build();
     let routes = Routes::new(
         driver.clone(),

@@ -13,11 +13,11 @@ use vis_core::{
     services::{ApiFuture, Probe, ProviderOp, ProviderRoutes, Services},
     testing::{CountedIds, InlineSpawner, ManualClock},
 };
-use vis_providers::ports::{HttpPort, HttpRequest, HttpResponse, LocalFuture, PortError};
-use vis_providers_native::{
+use vis_model::native::{
     ConfiguredModel, ConfiguredProvider, HostHooks, NativeHttp, NativeOptions, OAuthClient,
     ProjectProviderRow, ProviderConfig, native_providers_with_http,
 };
+use vis_providers::ports::{HttpPort, HttpRequest, HttpResponse, LocalFuture, PortError};
 use vis_testkit::assert_schema;
 
 // This test port forwards only scripted, expected URLs to the loopback server.
@@ -162,7 +162,7 @@ fn provider_gateway(options: NativeOptions, http: Rc<Script>) -> Gateway {
     ))
 }
 
-fn gateway_for_host(host: vis_providers_native::NativeProviders) -> Gateway {
+fn gateway_for_host(host: vis_model::native::NativeProviders) -> Gateway {
     Gateway::with_services(
         Config {
             token: "fixture-gateway".into(),

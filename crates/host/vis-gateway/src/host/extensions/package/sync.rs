@@ -347,7 +347,7 @@ impl Sync<'_> {
         let approved = if revision.is_none() {
             Some(cli_wait(
                 self.rt,
-                repo.review(&vis_providers_native::NativeHttp::from_env()?, version),
+                repo.review(&vis_model::native::NativeHttp::from_env()?, version),
             )?)
         } else {
             None

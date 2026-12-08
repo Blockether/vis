@@ -1,6 +1,7 @@
-use crate::host::{
+use crate::native::host::{
     ConfiguredProvider, CopilotKeychain, NativeTime, OAuthClient, ProviderConfig, configured,
 };
+use crate::{Configured, CredentialError, Credentials, Resolved, json_request};
 use serde_json::Value;
 use std::{
     cell::RefCell,
@@ -13,7 +14,6 @@ use std::{
     sync::{LazyLock, Mutex},
     time::Duration,
 };
-use vis_model::{Configured, CredentialError, Credentials, Resolved, json_request};
 use vis_providers::{
     auth::{self, AuthError, ClientCredentials, CopilotLease, CopilotOAuth, OAuth, OAuthToken},
     codec::cloud_code,

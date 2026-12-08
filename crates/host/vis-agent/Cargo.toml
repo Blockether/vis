@@ -19,7 +19,7 @@ path = "src/main.rs"
 vis-gateway = { path = "../vis-gateway" }
 vis-guest = { path = "../../guest/vis-guest", features = ["native"] }
 vis-providers = { path = "../../llm/vis-providers" }
-vis-providers-native = { path = "../../llm/vis-providers-native" }
+vis-model = { path = "../../llm/vis-model", features = ["native"] }
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 ring = { version = "0.17", default-features = false, features = ["alloc"] }
 serde_json = "1"

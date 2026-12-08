@@ -14,8 +14,8 @@ use rustls::{
 use std::{future::poll_fn, sync::Arc, time::Duration};
 use tokio::{net::TcpListener, time::timeout};
 use tokio_rustls::TlsAcceptor;
+use vis_model::native::NativeHttp;
 use vis_providers::ports::{HttpPort, HttpRequest, Method, PortError};
-use vis_providers_native::NativeHttp;
 
 fn tls(
     alpn: &[u8],
@@ -225,11 +225,11 @@ async fn a_custom_pem_root_must_validate_the_origin_name() {
     .unwrap();
 }
 
-#[cfg(feature = "ws")]
+#[cfg(feature = "native-websocket")]
 #[tokio::test]
 async fn websocket_over_tls_uses_the_configured_trust() {
+    use vis_model::native::NativeWebSocket;
     use vis_providers::ports::WebSocketPort;
-    use vis_providers_native::NativeWebSocket;
     for trust in [true, false] {
         let (server, client) = tls(b"", trust, rustls::ALL_VERSIONS);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

@@ -1,5 +1,6 @@
 //! Short-lived Messages cursors. This is separate from credentials and replay rows.
-use crate::credentials::{random_tag, write_at};
+use crate::ThreadCursors;
+use crate::native::credentials::{random_tag, write_at};
 use serde_json::Value;
 use std::{
     cell::Cell,
@@ -8,7 +9,6 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
-use vis_model::ThreadCursors;
 
 const MAX_BYTES: u64 = 4096;
 const PRUNE: Duration = Duration::from_secs(300);

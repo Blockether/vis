@@ -176,7 +176,7 @@ async fn inspected_definition(lease: &Lease, id: &str, probe: Probe) -> Option<D
 pub(in crate::host) async fn fleet(
     lease: &Lease,
     probe: Probe,
-) -> Vec<vis_providers_native::ProjectProviderRow> {
+) -> Vec<vis_model::native::ProjectProviderRow> {
     let mut rows = Vec::new();
     let catalog = Catalog::default();
     for id in lease.ids() {
@@ -191,13 +191,13 @@ pub(in crate::host) async fn fleet(
         let mut provider = def.row(&catalog, &[]);
         provider.label = declaration["label"].as_str().unwrap_or(id).into();
         provider.managed = declaration["is_managed"] == true;
-        let status = vis_providers_native::bound_status(status.as_ref());
+        let status = vis_model::native::bound_status(status.as_ref());
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .ok()
             .and_then(|d| d.as_millis().try_into().ok())
             .unwrap_or_default();
-        rows.push(vis_providers_native::ProjectProviderRow {
+        rows.push(vis_model::native::ProjectProviderRow {
             provider,
             auth: if declaration["callbacks"].get("auth_fn").is_some() {
                 Some(AuthKind::OAuth)
@@ -206,7 +206,7 @@ pub(in crate::host) async fn fleet(
             },
             status,
             limits: if quota.is_some() {
-                vis_providers_native::bound_limits(id, quota.as_ref(), now)
+                vis_model::native::bound_limits(id, quota.as_ref(), now)
             } else {
                 limits::empty_report(id, "unsupported", 0)
             },

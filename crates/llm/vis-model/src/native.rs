@@ -28,9 +28,9 @@ pub use host::{
 };
 pub use routes::context::{bound_limits, bound_status};
 
-#[cfg(feature = "ws")]
+#[cfg(feature = "native-websocket")]
 mod ws;
-#[cfg(feature = "ws")]
+#[cfg(feature = "native-websocket")]
 pub use ws::NativeWebSocket;
 
 /// HTTP/1.1 connections with platform trust and TLS 1.2 or 1.3.

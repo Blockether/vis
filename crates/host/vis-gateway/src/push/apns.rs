@@ -7,8 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 use vis_core::devices::{Alert, Device, Verdict, usable_relay};
+use vis_model::native::NativeHttp;
 use vis_providers::ports::{Headers, HttpRequest, LocalFuture, Method};
-use vis_providers_native::NativeHttp;
 
 struct Config {
     path: Option<PathBuf>,

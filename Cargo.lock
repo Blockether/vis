@@ -4705,8 +4705,8 @@ dependencies = [
  "tokio",
  "vis-gateway",
  "vis-guest",
+ "vis-model",
  "vis-providers",
- "vis-providers-native",
  "windows-sys 0.61.2",
 ]
 
@@ -4810,7 +4810,6 @@ dependencies = [
  "vis-model",
  "vis-policy",
  "vis-providers",
- "vis-providers-native",
  "vis-schema",
  "vis-store",
  "vis-store-sqlite",
@@ -4868,41 +4867,12 @@ dependencies = [
  "tokio",
  "vis-codec",
  "vis-core",
+ "vis-model",
  "vis-providers",
- "vis-providers-native",
 ]
 
 [[package]]
 name = "vis-model"
-version = "1.0.0-dev"
-dependencies = [
- "serde_json",
- "vis-codec",
- "vis-engine",
- "vis-providers",
-]
-
-[[package]]
-name = "vis-policy"
-version = "1.0.0-dev"
-dependencies = [
- "regex-lite",
-]
-
-[[package]]
-name = "vis-providers"
-version = "1.0.0-dev"
-dependencies = [
- "base64 0.22.1",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "vis-codec",
- "vis-testkit",
-]
-
-[[package]]
-name = "vis-providers-native"
 version = "1.0.0-dev"
 dependencies = [
  "futures-util",
@@ -4924,8 +4894,26 @@ dependencies = [
  "vis-codec",
  "vis-core",
  "vis-engine",
- "vis-model",
  "vis-providers",
+ "vis-testkit",
+]
+
+[[package]]
+name = "vis-policy"
+version = "1.0.0-dev"
+dependencies = [
+ "regex-lite",
+]
+
+[[package]]
+name = "vis-providers"
+version = "1.0.0-dev"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "vis-codec",
  "vis-testkit",
 ]
 

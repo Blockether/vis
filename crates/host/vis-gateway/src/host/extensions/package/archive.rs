@@ -61,7 +61,7 @@ impl<'a> Source<'a> {
             too_large: "Use an uncompressed ustar archive within the package limits.",
         };
         let bytes = fetch
-            .read(&vis_providers_native::NativeHttp::from_env()?, input.into())
+            .read(&vis_model::native::NativeHttp::from_env()?, input.into())
             .await?;
         Self::unpack(input.into(), folder, digest, &bytes)
     }
