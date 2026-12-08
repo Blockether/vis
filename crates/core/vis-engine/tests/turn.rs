@@ -1559,28 +1559,25 @@ fn changed_arguments_or_a_success_keep_the_turn_going() {
 }
 
 #[test]
-fn turn_limits_stop_at_the_call_and_token_limits() {
+fn legacy_token_limits_do_not_stop_a_turn() {
     let mut capped = plan();
-    capped.limits.max_tokens = Some(200);
+    capped.limits = vis_engine::limits::TurnLimits::from_config(&json!({"max_tokens": 200}));
     let host = Scripted::new(vec![
         tool_reply("a", "print(1)"),
         tool_reply("b", "print(2)"),
-        reply("never asked"),
+        reply("done"),
     ]);
     host.results
         .borrow_mut()
         .extend([ToolResult::default(), ToolResult::default()]);
     let result =
         terminal(run_ready(run_turn(host.ports(&Ordinary), capped, &Cancel::default())).unwrap());
-    // Each scripted reply uses 105 tokens, so the third call is not sent.
-    assert_eq!(host.requests.borrow().len(), 2);
-    assert_eq!(result.status, Status::Failed);
-    assert!(
-        result.content[0]["message"]
-            .as_str()
-            .unwrap()
-            .contains("turn_limits.max_tokens")
-    );
+    assert_eq!(host.requests.borrow().len(), 3);
+    assert_eq!(result.status, Status::Completed);
+}
+
+#[test]
+fn turn_limits_stop_at_the_call_limit() {
     let mut capped = plan();
     capped.limits.max_iterations = Some(2);
     let host = Scripted::new(vec![

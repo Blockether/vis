@@ -399,7 +399,7 @@
     },
     "turnLimits": {
       "type": "object",
-      "description": "Limits of one turn. The value 0 turns a limit off. A goal turn uses its own budget of model calls and has no call or token limit here.",
+      "description": "Limits of one turn. The value 0 turns a limit off. A goal turn uses its own budget of model calls instead of max_iterations.",
       "properties": {
         "max_iterations": {
           "type": "integer",
@@ -410,8 +410,8 @@
         "max_tokens": {
           "type": "integer",
           "minimum": 0,
-          "default": 20000000,
-          "description": "Maximum provider tokens, input and output, in one turn."
+          "deprecated": true,
+          "description": "Ignored. Older releases capped total provider tokens in a turn."
         },
         "max_repeated_failures": {
           "anyOf": [

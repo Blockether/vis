@@ -1,4 +1,4 @@
-//! Limits of one turn: model calls, tokens, and a tool call that fails again
+//! Limits of one turn: model calls and a tool call that fails again
 //! with the same error. Pure decisions. The driver applies them.
 
 use crate::transcript::{Form, Step};
@@ -7,8 +7,6 @@ use std::collections::BTreeMap;
 
 /// Default limit of model calls in one turn.
 pub const DEFAULT_MAX_ITERATIONS: u64 = 200;
-/// Default limit of provider tokens (input and output) in one turn.
-pub const DEFAULT_MAX_TOKENS: u64 = 20_000_000;
 /// Default count of identical failures of one tool call that ends the turn.
 pub const DEFAULT_REPEATED_FAILURES: u32 = 3;
 
@@ -16,7 +14,6 @@ pub const DEFAULT_REPEATED_FAILURES: u32 = 3;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TurnLimits {
     pub max_iterations: Option<u64>,
-    pub max_tokens: Option<u64>,
     /// The turn ends when one tool call fails this many times with the same
     /// error. A value below 2 turns the guard off.
     pub repeated_failures: u32,
@@ -26,7 +23,6 @@ impl Default for TurnLimits {
     fn default() -> Self {
         Self {
             max_iterations: Some(DEFAULT_MAX_ITERATIONS),
-            max_tokens: Some(DEFAULT_MAX_TOKENS),
             repeated_failures: DEFAULT_REPEATED_FAILURES,
         }
     }
@@ -36,7 +32,6 @@ impl TurnLimits {
     /// No limit. A host without a configuration can use this.
     pub const NONE: Self = Self {
         max_iterations: None,
-        max_tokens: None,
         repeated_failures: 0,
     };
 
@@ -48,9 +43,6 @@ impl TurnLimits {
         let read = |key: &str| block.get(key).and_then(Value::as_u64);
         if let Some(n) = read("max_iterations") {
             limits.max_iterations = (n > 0).then_some(n);
-        }
-        if let Some(n) = read("max_tokens") {
-            limits.max_tokens = (n > 0).then_some(n);
         }
         if let Some(n) = read("max_repeated_failures") {
             limits.repeated_failures = u32::try_from(n).unwrap_or(u32::MAX);
@@ -64,22 +56,6 @@ impl TurnLimits {
             format!(
                 "The turn stopped: it reached its limit of {max} model calls. \
                  To allow more, raise turn_limits.max_iterations."
-            )
-        })
-    }
-
-    pub(crate) fn tokens_reached(&self, steps: &[Step]) -> Option<String> {
-        let max = self.max_tokens.filter(|max| *max > 0)?;
-        let used = steps
-            .iter()
-            .filter_map(|step| step.usage.as_ref())
-            .fold(0u64, |sum, usage| {
-                sum.saturating_add(usage.input.saturating_add(usage.output))
-            });
-        (used >= max).then(|| {
-            format!(
-                "The turn stopped: it used {used} provider tokens, and its limit is {max}. \
-                 To allow more, raise turn_limits.max_tokens."
             )
         })
     }
@@ -235,7 +211,6 @@ mod tests {
         let limits =
             TurnLimits::from_config(&json!({"max_iterations":0,"max_repeated_failures":5}));
         assert_eq!(limits.max_iterations, None);
-        assert_eq!(limits.max_tokens, Some(DEFAULT_MAX_TOKENS));
         assert_eq!(limits.repeated_failures, 5);
         assert_eq!(TurnLimits::from_config(&Value::Null), TurnLimits::default());
     }
