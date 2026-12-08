@@ -1,4 +1,4 @@
-use crate::Scope;
+use crate::native::Scope;
 use std::{io, path::PathBuf, sync::Arc};
 use vis_guest_native::LaunchPurpose;
 use vis_jail_native::{Jail, Launcher, files::Authority};
@@ -54,7 +54,11 @@ pub fn worker_launcher(
     )
 }
 
-use crate::{FileAuthority, shell};
+use crate::native::{FileAuthority, shell};
+use crate::{
+    Access, Caller, Error, Policy as _, ShellDoor, ShellRequest,
+    native::{OwnedShell, ShellChild},
+};
 use std::{
     fs::File,
     os::unix::fs::FileTypeExt,
@@ -62,10 +66,6 @@ use std::{
     process::{Command, ExitStatus},
 };
 use vis_guest_native::{StopScope, WorkerProcess};
-use vis_tools::{
-    Access, Caller, Error, Policy as _, ShellDoor, ShellRequest,
-    native::{OwnedShell, ShellChild},
-};
 
 /// The host supplies the exact Unix endpoints approved for this session.
 /// A request cannot add a write root or grant access to an arbitrary socket.
@@ -96,7 +96,7 @@ impl OwnedShell for Terminal {
     }
 }
 
-impl vis_tools::native::Launcher for JailedShell {
+impl crate::native::Launcher for JailedShell {
     fn launch(
         &self,
         caller: &Caller,

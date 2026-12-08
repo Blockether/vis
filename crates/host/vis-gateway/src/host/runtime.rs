@@ -72,7 +72,7 @@ type Jail = PathBuf;
 use vis_policy::Egress;
 use vis_policy::{Access, Policy, Rule};
 use vis_providers::{canonical::ToolDefinition, ports::LocalFuture};
-use vis_tools_native::{RuntimeFactory, Scope, Session, ToolPorts};
+use vis_tools::native::{RuntimeFactory, Scope, Session, ToolPorts};
 #[cfg(target_os = "linux")]
 use {vis_guest_native::LaunchPurpose, vis_policy::WorkerPaths};
 
@@ -98,7 +98,7 @@ pub(crate) struct Installed {
     extension_reload: Mutex<()>,
     extension_scopes: extension_scope::Scopes,
     /// The skill view of each session that its worker shares.
-    skill_gates: RefCell<BTreeMap<String, vis_tools_native::SkillGate>>,
+    skill_gates: RefCell<BTreeMap<String, vis_tools::native::SkillGate>>,
 }
 
 type Tool = (
@@ -908,7 +908,7 @@ pub(super) struct LazyWorker {
     bound_tools: RefCell<Object>,
     /// The model of the turn, for an MCP sampling request.
     sampling: Option<Rc<super::mcp::SamplingModel>>,
-    skills: vis_tools_native::SkillGate,
+    skills: vis_tools::native::SkillGate,
 }
 
 impl Drop for LazyWorker {
@@ -1715,8 +1715,8 @@ impl LazyWorker {
         let proxy = egress::start(authority.clone(), self.home.clone()).await?;
         #[cfg(unix)]
         let launcher: Box<dyn vis_tools::native::Launcher + Send> =
-            Box::new(vis_tools_native::PolicyShell {
-                jailed: vis_tools_native::JailedShell {
+            Box::new(vis_tools::native::PolicyShell {
+                jailed: vis_tools::native::JailedShell {
                     jail,
                     scope: scope.clone(),
                     authority: authority.clone(),
@@ -1727,7 +1727,7 @@ impl LazyWorker {
                     unix_connect: vec![],
                     egress: egress::egress(&proxy),
                 },
-                host: vis_tools_native::HostShell {
+                host: vis_tools::native::HostShell {
                     scope: scope.clone(),
                     authority: authority.clone(),
                     environment: Box::new(UserEnv),
@@ -1737,14 +1737,14 @@ impl LazyWorker {
         let shell = Some((launcher, scratch));
         #[cfg(windows)]
         let shell = Some((
-            Box::new(vis_tools_native::PolicyShell {
-                jailed: vis_tools_native::JailedShell {
+            Box::new(vis_tools::native::PolicyShell {
+                jailed: vis_tools::native::JailedShell {
                     resources: jail,
                     scope: scope.clone(),
                     authority: authority.clone(),
                     environment: Box::new(ShellEnv::new(scope.home.clone())),
                 },
-                host: vis_tools_native::HostShell {
+                host: vis_tools::native::HostShell {
                     scope: scope.clone(),
                     authority: authority.clone(),
                     environment: Box::new(UserEnv),
@@ -2095,7 +2095,7 @@ fn launcher(
     if !authority.policy().enabled {
         return Launcher::unconfined(jail, scope.home, scratch);
     }
-    vis_tools_native::worker_launcher(jail, scope, authority, scratch, boot, None)
+    vis_tools::native::worker_launcher(jail, scope, authority, scratch, boot, None)
 }
 
 #[cfg(windows)]
@@ -2105,8 +2105,8 @@ fn launcher(
     authority: Arc<dyn Authority + Send + Sync>,
     _scratch: PathBuf,
     boot: Vec<PathBuf>,
-) -> vis_tools_native::WorkerLauncher {
-    vis_tools_native::worker_launcher(jail, scope, authority, boot)
+) -> vis_tools::native::WorkerLauncher {
+    vis_tools::native::worker_launcher(jail, scope, authority, boot)
 }
 
 #[cfg(target_os = "linux")]
@@ -2175,7 +2175,7 @@ impl Clock for ToolClock {
 
 /// An unconfined shell gets the environment of the user, as in a terminal.
 struct UserEnv;
-impl vis_tools_native::Environment for UserEnv {
+impl vis_tools::native::Environment for UserEnv {
     fn base(
         &self,
         _: &vis_tools::Caller,
@@ -2240,7 +2240,7 @@ impl ShellEnv {
     }
 }
 
-impl vis_tools_native::Environment for ShellEnv {
+impl vis_tools::native::Environment for ShellEnv {
     fn base(
         &self,
         _: &vis_tools::Caller,

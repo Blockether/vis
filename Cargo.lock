@@ -4818,7 +4818,6 @@ dependencies = [
  "vis-store-sqlite",
  "vis-testkit",
  "vis-tools",
- "vis-tools-native",
 ]
 
 [[package]]
@@ -5006,19 +5005,6 @@ dependencies = [
  "serde_json",
  "uds_windows",
  "vis-core",
- "vis-guest",
- "vis-testkit",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "vis-tools-native"
-version = "1.0.0-dev"
-dependencies = [
- "base64 0.22.1",
- "rustix",
- "serde_json",
- "vis-core",
  "vis-engine",
  "vis-guest",
  "vis-guest-native",
@@ -5026,7 +5012,6 @@ dependencies = [
  "vis-policy",
  "vis-providers",
  "vis-testkit",
- "vis-tools",
  "windows-sys 0.61.2",
 ]
 

@@ -163,7 +163,7 @@ fn classify_with_hint(
         .next()
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let media = vis_tools_native::file_image(data).or_else(|| {
+    let media = vis_tools::native::file_image(data).or_else(|| {
         if data.starts_with(b"%PDF-") {
             Some("application/pdf")
         } else {
@@ -343,6 +343,6 @@ impl Attachments for GuestFiles {
     fn reinspect(&self, caller: &Caller, row: &Value) -> Result<bool, Error> {
         Ok(self
             .bytes(caller, row)?
-            .is_some_and(|bytes| vis_tools_native::file_image(&bytes).is_some()))
+            .is_some_and(|bytes| vis_tools::native::file_image(&bytes).is_some()))
     }
 }

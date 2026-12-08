@@ -251,7 +251,7 @@ async fn skill_specs(
         .root
         .filter(|_| target.scope != "global")
         .map(PathBuf::from);
-    let view = vis_tools_native::SkillView {
+    let view = vis_tools::native::SkillView {
         // An unread home has no user skills.
         global: target.sources.global && !user.as_os_str().is_empty(),
         project: target.sources.project,
@@ -260,7 +260,7 @@ async fn skill_specs(
     };
     let user = user.to_owned();
     crate::host::spawn_blocking(move || {
-        vis_tools_native::discover_skills(root.as_deref(), &user, &view)
+        vis_tools::native::discover_skills(root.as_deref(), &user, &view)
             .iter()
             .filter_map(vis_core::skills::setting_spec)
             .collect()

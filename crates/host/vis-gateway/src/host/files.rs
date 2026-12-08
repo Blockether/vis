@@ -14,7 +14,7 @@ use vis_guest::Namespace;
 use vis_jail_native::files::resolve_rule;
 use vis_policy::{Access, Grants, Policy, Rule};
 use vis_tools::native::index;
-use vis_tools_native::{FileGrant, Scope};
+use vis_tools::native::{FileGrant, Scope};
 
 pub(super) struct SessionFiles {
     pub store: Rc<dyn Store>,

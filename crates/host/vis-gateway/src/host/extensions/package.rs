@@ -39,7 +39,7 @@ use vis_guest_native::{CommandPaths, Package, PackageOperation};
 use vis_jail_native::{Jail, Launcher, PackageTool};
 use vis_policy::{Egress, Policy, Rule};
 #[cfg(windows)]
-use vis_tools_native::{Jail, PackageTool, WorkerLauncher as Launcher};
+use vis_tools::native::{Jail, PackageTool, WorkerLauncher as Launcher};
 
 pub(super) fn sdk_response(result: Result<(u16, Value), vis_core::ApiError>) -> Value {
     let (status, body) = result.unwrap_or_else(|error| (error.status, error.envelope()));
@@ -1194,7 +1194,7 @@ impl InstallHost<'_> {
             #[cfg(unix)]
             return launcher.run_package_tool(tool);
             #[cfg(windows)]
-            vis_tools_native::run_package_tool(&launcher, tool)
+            vis_tools::native::run_package_tool(&launcher, tool)
         };
         if runtime.operation_unavailable(Operation::Tool) {
             return Err(bad("The runtime package tool is not available."));

@@ -1,3 +1,4 @@
+use crate::{Access, Caller, Error, PathGrant, Policy, spelling};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -5,7 +6,6 @@ use std::{
 use vis_guest::Namespace;
 use vis_jail_native::files::{self, FileDoor};
 use vis_policy::Access as FileAccess;
-use vis_tools::{Access, Caller, Error, PathGrant, Policy, spelling};
 
 /// Canonical host paths for one session. Never read these paths from the guest.
 #[derive(Clone, Debug)]

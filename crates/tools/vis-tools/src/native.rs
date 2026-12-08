@@ -5,15 +5,28 @@
 ))]
 
 mod authority;
+pub mod bridge;
+mod file_port;
+#[cfg(windows)]
+mod file_windows;
 mod files;
+pub mod index;
 mod library;
+mod process_log;
+mod process_usage;
+mod processes;
 mod sdk;
+mod search;
 mod session;
 
 pub use authority::{FileAuthority, Scope};
+pub use file_port::NativeFiles;
 pub use files::{FileGrant, NativeFilesHost};
 pub use library::{NativeLibrary, SkillGate, SkillView, discover as discover_skills, manual_dir};
+pub use process_log::open_process_log;
+pub use processes::{Launcher, NativeProcesses, OwnedShell, ProcessLog, ShellChild};
 pub use sdk::{ManagedBash, SdkBash, SdkSession};
+pub use search::NativeSearch;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub use session::ShellActor;
 pub use session::{ActivityRecord, RuntimeFactory, Session, ToolPorts};

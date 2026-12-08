@@ -1,457 +1,774 @@
-use crate::{Access, Caller, EditFile, Error, Files, MAX_TEXT_BYTES, PathGrant, Policy, Random};
-#[cfg(unix)]
-use rustix::{
-    fd::OwnedFd,
-    fs::{self, AtFlags, FileType, Mode, OFlags, Stat},
+use crate::native::{Scope, file_image};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+#[cfg(windows)]
+#[path = "files/posix_windows.rs"]
+mod posix;
+use crate::native::index;
+use posix::{
+    fd::{AsFd, OwnedFd},
+    fs::{self, AtFlags, Dir, FileType, Mode, OFlags, Stat},
     io::Errno,
 };
+#[cfg(unix)]
+use rustix as posix;
+use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
 use std::{
-    fmt,
+    ffi::{OsStr, OsString},
     fs::File,
-    io::{Read, Seek, Write},
-    path::Path,
-    sync::Mutex,
+    io::{self, Read, Write},
+    path::{Component, Path, PathBuf},
+    sync::{Arc, Mutex},
+    task::{Poll, Waker},
+    thread,
 };
+use vis_core::{
+    ApiError, Request, Response,
+    services::{ApiFuture, FileAction, FileCall, FileContent, FileHost},
+};
+use vis_jail_native::files::{Authority, Identity};
+use vis_policy::Access;
 
-#[cfg(unix)]
-use std::{ffi::OsStr, path::Component};
+const MAX_READ: u64 = 16 * 1024 * 1024;
+const NO_LINK: OFlags = OFlags::NOFOLLOW
+    .union(OFlags::CLOEXEC)
+    .union(OFlags::NONBLOCK);
 
-#[cfg(windows)]
-use super::windows as win;
-
-static EDIT_LOCKS: [Mutex<()>; 64] = [const { Mutex::new(()) }; 64];
-
-pub struct NativeFiles<'a> {
-    policy: &'a dyn Policy,
-    random: &'a dyn Random,
+/// The host selects these paths after authenticating the client. Never give
+/// the picker a write grant to a root the client may not change.
+#[expect(missing_debug_implementations, reason = "dyn fields")]
+pub struct FileGrant {
+    pub scope: Scope,
+    pub live: Arc<dyn Authority + Send + Sync>,
 }
-impl fmt::Debug for NativeFiles<'_> {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.debug_struct("NativeFiles").finish_non_exhaustive()
+
+/// `F` must verify the live named SDK lease for `FileCall::Sdk`, and deny a
+/// caller without the selected session or the browser's picker grant.
+#[expect(missing_debug_implementations, reason = "dyn fields")]
+pub struct NativeFilesHost<F>(pub F);
+mod content;
+mod picker;
+
+impl<F> FileHost for NativeFilesHost<F>
+where
+    F: Fn(&Request, Option<&str>, &FileCall) -> Result<FileGrant, ApiError>,
+{
+    fn check_reference<'a>(
+        &'a self,
+        request: &'a Request,
+        session: String,
+        path: String,
+    ) -> ApiFuture<'a, ()> {
+        let grant = (self.0)(request, Some(&session), &FileCall::Content);
+        Box::pin(async move { grant?.check_reference(path).await })
+    }
+
+    fn content<'a>(
+        &'a self,
+        request: &'a Request,
+        session: String,
+        call: FileContent,
+    ) -> ApiFuture<'a, Response> {
+        let grant = (self.0)(request, Some(&session), &FileCall::Content);
+        Box::pin(async move { grant?.content(request, call).await })
+    }
+
+    fn files<'a>(
+        &'a self,
+        request: &'a Request,
+        session: Option<String>,
+        call: FileCall,
+    ) -> ApiFuture<'a, Value> {
+        let grant = (self.0)(request, session.as_deref(), &call);
+        Box::pin(async move { background(move || grant?.dispatch(call)).await })
     }
 }
 
-impl<'a> NativeFiles<'a> {
-    pub fn new(policy: &'a dyn Policy, random: &'a dyn Random) -> Self {
-        Self { policy, random }
-    }
-}
-
-#[cfg(unix)]
-pub(super) fn path_error(error: Errno, shown: &str) -> Error {
-    match error {
-        Errno::NOENT => Error::file(
-            "FileNotFoundError",
-            format!("[Errno 2] No such file or directory: '{shown}'"),
-        ),
-        Errno::ISDIR => Error::file(
-            "IsADirectoryError",
-            format!("[Errno 21] Is a directory: '{shown}'"),
-        ),
-        Errno::NOTDIR => Error::file(
-            "NotADirectoryError",
-            format!("[Errno 20] Not a directory: '{shown}'"),
-        ),
-        Errno::ACCESS | Errno::PERM => Error::file(
-            "PermissionError",
-            format!("[Errno 13] Permission denied: '{shown}'"),
-        ),
-        Errno::INVAL | Errno::NAMETOOLONG => {
-            Error::file("ValueError", format!("Invalid path: '{shown}'"))
+type FileResult = Result<Value, ApiError>;
+async fn background<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
+) -> Result<T, ApiError> {
+    let pending = Arc::new(Mutex::new((None, None::<Waker>)));
+    let signal = Arc::clone(&pending);
+    thread::Builder::new()
+        .name("vis-gateway-files".into())
+        .spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+                .unwrap_or_else(|_| Err(failed()));
+            let waiter = {
+                let mut slot = signal
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                slot.0 = Some(result);
+                slot.1.take()
+            };
+            if let Some(waiter) = waiter {
+                waiter.wake();
+            }
+        })
+        .map_err(|_| failed())?;
+    std::future::poll_fn(move |cx| {
+        let mut slot = pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(result) = slot.0.take() {
+            Poll::Ready(result)
+        } else {
+            slot.1 = Some(cx.waker().clone());
+            Poll::Pending
         }
-        _ => Error::file("OSError", format!("{shown}: {error}")),
+    })
+    .await
+}
+
+impl FileGrant {
+    /// Check a reference with the same grant as a content request.
+    pub async fn check_reference(self, path: String) -> Result<(), ApiError> {
+        background(move || {
+            self.open_content(&path, false)?;
+            if let Ok(resolved) = self.path(&path, Access::Read, false) {
+                index::accessed(&resolved);
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// Open a stream with this read grant and the client's range options.
+    pub async fn content(self, request: &Request, call: FileContent) -> Result<Response, ApiError> {
+        let range = request.headers.get("range").map(str::to_owned);
+        let download = request.query_raw("download").as_deref() == Some("1");
+        background(move || self.open_answer(call, range.as_deref(), download))
+            .await
+            .map(content::Answer::response)
+    }
+
+    /// Apply a session read grant, not an SDK write or picker grant.
+    pub async fn read_action(self, call: FileCall) -> FileResult {
+        background(move || match call {
+            FileCall::Preview { path, line } => self.preview(&path, line),
+            FileCall::Open { path } => self.open_editor(&path),
+            FileCall::Suggest {
+                query,
+                limit,
+                now_ms,
+            } => Ok(self.suggest(&query, limit, now_ms)),
+            _ => Err(denied()),
+        })
+        .await
+    }
+
+    /// Use the separate workspace picker grant only for directory operations.
+    pub async fn pick(self, call: FileCall) -> FileResult {
+        background(move || match call {
+            FileCall::Browse { .. } | FileCall::CreateFolder { .. } => self.dispatch(call),
+            _ => Err(denied()),
+        })
+        .await
+    }
+
+    /// The caller verifies the named SDK lease before issuing this grant.
+    pub async fn sdk_action(self, action: FileAction) -> FileResult {
+        background(move || self.sdk(action)).await
+    }
+
+    fn path(&self, requested: &str, mode: Access, sdk: bool) -> Result<PathBuf, ApiError> {
+        if requested.contains('\0') {
+            return Err(invalid());
+        }
+        let path = Path::new(requested);
+        let absolute = if sdk {
+            self.scope.workspace.join(path)
+        } else if let Ok(tail) = path.strip_prefix("~") {
+            self.scope.home.join(tail)
+        } else {
+            self.scope.workspace.join(path)
+        };
+        let normalized = lexical(&absolute);
+        if sdk
+            && (!normalized.starts_with(&self.scope.workspace)
+                || mode == Access::Write && normalized == self.scope.workspace)
+        {
+            return Err(denied());
+        }
+        // Every subsequent directory and final open rejects symlinks. Do not
+        // replace a caller's name with a different canonical target here.
+        self.authorize(&normalized, mode, None)?;
+        Ok(normalized)
+    }
+
+    fn authorize(&self, path: &Path, mode: Access, stat: Option<&Stat>) -> Result<(), ApiError> {
+        let identity = stat.map(|s| Identity {
+            device: s.st_dev as _,
+            inode: s.st_ino as _,
+        });
+        let held = self.live.held(path, identity);
+        if self
+            .live
+            .policy()
+            .file_refusal(self.scope.file_scope(), path, mode, held)
+            .is_some()
+        {
+            return Err(denied());
+        }
+        self.live.gate(mode, path).map_err(|_| denied())
+    }
+
+    fn stat(&self, path: &Path, mode: Access) -> Result<Option<Stat>, ApiError> {
+        let stat = if path.parent().is_none() {
+            fs::stat(path)
+        } else {
+            match parent(path) {
+                Ok((dir, name)) => fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW),
+                Err(Errno::NOENT) => return Ok(None),
+                Err(e) => return Err(sys(e)),
+            }
+        };
+        match stat {
+            Ok(stat) => {
+                if kind(&stat) == FileType::Symlink {
+                    return Err(denied());
+                }
+                self.authorize(path, mode, Some(&stat))?;
+                Ok(Some(stat))
+            }
+            Err(Errno::NOENT) => Ok(None),
+            Err(e) => Err(sys(e)),
+        }
+    }
+
+    fn read(&self, path: &Path) -> Result<(File, Stat), ApiError> {
+        let (dir, name) = parent(path).map_err(sys)?;
+        let named = checked_stat(&dir, name)?;
+        if kind(&named) != FileType::RegularFile {
+            return Err(not_file());
+        }
+        let fd = fs::openat(dir, name, OFlags::RDONLY | NO_LINK, Mode::empty()).map_err(sys)?;
+        let stat = fs::fstat(&fd).map_err(sys)?;
+        self.authorize(path, Access::Read, Some(&stat))?;
+        if !same(&stat, &named) {
+            return Err(failed());
+        }
+        Ok((File::from(fd), stat))
+    }
+
+    fn write(&self, path: &Path, bytes: &[u8], append: bool) -> Result<usize, ApiError> {
+        let (dir, name) = parent(path).map_err(sys)?;
+        let named = self.stat(path, Access::Write)?;
+        if named
+            .as_ref()
+            .is_some_and(|s| kind(s) != FileType::RegularFile)
+        {
+            return Err(not_file());
+        }
+        let flags = NO_LINK
+            | OFlags::WRONLY
+            | if append {
+                OFlags::APPEND
+            } else {
+                OFlags::empty()
+            };
+        let flags = if named.is_none() {
+            flags | OFlags::CREATE | OFlags::EXCL
+        } else {
+            flags
+        };
+        let file = fs::openat(&dir, name, flags, Mode::from_bits_truncate(0o666)).map_err(sys)?;
+        let stat = fs::fstat(&file).map_err(sys)?;
+        self.authorize(path, Access::Write, Some(&stat))?;
+        let current = checked_stat(&dir, name)?;
+        if kind(&stat) != FileType::RegularFile
+            || !same(&stat, &current)
+            || named.as_ref().is_some_and(|s| !same(s, &stat))
+        {
+            return Err(failed());
+        }
+        let mut file = File::from(file);
+        if !append {
+            file.set_len(0).map_err(io_error)?;
+        }
+        file.write_all(bytes).map_err(io_error)?;
+        Ok(bytes.len())
+    }
+
+    fn dirs(&self, path: &Path, begin: &Path) -> Result<bool, ApiError> {
+        let mut dir = directory(begin).map_err(sys)?;
+        let mut resolved = begin.to_owned();
+        let mut created = false;
+        for part in path.strip_prefix(begin).map_err(|_| denied())?.components() {
+            let Component::Normal(name) = part else {
+                return Err(denied());
+            };
+            resolved.push(name);
+            dir = match dir_at(&dir, name) {
+                Ok(child) => child,
+                Err(Errno::NOENT) => {
+                    self.authorize(&resolved, Access::Write, None)?;
+                    fs::mkdirat(&dir, name, Mode::from_bits_truncate(0o777)).map_err(sys)?;
+                    created = true;
+                    dir_at(&dir, name).map_err(sys)?
+                }
+                Err(error) => return Err(sys(error)),
+            };
+        }
+        Ok(created)
+    }
+
+    fn dispatch(&self, call: FileCall) -> FileResult {
+        match call {
+            FileCall::Browse { path } => {
+                self.browse(picker_path(path.as_deref().unwrap_or_default()))
+            }
+            FileCall::CreateFolder { path, name } => self.create_folder(&path, &name),
+            FileCall::Preview { path, line } => self.preview(&path, line),
+            FileCall::Open { path } => self.open_editor(&path),
+            FileCall::Suggest {
+                query,
+                limit,
+                now_ms,
+            } => Ok(self.suggest(&query, limit, now_ms)),
+            FileCall::Sdk(call) => self.sdk(call),
+            FileCall::Content => Err(invalid()),
+        }
+    }
+
+    /// Remove one file or empty folder. `None` when it does not exist.
+    fn remove(&self, path: &Path) -> Result<Option<Value>, ApiError> {
+        let Some(stat) = self.stat(path, Access::Write)? else {
+            return Ok(None);
+        };
+        let (dir, name) = parent(path).map_err(sys)?;
+        if !same(&stat, &checked_stat(&dir, name)?) {
+            return Err(failed());
+        }
+        let flags = if kind(&stat) == FileType::Directory {
+            AtFlags::REMOVEDIR
+        } else {
+            AtFlags::empty()
+        };
+        fs::unlinkat(dir, name, flags).map_err(sys)?;
+        index::changed(&[path.to_owned()]);
+        Ok(Some(json!(true)))
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> Result<Value, ApiError> {
+        let src = self.stat(from, Access::Write)?.ok_or_else(missing)?;
+        let dst = self.stat(to, Access::Write)?;
+        let ((dir, name), (dest, target)) = (parent(from).map_err(sys)?, parent(to).map_err(sys)?);
+        if !same(&src, &checked_stat(&dir, name)?) {
+            return Err(failed());
+        }
+        match (dst, fs::statat(&dest, target, AtFlags::SYMLINK_NOFOLLOW)) {
+            (Some(before), Ok(after)) if same(&before, &after) => (),
+            (None, Err(Errno::NOENT)) => (),
+            _ => return Err(failed()),
+        }
+        fs::renameat(dir, name, dest, target).map_err(sys)?;
+        index::changed(&[from.to_owned(), to.to_owned()]);
+        Ok(Value::Null)
+    }
+
+    fn sdk(&self, call: FileAction) -> FileResult {
+        let read = |p: &str| self.path(p, Access::Read, true);
+        let write = |p: &str| self.path(p, Access::Write, true);
+        let value = match call {
+            FileAction::Read { path, encoding } => {
+                let (file, _) = self.read(&read(&path)?)?;
+                let bytes = bounded(file, MAX_READ)?;
+                match encoding.as_deref() {
+                    None => json!(STANDARD.encode(bytes)),
+                    Some(name) => json!(decode(name, &bytes)?),
+                }
+            }
+            FileAction::Write { path, data, base64, append } => {
+                let bytes = if base64 { STANDARD.decode(data).map_err(|_| invalid())? }
+                    else { data.into_bytes() };
+                let path = write(&path)?;
+                let written = json!(self.write(&path, &bytes, append)?);
+                index::changed(&[path]);
+                written
+            }
+            FileAction::List(path) => {
+                let path = read(&path)?;
+                let dir = directory(&path).map_err(sys)?;
+                self.authorize(&path, Access::Read, Some(&fs::fstat(&dir).map_err(sys)?))?;
+                json!(entries(&dir)?.iter().map(|name| name.to_string_lossy()).collect::<Vec<_>>())
+            }
+            FileAction::Stat(path) => self.stat(&read(&path)?, Access::Read)?.map_or(Value::Null, |s| {
+                let kind = match kind(&s) { FileType::Directory => "directory", FileType::RegularFile => "file", _ => "other" };
+                json!({"kind":kind,"size":s.st_size,"mtime":s.st_mtime as f64 + ((s.st_mtime_nsec / 1_000_000) as f64 / 1000.0)})
+            }),
+            FileAction::Exists(path) => json!(self.stat(&read(&path)?, Access::Read)?.is_some()),
+            FileAction::Mkdir(path) => {
+                let path = write(&path)?;
+                let made = json!(self.dirs(&path, &self.scope.workspace)?);
+                index::changed(&[path]);
+                made
+            }
+            FileAction::Remove(path) => match self.remove(&write(&path)?)? {
+                Some(value) => value,
+                None => return Ok(json!({"value":false})),
+            },
+            FileAction::Copy { from, to } => {
+                let (file, stat) = self.read(&read(&from)?)?;
+                let to = write(&to)?;
+                if self.stat(&to, Access::Write)?.is_some_and(|s| same(&s, &stat)) { json!(stat.st_size) }
+                else {
+                    let written = json!(self.write(&to, &bounded(file, MAX_READ)?, false)?);
+                    index::changed(&[to]);
+                    written
+                }
+            }
+            FileAction::Move { from, to } => self.rename(&write(&from)?, &write(&to)?)?,
+        };
+        Ok(json!({"value":value}))
+    }
+
+    fn picker_spelling(&self, path: &str) -> Result<PathBuf, ApiError> {
+        let path = picker_path(path);
+        if path.contains('\0') {
+            return Err(invalid());
+        }
+        let path = Path::new(path);
+        Ok(if let Ok(tail) = path.strip_prefix("~") {
+            self.scope.home.join(tail)
+        } else {
+            self.scope.workspace.join(path)
+        })
+    }
+
+    fn picker_real(&self, path: &Path, mode: Access) -> Result<PathBuf, ApiError> {
+        // Check the spelling and the real target. Opens below do not follow
+        // links again, so a change to the alias cannot redirect an operation.
+        self.authorize(&lexical(path), mode, None)?;
+        let real = canonical(path).map_err(|error| {
+            Errno::from_io_error(&error).map_or_else(failed, |e| browse_error(path, e))
+        })?;
+        if real != path {
+            self.authorize(&real, mode, None)?;
+        }
+        Ok(real)
+    }
+
+    fn picker_dir(&self, path: &Path) -> Result<(OwnedFd, PathBuf), ApiError> {
+        let real = self.picker_real(path, Access::Read)?;
+        let dir = directory(&real).map_err(|e| browse_error(path, e))?;
+        self.authorize(&real, Access::Read, Some(&fs::fstat(&dir).map_err(sys)?))?;
+        Ok((dir, real))
+    }
+
+    fn create_folder(&self, path: &str, name: &str) -> FileResult {
+        let root = self.picker_spelling(path)?;
+        let (dir, real) = self.picker_dir(&root)?;
+        let spelling = root.join(name);
+        let child = real.join(name);
+        let named = lexical(&spelling);
+        for access in [Access::Read, Access::Write] {
+            self.authorize(&named, access, None)?;
+            self.authorize(&child, access, None)?;
+        }
+        let failure = || {
+            ApiError::new(400, "mkdir-failed", "could not create that folder")
+                .public("could not create that folder")
+                .extra("path", json!(spelling))
+        };
+        match fs::mkdirat(&dir, name, Mode::from_bits_truncate(0o777)) {
+            Ok(()) | Err(Errno::EXIST) => {
+                // Resolve from the checked parent, not the original alias. An
+                // existing directory link is an idempotent picker result.
+                let (fd, target) = self
+                    .picker_dir(&child)
+                    .map_err(|e| if e.status == 404 { failure() } else { e })?;
+                self.authorize(&target, Access::Write, Some(&fs::fstat(&fd).map_err(sys)?))?;
+                self.picker_entry(&spelling, &target, &fd)
+            }
+            Err(_) => Err(failure()),
+        }
+    }
+
+    fn picker_entry(&self, path: &Path, real: &Path, dir: &OwnedFd) -> FileResult {
+        let branch = self
+            .picker_real(&real.join(".git/HEAD"), Access::Read)
+            .ok()
+            .and_then(|path| self.read(&path).ok())
+            .and_then(|(file, _)| bounded(file, 8192).ok())
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .and_then(|line| {
+                let line = line.trim();
+                if line.is_empty() {
+                    None
+                } else {
+                    Some(
+                        line.strip_prefix("ref: refs/heads/")
+                            .map_or_else(|| line.chars().take(7).collect(), str::to_owned),
+                    )
+                }
+            });
+        let mut value = json!({"name":path.file_name().unwrap_or_default().to_string_lossy(), "path":path, "entry_count":entries(dir)?.len(), "is_repo":branch.is_some()});
+        if let Some(branch) = branch {
+            value["branch"] = json!(branch);
+        }
+        Ok(value)
+    }
+
+    fn browse(&self, path: &str) -> FileResult {
+        let path = self.picker_spelling(path)?;
+        let (dir, real) = self.picker_dir(&path)?;
+        let mut names = entries(&dir)?;
+        names.sort_by_key(|name| name.to_string_lossy().to_lowercase());
+        let items: Vec<_> = names
+            .into_iter()
+            .filter(|name| !name.to_string_lossy().starts_with('.'))
+            .filter_map(|name| {
+                let shown = path.join(&name);
+                self.authorize(&lexical(&shown), Access::Read, None).ok()?;
+                let (dir, target) = self.picker_dir(&real.join(name)).ok()?;
+                self.picker_entry(&shown, &target, &dir).ok()
+            })
+            .take(401)
+            .collect();
+        Ok(
+            json!({"path":path,"parent":path.parent(),"home":self.scope.home,"is_truncated":items.len()>400,"entries":items.get(..400).unwrap_or(items.as_slice())}),
+        )
+    }
+
+    fn preview(&self, path: &str, line: u64) -> FileResult {
+        let path = self.path(path, Access::Read, false)?;
+        let (file, stat) = self.read(&path)?;
+        let limit = 2 * 1024 * 1024;
+        let mut data = Vec::new();
+        file.take(limit).read_to_end(&mut data).map_err(io_error)?;
+        let size = stat.st_size.max(0) as u64;
+        let first = line.saturating_sub(200).max(1);
+        if let Some(media_type) = file_image(&data) {
+            let cap = 5 * 1024 * 1024;
+            if size > cap {
+                return Err(ApiError::new(
+                    413,
+                    "image-too-large",
+                    "that picture is too large to preview",
+                )
+                .extra("path", json!(path)));
+            }
+            // Reopen with the same authority and descriptor checks.
+            let (file, next) = self.read(&path)?;
+            if !same(&stat, &next) {
+                return Err(failed());
+            }
+            let data = bounded(file, cap)?;
+            return Ok(
+                json!({"path":path,"kind":"image","media_type":media_type,"size_bytes":data.len(),"data":STANDARD.encode(data)}),
+            );
+        }
+        if let Some(media_type) = content::media(data.get(..4096).unwrap_or(data.as_slice())) {
+            return Ok(
+                json!({"path":path,"kind":"media","media_type":media_type,"size_bytes":size}),
+            );
+        }
+        if data.iter().take(4096).any(|byte| *byte == 0) {
+            return Ok(json!({"path":path,"kind":"binary","size_bytes":size}));
+        }
+        let text = String::from_utf8_lossy(&data);
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let skip = usize::try_from(first - 1).unwrap_or(usize::MAX);
+        let lines: Vec<String> = text
+            .lines()
+            .skip(skip)
+            .take(400)
+            .map(|row| row.chars().take(2000).collect())
+            .collect();
+        Ok(
+            json!({"path":path,"kind":"text","line":line,"first_line":first,"lines":lines,"is_truncated": size>limit && lines.len()<400, "size_bytes":size}),
+        )
     }
 }
 
-#[cfg(unix)]
-pub(super) fn identity(stat: &Stat) -> (u64, u64) {
-    (stat.st_dev as _, stat.st_ino as _)
+fn bounded(file: File, max: u64) -> Result<Vec<u8>, ApiError> {
+    let mut bytes = Vec::new();
+    file.take(max + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io_error)?;
+    if bytes.len() as u64 > max {
+        return Err(ApiError::new(
+            413,
+            "payload-too-large",
+            "The file is too large for this operation.",
+        ));
+    }
+    Ok(bytes)
 }
-
+fn decode(name: &str, bytes: &[u8]) -> Result<String, ApiError> {
+    let value = match name.to_ascii_lowercase().as_str() {
+        "utf-8" | "utf8" => String::from_utf8_lossy(bytes).into_owned(),
+        "iso-8859-1" | "latin1" => bytes.iter().map(|&b| char::from(b)).collect(),
+        "ascii" | "us-ascii" => bytes
+            .iter()
+            .map(|&b| if b.is_ascii() { char::from(b) } else { '�' })
+            .collect(),
+        _ => return Err(invalid()),
+    };
+    Ok(value)
+}
+fn parent(path: &Path) -> Result<(OwnedFd, &OsStr), Errno> {
+    Ok((
+        directory(path.parent().ok_or(Errno::INVAL)?)?,
+        path.file_name().ok_or(Errno::INVAL)?,
+    ))
+}
 #[cfg(unix)]
-const DIR: OFlags = OFlags::RDONLY
-    .union(OFlags::DIRECTORY)
-    .union(OFlags::NOFOLLOW)
-    .union(OFlags::CLOEXEC);
-
+fn canonical(path: &Path) -> io::Result<PathBuf> {
+    path.canonicalize()
+}
+/// The policy and the client use plain drive paths, not verbatim paths.
+#[cfg(windows)]
+fn canonical(path: &Path) -> io::Result<PathBuf> {
+    let real = path.canonicalize()?;
+    let text = real.to_string_lossy();
+    Ok(match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => real,
+    })
+}
 #[cfg(unix)]
-pub(super) fn open_dir(path: &Path) -> rustix::io::Result<OwnedFd> {
-    let mut parts = path.components();
+fn root(parts: &mut std::path::Components<'_>) -> Result<OwnedFd, Errno> {
     if parts.next() != Some(Component::RootDir) {
         return Err(Errno::INVAL);
     }
-    let mut fd = fs::open("/", DIR, Mode::empty())?;
+    fs::open(
+        "/",
+        OFlags::RDONLY | OFlags::DIRECTORY | NO_LINK,
+        Mode::empty(),
+    )
+}
+/// Open the root of a local drive. A network share has no file host.
+#[cfg(windows)]
+fn root(parts: &mut std::path::Components<'_>) -> Result<OwnedFd, Errno> {
+    use std::path::Prefix;
+    let (Some(Component::Prefix(prefix)), Some(Component::RootDir)) = (parts.next(), parts.next())
+    else {
+        return Err(Errno::INVAL);
+    };
+    if !matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)) {
+        return Err(Errno::INVAL);
+    }
+    fs::open(
+        Path::new(prefix.as_os_str()).join(Component::RootDir),
+        OFlags::RDONLY | OFlags::DIRECTORY | NO_LINK,
+        Mode::empty(),
+    )
+}
+#[cfg(unix)]
+fn entry_name(entry: &fs::DirEntry) -> OsString {
+    OsStr::from_bytes(entry.file_name().to_bytes()).to_owned()
+}
+#[cfg(windows)]
+fn entry_name(entry: &fs::DirEntry) -> OsString {
+    entry.os_name()
+}
+fn directory(path: &Path) -> Result<OwnedFd, Errno> {
+    let mut parts = path.components();
+    let mut dir = root(&mut parts)?;
     for component in parts {
         let Component::Normal(name) = component else {
             return Err(Errno::INVAL);
         };
-        fd = fs::openat(&fd, name, DIR, Mode::empty())?;
+        if fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW)
+            .is_ok_and(|s| kind(&s) == FileType::Symlink)
+        {
+            return Err(Errno::LOOP);
+        }
+        dir = dir_at(dir, name)?;
     }
-    Ok(fd)
+    Ok(dir)
 }
-
-#[cfg(unix)]
-struct Opened {
-    parent: OwnedFd,
-    parent_id: (u64, u64),
-    file: File,
-    stat: Stat,
-}
-
-#[cfg(unix)]
-fn file_name(path: &Path) -> rustix::io::Result<(&Path, &OsStr)> {
-    path.parent().zip(path.file_name()).ok_or(Errno::ISDIR)
-}
-
-#[cfg(unix)]
-fn open_file(path: &Path, write: bool) -> rustix::io::Result<Opened> {
-    let (parent, name) = file_name(path)?;
-    let parent = open_dir(parent)?;
-    let parent_id = identity(&fs::fstat(&parent)?);
-    let named = fs::statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
-    match FileType::from_raw_mode(named.st_mode) {
-        FileType::RegularFile => {}
-        FileType::Directory => return Err(Errno::ISDIR),
-        _ => return Err(Errno::OPNOTSUPP),
-    }
-    let access = if write { OFlags::RDWR } else { OFlags::RDONLY };
-    let fd = fs::openat(
-        &parent,
+fn dir_at(dir: impl AsFd, name: &OsStr) -> Result<OwnedFd, Errno> {
+    fs::openat(
+        dir,
         name,
-        access | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        OFlags::RDONLY | OFlags::DIRECTORY | NO_LINK,
         Mode::empty(),
-    )?;
-    let stat = fs::fstat(&fd)?;
-    if identity(&stat) != identity(&named) {
-        return Err(Errno::STALE);
-    }
-    Ok(Opened {
-        parent,
-        parent_id,
-        file: fd.into(),
-        stat,
-    })
+    )
 }
-
-#[cfg(unix)]
-impl Opened {
-    fn verify(&self, path: &PathGrant) -> Result<(), Error> {
-        let named = || {
-            let (parent, name) = file_name(Path::new(&path.path))?;
-            let current = open_dir(parent)?;
-            let named = fs::statat(&current, name, AtFlags::SYMLINK_NOFOLLOW)?;
-            Ok::<_, Errno>(
-                identity(&fs::fstat(&current)?) == self.parent_id
-                    && identity(&named) == identity(&self.stat),
-            )
-        };
-        if named() == Ok(true) {
-            Ok(())
+fn entries(dir: impl AsFd) -> Result<Vec<OsString>, ApiError> {
+    let mut entries = Vec::new();
+    let mut dir = Dir::read_from(dir).map_err(sys)?;
+    while let Some(entry) = dir.read() {
+        let name = entry_name(&entry.map_err(sys)?);
+        if name != "." && name != ".." {
+            entries.push(name);
+        }
+    }
+    Ok(entries)
+}
+fn checked_stat(dir: impl AsFd, name: &OsStr) -> Result<Stat, ApiError> {
+    let stat = fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW).map_err(sys)?;
+    if kind(&stat) == FileType::Symlink {
+        return Err(denied());
+    }
+    Ok(stat)
+}
+fn same(a: &Stat, b: &Stat) -> bool {
+    (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
+}
+fn kind(s: &Stat) -> FileType {
+    FileType::from_raw_mode(s.st_mode)
+}
+fn io_error(error: io::Error) -> ApiError {
+    Errno::from_io_error(&error).map_or_else(failed, sys)
+}
+fn lexical(path: &Path) -> PathBuf {
+    let mut result = PathBuf::new();
+    for component in path.components() {
+        if component == Component::ParentDir {
+            result.pop();
         } else {
-            Err(Error::changed(&path.display))
+            result.push(component.as_os_str());
         }
     }
+    result
 }
 
-fn live(
-    policy: &dyn Policy,
-    caller: &Caller,
-    grant: &PathGrant,
-    access: Access,
-) -> Result<(), Error> {
-    let active = policy.path(caller, access, &grant.path)?;
-    if active.path == grant.path {
-        Ok(())
-    } else {
-        Err(Error::changed(&grant.display))
+fn picker_path(path: &str) -> &str {
+    match path.trim() {
+        "" => "~",
+        path => path,
     }
 }
 
-#[cfg(unix)]
-fn open(grant: &PathGrant, write: bool) -> Result<Opened, Error> {
-    open_file(Path::new(&grant.path), write).map_err(|error| match error {
-        Errno::OPNOTSUPP => Error::file("ValueError", "Give a regular file path."),
-        Errno::STALE => Error::changed(&grant.display),
-        _ => path_error(error, &grant.path),
-    })
+fn browse_error(path: &Path, error: Errno) -> ApiError {
+    match error {
+        Errno::NOENT | Errno::NOTDIR => ApiError::new(404, "not-a-directory", "no such directory"),
+        Errno::ACCESS => ApiError::new(
+            403,
+            "directory-unreadable",
+            "that directory is not readable",
+        ),
+        other => return sys(other),
+    }
+    .extra("path", json!(path))
 }
 
-#[cfg(windows)]
-struct Opened {
-    parent: win::Directory,
-    file: File,
-    id: win::Identity,
-    size: u64,
-}
-
-#[cfg(windows)]
-impl Opened {
-    fn verify(&self, path: &PathGrant) -> Result<(), Error> {
-        let named = open_file(Path::new(&path.path), false);
-        if named.is_ok_and(|open| open.parent.id == self.parent.id && open.id == self.id) {
-            Ok(())
-        } else {
-            Err(Error::changed(&path.display))
-        }
+fn sys(error: Errno) -> ApiError {
+    match error {
+        Errno::PERM | Errno::ACCESS | Errno::LOOP => denied(),
+        Errno::NOENT => missing(),
+        _ => failed(),
     }
 }
-
-#[cfg(windows)]
-fn file_name(path: &Path) -> std::io::Result<(&Path, &std::ffi::OsStr)> {
-    path.parent()
-        .zip(path.file_name())
-        .ok_or_else(|| std::io::ErrorKind::IsADirectory.into())
+pub(crate) fn denied() -> ApiError {
+    let message = "The SDK caller does not have permission for this operation.";
+    ApiError::new(403, "permission-denied", message).public(message)
 }
-
-#[cfg(windows)]
-fn open_file(path: &Path, write: bool) -> std::io::Result<Opened> {
-    let (parent, _) = file_name(path)?;
-    let parent = win::open_dir(parent)?;
-    let (file, id, size) = win::open_regular(path, write)?;
-    Ok(Opened {
-        parent,
-        file,
-        id,
-        size,
-    })
+fn missing() -> ApiError {
+    ApiError::new(404, "file-not-found", "SDK request refused")
 }
-
-#[cfg(windows)]
-fn open(grant: &PathGrant, write: bool) -> Result<Opened, Error> {
-    open_file(Path::new(&grant.path), write).map_err(|error| win::path_error(error, &grant.path))
+fn not_file() -> ApiError {
+    ApiError::new(404, "not-a-file", "SDK request refused")
 }
-
-fn io_error(error: std::io::Error, path: &str) -> Error {
-    Error::file("OSError", format!("{path}: {error}"))
+fn failed() -> ApiError {
+    ApiError::new(409, "file-operation-failed", "SDK request refused")
 }
-
-fn read_limited(file: &mut File, max: usize, path: &str) -> Result<Vec<u8>, Error> {
-    let mut bytes = Vec::new();
-    file.take(max as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|e| io_error(e, path))?;
-    Ok(bytes)
-}
-
-impl Files for NativeFiles<'_> {
-    fn read(&self, caller: &Caller, grant: &PathGrant, max: usize) -> Result<Vec<u8>, Error> {
-        live(self.policy, caller, grant, Access::Read)?;
-        let mut open = open(grant, false)?;
-        let data = read_limited(&mut open.file, max.saturating_add(1), &grant.display)?;
-        open.verify(grant)?;
-        live(self.policy, caller, grant, Access::Read)?;
-        Ok(data)
-    }
-
-    fn attachment(
-        &self,
-        caller: &Caller,
-        grant: &PathGrant,
-        max: usize,
-    ) -> Result<(Vec<u8>, u64), Error> {
-        live(self.policy, caller, grant, Access::Read)?;
-        let mut open = open(grant, false)?;
-        #[cfg(unix)]
-        let initial_size = open.stat.st_size.max(0) as u64;
-        #[cfg(windows)]
-        let initial_size = open.size;
-        let read = if initial_size > max as u64 {
-            16388
-        } else {
-            max.saturating_add(1)
-        };
-        let mut body = read_limited(&mut open.file, read, &grant.display)?;
-        let is_prefix = initial_size > max as u64 || body.len() > max;
-        let actual_size = if is_prefix {
-            body.truncate(16388);
-            #[cfg(windows)]
-            let size = open
-                .file
-                .metadata()
-                .map_err(|e| win::path_error(e, &grant.path))?
-                .len();
-            #[cfg(unix)]
-            let size = fs::fstat(&open.file)
-                .map_err(|e| path_error(e, &grant.path))?
-                .st_size
-                .max(0) as u64;
-            size
-        } else {
-            body.len() as u64
-        };
-        open.verify(grant)?;
-        live(self.policy, caller, grant, Access::Read)?;
-        if is_prefix && actual_size <= max as u64 {
-            return Err(Error::changed(&grant.display));
-        }
-        Ok((body, actual_size))
-    }
-
-    fn open_edit(
-        &self,
-        caller: &Caller,
-        grant: &PathGrant,
-        max: usize,
-    ) -> Result<Box<dyn EditFile + '_>, Error> {
-        live(self.policy, caller, grant, Access::Read)?;
-        live(self.policy, caller, grant, Access::Write)?;
-        let mut opened = open(grant, true)?;
-        let before = read_limited(&mut opened.file, max.saturating_add(1), &grant.display)?;
-        opened.verify(grant)?;
-        live(self.policy, caller, grant, Access::Read)?;
-        live(self.policy, caller, grant, Access::Write)?;
-        Ok(Box::new(Edit {
-            opened,
-            before,
-            random: self.random,
-        }))
-    }
-}
-
-struct Edit<'a> {
-    opened: Opened,
-    before: Vec<u8>,
-    random: &'a dyn Random,
-}
-
-fn rewind(file: &mut File, name: &str) -> Result<(), Error> {
-    file.rewind().map_err(|e| io_error(e, name))
-}
-
-impl Edit<'_> {
-    fn verify(
-        &mut self,
-        policy: &dyn Policy,
-        caller: &Caller,
-        grant: &PathGrant,
-    ) -> Result<(), Error> {
-        self.opened.verify(grant)?;
-        live(policy, caller, grant, Access::Read)?;
-        live(policy, caller, grant, Access::Write)?;
-        rewind(&mut self.opened.file, &grant.display)?;
-        if read_limited(&mut self.opened.file, MAX_TEXT_BYTES + 1, &grant.display)? != self.before {
-            return Err(Error::changed(&grant.display));
-        }
-        self.opened.verify(grant)
-    }
-}
-
-#[cfg(unix)]
-struct Temp<'a> {
-    parent: &'a OwnedFd,
-    name: &'a str,
-    id: (u64, u64),
-}
-#[cfg(unix)]
-impl Temp<'_> {
-    fn owned(&self) -> bool {
-        fs::statat(self.parent, self.name, AtFlags::SYMLINK_NOFOLLOW)
-            .is_ok_and(|s| identity(&s) == self.id)
-    }
-}
-#[cfg(unix)]
-impl Drop for Temp<'_> {
-    fn drop(&mut self) {
-        if self.owned() {
-            let _ = fs::unlinkat(self.parent, self.name, AtFlags::empty());
-        }
-    }
-}
-
-impl EditFile for Edit<'_> {
-    fn bytes(&self) -> &[u8] {
-        &self.before
-    }
-
-    fn commit(
-        mut self: Box<Self>,
-        policy: &dyn Policy,
-        caller: &Caller,
-        grant: &PathGrant,
-        replacement: &[u8],
-    ) -> Result<(), Error> {
-        #[cfg(unix)]
-        let (device, inode) = identity(&self.opened.stat);
-        #[cfg(windows)]
-        let (device, inode) = self.opened.id;
-        let _lock = EDIT_LOCKS[((device ^ inode) as usize) % EDIT_LOCKS.len()]
-            .lock()
-            .map_err(|_| Error::tool("File edit lock is not available."))?;
-        self.verify(policy, caller, grant)?;
-        #[cfg(windows)]
-        use win::path_error;
-        let (parent, _name) =
-            file_name(Path::new(&grant.path)).map_err(|e| path_error(e, &grant.path))?;
-        let uuid = self
-            .random
-            .uuid()
-            .ok_or_else(|| Error::tool("The host could not make a temporary file name."))?;
-        let leaf = format!(".vis-edit-{uuid}.tmp");
-        let temp_path = parent.join(&leaf);
-        let parent_name = parent
-            .to_str()
-            .ok_or_else(|| Error::changed(&grant.display))?;
-        let temp_name = temp_path
-            .to_str()
-            .ok_or_else(|| Error::changed(&grant.display))?;
-        let allowed = |path| {
-            policy
-                .path(caller, Access::Write, path)
-                .is_ok_and(|permit| permit.path == path)
-        };
-        if !allowed(parent_name) || !allowed(temp_name) {
-            // File-only grants permit this descriptor, not changes to names.
-            rewind(&mut self.opened.file, &grant.display)?;
-            self.opened
-                .file
-                .write_all(replacement)
-                .and_then(|_| self.opened.file.set_len(replacement.len() as u64))
-                .map_err(|e| io_error(e, &grant.display))?;
-            return Ok(());
-        }
-        #[cfg(windows)]
-        {
-            let (mut out, guard) =
-                win::Temp::create(&temp_path).map_err(|e| path_error(e, &grant.path))?;
-            out.write_all(replacement)
-                .map_err(|e| io_error(e, &grant.display))?;
-            drop(out);
-            self.verify(policy, caller, grant)?;
-            if !guard.owned() || !allowed(parent_name) || !allowed(temp_name) {
-                return Err(Error::changed(&grant.display));
-            }
-            drop(self.opened.file);
-            std::fs::rename(&temp_path, &grant.path).map_err(|e| path_error(e, &grant.path))?;
-        }
-        #[cfg(unix)]
-        {
-            let safe_parent = self
-                .opened
-                .parent
-                .try_clone()
-                .map_err(|e| io_error(e, &grant.display))?;
-            let flags =
-                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-            let fd = fs::openat(&safe_parent, leaf.as_str(), flags, Mode::RUSR | Mode::WUSR)
-                .map_err(|e| path_error(e, &grant.path))?;
-            let id = identity(&fs::fstat(&fd).map_err(|e| path_error(e, &grant.path))?);
-            let guard = Temp {
-                parent: &safe_parent,
-                name: &leaf,
-                id,
-            };
-            let mut out: File = fd.into();
-            out.write_all(replacement)
-                .map_err(|e| io_error(e, &grant.display))?;
-            fs::fchmod(&out, Mode::from_raw_mode(self.opened.stat.st_mode & 0o7777))
-                .map_err(|e| path_error(e, &grant.path))?;
-            self.verify(policy, caller, grant)?;
-            if !guard.owned() || !allowed(parent_name) || !allowed(temp_name) {
-                return Err(Error::changed(&grant.display));
-            }
-            fs::renameat(&safe_parent, leaf.as_str(), &safe_parent, _name)
-                .map_err(|e| path_error(e, &grant.path))?;
-        }
-        Ok(())
-    }
+fn invalid() -> ApiError {
+    ApiError::new(400, "invalid-request", "Check the SDK request arguments.")
 }

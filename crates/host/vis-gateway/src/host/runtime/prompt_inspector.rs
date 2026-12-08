@@ -418,7 +418,7 @@ fn shown_path(path: &Path, home: Option<&Path>) -> String {
 }
 
 fn guidance_index<'a>(
-    scope: &vis_tools_native::Scope,
+    scope: &vis_tools::native::Scope,
     policy: &vis_policy::Policy,
     roots: impl Iterator<Item = &'a PathBuf>,
 ) -> Vec<prompt::GuidanceIndex> {
@@ -443,7 +443,7 @@ fn guidance_index<'a>(
 /// Guidance facts of each other filesystem root, like the pinned disk-only
 /// root estimate: `AGENTS.md` first, then `CLAUDE.md`. Contents never leave.
 fn root_inventory<'a>(
-    scope: &vis_tools_native::Scope,
+    scope: &vis_tools::native::Scope,
     roots: impl Iterator<Item = &'a PathBuf>,
 ) -> Vec<Value> {
     let home = Some(scope.home.as_path());

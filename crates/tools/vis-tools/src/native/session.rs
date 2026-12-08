@@ -1,4 +1,9 @@
-use crate::{FileAuthority, Scope};
+use crate::native::{FileAuthority, Scope};
+use crate::{
+    Activity, AttachmentDraft, Attachments, Caller, Clock, Error, Listing, MediaInfo, Random,
+    TaskNumber, Tools,
+    native::{Launcher, NativeFiles, NativeProcesses, NativeSearch, ProcessLog},
+};
 use serde_json::Value;
 use std::{
     cell::{Cell, RefCell},
@@ -30,11 +35,6 @@ use vis_guest::{
 };
 use vis_guest_native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 use vis_jail_native::files::Authority;
-use vis_tools::{
-    Activity, AttachmentDraft, Attachments, Caller, Clock, Error, Listing, MediaInfo, Random,
-    TaskNumber, Tools,
-    native::{Launcher, NativeFiles, NativeProcesses, NativeSearch, ProcessLog},
-};
 
 pub type RuntimeFactory = Box<dyn FnOnce(Arc<dyn HostCalls>) -> Box<dyn Runtime>>;
 
@@ -54,7 +54,7 @@ pub struct ToolPorts {
     pub other_callbacks: Option<Arc<dyn HostCalls>>,
     /// The skill view of the session. Without it, `doc` and `apropos` read
     /// every skill file and no package skill.
-    pub skills: Option<crate::SkillGate>,
+    pub skills: Option<crate::native::SkillGate>,
 }
 
 /// Data for the gateway's Activity publisher. Keep these records out of the
@@ -288,8 +288,8 @@ fn serve(scope: Scope, ports: ToolPorts, input: mpsc::Receiver<Command>) {
         .attachments
         .as_deref()
         .map(|store| AttachmentOutput(store, &reports));
-    let library = crate::NativeLibrary {
-        manual: crate::manual_dir(),
+    let library = crate::native::NativeLibrary {
+        manual: crate::native::manual_dir(),
         workspace: scope.workspace.clone(),
         home: scope.home.clone(),
         skills: ports.skills.clone(),
@@ -358,7 +358,7 @@ fn serve(scope: Scope, ports: ToolPorts, input: mpsc::Receiver<Command>) {
         });
         reports.0.replace(None);
         let result = result.map(|mut result| {
-            vis_tools::tilde_result(&mut result, &scope.home);
+            crate::tilde_result(&mut result, &scope.home);
             result
         });
         if !lease.revoked() && !cancel.is_cancelled() {

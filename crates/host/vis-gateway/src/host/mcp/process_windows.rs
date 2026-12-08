@@ -296,8 +296,8 @@ fn spawn(
             command.env(name, value);
         }
     }
-    let jail = vis_tools_native::Jail::load(&resources, &scratch.0)?;
-    let pipe = vis_tools_native::spawn_pipe(&jail, command, &profile)?;
+    let jail = vis_tools::native::Jail::load(&resources, &scratch.0)?;
+    let pipe = vis_tools::native::spawn_pipe(&jail, command, &profile)?;
     Ok(Started {
         scratch: Some(scratch),
         stdin: pipe.stdin,

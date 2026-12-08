@@ -20,13 +20,13 @@ use vis_guest_native::{CallbackCancel, StopScope, WorkerProcess};
 use vis_jail_native::Jail;
 use vis_jail_native::files::{Authority, Identity};
 use vis_policy::{Policy, Profile};
+#[cfg(windows)]
+use vis_tools::native::Jail;
+use vis_tools::native::{Scope, ShellActor, ToolPorts};
 use vis_tools::{
     Caller, Error, ShellRequest,
     native::{Launcher, OwnedShell, ShellChild},
 };
-#[cfg(windows)]
-use vis_tools_native::Jail;
-use vis_tools_native::{Scope, ShellActor, ToolPorts};
 
 pub(in crate::host::extensions) struct Shells {
     actor: ShellActor,
@@ -129,7 +129,7 @@ impl Launcher for ShellJail {
             ));
         }
         #[cfg(windows)]
-        let (child, input) = vis_tools_native::spawn_terminal(
+        let (child, input) = vis_tools::native::spawn_terminal(
             &self.jail,
             self.command(&request.command),
             &self.profile,

@@ -286,6 +286,9 @@
     },
     "crates/tools/vis-tools/src/tests.rs": {
       "ece92913c7ba1ff6bf93936088e942c920f4520ef613f0ecae82c48d063f6911": 1
+    },
+    "crates/tools/vis-tools/tests/turn.rs": {
+      "1503b306f60e932c761f104161c853c7b73d0d469165c2f6862706a1b3e0b98e": 1
     }
   },
   "other": {
@@ -1075,7 +1078,6 @@
     "crates/llm/vis-providers/tests/fixtures/chat.sse": 1,
     "crates/llm/vis-providers/tests/provider_wire.rs": 1,
     "crates/store/vis-store-sqlite/src/sql.rs": 1,
-    "crates/tools/vis-tools-native/tests/turn.rs": 1,
     "crates/xtask/src/openapi.rs": 1,
     "docs/CLI.md": 3,
     "docs/PORTABILITY.md": 3,

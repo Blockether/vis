@@ -12,11 +12,11 @@ attached to the original request in the same store transaction.
   request against the effective parent rules before the child starts. The guest
   runtime must run with those rules, and must replace a child jail before the
   next call after a grant. A database row is not a file capability.
-- `vis_core::agents::host_call(gateway, sid, activation, method, args)` accepts
-  the bound session and run identity from the trusted host worker context, not
-  from guest arguments. Bind it through `vis_tools_native::session::ToolPorts::other_callbacks`
-  (`vis_guest_native::HostCalls`). Send the call to the local executor that owns
-  the gateway. Drop the future on callback cancellation.
+- `vis_core::agents::host_call(gateway, sid, activation, method, args)` reads
+  the bound session and run identity from the trusted host worker context.
+  Bind a `vis_guest_native::HostCalls` implementation through
+  `vis_tools::native::ToolPorts::other_callbacks`. Send the call to the local
+  executor that owns the gateway. Drop the future when the host cancels the callback.
 - `Turns::parent_context` supplies an active model route and input checkpoint.
   `Turns::council_members` supplies the live set. `Turns::council_turn` admits a
   stored Council entry as a turn, not an HTTP user request. Native adapters

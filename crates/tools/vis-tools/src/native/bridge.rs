@@ -105,14 +105,14 @@ impl Bridge {
         };
         #[cfg(windows)]
         let _dir = {
-            let _parent = super::windows::open_dir(dir.parent()?).ok()?;
+            let _parent = super::file_windows::open_dir(dir.parent()?).ok()?;
             if !dir.exists() {
                 fs::create_dir(dir).ok();
             }
-            super::windows::open_dir(dir).ok()?
+            super::file_windows::open_dir(dir).ok()?
         };
         #[cfg(windows)]
-        let log = super::windows::read_regular(log).ok()?;
+        let log = super::file_windows::read_regular(log).ok()?;
         let path = dir.join(format!("{generation}{}", suffix(id)));
         let listener = UnixListener::bind(&path).ok()?;
         let bridge = Self {

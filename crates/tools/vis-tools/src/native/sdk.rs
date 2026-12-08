@@ -1,4 +1,4 @@
-use crate::{Session, files::denied};
+use crate::native::{Session, files::denied};
 use serde_json::Value;
 use std::{path::PathBuf, rc::Rc};
 use vis_core::{

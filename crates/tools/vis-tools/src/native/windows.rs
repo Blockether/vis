@@ -1,339 +1,1156 @@
-//! Path operations for the Windows adapters.
+//! Run the package worker and the model shell in the Windows copy-in LPAC jail.
+//! The jail has no path policy: the host grants each approved root before spawn.
 
-use crate::Error;
+use crate::native::{FileAuthority, Scope, shell};
+use crate::{
+    Access, Caller, Error, Policy as _, ShellDoor, ShellRequest,
+    native::{OwnedShell, ShellChild},
+};
 use std::{
-    ffi::OsStr,
-    fs::{self, File, Metadata, OpenOptions},
-    io::{self, ErrorKind},
-    os::windows::{
-        fs::{MetadataExt, OpenOptionsExt},
-        io::AsRawHandle,
-    },
-    path::{Component, Path, PathBuf, Prefix},
+    ffi::{OsStr, OsString},
+    fmt,
+    fs::File,
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    process::{Command, ExitStatus},
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
 };
-use windows_sys::Win32::Foundation::{
-    ERROR_DIRECTORY, ERROR_FILENAME_EXCED_RANGE, ERROR_INVALID_NAME, ERROR_SHARING_VIOLATION,
+use vis_guest_native::{
+    CommandPaths, LaunchPurpose, LaunchStdio, Package, PackageEnvironment, PackageOperation,
+    StopScope, WorkerProcess,
 };
-use windows_sys::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    FILE_TYPE_DISK, GetFileInformationByHandle, GetFileType,
-};
+use vis_jail_native::{Sealed, WindowsJail, WindowsProcess, WindowsStdio, files::Authority};
+use vis_policy::{Egress, Profile};
 
-pub(super) type Identity = (u64, u64);
+/// The process drops before its jail. The jail context owns the native job.
+struct Jailed {
+    process: WindowsProcess,
+    _jail: WindowsJail<Sealed>,
+}
 
-pub(super) fn path_error(error: io::Error, shown: &str) -> Error {
-    match kind(&error) {
-        ErrorKind::NotFound => Error::file(
-            "FileNotFoundError",
-            format!("[Errno 2] No such file or directory: '{shown}'"),
-        ),
-        ErrorKind::IsADirectory => Error::file(
-            "IsADirectoryError",
-            format!("[Errno 21] Is a directory: '{shown}'"),
-        ),
-        ErrorKind::NotADirectory => Error::file(
-            "NotADirectoryError",
-            format!("[Errno 20] Not a directory: '{shown}'"),
-        ),
-        ErrorKind::PermissionDenied => Error::file(
-            "PermissionError",
-            format!("[Errno 13] Permission denied: '{shown}'"),
-        ),
-        ErrorKind::Unsupported => Error::file("ValueError", "Give a regular file path."),
-        ErrorKind::InvalidInput => Error::file("ValueError", format!("Invalid path: '{shown}'")),
-        ErrorKind::StaleNetworkFileHandle => Error::changed(shown),
-        _ => Error::file("OSError", format!("{shown}: {error}")),
+impl fmt::Debug for Jailed {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("Jailed").finish_non_exhaustive()
     }
 }
 
-pub(super) fn kind(error: &io::Error) -> ErrorKind {
-    match error.raw_os_error().map(|code| code as u32) {
-        Some(ERROR_DIRECTORY) => ErrorKind::NotADirectory,
-        Some(ERROR_FILENAME_EXCED_RANGE | ERROR_INVALID_NAME) => ErrorKind::InvalidInput,
-        Some(ERROR_SHARING_VIOLATION) => ErrorKind::PermissionDenied,
-        _ => error.kind(),
+impl WorkerProcess for Jailed {
+    fn id(&self) -> u32 {
+        self.process.id()
+    }
+    fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        self.process.try_wait()
+    }
+    fn capture_descendants(&mut self, scope: StopScope) -> io::Result<()> {
+        self.process.capture_descendants(scope)
+    }
+    fn signal(&mut self, scope: StopScope, force: bool) -> io::Result<()> {
+        self.process.signal(scope, force)
+    }
+    fn wait(&mut self) -> io::Result<ExitStatus> {
+        self.process.wait()
     }
 }
 
-pub(super) fn options() -> OpenOptions {
-    let mut options = OpenOptions::new();
-    options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-    options
+impl OwnedShell for Jailed {
+    fn id(&self) -> u32 {
+        self.process.id()
+    }
+    fn signal_tree(&mut self, force: bool) -> io::Result<()> {
+        self.process.signal(StopScope::Tree, force)
+    }
+    fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        self.process.try_wait()
+    }
+    fn wait(&mut self) -> io::Result<ExitStatus> {
+        self.process.wait()
+    }
 }
 
-pub(super) fn reparse(meta: &Metadata) -> bool {
-    meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+/// Remove the verbatim prefix of a disk path. The provider and the policy use
+/// plain drive paths.
+fn plain(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path.to_owned(),
+    }
 }
 
-pub(super) fn valid_name(name: &OsStr) -> bool {
-    use std::os::windows::ffi::OsStrExt;
+/// An LPAC process cannot ask LSA for its account. The host gives the names.
+/// The account of the host process from its token. A remote shell can set
+/// `USERDOMAIN` to the workgroup, so the token is the source.
+fn account() -> Option<&'static (OsString, OsString)> {
+    use std::{os::windows::ffi::OsStringExt, ptr, sync::OnceLock};
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, HANDLE},
+        Security::{
+            GetTokenInformation, LookupAccountSidW, SID_NAME_USE, TOKEN_QUERY, TOKEN_USER,
+            TokenUser,
+        },
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
+    };
+    static ACCOUNT: OnceLock<Option<(OsString, OsString)>> = OnceLock::new();
+    ACCOUNT
+        .get_or_init(|| {
+            let mut token: HANDLE = ptr::null_mut();
+            let mut buffer = [0u64; 64];
+            let mut used = 0;
+            // SAFETY: Each pointer refers to a live local of the given size. The
+            // SID stays in `buffer` while it is read.
+            unsafe {
+                if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+                    return None;
+                }
+                let read = GetTokenInformation(
+                    token,
+                    TokenUser,
+                    buffer.as_mut_ptr().cast(),
+                    std::mem::size_of_val(&buffer) as u32,
+                    &mut used,
+                );
+                CloseHandle(token);
+                if read == 0 {
+                    return None;
+                }
+                let sid = (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid;
+                let (mut name, mut domain) = ([0u16; 256], [0u16; 256]);
+                let (mut name_len, mut domain_len) = (256u32, 256u32);
+                let mut kind: SID_NAME_USE = 0;
+                if LookupAccountSidW(
+                    ptr::null(),
+                    sid,
+                    name.as_mut_ptr(),
+                    &mut name_len,
+                    domain.as_mut_ptr(),
+                    &mut domain_len,
+                    &mut kind,
+                ) == 0
+                {
+                    return None;
+                }
+                Some((
+                    OsString::from_wide(name.get(..name_len as usize)?),
+                    OsString::from_wide(domain.get(..domain_len as usize)?),
+                ))
+            }
+        })
+        .as_ref()
+}
 
-    let mut last = None;
-    for c in name.encode_wide() {
-        if c == u16::from(b':') {
-            return false;
+/// The account names for a jailed process. LPAC cannot ask LSA for them.
+fn identity() -> Vec<(&'static str, OsString)> {
+    let mut names = Vec::new();
+    match account() {
+        Some((user, domain)) => {
+            names.push(("USERNAME", user.clone()));
+            names.push(("USERDOMAIN", domain.clone()));
         }
-        last = Some(c);
+        None => names.extend(
+            ["USERNAME", "USERDOMAIN"]
+                .into_iter()
+                .filter_map(|name| Some((name, std::env::var_os(name)?))),
+        ),
     }
-    // Win32 can treat names with a trailing space or dot as aliases.
-    last.is_some_and(|c| c != u16::from(b' ') && c != u16::from(b'.'))
+    names.extend(std::env::var_os("COMPUTERNAME").map(|value| ("COMPUTERNAME", value)));
+    names
 }
 
-fn info(file: &File, directory: bool) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
-    let handle = file.as_raw_handle();
-    let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    // SAFETY: The file owns a live handle and info is writable for the call.
-    unsafe {
-        if GetFileType(handle) != FILE_TYPE_DISK {
-            return Err(ErrorKind::Unsupported.into());
+/// Remove the verbatim prefix from each path value of a command, and add the
+/// account names that the command does not set.
+fn plain_command(command: &Command) -> Command {
+    let swap = |value: &OsStr| -> OsString { plain(Path::new(value)).into_os_string() };
+    let mut out = Command::new(swap(command.get_program()));
+    out.args(command.get_args().map(swap));
+    for (name, value) in identity() {
+        let set = command
+            .get_envs()
+            .any(|(key, _)| key.eq_ignore_ascii_case(name));
+        if !set {
+            out.env(name, value);
         }
-        if GetFileInformationByHandle(handle, &mut info) == 0 {
-            return Err(io::Error::last_os_error());
-        }
     }
-    if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Err(ErrorKind::Unsupported.into());
+    for (key, value) in command.get_envs() {
+        match value {
+            Some(value) => out.env(key, swap(value)),
+            None => out.env_remove(key),
+        };
     }
-    match (
-        directory,
-        info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0,
-    ) {
-        (true, false) => Err(ErrorKind::NotADirectory.into()),
-        (false, true) => Err(ErrorKind::IsADirectory.into()),
-        _ => Ok(info),
+    if let Some(cwd) = command.get_current_dir() {
+        out.current_dir(plain(cwd));
     }
+    out
 }
 
-fn identity(info: BY_HANDLE_FILE_INFORMATION) -> Identity {
-    (
-        info.dwVolumeSerialNumber.into(),
-        join_words(info.nFileIndexHigh, info.nFileIndexLow),
+/// Copy a command with another program.
+fn with_program(command: &Command, program: &Path) -> Command {
+    let mut out = Command::new(program);
+    out.args(command.get_args());
+    for (key, value) in command.get_envs() {
+        match value {
+            Some(value) => out.env(key, value),
+            None => out.env_remove(key),
+        };
+    }
+    if let Some(cwd) = command.get_current_dir() {
+        out.current_dir(cwd);
+    }
+    out
+}
+
+/// Grant each root once. A root under a granted root needs no grant, and the
+/// provider refuses a nested grant. Write grants come first.
+fn open(resources: &Path, write: &[PathBuf], read: &[PathBuf]) -> io::Result<WindowsJail> {
+    let mut jail = WindowsJail::load(resources, &std::env::temp_dir())?;
+    let mut roots: Vec<(PathBuf, bool)> = write
+        .iter()
+        .map(|path| (plain(path), true))
+        .chain(read.iter().map(|path| (plain(path), false)))
+        .filter(|(path, _)| path.is_dir())
+        .collect();
+    roots.sort_by_key(|(path, write)| (path.components().count(), !*write));
+    let mut granted: Vec<PathBuf> = Vec::new();
+    for (root, write) in roots {
+        if granted.iter().any(|done| root.starts_with(done)) {
+            continue;
+        }
+        if write {
+            jail.grant_project_root(&root)?;
+        } else {
+            jail.grant_read_root(&root)?;
+        }
+        granted.push(root);
+    }
+    Ok(jail)
+}
+
+fn profile(scope: &Scope, live: &dyn Authority) -> Option<Profile> {
+    live.policy().profile(
+        std::slice::from_ref(&scope.workspace),
+        scope.scratch.as_deref(),
+        Egress::Off,
     )
 }
 
-fn join_words(high: u32, low: u32) -> u64 {
-    (u64::from(high) << 32) | u64::from(low)
+/// The Windows jail has no network. A proxy profile runs with no network,
+/// which is stricter than the proxy. Direct network access is refused.
+fn offline(profile: &Profile) -> io::Result<()> {
+    if profile.egress == Egress::Open {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "The Windows jail has no network access. Direct network access for a jailed process is not available on Windows.",
+        ));
+    }
+    Ok(())
 }
 
-pub(super) struct Directory {
-    // Hold each component without delete sharing while using its path. A rename
-    // in the folder opens it for write, so write sharing stays on.
-    _handles: Vec<File>,
-    pub id: Identity,
+/// The prebuilt jail provider. Each spawn opens a new jail context.
+#[derive(Clone, Debug)]
+pub struct Jail {
+    resources: PathBuf,
 }
 
-pub(super) fn open_dir(path: &Path) -> io::Result<Directory> {
-    let mut parts = path.components();
-    let Some(Component::Prefix(prefix)) = parts.next() else {
-        return Err(ErrorKind::InvalidInput.into());
-    };
-    if !matches!(
-        prefix.kind(),
-        Prefix::Disk(_) | Prefix::VerbatimDisk(_) | Prefix::UNC(..) | Prefix::VerbatimUNC(..)
-    ) || parts.next() != Some(Component::RootDir)
-    {
-        return Err(ErrorKind::InvalidInput.into());
+impl Jail {
+    /// Find the provider below `resources`. The parent is not used on Windows.
+    pub fn load(resources: &Path, _parent: &Path) -> io::Result<Self> {
+        let dll = resources
+            .join("vis-jail")
+            .join("prebuilds")
+            .join(if cfg!(target_arch = "aarch64") {
+                "windows-arm64"
+            } else {
+                "windows-x64"
+            })
+            .join("visjail.dll");
+        if !dll.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "The Windows jail provider is not installed.",
+            ));
+        }
+        Ok(Self {
+            resources: resources.to_owned(),
+        })
     }
-    let mut current = PathBuf::from(prefix.as_os_str());
-    current.as_mut_os_string().push("\\");
-    let open = |path: &Path| -> io::Result<(File, Identity)> {
-        let meta = path.symlink_metadata()?;
-        if reparse(&meta) {
-            return Err(ErrorKind::Unsupported.into());
+}
+
+/// A started process and the input stream of its pseudo console.
+pub type TerminalChild = (Box<dyn WorkerProcess>, Option<Box<dyn Write + Send>>);
+
+/// Start one command in a new jail context with the roots of the profile.
+/// A terminal command gets a pseudo console and an input stream.
+pub fn spawn_terminal(
+    jail: &Jail,
+    command: Command,
+    profile: &Profile,
+    output: File,
+    tty: bool,
+) -> io::Result<TerminalChild> {
+    offline(profile)?;
+    let mut context = open(&jail.resources, &profile.read_write, &profile.read_only)?.seal()?;
+    let stdio = if tty {
+        WindowsStdio::Terminal {
+            rows: 40,
+            columns: 120,
         }
-        if !meta.is_dir() {
-            return Err(ErrorKind::NotADirectory.into());
-        }
-        let file = options()
-            .read(true)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
-            .open(path)?;
-        let id = identity(info(&file, true)?);
-        Ok((file, id))
+    } else {
+        WindowsStdio::Merged
     };
-    let (root, mut id) = open(&current)?;
-    let mut handles = vec![root];
-    for component in parts {
-        let Component::Normal(name) = component else {
-            return Err(ErrorKind::InvalidInput.into());
-        };
-        if !valid_name(name) {
-            return Err(ErrorKind::InvalidInput.into());
-        }
-        current.push(name);
-        let (file, next_id) = open(&current)?;
-        handles.push(file);
-        id = next_id;
+    let mut process = context.spawn(&plain_command(&command), stdio)?;
+    let input = process.stdin.take();
+    let input = if tty {
+        input.map(|stream| Box::new(stream) as Box<dyn Write + Send>)
+    } else {
+        drop(input);
+        None
+    };
+    drain(&mut process, Some(output))?;
+    Ok((
+        Box::new(Jailed {
+            process,
+            _jail: context,
+        }),
+        input,
+    ))
+}
+
+/// The provider starts a program only from the staged app, System32 or Program Files. Stage a program below the package; it reads the rest in place.
+/// The program's own folder comes first on PATH, so the loader takes its
+/// libraries from there and a runtime finds its home next to them.
+fn staged(
+    jail: &mut WindowsJail,
+    command: &Command,
+    package: Option<&Path>,
+) -> io::Result<Command> {
+    let command = plain_command(command);
+    let program = PathBuf::from(command.get_program());
+    let (Some(package), Some(folder), Some(name)) = (
+        package,
+        program.parent(),
+        program.file_name().and_then(OsStr::to_str),
+    ) else {
+        return Ok(command);
+    };
+    if !program.starts_with(plain(package)) {
+        return Ok(command);
     }
-    Ok(Directory {
-        _handles: handles,
-        id,
+    let staged = jail.stage(&program, &format!("runtime/{name}"))?;
+    let mut out = with_program(&command, &staged);
+    let path = command
+        .get_envs()
+        .find(|(key, _)| key.eq_ignore_ascii_case("PATH"))
+        .and_then(|(_, value)| value);
+    let mut search = folder.as_os_str().to_owned();
+    if let Some(path) = path.filter(|path| !path.is_empty()) {
+        search.push(";");
+        search.push(path);
+    }
+    out.env("PATH", search);
+    Ok(out)
+}
+
+/// One package tool operation. The tool reads one JSON request line and writes one JSON reply.
+#[expect(missing_debug_implementations, reason = "dyn fields")]
+pub struct PackageTool<'a> {
+    pub package: &'a Package,
+    pub operation: PackageOperation,
+    pub paths: CommandPaths<'a>,
+    pub request: &'a serde_json::Map<String, serde_json::Value>,
+    pub profile: Profile,
+    pub environment: &'a PackageEnvironment,
+    pub deadline: Instant,
+    pub output_limit: usize,
+}
+
+/// Run one package tool operation in a new jail context with no network.
+pub fn run_package_tool(jail: &Jail, tool: PackageTool<'_>) -> io::Result<serde_json::Value> {
+    if tool.output_limit == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Set a positive package tool output limit",
+        ));
+    }
+    let timeout = || io::Error::new(io::ErrorKind::TimedOut, "The package tool timed out");
+    if tool.deadline <= Instant::now() {
+        return Err(timeout());
+    }
+    offline(&tool.profile)?;
+    let mut command = tool.package.package_command(tool.operation, tool.paths)?;
+    tool.environment.apply(&mut command);
+    let mut read = tool.profile.read_only.clone();
+    read.push(tool.package.root().to_owned());
+    read.extend(tool.environment.read_only().iter().cloned());
+    let mut context = open(&jail.resources, &tool.profile.read_write, &read)?;
+    let mut command = staged(&mut context, &command, Some(tool.package.root()))?;
+    let mut context = context.seal()?;
+    // The provider starts a process only in its private folders or a write
+    // grant. The package root is read only, so the tool runs in the work folder.
+    command.current_dir("");
+    let mut input = serde_json::to_vec(tool.request).map_err(io::Error::other)?;
+    input.push(b'\n');
+    let mut process = context.spawn(&command, WindowsStdio::Pipes)?;
+    let (Some(mut stdin), Some(stdout)) = (process.stdin.take(), process.stdout.take()) else {
+        return Err(io::Error::other("The package tool has no pipes."));
+    };
+    if let Some(mut stderr) = process.stderr.take() {
+        thread::Builder::new()
+            .name("vis-package-stderr".into())
+            .spawn(move || {
+                let _ = io::copy(&mut stderr, &mut io::sink());
+            })?;
+    }
+    thread::Builder::new()
+        .name("vis-package-stdin".into())
+        .spawn(move || {
+            let _ = stdin.write_all(&input);
+        })?;
+    let limit = tool.output_limit;
+    let reader = thread::Builder::new()
+        .name("vis-package-stdout".into())
+        .spawn(move || -> io::Result<Vec<u8>> {
+            let mut bytes = Vec::new();
+            stdout.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+            Ok(bytes)
+        })?;
+    let status = loop {
+        if let Some(status) = process.try_wait()? {
+            break status;
+        }
+        if Instant::now() >= tool.deadline {
+            let _ = process.signal(StopScope::Tree, true);
+            let _ = process.wait();
+            return Err(timeout());
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    let bytes = reader
+        .join()
+        .map_err(|_| io::Error::other("The package tool reader failed."))??;
+    drop(context);
+    if bytes.len() > limit {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "The package tool output is too large",
+        ));
+    }
+    let reply: serde_json::Value = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+    let refusal = match reply.get("ok").and_then(serde_json::Value::as_bool) {
+        Some(true) if status.success() => return Ok(reply),
+        Some(true) => "Make the package tool exit with status zero on success.",
+        Some(false) => reply["error"]["message"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("The package tool refused the operation. Check its error reply."),
+        None => "Set ok to true or false in the package tool reply.",
+    };
+    Err(io::Error::other(refusal.to_owned()))
+}
+
+/// A jailed process with separate pipes. The host discards its error stream.
+#[expect(missing_debug_implementations, reason = "dyn fields")]
+pub struct JailedPipe {
+    pub stdin: Box<dyn Write + Send>,
+    pub stdout: Box<dyn Read + Send>,
+    pub child: Box<dyn WorkerProcess>,
+}
+
+/// The provider starts System32 and Program Files programs in place.
+fn installed(program: &Path) -> bool {
+    ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .any(|root| program.starts_with(plain(Path::new(&root))))
+}
+
+/// Start one stdio server in a new jail context with no network. A program
+/// outside System32 and Program Files is staged into the jail.
+pub fn spawn_pipe(jail: &Jail, command: Command, profile: &Profile) -> io::Result<JailedPipe> {
+    offline(profile)?;
+    let program = plain(Path::new(command.get_program()));
+    let folder = program.parent().filter(|_| !installed(&program));
+    // A staged program loads its libraries from its own folder on PATH.
+    let mut read = profile.read_only.clone();
+    read.extend(folder.map(Path::to_path_buf));
+    let mut context = open(&jail.resources, &profile.read_write, &read)?;
+    let command = match folder {
+        Some(folder) => staged(&mut context, &command, Some(folder))?,
+        None => plain_command(&command),
+    };
+    let mut context = context.seal()?;
+    let mut process = context.spawn(&command, WindowsStdio::Pipes)?;
+    let (Some(stdin), Some(stdout)) = (process.stdin.take(), process.stdout.take()) else {
+        return Err(io::Error::other("The jailed process has no pipes."));
+    };
+    if let Some(mut stderr) = process.stderr.take() {
+        thread::Builder::new()
+            .name("vis-pipe-stderr".into())
+            .spawn(move || {
+                // The server log goes to the gateway log.
+                let _ = io::copy(&mut stderr, &mut io::stderr());
+            })?;
+    }
+    Ok(JailedPipe {
+        stdin: Box::new(stdin),
+        stdout: Box::new(stdout),
+        child: Box::new(Jailed {
+            process,
+            _jail: context,
+        }),
     })
 }
 
-/// The caller holds the directory while opening this name.
-pub(super) fn open_regular(path: &Path, write: bool) -> io::Result<(File, Identity, u64)> {
-    if !path.file_name().is_some_and(valid_name) {
-        return Err(ErrorKind::InvalidInput.into());
+/// Copy merged output to the host file, or discard it.
+fn drain(process: &mut WindowsProcess, output: Option<File>) -> io::Result<()> {
+    if let Some(mut source) = process.stdout.take() {
+        thread::Builder::new()
+            .name("vis-jail-output".into())
+            .spawn(move || match output {
+                Some(mut file) => {
+                    let _ = io::copy(&mut source, &mut file);
+                }
+                None => {
+                    let _ = io::copy(&mut source, &mut io::sink());
+                }
+            })?;
     }
-    let meta = path.symlink_metadata()?;
-    if reparse(&meta) || !(meta.is_dir() || meta.is_file()) {
-        return Err(ErrorKind::Unsupported.into());
-    }
-    if meta.is_dir() {
-        return Err(ErrorKind::IsADirectory.into());
-    }
-    let file = options().read(true).write(write).open(path)?;
-    let info = info(&file, false)?;
-    let size = join_words(info.nFileSizeHigh, info.nFileSizeLow);
-    Ok((file, identity(info), size))
+    Ok(())
 }
 
-pub(super) fn read_regular(path: &Path) -> io::Result<File> {
-    let parent = path.parent().ok_or(ErrorKind::InvalidInput)?;
-    let _parent = open_dir(parent)?;
-    open_regular(path, false).map(|(file, _, _)| file)
+/// Resolve live policy at every worker spawn. The host chooses the package
+/// root. When the session policy turns the jail off, the worker runs with the
+/// rights and the environment of the user. A fixed or prepared profile always
+/// uses the jail.
+pub struct WorkerLauncher {
+    resources: PathBuf,
+    source: Source,
+    package: Option<PathBuf>,
+    read: Vec<PathBuf>,
 }
 
-pub(super) struct Temp<'a> {
-    path: &'a Path,
-    id: Identity,
+/// A session worker reads its live grant at spawn; an extension worker has a fixed policy.
+enum Source {
+    Session(Scope, Arc<dyn Authority + Send + Sync>),
+    Fixed(vis_policy::Policy),
+    Profile(Profile),
 }
 
-impl<'a> Temp<'a> {
-    pub fn create(path: &'a Path) -> io::Result<(File, Self)> {
-        let file = options().write(true).create_new(true).open(path)?;
-        let id = identity(info(&file, false)?);
-        Ok((file, Self { path, id }))
+impl fmt::Debug for WorkerLauncher {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("WorkerLauncher").finish_non_exhaustive()
     }
+}
 
-    pub fn owned(&self) -> bool {
-        open_regular(self.path, false).is_ok_and(|(_, id, _)| id == self.id)
+/// `resources` holds `vis-jail/prebuilds/windows-x64`. The first boot path is
+/// the package root: the jail starts only staged programs.
+pub fn worker_launcher(
+    resources: PathBuf,
+    scope: Scope,
+    live: Arc<dyn Authority + Send + Sync>,
+    boot_read_paths: Vec<PathBuf>,
+) -> WorkerLauncher {
+    WorkerLauncher {
+        resources,
+        source: Source::Session(scope, live),
+        package: boot_read_paths.first().cloned(),
+        read: boot_read_paths.into_iter().skip(1).collect(),
     }
 }
 
-impl Drop for Temp<'_> {
-    fn drop(&mut self) {
-        if self.owned() {
-            let _ = fs::remove_file(self.path);
+/// Start a worker with a prepared profile. The first boot path is the package root.
+pub fn profile_launcher(
+    jail: &Jail,
+    profile: Profile,
+    boot_read_paths: Vec<PathBuf>,
+) -> WorkerLauncher {
+    WorkerLauncher {
+        resources: jail.resources.clone(),
+        source: Source::Profile(profile),
+        package: boot_read_paths.first().cloned(),
+        read: boot_read_paths.into_iter().skip(1).collect(),
+    }
+}
+
+/// Start an extension worker with a fixed policy and no workspace.
+pub fn policy_launcher(
+    resources: PathBuf,
+    policy: vis_policy::Policy,
+    boot_read_paths: Vec<PathBuf>,
+) -> WorkerLauncher {
+    WorkerLauncher {
+        resources,
+        source: Source::Fixed(policy),
+        package: boot_read_paths.first().cloned(),
+        read: boot_read_paths.into_iter().skip(1).collect(),
+    }
+}
+
+impl vis_guest_native::Launcher for WorkerLauncher {
+    fn spawn(
+        &self,
+        command: Command,
+        purpose: LaunchPurpose,
+        stdio: LaunchStdio,
+    ) -> io::Result<Box<dyn WorkerProcess>> {
+        if let Source::Session(_, live) = &self.source
+            && !live.policy().enabled
+        {
+            return host_worker(command, stdio);
         }
+        let profile = match &self.source {
+            Source::Session(scope, live) => profile(scope, live.as_ref()),
+            Source::Fixed(policy) => policy.profile(&[], None, Egress::Off),
+            Source::Profile(profile) => Some(profile.clone()),
+        };
+        let profile = profile.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "The worker jail is not enabled.",
+            )
+        })?;
+        offline(&profile)?;
+        let mut write = profile.read_write.clone();
+        if let LaunchPurpose::Worker {
+            control_socket,
+            run_dir,
+        } = &purpose
+        {
+            write.push(run_dir.clone());
+            write.extend(control_socket.parent().map(Path::to_owned));
+        }
+        // The installed package is immutable after review: grant it in place.
+        // A copy of the whole runtime on each spawn exceeds the start deadline.
+        let mut read = profile.read_only.clone();
+        read.extend(self.package.iter().chain(&self.read).cloned());
+        let mut jail = open(&self.resources, &write, &read)?;
+        let command = staged(&mut jail, &command, self.package.as_deref())?;
+        let mut jail = jail.seal()?;
+        let mut process = jail.spawn(&command, WindowsStdio::Merged)?;
+        drop(process.stdin.take());
+        drain(&mut process, stdio.stdout)?;
+        Ok(Box::new(Jailed {
+            process,
+            _jail: jail,
+        }))
+    }
+}
+
+/// A Job Object that ends its process tree when the host closes it.
+struct Job(windows_sys::Win32::Foundation::HANDLE);
+
+// SAFETY: a Job Object handle is a kernel handle. Any thread can use it.
+unsafe impl Send for Job {}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        // SAFETY: this value owns the handle and closes it once.
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
+    }
+}
+
+/// A process tree with the rights of the user, for a host with the jail off.
+/// The child drops before its job, and the job ends the tree.
+struct Host {
+    child: std::process::Child,
+    job: Job,
+}
+
+impl fmt::Debug for Host {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("Host").finish_non_exhaustive()
+    }
+}
+
+impl Host {
+    fn spawn(command: &mut Command) -> io::Result<Self> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+            SetInformationJobObject,
+        };
+        // SAFETY: null attributes and a null name make an unnamed job.
+        let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if handle.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let job = Job(handle);
+        // SAFETY: an all-zero limit structure is valid; the flag is set below.
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: `limits` is a live structure of the given size.
+        let set = unsafe {
+            SetInformationJobObject(
+                job.0,
+                JobObjectExtendedLimitInformation,
+                (&raw const limits).cast(),
+                u32::try_from(size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>())
+                    .map_err(io::Error::other)?,
+            )
+        };
+        if set == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut child = command.spawn()?;
+        // SAFETY: the child owns its process handle while this call runs.
+        if unsafe { AssignProcessToJobObject(job.0, child.as_raw_handle()) } == 0 {
+            let error = io::Error::last_os_error();
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error);
+        }
+        Ok(Self { child, job })
+    }
+
+    fn stop(&mut self, scope: StopScope) -> io::Result<()> {
+        if scope == StopScope::Worker {
+            return if self.child.try_wait()?.is_none() {
+                self.child.kill()
+            } else {
+                Ok(())
+            };
+        }
+        // SAFETY: the job handle is open while `self` lives.
+        if unsafe { windows_sys::Win32::System::JobObjects::TerminateJobObject(self.job.0, 1) } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
+
+impl WorkerProcess for Host {
+    fn id(&self) -> u32 {
+        self.child.id()
+    }
+    fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        self.child.try_wait()
+    }
+    fn capture_descendants(&mut self, _: StopScope) -> io::Result<()> {
+        // The job holds each descendant from its start.
+        Ok(())
+    }
+    fn signal(&mut self, scope: StopScope, _: bool) -> io::Result<()> {
+        self.stop(scope)
+    }
+    fn wait(&mut self) -> io::Result<ExitStatus> {
+        self.child.wait()
+    }
+}
+
+impl OwnedShell for Host {
+    fn id(&self) -> u32 {
+        self.child.id()
+    }
+    fn signal_tree(&mut self, _: bool) -> io::Result<()> {
+        self.stop(StopScope::Tree)
+    }
+    fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        self.child.try_wait()
+    }
+    fn wait(&mut self) -> io::Result<ExitStatus> {
+        self.child.wait()
+    }
+}
+
+/// Give a worker command the environment of the user. The package command
+/// clears the environment, so each user value that it does not set comes back.
+/// The user `PATH` follows the `PATH` of the package.
+fn user_environment(command: &mut Command) {
+    let set: Vec<String> = command
+        .get_envs()
+        .map(|(key, _)| key.to_string_lossy().to_ascii_uppercase())
+        .collect();
+    let package_path = command
+        .get_envs()
+        .find(|(key, _)| key.eq_ignore_ascii_case("PATH"))
+        .and_then(|(_, value)| value.map(OsStr::to_owned));
+    for (key, value) in std::env::vars_os() {
+        let upper = key.to_string_lossy().to_ascii_uppercase();
+        if upper == "PATH" {
+            let mut path = package_path.clone().unwrap_or_default();
+            if !path.is_empty() {
+                path.push(";");
+            }
+            path.push(value);
+            command.env(key, path);
+        } else if !set.contains(&upper) && !upper.starts_with("VIS_") {
+            command.env(key, value);
+        }
+    }
+}
+
+/// Start a session worker with the rights of the user.
+fn host_worker(mut command: Command, stdio: LaunchStdio) -> io::Result<Box<dyn WorkerProcess>> {
+    user_environment(&mut command);
+    stdio.apply(&mut command);
+    Ok(Box::new(Host::spawn(&mut command)?))
+}
+
+fn boxed_input(stream: std::process::ChildStdin) -> Box<dyn Write + Send> {
+    Box::new(stream)
+}
+
+/// Run one model command in PowerShell 7 with the rights of the user.
+pub(crate) fn host_shell(
+    request: &ShellRequest,
+    cwd: &Path,
+    env: std::collections::BTreeMap<String, String>,
+    output: File,
+) -> Result<ShellChild, Error> {
+    use std::process::Stdio;
+    let program_files = std::env::var("ProgramFiles").ok();
+    let argv = crate::powershell::argv(
+        &crate::powershell::executable(program_files.as_deref()),
+        &request.command,
+    );
+    let (program, args) = argv
+        .split_first()
+        .ok_or_else(|| Error::tool("The PowerShell command is empty."))?;
+    let stderr = output
+        .try_clone()
+        .map_err(|error| Error::tool(error.to_string()))?;
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .current_dir(plain(cwd))
+        .env_clear()
+        .envs(env)
+        .stdin(if request.tty {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(output)
+        .stderr(stderr);
+    let mut child = Host::spawn(&mut command).map_err(|error| Error::tool(error.to_string()))?;
+    let stdin = child.child.stdin.take().map(boxed_input);
+    Ok(ShellChild {
+        child: Box::new(child),
+        stdin,
+    })
+}
+
+/// Run each model command in PowerShell 7 in a new jail context. The host
+/// grants the workspace and the session scratch directory.
+#[expect(missing_debug_implementations, reason = "dyn fields")]
+pub struct JailedShell {
+    pub resources: PathBuf,
+    pub scope: Scope,
+    pub authority: Arc<dyn Authority + Send + Sync>,
+    pub environment: Box<dyn shell::Environment>,
+}
+
+impl crate::native::Launcher for JailedShell {
+    fn launch(
+        &self,
+        caller: &Caller,
+        request: &ShellRequest,
+        output: File,
+    ) -> Result<ShellChild, Error> {
+        let authority = FileAuthority {
+            scope: &self.scope,
+            live: self.authority.as_ref(),
+        };
+        let cwd = authority.path(caller, Access::Execute, &request.cwd.path)?;
+        shell::check_cwd(&cwd.path, &request.cwd.path)?;
+        if request.door == ShellDoor::TrustedExtension {
+            return Err(Error::tool(
+                "This session does not allow an unconfined shell.",
+            ));
+        }
+        if !request.jail_requests.is_empty() {
+            return Err(Error::tool("The Windows shell does not take jail grants."));
+        }
+        let profile = profile(&self.scope, self.authority.as_ref())
+            .ok_or_else(|| Error::tool("The shell jail is not enabled."))?;
+        let env = shell::resolve(
+            self.environment.as_ref(),
+            caller,
+            Path::new(&cwd.path),
+            &request.env,
+            self.scope.scratch.as_deref(),
+        )?;
+        let program_files = std::env::var("ProgramFiles").ok();
+        let argv = crate::powershell::argv(
+            &crate::powershell::executable(program_files.as_deref()),
+            &request.command,
+        );
+        // powershell::argv always starts with the executable.
+        let (program, args) = argv
+            .split_first()
+            .ok_or_else(|| Error::tool("The PowerShell command is empty."))?;
+        let mut command = Command::new(program);
+        command
+            .args(args)
+            .current_dir(plain(Path::new(&cwd.path)))
+            .env_clear()
+            .envs(env);
+        let stdio = if request.tty {
+            WindowsStdio::Terminal {
+                rows: 40,
+                columns: 120,
+            }
+        } else {
+            WindowsStdio::Merged
+        };
+        let spawn = || -> io::Result<(Jailed, Option<Box<dyn Write + Send>>)> {
+            let mut jail =
+                open(&self.resources, &profile.read_write, &profile.read_only)?.seal()?;
+            let mut process = jail.spawn(&plain_command(&command), stdio)?;
+            let input = process.stdin.take();
+            let input = if request.tty {
+                input.map(|stream| Box::new(stream) as Box<dyn Write + Send>)
+            } else {
+                drop(input);
+                None
+            };
+            drain(&mut process, Some(output))?;
+            Ok((
+                Jailed {
+                    process,
+                    _jail: jail,
+                },
+                input,
+            ))
+        };
+        let (child, stdin) = spawn().map_err(|error| Error::tool(error.to_string()))?;
+        Ok(ShellChild {
+            child: Box::new(child),
+            stdin,
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        Access, Caller, Files, PathGrant, Policy,
-        native::{NativeFiles, open_process_log},
-        tests::{Ids, caller},
-    };
-    use std::{os::windows::fs::symlink_dir, time::SystemTime};
-    use windows_sys::Win32::Foundation::ERROR_PRIVILEGE_NOT_HELD;
+    use std::fs;
+    use std::io::BufRead;
 
-    struct Scratch(PathBuf);
+    #[test]
+    fn a_command_gets_the_account_names_that_it_does_not_set() {
+        let mut command = Command::new("tool.exe");
+        command.env("USERNAME", "given").env_remove("COMPUTERNAME");
+        let out = plain_command(&command);
+        let envs: Vec<_> = out.get_envs().collect();
+        assert!(envs.contains(&(OsStr::new("USERNAME"), Some(OsStr::new("given")))));
+        assert!(envs.contains(&(OsStr::new("COMPUTERNAME"), None)));
+        let (_, domain) = account().unwrap();
+        assert!(envs.contains(&(OsStr::new("USERDOMAIN"), Some(domain.as_os_str()))));
+    }
 
-    impl Scratch {
-        fn new() -> Self {
-            let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
-                "vis-tools-{}-{}",
-                std::process::id(),
-                SystemTime::UNIX_EPOCH.elapsed().unwrap().as_nanos()
-            ));
-            fs::create_dir(&root).unwrap();
-            Self(root)
+    fn resources() -> PathBuf {
+        std::env::var_os("VIS_WINDOWS_JAIL_TEST_RESOURCES")
+            .map(PathBuf::from)
+            .expect("Set VIS_WINDOWS_JAIL_TEST_RESOURCES to the staged release resources")
+    }
+
+    fn directory(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("vis-tools-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        plain(&path.canonicalize().unwrap())
+    }
+
+    fn finish(mut pipe: JailedPipe, input: &[u8]) -> String {
+        pipe.stdin.write_all(input).unwrap();
+        drop(pipe.stdin);
+        let mut out = String::new();
+        pipe.stdout.read_to_string(&mut out).unwrap();
+        assert!(pipe.child.wait().unwrap().success(), "{out}");
+        out
+    }
+
+    const PROBE: &str = "native::windows::tests::pipe_child_probe";
+
+    #[test]
+    fn pipe_child_probe() {
+        if std::env::var_os("VIS_TOOLS_PIPE_CHILD").is_some() {
+            let mut line = String::new();
+            io::stdin().lock().read_line(&mut line).unwrap();
+            println!("echo: {}", line.trim());
         }
     }
 
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
+    #[test]
+    #[ignore = "Requires Windows 11 / Server 2022 or newer and pinned visjail.dll"]
+    fn a_staged_stdio_server_answers_through_its_pipes() {
+        let root = directory("pipe");
+        let jail = Jail::load(&resources(), &root).unwrap();
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", PROBE, "--nocapture"])
+            .env("VIS_TOOLS_PIPE_CHILD", "1")
+            .current_dir(&root);
+        let profile = Profile {
+            read_write: vec![root],
+            ..Profile::default()
+        };
+        let out = finish(spawn_pipe(&jail, command, &profile).unwrap(), b"ping\n");
+        assert!(out.contains("echo: ping"), "{out}");
     }
 
-    impl Policy for Scratch {
-        fn tool(&self, _: &Caller, _: &str) -> Result<(), Error> {
+    #[test]
+    #[ignore = "Requires Windows 11 / Server 2022 or newer and pinned visjail.dll"]
+    fn the_jailed_shell_names_its_account_with_whoami() {
+        let root = directory("whoami");
+        let jail = Jail::load(&resources(), &root).unwrap();
+        let program_files = std::env::var("ProgramFiles").ok();
+        let argv = crate::powershell::argv(
+            &crate::powershell::executable(program_files.as_deref()),
+            "whoami",
+        );
+        let mut command = Command::new(&argv[0]);
+        command.args(&argv[1..]).current_dir(&root);
+        let profile = Profile {
+            read_write: vec![root],
+            ..Profile::default()
+        };
+        let out = finish(spawn_pipe(&jail, command, &profile).unwrap(), b"");
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        let host = Command::new(system.join("whoami.exe")).output().unwrap();
+        assert_eq!(out.trim(), String::from_utf8_lossy(&host.stdout).trim());
+    }
+
+    /// A live policy with the jail off.
+    struct Off;
+    impl Authority for Off {
+        fn policy(&self) -> vis_policy::Policy {
+            vis_policy::Policy::default()
+        }
+        fn held(&self, _: &Path, _: Option<vis_jail_native::files::Identity>) -> bool {
+            false
+        }
+        fn gate(&self, _: vis_policy::Access, _: &Path) -> Result<(), String> {
             Ok(())
         }
+    }
 
-        fn path(&self, _: &Caller, _: Access, requested: &str) -> Result<PathGrant, Error> {
-            let full = self.0.join(requested);
-            if !full.starts_with(&self.0) {
-                return Err(Error::tool("Path is outside the test root."));
-            }
-            Ok(PathGrant {
-                path: full.to_str().unwrap().into(),
-                display: requested.into(),
-            })
+    struct UserEnv;
+    impl shell::Environment for UserEnv {
+        fn base(
+            &self,
+            _: &Caller,
+            _: &Path,
+        ) -> Result<std::collections::BTreeMap<String, String>, Error> {
+            Ok(std::env::vars().collect())
+        }
+        fn source(
+            &self,
+            _: &Caller,
+            _: &Path,
+            _: &str,
+            _: &str,
+            _: &serde_json::Map<String, serde_json::Value>,
+        ) -> Option<String> {
+            None
         }
     }
 
-    #[test]
-    fn edit_rejects_replaced_identity_and_renames_over_the_target() {
-        let root = Scratch::new();
-        let random = Ids::default();
-        let files = NativeFiles::new(&root, &random);
-        let client = caller("native");
-        let grant = root.path(&client, Access::Write, "note.txt").unwrap();
-        let name = Path::new(&grant.path);
-        fs::write(name, b"before").unwrap();
-        let edit = files.open_edit(&client, &grant, 128).unwrap();
-        let retained = root.0.join("old.txt");
-        fs::rename(name, &retained).unwrap();
-        fs::write(name, b"before").unwrap();
-        assert_eq!(
-            edit.commit(&root, &client, &grant, b"after"),
-            Err(Error::changed("note.txt"))
-        );
-        let edit = files.open_edit(&client, &grant, 128).unwrap();
-        edit.commit(&root, &client, &grant, b"after").unwrap();
-        assert_eq!(fs::read(name).unwrap(), b"after");
-        assert_eq!(fs::read(retained).unwrap(), b"before");
-        assert_eq!(root.0.read_dir().unwrap().count(), 2);
-    }
-
-    #[test]
-    fn log_does_not_replace_an_existing_file() {
-        let root = Scratch::new();
-        let (log, file) = open_process_log(&root.0, &["logs", "shell"], "bash.log").unwrap();
-        drop(file);
-        assert_eq!(log, root.0.join("logs").join("shell").join("bash.log"));
-        assert_eq!(
-            open_process_log(&root.0, &["logs", "shell"], "bash.log")
-                .unwrap_err()
-                .kind(),
-            ErrorKind::AlreadyExists
-        );
-        assert!(open_process_log(&root.0, &["logs", ".."], "lost.log").is_err());
-    }
-
-    #[test]
-    fn reparse_point_parents_are_not_followed() {
-        let root = Scratch::new();
-        let shared = root.0.join("shared");
-        fs::create_dir(&shared).unwrap();
-        fs::write(shared.join("note.txt"), b"content").unwrap();
-        let link = root.0.join("link");
-        if let Err(error) = symlink_dir(&shared, &link) {
-            if error.raw_os_error() == Some(ERROR_PRIVILEGE_NOT_HELD as i32) {
-                eprintln!("This Windows account cannot create symbolic links.");
-                return;
-            }
-            panic!("Could not create a test link: {error}");
+    fn off_scope(workspace: &Path) -> Scope {
+        Scope {
+            session: "s".into(),
+            namespace: crate::Namespace("ns".into()),
+            workspace: workspace.to_owned(),
+            scratch: None,
+            home: workspace.to_owned(),
         }
-        let input = link.join("note.txt");
-        assert_eq!(
-            read_regular(&input).unwrap_err().kind(),
-            ErrorKind::Unsupported
+    }
+
+    fn cmd() -> Command {
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        let mut command = Command::new(system.join("cmd.exe"));
+        command.env_clear();
+        command
+    }
+
+    #[test]
+    fn a_worker_runs_as_the_user_when_the_jail_is_off() {
+        let (root, outside) = (directory("off-worker"), directory("off-outside"));
+        fs::write(outside.join("note.txt"), "outside").unwrap();
+        // No jail resources: a jailed launch would fail.
+        let launcher = worker_launcher(root.join("none"), off_scope(&root), Arc::new(Off), vec![]);
+        let log = root.join("out.log");
+        let mut command = cmd();
+        command.args([
+            "/d",
+            "/c",
+            &format!(
+                "type {} & echo. & echo %USERPROFILE%",
+                outside.join("note.txt").display()
+            ),
+        ]);
+        let stdio = LaunchStdio {
+            stdout: Some(File::create(&log).unwrap()),
+            stderr: None,
+        };
+        let mut child =
+            vis_guest_native::Launcher::spawn(&launcher, command, LaunchPurpose::Version, stdio)
+                .unwrap();
+        assert!(child.wait().unwrap().success());
+        let out = fs::read_to_string(&log).unwrap();
+        assert!(out.contains("outside"), "{out}");
+        assert!(
+            out.contains(&std::env::var("USERPROFILE").unwrap()),
+            "{out}"
         );
-        assert_eq!(
-            open_process_log(&root.0, &["link"], "lost.log")
-                .unwrap_err()
-                .kind(),
-            ErrorKind::Unsupported
-        );
-        assert!(!shared.join("lost.log").exists());
+    }
+
+    #[test]
+    fn a_tree_stop_ends_an_unconfined_worker_and_its_children() {
+        let root = directory("off-tree");
+        let launcher = worker_launcher(root.join("none"), off_scope(&root), Arc::new(Off), vec![]);
+        let mut command = cmd();
+        command.args(["/d", "/c", "ping -n 120 127.0.0.1 >nul"]);
+        let mut child = vis_guest_native::Launcher::spawn(
+            &launcher,
+            command,
+            LaunchPurpose::Version,
+            LaunchStdio::default(),
+        )
+        .unwrap();
+        let started = Instant::now();
+        child.signal(StopScope::Tree, true).unwrap();
+        child.wait().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(30));
+    }
+
+    #[test]
+    fn the_shell_reads_outside_the_workspace_when_the_jail_is_off() {
+        let (root, outside) = (directory("off-shell"), directory("off-shell-outside"));
+        fs::write(outside.join("note.txt"), "outside").unwrap();
+        let shell = crate::native::HostShell {
+            scope: off_scope(&root),
+            authority: Arc::new(Off),
+            environment: Box::new(UserEnv),
+        };
+        let caller = Caller {
+            session: "s".into(),
+            namespace: crate::Namespace("ns".into()),
+            call: None,
+        };
+        let request = ShellRequest {
+            door: ShellDoor::Sandbox,
+            id: "1".into(),
+            command: format!("Get-Content '{}'", outside.join("note.txt").display()),
+            cwd: crate::PathGrant {
+                path: root.to_string_lossy().into_owned(),
+                display: String::new(),
+            },
+            env: serde_json::Map::new(),
+            jail_requests: serde_json::Map::new(),
+            tty: false,
+            timeout_ms: None,
+            timeout_secs: None,
+        };
+        let log = root.join("shell.log");
+        let mut child =
+            crate::native::Launcher::launch(&shell, &caller, &request, File::create(&log).unwrap())
+                .unwrap();
+        assert!(child.child.wait().unwrap().success());
+        let out = fs::read_to_string(&log).unwrap();
+        assert!(out.contains("outside"), "{out}");
     }
 }

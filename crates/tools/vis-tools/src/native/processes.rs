@@ -420,7 +420,7 @@ impl Processes for NativeProcesses<'_> {
         #[cfg(unix)]
         let file = File::open(log).map_err(log_error)?;
         #[cfg(windows)]
-        let file = super::windows::read_regular(&log).map_err(log_error)?;
+        let file = super::file_windows::read_regular(&log).map_err(log_error)?;
         let mut log = Vec::new();
         file.take(MAX_SNAPSHOT_BYTES + 1)
             .read_to_end(&mut log)

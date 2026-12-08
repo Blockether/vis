@@ -359,7 +359,7 @@ jobs:
           cargo test --locked -j2 --target $env:TARGET -p vis-jail-native --lib native_windows_copy_in_pipes_conpty_and_job_cleanup -- --ignored
       - run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-gateway --no-default-features --lib discovery::tests
       - name: Test the unjailed worker and shell
-        run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-tools-native --lib windows::tests
+        run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-tools --features native --lib native::windows::tests
       - if: matrix.full
         run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-gateway --lib windows_cli_rejects_host_directory_and_network_grants
       - name: Build vis-micro

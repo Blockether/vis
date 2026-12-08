@@ -53,11 +53,11 @@ mod mac {
         ports::LocalFuture,
     };
     use vis_testkit::assert_schema;
-    use vis_tools::{Caller, Error};
-    use vis_tools_native::{
+    use vis_tools::native::{
         ActivityRecord, Environment, FileGrant, JailedShell, NativeFilesHost, Scope, SdkBash,
         SdkSession, Session, ToolPorts, worker_launcher,
     };
+    use vis_tools::{Caller, Error};
 
     struct Temp(PathBuf);
     impl Temp {

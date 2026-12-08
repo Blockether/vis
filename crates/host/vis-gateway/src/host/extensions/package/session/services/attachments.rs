@@ -14,8 +14,8 @@ use std::{
 use vis_guest::{HostArguments, HostResult};
 use vis_guest_native::{CallbackCancel, HostFailure, HostRequest};
 use vis_policy::{Access, Policy};
+use vis_tools::native::{FileAuthority, Scope};
 use vis_tools::{Caller, Tools, native::NativeFiles};
-use vis_tools_native::{FileAuthority, Scope};
 
 #[derive(Clone, Copy)]
 pub(super) enum Door {

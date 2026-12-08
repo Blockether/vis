@@ -61,7 +61,7 @@ pub fn attach(dir: &Path, id: Option<&str>, socket: Option<&Path>) -> io::Result
     let Some(parent) = path.parent() else {
         return Ok(false);
     };
-    let parent_handle = super::super::windows::open_dir(parent)?;
+    let parent_handle = super::super::file_windows::open_dir(parent)?;
     let mut stream = match UnixStream::connect(&path) {
         Ok(stream) => stream,
         Err(error)

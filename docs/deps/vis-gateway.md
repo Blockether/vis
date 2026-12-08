@@ -30,8 +30,7 @@
 | `vis-mcp-native` | Read MCP over the shared HTTP port or a jailed stdio service | See the measured production binding in [Size](../SIZE.md) |
 | `vis-guest` | Neutral worker messages | Included in the production join measurement |
 | `vis-guest-native` | Launch installed Unix workers and verify Windows CLI packages and grants | Uses the same package parser and digest. The worker is a separate artifact. |
-| `vis-tools` | Worker tool ports | Included in the production join measurement |
-| `vis-tools-native` | Run tools in the session worker and the host | Included in the production join measurement |
+| `vis-tools` (feature `native`) | Supply worker tool ports and run tools in the session worker and the host | Included in the production join measurement |
 | `vis-jail-native` | Resolve paths in settings and confine the worker | Loads the pinned jail library at runtime |
 | `vis-policy` | Check project access and limit worker grants | Shares policy rules and bounds |
 | `vis-jail-native` | Observe PIDs and load the pinned copy-in provider for the runtime CLI | No static jail code. The adapter loads the existing release DLL and helper. |

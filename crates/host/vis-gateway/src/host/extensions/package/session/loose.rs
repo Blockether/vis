@@ -60,7 +60,7 @@ pub(super) fn launcher(
     boot: Vec<PathBuf>,
     profile: vis_policy::Profile,
 ) -> Launcher {
-    vis_tools_native::profile_launcher(&jail, profile, boot)
+    vis_tools::native::profile_launcher(&jail, profile, boot)
 }
 
 #[cfg(unix)]

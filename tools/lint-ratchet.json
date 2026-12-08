@@ -34,8 +34,7 @@
       "vis-providers-native": 32,
       "vis-schema": 64,
       "vis-store-sqlite": 21,
-      "vis-tools": 40,
-      "vis-tools-native": 8,
+      "vis-tools": 48,
       "xtask": 6
     },
     "clippy::as_conversions": {
@@ -56,8 +55,7 @@
       "vis-providers-native": 35,
       "vis-schema": 24,
       "vis-store-sqlite": 12,
-      "vis-tools": 36,
-      "vis-tools-native": 15
+      "vis-tools": 51
     },
     "clippy::cast_lossless": {
       "vis-codec": 2,
@@ -65,7 +63,7 @@
       "vis-engine": 15,
       "vis-gateway": 2,
       "vis-inference-native": 1,
-      "vis-tools-native": 1
+      "vis-tools": 1
     },
     "clippy::cast_possible_truncation": {
       "vis-codec": 4,
@@ -105,8 +103,7 @@
       "vis-inference-native": 17,
       "vis-model": 1,
       "vis-providers": 2,
-      "vis-tools": 3,
-      "vis-tools-native": 3
+      "vis-tools": 6
     },
     "clippy::cast_sign_loss": {
       "vis-codec": 4,
@@ -123,8 +120,7 @@
       "vis-providers": 5,
       "vis-providers-native": 2,
       "vis-schema": 2,
-      "vis-tools": 8,
-      "vis-tools-native": 4
+      "vis-tools": 12
     },
     "clippy::cognitive_complexity": {
       "vis-cli": 1,
@@ -138,8 +134,7 @@
       "vis-providers": 9,
       "vis-providers-native": 3,
       "vis-schema": 2,
-      "vis-tools": 4,
-      "vis-tools-native": 1,
+      "vis-tools": 5,
       "xtask": 1
     },
     "clippy::excessive_nesting": {
@@ -162,8 +157,7 @@
       "vis-providers-native": 62,
       "vis-schema": 34,
       "vis-store-sqlite": 37,
-      "vis-tools": 35,
-      "vis-tools-native": 15,
+      "vis-tools": 50,
       "xtask": 14
     },
     "clippy::exit": {
@@ -211,8 +205,7 @@
       "vis-providers-native": 35,
       "vis-store-sqlite": 8,
       "vis-testkit": 1,
-      "vis-tools": 61,
-      "vis-tools-native": 1,
+      "vis-tools": 62,
       "xtask": 39
     },
     "clippy::items_after_statements": {
@@ -266,8 +259,7 @@
       "vis-providers-native": 1,
       "vis-schema": 2,
       "vis-store-sqlite": 1,
-      "vis-tools": 6,
-      "vis-tools-native": 4
+      "vis-tools": 10
     },
     "clippy::option_if_let_else": {
       "vis-codec": 1,
@@ -283,8 +275,7 @@
       "vis-providers-native": 1,
       "vis-schema": 6,
       "vis-store-sqlite": 1,
-      "vis-tools": 6,
-      "vis-tools-native": 3,
+      "vis-tools": 9,
       "xtask": 2
     },
     "clippy::option_option": {
@@ -353,8 +344,7 @@
       "vis-providers-native": 11,
       "vis-schema": 8,
       "vis-store-sqlite": 7,
-      "vis-tools": 19,
-      "vis-tools-native": 5,
+      "vis-tools": 24,
       "xtask": 10
     },
     "clippy::trivially_copy_pass_by_ref": {
@@ -414,8 +404,7 @@
       "vis-providers-native": 6,
       "vis-store-sqlite": 9,
       "vis-testkit": 1,
-      "vis-tools": 5,
-      "vis-tools-native": 8,
+      "vis-tools": 13,
       "xtask": 8
     },
     "unreachable_pub": {
@@ -472,8 +461,7 @@
       "vis-providers-native": 32,
       "vis-schema": 64,
       "vis-store-sqlite": 21,
-      "vis-tools": 37,
-      "vis-tools-native": 4,
+      "vis-tools": 41,
       "xtask": 6
     },
     "clippy::as_conversions": {
@@ -494,8 +482,7 @@
       "vis-providers-native": 35,
       "vis-schema": 24,
       "vis-store-sqlite": 12,
-      "vis-tools": 35,
-      "vis-tools-native": 13
+      "vis-tools": 48
     },
     "clippy::cast_lossless": {
       "vis-codec": 2,
@@ -503,7 +490,7 @@
       "vis-engine": 15,
       "vis-gateway": 2,
       "vis-inference-native": 1,
-      "vis-tools-native": 1
+      "vis-tools": 1
     },
     "clippy::cast_possible_truncation": {
       "vis-codec": 4,
@@ -544,8 +531,7 @@
       "vis-inference-native": 17,
       "vis-model": 1,
       "vis-providers": 2,
-      "vis-tools": 3,
-      "vis-tools-native": 3
+      "vis-tools": 6
     },
     "clippy::cast_sign_loss": {
       "vis-codec": 4,
@@ -561,8 +547,7 @@
       "vis-providers": 5,
       "vis-providers-native": 2,
       "vis-schema": 2,
-      "vis-tools": 8,
-      "vis-tools-native": 3
+      "vis-tools": 11
     },
     "clippy::cognitive_complexity": {
       "vis-cli": 1,
@@ -576,8 +561,7 @@
       "vis-providers": 9,
       "vis-providers-native": 3,
       "vis-schema": 2,
-      "vis-tools": 4,
-      "vis-tools-native": 1,
+      "vis-tools": 5,
       "xtask": 1
     },
     "clippy::excessive_nesting": {
@@ -600,8 +584,7 @@
       "vis-providers-native": 62,
       "vis-schema": 34,
       "vis-store-sqlite": 36,
-      "vis-tools": 32,
-      "vis-tools-native": 10,
+      "vis-tools": 42,
       "xtask": 14
     },
     "clippy::exit": {
@@ -649,8 +632,7 @@
       "vis-providers-native": 35,
       "vis-store-sqlite": 8,
       "vis-testkit": 1,
-      "vis-tools": 61,
-      "vis-tools-native": 1,
+      "vis-tools": 62,
       "xtask": 39
     },
     "clippy::items_after_statements": {
@@ -702,8 +684,7 @@
       "vis-providers": 3,
       "vis-providers-native": 2,
       "vis-schema": 2,
-      "vis-tools": 6,
-      "vis-tools-native": 4
+      "vis-tools": 10
     },
     "clippy::option_if_let_else": {
       "vis-codec": 1,
@@ -719,8 +700,7 @@
       "vis-providers-native": 1,
       "vis-schema": 6,
       "vis-store-sqlite": 1,
-      "vis-tools": 6,
-      "vis-tools-native": 3,
+      "vis-tools": 9,
       "xtask": 2
     },
     "clippy::option_option": {
@@ -786,8 +766,7 @@
       "vis-providers-native": 11,
       "vis-schema": 8,
       "vis-store-sqlite": 7,
-      "vis-tools": 19,
-      "vis-tools-native": 5,
+      "vis-tools": 24,
       "xtask": 10
     },
     "clippy::trivially_copy_pass_by_ref": {
@@ -848,8 +827,7 @@
       "vis-providers-native": 6,
       "vis-store-sqlite": 9,
       "vis-testkit": 1,
-      "vis-tools": 5,
-      "vis-tools-native": 7,
+      "vis-tools": 12,
       "xtask": 8
     },
     "unreachable_pub": {
@@ -878,7 +856,7 @@
       "vis-gateway": 4,
       "vis-inference-native": 1,
       "vis-providers-native": 2,
-      "vis-tools-native": 1
+      "vis-tools": 1
     },
     "clippy::allow_attributes_without_reason": {
       "vis-core": 1,
@@ -905,8 +883,7 @@
       "vis-providers-native": 32,
       "vis-schema": 64,
       "vis-store-sqlite": 21,
-      "vis-tools": 39,
-      "vis-tools-native": 11,
+      "vis-tools": 50,
       "xtask": 6
     },
     "clippy::as_conversions": {
@@ -927,8 +904,7 @@
       "vis-providers-native": 35,
       "vis-schema": 24,
       "vis-store-sqlite": 12,
-      "vis-tools": 28,
-      "vis-tools-native": 24
+      "vis-tools": 52
     },
     "clippy::cast_lossless": {
       "vis-codec": 2,
@@ -936,7 +912,7 @@
       "vis-engine": 15,
       "vis-gateway": 2,
       "vis-inference-native": 1,
-      "vis-tools-native": 1
+      "vis-tools": 1
     },
     "clippy::cast_possible_truncation": {
       "vis-codec": 4,
@@ -954,8 +930,7 @@
       "vis-providers-native": 14,
       "vis-schema": 4,
       "vis-store-sqlite": 1,
-      "vis-tools": 9,
-      "vis-tools-native": 2
+      "vis-tools": 11
     },
     "clippy::cast_possible_wrap": {
       "vis-core": 15,
@@ -969,7 +944,7 @@
       "vis-providers-native": 3,
       "vis-schema": 5,
       "vis-store-sqlite": 7,
-      "vis-tools-native": 2
+      "vis-tools": 2
     },
     "clippy::cast_precision_loss": {
       "vis-config": 3,
@@ -980,8 +955,7 @@
       "vis-inference-native": 17,
       "vis-model": 1,
       "vis-providers": 2,
-      "vis-tools": 3,
-      "vis-tools-native": 3
+      "vis-tools": 6
     },
     "clippy::cast_sign_loss": {
       "vis-codec": 4,
@@ -997,8 +971,7 @@
       "vis-providers": 5,
       "vis-providers-native": 2,
       "vis-schema": 2,
-      "vis-tools": 5,
-      "vis-tools-native": 4
+      "vis-tools": 9
     },
     "clippy::cognitive_complexity": {
       "vis-cli": 1,
@@ -1011,8 +984,7 @@
       "vis-providers": 9,
       "vis-providers-native": 3,
       "vis-schema": 2,
-      "vis-tools": 4,
-      "vis-tools-native": 1,
+      "vis-tools": 5,
       "xtask": 1
     },
     "clippy::excessive_nesting": {
@@ -1035,8 +1007,7 @@
       "vis-providers-native": 62,
       "vis-schema": 34,
       "vis-store-sqlite": 37,
-      "vis-tools": 35,
-      "vis-tools-native": 13,
+      "vis-tools": 48,
       "xtask": 14
     },
     "clippy::exit": {
@@ -1083,8 +1054,7 @@
       "vis-providers-native": 35,
       "vis-store-sqlite": 8,
       "vis-testkit": 1,
-      "vis-tools": 61,
-      "vis-tools-native": 2,
+      "vis-tools": 63,
       "xtask": 39
     },
     "clippy::items_after_statements": {
@@ -1113,16 +1083,14 @@
       "vis-inference-native": 1,
       "vis-providers": 2,
       "vis-providers-native": 1,
-      "vis-tools": 4,
-      "vis-tools-native": 1
+      "vis-tools": 5
     },
     "clippy::match_wildcard_for_single_variants": {
       "vis-core": 1
     },
     "clippy::multiple_unsafe_ops_per_block": {
       "vis-inference-ffi": 3,
-      "vis-tools": 2,
-      "vis-tools-native": 1
+      "vis-tools": 3
     },
     "clippy::needless_continue": {
       "vis-gateway": 2
@@ -1141,8 +1109,7 @@
       "vis-providers-native": 1,
       "vis-schema": 2,
       "vis-store-sqlite": 1,
-      "vis-tools": 7,
-      "vis-tools-native": 9
+      "vis-tools": 16
     },
     "clippy::option_if_let_else": {
       "vis-codec": 1,
@@ -1158,8 +1125,7 @@
       "vis-providers-native": 1,
       "vis-schema": 6,
       "vis-store-sqlite": 1,
-      "vis-tools": 6,
-      "vis-tools-native": 3,
+      "vis-tools": 9,
       "xtask": 2
     },
     "clippy::option_option": {
@@ -1184,7 +1150,7 @@
     },
     "clippy::redundant_clone": {
       "vis-gateway": 2,
-      "vis-tools-native": 1
+      "vis-tools": 1
     },
     "clippy::single_match_else": {
       "vis-events": 1,
@@ -1230,8 +1196,7 @@
       "vis-providers-native": 11,
       "vis-schema": 8,
       "vis-store-sqlite": 7,
-      "vis-tools": 18,
-      "vis-tools-native": 6,
+      "vis-tools": 24,
       "xtask": 10
     },
     "clippy::trivially_copy_pass_by_ref": {
@@ -1239,11 +1204,11 @@
     },
     "clippy::undocumented_unsafe_blocks": {
       "vis-inference-ffi": 10,
-      "vis-tools-native": 1
+      "vis-tools": 1
     },
     "clippy::unnecessary_wraps": {
       "vis-gateway": 1,
-      "vis-tools-native": 1
+      "vis-tools": 1
     },
     "clippy::unreachable": {
       "vis-inference-ffi": 1
@@ -1289,8 +1254,7 @@
       "vis-providers-native": 6,
       "vis-store-sqlite": 9,
       "vis-testkit": 1,
-      "vis-tools": 6,
-      "vis-tools-native": 8,
+      "vis-tools": 14,
       "xtask": 8
     },
     "unreachable_pub": {
@@ -1299,8 +1263,7 @@
       "vis-model": 3,
       "vis-schema": 5,
       "vis-store-sqlite": 66,
-      "vis-tools": 9,
-      "vis-tools-native": 37
+      "vis-tools": 46
     },
     "unused_qualifications": {
       "vis-core": 3,
@@ -1309,7 +1272,7 @@
       "vis-guest-native": 1,
       "vis-providers": 1,
       "vis-providers-native": 1,
-      "vis-tools-native": 1,
+      "vis-tools": 1,
       "xtask": 2
     }
   }

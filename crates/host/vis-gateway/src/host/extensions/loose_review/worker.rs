@@ -239,7 +239,7 @@ pub(in crate::host::extensions) struct Launch {
     #[cfg(unix)]
     pub jail: vis_jail_native::Launcher,
     #[cfg(windows)]
-    pub jail: vis_tools_native::WorkerLauncher,
+    pub jail: vis_tools::native::WorkerLauncher,
     pub access: Option<Arc<Access>>,
     /// The reviewed programs of an installed package. A loose worker uses `access`.
     pub programs: BTreeMap<String, PathBuf>,

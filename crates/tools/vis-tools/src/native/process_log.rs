@@ -49,7 +49,7 @@ pub fn open_process_log(root: &Path, dirs: &[&str], name: &str) -> io::Result<(P
     }
     #[cfg(windows)]
     {
-        use super::windows::{open_dir, options, valid_name};
+        use super::file_windows::{open_dir, options, valid_name};
         use std::{ffi::OsStr, fs};
 
         let safe = |name| segment(name) && valid_name(OsStr::new(name));

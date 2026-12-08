@@ -1,6 +1,6 @@
+use crate::{Caller, Error};
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, path::Path};
-use vis_tools::{Caller, Error};
 
 /// The host resolves configured environment values and secrets. Never put
 /// source results in Activity, errors or the turn transcript.

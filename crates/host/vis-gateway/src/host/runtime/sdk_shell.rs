@@ -90,11 +90,11 @@ mod native {
     use vis_jail_native::Jail;
     use vis_jail_native::files::{Authority, Identity};
     use vis_policy::{Access, Policy};
+    use vis_tools::native::{JailedShell, ShellActor, ToolPorts};
     use vis_tools::{
         Random,
         native::{ProcessLog, open_process_log},
     };
-    use vis_tools_native::{JailedShell, ShellActor, ToolPorts};
 
     fn safe_name(raw: &str) -> String {
         let mut name: String = raw
@@ -453,7 +453,7 @@ mod native {
                 crate::host::runtime::egress::egress(&proxy),
             );
             #[cfg(unix)]
-            let shell = Box::new(vis_tools_native::PolicyShell {
+            let shell = Box::new(vis_tools::native::PolicyShell {
                 jailed: JailedShell {
                     jail,
                     scope: scope.clone(),
@@ -463,21 +463,21 @@ mod native {
                     unix_connect: vec![],
                     egress,
                 },
-                host: vis_tools_native::HostShell {
+                host: vis_tools::native::HostShell {
                     scope: scope.clone(),
                     authority: authority.clone(),
                     environment: Box::new(crate::host::runtime::UserEnv),
                 },
             });
             #[cfg(windows)]
-            let shell = Box::new(vis_tools_native::PolicyShell {
+            let shell = Box::new(vis_tools::native::PolicyShell {
                 jailed: JailedShell {
                     resources: resources.to_owned(),
                     scope: scope.clone(),
                     authority: authority.clone(),
                     environment: Box::new(ShellEnv::new(scope.home.clone())),
                 },
-                host: vis_tools_native::HostShell {
+                host: vis_tools::native::HostShell {
                     scope: scope.clone(),
                     authority: authority.clone(),
                     environment: Box::new(crate::host::runtime::UserEnv),

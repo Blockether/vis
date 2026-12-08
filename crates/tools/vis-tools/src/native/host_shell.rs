@@ -1,12 +1,12 @@
-use crate::{FileAuthority, Scope, shell};
+use crate::native::{FileAuthority, Scope, shell};
+use crate::{
+    Access, Caller, Error, Policy as _, ShellDoor, ShellRequest,
+    native::{Launcher, ShellChild},
+};
 #[cfg(unix)]
 use std::process::Command;
 use std::{fs::File, path::Path, sync::Arc};
 use vis_jail_native::files::Authority;
-use vis_tools::{
-    Access, Caller, Error, Policy as _, ShellDoor, ShellRequest,
-    native::{Launcher, ShellChild},
-};
 
 /// A session shell without the OS jail. The host selects it only when the
 /// configuration does not turn on `jail.enabled`, as the manual describes:
@@ -43,7 +43,7 @@ impl Launcher for HostShell {
             self.scope.scratch.as_deref(),
         )?;
         #[cfg(windows)]
-        return crate::windows::host_shell(request, Path::new(&cwd.path), env, output);
+        return crate::native::windows::host_shell(request, Path::new(&cwd.path), env, output);
         #[cfg(unix)]
         bash(request, Path::new(&cwd.path), env, output)
     }
@@ -88,7 +88,7 @@ fn bash(
 /// `jail.enabled` is on, else the host shell.
 #[expect(missing_debug_implementations, reason = "dyn fields")]
 pub struct PolicyShell {
-    pub jailed: crate::JailedShell,
+    pub jailed: crate::native::JailedShell,
     pub host: HostShell,
 }
 
@@ -110,10 +110,10 @@ impl Launcher for PolicyShell {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::{Namespace, PathGrant};
     use serde_json::{Map, Value};
     use std::{collections::BTreeMap, fs, path::PathBuf};
     use vis_jail_native::files::Identity;
-    use vis_tools::{Namespace, PathGrant};
 
     struct Live(vis_policy::Policy);
     impl Authority for Live {
@@ -235,7 +235,7 @@ mod tests {
                 ..vis_policy::Policy::default()
             }));
             let shell = PolicyShell {
-                jailed: crate::JailedShell {
+                jailed: crate::native::JailedShell {
                     jail: vis_jail_native::Jail::load(Path::new(&resources), &workspace).unwrap(),
                     scope: scope.clone(),
                     authority: authority.clone(),

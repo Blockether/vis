@@ -117,12 +117,12 @@ spawns. Thus a copy or a grant after the first spawn does not compile.
 The launcher requires confinement. It refuses to open a jail on Wine, before
 any LPAC call. It does not start a process outside the jail.
 
-On Windows, `vis-tools-native` uses this copy-in path for the session worker,
-the model shell, package tools, loose extension workers and hardened MCP stdio
-servers. Each spawn opens a new jail context and grants the profile roots
-before spawn. The jail has no network. A profile that asks for direct network
-access is refused. A proxy profile runs with no network. There is no TCP or
-unconfined fallback.
+On Windows, the `native` feature of `vis-tools` uses this copy-in path for the
+session worker, the model shell, package tools, loose extension workers and
+hardened MCP stdio servers. The host opens a new jail context and grants the
+profile roots before each spawn. The jail has no network. The host refuses
+profiles that ask for direct network access. A proxy profile runs with no
+network. There is no TCP or unconfined fallback.
 Call `WindowsJail::grant_project_root` once for each approved absolute project
 root, before spawn. The ABI adds a writable ACL grant and a low integrity
 label. It refuses overlapping roots, a drive root and the Windows directory.

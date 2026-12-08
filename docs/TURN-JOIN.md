@@ -127,9 +127,9 @@ so an input wait cannot hold the store open on shutdown.
 `NativeTurns::with_factories` takes the store, native events, clock and one
 `Factories` object. Its `Execution` supplies an engine `Provider`, `Tools`,
 canonical request, route, source parameter and display language. The default
-binary joins `vis_model` and `vis_tools_native` here. The first legacy `py3`
-call starts a confined worker. The host discovers installed packages but
-cannot run a selected package until it has the neutral process adapter.
+binary uses `vis-model` and enables the `native` feature of `vis-tools`. The
+first legacy `py3` call starts a confined worker. The host discovers installed
+packages and uses the neutral process adapter to run the selected package.
 The worker can call Council, MCP and callbacks from the client that owns the
 session manifest. Windows workers, credential handles, MCP OAuth clients
 and live Activity still need host bindings.

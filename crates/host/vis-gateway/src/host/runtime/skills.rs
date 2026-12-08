@@ -2,7 +2,7 @@
 
 use super::*;
 use vis_core::skills::Skill;
-use vis_tools_native::{SkillGate, SkillView};
+use vis_tools::native::{SkillGate, SkillView};
 
 impl Installed {
     /// The skills of a session in their order of precedence, before the
@@ -30,7 +30,7 @@ impl Installed {
             .map_err(|_| ApiError::new(500, "internal-error", "Cannot read the home folder."))?;
         let found_view = view.clone();
         let skills = crate::host::spawn_blocking(move || {
-            vis_tools_native::discover_skills(root.as_deref(), &user, &found_view)
+            vis_tools::native::discover_skills(root.as_deref(), &user, &found_view)
         })
         .await
         .map_err(|_| ApiError::new(500, "internal-error", "Cannot read the skills."))?;

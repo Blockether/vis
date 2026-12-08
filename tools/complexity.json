@@ -115,14 +115,9 @@
     "branches": 44
   },
   "vis-tools": {
-    "files": 25,
-    "loc": 7583,
-    "branches": 1473
-  },
-  "vis-tools-native": {
-    "files": 13,
-    "loc": 3989,
-    "branches": 730
+    "files": 38,
+    "loc": 11572,
+    "branches": 2203
   },
   "xtask": {
     "files": 18,

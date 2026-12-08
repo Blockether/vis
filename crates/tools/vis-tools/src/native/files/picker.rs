@@ -1,5 +1,5 @@
 use super::*;
-use vis_tools::native::index;
+use crate::native::index;
 
 impl FileGrant {
     pub(super) fn open_editor(&self, path: &str) -> FileResult {

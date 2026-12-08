@@ -6,6 +6,18 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+native = [
+    "dep:fff-search",
+    "dep:rustix",
+    "dep:uds_windows",
+    "dep:vis-engine",
+    "dep:vis-guest-native",
+    "dep:vis-jail-native",
+    "dep:vis-policy",
+    "dep:windows-sys",
+]
+
 [dependencies]
 base64 = "0.22"
 regex-automata = { version = "0.4", default-features = false, features = ["std", "meta", "unicode"] }
@@ -16,17 +28,26 @@ vis-guest = { path = "../../guest/vis-guest" }
 
 [target.'cfg(any(unix, windows))'.dependencies]
 # The Blockether fork of FFF at tag v0.11.0-blockether.15. docs/deps/vis-tools.md tells why.
-fff-search = { git = "https://github.com/Blockether/fff", rev = "f07f4d8f66f3840ab74611f6210a975844138cec", default-features = false, features = ["ripgrep"] }
+fff-search = { git = "https://github.com/Blockether/fff", rev = "f07f4d8f66f3840ab74611f6210a975844138cec", default-features = false, features = ["ripgrep"], optional = true }
+vis-engine = { path = "../../core/vis-engine", optional = true }
+vis-guest-native = { path = "../../guest/vis-guest-native", optional = true }
+vis-jail-native = { path = "../../guest/vis-jail-native", optional = true }
+vis-policy = { path = "../../core/vis-policy", optional = true }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["event", "fs", "process", "termios"] }
+rustix = { version = "1", features = ["event", "fs", "process", "termios"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
-uds_windows = "1.2"
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO"] }
+uds_windows = { version = "1.2", optional = true }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Threading"], optional = true }
 
 [dev-dependencies]
+vis-providers = { path = "../../llm/vis-providers" }
 vis-testkit = { path = "../../test/vis-testkit" }
+
+[[test]]
+name = "turn"
+required-features = ["native"]
 
 [lints]
 workspace = true

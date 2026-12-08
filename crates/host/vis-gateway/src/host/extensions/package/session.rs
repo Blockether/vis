@@ -959,7 +959,7 @@ fn start<'a>(
             sources,
         );
         let relay_root = workspace.clone();
-        let scope = vis_tools_native::Scope {
+        let scope = vis_tools::native::Scope {
             session: host.session.clone(),
             namespace: namespace.clone(),
             workspace: workspace.unwrap_or_else(|| scratch.0.clone()),

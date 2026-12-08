@@ -2,5 +2,4 @@
 
 | Crate | Role |
 | --- | --- |
-| [`vis-tools-native`](vis-tools-native/) | Native tool and task execution |
-| [`vis-tools`](vis-tools/) | Tool and task rules |
+| [`vis-tools`](vis-tools/) | Tool and task rules. The `native` feature adds host tool and task execution. |

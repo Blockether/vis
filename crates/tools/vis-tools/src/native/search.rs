@@ -13,9 +13,9 @@ use std::{
 };
 
 #[cfg(unix)]
-use super::files::{open_dir, path_error};
+use super::file_port::{open_dir, path_error};
 #[cfg(windows)]
-use super::windows::{open_dir, path_error, reparse};
+use super::file_windows::{open_dir, path_error, reparse};
 
 #[cfg(unix)]
 type WalkError = rustix::io::Errno;
@@ -27,7 +27,7 @@ fn error_kind(error: &WalkError) -> WalkError {
     *error
 }
 #[cfg(windows)]
-use super::windows::kind as error_kind;
+use super::file_windows::kind as error_kind;
 
 #[cfg(unix)]
 use rustix::io::Errno as Kind;

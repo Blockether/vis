@@ -13,7 +13,7 @@ mod search;
 mod shell;
 mod shell_log;
 
-#[cfg(any(unix, windows))]
+#[cfg(feature = "native")]
 pub mod native;
 pub use home::{tilde, tilde_result};
 pub use library::{Guide, Library, skill_meta, valid_skill_name};
@@ -578,7 +578,7 @@ mod shell_tests;
 #[cfg(test)]
 mod attachment_tests;
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, unix, feature = "native"))]
 mod native_tests;
 
 impl Drop for Tools<'_> {

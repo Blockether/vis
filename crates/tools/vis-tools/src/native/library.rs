@@ -1,5 +1,6 @@
 //! Read the manual pages and the skills for `apropos` and `doc`.
 
+use crate::{Guide, Library};
 use serde_json::Value;
 use std::{
     collections::BTreeSet,
@@ -9,7 +10,6 @@ use std::{
     sync::{Arc, RwLock},
 };
 use vis_core::skills::{PackageDir, Skill, Source};
-use vis_tools::{Guide, Library};
 
 const SKILL_LIMIT: u64 = 256 * 1024;
 const GUIDES_LIMIT: u64 = 32 * 1024 * 1024;
@@ -104,7 +104,7 @@ impl Library for NativeLibrary {
             let Some(text) = read_limited(&file, SKILL_LIMIT) else {
                 continue;
             };
-            let origin = vis_tools::tilde(&file.to_string_lossy(), &self.home);
+            let origin = crate::tilde(&file.to_string_lossy(), &self.home);
             out.push(Guide::named_skill(&skill.name, &origin, &text));
         }
         out
@@ -257,7 +257,7 @@ fn folder(root: &Path, source: Source, owner: Option<&Path>) -> Vec<Skill> {
         .filter_map(|dir| {
             let text = read_limited(&dir.join("SKILL.md"), SKILL_LIMIT)?;
             let name = dir.file_name()?.to_string_lossy().into_owned();
-            let (name, description) = vis_tools::skill_meta(&name, &text)?;
+            let (name, description) = crate::skill_meta(&name, &text)?;
             Some(Skill {
                 name,
                 description,
@@ -277,7 +277,7 @@ fn package_skill(dir: &PackageDir) -> Option<Skill> {
     let path = Path::new(&dir.dir);
     let text = read_limited(&path.join("SKILL.md"), SKILL_LIMIT)?;
     let folder = path.file_name()?.to_string_lossy().into_owned();
-    let (name, description) = vis_tools::skill_meta(&folder, &text)?;
+    let (name, description) = crate::skill_meta(&folder, &text)?;
     if name.contains('/') {
         return None;
     }

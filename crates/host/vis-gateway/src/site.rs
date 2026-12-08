@@ -16,7 +16,7 @@ pub(crate) struct NativeSite {
 
 impl NativeSite {
     pub(crate) fn new(home: &Path) -> Self {
-        let docs = vis_tools_native::manual_dir();
+        let docs = vis_tools::native::manual_dir();
         Self {
             docs,
             brand: home.join("gateway/web-brand.json"),
