@@ -21,35 +21,35 @@ impl TurnPolicy {
         )
     }
 
-    fn pressure(&self, budget: Budget, measured: u64) -> Utilization {
-        let folded = self.folds.as_ref().map_or(0, |folds| {
-            let folds = folds.borrow();
-            (1..self.turn_position)
-                .take_while(|turn| folds.iter().any(|intent| intent.turns.contains(turn)))
-                .last()
-                .unwrap_or(0)
-        });
-        context::utilization(
-            budget,
-            Some(measured),
-            self.runtime.is_some(),
-            self.turn_position,
-            folded,
-            |scope| {
-                self.runtime
-                    .as_ref()
-                    .map(|runtime| runtime.fold_call(scope))
-                    .unwrap_or_default()
-            },
-        )
+    fn pressure(&self, budget: Budget, measured: u64, iteration: u64) -> Utilization {
+        context::utilization(budget, Some(measured), self.runtime.is_some(), || {
+            let folds = self.folds.as_ref().map(|folds| folds.borrow());
+            let ledger = folds.as_deref().map(Vec::as_slice).unwrap_or_default();
+            let prior = self
+                .prior
+                .iter()
+                .flat_map(|p| p.history.turns.iter().map(|(turn, _)| *turn));
+            let key = fold_key(
+                self.turn_position,
+                iteration.saturating_sub(1),
+                prior,
+                ledger,
+            )?;
+            Some(self.runtime.as_ref()?.fold_call(&key))
+        })
     }
 
-    pub(super) async fn record_pressure(&self, run: &Run, budget: Budget, measured: u64) {
+    pub(super) async fn record_pressure(
+        &self,
+        request: &driver::CallRequest,
+        budget: Budget,
+        measured: u64,
+    ) {
         if measured == 0 {
             return;
         }
         self.measured.set(Some(measured));
-        let snapshot = self.pressure(budget, measured);
+        let snapshot = self.pressure(budget, measured, request.iteration);
         let fields = [("session_utilization".into(), json!(snapshot))]
             .into_iter()
             .collect();
@@ -57,7 +57,7 @@ impl TurnPolicy {
             .host
             .0
             .store
-            .merge_turn_context(run.clone(), fields)
+            .merge_turn_context(request.run.clone(), fields)
             .await
         {
             store_warning("save session utilization", error);
@@ -69,11 +69,108 @@ impl TurnPolicy {
             return;
         };
         let budget = self.context_budget(request, request.route.as_ref());
-        if let Some(hint) = self.pressure(budget, measured).hint {
+        if let Some(hint) = self.pressure(budget, measured, request.iteration).hint {
             request
                 .request_mut()
                 .messages
                 .push(text_message(Role::User, hint));
         }
+    }
+}
+
+/// Prefer the newest contiguous stretch that can be folded without replacing an earlier gist.
+fn fold_key(
+    turn: u64,
+    settled: u64,
+    prior: impl DoubleEndedIterator<Item = u64>,
+    ledger: &[vis_engine::fold::Intent],
+) -> Option<String> {
+    use vis_engine::fold::Scope;
+    let covered = ledger
+        .iter()
+        .flat_map(|intent| &intent.scopes)
+        .filter_map(|s| Scope::parse(s))
+        .collect::<std::collections::BTreeSet<_>>();
+    let current = (1..=settled).rev().filter(|iteration| {
+        !covered.contains(&Scope {
+            turn,
+            iteration: *iteration,
+        })
+    });
+    if let Some((first, last)) = newest_range(current) {
+        return Some(if ledger.is_empty() {
+            format!("-t{turn}/i{last}")
+        } else if first == last {
+            format!("t{turn}/i{last}")
+        } else {
+            format!("t{turn}/i{first}-i{last}")
+        });
+    }
+    let prior = prior.filter(|&t| {
+        t < turn
+            && !ledger.iter().any(|intent| intent.turns.contains(&t))
+            && !covered.iter().any(|scope| scope.turn == t)
+    });
+    let (first, last) = newest_range(prior.rev())?;
+    Some(if ledger.is_empty() {
+        format!("-t{last}")
+    } else if first == last {
+        format!("t{last}")
+    } else {
+        format!("t{first}-t{last}")
+    })
+}
+
+fn newest_range(mut descending: impl Iterator<Item = u64>) -> Option<(u64, u64)> {
+    let last = descending.next()?;
+    let mut first = last;
+    for value in descending {
+        if value.checked_add(1) != Some(first) {
+            break;
+        }
+        first = value;
+    }
+    Some((first, last))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vis_engine::fold::Intent;
+
+    #[test]
+    fn recommends_only_settled_work_outside_saved_folds() {
+        let saved = Intent {
+            issued_turn: 4,
+            gist: Some("keep".into()),
+            scopes: ["t2/i1".into(), "t4/i3".into()].into_iter().collect(),
+            turns: [1].into_iter().collect(),
+        };
+        let empty = std::iter::empty();
+        assert_eq!(fold_key(1, 0, empty, &[]), None);
+        assert_eq!(
+            fold_key(4, 0, [1, 2].into_iter(), &[]).as_deref(),
+            Some("-t2")
+        );
+        assert_eq!(
+            fold_key(4, 3, [1, 2].into_iter(), &[]).as_deref(),
+            Some("-t4/i3")
+        );
+        assert_eq!(
+            fold_key(4, 5, [1, 2, 3].into_iter(), std::slice::from_ref(&saved)).as_deref(),
+            Some("t4/i4-i5")
+        );
+        assert_eq!(
+            fold_key(4, 3, [1, 2, 3].into_iter(), std::slice::from_ref(&saved)).as_deref(),
+            Some("t4/i1-i2")
+        );
+        assert_eq!(
+            fold_key(4, 0, [1, 2, 3].into_iter(), std::slice::from_ref(&saved)).as_deref(),
+            Some("t3")
+        );
+        assert_eq!(
+            fold_key(4, 0, [1, 2].into_iter(), std::slice::from_ref(&saved)),
+            None
+        );
     }
 }

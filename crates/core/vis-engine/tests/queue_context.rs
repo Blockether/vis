@@ -386,9 +386,7 @@ fn window_priority_and_pressure_do_not_mutate_exact_utilization() {
         context::context_budget("claude-5-opus", Limits::default()).auto_compress_above,
         200000
     );
-    let actual = context::utilization(budget, Some(229999), true, 4, 1, |key| {
-        format!("fold({key})")
-    });
+    let actual = context::utilization(budget, Some(229999), true, || Some("fold(t2-t3)".into()));
     assert!(actual.hint.as_deref().unwrap().starts_with("FOLD NOW"));
     assert!(actual.hint.as_deref().unwrap().contains("fold(t2-t3)"));
     let session=context::session_view(json!({"session_id":"s","session_turn":4,"session_root":"~/b",

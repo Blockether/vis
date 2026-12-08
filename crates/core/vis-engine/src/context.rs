@@ -372,24 +372,12 @@ pub struct Utilization {
 pub fn utilization(
     budget: Budget,
     measured: Option<u64>,
-    armed: bool,
-    current_turn: u64,
-    folded_through: u64,
-    fold_call: impl Fn(&str) -> String,
+    can_fold: bool,
+    fold_call: impl FnOnce() -> Option<String>,
 ) -> Utilization {
-    let hint = if armed && current_turn > 0 {
-        measured.and_then(|used| {
-            hint(
-                used,
-                budget.auto_compress_above,
-                current_turn,
-                folded_through,
-                fold_call,
-            )
-        })
-    } else {
-        None
-    };
+    let hint = measured
+        .filter(|_| can_fold)
+        .and_then(|used| hint(used, budget.auto_compress_above, fold_call));
     Utilization {
         auto_compress_above: budget.auto_compress_above,
         model_input_limit: budget.model_input_limit,
@@ -398,13 +386,7 @@ pub fn utilization(
     }
 }
 
-fn hint(
-    used: u64,
-    cap: u64,
-    turn: u64,
-    folded: u64,
-    fold_call: impl Fn(&str) -> String,
-) -> Option<String> {
+fn hint(used: u64, cap: u64, fold_call: impl FnOnce() -> Option<String>) -> Option<String> {
     if cap == 0 || (used as u128) * 4 < (cap as u128) * 3 {
         return None;
     }
@@ -429,45 +411,17 @@ fn hint(
         fmt(used),
         fmt(cap)
     );
-    if urgent {
-        text.push_str("Fold before you answer, also when the answer needs no other tool call. ");
-    }
-    let prior = turn - 1;
-    if folded < prior {
-        let key = if folded == 0 {
-            format!("-t{prior}")
-        } else if folded + 1 == prior {
-            format!("t{prior}")
-        } else {
-            format!("t{}-t{prior}", folded + 1)
-        };
-        let coverage = if folded > 0 {
-            "the turns after your last fold"
-        } else {
-            "every earlier turn"
-        };
+    if let Some(call) = fold_call() {
+        if urgent {
+            text.push_str("Fold before you answer or run another large tool call. ");
+        }
         let _ = write!(
             text,
-            "Plain chat turns fold too: {} folds {coverage}, user messages included. ",
-            fold_call(&key)
+            "Fold settled work with {call} as the first call of your next block. Keep the user's requests, decisions, exact paths, edits and verification in the gist. Then check the receipt."
         );
-        if folded > 0 {
-            text.push_str(
-                "Your earlier gists stay; a fold that covers an earlier fold replaces its gist. ",
-            );
-        }
-    }
-    text.push_str(if required {
-        "Fold settled search/tool sweeps and superseded reads NOW with one broad "
     } else {
-        "Use one broad "
-    });
-    text.push_str(&fold_call("-tN/iK"));
-    text.push_str(" through the last completed scope");
-    if urgent && !required {
-        text.push_str(" before another large tool call");
+        text.push_str("There is no unfolded, settled work to fold yet. Continue the task.");
     }
-    text.push_str(", as the first call of your next block; copy tN/iK from the # tN/iK line of your last tool result; the other calls of that block can follow it; keep every fact, name, date, number and request of the user in the gist; if an edit is ready, make it in the same block after the fold; otherwise preserve a compact actionable checkpoint: exact paths/symbols, hypothesis, intended edit/test, and dirty files; preserve decisions, edits, and verification; preserve exact physical paths—never bare or abbreviated filenames—then confirm the receipt saved tokens.");
     Some(text)
 }
 

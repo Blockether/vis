@@ -1940,8 +1940,7 @@ impl driver::Policy for TurnPolicy {
         if let Some(tokens) = reply.usage.as_ref() {
             let route = reply.route.as_ref().or(request.route.as_ref());
             let budget = self.context_budget(request, route);
-            self.record_pressure(&request.run, budget, tokens.input)
-                .await;
+            self.record_pressure(request, budget, tokens.input).await;
             let now = self.host.wall_ms();
             let mut slot = self.state.lock().await;
             let mut fields = usage::health(
