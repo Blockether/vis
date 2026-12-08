@@ -1,141 +1,48 @@
 # Native turn join
 
-The native loop takes HTTP turn requests, runs the engine in one local task,
-and writes turns and iterations on the SQLite worker. It publishes engine
-events through the native Hub and its journal. The default binary builds the
-provider fleet from machine configuration. Turn, Queue and State routes are
-registered. A route marked `routed` is not a full behavior claim.
+The native loop takes HTTP turns, runs the engine in one local task, saves turns and iterations on the SQLite worker and publishes through the Hub journal. The default binary builds the provider fleet from machine settings. Turn, Queue and State routes are registered. `routed` means the route is registered.
 
 ## Installed runtime checks
 
-The session pins a runtime version and the SHA-256 of its full package. The
-first admission for a package checks all bytes. A new worker launch, a review
-or a pin also checks all bytes. The gateway checks the installed review marker
-on every admission and when it attaches a retained worker. It refuses a changed
-package with `409 runtime-package-unavailable`. It does not choose another
-package for that session.
+A session pins a runtime version and full package SHA-256. First admission, worker launch, review and pin check every byte. Every admission and retained-worker attach checks the review marker. A changed package returns `409 runtime-package-unavailable`. Vis never substitutes another package for the session.
 
-An in-memory cache can skip the full digest on local APFS, ext4, XFS and
-Btrfs. The root must be canonical. Every entry must be a regular file or
-directory on the root device. The cache key includes each path, size, mode,
-inode, device, and the change and modification times with nanoseconds. It
-also includes the manifest digest and the reviewed package digest. All change
-times must precede the scan by at least one second. A full digest can enter the
-cache only if the scans before and after the check are equal. A different
-scan, a new process or an unsupported filesystem uses the full digest.
+| Digest cache | Requirement |
+| --- | --- |
+| Root | Canonical on local APFS, ext4, XFS or Btrfs. All entries regular files or directories on the root device. |
+| Key | Path, size, mode, inode, device, nanosecond change and modification times, manifest digest and reviewed package digest. |
+| Fill and miss | Change times at least one second before scan. Cache only after identical scans before and after the full digest. A changed scan, new process or unsupported filesystem forces a full check. |
 
-A text turn does not start a session worker in normal operation. A tool call
-can attach the session's live worker after the pin and authority checks.
-Except for the existing idle-worker cap, the idle age and sweep interval
-default to 30 minutes and 60 seconds. The host can set
-`VIS_ENV_IDLE_TTL_MS` and `VIS_ENV_REAPER_INTERVAL_MS`. A non-positive TTL
-turns off age eviction. A text turn does not reset the idle age. This does
-not change the separate worker path for a requested state migration.
+Text turns leave worker startup and idle age alone. Tool calls can attach a live worker after pin and authority checks. State migration has its own worker path. The idle worker cap still applies. `VIS_ENV_IDLE_TTL_MS` defaults to 30 minutes and disables age eviction at zero or below. `VIS_ENV_REAPER_INTERVAL_MS` defaults to 60 seconds.
 
 ## Checks
 
-`tools/e2e/live-providers.py` starts the default binary with a new HOME,
-VIS_HOME, database and loopback port. The five provider styles each passed a
-text turn and a jailed `py3` turn on macOS ARM64. The tool ran `print(6 * 7)`
-in the pinned 0.5.40 worker and the answer was `The result is 42.`. The test
-checks the cost and duration in the saved trace. It makes no live model call.
+| Test | Coverage |
+| --- | --- |
+| `tools/e2e/live-providers.py` | Fresh `HOME`, `VIS_HOME`, DB and loopback port. All five provider styles passed text and jailed `py3` on macOS ARM64. Pinned worker 0.5.40 runs `print(6 * 7)` and replies `The result is 42.`. Checks saved trace cost and duration. Released SDK 0.9.2 passed text, tool, stream, queue, cancel and fork. `--restart` and `--graceful` check stopping during a provider call and recovering the turn and queue from checkpoints. |
+| `tools/e2e/hitl.py` | A confined `py3` block calls `hitl.ask` with the package SDK and dependencies. TUI 0.9.2 submits through the shared View route, and the block receives a typed answer. The operator test submits the Companion action payload over HTTP. Checks clean drain after answer, forced drain and SIGKILL with the form open. On restart the old form is gone. The unfinished iteration opens a new form and answering it completes the same turn once. |
+| `tools/e2e/council.py` | Jailed leader runs `council.run` for two children, awaits both and prints answers. The watch settles with no open requests. Both editions passed on macOS ARM64 with a scripted provider. Mixed Council and shell Task waits and pending question replies remain untested. |
+| `tools/e2e/mcp.py` | Saves a server in machine state and invokes it from a jailed block. The jailed stdio server returns a computed value without access to gateway state. Configured HTTP servers use the native HTTP port. |
+| `tools/e2e/client-extensions.py` | Only the manifest owner can see and answer the bound guest call. This and the MCP check passed on macOS ARM64 with both editions. Package installer and worker, MCP OAuth, remote task and input callbacks and Python per-server handles still need bindings. |
+| `tools/e2e/files.py` | Preview, bounded workspace suggestions, trusted editor and signed media range request. File references and tickets check current workspace and session read policy on every request. Symlinks and gateway state are refused. File picker, SDK writes, extension file hooks and guest attachment creation still need bindings. Set `VIS_FILE_EDITOR` to a trusted absolute path. |
 
-The released SDK 0.9.2 passed text, a tool call, event streaming, queue, cancel
-and fork. `tools/e2e/tui-managed.py` runs the released launchers and TUI
-binaries from Vis 0.8.14 and 0.9.2 in a PTY, each with a fresh HOME, VIS_HOME
-and loopback port. The launcher pairs the TUI with the engine as
-`vis-agent-native`. With no explicit address, each release starts and reuses
-the daemon, runs a text turn and a jailed `py3` turn, queues a message,
-and cancels the running turn. After the TUI restarts, another message runs
-in the same session and the public session list includes that session. A
-named SDK lease opens an Input View. Both TUIs show it after a TUI restart
-while the daemon and lease stay active. The session row and list show that
-it is waiting. The TUI answer reaches the owner receipt and clears the
-waiting state. After SIGKILL, another launch replaces the stale registry.
-The new daemon has no pending form from the dead owner. Managed stop removes
-the registry and closes the port. The pass conditions use public routes. The
-terminal text only tells the test when to send the answer keystrokes.
+`tools/e2e/tui-managed.py` runs the Vis 0.8.14 and 0.9.2 launchers and TUIs in a PTY. Each gets a fresh `HOME`, `VIS_HOME` and loopback port. It checks public routes and uses screen text to time answer keystrokes.
 
-Pass `--launcher` and `--tui` from the same macOS release, `--binary` for
-`vis-micro`, `--runtimes` for the installed package store, and
-`--resources` for the pinned jail library and digest (see [release setup](RELEASE.md)).
-The test uses only its loopback provider. Do not start it inside another OS
-sandbox: the gateway starts the worker in its own jail.
+- With no address, the launcher pairs as `vis-agent-native`, starts and reuses the daemon, runs text and jailed `py3`, queues a prompt and cancels. On TUI restart the same session runs another turn and appears in the session list.
+- A named SDK lease opens an Input View. With the daemon and lease active, it survives TUI restart. The session row and list show waiting until the answer reaches the owner receipt.
+- After SIGKILL, a new launch replaces the stale registry and has no pending form from the old owner. Managed stop removes the registry and closes the port.
 
-`tools/e2e/hitl.py` uses the pinned Python SDK in a confined worker and the
-TUI 0.9.2. The model calls `hitl.ask` in a `py3` block. The gateway
-opens an Input View for that session, and the turn waits for the answer.
-The TUI submits the answer through the same View route as other clients.
-The live block receives the typed SDK answer and the original turn completes.
-The operator test also submits the same form by HTTP with the Companion
-action payload, without sending a TUI keystroke.
-The runtime package supplies the SDK and its dependencies. The gateway binds
-`session.ask_form` on the admitted session connection. It does not expose a
-form receipt to a guest thread or to another session.
+Pass `--launcher` and `--tui` from the same macOS release, `--binary` for `vis-micro`, `--runtimes` for installed packages and `--resources` for the pinned jail library and digest. Run the loopback test outside a sandbox so the gateway can jail the worker. [Release setup](RELEASE.md)
 
-`POST /v1/admin/drain` holds new turns and parks active turns. Its optional
-`timeout_ms` and `grace_ms` fields bound the clean and forced phases. They
-default to 60,000 and 10,000 ms. The response gives `parked`, `forced` and
-`running` counts. A replacement native gateway continues an eligible turn
-with the same turn ID and reloads the held queue. It starts after the last
-saved iteration. It does not repeat a settled iteration or restore Python
-memory. Pending turns use the configured recovery age limit.
-
-`tools/e2e/hitl.py` checks a clean drain after the answer, a forced drain
-while the form is open, and SIGKILL while the form is open. An Input View is
-not a turn checkpoint: its receipt belongs to the old process. On forced
-restart the old form is gone; the unfinished iteration runs again and opens
-a new form. The TUI answers that form and the same turn completes once.
-`tools/e2e/live-providers.py --restart` and `--graceful` also check recovery
-of a turn stopped during a provider call and continuation of its queue.
-These checks use the native checkpoints.
-
-`tools/e2e/council.py` uses the same pinned jailed worker with a scripted
-provider. A leader block starts two children with `council.run`, awaits both
-records, and prints their answers. A Council watch settles with no open
-requests after the children finish. This passed with `vis-micro` and `vis` on
-macOS ARM64. It does not test mixed Council and shell Task waits or pending
-question replies.
-
-`tools/e2e/mcp.py` saves an MCP server in machine state and invokes it from a
-jailed block. Its stdio server runs in the native jail, returns a computed
-value and cannot read gateway state. The same host uses the native HTTP port
-for configured HTTP servers. `tools/e2e/client-extensions.py` checks that the
-client that owns a callback manifest can answer a bound guest call, and that
-a different client cannot see or answer it. Both tests passed with `vis-micro`
-and `vis` on macOS ARM64. The package installer and worker
-are not bound. MCP OAuth, remote task and input callbacks, and the Python
-per-server handles are not bound.
-
-`tools/e2e/files.py` checks preview, suggestions, opening a file in a trusted
-editor, and a signed media range request. Native file references use the same
-session read grant. The gateway checks the current workspace and read policy
-on each request, including requests with a ticket. It refuses symbolic links
-and gateway state. The file picker and SDK write routes are not bound here.
-Suggestions use a bounded workspace scan. Extension
-file access hooks and guest attachment creation are not bound. Set the trusted
-absolute `VIS_FILE_EDITOR` path to enable the editor action.
+`POST /v1/admin/drain` holds new turns and parks active ones. `timeout_ms` and `grace_ms` default to 60,000 and 10,000 ms for clean and forced phases. The response counts `parked`, `forced` and `running`. The replacement resumes eligible turns by ID after the last saved iteration and restores the held queue. Python memory and Input View receipts are process-local. Pending turns honor the recovery age limit.
 
 ## Host API
 
-`vis_core::turns::Turns` is the portable turn port. In addition to
-`call` and `sdk_state`, `running_count` reports active work, `drain` parks it,
-and `restore` lets the host reload its own checkpoints before readiness.
-`ViewRegistry::ask_input` opens a session-owned guest Input View and waits for
-its response or cancellation. The callback holds a weak gateway reference
-so an input wait cannot hold the store open on shutdown.
-`NativeTurns::with_factories` takes the store, native events, clock and one
-`Factories` object. Its `Execution` supplies an engine `Provider`, `Tools`,
-canonical request, route, source parameter and display language. The default
-binary uses `vis-model` and enables the `native` feature of `vis-tools`. The
-first legacy `py3` call starts a confined worker. The host discovers installed
-packages and uses the neutral process adapter to run the selected package.
-The worker can call Council, MCP and callbacks from the client that owns the
-session manifest. Windows workers, credential handles, MCP OAuth clients
-and live Activity still need host bindings.
+| Interface | Role |
+| --- | --- |
+| `vis_core::turns::Turns` | `call`, `sdk_state`, `running_count`, `drain` to park active work and `restore` to load host checkpoints before readiness. |
+| `ViewRegistry::ask_input` | Opens a session-owned guest Input View and waits for answer or cancel. A weak gateway reference lets the store close during a wait. The host binds `session.ask_form` on the admitted session connection and keeps its receipt off guest threads and other sessions. |
+| `NativeTurns::with_factories` | Takes store, native events, clock and one `Factories`. Its `Execution` provides engine `Provider`, `Tools`, canonical request, route, source parameter and display language. |
 
-Queue rows, hold state and admission receipts reload from SQLite. Native event
-startup also scans abandoned producers before readiness. Production prompt
-assembly, workspace and attachment admission, queued upload durability,
-folds, warm-cache and goal writes, child handoff and fleet state are not fully
-joined. Owner wait has no wait loop or client-call observation.
+The default binary uses `vis-model` and `vis-tools` with `native`. The first `py3` call starts the selected installed package with the confined process adapter. The worker can call Council, MCP and callbacks from the session manifest owner. Windows workers, credential handles, MCP OAuth and live Activity still need host bindings.
+
+SQLite restores queue rows, holds and admission receipts. Event startup scans abandoned producers before readiness. Prompt assembly, workspace and attachment admission, queued upload durability, folds, warm-cache and goal writes, child handoff and fleet state remain partial. Owner wait lacks a wait loop and client-call observation.

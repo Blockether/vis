@@ -1,32 +1,18 @@
 # Session attach protocol
 
-Attach is the session event interface for clients. The raw single-session log,
-the SDK topic bus, and Task polling remain. The attach routes are in
-`contract/schema/gateway.json`. The fixture is `contract/fixtures/attach-stream.json`.
-The gateway and the clients use protocol 24 (current, minimum client, minimum
-gateway).
+Attach streams session events alongside the raw session log, SDK topics and Task polling. See `contract/schema/gateway.json` and `contract/fixtures/attach-stream.json`. Current protocol and both minimums are 24.
 
 ## Check a contract change
 
-1. Check the runtime lock, distribution, attach schema and fixture, protocol,
-   and control 413 in OpenAPI. Run `cargo run -p xtask -- gen` after a contract
-   change.
-2. Stage the locked packages and manual with `bin/test-env stage` and
-   `bin/test-env stage-docs`. Verify the installed session worker.
-3. Run `VIS_BUILD_JOBS=2 bin/check`. Verify
-   by-ID recovery with the protocol 24 clients. Run the SDK suite, the
-   native socket check.
+1. Check the runtime lock, distribution, attach schema and fixture, protocol and OpenAPI control 413. After a contract change, run `cargo run -p xtask -- gen`.
+2. Run `bin/test-env stage` and `bin/test-env stage-docs`. Verify the installed session worker.
+3. Run `VIS_BUILD_JOBS=2 bin/check`, the SDK suite and native socket check. Verify recovery by ID with protocol 24 clients.
 
 ## Capture and tests
 
-The event hub captures the head, floor, start state and watch under one mutable
-borrow. The writer looks up the retained range without keeping a ring alive.
-The writer reads a retained snapshot range without holding a journal worker.
-An incomplete or oversized range gives a reset. A live frame that left the
-ring can be read by reference from the journal. Each stream has at most two
-workers, and each wait has a two-second deadline. Detach, replacement and close
-cancel the wait. A worker that does not stop keeps its slot until it exits.
-The deadline does not interrupt a single synchronous projection.
+The hub captures head, floor, start state and watch under one mutable borrow. The writer looks up retained ranges without pinning the ring and reads snapshots without holding a journal worker. Incomplete or oversized ranges reset the stream. Evicted live frames can be read by journal reference.
+
+Each stream gets at most two workers, with a two-second deadline per wait. Detach, replacement and close cancel waits. A worker holds its slot until exit. A synchronous projection can outlast the deadline.
 
 | SPEC | Check |
 | --- | --- |
@@ -44,11 +30,8 @@ The deadline does not interrupt a single synchronous projection.
 | R8-1, R9-1, R9-4 | `seed_preserves_maximum_length_identity_and_correlation`; `rejects_oversized_start_fields_but_accepts_long_prompt_text` checks HTTP admission and validates the start from a test host and the seed against the payload schema |
 | Stream cleanup | `slow_reader_is_closed_without_affecting_other_streams`, `body_cap_stream_secret_and_disconnect`, `tools/e2e/attach.py` |
 
-Measure K1 under load and run K4 and K5 with the protocol 24 clients. The
-native host joins `gateway_pending_turn` before they capture a
-mirrored turn. The socket check also verifies a restart with a new epoch.
+Measure K1 under load. Run K4 and K5 with protocol 24 clients. The native host joins `gateway_pending_turn` before clients capture mirrored turns. The socket check verifies restart with a new epoch.
 
 ## Size limits
 
-Attach adds the retained-range reader and the stream control path. The
-native full build can add no more than 3 MiB to micro.
+`bin/check` caps the increase from `vis-micro` to `vis` at 3 MiB.

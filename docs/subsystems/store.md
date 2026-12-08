@@ -1,58 +1,21 @@
 # SQLite Store coverage
 
-The SQL schema generation is 30. The store keeps no logs: generation 29 moved
-the model routing trace to `logs/<date>/routing/<session>.jsonl`
-(`vis_store::logs`). Generation 30 replaced the workspace table with
-`session_root`. This list maps the 165 store operations to
-native entry points or gives the reason for a gap. A listed method is not
-proof of HTTP behavior.
+SQLite generation 30 uses `session_root`. Routing logs live at `logs/<date>/routing/<session>.jsonl` (`vis_store::logs`). The table maps 165 store operations. Verify HTTP behavior at the route.
 
 ## Join points
 
-- The gateway reaches the store only through the `vis_store::Store` trait. The
-  trait is a set of focused traits, one for each domain (`SessionStore`,
-  `TurnStore`, `CouncilStore` and others). `vis-store-sqlite` is one backend.
-  The gateway chooses the backend once, at start. A store error is typed:
-  `Error::Conflict` tells the caller that another write won.
-- The native gateway owns the store thread. Map its typed commands to
-  the `Store` trait. Keep SQL and synchronous reads out of `vis-core`. Use
-  caller-supplied process identity for pending turns, Tasks, and Activity.
-- The Activity presenter checks lifecycle events and produces durable rows for
-  `activity_apply`. It groups rows and enforces row, byte, and search bounds
-  for the wire page. Iteration and trace assembly must hydrate the returned
-  Activity history reference. The storage reader does not infer a view from an
-  operation name or use a legacy inline view as an ersatz durable page.
-- Resolve external attachment URIs in the host; a path reference is not an
-  inline payload.
-- Goals and goal revisions are in SQLite. The caller implements goal status
-  transitions and event emission; the store compares revisions in one write.
-- Automation SQLite operations do not start scheduled work, send callbacks, or
-  manage credentials. Only the host scheduler and delivery worker use the
-  private columns. Do not serialize these rows directly into client replies.
-- For agent follow-up, the host enforces authorization, leader activation, and
-  owner process checks. The store enforces budget and durable status changes.
-- SQLite has no native devices, pairing, push, MCP, or API gateway tables.
-  Devices and APNs credentials use `devices.json`; pairing, Web Push keys
-  and MCP JSON, token, and secret files are separate host files.
-  API routing and client leases belong to the gateway, while extension API
-  records use the generic aggregate store. This store adds no replacement
-  tables or host adapters for these paths.
+- At startup the gateway picks a backend behind `vis_store::Store`, which combines domain traits such as `SessionStore`, `TurnStore` and `CouncilStore`. The native store thread maps typed commands to these traits. Keep SQL and synchronous reads outside `vis-core`. The caller supplies process identity for pending turns, Tasks and Activity.
+- The Activity presenter validates events and builds durable rows for `activity_apply`. It groups rows and bounds wire pages by rows, bytes and search. Iteration and trace assembly load the Activity history reference. Storage skips guesses from operation names and legacy inline views.
+- The host resolves external attachment URIs. SQLite saves goals and compares revisions in one write. Callers handle transitions and events.
+- The host scheduler and delivery worker alone use private automation fields. They run work, send callbacks and manage credentials. Serialize public fields for clients. For agent follow-up, the host checks authorization, leader activation and process ownership. The store enforces budget and durable status.
+- Devices and APNs credentials use `devices.json`. Pairing, Web Push keys and MCP JSON, tokens and secrets use separate host files. The gateway owns routing and leases. Extension API records use generic aggregates.
 
 ## Add a backend
 
-1. Make a crate in `crates/store/` that implements each trait of
-   `vis_store::Store`. Return `vis_store::Error`: a write that loses a race
-   gives `Error::Conflict`, and a closed store gives `Error::Closed`.
-2. Run the conformance cases: add `vis-store` with the feature `conformance`
-   as a dev-dependency and run each entry of `vis_store::conformance::CASES`
-   on a new, empty store. `vis-store-sqlite/tests/conformance.rs` is the
-   example.
-3. Add the name to `NAMES` and a variant to `Backend` in
-   `crates/host/vis-gateway/src/store/backend.rs`. `db_spec.backend` selects
-   it at start. No other part of the gateway changes: the store worker holds
-   only `Box<dyn vis_store::Store>`.
-4. Add a row to `docs/deps/vis-gateway.md` and check the size of both release
-   binaries.
+1. Implement every `vis_store::Store` trait in `crates/store/`. Use `vis_store::Error`, including `Error::Conflict` for a lost write race and `Error::Closed` for a closed store.
+2. Add `vis-store` as a dev-dependency with `conformance`. Run each `vis_store::conformance::CASES` entry on a fresh store, as in `vis-store-sqlite/tests/conformance.rs`.
+3. Add a name to `NAMES` and a variant to `Backend` in `crates/host/vis-gateway/src/store/backend.rs`. `db_spec.backend` selects it at startup. The worker holds `Box<dyn vis_store::Store>`.
+4. Add a row to `docs/deps/vis-gateway.md` and check both release binary sizes.
 
 ## Operation map
 

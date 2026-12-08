@@ -1,34 +1,20 @@
 # Idle CPU benchmark
 
-This measures the terminal client, not the gateway or provider. The gateway replays
-recorded traffic on loopback. The terminal has 120 columns and 40 rows, a dark
-background, and support for terminal color-scheme reports. Each sample starts
-three seconds after the scenario is ready and lasts 60 seconds. There is no
-keyboard or mouse input during the sample. The runner reads the difference in
-user and system CPU time from macOS `proc_pidinfo` and divides it by elapsed time.
-100% is one CPU core. It also counts synchronized terminal frames.
+The idle benchmark runs the TUI against loopback replay at 120×40 with a dark background and scheme reports. Each 60-second sample starts three seconds after readiness without input. macOS `proc_pidinfo` gives user and system CPU time. Divide the delta by elapsed time (100% is one core). The runner also counts synchronized frames.
 
 ## Workloads
 
-- **Idle:** Open Scratch pad with the `session` world. There is no active turn.
-  Stop before the attach that needs a navigation key. Keep the stream open.
-- **Turn:** Submit the prompt from `turn-stream`. Keep the recorded ready and
-  turn-start events, but do not send text deltas or the final result. The cancel
-  control must stay visible for the full sample.
-- **Live panel:** Open the panel from `live-motion`. Keep the recorded opening,
-  but do not send the gated progress update. The spinner and the moving rows
-  stay visible with no new gateway data.
+| Scene | Setup |
+| --- | --- |
+| Idle | Open Scratch pad in `session`. Keep the stream open and stop before the attach that needs a navigation key. |
+| Turn | Submit `turn-stream` through ready and turn-start. Hold deltas and final result. Keep cancel visible. |
+| Live panel | Open `live-motion`, hold its gated progress patch and leave the spinner and moving rows visible. |
 
-The replay gateway sends normal heartbeat comments. The runner adds aliases
-for the optional query fields that the native build does not send. It does not
-change the recorded worlds on disk.
+Replay sends heartbeats and aliases optional query fields the native client omits. World files stay untouched.
 
 ## Results
 
-Mac16,6 (Apple M4 Max), macOS 27.2.1 (26B131), Rust 1.100.1. One sample per
-build and workload. Before is `34e5b09c6`. Both binaries use the release profile. The host ran builds
-during the samples, so use these numbers to check for idle work, not to compare
-active frame cost at high precision.
+Mac16,6 (M4 Max), macOS 27.2.1 (26B131), Rust 1.100.1, one sample per workload and release build. Baseline `34e5b09c6`. Concurrent builds limit precision.
 
 | Workload | Before, CPU / frames | After, CPU / frames |
 |---|---:|---:|
@@ -36,28 +22,13 @@ active frame cost at high precision.
 | Quiet turn | 1.0888% / 0 | 0.0142% / 722 |
 | Live panel | 1.0994% / 810 | 0.0173% / 721 |
 
-On macOS, `poll()` reported `POLLNVAL` on `/dev/tty`. The old reader treated
-that as a readable descriptor and tried `read()` again after `EAGAIN`.
-A separate five-second sample found the tty thread in `read()` or `poll()`
-while the foreground and Tokio workers slept. In the 60-second idle sample,
-CPU time fell from 655 ms to 0.010 ms and context switches fell from 47,212
-to 10. The fixed client waits with
-`select()` on Darwin and `poll()` on other Unix systems. Closing a socket wakes
-the input thread on exit. This keeps `/dev/tty` as the input even if standard
-input is redirected.
+Darwin waits on `/dev/tty` with `select()`. Other Unix systems use `poll()`. Closing a socket wakes the input thread. Redirecting stdin still reads keys from the tty. In a five-second baseline sample, the tty thread spun in `poll()` or `read()` after `POLLNVAL` and `EAGAIN` while the foreground and Tokio slept. The 60-second idle run dropped from 655 ms to 0.010 ms CPU and 47,212 to 10 context switches.
 
-The foreground schedules retries and refreshes only when they are due. It draws
-on a state change or while a scroll, turn, live panel, team clock, or notification
-moves. The active turn advances at an 80 ms paint cadence. Its
-spinner uses the same wall-clock frame index. PTY scripts can still set and
-advance the shared test clock. Legacy terminals without scheme reports can
-still need color queries; the benchmark uses terminal scheme reports.
+The foreground runs retries and refreshes when due and draws on changes or moving scroll, turn, panel, team clock or notification. The turn spinner uses the shared wall-clock frame index at 80 ms. PTY scripts can set and advance that clock. Older terminals may need color queries.
 
 ## Repeat
 
-Use macOS and `uv`. From `apps/vis-tui`, keep the release binary built at
-`34e5b09c6` as `BEFORE`. Set `OUT`
-to a new results directory.
+Use macOS and `uv` from `apps/vis-tui`. Set `BEFORE` to the release binary at `34e5b09c6` and `OUT` to a fresh directory. Use `CARGO_BUILD_JOBS=2` when copying the build command.
 
 ```sh
 CARGO_BUILD_JOBS=4 nice -n 10 cargo build --locked --release -p vis-tui -p tuidiff
@@ -68,5 +39,4 @@ for scene in idle turn live; do
 done
 ```
 
-The output includes per-run CPU time, frame and context-switch counts, and PTY
-and gateway logs. The 60-second default is used for the table.
+Logs include CPU time, frame and context-switch counts, PTY and gateway output. The table uses the 60-second default.

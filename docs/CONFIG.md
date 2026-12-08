@@ -1,41 +1,24 @@
 # Configuration and settings
 
+`vis_config::Config::read` merges settings through `ConfigPaths`, `ConfigSources` and `ConfigFiles`.
+
 ## Host interfaces
 
-- `vis_config::Config::read` uses `ConfigPaths`, `ConfigSources`, and a `ConfigFiles`
-  port. `raw` returns the merged values, `layer` and `provenance` show their
-  source, and `expanded` expands environment references without changing the files.
-  `update` writes only the machine state or project overlay with a file read-set check.
-- `Config::providers()` returns `ProviderConfig`, with `ConfiguredProvider` and
-  `ConfiguredModel` entries. The router must add its built-in provider metadata
-  and use the credential command form through its own host port. Configuration reads
-  do not run the commands. Use the same `ConfigSources` as the session launch.
-- `vis_core::services::Configuration` supplies file paths and the two host ports
-  to `Services`. `SettingHost` supplies extension rows and sections, live tool
-  names, external values and writes, value checks, change hooks, the project
-  access check, and extension reload. The native implementation currently
-  checks access and custom sound paths. Compose it with the extension and tool
-  owners; it is not the guest policy enforcement point.
-- `SessionHost::preview_setting` starts native playback. Built-in presets find
-  WAV files at `../share/vis/sounds/<preset>/<slot>.wav` relative to the executable
-  directory. This change does not install those files. Custom sounds use machine
-  files and a platform player.
-- The native adapter uses a POSIX `state.yml.lock` record lock.
-  Non-Unix project policy checks refuse changed grants
-  without a path resolver.
+| Interface | Role |
+| --- | --- |
+| `raw`, `layer`, `provenance`, `expanded` | Merged values, source layer, provenance and environment reference expansion without file changes. |
+| `update` | Writes the machine state or project overlay with a file read-set check. Native uses the POSIX record lock `state.yml.lock`. |
+| `Config::providers()` | Returns `ProviderConfig` with `ConfiguredProvider` and `ConfiguredModel` entries. Use the session's `ConfigSources`. The router adds built-in provider metadata and runs credential commands through its host port. Reads never run commands. |
+| `vis_core::services::Configuration` | Gives `Services` file paths and the two host ports. |
+| `SettingHost` | Provides extension rows and sections, live tool names, external reads and writes, value checks, change hooks, project access checks and extension reload. The native host checks access and custom sound paths. Compose it with tool and extension owners. Enforce guest policy separately. Non-Unix project policy checks refuse changed grants without a path resolver. |
+| `SessionHost::preview_setting` | Plays presets from `../share/vis/sounds/<preset>/<slot>.wav` relative to the executable directory. The host expects these files to be installed separately. Custom sounds use machine files and a platform player. |
 
 ## Checks
 
-`vis-core/tests/settings_defaults.rs` checks the default settings. The batch tests check stale-revision refusal and no writes when
-validation fails.
+`vis-core/tests/settings_defaults.rs` checks defaults. Batch tests reject stale revisions and check that failed validation leaves files untouched.
 
 ## Configuration notices
 
-`Config::notices` lists each value that Vis rejects or ignores, with the file and the
-key. `vis-agent -p` and `vis-agent tui` stop with status 2 on an error. `vis-agent
-doctor` and the gateway log show every notice. The native host adds warnings for jail
-keys that it does not apply to session commands. The session worker and its `bash`
-children always run in the OS jail, so `jail.enabled: false` stops a session from
-starting. The children have no network, no inbound port and no keychain, so
-`jail.network` and `jail.keychain` apply only to `/net-probe` and extension proxies.
-The worker cannot write the Vis state directory, and its file tools cannot read it.
+`Config::notices` gives the file and key for every rejected or ignored value. `vis-agent -p` and `vis-agent tui` exit 2 on error. `vis-agent doctor` and the gateway log show all notices. The host warns about jail keys it skips for session commands.
+
+`jail.enabled: false` blocks session startup. The OS jail confines the worker and its `bash` children without network, inbound ports or keychain. `jail.network` and `jail.keychain` apply only to `/net-probe` and extension proxies. The worker cannot write Vis state, and its file tools cannot read it.

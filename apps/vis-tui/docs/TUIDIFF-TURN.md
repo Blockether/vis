@@ -1,14 +1,10 @@
 # Turn stream checks
 
-The stream and stop checks use separate gateway recordings. Esc and Ctrl+C
-replay the same stopped turn. The recording used a test worker in place
-of the model call. The gateway still owned request admission, queue state, SSE
-encoding, storage, and cancellation. The terminal program runs without a test
-renderer. The replay does not need a provider or an API key.
+Separate stream and stop recordings drive the real TUI. Esc and Ctrl+C share the stopped turn. The test worker replaces the model. The gateway handles admission, queue, SSE, storage and cancel. Replay needs no provider or key.
 
 ## Run the checks
 
-From the repository root, build the client and replay the recorded worlds.
+From the repository root:
 
 ```sh
 CARGO_BUILD_JOBS=2 nice -n 10 cargo build -p tuidiff -p vis-tui
@@ -22,33 +18,16 @@ for size in 120x40 80x24; do
 done
 ```
 
-Use a new output directory for each run. These checks cover cells, not pixels
-or terminal graphics protocol bytes. A terminal without graphics support shows
-an image card in the text transcript. Live captures retain the spinner and
-elapsed time. These cells can differ between two runs because they use the
-system clock. Do not mask them in a comparison.
+Use a fresh output directory. Compare cells. Images show text cards without graphics support. Keep the spinner and elapsed cells even if the live clock changes them.
 
 ## Record a new turn world
 
-Start a test gateway on a loopback port with an empty `VIS_HOME` for each
-scenario and a workspace at `/tmp/tuidiff-turn/project`. Start `gateway record`
-as in `TUIDIFF.md`. For `turn-stream`, set its output path to
-`apps/vis-tui/e2e/worlds/turn-stream.json`. Then run from the repository root:
+Use a fresh loopback gateway and `VIS_HOME` per scene at `/tmp/tuidiff-turn/project` (canonical macOS path `/private/tmp/tuidiff-turn/project`). Start [`gateway record`](TUIDIFF.md#gateway-worlds) with output `apps/vis-tui/e2e/worlds/turn-stream.json`. From the repo root:
 
 ```sh
 apps/vis-tui/e2e/turn.sh turn-stream dark target/record-stream http://127.0.0.1:17387
 ```
 
-Stop both gateway processes before you record `turn-stop` with fresh state.
-Use `turn-stop` and `target/record-stop` as the arguments to `turn.sh`, and
-write the world to `apps/vis-tui/e2e/worlds/turn-stop.json`.
-The checked-in recordings use `/private/tmp/tuidiff-turn/project`, which is the
-canonical form of `/tmp/tuidiff-turn/project` on macOS.
+Stop both gateways before recording `turn-stop` with fresh state. Pass `turn-stop` and `target/record-stop` to `turn.sh` and record `apps/vis-tui/e2e/worlds/turn-stop.json`.
 
-For turn submissions and stops, a recorded stream line can name the most recent
-request that came before it. Replay waits for that request rather than starting
-the turn when the TUI connects. With `--timing`, the line also keeps its recorded
-delay from that request. A world without request gates still uses its original
-timing. A turn POST matches the request text and options, not the retry key.
-Replay uses the client's new key in place of the recorded key in the response
-and stream, so the client must still match its own turn to the gateway events.
+A stream line can wait until the preceding submit or stop arrives. `--timing` keeps the delay from that request. Ungated worlds use original timing. Turn POST matches text and options. Replay substitutes the client's retry key in replies and SSE. The client must still match its own turn.

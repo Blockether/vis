@@ -1,67 +1,35 @@
 # Engine CLI
 
-Both executable names use the `vis-agent` command text. The engine is
-not the public launcher. With no arguments, both binaries print engine help.
+`vis` and `vis-micro` show `vis-agent` in help and print engine help without arguments.
 
 ## Launch
 
-The installed `vis-agent` launcher selects the release track and finds the
-engine and `vis-tui` in the selected bundle. In older layouts, it can find
-the TUI in the state bundle or on `PATH`. Keep this order in the installer.
-The launcher owns update, upgrade, switch, runtime, uninstall, and desktop.
-It forwards properties such as `-Duser.home=HOME`. The engine does no track
-selection or installer work.
+The `vis-agent` launcher selects the release track and finds the engine and `vis-tui` in the bundle. Older layouts try the state bundle, then `PATH`. The launcher owns update, upgrade, switch, runtime, uninstall and desktop. It forwards properties such as `-Duser.home=HOME`.
 
-For a managed local terminal, the launcher calls
-`ENGINE gateway tui -- TUI -Duser.home=HOME [TUI_ARGS...]`. Keep the `--`:
-every later word belongs to the child. For a remote target, help, version,
-or `--check-audio`, the launcher can start the TUI without the local helper.
-The desktop launcher uses `ENGINE gateway desktop -- APP [ARGS...]` when it
-needs a local gateway. It retains control of release download and selection.
-
-The helper checks the local registry by canonical DB path, or attaches
-to the explicit `--gateway` or `VIS_GATEWAY_URL` without starting a server.
-A local start re-executes the same engine with `gateway start`, the DB, bind
-host and port, and token file. It sets `VIS_GATEWAY_MANAGED=1`, uses the
-selected `VIS_HOME` (or `$HOME/.vis`), and writes boot output under
-`$VIS_HOME/logs/YYYY-MM-DD/`. The parent checks health and acquires a
-client lease. It passes `VIS_GATEWAY_URL`, `VIS_GATEWAY_TOKEN`,
-`VIS_TUI_LOCAL_GATEWAY` (empty for remote), and the explicit `VIS_RUNTIME`
-to the terminal child. No token goes in the child argument list. The child
-inherits the terminal and working directory. The helper releases its lease
-on return and passes the child's exit code to the launcher. The daemon
-controls idle shutdown.
-
-Over HTTP the SDK and Companion remain separate clients. Their connection
-negotiation starts with the existing health or capability route, then a
-client registration when needed. The SDK-owned subprocess calls `ENGINE stdio` with `VIS_DB_PATH`. It owns
-stdin and stdout. It can multiplex requests and event streams on that pipe.
-There is no HTTP listener for `stdio`.
+| Launch path | Behavior |
+| --- | --- |
+| Managed terminal | `ENGINE gateway tui -- TUI -Duser.home=HOME [TUI_ARGS...]`. Everything after `--` goes to the child. Remote targets, help, version and `--check-audio` can launch without the helper. |
+| Managed desktop | `ENGINE gateway desktop -- APP [ARGS...]`. The launcher still downloads and selects releases. |
+| Gateway helper | Finds a daemon by canonical DB path, or attaches to `--gateway` / `VIS_GATEWAY_URL` without starting one. Otherwise re-executes `gateway start` with DB, bind host and port, token file and `VIS_GATEWAY_MANAGED=1`. Uses `VIS_HOME` or `$HOME/.vis` and writes boot output to `$VIS_HOME/logs/YYYY-MM-DD/`. |
+| Child | After health and lease, inherits the terminal and cwd, `VIS_GATEWAY_URL`, `VIS_GATEWAY_TOKEN`, `VIS_TUI_LOCAL_GATEWAY` (empty for remote) and explicit `VIS_RUNTIME`. The token stays out of argv. On return the helper releases the lease and forwards the exit code. The daemon controls idle shutdown. |
+| SDK and Companion | HTTP clients check health or capabilities, then register as needed. The SDK can own `ENGINE stdio` with `VIS_DB_PATH`. Requests and streams share stdin and stdout without an HTTP listener. |
 
 ## Shell completion
 
-`vis-agent completion SHELL` writes a script for bash, zsh, fish or
-PowerShell. The script sends the words before the cursor to
-`vis-agent __complete WORD... =CURRENT` and shows the lines that it gets
-back (`VALUE<TAB>DESCRIPTION`; `!files` or `!dirs` asks for paths). The
-candidates come from the command specifications. Session IDs come from the
-local store, provider IDs from the presets, runtime IDs from the installed
-runtime packages. The binary opens no network connection for completion, and
-an error gives no candidates.
+`vis-agent completion SHELL` emits bash, zsh, fish or PowerShell scripts. They call `vis-agent __complete WORD... =CURRENT` and read `VALUE<TAB>DESCRIPTION` or `!files` / `!dirs`. Candidates come from command specs, local session IDs, provider presets and installed runtime IDs. Errors return no candidates. Completion runs offline.
 
-`vis-agent install` and `update` write the scripts: bash in
-`$XDG_DATA_HOME/bash-completion/completions`, zsh in `~/.zfunc` with a marked
-`fpath` block in `.zshrc`, fish in `$XDG_CONFIG_HOME/fish/completions`, and
-on Windows a script in `$VIS_HOME/completion` that a marked block in each
-PowerShell profile loads. `--no-modify-path` keeps the profiles unchanged.
-`uninstall` removes the scripts and the blocks.
+| Shell | `vis-agent install` and `update` destination |
+| --- | --- |
+| bash | `$XDG_DATA_HOME/bash-completion/completions` |
+| zsh | `~/.zfunc` and marked `fpath` block in `.zshrc` |
+| fish | `$XDG_CONFIG_HOME/fish/completions` |
+| PowerShell | `$VIS_HOME/completion` and a marked loader in each Windows profile |
+
+`--no-modify-path` leaves profiles alone. `uninstall` removes scripts and blocks.
 
 ## Command state
 
-A command that is not available returns exit **2** and writes only
-`vis-agent: not implemented in this build` with a newline to stderr.
-Syntax errors have priority over this error where the command spec checks
-syntax. `Raw` commands preserve the exact arguments for their owner to parse.
+Unavailable commands exit 2 with `vis-agent: not implemented in this build` and a newline on stderr. Spec syntax errors take priority. `Raw` commands pass argv through unchanged.
 
 | Command | State | Owner |
 | --- | --- | --- |
@@ -90,19 +58,11 @@ syntax. `Raw` commands preserve the exact arguments for their owner to parse.
 | `mcp add-from-claude-desktop` | Native: reads `claude_desktop_config.json` of Claude Desktop under `HOME` (`APPDATA` on Windows). In a terminal, you select the servers by number; without a terminal, all servers are imported. A used name gets the suffix `_1`. `local` and `project` write the files; the other scopes use the gateway | MCP host |
 | `mcp enable`, `disable`, `start`, `kill`, `auth-start`, `auth-complete`, `auth-poll`, `auth-cancel`, `auth-logout` | Native client over HTTP | MCP host |
 
-Use `extension install SOURCE --trust --save` to save a Git commit or a local
-package directory. The default scope writes `state.yml` in Vis home.
-`--project` writes `vis.yml` or the existing `vis.yaml` and keeps its comments.
-An archive is not a saved source. For local or HTTPS ustar archives, use
-`--sha256 DIGEST`. HTTPS must use a trusted certificate and does not follow
-redirects. Set `VIS_CA_CERT` to add a PEM trust bundle.
+`extension install SOURCE --trust --save` saves a Git commit or local package directory. The default writes Vis home `state.yml`. `--project` updates `vis.yml` or existing `vis.yaml` and preserves comments. Archives cannot be saved as sources. Use `--sha256 DIGEST` for local or HTTPS ustar archives. HTTPS requires a trusted certificate and skips redirects. `VIS_CA_CERT` adds a PEM trust bundle.
 
 ## Extension CLI results
 
-`extension-center-sync.py` checks these cases with separate, empty homes. No
-gateway or provider runs. Each cell gives the exit code and output. `M` is
-stderr `vis-agent: Runtime "python" is not available for extensions.`
-followed by a newline. Stdout is empty unless the table shows it.
+`extension-center-sync.py` uses empty homes without a gateway or provider. `M` means `vis-agent: Runtime "python" is not available for extensions.` plus newline on stderr. Omitted stdout is empty.
 
 | `extension` arguments | Result |
 | --- | --- |
@@ -117,8 +77,7 @@ followed by a newline. Stdout is empty unless the table shows it.
 | `enable missing` | `2`, unknown command and parent help on stdout |
 | `disable missing` | `2`, unknown command and parent help on stdout |
 
-With the pinned runtime installed, the CLI gives the outputs below.
-`sync --dry-run` also prints a preview. The cases do not call a model.
+These offline cases use the pinned runtime.
 
 | `extension` arguments | Exit | Output |
 | --- | ---: | --- |
@@ -130,83 +89,38 @@ With the pinned runtime installed, the CLI gives the outputs below.
 | `remove vis-greeter` | 0 | stdout: `Removed vis-greeter@1.0.0 (source). The active link was removed. Its source is unchanged.` |
 | `remove missing` | 2 | stderr: `vis-agent: No active installation matches this extension.` |
 
-The preview starts with `Legacy extension inventory. A candidate is not an
-approval.`. Then it prints `global`, two spaces, the JSON-quoted global
-extensions path and `  No old entries.` on the next line. The project lines
-have the same form with `project` and the workspace path. In the table,
-`<elapsed>` is the time that the CLI measures.
+| Check | Detail |
+| --- | --- |
+| Sync preview | `Legacy extension inventory. A candidate is not an approval.`, then scope (`global` or `project`), two spaces and the JSON-quoted global extensions or workspace path. Next line is `  No old entries.`. `<elapsed>` is measured. |
+| Greeter receipt | `name`, `version`, `source`, `repository_url`, `revision` and `subdirectory`. Empty preparation gives no review line or `prepared_artifact`. Nonempty preparation goes in the approval. The Center test checks both shapes and recomputes stored-layout digests. |
+| `fixture` runtime | Trusted sync restores a removed approval with the same snapshot. Changed source cannot reapprove that version. The installer installs and removes `guest/entry.ext#fixture.core`. Preparation stages files without running that entry. |
+| Limits | The reviewed declaration has no CLI callback, so extensions cannot add commands. Tests skip live approved releases and cover only some prompt and model inventories. |
 
-The local greeter snapshot receipt contains `name`, `version`, `source`,
-`repository_url`, `revision`, and `subdirectory`. Its empty preparation
-adds neither a review line nor a `prepared_artifact` field. A non-empty
-preparation is recorded in the approval, not in the snapshot receipt.
-The Center test checks both receipt shapes and recomputes the digests with
-the stored byte layout. For the `fixture` runtime, it removes an
-approval and checks that trusted sync restores it without changing the
-snapshot. It also checks that a changed source cannot reapprove that version.
-The installer test installs and removes the alternate
-`guest/entry.ext#fixture.core` entry. The test runtime prepares files but does
-not execute that entry.
+`extension bash attach ID [--socket PATH]` opens an owned shell in the operator's terminal. Ctrl-] detaches and leaves the child running. The Bash result gives the command only with a private socket. `VIS_BRIDGE_DIR` overrides the default `bridge` under Vis home.
 
-The reviewed runtime package declaration has no CLI callback entry, so
-extensions cannot add CLI commands. These cases do not cover live approved
-releases or all prompt and model inventories.
-
-`extension bash attach ID [--socket PATH]` connects the operator's terminal
-to an owned local shell. Ctrl-] detaches without stopping the child. The
-Bash result includes the command only when the gateway can bind a private
-socket. Set `VIS_BRIDGE_DIR` to use a short path instead of the default
-`bridge` directory in Vis home.
-
-`POST /v1/admin/drain` is an HTTP operation, not a CLI command. It checks the optional time bounds and can answer for the idle base
-gateway. The engine turn owner must connect turn parking, rejection of new
-turns, and durable restore before routing live work through drain or stop.
+[`POST /v1/admin/drain` and turn recovery](TURN-JOIN.md#checks)
 
 ## Local inference
 
-Build `vis` with `--features full`. Stage the sidecars with `bin/stage-inference <target-triple>` and install the `inference/` directory next to `vis`. For a test build, set `VIS_INFERENCE_LIB_DIR` to the staged directory. `vis-micro` does not load these libraries. If the sidecars cannot open, the server starts without an inference port.
+Build `vis` with `--features full`. Stage and install sidecars as in [Inference](subsystems/inference.md#release-files). A test build can set `VIS_INFERENCE_LIB_DIR`. If libraries fail to open, the gateway starts without an inference port. `vis-micro` skips them.
 
-Speech uses the gateway's model store. For example, run `vis speech models download --parakeet`, `vis speech models download --piper`, `vis speech say "Hello" --out hello.wav`, or `vis speech transcribe hello.wav`. `vis speech import clip.wav --name Example` and `vis speech forget example` change the gateway's Pocket voice catalog. For Laya INT8, run `vis decisions models download --model laya-typed-decisions --precision int8` locally, then read `vis decisions models status`.
+| Task | Example |
+| --- | --- |
+| Gateway speech models | `vis speech models download --parakeet` or `vis speech models download --piper` |
+| Gateway batch speech | `vis speech say "Hello" --out hello.wav` or `vis speech transcribe hello.wav` |
+| Pocket voices | `vis speech import clip.wav --name Example` or `vis speech forget example` |
+| Local Laya INT8 | `vis decisions models download --model laya-typed-decisions --precision int8`, then `vis decisions models status` |
 
-Selecting an opt-in Piper voice with `--voice` does not accept its license. A client must obtain consent and send `is_license_accepted=true` to the speech model route.
-
-Batch Parakeet, Piper and Pocket have a Sherpa path. The direct decision runner supports Laya. VibeVoice, Qwen, the other decision graph runners and the live PCM worker are not available in this slice.
+`--voice` selects an opt-in Piper voice. Get consent first and send `is_license_accepted=true` to the speech model route. Sherpa runs batch Parakeet, Piper and Pocket. See [model and live media support](subsystems/inference.md#live-media).
 
 ## Native host limits
 
-- This client attaches over HTTP only; TLS attach is not available. It keeps
-  a proxy base path. It does not send a local discovery token off loopback.
-- Status and stop do not start a daemon. The attach helper probes health then
-  asserts the protocol. Local start can replace a confirmed idle managed
-  daemon that runs an older release or a different build. It never signals a
-  process it cannot prove owns the DB. PID start-time proof, authenticated
-  orphan recovery and legacy stop escalation are not available.
-- `VIS_GATEWAY_START_PORT=0` permits a managed gateway on an assigned port
-  in an isolated launcher or test. Normal managed start uses port `7890`.
-- The native process still needs the worker/extension startup phases and
-  runtime configuration, service lease cleanup, and scheduler wakeups from
-  their owners. With `--pair`, a foreground gateway prints a `vis://gateway`
-  link and its terminal QR code. `--advertise` (or `VIS_GATEWAY_ADVERTISE`) can give a public proxy URL.
-  Treat the pairing link as a credential. Do not copy it to logs or tickets.
-- `web` uses an external Companion build at `VIS_WEB_DIR` or `vis-web` next to
-  the engine. A remote gateway can serve its own build. The engine includes
-  no web assets and does not download the build. `--no-open` prints a launch
-  link with an expiring code. The browser owns its connection after launch.
-- The plain print path writes Markdown chunks to stdout and ends with a new
-  line. It needs a connected turn host. `--code` prints typed answer code,
-  not evaluated tool source. If the answer has only prose, it writes an
-  error to stderr and exits with status 1. `--json-schema` checks
-  the schema before the turn, asks for one JSON answer and sends up to two
-  correction turns. `--toggles` sets session settings
-  for the run; a saved session gets its prior values back. `--trajectory`
-  writes the session ATIF document of the gateway as a private file. The
-  trace streams and `--reasoning-effort` return the not-implemented error.
-- `mcp` can manage the selected gateway's servers. To add a server to its
-  global state, select `--scope user`. Targeted writes can use `--scope
-  group` or `--scope session` with `--target-id`. List and get report the
-  gateway's connection state and do not print secret values. They do not
-  check each server again. `add`, `add-json` and
-  `remove` edit the local and project files without the gateway. The CLI does
-  not import Claude Desktop settings.
-- Dynamic channel/extension help, the provider status help section, live
-  request lease replay and long remote heartbeats are not available.
+| Area | Behavior |
+| --- | --- |
+| Attach | HTTP only, with proxy base paths. Discovery tokens stay on loopback. Health precedes protocol check. |
+| Start and stop | Status and stop never start a daemon. Local launch can replace a confirmed idle managed daemon of another build or older release and signals only a proven DB owner. PID start-time proof, authenticated orphan recovery and legacy stop escalation are unavailable. `VIS_GATEWAY_START_PORT=0` asks for an assigned port. Use it to isolate a launcher or test. Default managed port is `7890`. |
+| Pairing | Foreground `--pair` prints a `vis://gateway` link and terminal QR. `--advertise` or `VIS_GATEWAY_ADVERTISE` sets a public proxy URL. Keep the pairing link private, like a token. |
+| Companion | `web` opens the external build from `VIS_WEB_DIR` or `vis-web` next to the engine. A remote gateway can serve its own. Install the bundle separately. `--no-open` prints a link with an expiring code. The browser owns the connection after launch. |
+| Print | The plain path needs a turn host, streams Markdown to stdout and ends in a newline. `--code` prints typed answer code. A prose-only answer prints an error to stderr and exits 1. `--json-schema` checks the schema before the turn, asks for one JSON answer and allows two correction turns. `--toggles` applies session settings for the run and restores saved values. `--trajectory` writes private session ATIF. Trace streams and `--reasoning-effort` return the unavailable error. |
+| MCP | Select `--scope user` for gateway globals or `--scope group` / `--scope session` with `--target-id`. List and get show saved connection state without secrets or a fresh probe. `add`, `add-json` and `remove` edit local or project files without the gateway. |
+| Missing host work | Worker and extension startup and runtime configuration, service lease cleanup and scheduler wakeups still need their owners. Dynamic channel and extension help, provider status help, live request lease replay and long remote heartbeats are unavailable. |

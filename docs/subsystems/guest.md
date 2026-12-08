@@ -1,25 +1,10 @@
 # Native jail and file doors
 
-On macOS, `vis_jail_native::Jail::load(resources, scratch)` checks the staged
-`vis-jail/prebuilds/<platform>/libvisjail.dylib` and its `.sha256` sidecar. It
-loads the checked bytes from a private host directory. The host must give it a
-scratch parent that guest processes cannot change. Do not load a jail library
-from `PATH` or let a package select the library.
+On macOS, `vis_jail_native::Jail::load(resources, scratch)` checks `vis-jail/prebuilds/<platform>/libvisjail.dylib` and its `.sha256` sidecar. It loads a private copy under a scratch parent guests cannot change. Use the staged library, independent of `PATH` and runtime packages.
 
-Vis pins `vis-jail` v0.2.2 at `9ebe8038d206e8e90db3efbff389c2da8cdf6b63`.
-Use the Vis build resources if available. To prepare a local test on arm64,
-get the `vis-jail-darwin-arm64.tar.gz` release asset from `Blockether/vis-jail`.
-Before extraction, compare its SHA-256 digest with
-`91f27dcb7ac10c60b3ab46264c40be5c56b4ab7b4ec5f10db183b259292fa258`.
-Copy the regular `libvisjail.dylib` archive member to
-`vis-jail/prebuilds/darwin-arm64/` under the test resource root. Write the
-library digest to `libvisjail.dylib.sha256` in the same directory. The loader
-checks both against the pinned library digest. The test does not need the
-real gateway or its state directory.
+Vis pins `vis-jail` v0.2.2 at `9ebe8038d206e8e90db3efbff389c2da8cdf6b63`. For a local arm64 test, use build resources or verify `Blockether/vis-jail` asset `vis-jail-darwin-arm64.tar.gz` against SHA-256 `91f27dcb7ac10c60b3ab46264c40be5c56b4ab7b4ec5f10db183b259292fa258` before extracting. Copy its regular `libvisjail.dylib` to `vis-jail/prebuilds/darwin-arm64/` under a temporary resource root. Put the pinned library digest in `libvisjail.dylib.sha256` there. The loader checks both.
 
-Use a temporary resource root and an installed session runtime package.
-`VIS_TEST_SESSION_PACKAGE` points to the directory that holds `vis-runtime.json`.
-Run the tests on macOS:
+Run on macOS with `VIS_TEST_SESSION_PACKAGE` set to the installed directory containing `vis-runtime.json`. The test needs no gateway state.
 
 ```sh
 VIS_JAIL_TEST_RESOURCES="$resources" \
@@ -27,40 +12,19 @@ VIS_TEST_SESSION_PACKAGE="$session_package" \
 cargo test -j2 -p vis-jail-native --test real_jail -- --ignored --test-threads=1
 ```
 
-The host supplies a new `Profile` for each confined spawn through
-`PolicyProvider`.
-Use `Profile::for_worker` to limit the worker's request to the exact control
-socket, verified boot files and a host-owned log directory. `LaunchStdio`
-carries the host output files separately from `std::process::Command`. Only
-explicit, reviewed environment values cross the launcher. The launcher does
-not inherit the terminal environment or fall back to an unconfined spawn.
+`PolicyProvider` supplies a fresh `Profile` per confined spawn. `Profile::for_worker` limits the request to the exact control socket, verified boot files and host-owned log directory. `LaunchStdio` passes output files separately from `std::process::Command`. Only reviewed explicit environment values cross the launcher. Failed confinement blocks launch.
 
-For host-side file tools, implement `files::Authority` with the live policy,
-held paths and inode identities, and the extension access gate. Use
-`FileDoor::open` for an existing regular file. It checks stable identity, then
-uses directory-relative opens that do not follow links. `resolve` is for
-preview only, not for authority to open later. `CheckedFile::rewrite` writes
-the checked inode; an edit tool still owns its content match and edit result.
+`files::Authority` supplies live policy, held paths, inode identities and the extension access gate. `FileDoor::open` checks identity and opens existing regular files relative to directories without following links. Use `resolve` only for previews. `CheckedFile::rewrite` writes the checked inode. The edit tool owns content matching and results.
 
 ## MCP stdio
 
-The native gateway runs an approved MCP stdio
-command as a local program in its own process group. Its filesystem and
-network access are those of the gateway user. Stop and timeout reap the
-owned process. Install only commands and configurations that you trust.
-Do not share administrative gateway credentials with untrusted clients.
+Approved stdio commands run as the gateway user in a separate process group, with normal file and network access. Stop and timeout reap the process. Run commands and settings you trust. Share admin credentials only with trusted clients.
 
-To confine these commands, set `jail.mcp_stdio: true` in the gateway's global
-configuration. This setting uses the existing workspace file
-policy and disables network access in the child. Project settings and
-process arguments cannot turn it off or add file access. HTTP MCP does not
-use this setting.
+Set global `jail.mcp_stdio: true` to enforce workspace file policy and disable the child's network. Project settings and argv cannot bypass it or add access. HTTP MCP is independent.
 
 ## Linux and macOS: live paths
 
-Both hosts load the pinned `vis-jail` C library. The arguments come from
-`linux.rs`, `macos/seatbelt.rs`, `abi.rs` and `process.rs` in `vis-jail-native`.
-The tests named here are evidence for the stated parts, not for untested rules.
+Both load the pinned C library with arguments from `vis-jail-native` (`linux.rs`, `macos/seatbelt.rs`, `abi.rs`, `process.rs`).
 
 ### Linux: bubblewrap
 
@@ -92,9 +56,7 @@ The tests named here are evidence for the stated parts, not for untested rules.
 
 ## Windows x64: copy-in and project grants
 
-The gateway uses [vis-jail v0.2.2][windows-jail] on Windows x64 and arm64. The Unix pin
-is unchanged. The Windows provider requires Windows 11 or Server 2022.
-It does not install a service or driver.
+Windows x64 and arm64 use [vis-jail v0.2.2][windows-jail] on Windows 11 or Server 2022 without a service or driver.
 
 | Area | Pinned Windows policy |
 | --- | --- |
@@ -105,70 +67,22 @@ It does not install a service or driver.
 | Network and host authority | No direct or proxy-only mode, inbound port, credential-store grant, or Unix socket. A native caller can grant a checked local project root before seal. A runtime CLI approval that requests network or host directories is still refused. No Windows translation of Unix live-path policy exists. |
 | Environment | The complete explicit environment replaces the host environment. Names cannot be empty, contain an equals sign, or repeat ignoring case. The provider overrides `SystemRoot` with the OS Windows directory and `TEMP`, `TMP`, `LOCALAPPDATA` with private locations under `tmp`. The host adds `USERNAME` and `USERDOMAIN` from its process token and `COMPUTERNAME` from its environment when the command does not set them. |
 | Stdin and terminal | Standard pipes have separate stdout/stderr unless merged. ConPTY requires positive rows and columns up to 32767 and combines output in one duplex stream. The process inherits only the required desktop and stream handles. A package CLI gets stdin only when approved for the exact digest. |
-| Close | Terminate and wait for descendants; close pipes, console and desktop; remove the project grants and AppContainer profile. The workspace remains for the host to collect output. A failed close can be retried. The jobs kill descendants on a host crash, but the workspace and profile can remain. |
+| Close | Terminate and wait for descendants; close pipes, console and desktop; remove the project grants and AppContainer profile. The workspace remains for the host to collect output. Retry a failed close. The jobs kill descendants on a host crash, but the workspace and profile can remain. |
 
-`WindowsJail::load` checks both `visjail.dll` and `visjail-ui.exe` against pinned
-hashes and sidecars. It loads a private copy with a restricted DLL search path
-and requires ABI 1, the copy-in fields and `host_grant`. The state is in the
-type. `load` gives a `WindowsJail<Preparing>`: `stage` copies files and the
-grant methods add roots. `seal` gives a `WindowsJail<Sealed>`, which only
-spawns. Thus a copy or a grant after the first spawn does not compile.
-`spawn` returns the common `WorkerProcess` interface with Windows streams.
-The launcher requires confinement. It refuses to open a jail on Wine, before
-any LPAC call. It does not start a process outside the jail.
+`WindowsJail::load` verifies `visjail.dll` and `visjail-ui.exe` against pinned hashes and sidecars. It loads a private copy with restricted DLL lookup and requires ABI 1, copy-in fields and `host_grant`. `WindowsJail<Preparing>` accepts `stage` and grants. `seal` returns `WindowsJail<Sealed>` for `spawn`, which returns `WorkerProcess` with Windows streams. The loader refuses Wine before any LPAC call. A failed jail blocks launch.
 
-On Windows, the `native` feature of `vis-tools` uses this copy-in path for the
-session worker, the model shell, package tools, loose extension workers and
-hardened MCP stdio servers. The host opens a new jail context and grants the
-profile roots before each spawn. The jail has no network. The host refuses
-profiles that ask for direct network access. A proxy profile runs with no
-network. There is no TCP or unconfined fallback.
-Call `WindowsJail::grant_project_root` once for each approved absolute project
-root, before spawn. The ABI adds a writable ACL grant and a low integrity
-label. It refuses overlapping roots, a drive root and the Windows directory.
-A failed grant makes `seal` fail for that context. Close the jail to revoke the
-grants. Do not grant a broad directory such as a user home. This is not the
-Unix held-inode file API.
+`vis-tools` with `native` uses a fresh context for each session worker, model shell, package tool, loose extension worker and hardened MCP stdio server. Direct network profiles fail. Proxy profiles run offline without TCP fallback.
 
-`WindowsJail::spawn_powershell` uses PowerShell 7 below Program Files with
-`-NoProfile -NonInteractive -Command`. The script first maps the drive `VIS:`
-to the working directory, because the jail cannot list its ancestors. It uses
-the same confined spawn path and can use ConPTY. The gateway shell route uses
-`vis_tools::powershell`, not this method.
+Before seal, call `WindowsJail::grant_project_root` per approved absolute root. It grants a writable ACL and low-integrity label. Overlaps, drive roots and the Windows directory fail and prevent seal. Grant individual project roots and close the jail to revoke them. Unix held-inode rules use a different API.
 
-On native Windows the model shell verb is `powershell`, as in Vis 466419bf5.
-`vis_tools::powershell` gives the PowerShell 7 argv: `pwsh.exe` below Program
-Files, `-OutputFormat Text` and an encoded script. The script maps the drive
-`VIS:` to the working directory and keeps the exit code. Windows PowerShell 5.1
-from System32 does not start in the jail.
+| Shell path | Behavior |
+| --- | --- |
+| `WindowsJail::spawn_powershell` | Confined PowerShell 7 under Program Files with `-NoProfile -NonInteractive -Command` and optional ConPTY. Maps `VIS:` to the cwd because LPAC cannot list its ancestors. |
+| Gateway `powershell` verb | `vis_tools::powershell` invokes `pwsh.exe` under Program Files with `-OutputFormat Text` and an encoded script. It maps `VIS:` and preserves exit status. System32 PowerShell 5.1 cannot launch in the jail. |
+| Identity | LPAC cannot query LSA. `whoami.exe` alone fails with “The handle is invalid” and `[Environment]::UserName` is empty. The jail omits `lpacIdentityServices` to withhold SSPI identity. The shell's `whoami` prints `domain\user` from `USERDOMAIN` and `USERNAME` without arguments and runs `whoami.exe` with them. Use `$env:USERNAME` in scripts. |
+| Staged programs | Outside System32 and Program Files, stage at `runtime/<name>`. The original directory is readable and first on `PATH` for DLLs and runtime homes such as Python's. Package tools start in private `work` because read-only roots cannot be a cwd. |
+| Final path | `GetFinalPathNameByHandle` returns access denied even in granted roots. Python `Path.resolve(strict=True)` fails. Resolve another way and check existence. |
 
-An LPAC process cannot ask LSA for its account name. `whoami.exe` without
-arguments fails with "The handle is invalid", and `[Environment]::UserName` is
-empty. The jail does not get the `lpacIdentityServices` capability, because it
-gives the process the user's SSPI identity. The shell script defines a
-`whoami` function: without arguments it writes `domain\user` from
-`USERDOMAIN` and `USERNAME`. With arguments it starts `whoami.exe`. Use
-`$env:USERNAME` in scripts.
-
-A program outside System32 and Program Files is staged below the jail as
-`runtime/<name>`. The jail reads its original folder, and that folder comes
-first on `PATH`. The loader takes the program's DLL files from there, and a
-runtime such as Python finds its home next to its DLL. A package tool runs in
-the private work folder, because the provider does not start a process in a
-read-only root.
-
-An LPAC process cannot get the final path of an open handle, also in a granted
-root. `GetFinalPathNameByHandle` fails with access denied, so Python's
-`Path.resolve(strict=True)` fails. A jailed program must resolve paths without
-the final-path call and check that they exist.
-
-`bin/check` checks and lints the workspace for each installed Windows GNU LLVM
-target. Install the matching LLVM-MinGW compiler and set the Cargo linker and
-C compiler for that target. A successful cross build does not prove LPAC
-creation, access under the real ACLs, the private desktop, console sizing,
-active pipe I/O, or descendant death under Job Objects. Those tests need real
-Windows, the checked sidecar, and a supported runtime for each worker role.
-Wine can test the refusal and the non-jail paths; it cannot prove the LPAC
-policy.
+`bin/check` checks and lints installed Windows GNU LLVM targets. Install matching LLVM-MinGW and set the target Cargo linker and C compiler. Test LPAC, ACLs, desktops, console size, pipes and Job Object cleanup on real Windows with checked sidecars and a supported runtime per role. Wine can check refusal and non-jail paths.
 
 [windows-jail]: https://github.com/Blockether/vis-jail/blob/9ebe8038d206e8e90db3efbff389c2da8cdf6b63/visjail_windows.c

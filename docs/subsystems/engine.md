@@ -1,6 +1,6 @@
 # Engine behavior
 
-Owners below are modules of `vis-engine`. Tests are in `crates/core/vis-engine/tests`. The engine has no runtime implementation or I/O.
+`vis-engine` runs turns without runtime code or I/O. Tests are in `crates/core/vis-engine/tests`.
 
 | Behavior | Owner | Test | State |
 | --- | --- | --- | --- |
@@ -19,4 +19,4 @@ Owners below are modules of `vis-engine`. Tests are in `crates/core/vis-engine/t
 
 ## Runtime prompt data
 
-Read `vis_guest::runtime::PromptSections` from the worker or load the static strings named in its installed descriptor. The host fills `vis_engine::prompt::Runtime` with the core variants and capabilities, and supplies the standing projection and its display format. No engine code includes runtime text. The shared prompt files are under `contract/engine/prompts`.
+Read `vis_guest::runtime::PromptSections` from the worker or static strings from its installed descriptor. The host gives `vis_engine::prompt::Runtime` the core variants, capabilities, standing projection and display format. Shared prompt files live in `contract/engine/prompts`. Runtime text stays in the runtime.

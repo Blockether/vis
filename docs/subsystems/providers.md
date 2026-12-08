@@ -1,69 +1,34 @@
 # Model providers
 
-The gateway owns model routes, credentials, quotas, retries, and event order.
-`vis-providers` builds requests and reads responses without a socket, file,
-process, or clock. Model APIs are separate from the gateway wire contract.
-The recorded wire captures are in `tests/providers/`.
+The gateway owns model routes, credentials, quotas, retries and events. `vis-providers` encodes model requests and decodes replies. It uses no sockets, files, processes or clock. Model APIs have their own wire formats.
 
 ## Decision
 
-Use the small `vis-providers` crate with host ports. Do not link the Codex
-workspace crates. They do not give the other provider adapters or the Vis
-fleet and quota policy. Use that code as protocol evidence, not as the
-source of gateway behavior.
+Use `vis-providers` with host ports. Treat Codex source as protocol evidence and keep the Codex workspace out of dependencies.
 
-`vis-providers-native` has its own HTTP/1.1 client on rustls with ring.
-Hyper is only a test dependency. It streams bytes without an automatic
-redirect or decompression. It sends a bodyless `GET` again once when a reused
-socket closes before the response. The small HTTP/2 client in `src/h2.rs`
-serves APNs, not model requests.
-Only Codex needs a WebSocket. The native `ws` feature enables the model
-driver's `websocket` feature. A host that joins its own WebSocket port must
-enable `vis-model/websocket` to use `ModelDriver::with_websocket`. The stock
-releases use HTTP/SSE. See
-[release size probes](../deps/vis-providers-native.md).
+`vis-providers-native` uses HTTP/1.1 on rustls with ring. Hyper is test-only. It streams bytes without automatic redirects or decompression. It retries a bodyless `GET` once if a reused socket closes before the response. `src/h2.rs` provides HTTP/2 for APNs only.
 
-The ChatGPT backend keys its prompt cache on the `session-id` header, not on
-`prompt_cache_key`. Codex HTTP requests send the cache key in both. A caller
-header wins. Without the header, a repeated 43,000-token prefix had no cache
-hit; with it, 43,008 tokens were read from the cache. The Codex backend can
-send an SSE stream without a `Content-Type` header. The driver reads a
-requested stream as SSE unless the response says JSON.
+Stock model transports use HTTP/SSE. For Codex WebSocket, enable native `ws` or use `vis-model/websocket` with a custom `ModelDriver::with_websocket` port. See [release sizes](../deps/vis-providers-native.md).
+
+Codex HTTP sends the cache key in `session-id` and `prompt_cache_key`. A caller header wins. ChatGPT keys on `session-id`. The repeated 43,000-token prefix got 43,008 cache reads with the header and zero without it. A requested stream uses SSE unless the response declares JSON, even without `Content-Type`.
 
 ## Prompt cache keepalive
 
-The native host keeps the prompt cache alive while a turn waits. The route
-must use the explicit-breakpoint cache policy and report cache reads or writes.
-The warmer sends the same prompt and tools to the same route with one output
-token. It does not retry or fall back. It skips Responses, server-thread
-requests, and budget thinking, which needs a larger output budget. A changed
-endpoint or account cancels the replay.
+On an active turn, the host warms explicit-breakpoint routes that report cache reads or writes. It resends the prompt and tools to the same route with one output token. It skips Responses, server threads and budget thinking, with no retry or fallback.
 
-Each warm is due after 90 percent of the cache TTL, at least 10 seconds
-before expiry. A late timer or an expected saving below USD 0.05 stops the
-warmer. A real request, a new turn, cancellation, and session release stop
-older warms. The window is 60 minutes from the last real reply. A warm runs
-only while the turn runs; there is no setting.
+| Timing | Rule |
+| --- | --- |
+| Due | 90% of TTL and at least 10 seconds before expiry. |
+| Stop | Late timer, expected savings below USD 0.05, endpoint or account change, real request, new turn, cancel or session release. |
+| Window | 60 minutes from the last real reply, only while the turn runs. No setting. |
 
-Vis records a warm with the next saved model iteration. It adds the charge
-to the turn total, not to the model iteration cost or token count. ATIF
-shows a separate `is_cache_warm` step. A warm does not emit turn events.
+The next saved iteration records the warm. It adds cost to the turn alone, leaves model iteration tokens unchanged, emits no turn events, and appears as an ATIF `is_cache_warm` step.
 
 ## Provider inventory
 
-`T`: implemented and tested offline for the behavior named. `Live`: an
-account, a subscription seat, or a local model server
-is necessary for the remaining check. `Gap`: not implemented or partial,
-with the boundary named below. `—`: not applicable. IDs in
-this table are the 15 Vis picker registrations.
+The picker has 15 entries. `T` means tested offline, `Live` needs an account, seat or local server, `Gap` means missing or partial, and `—` means inapplicable.
 
-The inference request test checks method, URL, normalized header names,
-header values, and the complete JSON object. The test removes the native
-SSE transport header `accept-encoding: identity` after checking its value.
-Unless the table gives a different rule, remove a final slash from the base,
-then append the wire path and use `GET /models` for discovery. A configured
-nondefault base wins over a base from a credential lease. An explicit
-model style wins over the provider style.
+Request tests compare method, URL, normalized headers and full JSON. They check and remove `accept-encoding: identity` before fixture comparison. Unless specified, trim the final base slash, append the wire path and discover with `GET /models`. A configured nondefault base overrides the lease base. Explicit model style overrides provider style.
 
 | ID | Inference base and dialect (`T` for basic request) | Auth and headers | Catalog, limits and pricing | Provider-specific behavior |
 | --- | --- | --- | --- | --- |
@@ -85,37 +50,17 @@ model style wins over the provider style.
 
 ### Copilot sign-in sources
 
-Use `VIS_COPILOT_ENTERPRISE_DOMAIN` for a trusted GitHub Enterprise Server
-hostname. Set it in the gateway process, not in project configuration. Sign
-in again in that realm. Its device code, token poll, and lease exchange go to
-that realm, and its saved sign-in is separate from the public GitHub sign-in.
-A public sign-in, environment token, or Keychain item cannot be reused for
-Enterprise Server. The gateway rejects lease hosts outside the selected
-realm. The fallback is `copilot-api.<domain>`. Enterprise Server quota is
-unsupported; the gateway does not send its token to public GitHub.
-Enterprise Cloud still uses public sign-in and the business seat endpoint.
+| Source | Rules |
+| --- | --- |
+| Enterprise Server | Set a trusted hostname in gateway env `VIS_COPILOT_ENTERPRISE_DOMAIN`. Sign in again. Device code, token poll, lease and saved credentials stay in that realm. Public sign-in, env tokens and Keychain entries cannot be reused. Reject foreign lease hosts and fall back to `copilot-api.<domain>`. Quota is unsupported. Public GitHub never receives the enterprise token. |
+| Enterprise Cloud | Public sign-in plus the business seat endpoint. |
+| macOS Keychain | Set `VIS_COPILOT_KEYCHAIN` to the absolute path of a readable Keychain. Look up service `copilot-cli`, account `github.com` after saved sign-in and env tokens are unavailable. Cache hits and misses for 60 seconds. Vis leaves the item untouched and never stores its token. Logout clears Vis sign-in. Remove the external source to stop fallback. |
 
-On macOS, set `VIS_COPILOT_KEYCHAIN` to the absolute path of a Keychain if the
-gateway can read the existing Copilot CLI item there. The gateway looks up
-service `copilot-cli` and account `github.com` only after a saved sign-in and
-the token environment variables are unavailable. It caches a hit or miss for
-60 seconds. It never writes the item or copies the token into Vis storage.
-Logout removes only the saved Vis sign-in. Remove the external source if you
-want the gateway to stop using it. The tests use a fake Keychain port and a
-loopback Enterprise Server script, not a real Keychain or GitHub account.
+Tests use a fake Keychain and loopback Enterprise Server.
 
 ### Recorded provider wire fixtures
 
-The fixtures in `tests/providers/` hold recorded request captures and shared
-response vectors. They are not simulated vendor replies. The request
-comparison checks the URL, headers at the codec boundary, and JSON bytes after
-key sorting. Secret header values are masked. The native SSE transport header
-`accept-encoding: identity` is checked separately. Cloud Code uses the same
-generated request UUID on both sides. The request cases include string and
-block system messages, and JSON object and schema output on Chat and
-Responses. The response counts are references to shared dialect or classifier
-vectors. They are not independent recordings from each vendor. The tests run
-offline. No token, account, model server, or live provider is required.
+`tests/providers/` holds captured requests and shared response vectors. Requests compare URL, codec headers and key-sorted JSON bytes. Tests mask secrets, check the SSE transport header separately and share the generated request UUID in Cloud Code. Cases cover string and block system messages and JSON object and schema output on Chat and Responses. Vector counts refer to shared dialect or classifier cases. All run offline without accounts or servers.
 
 | Preset | Requests | Exact | Response vectors | Sign-in proof |
 | --- | ---: | ---: | --- | --- |
@@ -135,65 +80,21 @@ offline. No token, account, model server, or live provider is required.
 | mistral | 17 | 17 | 2 Chat + 3 limit | API key, loopback |
 | opencode-go | 27 | 27 | 2 Chat + 3 limit, 1 Messages + 6 limit | API key, loopback |
 
-The Z.ai rows include seven GLM effort cases each from the recorded router
-cases. On these models, enabled thinking retains earlier thinking with
-`clear_thinking: false`. Disabled thinking omits the field. This verifies
-the request option, not replay of earlier turn history.
-
-The Cloud Code adapter omits image parts. The public Gemini
-endpoint can still send `inlineData`. The Cloud Code capture does not prove
-live image support.
-
-The stage also runs the pinned cancellation checks with no network. Rust
-uses the staged stream requests for all 18 preset and dialect pairs. It
-checks that the transport stays open until cancel, that cancel drops the
-pending request before headers, and that cancel closes the body after
-headers. This does not test a live server.
-
-The Chat cases compare text and tool call deltas. The Messages case compares
-visible text, thinking progress, and settled usage. The last usage record
-wins, so an output-only record reports zero input tokens. When a reply has a
-thinking block but no thinking count, the model driver subtracts the visible
-output from the total with the release's `o200k_base` tokenizer. The native
-host shares that tokenizer with prompt inspection and load it only on
-demand. Without that sidecar, no estimate is available. The staged model test
-uses `VIS_TEST_O200K` set to the path of the pinned `o200k_base.tiktoken` file.
-The Gemini core case compares the complete signed replay request,
-without a synthetic tool result. The Responses case compares text, reasoning,
-usage, and cost for fixed test rates. Two Google quota errors compare category,
-retryability, and delay. Ten shared header cases compare request, token, and
-unified rate windows across Messages and OpenAI-compatible dialects. Eight
-shared retry plans compare the effects of budget, rate hints, and policy.
-Date-form `Retry-After` uses the normal retry ladder. The default fleet has
-no configured requests-per-minute or tokens-per-minute budgets. Header
-windows and a local retry budget are not such gates.
-
-The router records `llm.routing/provider-fallback` after it spends its
-429 retry budget or leaves a provider on a transient 5xx. It records
-`llm.routing/model-fallback` when it excludes an unsupported model and tries
-another model. The recorded cases are 429 (`Retry-After: 1`), 503, 529, and
-400 (`model_not_supported`). Compare `tests/providers/routing.json`, then read
-`llm_routing_trace` on a settled native iteration. A provider swap is not a `provider.retry` event.
-
-The OAuth stage runs the pinned refresh and error projection with an in-memory
-credential store and a refused grant. It checks the stored fixture
-`tests/providers/reauthentication.json`. The native loopback test expires a
-credential after the first visible delta. It checks that Vis does not replay
-the partial turn. The next request receives a refused refresh without sending
-a model request. The status shows `rejected` and the turn emits
-`iteration.error` with the typed sign-in error. A new PKCE sign-in replaces the
-rejected account and the next stream uses the new token. Logout removes the
-saved Vis credential, as in the pinned providers. The refused refresh covers
-the reply to an expired or revoked grant. Neither the gateway logout nor this
-test sends a remote revocation request.
-
-There is no live proof in this table.
+| Offline check | What it covers |
+| --- | --- |
+| Z.ai GLM | Seven effort cases per row. Enabled thinking sets `clear_thinking: false`. Disabled thinking omits it. History replay is outside this check. |
+| Cloud Code images | Cloud Code omits image parts. Public Gemini can send `inlineData`. Live Cloud Code support is unverified. |
+| Cancellation | All 18 preset and dialect pairs keep the transport open until cancel. Cancel drops a request before headers and closes the body after headers. |
+| Chat and Messages | Chat text and tool deltas. Messages visible text, thinking progress and settled usage. Last usage wins, so output-only reports zero input tokens. |
+| Thinking count | Without a count, subtract visible output from total using `o200k_base`. The host loads it on demand for the driver and prompt inspection. Without the sidecar, skip the estimate. Set `VIS_TEST_O200K` to pinned `o200k_base.tiktoken` for staged tests. |
+| Gemini and Responses | Complete signed Gemini replay without a synthetic tool result. Responses text, reasoning, usage and fixed-rate cost. |
+| Limits | Two Google quota errors compare class, retryability and delay. Ten shared header cases compare request, token and unified windows. Eight retry plans compare budget, hints and policy. Date-form `Retry-After` uses the normal ladder. The default fleet sets no RPM or TPM gates. |
+| Routing | `llm.routing/provider-fallback` after 429 budget exhaustion or a transient 5xx swap. `llm.routing/model-fallback` after excluding an unsupported model. Compare 429 (`Retry-After: 1`), 503, 529 and 400 (`model_not_supported`) in `tests/providers/routing.json` and `llm_routing_trace` on a settled iteration. `provider.retry` tracks retries separately. |
+| OAuth | `tests/providers/reauthentication.json` checks refresh and error projection with an in-memory store and a refused expired or revoked grant. After a first visible delta, native loopback expires the credential and keeps the partial turn. Refused refresh blocks the next model request, reports `rejected` and emits typed `iteration.error`. New PKCE sign-in replaces the account for the next stream. Logout clears saved Vis credentials without remote revocation. |
 
 ### Offline evidence by preset
 
-A cell names its test by the key below. A codec test proves only the dialect,
-not the vendor account or model. `Open` means no offline proof for this preset
-and feature. `N/A` means the pinned preset does not have that feature.
+Tests prove the listed dialect behavior offline. `Open` marks missing proof and `N/A` marks an unsupported preset feature.
 
 | Preset | Text | Tools | Streaming | Reasoning | Images in | Images out | Audio | PDF | Cache marks | Usage/cost | Limits/quota | Sign-in kind |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -213,28 +114,26 @@ and feature. `N/A` means the pinned preset does not have that feature.
 | mistral | P | P | S | Open | I | O | M (Chat) | M | Open | P | Open | key (P) |
 | opencode-go | P | P | S | Open | I | O (Chat) | M (Chat) | M | Open | P | OG (quota) | key (P) |
 
-- **P**: `tools/e2e/live-providers.py --presets`. This is the loopback mode.
-  It uses a fixture model and checks the usage and cost of each turn, not
-  the price of a real model. OAuth here uses a synthetic endpoint credential.
-- **S**: `vis-providers-native/tests/model.rs::text_and_tool_turns_over_all_five_styles`.
-- **A**: `vis-providers/tests/provider_wire.rs::messages_keeps_the_hidden_thought_signature`.
-- **R**: `vis-providers/tests/codecs.rs::responses_separate_summary_parts_and_fill_missing_deltas_once`.
-- **E**: the GLM cases in `vis-providers/src/reasoning.rs::reasoning_wire_cases`.
-- **H**: `vis-providers/tests/codecs.rs::chat_preserves_content_and_emits_verbatim_fragments`.
-- **Q**: `vis-providers/tests/gemini.rs::multimodal_request_and_signed_tool_replay`.
-- **I**: `vis-providers/tests/codecs.rs::replay_and_image_wires_use_the_same_canonical_turn`.
-- **O**: `vis-providers/tests/codecs.rs::provider_images_accept_only_complete_inline_raster_output`.
-- **M**: `vis-providers/tests/media.rs::binary_parts_use_each_providers_wire_shape`.
-- **C**: `vis-providers/tests/codecs.rs::cache_marks_the_shared_system_and_three_transcript_tails`.
-- **F**: `vis-providers/tests/codecs.rs::codex_speed_changes_wire_and_price_for_only_that_preset`.
-- **G** and **K**: `vis-providers/tests/fleet.rs`, tests
-  `copilot_uses_wire_specific_paths_and_transcript_headers` and
-  `alibaba_token_plan_checks_key_without_claiming_quota`, respectively.
-- **L**: `vis-providers/tests/fleet.rs::quota_pool_lowest_and_codex_spark_are_not_guesses`.
-- **OG**: `vis-providers/tests/fleet.rs::quota_rows_without_display_value_are_dropped`.
-- **OR**: `vis-providers-native/src/routes/openrouter.rs::catalog_refresh_is_public_and_auth_checks_the_key`.
-- **AU**: `vis-providers-native/tests/oauth.rs`, loopback callback or device
-  exchange for that provider. It does not sign in to a real account.
+| Key | Test |
+| --- | --- |
+| P | `tools/e2e/live-providers.py --presets` checks fixture usage and cost on loopback. OAuth uses synthetic endpoint credentials. |
+| S | `vis-providers-native/tests/model.rs::text_and_tool_turns_over_all_five_styles` |
+| A | `vis-providers/tests/provider_wire.rs::messages_keeps_the_hidden_thought_signature` |
+| R | `vis-providers/tests/codecs.rs::responses_separate_summary_parts_and_fill_missing_deltas_once` |
+| E | GLM cases in `vis-providers/src/reasoning.rs::reasoning_wire_cases` |
+| H | `vis-providers/tests/codecs.rs::chat_preserves_content_and_emits_verbatim_fragments` |
+| Q | `vis-providers/tests/gemini.rs::multimodal_request_and_signed_tool_replay` |
+| I | `vis-providers/tests/codecs.rs::replay_and_image_wires_use_the_same_canonical_turn` |
+| O | `vis-providers/tests/codecs.rs::provider_images_accept_only_complete_inline_raster_output` |
+| M | `vis-providers/tests/media.rs::binary_parts_use_each_providers_wire_shape` |
+| C | `vis-providers/tests/codecs.rs::cache_marks_the_shared_system_and_three_transcript_tails` |
+| F | `vis-providers/tests/codecs.rs::codex_speed_changes_wire_and_price_for_only_that_preset` |
+| G | `vis-providers/tests/fleet.rs::copilot_uses_wire_specific_paths_and_transcript_headers` |
+| K | `vis-providers/tests/fleet.rs::alibaba_token_plan_checks_key_without_claiming_quota` |
+| L | `vis-providers/tests/fleet.rs::quota_pool_lowest_and_codex_spark_are_not_guesses` |
+| OG | `vis-providers/tests/fleet.rs::quota_rows_without_display_value_are_dropped` |
+| OR | `vis-providers-native/src/routes/openrouter.rs::catalog_refresh_is_public_and_auth_checks_the_key` |
+| AU | `vis-providers-native/tests/oauth.rs` runs callback or device exchange on loopback. |
 
 ### Shared features
 
@@ -250,229 +149,58 @@ and feature. `N/A` means the pinned preset does not have that feature.
 
 ## Driver and native host
 
-`vis-model::ModelDriver` supplies the engine provider port. It owns candidate
-order, stream and retry deadlines, request repair, rate windows, probe state,
-and cancellation. Codex uses a WebSocket when the host can supply the required
-headers. The driver validates the encoded suffix before it reuses a cursor. A
-failed upgrade uses SSE. A rejected cursor replays full input once. Ordinary
-Anthropic Messages can create and continue a thread after proving the history
-suffix, or replay once before output after a cursor miss. The thread rejects
-new input while paused and does not continue a refused answer. A change to
-the system or tools drops old signed thinking on replay. OAuth and explicit
-server fallback use full Messages. With refusal fallback enabled, supported
-Claude models request the server default fallback. The Messages codec keeps
-the response text and records the model that served it. It discards thinking
-and tool calls from the first model. The native gateway puts the refusal
-category and the requested and serving models in the routing trace. It meters
-usage at the serving model's declared rate. The native gateway keeps a bounded
-Threads cursor in the home for five minutes. It stores the opaque message ID
-and hashes of the request identity and history, not the credentials or text.
-It removes the saved cursor before a continue request. `tools/e2e/prompt-cache.py
---threads` runs two real gateway processes with the same home. The loopback
-provider receives only the next user message after the restart. Expiry, a
-different identity or a changed history turns the cursor into a miss. The
-gateway does not request WebSocket prewarm.
+`vis-model::ModelDriver` supplies the engine provider port. It owns candidate order, stream and retry deadlines, request repair, rate windows, probes and cancellation.
 
-A watchdog retry records the reason, model, attempt, retry budget, delay and
-phase message in `provider.retry`. A wait for response headers reports
-`no-response`; a wait for bytes reports `stream-idle`; a wait for model
-progress reports `stream-stalled`. The message distinguishes the first byte
-from later bytes. It does not include provider bodies or transport exceptions.
-The scripted clock test checks a header timeout and same-route retry. The
-native journal test checks the retry payload against the gateway schema.
+| Feature | Behavior |
+| --- | --- |
+| Codex continuation | When the host can supply headers, try WebSocket without prewarm. Reuse the cursor only after checking the encoded suffix. Upgrade failure uses SSE. A rejected cursor replays full input once. |
+| Anthropic Threads | Check the history suffix before continuing. On a cursor miss, replay once before output. A paused thread rejects input. A refused answer cannot continue. System or tool changes drop old signed thinking on replay. OAuth and explicit server fallback use full Messages. |
+| Threads storage | Keep a bounded cursor in Vis home for five minutes with opaque message ID and request identity and history hashes. Omit text and credentials. Remove before continuing. Expiry or identity or history changes cause a miss. `tools/e2e/prompt-cache.py --threads` starts two gateways with one home. The loopback server gets only the next user message after restart. |
+| Claude refusal fallback | When enabled on supported models, request the server default fallback. Keep response text and serving model and discard the first model's thinking and tools. Trace refusal category and requested and serving model. Price at the serving model's declared rate. |
+| Watchdog | `provider.retry` gives reason, model, attempt, budget, delay and phase. `no-response` waits for headers, `stream-idle` for bytes and `stream-stalled` for model progress. The message distinguishes the first byte from later bytes and omits provider bodies and transport exceptions. A scripted clock checks header timeout and same-route retry. The native journal checks the schema. |
+| Codex pricing | `codex_fast_mode` and legacy `service_tier` apply only to Codex routes. Fast prices each priced token class at 2× and ultrafast at 6×. Token counts stay fixed. |
+| Image attachments | Validate base64, signature, count and size. Complete inline images save with the iteration. Read descriptors from artifacts and bytes from iteration attachments. Skip URLs and partial images. Replay and checkpoints omit bytes. `tools/e2e/provider-image.py` tests bytes and cross-session refusal after restart. |
+| Utilization | Cache reads use the last eight requests on the same session and route, for five minutes from request start. Save utilization with the iteration. The live meter stays in memory. Cache reads measure past use only. |
+| Saved prefix | Supported Messages routes write the successful prefix to `session_state.prompt_cache_state` after commit, including route, entry and standing context. Reuse requires the same account, route, credential, workspace key, tool shape, standing context and exact stable prefix before expiry. Other namespaces start cold. Save `pcctx-rust-v1`. Stock `anthropic` API-key requests can read `pcctx-v1` and its fixed-prefix weight with zero or ordered neutral runtime tools and the same schema and identity checks. Cases cover zero, one, two and two reversed tools. |
+| Prefix tests | `carries_the_pinned_writer_row_only_for_an_exact_request` uses a saved frame and synthetic turn, rejecting changed key, origin, workspace key or tool description. `tools/e2e/prompt-cache.py` checks the saved row and exact system and message prefix with marks on the next request after a staged tool turn and restart. SQLite decodes fields and expiry from a raw frame. |
+| Decode and schemas | `StreamCodec::ended` reads one flag per chunk. Build `FinalResponse` once at terminal. A 4.2 MB Chat reply in 2048-byte chunks took 9.6 ms on macOS arm64 (`--release`, best of five). Keep caller property names. Remove `strict` and `additionalProperties` only at keyword positions, including nested schemas under `properties`, `patternProperties`, `$defs`, `definitions` and `dependentSchemas`. |
 
-The native join applies `codex_fast_mode` and legacy `service_tier` only to
-Codex. This keeps the speed setting off fallback routes. The fast mode charges
-twice the normal rate. The ultrafast mode charges six times that rate. Apply
-the multiplier to each priced token class, not to token counts.
+Below 85% of the routed input limit, use the byte estimate alone. At or above 85%, take the first count that succeeds:
 
-The native join saves complete inline provider images with their iteration.
-Clients read the descriptors from the artifacts route and read the bytes from
-the iteration attachment route. Provider data is not a trusted file link. The
-codec checks the base64 and the image signature, limits the number and size,
-and does not download a URL or keep a partial image. The binary data does not
-go in the replay message or the checkpoint. After a restart,
-`tools/e2e/provider-image.py` checks the bytes and rejects reads from other sessions.
+1. Direct Anthropic Messages only: `POST /v1/messages/count_tokens` with prepared system, messages and tools, matching auth and beta headers and no generation options. The 10-second limit covers headers and body. Request health labels this full-input count `anthropic-count-tokens` on `prepared-request`.
+2. Local `o200k_base` estimate for system, messages and tools, with the same framing as the byte estimate.
+3. The byte estimate.
 
-Native turn utilization includes the measured provider cache reads in a window
-of eight requests on the same session and route. Samples are fresh for five
-minutes from request start. The gateway saves the utilization snapshot with
-its iteration, not the live meter. A cache-read sample alone does not assert
-a future cache hit.
+Above the input limit, return the count and limit for emergency folding before generation. Same-request retries reuse the check.
 
-For supported Messages routes, the native join saves the last successful
-request prefix in `session_state.prompt_cache_state` after the turn commits.
-The next turn checks the account, request context, exact history prefix, and
-expiry before it reuses cache marks. A changed context uses a fresh prefix.
-The stored route, entry, and standing context use the stored row format. For
-stock `anthropic` API-key requests with no tools or an ordered list of neutral
-runtime tools, the gateway can also check a `pcctx-v1` digest and fixed-prefix
-weight from stores written by earlier Vis versions. The same schema and
-identity guards apply. The recorded cases cover four prefixes: no tools, one
-tool, two tools, and the reverse of the two-tool list. If the route,
-credential, workspace key, tool shape, standing context, or stable prefix
-changes, use fresh history. Other source namespaces remain cold. The gateway
-uses `pcctx-rust-v1` when it saves a new checkpoint.
+| Host interface | Setup |
+| --- | --- |
+| `vis_providers_native::native_providers` | Pass plain provider data and explicit Vis home. Adapt `Config::providers()` to `ProviderConfig`. Get the driver, `Services.routing` and `Services.providers`. Pass trusted `OAuthClient` entries at runtime and keep secrets out of config. The `ws` feature enables the native port. The observer writes retries and fallbacks to the turn journal. |
+| `HostHooks` | Save config changes and session pins, publish model changes, read workspace defaults and use the owning SDK view vault. Missing persistence hooks refuse writes. |
+| Native OAuth | Atomically replace owner-only files. Unix uses the Vis POSIX lock and path plus a process-local refresh guard. Timeout leaves rotating tokens alone. Run background device polling on Tokio `LocalSet`. The poll route reads the verdict. PKCE listens on the registered IPv4 loopback port or accepts a pasted redirect when it is busy. Tests use loopback token and metadata endpoints and do not test live rotation. |
+| `NativeOptions::app_callbacks` | Enables an app URI for the selected client. Completion requires full URI and matching state. Stock clients default to loopback. `VIS_ANTHROPIC_APP_CLIENT_ID` or `VIS_ANTIGRAVITY_APP_CLIENT_ID` replaces the stock client with a registered app client. Set the matching `_CLIENT_SECRET` if required. |
+| `HostHooks::project_provider` | Select a trusted installed adapter by session and provider ID. Default uses `HostHooks::project_bindings` to lease approved registrations from reviewed extension workers. Bindings serve status, models, limits, sign-in and logout. Only the scoped driver and host sign-in can call the private credential hook. |
+| `HostHooks::project_fleet` | `GET /v1/router?context_session_id=…` overlays scoped rows by ID. Unknown sessions use the machine fleet. Flow IDs stay with their original worker, even with a different session on follow-up. Reload invalidates old flows. |
+| Managed sign-in | A model request selecting an uncredentialed provider starts sign-in. Explicit sign-in for that registration joins it. The host checks new credentials. `AuthPrint` exposes up to 16 authorized callback lines through poll, including completion, and omits credentials and other callbacks. |
+| Project provider test | `tools/e2e/project-provider.py` uses an approved neutral runtime and local endpoint. Full catalog and quota shaping are open. Entitlement and complete account discovery need a live account. |
 
-`carries_the_pinned_writer_row_only_for_an_exact_request` reads a recorded
-checkpoint frame with a synthetic completed turn. The test confirms reuse of
-the saved prefix and rejects a different key, origin, workspace key, or tool
-description. This is not a full HTTP turn recording or a live cache hit.
+`bin/test-env provider` scripts five styles on loopback. Native tests run text and tools plus 429 and dropped-connection fallback without a gateway. `tools/e2e/live-providers.py --presets` runs all 15 on the default release binary, lists and configures routes, signs in with keys where needed and checks usage and turn and iteration costs. Only OpenRouter has a fixture catalog rate. Others use estimates. OAuth uses synthetic keys. All presets passed text and jailed tool turns on macOS with staged packages. HITL and vendor acceptance need separate checks.
 
-`tools/e2e/prompt-cache.py` uses a local Messages server and a staged runtime.
-It completes a tool turn, checks the saved row, restarts the gateway, and
-checks that the following request keeps the exact previous system and message
-prefix, including cache marks. The SQLite test reads a recorded raw frame of
-the storage codec and checks the decoded fields and expiry.
-
-Before a model request, the driver compares a byte estimate with the routed
-model's input limit. Below 85% of the limit, it does not load the tokenizer or
-start a count request. At 85% or higher, it uses the first available count:
-
-1. Exact count from `POST /v1/messages/count_tokens`, for direct Anthropic
-   Messages routes only. It sends the prepared system, message, and tool inputs
-   with the same authentication and beta headers, without generation options.
-   The 10-second limit includes response headers and body.
-2. Local `o200k_base` tokenizer estimate over the system instructions, messages,
-   and tool declarations, with the same message framing as the byte estimate.
-3. The byte estimate, if neither counter is available or succeeds.
-
-A count above the limit stops before generation and gives the engine the input
-count and limit for its emergency fold. A retry of the same request keeps the
-result of the check.
-
-Request health labels a successful remote count `anthropic-count-tokens` on the
-`prepared-request` projection. This is a count of the full input, not a
-per-part breakdown or the billed usage from generation.
-
-`vis_providers_native::native_providers` takes plain provider data and an explicit
-Vis home. It returns the driver, `Services.routing`, and `Services.providers`.
-Translate `Config::providers()` into `ProviderConfig` at the native join. Pass
-trusted `OAuthClient` entries at runtime; do not persist client secrets in the
-config. Pass `HostHooks` to save config changes, persist session pins, publish
-model changes, read workspace defaults, and use the owning SDK view vault.
-Missing persistence hooks reject writes. Use the `ws` feature to enable the
-native WebSocket port. Set the observer to connect retry and fallback notices to
-the turn journal.
-
-The native host atomically replaces owner-only OAuth files. On Unix its refresh
-lock uses the same POSIX lock and path as Vis. A process-local guard also
-serializes refresh tasks. A timeout does not exchange a rotating token without
-the lock. These checks cover files and exclusion, not live token rotation.
-The native host runs device polling in the background. The provider poll
-route reads the retained verdict. For PKCE it listens on the registered IPv4
-loopback port, or accepts the pasted redirect URL if that port is in use.
-The host uses a Tokio `LocalSet`. Native OAuth tests use loopback token and
-metadata endpoints. `NativeOptions::app_callbacks` enables a registered app
-URI only for an explicitly selected client. Completion requires the full URI
-and matching state. The default binary does not opt stock clients into that
-mode. The operator can set `VIS_ANTHROPIC_APP_CLIENT_ID` or
-`VIS_ANTIGRAVITY_APP_CLIENT_ID` to a client registered for the app URI.
-Use the matching `_CLIENT_SECRET` variable if the registration has a secret.
-This setting replaces the stock client for that provider.
-`HostHooks::project_provider` selects a trusted installed adapter by session
-and provider ID. Each returned flow ID stays tied to that adapter. Its default
-implementation can use `HostHooks::project_bindings` to lease the approved
-registrations in that session. The default host connects both hooks to the
-reviewed extension workers. The binding serves status, model names, limits,
-sign-in and logout. Only the scoped driver and the host sign-in flow can call
-the private credential callback.
-`GET /v1/router?context_session_id=…` uses the scoped fleet from
-`HostHooks::project_fleet`. A scoped row replaces a machine row with the same
-ID. Unknown sessions use the machine fleet. A flow ID stays on the worker that
-started it, even if a follow-up names a different session. After reload, an old
-flow cannot access the new worker. An uncredentialed managed provider starts
-sign-in only when a model request selects it. An explicit sign-in for the same
-registration joins that attempt. The host checks a new credential before use.
-The worker can print instructions during the authorized callback. Polling shows
-up to 16 lines from that callback, including on completion. `AuthPrint` is the
-host port for this output. It does not expose credentials or other callbacks.
-`tools/e2e/project-provider.py` checks this with an approved neutral runtime
-package and a local model endpoint. Full catalog and quota shaping remain open.
-Vendor entitlement and complete vendor account discovery require a live account.
-
-`bin/test-env provider` scripts Chat, Messages, Responses, Gemini and Cloud Code
-on loopback. The native tests run a text and tool turn for each style, then
-verify fallback on a 429 and a connection drop. They do not start a gateway.
-`tools/e2e/live-providers.py --presets` uses the default release binary
-and all 15 loopback providers. It configures and lists the route, completes
-key sign-in where needed, runs text and jailed tool turns, and checks session
-usage, turn cost, and iteration cost. OpenRouter gives a catalog price for
-the fixture model. The other presets use the fallback estimate because
-the fixture model has no declared price. Use `--text-only` without a staged
-guest and `--preset ID` for one registration. OAuth presets use synthetic
-endpoint keys here; the separate OAuth tests cover callback and token exchange.
-
-On gateway `120755ff`, all 15 preset probes passed both turns with a staged
-worker and the macOS jail. None lacks loopback tool proof. This does not
-prove guest HITL in the locked session package or vendor tool acceptance.
-
-The same text and tool probes passed with the locked runtime package on
-`97de8027` with the staged package launcher. Neither proof calls a vendor.
-
-For tool turns, give the absolute paths to the staged runtime packages
-and jail resources with `--packages` and `--resources`. `bin/test-env stage`
-prints the runtime stage directory, then the package directory. The jail
-resources are in `resources/` under the runtime stage directory.
-
-The stream decoder is read only when its last chunk made it terminal. The
-driver asks `StreamCodec::ended`, which reads one flag, so the work for a
-chunk does not depend on the text received before it. The full
-`FinalResponse` is built once, after the terminal event. The earlier shape
-copied the complete response after every chunk: a 4.2 MB chat reply in
-2048 byte transport chunks took 518 ms before and 9.6 ms after, release
-build on macOS arm64 (`--release`, best of five turns). A tool schema keeps the
-property names the caller chose. `strict` and `additionalProperties` are
-removed only where a schema keyword can stand, also inside `properties`,
-`patternProperties`, `$defs`, `definitions` and `dependentSchemas`.
+Use `--text-only` without a guest or `--preset ID` for one preset. For tools, pass absolute `--packages` and `--resources`. `bin/test-env stage` prints the stage path then package path. Jail files are in the stage's `resources/`.
 
 ## Live proof (needs the user)
 
-`bin/provider-live --run` runs one short text turn and one tool turn for
-each configured preset. It checks the selected provider, completed reply,
-tool trace, token usage, and cost report. It reports a named skip for
-missing setup and returns a nonzero exit code when a probe fails. `--preset ID`
-selects one provider. `--run` is required to send a request.
-On `120755ff`, a deliberately empty environment produced 15 named skips and
-exit 0. A successful exit alone is not a live acceptance result.
+`bin/provider-live --plan` prints setup without reading credentials or starting a gateway. Use `--preset ID` for one row. `--run` sends a short text turn and a tool turn. It checks provider, reply, trace, usage and cost. Missing setup produces named skips (15 and exit 0 with an empty environment). Probe failure exits nonzero.
 
-On 2026-12-06, live text turns passed on `anthropic-coding-plan`
-(`claude-sonnet-5-5`), `openai-codex` (`gpt-6.2-sol`) and `alibaba-token-plan`
-(`qwen3.8-max`). Claude and Qwen sent a `py3` call. The tool turns did not
-pass, because the staged guest from `bin/test-env stage` did not start
-("Cannot start the confined session worker"); the loopback preset probe fails
-in the same way. In three turns of one session, Claude read 1,886 of 1,912
-input tokens from the cache, Codex 43,008 of 43,294 and Qwen 58,368 of
-58,753. `alibaba-token-plan` reports a cost of 0 for `qwen3.8-max`.
+Use a disposable account and private environment setup. Requests can cost money, retry or rotate refresh tokens. The script starts with a temporary home and imports no user credentials. Convert the ID to uppercase with underscores for `VIS_ACCEPT_<ID>`. Choose a tool-capable `<prefix>_MODEL`.
 
-Later on 2026-12-06, the jailed tool turns passed on the same three presets
-with a release `vis-micro` from the cache warmer branch (`1a0b2fff`, on
-`acf6629b`): `anthropic-coding-plan` (`claude-haiku-5-5`), `openai-codex`
-(`gpt-6.2-astra`) and `alibaba-token-plan` (`qwen3.8-max`). Each row reported
-"Text, tool, usage and cost": the model called `py3` once in the jail and gave
-the printed result. Use the staged runtime resources that contain `vis-jail`
-and the staged `runtimes` directory as `--resources` and `--packages`.
+| Live test on 2026-12-06 | Result |
+| --- | --- |
+| Text and cache | `anthropic-coding-plan` (`claude-sonnet-5-5`), `openai-codex` (`gpt-6.2-sol`) and `alibaba-token-plan` (`qwen3.8-max`) passed. Cache reads over three turns in one session were 1,886/1,912, 43,008/43,294 and 58,368/58,753 tokens. Qwen reported cost 0. Claude and Qwen sent `py3`, but staging failed with “Cannot start the confined session worker”, also on loopback. |
+| Jailed tools | Release `vis-micro` `1a0b2fff` on `acf6629b` passed text, one `py3` call with printed result, usage and cost on `claude-haiku-5-5`, `gpt-6.2-astra` and `qwen3.8-max`. Point `--resources` to the stage containing `vis-jail` and `--packages` to staged `runtimes`. |
+| Cache warm | `claude-opus-5-5` with a test TTL of five minutes instead of one hour. Tool calls get about 300 seconds, too short for the one-hour TTL. The first request wrote 34,978 tokens. The warm went out 270.0 seconds after the reply, during a 285-second `py3` call. It read 34,975 of 34,979 input tokens, made one output token and cost USD 0.007031. ATIF recorded one `is_cache_warm` step and the turn included its cost. |
 
-A live warm on `anthropic-coding-plan` (`claude-opus-5-5`) used a probe build
-that changes only the cache TTL of that preset from one hour to five minutes.
-A runtime worker gives a tool at most about 300 seconds, so a one-hour warm
-cannot occur in one tool call. The first request wrote 34,978 tokens to the
-cache. The warm went out 270.0 seconds after that reply, during a 285-second
-`py3` call. It read 34,975 of 34,979 input tokens from the cache, made 1 output
-token and cost USD 0.007031. The trajectory showed it as one `is_cache_warm`
-step, and the turn cost included it.
-
-Use a disposable test account. The commands can incur charges. A provider can
-rotate an OAuth refresh token. The script runs with a temporary home and does
-not import credentials from the user’s home. Supply test credentials through
-private environment setup, not command arguments or shell history. For each
-preset, convert the ID to uppercase and replace `-` with `_` to get its
-`VIS_ACCEPT_<ID>` prefix. Set `<prefix>_MODEL` to a tool-capable model.
-
-Run `bin/provider-live --plan` to print the plan without
-reading credentials, starting a gateway, or making a request. Add
-`--preset ID` to print one row. Cost classes are not quotes. A text turn or
-a tool turn can retry or make more than one model request.
+Cost classes describe billing and quota.
 
 | Preset | Model variable | Credential variable | Optional variable | Calls | Cost class |
 | --- | --- | --- | --- | --- | --- |
@@ -492,8 +220,7 @@ a tool turn can retry or make more than one model request.
 | mistral | `VIS_ACCEPT_MISTRAL_MODEL` | `VIS_ACCEPT_MISTRAL_KEY` | None | Catalog lookup; one text turn; one tool turn with a follow-up | Token metered; model rate applies |
 | opencode-go | `VIS_ACCEPT_OPENCODE_GO_MODEL` | `VIS_ACCEPT_OPENCODE_GO_KEY` | None | Catalog lookup; one text turn; one tool turn with a follow-up | Plan quota; possible overage |
 
-No live account or local model server was contacted. Give the absolute paths
-for the staged runtime packages and jail resources:
+Pass absolute package and jail resource directories:
 
 ```sh
 bin/provider-live --run --packages "$packages" --resources "$resources"
@@ -501,14 +228,7 @@ bin/provider-live --run --packages "$packages" --resources "$resources"
 
 ## Manual live checks
 
-Use a separate gateway home and explicit test accounts. Do not read or
-change the user's running gateway. Do not log keys, token bodies, device
-codes, PKCE verifiers, or account headers.
-
-Start a disposable daemon first. Do not inherit credentials for accounts that
-you do not want to test. Status, model and limits reads can contact a live
-provider before you send a turn. Set `packages` and `resources` to the
-absolute paths from the explicit acceptance instructions.
+Use a disposable home and explicit test accounts. Leave the running user gateway alone. Keep keys, token bodies, device codes, PKCE verifiers and account headers out of logs. Clear credentials for accounts outside the test. Status, models and limits can contact providers. Set `packages` and `resources` to absolute staged paths.
 
 ```sh
 probe=$(mktemp -d)
@@ -522,12 +242,7 @@ printf 'Probe home: %s\n' "$VIS_HOME"
 "$binary" gateway start --host 127.0.0.1 --port 0 --require-token
 ```
 
-In another shell use the loopback address that the daemon printed, and read
-its token privately from `$probe/vis/gateway.token`. Set `VIS_PROBE_URL` and
-`VIS_PROBE_HOME` to those locations. The example uses curl config on standard
-input so the token does not appear in the argument list. To set a key use the
-TUI's provider settings on this daemon rather than a key on the command line.
-Replace `openai` with the ID from the table:
+In another shell, set `VIS_PROBE_URL` to the printed loopback address and `VIS_PROBE_HOME` to `$probe/vis`. Keep `$probe/vis/gateway.token` private. The example passes it to curl over stdin. Set keys in the test TUI and choose a preset ID. For the current gateway, use `x-vis-protocol: 24` when copying the example. [Attach protocol](../ATTACH.md)
 
 ```sh
 id=openai
@@ -546,8 +261,7 @@ probe_provider() {
 }
 ```
 
-Run only the command for the account or local server under test. Set its key
-or use its registered sign-in in the TUI first, as applicable.
+Sign in or set the key for the account or local server under test. Run its row:
 
 | Preset | Live status, models and limits command |
 | --- | --- |
@@ -567,10 +281,7 @@ or use its registered sign-in in the TUI first, as applicable.
 | Mistral | `probe_provider mistral` |
 | OpenCode Go | `probe_provider opencode-go` |
 
-After sign-in, select a model that the account can use. The next commands
-can call the live model and incur a charge. Use a disposable workspace and
-pass a listed model name as `model`. Repeat the last GET until the turn ends.
-Check the trace for the provider and model that answered.
+Set `model` to a listed model this account can use. The turn can incur charges. Use a disposable workspace. Poll the turn GET until it ends, then check provider and model in the trace.
 
 ```sh
 probe_api PATCH v1/router --json "$(jq -nc --arg p "$id" --arg m "$model" \
@@ -584,17 +295,9 @@ probe_api GET "v1/sessions/$sid/turns/$tid"
 probe_api GET "v1/sessions/$sid/turns/$tid/trace"
 ```
 
-1. With each key preset, verify positive and rejected auth, list models,
-   and stream a short request. Verify a tool round trip on a capable model,
-   and a limits result where the table names a service. Check the local
-   presets with a real model server and with the server stopped.
-2. For each OAuth preset, test sign-in, cancel, expiry, refresh, logout,
-   and account isolation. Test a simultaneous refresh
-   before using a shared account in production. For Copilot, test the seat
-   endpoints and the separate GitHub credential and inference lease.
-3. For Codex, check SSE and WS with a tool follow-up, rejection of an old
-   cursor, and fallback after a failed upgrade. Verify that turn-state and
-   quota updates do not cross accounts. Do not redeem a reset credit
-   without approval to spend it.
-4. For Antigravity, check project discovery and onboarding, model filtering,
-   tool signatures, usage, and missing user info.
+| Preset | Live checks |
+| --- | --- |
+| Key | Accepted and rejected auth, models, short stream, tool round trip on a capable model and any listed limits service. Run local presets with the model server up and stopped. |
+| OAuth | Sign-in, cancel, expiry, refresh, logout and account isolation. Check concurrent refresh before sharing an account. For Copilot, check seat endpoints and the separate GitHub credential and inference lease. |
+| Codex | SSE and WS with tool follow-up, stale cursor rejection, fallback after failed upgrade and account isolation for turn state and quota. Get approval before spending reset credit. |
+| Antigravity | Project discovery and onboarding, model filtering, tool signatures, usage and missing user info. |

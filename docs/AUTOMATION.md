@@ -1,60 +1,35 @@
 # Automations and devices
 
+The native gateway schedules automations and sends device alerts.
+
 ## Automations
 
-Use `vis-agent automations list --json` to read the saved definitions. Use
-`automations create FILE` to load a JSON definition (`-` reads standard input).
-The command updates a user automation when exactly one has the same name.
-Pass an automation ID or a unique ID prefix to `show`, `run`, `pause`,
-`resume`, or `delete`. `show --json` reads the full record. `run` returns the
-claimed run; use `GET /v1/automations/runs` to read its status.
+| Command | Result |
+| --- | --- |
+| `vis-agent automations list --json` | Saved definitions. |
+| `automations create FILE` | Loads JSON. Use `-` for stdin. Updates a user automation if exactly one name matches. |
+| `show`, `run`, `pause`, `resume`, `delete` | Take an ID or unique prefix. `show --json` returns the full record. `run` returns the claim. Read status with `GET /v1/automations/runs`. |
+| `POST /v1/automations/:automation-id/secrets` | Rotates a webhook or callback secret. Definition and run reads omit secrets. |
 
-The native loop uses `Scheduler::pass` and the SQLite generation 27 tables. The scheduler uses the clock port. It checks
-`every`, `once`, and five-field `cron` schedules. The cron parser supports UTC,
-fixed offsets and named time zones with daylight saving time.
+`Scheduler::pass` uses SQLite automation tables and the clock port. It checks `every`, `once` and five-field `cron` at least once per idle second. Cron supports UTC, fixed offsets and named zones with daylight saving.
 
-The public hook checks the signature on the raw body before it can claim a
-run. `POST /v1/automations/:automation-id/secrets` rotates the webhook or
-callback secret. The definition and run reads do not give these secrets.
-The host starts runs through `Services.turns`. It can bind callback delivery
-and event signals through `Services.automation_io`. Both native editions use
-the shared HTTP client for callbacks and publish `vis.automation.*` to matching
-SDK subscriptions. The scheduler checks for new work at least once per second
-when idle. The host cannot recover run ownership, sync or run extension
-automations, or hide a temporary session from a live list.
+Hooks verify the raw-body signature before claiming a run. `Services.turns` starts runs. `Services.automation_io` handles callbacks and matching SDK `vis.automation.*` signals. Both native editions use the shared HTTP client. Run ownership recovery, extension sync and runs, and hiding temporary sessions from live lists are unsupported.
 
-`tools/e2e/automation.py` uses a new home, a loopback provider, and a loopback
-receiver. It checks a scheduled turn, the matching SDK signal, the signed
-callback, and the relay alert. Both native editions passed on macOS ARM64.
+`tools/e2e/automation.py` passed for both editions on macOS ARM64. It uses a fresh home and loopback provider and receiver to check a scheduled turn, SDK signal, signed callback and relay alert.
 
 ## Devices
 
-The native gateway owns `devices.json`. It masks tokens and grants in public
-responses. The relay has no device registry. Both native editions use the
-shared HTTP client to send relay alerts. The relay is selected in this order:
-the device relay URL, `VIS_PUSH_RELAY_URL`, `relay.json`, and the default relay.
+The gateway keeps `devices.json` and masks tokens and grants in replies. The relay has no registry. Both editions send relay alerts through the shared HTTP client. Relay order is device URL, `VIS_PUSH_RELAY_URL`, `relay.json`, then default.
 
-A web device without a usable relay grant uses direct Web Push. The gateway
-creates a stable P-256 VAPID identity on first use and exposes only its public
-key. On Unix, it creates the private key with mode `0600`. Set
-`VIS_WEB_PUSH_SUBJECT` to a `mailto:` or `https://` contact URI. The sender
-signs a short-lived token for the service origin and encrypts the alert with
-RFC 8291. It removes the subscription after HTTP 404 or 410.
+Web devices without a usable grant use direct Web Push. The gateway creates a stable P-256 VAPID key at first use, exposes its public key and creates the Unix private file with mode `0600`. Set `VIS_WEB_PUSH_SUBJECT` to a `mailto:` or `https://` contact URI. The sender signs a short-lived origin token, encrypts with RFC 8291 and drops subscriptions on 404 or 410.
 
-This path uses TLS with HTTP/1.1 on port 443. It resolves the service once and
-uses only checked public socket addresses. It does not use a proxy or follow
-redirects. The response includes the status, not the service response text.
-`tools/e2e/web-push.py` checks the native key and rejects private endpoints.
-The Rust tests check the VAPID signature and decrypt a record without a live
-service. Direct push is connected to device tests and automation alerts, not
-turn completion or view input events.
+Direct push uses TLS, HTTP/1.1 and port 443. It resolves once and uses checked public addresses. Proxies and redirects are disabled. The reply returns status alone. Device tests and automation alerts use this path. Turn completion and view input events do not.
 
-These direct push paths are not bound:
+`tools/e2e/web-push.py` checks the native key and rejects private endpoints. Rust tests verify VAPID signatures and decrypt a record offline.
 
-- APNs: signed provider tokens from a file key or the macOS Keychain, HTTP/2
-  delivery, retry in the other APNs environment, and token eviction on APNs errors.
-- FCM: service-account key loading, OAuth access token exchange and refresh,
-  FCM send, and removal of unregistered devices.
+| Unwired path | Missing operations |
+| --- | --- |
+| APNs | Signing with a file key or macOS Keychain, HTTP/2 delivery, retry in the other environment and token eviction on error. Capability reports the file key source. |
+| FCM | Service-account key loading, OAuth access token exchange and refresh, sending and removing unregistered devices. |
 
-The APNs capability reports the file key source. The default host saves the
-machine order in `machine-order.json`.
+The default host saves machine order in `machine-order.json`.

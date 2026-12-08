@@ -1,6 +1,6 @@
 # Architecture
 
-This file owns the decisions that every change must follow. It says how the gateway is put together.
+The gateway runs a single-threaded core through host ports.
 
 ## One core, two editions
 
@@ -18,31 +18,26 @@ flowchart LR
   native_inference[vis-inference-native] -. feature full .-> gw
 ```
 
-- `vis-contract`: route table, wire types, bounds, error codes. Generated parts come from `contract/` through `xtask`.
-- `vis-codec`: JSON wire rules, canonical and ordered JSON, ETag hashes, VISJ1 frames, SSE framing. Pure.
-- `vis-core`: all gateway behavior. Request in, response or event stream out. No I/O of its own.
-- `vis-providers`: model wire styles, OAuth flows, router, error classes. Talks through the `Http` port only.
-- `vis-store`: the storage port. The gateway reaches durable state only through its `Store` trait.
-- `vis-store-sqlite`: the `Store` port on SQLite. Native only.
-- `vis-guest-native`: installed runtime descriptors and the `vis-runtime/1` worker protocol. Native only.
-- `vis-inference-native` and `vis-inference-ffi`: native speech and decision engines, only in native `vis`.
-- `vis-gateway`: the native host: sockets, timers, files, CLI. Builds `vis-micro` and, with `full`, `vis`.
+| Crate | Owns |
+| --- | --- |
+| `vis-contract` | Routes, wire types, bounds, errors. `xtask` generates from `contract/`. |
+| `vis-codec` | Pure JSON wire rules, canonical and ordered JSON, ETags, VISJ1 and SSE frames. |
+| `vis-core` | Gateway behavior from request to response or event stream. |
+| `vis-providers` | Model wire styles, OAuth, routing and error classes through `Http`. |
+| `vis-store`, `vis-store-sqlite` | The sole durable state port, `Store`, and its native SQLite backend. |
+| `vis-guest-native` | Installed descriptors and `vis-runtime/1` workers. |
+| `vis-inference-native`, `vis-inference-ffi` | Local speech and decisions in `vis`. |
+| `vis-gateway` | Native sockets, timers, files and CLI. Builds `vis-micro` and `vis` with `full`. |
 
 ## The core is single-threaded
 
-Core code is `async`, runs on one thread and is not `Send`. State is `Rc<RefCell<..>>`, never `Arc<Mutex<..>>`.
+`async` core code is `!Send`. Keep state in `Rc<RefCell<..>>` and keep `Arc<Mutex<..>>` out of the core. A Tokio `current_thread` runtime with a `LocalSet` runs it. Host threads handle blocking SQLite, guest FFI, large zstd blobs and file trees. Ports return futures.
 
-- Native: one tokio `current_thread` runtime with a `LocalSet` runs the core. Work that blocks (SQLite, FFI
-  calls into a guest, zstd of large blobs, file trees) runs on host threads; the port returns a future.
-- A `RefCell` borrow never lives across an `.await`. Clippy `await_holding_refcell_ref` is denied.
-- Core crates do not use `tokio`, `std::fs`, `std::net`, `std::process`, `std::thread`, `std::time::Instant`,
-  `std::time::SystemTime` or `std::env`.
-
-Why: the core has no `Send` bounds and no locks, and a gateway is I/O-bound.
+Release `RefCell` borrows before `.await`. Clippy denies `await_holding_refcell_ref`. Core crates avoid `tokio`, `std::fs`, `std::net`, `std::process`, `std::thread`, `std::time::Instant`, `std::time::SystemTime` and `std::env`.
 
 ## Ports
 
-A port is a trait in `vis-core::ports` that a host implements. Ports return facts; the core decides.
+Hosts implement traits from `vis-core::ports`. The core makes decisions from their results.
 
 | Port | Gives | Native |
 | --- | --- | --- |
@@ -56,82 +51,46 @@ A port is a trait in `vis-core::ports` that a host implements. Ports return fact
 | `Secrets` | tokens, keychain | files, OS keychain |
 | `Inference` | speech and decision engine operations | `vis-inference-native` or absent |
 
-- A port that a host does not have is `None` in `Ports`; the route then gives the contract's unavailable answer.
-- Port methods take and return plain data from `vis-contract`. No host type crosses a port.
-- Use `async fn` in traits where the port is generic; use `LocalBoxFuture` where the core stores `Rc<dyn Port>`.
-- Tests use the fake ports of `vis-core::testing`: a manual clock, counted ids, a memory store, a scripted
-  provider and a scripted guest. A behavior test never sleeps and never opens a socket.
+- A missing port is `None` in `Ports` and gets the contract's unavailable reply.
+- Pass plain `vis-contract` data. Use `async fn` for generic ports and `LocalBoxFuture` for `Rc<dyn Port>`.
+- Behavior tests use `vis-core::testing` for a manual clock, counted IDs, memory store and scripted provider and guest. Keep them free of sleeps and sockets.
 
 ## Inference
 
-Both editions use the same gateway core and HTTP handlers. Inference is
-absent in micro. Full may load engines on demand. A full host must not
-advertise an engine before its required assets and backend can run. A
-missing backend and an installed backend with missing model files are
-different states in the contract.
+Both editions share handlers. Full loads engines on demand and advertises them once the assets and backend can run. The contract distinguishes backend absence from missing model files.
 
-The shared layer owns route admission, capability answers, PCM framing,
-control parsing, one-use ticket admission and the public state at open and
-close.
-`vis-inference-native` owns the pinned model data and digest rules
-(`catalog`) and prepares model inputs and reads the graph outputs with the
-same tokenizer and answer rules (`laya`). Micro does not link it. The host gives the ticket admission layer an
-expiry check and a keyed tag verifier. The rest of the media state machine
-still runs in the native host.
-Use `vis-core::ports::Inference` as the engine boundary; it already carries
-batch speech, streaming engine updates and decisions. The existing
-`VoiceMedia` trait serves the live session transport, not a second model
-engine. The model session (ORT or Sherpa), audio device, fetching bytes, and
-access to files belong to the host.
+| Layer | Owns |
+| --- | --- |
+| Shared | Route and ticket admission, capabilities, PCM framing, controls and public open and close state. |
+| `vis-inference-native` | Pinned model data and digests (`catalog`), graph input and output and shared tokenizer and answer rules (`laya`). |
+| Host | Expiry and keyed tag checks, media state, ORT or Sherpa sessions, audio devices, downloads and files. |
 
-See [inference.md](inference.md) for staging and qualification.
+`vis-core::ports::Inference` handles batch speech, streaming engine updates and decisions. `VoiceMedia` carries live sessions. [Inference setup](inference.md)
 
 ## Requests, responses and streams
 
-- `Gateway::handle(Request) -> Response`. `Request` has method, path, query, lower-case headers, body bytes and
-  the peer facts that the host found (loopback, jailed). `Response` has status, headers and a `Body`.
-- `Body` is `Empty`, `Bytes`, or `Stream` (a local stream of byte chunks: SSE, NDJSON, binary ranges).
-- The core owns the middleware order: CORS, request coding, protocol gate, auth, lease touch, readiness,
-  router. The host owns only bytes.
-- A handler is `async fn(&Gateway, &Request, Params) -> Result<Response, ApiError>`. `ApiError` renders the
-  contract error envelope. Handlers live in `vis-core/src/routes/<section>.rs`, one file for each contract section.
-- JSON out goes through `vis-codec::wire`. A handler never formats JSON by hand.
+- `Gateway::handle(Request) -> Response` takes method, path, query, lowercase headers, body bytes and peer facts (loopback, jailed). It returns status, headers and `Body` (`Empty`, `Bytes` or local `Stream` for SSE, NDJSON or binary ranges).
+- The host passes bytes. Core order is CORS, request coding, protocol gate, auth, lease touch, readiness, router.
+- Handlers are `async fn(&Gateway, &Request, Params) -> Result<Response, ApiError>`. `ApiError` writes the contract envelope. Use `vis-codec::wire` for JSON.
 
 ## State
 
-- `Gateway` owns the in-memory state: leases, sessions cache, turn
-  claims, queues, replay rings, subscribers. Each sub-state is a struct with its own module and its own tests.
-- State changes are reducer-style where the behavior is a state machine (turn, queue, goal, Task, lease):
-  `fn step(state, input) -> (state, effects)`. The async shell runs the effects through ports. This keeps the
-  orders testable without I/O.
+`Gateway` owns in-memory leases, session cache, turn claims, queues, replay rings and subscribers. Give each its own struct, module and tests. Turn, queue, goal, Task and lease use `fn step(state, input) -> (state, effects)`. The async shell runs effects through ports.
 
 ## Behavior proof
 
-1. Schema: each JSON answer in a route test is checked against its `response_schema` in `contract/schema`.
-2. Fixtures: `contract/fixtures/*.json` drive the shared contract cases.
-3. Clients: the TUI, SDK test suite and Companion run against the gateway in a disposable home.
-
-A route is complete only after the schema check passes.
+Check every JSON route test against its `response_schema` in `contract/schema` before calling the route complete. Run shared cases from `contract/fixtures/*.json` and exercise the TUI, SDK suite and Companion against a disposable gateway.
 
 ## Dependencies
 
-Small first. Every dependency has a row in `docs/deps/<crate>.md` (one file for each crate, so
-changes do not collide): name, reason, size cost. Allowed base set:
-`serde`, `serde_json` (pure); `tokio` (rt, net, time, process, io-util, sync, macros off), `hyper` (http1),
-`rustls` with `ring`, `rusqlite` (bundled). Ask the lead before another one.
+Record name, reason and size cost in `docs/deps/<crate>.md`. Ask the lead before adding anything beyond `serde`, `serde_json` (pure), `tokio` (rt, net, time, process, io-util, sync, macros off), `hyper` (http1), `rustls` with `ring` and bundled `rusqlite`.
 
 ## Build
 
-- Cargo only, at most 2 jobs. `bin/check` is the final word and the only source of release artifacts.
+Use Cargo with at most two jobs. `bin/check` gates releases and is the only source of release artifacts.
 
 ## Route registration
 
-Put each HTTP area in `crates/core/vis-core/src/routes/<area>.rs`. Its `ROUTES` table
-uses the contract method and path template as the key. Add the module and its
-table to `routes/mod.rs` once. To add an operation to an existing area, change
-only that area's table. Match paths, check admission and run middleware in
-`Gateway`, not in a route handler.
+Give each contract area a module in `crates/core/vis-core/src/routes/<area>.rs`. Register its `ROUTES` in `routes/mod.rs` once. Key entries by contract method and path template. Change only the area's table when adding an operation.
 
-A handler uses `Gateway::services()` for local async storage, routing, events
-and guest hooks. The native store has one owner thread and a bounded request
-channel. Store records do not contain SQL types.
+`Gateway` handles path matching, admission and middleware. Handlers use `Gateway::services()` for local async storage, routing, events and guest hooks. Native storage uses one owner thread and a bounded channel. Keep SQL types out of store records.
