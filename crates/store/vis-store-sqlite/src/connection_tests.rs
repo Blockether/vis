@@ -213,7 +213,8 @@ fn a_turn_list_reads_only_the_turns_of_its_session() {
             .unwrap()
     };
     let (busy, quiet) = (session("/busy"), session("/quiet"));
-    for index in 0..300 {
+    // A full scan over 51 rows takes 50 steps.
+    for index in 0..51 {
         store
             .turn_create(&NewTurn {
                 session_id: busy.clone(),

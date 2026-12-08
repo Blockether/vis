@@ -289,8 +289,8 @@ mod tests {
 
     #[test]
     fn only_one_restricts() {
-        assert!(apparmor_restricts("1\n"));
-        assert!(!apparmor_restricts("0\n"));
-        assert!(!apparmor_restricts(""));
+        for (text, expected) in [("1\n", true), ("0\n", false), ("", false)] {
+            assert_eq!(apparmor_restricts(text), expected, "{text:?}");
+        }
     }
 }

@@ -774,18 +774,19 @@ fn a_bound_token_sends_a_proof_per_request_and_retries_once_for_the_nonce() {
 fn a_challenge_parameter_is_read_quoted_or_bare() {
     let read = vis_mcp_native::challenge_param;
     let header = "Bearer realm=\"x\", error=insufficient_scope,scope=\"a b\", xscope=no";
-    assert_eq!(read(header, "error").as_deref(), Some("insufficient_scope"));
-    assert_eq!(read(header, "scope").as_deref(), Some("a b"));
-    assert_eq!(read(header, "SCOPE").as_deref(), Some("a b"));
-    assert_eq!(read("Bearer xscope=no", "scope"), None);
-    assert_eq!(
-        read(
+    for (header, key, expected) in [
+        (header, "error", Some("insufficient_scope")),
+        (header, "scope", Some("a b")),
+        (header, "SCOPE", Some("a b")),
+        ("Bearer xscope=no", "scope", None),
+        (
             "Bearer resource_metadata=\"https://a.test/m\"",
-            "resource_metadata"
-        )
-        .as_deref(),
-        Some("https://a.test/m")
-    );
+            "resource_metadata",
+            Some("https://a.test/m"),
+        ),
+    ] {
+        assert_eq!(read(header, key).as_deref(), expected, "{header}, {key}");
+    }
 }
 
 /// A server that asks `roots/list` (or for a model answer) in each call.

@@ -215,28 +215,35 @@ mod tests {
 
     #[test]
     fn limits_survive_chunk_splits() {
-        let mut reader = Reader::new(8, 16);
-        assert_eq!(
-            reader.feed(b"data: 1\ndata: 2\ndata: 3", |_| {}),
-            Err(Error::EventTooLarge)
-        );
-        let mut reader = Reader::new(3, 10);
-        reader.feed(b"abc", |_| {}).unwrap();
-        assert_eq!(reader.feed(b"d", |_| {}), Err(Error::LineTooLong));
-    }
-
-    #[test]
-    fn span_limits_report_the_first_ceiling_crossed() {
-        let line = b":123456789";
-        let mut reader = Reader::new(8, 4);
-        assert_eq!(reader.feed(line, |_| {}), Err(Error::EventTooLarge));
-        let mut reader = Reader::new(4, 4);
-        assert_eq!(reader.feed(line, |_| {}), Err(Error::LineTooLong));
-        let mut reader = Reader::new(8, 16);
-        reader.feed(b"data: 1\r\n", |_| {}).unwrap();
-        assert_eq!(
-            reader.feed(b"data: 23\r\n", |_| {}),
-            Err(Error::EventTooLarge)
-        );
+        let line = b":123456789".as_slice();
+        for (line_limit, event_limit, prefix, chunk, error) in [
+            (
+                8,
+                16,
+                None,
+                b"data: 1\ndata: 2\ndata: 3".as_slice(),
+                Error::EventTooLarge,
+            ),
+            (3, 10, Some(b"abc".as_slice()), b"d", Error::LineTooLong),
+            (8, 4, None, line, Error::EventTooLarge),
+            (4, 4, None, line, Error::LineTooLong),
+            (
+                8,
+                16,
+                Some(b"data: 1\r\n"),
+                b"data: 23\r\n",
+                Error::EventTooLarge,
+            ),
+        ] {
+            let mut reader = Reader::new(line_limit, event_limit);
+            if let Some(prefix) = prefix {
+                reader.feed(prefix, |_| {}).unwrap();
+            }
+            assert_eq!(
+                reader.feed(chunk, |_| {}),
+                Err(error),
+                "limits {line_limit}, {event_limit}; chunk {chunk:?}"
+            );
+        }
     }
 }

@@ -314,29 +314,35 @@ mod tests {
 
     #[test]
     fn package_names_from_both_id_forms() {
-        assert_eq!(
-            package_name("path+file:///w/crates/core/vis-core#0.0.1").as_deref(),
-            Some("vis-core")
-        );
-        assert_eq!(
-            package_name("path+file:///w/crates/xtask#vis-x@0.0.1").as_deref(),
-            Some("vis-x")
-        );
+        for (id, name) in [
+            ("path+file:///w/crates/core/vis-core#0.0.1", "vis-core"),
+            ("path+file:///w/crates/xtask#vis-x@0.0.1", "vis-x"),
+        ] {
+            assert_eq!(package_name(id).as_deref(), Some(name), "{id}");
+        }
     }
 
     #[test]
     fn a_string_key_is_counted_apart() {
         let span = |text: &str, from: u64, to: u64| json!({"text":[{"text":text,"highlight_start":from,"highlight_end":to}]});
-        assert!(keyed(&span("let a = row[\"id\"];", 9, 18)));
-        assert!(!keyed(&span("let a = rows[0];", 9, 16)));
-        assert!(!keyed(&span("let a = &s[..n];", 10, 16)));
+        for (text, from, to, expected) in [
+            ("let a = row[\"id\"];", 9, 18, true),
+            ("let a = rows[0];", 9, 16, false),
+            ("let a = &s[..n];", 10, 16, false),
+        ] {
+            assert_eq!(keyed(&span(text, from, to)), expected, "{text}");
+        }
     }
 
     #[test]
     fn os_from_target() {
-        assert_eq!(target_os("x86_64-unknown-linux-gnu"), "linux");
-        assert_eq!(target_os("aarch64-apple-darwin"), "macos");
-        assert_eq!(target_os("x86_64-pc-windows-msvc"), "windows");
+        for (target, os) in [
+            ("x86_64-unknown-linux-gnu", "linux"),
+            ("aarch64-apple-darwin", "macos"),
+            ("x86_64-pc-windows-msvc", "windows"),
+        ] {
+            assert_eq!(target_os(target), os, "{target}");
+        }
     }
 
     #[test]

@@ -391,8 +391,12 @@ mod tests {
 
     #[test]
     fn a_double_star_slash_matches_zero_or_more_directories() {
-        assert_eq!(glob("**/.env*"), r"(.*/)?\.env[^/]*");
-        assert_eq!(glob("src/**/a?.txt"), r"src/(.*/)?a[^/]\.txt");
-        assert_eq!(glob("cache/**"), "cache/.*");
+        for (pattern, expected) in [
+            ("**/.env*", r"(.*/)?\.env[^/]*"),
+            ("src/**/a?.txt", r"src/(.*/)?a[^/]\.txt"),
+            ("cache/**", "cache/.*"),
+        ] {
+            assert_eq!(glob(pattern), expected, "{pattern}");
+        }
     }
 }

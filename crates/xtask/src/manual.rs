@@ -1358,20 +1358,20 @@ mod tests {
 
     #[test]
     fn page_links_move_under_docs() {
-        assert_eq!(
-            rewrite_links(
+        for (html, mode, expected) in [
+            (
                 "<a href=\"skills.md#x\">s</a><img src=\"assets/a.png\"><a href=\"https://x.md\">",
-                Mode::Gateway
+                Mode::Gateway,
+                "<a href=\"/docs/skills#x\">s</a><img src=\"/docs/assets/a.png\"><a href=\"https://x.md\">",
             ),
-            "<a href=\"/docs/skills#x\">s</a><img src=\"/docs/assets/a.png\"><a href=\"https://x.md\">"
-        );
-        assert_eq!(
-            rewrite_links(
+            (
                 "<a href=\"skills.md#x\">s</a><img src=\"assets/a.png\"><a href=\"/openapi.json\">",
-                Mode::Public
+                Mode::Public,
+                "<a href=\"skills.html#x\">s</a><img src=\"assets/a.png\"><a href=\"/openapi.json\">",
             ),
-            "<a href=\"skills.html#x\">s</a><img src=\"assets/a.png\"><a href=\"/openapi.json\">"
-        );
+        ] {
+            assert_eq!(rewrite_links(html, mode), expected, "{html}");
+        }
     }
 
     #[test]

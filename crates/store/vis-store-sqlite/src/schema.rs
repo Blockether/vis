@@ -33,24 +33,24 @@ pub(crate) fn roots_upgrade() -> crate::Result<String> {
 
 #[cfg(test)]
 #[test]
-fn embedded_roots_upgrade_has_the_original_bytes() {
-    assert_eq!(roots_upgrade().unwrap(), include_str!("roots_30.sql"));
-}
-
-#[cfg(test)]
-#[test]
-fn embedded_upgrade_has_the_original_bytes() {
-    assert_eq!(
-        turn_stats_upgrade().unwrap(),
-        include_str!("turn_stats_28.sql")
-    );
-}
-
-#[cfg(test)]
-#[test]
 fn embedded_schema_has_the_original_bytes() {
-    assert_eq!(
-        schema().unwrap(),
-        include_str!("../../../../contract/engine/resources/db/sqlite/schema.sql")
-    );
+    for (name, load, expected) in [
+        (
+            "roots upgrade",
+            roots_upgrade as fn() -> crate::Result<String>,
+            include_str!("roots_30.sql"),
+        ),
+        (
+            "turn stats upgrade",
+            turn_stats_upgrade,
+            include_str!("turn_stats_28.sql"),
+        ),
+        (
+            "schema",
+            schema,
+            include_str!("../../../../contract/engine/resources/db/sqlite/schema.sql"),
+        ),
+    ] {
+        assert_eq!(load().unwrap(), expected, "{name}");
+    }
 }

@@ -478,10 +478,14 @@ mod tests {
 
     #[test]
     fn prompt_language_and_chunks() {
-        assert_eq!(language("This is how I sound with pauses."), "english");
-        assert_eq!(language("日本語です。测试"), "japanese");
-        assert_eq!(language("一句中文的句子。"), "chinese");
-        assert_eq!(language("Carter"), "");
+        for (text, expected) in [
+            ("This is how I sound with pauses.", "english"),
+            ("日本語です。测试", "japanese"),
+            ("一句中文的句子。", "chinese"),
+            ("Carter", ""),
+        ] {
+            assert_eq!(language(text), expected, "{text}");
+        }
         let first = format!("{}!", "a".repeat(295));
         assert_eq!(
             chunks(&format!(" {first} Again?\n Yes. ")),
@@ -491,14 +495,16 @@ mod tests {
 
     #[test]
     fn sample_stems_match_the_recorded_vector_hash() {
-        assert_eq!(vector_hash(123456, 1740000000000, None), 0x8c6293ee);
-        assert_eq!(
-            vector_hash(123456, 1740000000000, Some("narration")),
-            0x09c1f442
-        );
-        assert_eq!(
-            vector_hash(123456, 1740000000000, Some("Tōkyō")),
-            0x3cd0d785
-        );
+        for (stem, expected) in [
+            (None, 0x8c6293ee),
+            (Some("narration"), 0x09c1f442),
+            (Some("Tōkyō"), 0x3cd0d785),
+        ] {
+            assert_eq!(
+                vector_hash(123456, 1740000000000, stem),
+                expected,
+                "{stem:?}"
+            );
+        }
     }
 }

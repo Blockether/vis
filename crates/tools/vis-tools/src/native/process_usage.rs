@@ -228,15 +228,25 @@ mod tests {
 
     #[test]
     fn accepts_only_read_syscalls_and_terminal_links() {
-        assert_eq!(terminal_fd(" 63 0xa 0x1234", "63"), Some(10));
-        assert_eq!(terminal_fd("0 0x0 0x1234", "0"), Some(0));
-        for line in ["running", "-1", "1 0x0", "0", "0 0xnot-a-fd"] {
-            assert_eq!(terminal_fd(line, "0"), None);
+        for (line, number, expected) in [
+            (" 63 0xa 0x1234", "63", Some(10)),
+            ("0 0x0 0x1234", "0", Some(0)),
+            ("running", "0", None),
+            ("-1", "0", None),
+            ("1 0x0", "0", None),
+            ("0", "0", None),
+            ("0 0xnot-a-fd", "0", None),
+        ] {
+            assert_eq!(terminal_fd(line, number), expected, "{line}");
         }
-        assert!(is_terminal(b"/dev/pts/2"));
-        assert!(is_terminal(b"/dev/tty"));
-        assert!(!is_terminal(b"/dev/tty0"));
-        assert!(!is_terminal(b"pipe:[439]"));
+        for (path, expected) in [
+            (b"/dev/pts/2".as_slice(), true),
+            (b"/dev/tty", true),
+            (b"/dev/tty0", false),
+            (b"pipe:[439]", false),
+        ] {
+            assert_eq!(is_terminal(path), expected, "{path:?}");
+        }
     }
 
     #[test]

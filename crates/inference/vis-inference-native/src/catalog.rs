@@ -48,9 +48,13 @@ mod tests {
             digest.matches(len, hash)
         };
         let expected = vis_codec::etag::sha256_hex(b"model");
-        assert!(check(Some(5), &expected));
-        assert!(check(None, &expected));
-        assert!(!check(Some(4), &expected));
-        assert!(!check(Some(5), "invalid"));
+        for (len, hash, valid) in [
+            (Some(5), expected.as_str(), true),
+            (None, expected.as_str(), true),
+            (Some(4), expected.as_str(), false),
+            (Some(5), "invalid", false),
+        ] {
+            assert_eq!(check(len, hash), valid, "{len:?}, {hash}");
+        }
     }
 }

@@ -266,17 +266,21 @@ mod tests {
         block.push(0x8c);
         block.extend_from_slice(huffman_name);
         assert_eq!(response(&block, false).unwrap().status, Some(200));
-        assert!(huffman::decode(b"\xff").is_none());
-        assert!(huffman::decode(b"\xff\xff\xff\xff").is_none());
-        assert!(huffman::decode(&huffman_name[..11]).is_none());
+        for invalid in [b"\xff".as_slice(), b"\xff\xff\xff\xff", &huffman_name[..11]] {
+            assert!(huffman::decode(invalid).is_none(), "{invalid:?}");
+        }
     }
 
     #[test]
     fn reject_invalid_status_size_or_dynamic_reference() {
-        assert!(response(&[0x88, 0x89], false).is_none());
-        assert!(response(&[0x21, 0x88], false).is_none());
-        assert!(response(&[0x88, 0xbe], false).is_none());
-        assert!(response(&[0x88], true).is_none());
+        for (block, trailers) in [
+            ([0x88, 0x89].as_slice(), false),
+            (&[0x21, 0x88], false),
+            (&[0x88, 0xbe], false),
+            (&[0x88], true),
+        ] {
+            assert!(response(block, trailers).is_none(), "{block:?}");
+        }
         let mut bytes = vec![0x88];
         put_field(&mut bytes, "content-length", "7");
         assert_eq!(response(&bytes, false).unwrap().length, Some(7));

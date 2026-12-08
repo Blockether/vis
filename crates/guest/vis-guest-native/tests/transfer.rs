@@ -123,21 +123,19 @@ fn rejects_unnegotiated_requests_bad_offsets_and_bad_digests() {
     );
     assert!(peer.calls.borrow().is_empty());
     let hello = capabilities(&[runtime::CHUNKED_SESSION]);
-    assert_eq!(
-        now(transfer::capture(&peer, &hello, Vec::new()))
-            .unwrap_err()
-            .code,
-        "invalid-transfer"
-    );
-    let peer = Peer {
-        bad_offset: false,
-        bad_digest: true,
-        ..peer
-    };
-    assert_eq!(
-        now(transfer::capture(&peer, &hello, Vec::new()))
-            .unwrap_err()
-            .code,
-        "invalid-transfer"
-    );
+    for (case, bad_offset, bad_digest) in [("offset", true, false), ("digest", false, true)] {
+        let peer = Peer {
+            read: vec![1, 2],
+            bad_offset,
+            bad_digest,
+            ..Peer::default()
+        };
+        assert_eq!(
+            now(transfer::capture(&peer, &hello, Vec::new()))
+                .unwrap_err()
+                .code,
+            "invalid-transfer",
+            "{case}"
+        );
+    }
 }

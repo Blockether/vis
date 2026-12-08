@@ -78,14 +78,18 @@ mod tests {
     #[test]
     fn patterns_keep_recursive_paths_and_unicode_characters() {
         let pat = Pattern::new(r"**/{note,log}?.[!x]\+").unwrap();
-        for path in ["noteλ.a+", "sub/logå.b+"] {
-            assert!(pat.matches(path), "{path}");
+        for (path, expected) in [
+            ("noteλ.a+", true),
+            ("sub/logå.b+", true),
+            ("noteλ.x+", false),
+            ("noteλζ.a+", false),
+            ("sub/note/.a+", false),
+            ("otherλ.a+", false),
+        ] {
+            assert_eq!(pat.matches(path), expected, "{path}");
         }
-        for path in ["noteλ.x+", "noteλζ.a+", "sub/note/.a+", "otherλ.a+"] {
-            assert!(!pat.matches(path), "{path}");
+        for invalid in ["{one,{two,three}}", "bad[", r"bad\"] {
+            assert!(Pattern::new(invalid).is_err(), "{invalid}");
         }
-        assert!(Pattern::new("{one,{two,three}}").is_err());
-        assert!(Pattern::new("bad[").is_err());
-        assert!(Pattern::new(r"bad\").is_err());
     }
 }

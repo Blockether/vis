@@ -426,35 +426,28 @@ mod tests {
 
     #[test]
     fn renders_blocks_in_the_reference_form() {
-        let html = to_html(
-            "# Title\n\nA *b* `c` & \"d\".\n\n- one\n- two\n\n```bash\necho <x>\n```\n\n---\n",
-            RawHtml::Keep,
-        );
-        assert_eq!(
-            html,
-            "<h1>Title</h1>\n<p>A <em>b</em> <code>c</code> &amp; &quot;d&quot;.</p>\n\
+        for (markdown, raw_html, expected) in [
+            (
+                "# Title\n\nA *b* `c` & \"d\".\n\n- one\n- two\n\n```bash\necho <x>\n```\n\n---\n",
+                RawHtml::Keep,
+                "<h1>Title</h1>\n<p>A <em>b</em> <code>c</code> &amp; &quot;d&quot;.</p>\n\
              <ul>\n<li>one</li>\n<li>two</li>\n</ul>\n\
-             <pre><code class=\"language-bash\">echo &lt;x&gt;\n</code></pre>\n<hr />\n"
-        );
-    }
-
-    #[test]
-    fn renders_tables_with_alignment() {
-        let html = to_html("| a | b |\n|:--|--:|\n| 1 | 2 |\n", RawHtml::Keep);
-        assert_eq!(
-            html,
-            "<table>\n<thead>\n<tr>\n<th align=\"left\">a</th>\n<th align=\"right\">b</th>\n\
+             <pre><code class=\"language-bash\">echo &lt;x&gt;\n</code></pre>\n<hr />\n",
+            ),
+            (
+                "| a | b |\n|:--|--:|\n| 1 | 2 |\n",
+                RawHtml::Keep,
+                "<table>\n<thead>\n<tr>\n<th align=\"left\">a</th>\n<th align=\"right\">b</th>\n\
              </tr>\n</thead>\n<tbody>\n<tr>\n<td align=\"left\">1</td>\n<td align=\"right\">2</td>\n\
-             </tr>\n</tbody>\n</table>\n"
-        );
-    }
-
-    #[test]
-    fn loose_items_and_raw_html() {
-        let html = to_html("- a\n\n- b\n\n<div>x</div>\n", RawHtml::Escape);
-        assert_eq!(
-            html,
-            "<ul>\n<li>\n<p>a</p>\n</li>\n<li>\n<p>b</p>\n</li>\n</ul>\n&lt;div&gt;x&lt;/div&gt;\n"
-        );
+             </tr>\n</tbody>\n</table>\n",
+            ),
+            (
+                "- a\n\n- b\n\n<div>x</div>\n",
+                RawHtml::Escape,
+                "<ul>\n<li>\n<p>a</p>\n</li>\n<li>\n<p>b</p>\n</li>\n</ul>\n&lt;div&gt;x&lt;/div&gt;\n",
+            ),
+        ] {
+            assert_eq!(to_html(markdown, raw_html), expected, "{markdown}");
+        }
     }
 }

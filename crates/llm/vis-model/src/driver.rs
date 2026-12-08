@@ -64,7 +64,8 @@ mod retry_tests {
         ] {
             assert_eq!(
                 policy.delay(&policy.delays_ms, index, elapsed, header),
-                expected
+                expected,
+                "retry {index}, elapsed {elapsed}, header {header:?}"
             );
         }
         let policy = policy.overlay(&serde_json::json!({"is_respect_retry_after":false}));

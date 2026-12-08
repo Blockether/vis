@@ -248,22 +248,18 @@ async fn fixed_sse_connection_count(unread: usize) -> usize {
 
 #[tokio::test]
 async fn terminal_fixed_sse_responses_reuse_the_connection() {
-    assert_eq!(
-        timeout(Duration::from_secs(3), fixed_sse_connection_count(0))
+    for (unread_bytes, connections) in [(0, 1), (1, 2)] {
+        assert_eq!(
+            timeout(
+                Duration::from_secs(3),
+                fixed_sse_connection_count(unread_bytes)
+            )
             .await
             .unwrap(),
-        1
-    );
-}
-
-#[tokio::test]
-async fn terminal_fixed_sse_responses_with_unread_bytes_close_the_connection() {
-    assert_eq!(
-        timeout(Duration::from_secs(3), fixed_sse_connection_count(1))
-            .await
-            .unwrap(),
-        2
-    );
+            connections,
+            "{unread_bytes} unread bytes"
+        );
+    }
 }
 
 #[tokio::test]

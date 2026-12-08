@@ -593,7 +593,7 @@ fn overload_after_answer_is_not_retryable() {
 
 #[test]
 fn progress_script_matches_sse_and_message_framing() {
-    let input = include_bytes!("fixtures/responses-progress.sse");
+    let input = include_bytes!("../../../../tests/providers/responses-progress.sse");
     let mut sse = responses::Stream::default();
     let from_bytes = decode(&mut sse, input, 1);
     let mut frames = responses::Stream::default();

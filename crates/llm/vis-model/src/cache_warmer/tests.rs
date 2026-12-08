@@ -93,11 +93,15 @@ impl Harness {
 
 #[test]
 fn delay_and_lateness() {
-    assert_eq!(delay(300_000), Some(270_000));
-    assert_eq!(delay(3_600_000), Some(3_240_000));
-    assert_eq!(delay(15_000), Some(5_000));
-    assert_eq!(delay(10_001), Some(1_000));
-    assert_eq!(delay(10_000), None);
+    for (ttl, expected) in [
+        (300_000, Some(270_000)),
+        (3_600_000, Some(3_240_000)),
+        (15_000, Some(5_000)),
+        (10_001, Some(1_000)),
+        (10_000, None),
+    ] {
+        assert_eq!(delay(ttl), expected, "{ttl}");
+    }
     let mut at_limit = Harness::new(100_000);
     assert_eq!(at_limit.tick(0), Poll::Pending);
     assert_eq!(at_limit.tick(285_000), Poll::Pending);

@@ -214,21 +214,25 @@ mod tests {
 
     #[test]
     fn gateway_defs_are_validated_offline() {
-        assert_schema(
-            "gateway",
-            "event_elided_payload",
-            &json!({"event_type":"block.output", "reason":"frame_size"}),
-        );
-        assert_schema(
-            "gateway.json",
-            "automations_list",
-            &json!({"automations":[]}),
-        );
-        assert_schema(
-            "gateway",
-            "mkdir_request",
-            &json!({"path":"tmp", "name":"vis"}),
-        );
+        for (schema, def, sample) in [
+            (
+                "gateway",
+                "event_elided_payload",
+                json!({"event_type":"block.output", "reason":"frame_size"}),
+            ),
+            (
+                "gateway.json",
+                "automations_list",
+                json!({"automations":[]}),
+            ),
+            (
+                "gateway",
+                "mkdir_request",
+                json!({"path":"tmp", "name":"vis"}),
+            ),
+        ] {
+            assert_schema(schema, def, &sample);
+        }
         let invalid = validate_schema("gateway", "automations_list", &json!({"automations":[{}]}))
             .unwrap_err();
         assert!(invalid.contains("/automations/0"), "{invalid}");

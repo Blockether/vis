@@ -1,9 +1,3 @@
-#[cfg(not(target_os = "macos"))]
-#[test]
-fn pinned_worker_under_seatbelt() {
-    eprintln!("Skip: the native process jail for this test is macOS Seatbelt.");
-}
-
 #[cfg(target_os = "macos")]
 mod mac {
     use serde_json::{Value, json};

@@ -142,13 +142,16 @@ fn checks_raw_limits_and_browser_key_identity() {
         bytes.resize(limit, b' ');
         bytes
     };
-    assert!(parse_descriptor(&padded(&original, 262_144)).is_ok());
-    assert!(parse_descriptor(&padded(&original, 262_145)).is_err());
     let mut native = descriptor();
     native.as_object_mut().unwrap().remove("browser");
     native["descriptor_version"] = 1.into();
     native["commands"] = json!({"session":["bin/fixture"]});
     let native = native.to_string();
-    assert!(parse_descriptor(&padded(&native, 65_536)).is_ok());
-    assert!(parse_descriptor(&padded(&native, 65_537)).is_err());
+    for (text, limit) in [(&original, 262_144), (&native, 65_536)] {
+        assert!(parse_descriptor(&padded(text, limit)).is_ok(), "{limit}");
+        assert!(
+            parse_descriptor(&padded(text, limit + 1)).is_err(),
+            "{limit}"
+        );
+    }
 }

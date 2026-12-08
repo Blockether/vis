@@ -171,10 +171,14 @@ mod tests {
 
     #[test]
     fn dates_are_utc_civil_dates() {
-        assert_eq!(utc_date(0), "1970-01-01");
-        assert_eq!(utc_date(951_782_400_000), "2000-02-29");
-        assert_eq!(utc_date(1_796_601_600_000 - 1), "2026-12-06");
-        assert_eq!(utc_date(1_796_601_600_000), "2026-12-07");
+        for (millis, expected) in [
+            (0, "1970-01-01"),
+            (951_782_400_000, "2000-02-29"),
+            (1_796_601_600_000 - 1, "2026-12-06"),
+            (1_796_601_600_000, "2026-12-07"),
+        ] {
+            assert_eq!(utc_date(millis), expected, "{millis}");
+        }
         assert!(is_date("2026-12-07"));
         assert!(!is_date("2026-12-7x"));
     }

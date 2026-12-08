@@ -573,10 +573,14 @@ mod tests {
     #[test]
     fn only_safe_terms_use_the_index_prefilter() {
         let terms = |items: &[&str]| items.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-        assert!(prefilters(&terms(&["needle", "Other"]), false));
-        assert!(!prefilters(&terms(&["ünïcode"]), false));
-        assert!(!prefilters(&terms(&["a\\nb"]), false));
-        assert!(prefilters(&terms(&["\\bword\\b", "ü+"]), true));
-        assert!(!prefilters(&terms(&["one\\ntwo"]), true));
+        for (items, regex, expected) in [
+            (["needle", "Other"].as_slice(), false, true),
+            (&["ünïcode"], false, false),
+            (&["a\\nb"], false, false),
+            (&["\\bword\\b", "ü+"], true, true),
+            (&["one\\ntwo"], true, false),
+        ] {
+            assert_eq!(prefilters(&terms(items), regex), expected, "{items:?}");
+        }
     }
 }

@@ -88,10 +88,14 @@ mod tests {
     fn linux_reads_psi_and_the_available_floor() {
         let calm = "some avg10=0.50 avg60=0.10 avg300=0.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n";
         let busy = "some avg10=23.10 avg60=4.00 avg300=1.00 total=99\n";
-        assert!(!linux(calm, ROOMY));
-        assert!(linux(busy, ROOMY));
-        assert!(linux(calm, "MemAvailable:     400000 kB\n"));
-        assert!(!linux("", ""), "no signal is no pressure");
+        for (psi, meminfo, expected) in [
+            (calm, ROOMY, false),
+            (busy, ROOMY, true),
+            (calm, "MemAvailable:     400000 kB\n", true),
+            ("", "", false),
+        ] {
+            assert_eq!(linux(psi, meminfo), expected, "{psi:?}, {meminfo:?}");
+        }
         assert_eq!(available(ROOMY), Some(16_000_000 * 1024));
     }
 
