@@ -30,6 +30,7 @@ pub(super) struct BuiltinGuides {
     council: bool,
     agents: bool,
     mcp: bool,
+    history: bool,
     /// The prompt listing of the skills that the session can use.
     pub(super) skills: Option<String>,
 }
@@ -44,6 +45,7 @@ impl BuiltinGuides {
                 council: false,
                 agents: false,
                 mcp: false,
+                history: false,
                 skills: None,
             };
         };
@@ -59,6 +61,9 @@ impl BuiltinGuides {
             council,
             agents,
             mcp,
+            history: vis_core::agent_can_read_history(&gw, &facts.session.id)
+                .await
+                .unwrap_or(false),
             skills: None,
         }
     }
@@ -94,26 +99,20 @@ impl BuiltinGuides {
                 .get("agent")
                 .is_some_and(|agent| agent["role"] == "subagent");
         let role = self.agents.then(|| {
-            if child {
-                runtime
-                    .guide(Guide::CouncilChild, role_guide(true))
-                    .lines()
-                    // The guest has no session history callback.
-                    .filter(|line| {
-                        !line.contains("read_session")
-                            && !line.starts_with("- For a missing fact, read the parent's")
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-                    .into()
+            let guide = if child {
+                Guide::CouncilChild
             } else {
-                std::borrow::Cow::Borrowed(runtime.guide(Guide::CouncilLead, role_guide(false)))
-            }
+                Guide::CouncilLead
+            };
+            runtime.guide(guide, role_guide(child))
         });
         let common = shell
             .into_iter()
-            .chain(role.as_deref())
+            .chain(role)
             .chain(council)
+            .chain(self.history.then_some(
+                "For a vis_session_id# reference, use the session history tool with the full reference. Use turn or search to narrow the read.",
+            ))
             .map(str::trim)
             .filter(|text| !text.is_empty())
             .collect::<Vec<_>>()
@@ -528,6 +527,7 @@ mod tests {
             council: true,
             agents: true,
             mcp: false,
+            history: true,
             skills: None,
         };
         let standing =
@@ -536,6 +536,8 @@ mod tests {
         guides.add(&mut input, &prompt::Runtime::default(), &standing, false);
         let common = input.extensions[0].common.as_deref().unwrap();
         assert!(common.contains("## Council: child"));
+        assert!(common.contains("vis_session_id#"));
+        assert!(common.contains("read the parent's requests"));
         assert!(!common.contains("## Council: lead"));
     }
 }

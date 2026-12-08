@@ -100,6 +100,11 @@ Extension results expose read-only public fields. A `PageList` result has `r.res
 | `read_session(view="logs")` | Bash command logs |
 | `list_sessions(search=...)` | Other sessions |
 
+Pass a copied session reference directly, for example
+`read_session("vis_session_id#<uuid>", turn=1)`. By default, `introspection` is enabled. Agents and
+subagents can read saved sessions on this gateway. With it disabled, a managed subagent
+can still read its immediate parent by passing the parent's session ID.
+
 ## Host Tasks
 
 Calling a Task-enabled function starts work on the host. Save and await it to read the result, which

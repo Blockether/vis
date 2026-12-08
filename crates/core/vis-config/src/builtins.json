@@ -103,7 +103,7 @@
   {
     "id": "introspection",
     "label": "Session introspection",
-    "description": "Let the agent read its own session history and gateway event journals.",
+    "description": "Let the agent read saved sessions and their event journals on this gateway.",
     "group": "sandbox",
     "scopes": [
       "global",
@@ -112,7 +112,7 @@
       "session"
     ],
     "type": "boolean",
-    "default": false
+    "default": true
   },
   {
     "id": "audio_transcribe_attachments",
