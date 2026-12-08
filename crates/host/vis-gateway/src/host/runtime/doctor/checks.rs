@@ -585,10 +585,14 @@ mod tests {
 
     #[test]
     fn byte_counts_use_the_report_units() {
-        assert_eq!(format_bytes(441), "441 B");
-        assert_eq!(format_bytes(1229), "1.2 KB");
-        assert_eq!(format_bytes(150 * 1024), "150 KB");
-        assert_eq!(format_bytes(3 * 1024 * 1024 * 1024 / 2), "1.5 GB");
+        for (bytes, expected) in [
+            (441, "441 B"),
+            (1229, "1.2 KB"),
+            (150 * 1024, "150 KB"),
+            (3 * 1024 * 1024 * 1024 / 2, "1.5 GB"),
+        ] {
+            assert_eq!(format_bytes(bytes), expected, "{bytes}");
+        }
     }
 
     #[test]

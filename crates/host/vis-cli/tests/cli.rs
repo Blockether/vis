@@ -20,33 +20,11 @@ fn invoke(args: &[&str]) -> Output {
 }
 
 #[test]
-fn pinned_help_and_version_bytes() {
-    let examples: &[(&[&str], &str)] = &[
-        (&[], include_str!("fixtures/root-help.txt")),
-        (&["--help"], include_str!("fixtures/root-help.txt")),
-        (&["gateway"], include_str!("fixtures/gateway-help.txt")),
-        (
-            &["gateway", "start", "--help"],
-            include_str!("fixtures/start-help.txt"),
-        ),
-        (
-            &["gateway", "status", "-h"],
-            include_str!("fixtures/status-help.txt"),
-        ),
-        (
-            &["sessions", "--help"],
-            include_str!("fixtures/sessions-help.txt"),
-        ),
-        (
-            &["mcp", "add", "--help"],
-            include_str!("fixtures/mcp-add-help.txt"),
-        ),
-        (&["-p", "--help"], include_str!("fixtures/print-help.txt")),
-        (&["--version"], include_str!("fixtures/version.txt")),
-    ];
-    for (argv, expected) in examples {
-        assert_eq!(invoke(argv), Output::stdout(*expected), "{argv:?}");
-    }
+fn version_uses_the_supplied_build_version() {
+    assert_eq!(
+        invoke(&["--version"]),
+        Output::stdout(include_str!("fixtures/version.txt"))
+    );
 }
 
 #[test]

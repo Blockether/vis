@@ -125,8 +125,12 @@ mod tests {
             data["signatures"]["alias-one"]["parameters"],
             json!([{"name":"id","required":true,"schema":{"type":"string"}}])
         );
-        assert_eq!(server_alias("list"), "mcp_list");
-        assert_eq!(server_alias("mcp-list"), "mcp_mcp_list");
-        assert_eq!(server_alias("ordinary-server"), "ordinary_server");
+        for (server, expected) in [
+            ("list", "mcp_list"),
+            ("mcp-list", "mcp_mcp_list"),
+            ("ordinary-server", "ordinary_server"),
+        ] {
+            assert_eq!(server_alias(server), expected, "{server}");
+        }
     }
 }

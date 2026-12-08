@@ -382,9 +382,13 @@ mod tests {
 
     #[test]
     fn quoting_matches_the_old_installer_for_plain_paths() {
-        assert_eq!(shell_quote("/opt/vis/bin"), "/opt/vis/bin");
-        assert_eq!(shell_quote("/a b"), "'/a b'");
-        assert_eq!(shell_quote("/it's"), "'/it'\\''s'");
+        for (path, expected) in [
+            ("/opt/vis/bin", "/opt/vis/bin"),
+            ("/a b", "'/a b'"),
+            ("/it's", "'/it'\\''s'"),
+        ] {
+            assert_eq!(shell_quote(path), expected, "{path}");
+        }
     }
 
     #[cfg(unix)]

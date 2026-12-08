@@ -1037,26 +1037,32 @@ mod tests {
     }
 
     #[test]
-    fn a_client_waits_while_a_new_daemon_opens_its_store() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let endpoint = endpoint(&listener);
-        let server = thread::spawn(move || {
-            for _ in 0..3 {
-                answer(&listener, "503 Service Unavailable");
+    fn client_waits_for_the_store_until_the_deadline() {
+        const STARTING: &str = "503 Service Unavailable";
+        for (replies, timeout, expected) in [
+            (
+                &[STARTING, STARTING, STARTING, "200 OK"][..],
+                Duration::from_secs(10),
+                Ok(()),
+            ),
+            (&[STARTING][..], Duration::ZERO, Err("503")),
+        ] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let endpoint = endpoint(&listener);
+            let server = thread::spawn(move || {
+                for reply in replies {
+                    answer(&listener, reply);
+                }
+            });
+            let ready = endpoint.await_ready(timeout);
+            match expected {
+                Ok(()) => ready.unwrap_or_else(|error| panic!("{replies:?}: {error}")),
+                Err(status) => {
+                    let error = ready.unwrap_err();
+                    assert!(error.to_string().contains(status), "{replies:?}: {error}");
+                }
             }
-            answer(&listener, "200 OK");
-        });
-        endpoint.await_ready(Duration::from_secs(10)).unwrap();
-        server.join().unwrap();
-    }
-
-    #[test]
-    fn a_client_stops_waiting_for_a_store_that_does_not_open() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let endpoint = endpoint(&listener);
-        let server = thread::spawn(move || answer(&listener, "503 Service Unavailable"));
-        let error = endpoint.await_ready(Duration::ZERO).unwrap_err();
-        assert!(error.to_string().contains("503"), "{error}");
-        server.join().unwrap();
+            server.join().unwrap();
+        }
     }
 }

@@ -323,9 +323,13 @@ mod tests {
             advertised_url("https://example.test/vis/", 12).unwrap(),
             "https://example.test/vis"
         );
-        assert!(advertised_url("http://bad@example.test", 12).is_err());
-        assert!(advertised_url("https://example.test/#bad", 12).is_err());
-        assert!(advertised_url("ssh://example.test", 12).is_err());
+        for url in [
+            "http://bad@example.test",
+            "https://example.test/#bad",
+            "ssh://example.test",
+        ] {
+            assert!(advertised_url(url, 12).is_err(), "{url}");
+        }
         let link = pairing(
             "127.0.0.1",
             12,

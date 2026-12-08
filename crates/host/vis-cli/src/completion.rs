@@ -633,18 +633,29 @@ mod tests {
 
     #[test]
     fn subcommands_flags_and_dynamic_values() {
-        assert_eq!(run("gateway", "st"), ["start", "status", "stop"]);
-        assert_eq!(run("sessions show", ""), ["3a7b2c1d-0000"]);
-        assert_eq!(run("providers status", "op"), ["openai"]);
-        assert_eq!(run("set runtime", ""), ["demo"]);
-        assert_eq!(run("--runtime", ""), ["demo"]);
-        assert_eq!(run("--gateway h:1 sessions", "sh"), ["show"]);
-        assert!(run("gateway start", "--").contains(&"--port".to_owned()));
-        assert_eq!(run("-p --session-id", ""), ["3a7b2c1d-0000"]);
-        assert!(run("-p", "--js").contains(&"--json-schema".to_owned()));
-        assert_eq!(run("install --track", "b"), ["beta"]);
-        assert_eq!(run("switch", "l"), ["list"]);
-        assert!(run("install", "--").contains(&"--keep-gateway".to_owned()));
+        for (line, current, expected) in [
+            ("gateway", "st", &["start", "status", "stop"][..]),
+            ("sessions show", "", &["3a7b2c1d-0000"][..]),
+            ("providers status", "op", &["openai"][..]),
+            ("set runtime", "", &["demo"][..]),
+            ("--runtime", "", &["demo"][..]),
+            ("--gateway h:1 sessions", "sh", &["show"][..]),
+            ("-p --session-id", "", &["3a7b2c1d-0000"][..]),
+            ("install --track", "b", &["beta"][..]),
+            ("switch", "l", &["list"][..]),
+        ] {
+            assert_eq!(run(line, current), expected, "{line} {current}");
+        }
+        for (line, current, flag) in [
+            ("gateway start", "--", "--port"),
+            ("-p", "--js", "--json-schema"),
+            ("install", "--", "--keep-gateway"),
+        ] {
+            assert!(
+                run(line, current).contains(&flag.to_owned()),
+                "{line} {current}"
+            );
+        }
     }
 
     #[test]

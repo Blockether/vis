@@ -528,11 +528,15 @@ mod tests {
                 &args.iter().map(|x| (*x).into()).collect::<Vec<_>>(),
             )
         };
-        assert!(routes(&["--shared", "--env", "A=b", "--version"]));
-        assert!(routes(&["--env=A=b", "-V"]));
-        assert!(!routes(&["--env", "-V"]));
-        assert!(!routes(&["-m", "--version"]));
-        assert!(!routes(&["--", "--version"]));
+        for (args, expected) in [
+            (&["--shared", "--env", "A=b", "--version"][..], true),
+            (&["--env=A=b", "-V"][..], true),
+            (&["--env", "-V"][..], false),
+            (&["-m", "--version"][..], false),
+            (&["--", "--version"][..], false),
+        ] {
+            assert_eq!(routes(args), expected, "{args:?}");
+        }
     }
 }
 

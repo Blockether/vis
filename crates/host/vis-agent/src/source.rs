@@ -252,10 +252,14 @@ mod tests {
 
     #[test]
     fn slugs() {
-        assert!(slug_valid("Blockether/vis"));
-        assert!(!slug_valid("Blockether"));
-        assert!(!slug_valid("a/b/c"));
-        assert!(!slug_valid("a/b c"));
+        for (slug, expected) in [
+            ("Blockether/vis", true),
+            ("Blockether", false),
+            ("a/b/c", false),
+            ("a/b c", false),
+        ] {
+            assert_eq!(slug_valid(slug), expected, "{slug}");
+        }
     }
 
     #[test]

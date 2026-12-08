@@ -174,19 +174,17 @@ mod tests {
     fn finds_the_answer_in_prose_and_fences() {
         let schema =
             json!({"type":"object","required":["n"],"properties":{"n":{"type":"integer"}}});
-        assert_eq!(answer(&schema, r#"{"n":1}"#), Ok(json!({"n":1})));
-        assert_eq!(
-            answer(&schema, "Here:\n```json\n{\"n\":2}\n```\nDone."),
-            Ok(json!({"n":2}))
-        );
-        assert_eq!(
-            answer(&schema, "The value is {\"n\":3}."),
-            Ok(json!({"n":3}))
-        );
-        assert_eq!(
-            answer(&schema, "no json"),
-            Err(vec!["the answer holds no JSON document".to_owned()])
-        );
+        for (text, expected) in [
+            (r#"{"n":1}"#, Ok(json!({"n":1}))),
+            ("Here:\n```json\n{\"n\":2}\n```\nDone.", Ok(json!({"n":2}))),
+            ("The value is {\"n\":3}.", Ok(json!({"n":3}))),
+            (
+                "no json",
+                Err(vec!["the answer holds no JSON document".to_owned()]),
+            ),
+        ] {
+            assert_eq!(answer(&schema, text), expected, "{text}");
+        }
         let bad = answer(&schema, r#"{"n":"x"}"#).unwrap_err();
         assert_eq!(bad.len(), 1);
         assert!(bad[0].starts_with("/n: "), "{bad:?}");

@@ -724,13 +724,10 @@ mod tests {
     }
 
     #[test]
-    fn installed_worker_accepts_the_ui_media_service_name() {
-        assert!(Service::named("ui-media").is_some());
-    }
-
-    #[test]
-    fn installed_worker_accepts_the_speech_service_name() {
-        assert!(Service::named("speech").is_some());
+    fn installed_worker_accepts_media_and_speech_service_names() {
+        for name in ["ui-media", "speech"] {
+            assert!(Service::named(name).is_some(), "{name}");
+        }
     }
 
     #[test]

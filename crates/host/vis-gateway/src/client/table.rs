@@ -271,18 +271,26 @@ mod tests {
 
     #[test]
     fn utc_parts_are_civil_dates() {
-        assert_eq!(utc_parts(0), (1970, 1, 1, 0, 0));
-        assert_eq!(utc_parts(1_796_669_274_066), (2026, 12, 7, 18, 47));
-        assert_eq!(utc_parts(951_782_400_000), (2000, 2, 29, 0, 0));
+        for (millis, expected) in [
+            (0, (1970, 1, 1, 0, 0)),
+            (1_796_669_274_066, (2026, 12, 7, 18, 47)),
+            (951_782_400_000, (2000, 2, 29, 0, 0)),
+        ] {
+            assert_eq!(utc_parts(millis), expected, "{millis}");
+        }
     }
 
     #[test]
     fn wraps_words_and_breaks_long_words() {
-        assert_eq!(wrap("", 5), [""]);
-        assert_eq!(wrap("abc", 5), ["abc"]);
-        assert_eq!(wrap("one two three", 7), ["one two", "three"]);
-        assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
-        assert_eq!(wrap("unverified", 6), ["unveri", "fied"]);
+        for (text, width, expected) in [
+            ("", 5, &[""][..]),
+            ("abc", 5, &["abc"][..]),
+            ("one two three", 7, &["one two", "three"][..]),
+            ("abcdefghij", 4, &["abcd", "efgh", "ij"][..]),
+            ("unverified", 6, &["unveri", "fied"][..]),
+        ] {
+            assert_eq!(wrap(text, width), expected, "{text:?} at {width}");
+        }
     }
 
     /// The rows of `vis-agent providers list` in the recorded Vis table.

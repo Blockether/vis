@@ -1946,12 +1946,16 @@ mod tests {
     #[test]
     fn host_services_keep_their_binding_names() {
         use crate::host::callbacks::reserved;
-        assert!(reserved("update_goal"));
-        assert!(reserved("session.edit"));
-        assert!(reserved("session/edit"));
-        assert!(reserved("update/goal"));
-        assert!(!reserved("editor.edit"));
-        assert!(!reserved("greeter/greet"));
+        for (name, expected) in [
+            ("update_goal", true),
+            ("session.edit", true),
+            ("session/edit", true),
+            ("update/goal", true),
+            ("editor.edit", false),
+            ("greeter/greet", false),
+        ] {
+            assert_eq!(reserved(name), expected, "{name}");
+        }
     }
 
     #[test]
@@ -1969,8 +1973,12 @@ mod tests {
             )
             .is_ok()
         );
-        assert!(check_bind(&decl, &result(&["g.call"])).is_err());
-        assert!(check_bind(&decl, &result(&["plain", "g.call", "hooks/after"])).is_err());
-        assert!(check_bind(&decl, &result(&["plain", "plain", "g.call"])).is_err());
+        for tools in [
+            &["g.call"][..],
+            &["plain", "g.call", "hooks/after"][..],
+            &["plain", "plain", "g.call"][..],
+        ] {
+            assert!(check_bind(&decl, &result(tools)).is_err(), "{tools:?}");
+        }
     }
 }

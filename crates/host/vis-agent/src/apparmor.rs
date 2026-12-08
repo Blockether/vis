@@ -152,18 +152,25 @@ mod tests {
     #[test]
     fn only_a_restricted_system_without_this_profile_needs_it() {
         let text = "profile";
-        assert!(needed(Some("1\n"), None, text));
-        assert!(needed(Some("1\n"), Some("other"), text));
-        assert!(!needed(Some("1\n"), Some(text), text));
-        assert!(!needed(Some("0\n"), None, text));
-        assert!(!needed(None, None, text));
+        for (enabled, profile, expected) in [
+            (Some("1\n"), None, true),
+            (Some("1\n"), Some("other"), true),
+            (Some("1\n"), Some(text), false),
+            (Some("0\n"), None, false),
+            (None, None, false),
+        ] {
+            assert_eq!(
+                needed(enabled, profile, text),
+                expected,
+                "{enabled:?} {profile:?}"
+            );
+        }
     }
 
     #[test]
     fn only_yes_agrees() {
-        assert!(agrees("y\n"));
-        assert!(agrees(" YES "));
-        assert!(!agrees("\n"));
-        assert!(!agrees("no"));
+        for (reply, expected) in [("y\n", true), (" YES ", true), ("\n", false), ("no", false)] {
+            assert_eq!(agrees(reply), expected, "{reply:?}");
+        }
     }
 }

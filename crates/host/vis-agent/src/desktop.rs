@@ -791,23 +791,22 @@ mod tests {
 
     #[test]
     fn versions_and_assets() {
-        assert!(version_valid("0.9.2"));
-        assert!(version_valid("0.9.2-beta.0123456789ab"));
-        assert!(!version_valid("0.9.2-beta.0123"));
-        assert!(!version_valid("0.9"));
-        assert!(!version_valid("0.9.2.x1y2z3"));
-        assert_eq!(
-            asset_version("vis-companion-0.9.2-linux-x64.AppImage", &LINUX).as_deref(),
-            Some("0.9.2")
-        );
-        assert_eq!(
-            asset_version("vis-companion-0.9.2-linux-x64.deb", &LINUX),
-            None
-        );
-        assert_eq!(
-            asset_version("vis-companion-0.9-linux-x64.AppImage", &LINUX),
-            None
-        );
+        for (version, expected) in [
+            ("0.9.2", true),
+            ("0.9.2-beta.0123456789ab", true),
+            ("0.9.2-beta.0123", false),
+            ("0.9", false),
+            ("0.9.2.x1y2z3", false),
+        ] {
+            assert_eq!(version_valid(version), expected, "{version}");
+        }
+        for (asset, expected) in [
+            ("vis-companion-0.9.2-linux-x64.AppImage", Some("0.9.2")),
+            ("vis-companion-0.9.2-linux-x64.deb", None),
+            ("vis-companion-0.9-linux-x64.AppImage", None),
+        ] {
+            assert_eq!(asset_version(asset, &LINUX).as_deref(), expected, "{asset}");
+        }
         let sums = Sums::parse(&format!(
             "{a}  vis-companion-0.9.2-linux-x64.deb\n{a}  vis-companion-0.9.2-linux-x64.AppImage\n",
             a = "0".repeat(64)
@@ -863,37 +862,20 @@ mod tests {
         let root = Path::new("/v/install/desktop");
         let apps = Some(Path::new("/Applications"));
         let keep = "/v/install/desktop/linux-x64/0.9.2";
-        assert!(is_other_desktop(
-            "/v/install/desktop/linux-x64/0.9.1/Vis.AppImage",
-            keep,
-            root,
-            apps
-        ));
-        assert!(is_other_desktop(
-            "/Applications/Vis Beta.app/Contents/MacOS/pake-vis",
-            keep,
-            root,
-            apps
-        ));
-        assert!(!is_other_desktop(
-            "/v/install/desktop/linux-x64/0.9.2/Vis.AppImage",
-            keep,
-            root,
-            apps
-        ));
-        assert!(!is_other_desktop(
-            "open -W -n -a /Applications/Vis.app/",
-            keep,
-            root,
-            apps
-        ));
-        assert!(!is_other_desktop(
-            "/b/vis-agent-native gateway desktop -- open",
-            keep,
-            root,
-            apps
-        ));
-        assert!(!is_other_desktop("/usr/bin/vim notes", keep, root, apps));
+        for (command, expected) in [
+            ("/v/install/desktop/linux-x64/0.9.1/Vis.AppImage", true),
+            ("/Applications/Vis Beta.app/Contents/MacOS/pake-vis", true),
+            ("/v/install/desktop/linux-x64/0.9.2/Vis.AppImage", false),
+            ("open -W -n -a /Applications/Vis.app/", false),
+            ("/b/vis-agent-native gateway desktop -- open", false),
+            ("/usr/bin/vim notes", false),
+        ] {
+            assert_eq!(
+                is_other_desktop(command, keep, root, apps),
+                expected,
+                "{command}"
+            );
+        }
     }
 
     /// A published app (`VIS_AGENT_TEST_DESKTOP`, set in CI) unpacks to its program.

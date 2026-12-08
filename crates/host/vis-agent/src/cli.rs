@@ -356,10 +356,9 @@ mod tests {
         assert_eq!(parsed.value("track"), Some("release"));
         assert_eq!(parsed.value("components"), Some("tui"));
         assert!(parsed.flag("keep-gateway"));
-        assert!(parse("update", &args("v1 v2"), UPDATE).is_err());
-        assert!(parse("update", &args("--nope"), UPDATE).is_err());
-        assert!(parse("update", &args("--track"), UPDATE).is_err());
-        assert!(parse("update", &args("--keep-gateway=1"), UPDATE).is_err());
+        for text in ["v1 v2", "--nope", "--track", "--keep-gateway=1"] {
+            assert!(parse("update", &args(text), UPDATE).is_err(), "{text}");
+        }
         assert!(parse("update", &args("-h"), UPDATE).unwrap().help);
         assert!(
             parse("uninstall", &args("-y --dry-run"), UNINSTALL)
@@ -371,24 +370,35 @@ mod tests {
     /// The argument errors of Vis for rollback, uninstall and switch.
     #[test]
     fn errors_follow_vis() {
-        assert_eq!(
-            parse("rollback", &args("extra"), NONE).unwrap_err(),
-            ["Usage: vis-agent rollback"]
-        );
-        assert_eq!(
-            parse("rollback", &args("--x"), NONE).unwrap_err(),
-            ["Usage: vis-agent rollback"]
-        );
-        assert_eq!(
-            parse("uninstall", &args("--bogus"), UNINSTALL).unwrap_err(),
-            ["uninstall: unknown argument: --bogus"]
-        );
-        assert_eq!(
-            parse("switch", &args("a b"), SWITCH).unwrap_err(),
-            [
-                "switch: one identifier at a time",
-                "Run: vis-agent switch list"
-            ]
-        );
+        for (command, text, spec, expected) in [
+            (
+                "rollback",
+                "extra",
+                NONE,
+                &["Usage: vis-agent rollback"][..],
+            ),
+            ("rollback", "--x", NONE, &["Usage: vis-agent rollback"][..]),
+            (
+                "uninstall",
+                "--bogus",
+                UNINSTALL,
+                &["uninstall: unknown argument: --bogus"][..],
+            ),
+            (
+                "switch",
+                "a b",
+                SWITCH,
+                &[
+                    "switch: one identifier at a time",
+                    "Run: vis-agent switch list",
+                ][..],
+            ),
+        ] {
+            assert_eq!(
+                parse(command, &args(text), spec).unwrap_err(),
+                expected,
+                "{command} {text}"
+            );
+        }
     }
 }

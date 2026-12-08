@@ -117,19 +117,18 @@ mod tests {
     #[test]
     fn workspace_under_home_reads_as_tilde() {
         let home = Path::new("/home/user");
-        assert_eq!(
-            home_relative(Path::new("/home/user/workspace"), Some(home)),
-            "~/workspace"
-        );
-        assert_eq!(home_relative(Path::new("/home/user"), Some(home)), "~/");
-        assert_eq!(
-            home_relative(Path::new("/srv/work"), Some(home)),
-            "/srv/work"
-        );
-        assert_eq!(
-            home_relative(Path::new("/home/username"), Some(home)),
-            "/home/username"
-        );
-        assert_eq!(home_relative(Path::new("/srv/work"), None), "/srv/work");
+        for (path, home, expected) in [
+            ("/home/user/workspace", Some(home), "~/workspace"),
+            ("/home/user", Some(home), "~/"),
+            ("/srv/work", Some(home), "/srv/work"),
+            ("/home/username", Some(home), "/home/username"),
+            ("/srv/work", None, "/srv/work"),
+        ] {
+            assert_eq!(
+                home_relative(Path::new(path), home),
+                expected,
+                "{path} {home:?}"
+            );
+        }
     }
 }

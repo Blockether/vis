@@ -380,17 +380,29 @@ mod tests {
 
     #[test]
     fn versions_and_tags() {
-        assert!(version_valid("0.2.0"));
-        assert!(version_valid("0.2.0-beta.1"));
-        assert!(!version_valid("0.2"));
-        assert!(!version_valid("0.2.0-"));
-        assert!(!version_valid("0..2"));
-        assert_eq!(release_tag("0.2.0").as_deref(), Some("v0.2.0"));
-        assert_eq!(release_tag("v1.10.3").as_deref(), Some("v1.10.3"));
-        assert_eq!(release_tag("dev"), None);
-        assert!(beta_tag_valid(&format!("beta-{C}")));
-        assert!(!beta_tag_valid("beta-0123"));
-        assert!(!beta_tag_valid(&format!("beta-{}", C.to_uppercase())));
+        for (version, expected) in [
+            ("0.2.0", true),
+            ("0.2.0-beta.1", true),
+            ("0.2", false),
+            ("0.2.0-", false),
+            ("0..2", false),
+        ] {
+            assert_eq!(version_valid(version), expected, "{version}");
+        }
+        for (version, expected) in [
+            ("0.2.0", Some("v0.2.0")),
+            ("v1.10.3", Some("v1.10.3")),
+            ("dev", None),
+        ] {
+            assert_eq!(release_tag(version).as_deref(), expected, "{version}");
+        }
+        for (tag, expected) in [
+            (format!("beta-{C}"), true),
+            ("beta-0123".to_owned(), false),
+            (format!("beta-{}", C.to_uppercase()), false),
+        ] {
+            assert_eq!(beta_tag_valid(&tag), expected, "{tag}");
+        }
     }
 
     #[test]
@@ -418,35 +430,39 @@ mod tests {
         let release = plan(Some("0.3.0"), None, Some(Track::Beta)).unwrap();
         assert_eq!(release.track, Track::Release);
         assert_eq!(release.wanted, Wanted::Tag("v0.3.0".to_owned()));
-        assert!(plan(Some(&beta), Some("release"), None).is_err());
-        assert!(plan(Some("v0.3.0"), Some("dev"), None).is_err());
-        assert!(plan(Some("v0.3.0"), Some("release"), None).is_ok());
-        assert!(plan(Some("beta-123"), None, None).is_err());
-        assert!(plan(Some("main"), None, None).is_err());
-        assert!(plan(None, Some("nightly"), None).is_err());
+        for (version, track, accepted) in [
+            (Some(beta.as_str()), Some("release"), false),
+            (Some("v0.3.0"), Some("dev"), false),
+            (Some("v0.3.0"), Some("release"), true),
+            (Some("beta-123"), None, false),
+            (Some("main"), None, false),
+            (None, Some("nightly"), false),
+        ] {
+            assert_eq!(
+                plan(version, track, None).is_ok(),
+                accepted,
+                "{version:?} {track:?}"
+            );
+        }
         assert_eq!(plan_track(None, Some("dev"), Some(Track::Beta)), Track::Dev);
     }
 
     #[test]
     fn switch_identifiers() {
-        assert_eq!(switch("list").unwrap(), Switch::List);
-        assert_eq!(switch("beta").unwrap(), Switch::Track(Track::Beta));
-        assert_eq!(switch("v0.2.0").unwrap(), Switch::Tag("v0.2.0".to_owned()));
-        assert_eq!(
-            switch(&C.to_uppercase()).unwrap(),
-            Switch::Tag(format!("beta-{C}"))
-        );
-        assert_eq!(
-            switch("ABCDEF1").unwrap(),
-            Switch::CommitPrefix("abcdef1".to_owned())
-        );
-        assert_eq!(
-            switch(&format!("beta-{C}")).unwrap(),
-            Switch::Tag(format!("beta-{C}"))
-        );
-        assert!(switch("abc").is_err());
-        assert!(switch("0.2.0").is_err());
-        assert!(switch("main").is_err());
+        let beta = format!("beta-{C}");
+        for (id, expected) in [
+            ("list", Switch::List),
+            ("beta", Switch::Track(Track::Beta)),
+            ("v0.2.0", Switch::Tag("v0.2.0".to_owned())),
+            (&C.to_uppercase(), Switch::Tag(beta.clone())),
+            ("ABCDEF1", Switch::CommitPrefix("abcdef1".to_owned())),
+            (&beta, Switch::Tag(beta.clone())),
+        ] {
+            assert_eq!(switch(id).unwrap(), expected, "{id}");
+        }
+        for id in ["abc", "0.2.0", "main"] {
+            assert!(switch(id).is_err(), "{id}");
+        }
     }
 
     #[test]
@@ -467,12 +483,16 @@ mod tests {
 
     #[test]
     fn components_are_canonical() {
-        assert_eq!(components("web,tui").as_deref(), Some("tui,web"));
-        assert_eq!(components("all").as_deref(), Some("tui,web,desktop"));
-        assert_eq!(components("none").as_deref(), Some("none"));
-        assert_eq!(components("tui,tui").as_deref(), Some("tui"));
-        assert_eq!(components("tui,gui"), None);
-        assert_eq!(components(""), None);
+        for (input, expected) in [
+            ("web,tui", Some("tui,web")),
+            ("all", Some("tui,web,desktop")),
+            ("none", Some("none")),
+            ("tui,tui", Some("tui")),
+            ("tui,gui", None),
+            ("", None),
+        ] {
+            assert_eq!(components(input).as_deref(), expected, "{input:?}");
+        }
         assert!(has_component("tui,web", "web"));
         assert!(!has_component("none", "tui"));
         assert_eq!(with_component("none", "tui"), "tui");
@@ -490,8 +510,12 @@ mod tests {
         let plain = Selection::parse(&format!("0.2.0 {C} beta 2026 bundle=b")).unwrap();
         assert_eq!(plain.rollback, None);
         assert_eq!(plain.stamp.tag(), Some(format!("beta-{C}")));
-        assert!(Selection::parse("0.2.0 c release now bundle=../x").is_none());
-        assert!(Selection::parse("0.2.0 c release bundle=x").is_none());
-        assert!(Selection::parse("").is_none());
+        for line in [
+            "0.2.0 c release now bundle=../x",
+            "0.2.0 c release bundle=x",
+            "",
+        ] {
+            assert!(Selection::parse(line).is_none(), "{line:?}");
+        }
     }
 }

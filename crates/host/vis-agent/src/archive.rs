@@ -898,37 +898,38 @@ mod tests {
     #[test]
     fn damaged_archives_are_refused() {
         let dir = temp("bad");
-        let mut data = gzip(&tar(&entries("z")));
-        let last = data.len() - 5;
-        data[last] ^= 1;
-        let archive = dir.join("a.tar.gz");
-        fs::write(&archive, &data).unwrap();
-        assert!(extract(&archive, &dir.join("out")).is_err());
-        let archive = dir.join("b.tar.gz");
-        fs::write(
-            &archive,
-            gzip(&tar(&[Entry {
-                name: "../x",
+        let mut bad_crc = gzip(&tar(&[Entry {
+            name: "z",
+            data: b"x",
+            executable: false,
+        }]));
+        let last = bad_crc.len() - 5;
+        bad_crc[last] ^= 1;
+        let parent_path = gzip(&tar(&[Entry {
+            name: "../x",
+            data: b"",
+            executable: false,
+        }]));
+        let drive_path = zip(
+            &[Entry {
+                name: "C:/x",
                 data: b"",
                 executable: false,
-            }])),
-        )
-        .unwrap();
-        assert!(extract(&archive, &dir.join("out2")).is_err());
-        let archive = dir.join("c.zip");
-        fs::write(
-            &archive,
-            zip(
-                &[Entry {
-                    name: "C:/x",
-                    data: b"",
-                    executable: false,
-                }],
-                false,
-            ),
-        )
-        .unwrap();
-        assert!(extract(&archive, &dir.join("out3")).is_err());
+            }],
+            false,
+        );
+        for (name, data) in [
+            ("bad-crc.tar.gz", bad_crc),
+            ("parent-path.tar.gz", parent_path),
+            ("drive-path.zip", drive_path),
+        ] {
+            let archive = dir.join(name);
+            fs::write(&archive, data).unwrap();
+            assert!(
+                extract(&archive, &dir.join(format!("out-{name}"))).is_err(),
+                "{name}"
+            );
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 

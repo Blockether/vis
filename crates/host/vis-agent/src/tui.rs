@@ -164,15 +164,9 @@ mod tests {
 
     #[test]
     fn plain_commands_go_to_the_engine() {
-        assert_eq!(
-            launch("sessions list"),
-            Launch::Engine(args("sessions list"))
-        );
-        assert_eq!(launch(""), Launch::Engine(vec![]));
-        assert_eq!(
-            launch("--debug gateway start"),
-            Launch::Engine(args("--debug gateway start"))
-        );
+        for text in ["sessions list", "", "--debug gateway start"] {
+            assert_eq!(launch(text), Launch::Engine(args(text)), "{text:?}");
+        }
     }
 
     #[test]
