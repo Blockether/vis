@@ -745,23 +745,19 @@ fn grant_programs(profile: &mut vis_policy::Profile, programs: &BTreeMap<String,
 }
 
 /// How the worker of a package without loose review runs.
+#[cfg(unix)]
 enum JailMode {
     /// An installed package with the jail off: it runs as the user.
     Off,
     /// An installed package with the jail on, with the session network rules.
-    On(
-        #[cfg_attr(
-            windows,
-            expect(dead_code, reason = "The Windows jail has no network rules.")
-        )]
-        vis_policy::Network,
-    ),
+    On(vis_policy::Network),
     /// A package that nobody installed: jailed, without network.
     Bare,
 }
 
 /// The jail mode of an installed package in this scope. A configuration that
 /// does not read keeps the jail on without network.
+#[cfg(unix)]
 async fn jail_mode(home: &Path, root: Option<&Path>, sources: ConfigSources) -> JailMode {
     let jailed = JailMode::On(vis_policy::Network::default());
     let (Some(home), Ok(root)) = (home.to_str(), root.map(text).transpose()) else {
@@ -823,10 +819,10 @@ struct InstalledLaunch<'a> {
     policy: Policy,
     state_directory: Option<PathBuf>,
     programs: BTreeMap<String, PathBuf>,
-    #[cfg_attr(windows, expect(dead_code, reason = "Only the Unix jail reads it."))]
+    #[cfg(unix)]
     mode: JailMode,
     /// The Vis home of an installed package.
-    #[cfg_attr(windows, expect(dead_code, reason = "Only the Unix jail reads it."))]
+    #[cfg(unix)]
     home: Option<PathBuf>,
 }
 
@@ -904,11 +900,7 @@ async fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_revie
 }
 
 #[cfg(windows)]
-#[expect(
-    clippy::unused_async,
-    reason = "It has the signature of the Unix launch."
-)]
-async fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_review::worker::Launch> {
+fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_review::worker::Launch> {
     let InstalledLaunch {
         resources,
         run,
@@ -1097,13 +1089,17 @@ fn start<'a>(
                 policy,
                 state_directory: state_directory.map(PathBuf::from),
                 programs,
+                #[cfg(unix)]
                 mode: match &vis_home {
                     Some(home) => jail_mode(home, relay_root.as_deref(), sources).await,
                     None => JailMode::Bare,
                 },
+                #[cfg(unix)]
                 home: vis_home.clone(),
-            })
-            .await?;
+            });
+            #[cfg(unix)]
+            let launcher = launcher.await;
+            let launcher = launcher?;
             let launcher = Arc::new(launcher);
             let descriptor = runtime.descriptor().clone();
             let mut peer =
