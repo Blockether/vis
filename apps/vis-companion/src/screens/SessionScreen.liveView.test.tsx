@@ -128,7 +128,9 @@ it('opens a session app from the session menu', async () => {
     subscriptions: { subscribeConnection: connected },
   });
   fireEvent.click(await screen.findByRole('button', { name: /^Session actions/ }));
-  fireEvent.click(await screen.findByRole('button', { name: /^Review shortcuts/ }));
+  const app = await screen.findByRole('button', { name: /^Review shortcuts/ });
+  expect(screen.queryByRole('button', { name: /^Open artifacts/ })).toBeNull();
+  fireEvent.click(app);
   expect(await screen.findByRole('button', { name: 'Split' })).toBeInTheDocument();
 });
 
