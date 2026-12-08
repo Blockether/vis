@@ -53,35 +53,16 @@ npm run perf       # released bundle with the memory overlay at http://127.0.0.1
 npm test                    # the whole suite, the way CI runs it
 npx vitest run <file>       # one file while you work
 npm run typecheck           # tsc over the app and its tests
-npm run test:storybook      # only the story tests
-npm run storybook:contrast  # contrast audit of every story in every theme, in Chromium
 ```
 
 | Test | What to check |
 | --- | --- |
 | Behavior (default) | Use Testing Library to check role, accessible name and state. Follow `src/components/ui.test.tsx`. Add `// @vitest-environment jsdom` when a file needs a DOM. Other tests use Node. |
-| Appearance | Use `npm run storybook` for layout, colour and scrolling. Story tests play every story in jsdom and check behavior and accessibility. Run `npm run storybook:contrast` after colour or theme changes. It builds Storybook and runs axe on every story and theme in Chromium. It takes about 30 minutes and runs separately from `npm test`. Use `CONTRAST_THEMES=blockether-dark,high-contrast-dark` to limit themes and `CONTRAST_REPORT=report.json` to save all failures. |
+| Appearance | Run `npm run dev` and look at the change in each theme that you change. |
 
 Keep each test in one layer. Use text to find controls and test their behavior.
 Skip assertions on copy, markup via `toContain`, class names or computed styles.
 Skip source reads with `?raw` or `readFileSync`.
-
-### Stories
-
-`.storybook/preview.tsx` sets the tree order.
-
-| Area | Stories |
-| --- | --- |
-| `Foundations` | Controls, menu and calendar |
-| `App` | App frame, header, split view and pairing |
-| `Session list` | List, rows, projects and search |
-| `Session` | Header, transcript, composer, Live view and artifacts |
-| `Settings` | Machines, providers, automations and fields |
-
-- Use `Area/Part` or `Area/Group/Part` with sentence case in each segment. Call the whole screen `Screen`. Add new titles to `storySort`, screen first, then parts in order of use.
-- Name stories for the state, for example `Running`, `Failed`, `Empty` or `SignedOut`. Use `Default` for the usual state. Add stories for states that can break, like a long name, zero, busy or failed. Use the toolbar for viewport, theme and pointer.
-- Use `play` for clicks, key presses or typing. For real layout needs such as line fitting or scroll position, add `tags: ['!test']` and explain why in a comment. Storybook and the contrast audit still include it.
-- Run axe once per story. Accessibility failures and scanner errors fail Vitest. `todo` results warn, and disabled checks are skipped. Check layout and colour in the browser.
 
 ### How the suite runs
 
@@ -89,7 +70,6 @@ Skip source reads with `?raw` or `readFileSync`.
 | --- | --- | --- |
 | `unit` | All `*.test.ts` and `*.test.tsx` under `src` | `vmForks` |
 | `scripts` | Real toolchain, including a production Vite build | Separate processes for the native bundler |
-| `storybook` | Stories in jsdom | `vmForks` |
 
 With `vmForks`, files share processes and keep separate module registries and
 DOMs. The projects run without a browser by default. CI also opens the

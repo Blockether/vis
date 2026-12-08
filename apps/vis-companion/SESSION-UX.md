@@ -1,6 +1,6 @@
 # Starting work: machine, project, draft
 
-Review session controls with `npm run storybook` and the full flow with `npm run dev`.
+Review session controls and the full flow with `npm run dev`.
 
 ## Machine, project and session actions
 

@@ -24,8 +24,8 @@ import { Worker, isMainThread, parentPort } from 'node:worker_threads';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const BASELINE = path.join(import.meta.dirname, 'react-compiler-skips.json');
 const SKIP_SEVERITIES = new Set(['Todo', 'Hint']);
-// Tests and stories never ship, so their skips cost nothing.
-const UNSHIPPED = /\.(test|stories)\.tsx?$/;
+// Tests never ship, so their skips cost nothing.
+const UNSHIPPED = /\.test\.tsx?$/;
 
 /** Diagnostics collected across every file, in discovery order. */
 const failures = [];

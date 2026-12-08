@@ -23,12 +23,6 @@
  *    wears it as `aria-label`, and a state is `aria-pressed` / `aria-expanded` /
  *    `aria-current` — never a colour alone, which a screen reader cannot see and
  *    a colour-blind reader cannot tell apart.
- * 6. A STORY SHOWS A STATE THAT CAN BREAK. Draw a new control once in
- *    `ui.stories.tsx`. A component that needs data gets one story file beside
- *    it, with its data in `dev/story-data.ts`. Add a story only for a new state,
- *    such as a long name, zero, busy or failed. Do not add a story for a
- *    viewport, a theme or a pointer: the toolbar switches those. The suite tests
- *    behaviour; the gallery is where people LOOK at the design.
  */
 import {
   createContext,

@@ -47,7 +47,7 @@ async function lintFile(file) {
 
 const files = [];
 for await (const entry of glob('src/**/*.{ts,tsx}', { cwd: ROOT })) {
-  if (!/\.(test|stories)\.tsx?$/.test(entry) && !entry.endsWith('.d.ts')) files.push(path.join(ROOT, entry));
+  if (!/\.test\.tsx?$/.test(entry) && !entry.endsWith('.d.ts')) files.push(path.join(ROOT, entry));
 }
 files.sort();
 await Promise.all(files.map(lintFile));

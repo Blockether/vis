@@ -3,7 +3,6 @@ target/
 /dist/
 node_modules/
 *.tsbuildinfo
-storybook-static/
 coverage/
 .wrangler/
 .cache/

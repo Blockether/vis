@@ -82,6 +82,6 @@ if (typeof document !== 'undefined') {
   afterEach(cleanup);
   // A whole screen on a busy machine can take longer than Testing Library's
   // one-second default to settle, so every `findBy*` and `waitFor` waits five
-  // seconds, as the story plays do (`.storybook/preview.tsx`).
+  // seconds.
   configure({ asyncUtilTimeout: 5_000 });
 }

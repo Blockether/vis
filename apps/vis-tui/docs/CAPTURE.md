@@ -33,8 +33,8 @@ done
 | `shell-activity.png` | Rows closed |
 | `shell-activity-open.png` | Details open |
 
-For each changed theme, attach both PNGs and the Companion `Session/Activity`
-Storybook image.
+For each changed theme, attach both PNGs and a Companion picture of the same
+Activity (`npm run dev`).
 
 ## Capture the full terminal for the manual
 

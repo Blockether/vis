@@ -2,9 +2,9 @@ export default {
   supplyChain: { enabled: false },
   ignore: {
     files: [
-      'dist*/**', 'android/**', 'ios/**', 'native/**', 'storybook-static/**',
+      'dist*/**', 'android/**', 'ios/**', 'native/**',
       'coverage/**', 'build/**', 'target/**', 'graphify-out/**',
-      'scripts/**', 'src/dev/**', 'src/**/*.test.*', 'src/**/*.stories.*',
+      'scripts/**', 'src/dev/**', 'src/**/*.test.*',
     ],
     overrides: [
       // The gateway supplies the authorization URL. Vis checks its redirect and state.

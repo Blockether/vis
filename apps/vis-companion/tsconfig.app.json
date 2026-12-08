@@ -12,6 +12,8 @@
     "moduleDetection": "force",
     "noEmit": true,
     "jsx": "react-jsx",
+    // Tests and the test harness use Node modules such as `node:util`.
+    "types": ["node"],
 
     "strict": true,
     "noUnusedLocals": true,
@@ -24,7 +26,5 @@
     // (`src/lib/human-input.fixture.json`).
     "resolveJsonModule": true
   },
-  // `.storybook/*` is app-side TSX: it imports the app's components, its
-  // stylesheet and its theme catalog, so `npm run typecheck` owns it too.
-  "include": ["src", ".storybook"]
+  "include": ["src"]
 }

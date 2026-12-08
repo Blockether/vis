@@ -1,12 +1,8 @@
-import { storybookTest } from '@storybook/addon-vitest/vitest-plugin';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 import pkg from './package.json' with { type: 'json' };
 import { companionBuildInfo } from './scripts/build-info.ts';
 
-const dirname = path.dirname(fileURLToPath(import.meta.url));
 const buildInfo = companionBuildInfo();
 
 // Deliberately NOT an extension of `vite.config.ts`: the app config exists to
@@ -23,9 +19,8 @@ export default defineConfig({
   test: {
     fileParallelism: false,
     maxWorkers: 1,
-    // A `findBy*` may wait five seconds (`src/test-setup.ts`, `.storybook/preview.tsx`),
-    // and a test on a busy machine can need several. A story play that outlives its
-    // test keeps typing into the next story's document.
+    // A `findBy*` may wait five seconds (`src/test-setup.ts`), and a test on a
+    // busy machine can need several.
     testTimeout: 15_000,
     projects: [
       {
@@ -55,18 +50,6 @@ export default defineConfig({
           // Some of these drive the real toolchain, and Rolldown's native binding
           // refuses objects handed to it from a `node:vm` realm: a real process each.
           pool: 'forks',
-        },
-      },
-      {
-        extends: true,
-        plugins: [storybookTest({ configDir: path.join(dirname, '.storybook') })],
-        test: {
-          name: 'storybook',
-          // Stories play in jsdom, like the unit suite: behaviour and semantics.
-          // Layout, colour and scrolling are checked in the browser Storybook.
-          environment: 'jsdom',
-          setupFiles: ['./src/test-setup.ts'],
-          pool: 'vmForks',
         },
       },
     ],

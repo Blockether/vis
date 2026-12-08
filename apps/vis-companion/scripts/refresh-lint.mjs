@@ -16,7 +16,7 @@ import process from 'node:process';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const BASELINE = path.join(import.meta.dirname, 'refresh-lint-baseline.json');
 // Test helpers never load in the dev page.
-const SKIP = /\.(test|stories)\.tsx$|harness\.tsx$|(^|\/)test-[^/]*\.tsx$/;
+const SKIP = /\.test\.tsx$|harness\.tsx$|(^|\/)test-[^/]*\.tsx$/;
 const PASCAL = /^[A-Z][a-z0-9]/;
 const PRIMITIVE = /^(-?\d[\d_.e]*|'[^'\n]*'|"[^"\n]*"|`[^`$]*`|true|false|null|undefined)\s*(as const\s*)?;/;
 const COMPONENT = /^(memo|forwardRef|lazy|React\.memo|React\.forwardRef)\s*[(<]|^(async\s*)?\(|^(async\s+)?function\b/;

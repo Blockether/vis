@@ -4,8 +4,7 @@
 // accessibility tree — name, role, state — the way a screen reader or a user sees
 // it, never by matching class strings in markup or source text.
 //
-// What a control LOOKS like is not asserted here. It is drawn from the shipped
-// component by Storybook (`ui.stories.tsx`) and looked at. Rules about the SOURCE
+// What a control LOOKS like is not asserted here: look at it in the app. Rules about the SOURCE
 // (the closed vocabulary, corner and shadow rungs, named ways out) are review
 // rules in the header of `ui.tsx`, not tests.
 import { act, fireEvent, render, screen } from '@testing-library/react';
