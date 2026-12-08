@@ -155,6 +155,9 @@ def main():
     parser.add_argument("--manual", type=Path, help="A manual from `xtask manual`; check the guides.")
     args = parser.parse_args()
     args.binary = args.binary.resolve(strict=True)
+    # The gateway starts in a temporary folder, so a relative path would name nothing there.
+    args.packages = args.packages and args.packages.resolve(strict=True)
+    args.resources = args.resources and args.resources.resolve(strict=True)
     tool = [None]
     with tempfile.TemporaryDirectory(prefix="vg-builtins-") as temp, LIVE["provider"](chat=slow_model(tool)) as port:
         # A session needs a provider. The block itself makes no model call.
