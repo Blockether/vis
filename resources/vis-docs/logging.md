@@ -1,6 +1,6 @@
 # Logs and diagnostics
 
-Vis logs startup errors, command output, and worker diagnostics under
+Vis logs startup errors and worker diagnostics under
 `~/.vis/logs/YYYY-MM-DD/` on the machine that runs the process. Use the UTC start date.
 
 ## Find the right file
@@ -11,7 +11,6 @@ Paths below start in the dated folder. Parts in angle brackets vary by run.
 | What you need | Path | Format |
 | --- | --- | --- |
 | Output of a managed gateway start, startup failures included | `gateway-boot-<database-hash>-<time>-<PID>.log` | Text |
-| The stdout and stderr of a Bash command | `shell/<session>/<id>.log` | Text |
 | Model call retries and fallbacks of a session, with the provider error | `routing/<session>.jsonl` | JSON Lines |
 | Startup output and errors of a session worker | `runtime-<id>/worker.log` | Text |
 | Standard output of a session worker | `runtime-<id>/worker-stdout.log` | Text |
@@ -21,6 +20,7 @@ Paths below start in the dated folder. Parts in angle brackets vary by run.
 | Other logs | Where to look |
 | --- | --- |
 | Terminal client | `~/.vis/logs/tui/tui-<time>-pid<PID>.log` on the client |
+| Bash stdout and stderr | `~/.vis/tool-output/YYYY-MM-DD/shell/<session>/<id>.log` |
 | Bash after midnight or a restart | `log_path` in the Bash result |
 | Worker hang | Path in the hang warning |
 | Foreground gateway | Redirect standard error to save it |
@@ -31,7 +31,7 @@ For rate limits, rejected credentials, HTTP errors, or closed streams, open the 
 error card for the provider, HTTP status, and request ID. Give the ID to provider support.
 
 The agent gets the same details with `read_session()`. `failures` and `diagnosis` summarize
-failed steps. `read_session(view="logs")` lists and pages through Bash and routing logs.
+failed steps. `read_session(view="logs")` lists and pages through Bash, runtime, and routing logs.
 [Inspect a session](sessions-api.md#inspect-the-record-of-a-session).
 
 ## Hang reports
@@ -72,12 +72,12 @@ Set limits before gateway startup. `0` disables a limit.
 
 ## Full tool output
 
-The live turn and saved transcript show the same shortened `stdout`, with no full-output card.
+The live turn and saved transcript show the same shortened `stdout`.
 Ask the agent to read the execution log for more. The gateway stores the full result under
 `~/.vis/tool-output/` if it is at most 64 MiB. Inline `stdout` is at most 64 KiB, including
-its omission marker. There is no separate preview field.
+its omission marker.
 
-Bash writes to the same execution log tree. Its `out` field is at most 64 KiB; `.logs()` reads
+Bash writes to the same execution log tree. Its `out` field is at most 64 KiB. `.logs()` reads
 more from that task's original log. Use `read_session(view="logs")` to page through retained
 Bash and runtime logs.
 
