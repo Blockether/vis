@@ -616,6 +616,23 @@ fn finish(
     fs::remove_dir_all(txn)
 }
 
+/// Move an installed snapshot to `.<version>.old-source`, or `-2` to `-100`. The
+/// files stay: a reinstall of a changed local source never deletes them.
+fn retire_snapshot(container: &Path, version: &str) -> io::Result<PathBuf> {
+    let target = (1..=100)
+        .map(|index| {
+            container.join(if index == 1 {
+                format!(".{version}.old-source")
+            } else {
+                format!(".{version}.old-source-{index}")
+            })
+        })
+        .find(|path| path.symlink_metadata().is_err())
+        .ok_or_else(|| bad("Remove old .old-source folders first."))?;
+    fs::rename(container.join(version), &target)?;
+    Ok(target)
+}
+
 fn point(container: &Path, txn: &Path, name: &str, target: Option<&str>) -> io::Result<()> {
     let existing = pointer(container, name)?;
     let path = container.join(name);
@@ -1088,7 +1105,9 @@ impl InstallHost<'_> {
         } else {
             owner.as_deref()
         };
+        // A local source can change at the same version, so it is prepared again.
         if previous.as_deref() == Some(version)
+            && mode != "source"
             && let Ok(mut receipt) = approval::verify(self.catalog, &identity, &snapshot)
         {
             if document(&snapshot.join("vis-extension.json"), 128 * 1024)? != declaration {
@@ -1313,9 +1332,15 @@ impl InstallHost<'_> {
                 write(&prepared_root.join("prepared.json"), &prepared)?;
                 let digest = tree_digest(&prepared_root)?;
                 if existing && tree_digest(&snapshot)? != digest {
-                    return Err(bad(
-                        "The installed snapshot differs from the reviewed package. Install an approved new version.",
-                    ));
+                    if mode != "source" {
+                        return Err(bad(
+                            "The installed snapshot differs from the reviewed package. Install an approved new version.",
+                        ));
+                    }
+                    // The local source changed at the same version. Keep the old
+                    // snapshot under a hidden name and use the new one.
+                    retire_snapshot(&container, version)?;
+                    fs::rename(&prepared_root, &snapshot)?;
                 }
                 (digest, artifact)
             };

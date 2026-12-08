@@ -66,6 +66,18 @@ def check(host, args, session_root, state, tool):
     assert "The probe refused the block." in refused["result"], refused
     assert [row["phase"] for row in journal(state)] == ["before", "after", "before"], journal(state)
 
+    # A reinstall of a changed local source at the same version uses the new files.
+    code = source / "extension.py"
+    code.write_text(code.read_text().replace('"phase": "before",', '"phase": "before", "edition": 2,'))
+    again = subprocess.run([str(args.binary), "--runtime", runtime_id, "extension", "install",
+                            str(source), "--trust", "--project"], cwd=session_root,
+                           env=host.env, capture_output=True, text=True, timeout=120)
+    assert again.returncode == 0, (again.returncode, again.stdout, again.stderr)
+    report = host.send("/v1/extensions/reload", {"scope": "session", "target_id": sid}, timeout=60)
+    assert report["loaded"] == 1 and report["failed"] == 0, report
+    host.send(f"/v1/sessions/{sid}/run", {"code": "print(1)"}, timeout=120)
+    assert journal(state)[-2].get("edition") == 2, journal(state)
+
     rows = host.send("/v1/runtimes")["runtimes"]
     tool[0] = next(row["tool_name"] for row in rows if row["id"] == runtime_id)
     turns = f"/v1/sessions/{sid}/turns"
