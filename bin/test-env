@@ -9,6 +9,7 @@ command=${1:-}
 case "$command" in
     stage) run tools/testenv/stage.py "$@" ;;
     stage-models) run tools/testenv/local_assets.py "$@" ;;
+    older-lock) run tools/testenv/older_lock.py "$@" ;;
     provider) run tools/testenv/provider.py "$@" ;;
     e2e)
         # Run one end-to-end check from tools/e2e, for example: bin/test-env e2e builtins.py ARGS
@@ -32,5 +33,5 @@ case "$command" in
         mv "$out.part" "$out"
         echo "$out"
         ;;
-    *) echo "Usage: bin/test-env stage|stage-docs|stage-models|provider|e2e [ARGS]" >&2; exit 2 ;;
+    *) echo "Usage: bin/test-env stage|stage-docs|stage-models|older-lock|provider|e2e [ARGS]" >&2; exit 2 ;;
 esac

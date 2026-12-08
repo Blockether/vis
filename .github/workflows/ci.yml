@@ -310,6 +310,22 @@ jobs:
             bin/test-env e2e extensions.py --sdk-bash --binary "target/release/$edition" \
               --runtime "$package" --resources "$jail"
           done
+      - name: Keep an approval across a runtime version
+        run: |
+          jail="$RUNNER_TEMP/vis-linux-jail"
+          older="$RUNNER_TEMP/vis-older-runtime"
+          # Build the previous pin of the session package from the lock history.
+          git fetch -q --deepen=500 origin "$GITHUB_SHA" || git fetch -q --unshallow origin
+          runtime=$(jq -r .runtime contract/engine/resources/META-INF/vis/distribution.json)
+          # bin/stage-linux-jail-test stages the session package from this repository.
+          repository=$(sed -n 's/.*--repository \([^ ]*\).*/\1/p' bin/stage-linux-jail-test)
+          bin/test-env older-lock --repository "$repository" > "$RUNNER_TEMP/older.lock"
+          bin/stage-runtime-packages "$older" --lock "$RUNNER_TEMP/older.lock" --repository "$repository"
+          previous=$(dirname "$(ls "$older/runtimes/$runtime"/*/vis-runtime.json)")
+          for edition in vis-micro vis; do
+            bin/test-env e2e extension-runtime-bump.py --binary "target/release/$edition" \
+              --packages "$jail/runtimes" --resources "$jail" --older "$previous"
+          done
       - name: Time the gateway against the regression limits
         run: |
           jail="$RUNNER_TEMP/vis-linux-jail"
