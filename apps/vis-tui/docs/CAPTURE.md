@@ -33,9 +33,6 @@ done
 | `shell-activity.png` | Rows closed |
 | `shell-activity-open.png` | Details open |
 
-For each changed theme, attach both PNGs and a Companion picture of the same
-Activity (`npm run dev`).
-
 ## Capture the full terminal for the manual
 
 Replay with a fixed clock in a fresh directory to capture the Rust client's cells.
