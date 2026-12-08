@@ -40,6 +40,8 @@ use std::{
 
 const MAX_OUTPUT: usize = 8 * 1024 * 1024;
 const MAX_OUTPUT_FRAMES: usize = 2048;
+const MAX_FRAME_BURST: u32 = 4096;
+const FRAME_WINDOW: Duration = Duration::from_secs(10);
 const CALL_DEPTH: usize = 16;
 const MAX_ID: u64 = 9_007_199_254_740_991;
 const START: Duration = Duration::from_secs(10);
@@ -369,6 +371,7 @@ struct Active {
     park: Option<Park>,
     cancel: CallbackCancel,
     frames: u32,
+    frame_window: Instant,
     callbacks: u8,
     stdout: String,
     output_bytes: usize,
@@ -633,6 +636,7 @@ impl Live {
                     park: None,
                     cancel: CallbackCancel::new(),
                     frames: 0,
+                    frame_window: now,
                     callbacks: 0,
                     stdout: String::new(),
                     output_bytes: 0,
@@ -659,6 +663,7 @@ impl Live {
                     park: None,
                     cancel: CallbackCancel::new(),
                     frames: 0,
+                    frame_window: now,
                     callbacks: 0,
                     stdout: String::new(),
                     output_bytes: 0,
@@ -813,9 +818,19 @@ impl Live {
     fn frame(self: &Arc<Self>, frame: Value) -> Result<(), Fault> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(active) = state.active.as_mut() {
+            // A session can poll Council tasks throughout a long evaluation.
+            let now = Instant::now();
+            if self.role == Role::Session && now.duration_since(active.frame_window) >= FRAME_WINDOW
+            {
+                active.frame_window = now;
+                active.frames = 0;
+            }
             active.frames += 1;
-            if active.frames > 4096 {
-                return Err(protocol());
+            if active.frames > MAX_FRAME_BURST {
+                return Err(fault(
+                    "runtime-frame-limit",
+                    "The runtime worker exceeded its frame limit.",
+                ));
             }
         }
         let mut row = match frame {
@@ -1740,6 +1755,40 @@ mod tests {
     }
 
     #[test]
+    fn council_task_polls_can_outlive_the_first_frame_window() {
+        let (live, mut guest, calls) = socket_pair();
+        handshake(&live, &mut guest);
+        let eval = request(&live, eval());
+        let id = wire_read(&mut guest)["id"].clone();
+        let service = "session.council_task_operation";
+        {
+            let mut state = live.state.lock().unwrap();
+            state.bound.insert(service.into());
+            let active = state.active.as_mut().unwrap();
+            active.frames = MAX_FRAME_BURST;
+            active.frame_window = Instant::now() - FRAME_WINDOW;
+        }
+        wire_send(&mut guest, json!({"id":1,"op":"host_call","call":"block-1",
+            "service":service,"payload":{"operation":"await","requests":[]}}));
+        assert_eq!(wire_read(&mut guest), json!({"id":1,"value":42}));
+        assert_eq!(calls.try_recv().unwrap(), service);
+        wire_send(&mut guest, json!({"id":id,"value":{"stdout":"done","settled":true}}));
+        assert_eq!(eval.join().unwrap().unwrap()["stdout"], "done");
+        live.close(stopped());
+    }
+
+    #[test]
+    fn a_burst_of_frames_still_stops_the_session() {
+        let (live, mut guest, _) = socket_pair();
+        handshake(&live, &mut guest);
+        let eval = request(&live, eval());
+        let id = wire_read(&mut guest)["id"].clone();
+        live.state.lock().unwrap().active.as_mut().unwrap().frames = MAX_FRAME_BURST;
+        wire_send(&mut guest, json!({"id":id,"value":{"stdout":"","settled":true}}));
+        assert_eq!(eval.join().unwrap().unwrap_err().code, "runtime-frame-limit");
+    }
+
+    #[test]
     fn nested_call_admission_needs_the_suspended_parent() {
         let parent = CallId("parent".into());
         let call = Call {
@@ -1757,6 +1806,7 @@ mod tests {
                 park: None,
                 cancel: CallbackCancel::new(),
                 frames: 0,
+                frame_window: Instant::now(),
                 callbacks: 0,
                 stdout: String::new(),
                 output_bytes: 0,
