@@ -70,7 +70,7 @@ Read `session["utilization"]` for the exact count and budgets. Programs can use 
 | `model_input_limit` | Hard input limit per request |
 | `hint` | Fold reminder from 75% of the soft budget. From 90%, asks for a fold before the next answer. Above 100%, a fold is required while usage stays high. |
 
-Vis rounds the model's count in steps of one twentieth of the soft budget, at least 1,000 tokens. It updates the count only when input changes by a step. If past turns remain after the opening run of folded turns, the hint supplies a key for all the remaining past turns. Folding over a fold replaces its gist.
+When work can be folded, the reminder gives a runtime call with a concrete key for settled work. It skips earlier folds so their summaries survive. Supply the facts to keep as the gist.
 
 | Model | Soft budget |
 |---|---|
