@@ -12,13 +12,27 @@ pub(super) fn get(store: &NativeStore, id: String) -> StoreFuture<'_, Option<Val
     store.call(move |w| optional(w.db.agent_info(&id)?))
 }
 
+pub(super) fn display_rows(db: &dyn db::Store, agents: Vec<db::Agent>) -> db::Result<Vec<Value>> {
+    let ids = agents
+        .iter()
+        .map(|a| a.session_id.clone())
+        .collect::<Vec<_>>();
+    let mut notes = db.agent_latest_notes(&ids)?;
+    agents
+        .into_iter()
+        .map(|agent| {
+            let note = notes.remove(&agent.session_id);
+            let mut row = serde_json::to_value(agent)?;
+            if let Some(note) = note {
+                row["note"] = note.into();
+            }
+            Ok(row)
+        })
+        .collect()
+}
+
 pub(super) fn list(store: &NativeStore, leader: String) -> StoreFuture<'_, Vec<Value>> {
-    store.call(move |w| {
-        w.db.agent_list(Some(&leader))?
-            .into_iter()
-            .map(|a| Ok(serde_json::to_value(a)?))
-            .collect()
-    })
+    store.call(move |w| display_rows(&*w.db, w.db.agent_list(Some(&leader))?))
 }
 
 /// The stored clock of each team of `leader`, in the `team_clock` wire shape.

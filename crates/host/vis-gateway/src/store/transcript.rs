@@ -33,20 +33,27 @@ pub(super) fn load(
         },
     )?;
     let mut by_turn = BTreeMap::<String, Vec<Value>>::new();
-    for mut agent in db.agent_list(Some(sid))? {
-        // A row without `turn_ids` worked only in the turn that started it.
+    let mut agents = db.agent_list(Some(sid))?;
+    agents.retain_mut(|agent| {
+        // A row without turn_ids worked only in the turn that started it.
         if agent.turn_ids.is_empty() {
             agent.turn_ids.push(agent.team_id.clone());
         }
-        let agent_ids = agent.turn_ids.clone();
-        let mut row = serde_json::to_value(agent)?;
+        agent.turn_ids.iter().any(|id| turns.contains_key(id))
+    });
+    for mut row in super::agents::display_rows(db, agents)? {
         if let Some(fields) = row.as_object_mut() {
             fields.remove("spawn_key");
             fields.remove("spawn_fingerprint");
         }
+        let agent_ids = row["turn_ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str);
         for id in agent_ids {
-            if turns.contains_key(&id) {
-                by_turn.entry(id).or_default().push(row.clone());
+            if turns.contains_key(id) {
+                by_turn.entry(id.to_owned()).or_default().push(row.clone());
             }
         }
     }

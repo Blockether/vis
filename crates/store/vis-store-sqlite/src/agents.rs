@@ -257,6 +257,31 @@ impl AgentStore for SqliteStore {
         self.read(|db| rows(db, sql::AGENT_LIST, [leader], agent_row))
     }
 
+    fn agent_latest_notes(
+        &self,
+        children: &[String],
+    ) -> vis_store::Result<BTreeMap<String, String>> {
+        if children.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let ids = serde_json::to_string(children)?;
+        self.read(|db| {
+            let notes = rows(db, "SELECT a.session_id, (
+                    SELECT substr(trim(vis_text(i.llm_assistant_prose),char(9,10,11,12,13,32)),1,300)
+                    FROM session_turn_iteration i WHERE i.session_turn_state_id=(
+                        SELECT t.id FROM session_state s
+                        JOIN session_turn_soul q ON q.session_state_id=s.id
+                        JOIN session_turn_state t ON t.session_turn_soul_id=q.id
+                        WHERE s.session_soul_id=a.session_id AND q.position>max(a.inherited_turns,a.resumed_turns)
+                        ORDER BY s.version DESC,q.position DESC,t.version DESC LIMIT 1)
+                    AND i.llm_assistant_prose IS NOT NULL AND trim(vis_text(i.llm_assistant_prose),char(9,10,11,12,13,32))<>''
+                    ORDER BY i.position DESC LIMIT 1)
+                FROM session_agent a WHERE a.session_id IN (SELECT value FROM json_each(?1))",
+                [ids], |r| Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?)))?;
+            Ok(notes.into_iter().filter_map(|(id,note)|Some((id,note?))).collect())
+        })
+    }
+
     fn team_clocks(&self, leader: &str) -> vis_store::Result<BTreeMap<String, TeamClock>> {
         self.read(|db| team_clocks(db, leader))
     }
@@ -496,6 +521,36 @@ mod tests {
             Ok(())
         }).unwrap();
         (db, leader, child, other)
+    }
+
+    #[test]
+    fn latest_progress_note_skips_empty_steps_and_previous_attempts() {
+        let (db, _, child, _) = sessions();
+        let turn = db
+            .turn_create(&crate::NewTurn {
+                session_id: child.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+        for prose in [" Inspecting the worker. ", "\n\t"] {
+            db.iteration_append(&crate::NewIteration {
+                turn_id: turn.clone(),
+                assistant_prose: Some(prose.into()),
+                ..Default::default()
+            })
+            .unwrap();
+        }
+        let notes = || db.agent_latest_notes(std::slice::from_ref(&child)).unwrap();
+        assert_eq!(notes()[&child], "Inspecting the worker.");
+        db.agent_update(
+            &child,
+            &AgentPatch {
+                resumed_turns: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(notes().is_empty());
     }
 
     #[test]

@@ -211,6 +211,7 @@ pub trait UsageStore {
 pub trait AgentStore {
     fn agent_info(&self, sid: &str) -> Result<Option<Agent>>;
     fn agent_list(&self, leader: Option<&str>) -> Result<Vec<Agent>>;
+    fn agent_latest_notes(&self, children: &[String]) -> Result<BTreeMap<String, String>>;
     fn team_clocks(&self, leader: &str) -> Result<BTreeMap<String, TeamClock>>;
     fn agent_checkpoint(&self, sid: &str) -> Result<Option<Value>>;
     fn agent_update(&self, sid: &str, patch: &AgentPatch) -> Result<Option<Agent>>;

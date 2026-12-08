@@ -2026,7 +2026,12 @@ impl driver::Policy for TurnPolicy {
         });
         self.budget.set(counts);
         if charged {
-            self.claimed.set(true);
+            if !self.claimed.replace(true)
+                && let (Some(gw), Some(row)) = (self.host.gateway(), row.as_ref())
+                && let Err(error) = agents::child_started(&gw, row).await
+            {
+                eprintln!("Cannot publish the child start: {error:?}");
+            }
             self.handoff.set(false);
             self.exhausted.set(false);
             return true;

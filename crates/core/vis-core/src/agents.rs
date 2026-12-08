@@ -95,7 +95,17 @@ struct Watch {
 }
 
 #[derive(Debug, Default)]
+struct ChildProgress {
+    leader: String,
+    team: Value,
+    note: Option<String>,
+    activity: Option<String>,
+    last_full: u64,
+}
+
+#[derive(Debug, Default)]
 pub struct Team {
+    progress: RefCell<BTreeMap<String, ChildProgress>>,
     epoch: RefCell<Option<String>>,
     sequence: Cell<i64>,
     requests: RefCell<BTreeMap<String, OpenRequest>>,
@@ -827,10 +837,43 @@ async fn changed_row(gw: &Gateway, row: &Value) -> Result<(), ApiError> {
     let leader = needed(row, "leader_id")?;
     let rows = gw.services().store.agent_list(leader.into()).await?;
     let count = rows.iter().filter(|r| active(&r["status"])).count();
+    // Starting the worker can claim the first step before spawn returns.
+    let row = rows
+        .iter()
+        .find(|r| r["session_id"] == row["session_id"])
+        .unwrap_or(row);
     let child = agent_view(gw, row).await?;
+    let turns = leader_turns(row);
+    let clocks: Vec<_> = gw
+        .services()
+        .store
+        .team_clocks(leader.into())
+        .await?
+        .into_iter()
+        .filter(|c| {
+            turns
+                .as_array()
+                .is_some_and(|ids| ids.contains(&c["turn_id"]))
+        })
+        .collect();
+    let summary = json!({"active":count,"total":rows.len()});
+    let sid = needed(row, "session_id")?;
+    {
+        let mut children = gw.team().progress.borrow_mut();
+        if terminal(&row["status"]) {
+            children.remove(sid);
+        }
+        for child in children.values_mut().filter(|child| child.leader == leader) {
+            child.team = summary.clone();
+        }
+        if let Some(child) = children.get_mut(sid) {
+            child.last_full = gw.ports().clock.monotonic_ms();
+        }
+    }
     let fields = Map::from_iter([
-        ("team".into(), json!({"active":count,"total":rows.len()})),
+        ("team".into(), summary),
         ("agents".into(), json!([child])),
+        ("team_clocks".into(), json!(clocks)),
     ]);
     gw.services()
         .events
@@ -839,6 +882,124 @@ async fn changed_row(gw: &Gateway, row: &Value) -> Result<(), ApiError> {
             vis_events::Kind::SessionTeamUpdated,
             gw.ports().clock.wall_ms(),
             fields,
+            false,
+        )
+        .await
+}
+
+/// Claiming the first iteration changes the persisted status and starts the clock.
+pub async fn child_started(gw: &Gateway, row: &Value) -> Result<(), ApiError> {
+    let sid = needed(row, "session_id")?;
+    gw.team().progress.borrow_mut().insert(
+        sid.into(),
+        ChildProgress {
+            leader: needed(row, "leader_id")?.into(),
+            ..ChildProgress::default()
+        },
+    );
+    changed_row(gw, row).await
+}
+
+pub fn progress_field(
+    kind: vis_events::Kind,
+    fields: &Map<String, Value>,
+) -> Option<(&'static str, String)> {
+    use vis_events::Kind;
+    let (key, text) = match kind {
+        // The driver publishes accepted progress prose in one delta before running its code.
+        Kind::ContentBlockDelta
+            if fields
+                .get("block_id")?
+                .as_str()?
+                .rsplit_once(':')?
+                .0
+                .ends_with(":assistant-prose")
+                && fields.get("offset")?.as_u64()? == 0 =>
+        {
+            ("note", fields.get("text")?.as_str()?.trim().to_owned())
+        }
+        Kind::IterationCompleted => (
+            "note",
+            fields.get("assistant_prose")?.as_str()?.trim().to_owned(),
+        ),
+        Kind::BlockActivity | Kind::BlockOutput => {
+            let rows = fields.get("activity")?.get("rows")?.as_array()?;
+            let row = rows
+                .iter()
+                .rev()
+                .find(|r| r["state"] == "running")
+                .or(rows.last())?;
+            let view = &row["presentation"];
+            let line = ["headline", "summary"]
+                .iter()
+                .filter_map(|k| view[*k].as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            ("activity", line)
+        }
+        _ => return None,
+    };
+    (!text.is_empty()).then(|| (key, text.chars().take(300).collect()))
+}
+
+impl Team {
+    pub fn tracks_progress(&self, sid: &str) -> bool {
+        self.progress.borrow().contains_key(sid)
+    }
+}
+
+/// Keep each child's current hint available to both subscribers and a new attach.
+pub async fn child_progress(
+    gw: &Gateway,
+    sid: &str,
+    key: &str,
+    text: String,
+) -> Result<(), ApiError> {
+    let (leader, summary, full) = {
+        let mut children = gw.team().progress.borrow_mut();
+        let Some(child) = children.get_mut(sid) else {
+            return Ok(());
+        };
+        let slot = if key == "note" {
+            &mut child.note
+        } else {
+            &mut child.activity
+        };
+        if slot.as_ref() == Some(&text) {
+            return Ok(());
+        }
+        *slot = Some(text.clone());
+        (
+            child.leader.clone(),
+            child.team.clone(),
+            child.team.is_null()
+                || gw
+                    .ports()
+                    .clock
+                    .monotonic_ms()
+                    .saturating_sub(child.last_full)
+                    >= 30_000,
+        )
+    };
+    if full {
+        if let Some(row) = gw.services().store.agent_get(sid.into()).await? {
+            changed_row(gw, &row).await?;
+        }
+        return Ok(());
+    }
+    gw.services()
+        .events
+        .publish_view(
+            Some(&leader),
+            vis_events::Kind::SessionTeamUpdated,
+            gw.ports().clock.wall_ms(),
+            Map::from_iter([
+                ("team".into(), summary),
+                ("agents".into(), json!([])),
+                ("changes".into(), json!([{"session_id":sid,(key):text}])),
+            ]),
             false,
         )
         .await
@@ -913,6 +1074,13 @@ async fn agent_view(gw: &Gateway, row: &Value) -> Result<Value, ApiError> {
     }
     out.insert("turn_ids".into(), leader_turns(row));
     let id = needed(row, "session_id")?;
+    if let Some(progress) = gw.team().progress.borrow().get(id) {
+        for (key, text) in [("note", &progress.note), ("activity", &progress.activity)] {
+            if let Some(text) = text {
+                out.insert(key.into(), json!(text));
+            }
+        }
+    }
     if let Some(facts) = gw.services().store.session_get(id.into()).await? {
         out.insert("routing_locked".into(), facts.is_routing_locked.into());
         if let Some(provider) = facts.session.provider {
@@ -1521,6 +1689,7 @@ pub async fn finish(
 ) -> Result<(), ApiError> {
     let store = &gw.services().store;
     gw.team().requests.borrow_mut().remove(sid);
+    gw.team().progress.borrow_mut().remove(sid);
     let Some(row) = store.agent_get(sid.into()).await? else {
         return Ok(());
     };
@@ -2474,6 +2643,44 @@ mod tests {
                 .push(json!({"patched":id,"patch":patch}));
             Box::pin(async { Ok(None) })
         }
+    }
+
+    #[test]
+    fn child_notes_and_activity_reach_the_leader_and_survive_reattach() {
+        use crate::testing::ready;
+        use vis_events::Kind;
+        let row = json!({"session_id":"a","leader_id":"leader","team_id":"t1","status":"running"});
+        let gw = team_gateway(Rc::new(Rows(RefCell::new(vec![row.clone()]))));
+        ready(child_started(&gw, &row)).unwrap();
+        let hub = gw.services().events.hub();
+        let start = hub.head("leader").unwrap();
+        let event = |kind, payload: Value| progress_field(kind, payload.as_object().unwrap());
+        assert_eq!(
+            event(
+                Kind::ContentBlockDelta,
+                json!({"block_id":"t:reasoning:1","text":"private","offset":0})
+            ),
+            None
+        );
+        for (kind, fields) in [
+            (
+                Kind::ContentBlockDelta,
+                json!({"block_id":"t:assistant-prose:1","offset":0,"text":"Checking workers."}),
+            ),
+            (
+                Kind::BlockActivity,
+                json!({"activity":{"rows":[{"presentation":{"headline":"Reading","summary":"src.rs"},"state":"running"}]}}),
+            ),
+        ] {
+            let (field, text) = event(kind, fields).unwrap();
+            ready(child_progress(&gw, "a", field, text.clone())).unwrap();
+            ready(child_progress(&gw, "a", field, text)).unwrap();
+        }
+        assert_eq!(hub.head("leader"), Some(start + 2));
+        let (agents, clocks) = ready(team_frame(&gw, "leader")).unwrap();
+        assert_eq!(agents[0]["note"], "Checking workers.");
+        assert_eq!(agents[0]["activity"], "Reading src.rs");
+        assert_eq!(clocks[0]["turn_id"], "t1");
     }
 
     #[test]

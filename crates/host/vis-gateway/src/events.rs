@@ -249,10 +249,22 @@ impl NativeEvents {
         stored: bool,
         mirror: bool,
     ) -> Result<bool, JournalError> {
-        self.publish_with(sid, stored, mirror, |seq| {
-            Event::new(kind, sid, seq, self.clock.wall_ms(), fields)
-        })
-        .await
+        let gateway = self.push.borrow().upgrade();
+        let progress = gateway
+            .as_ref()
+            .filter(|gw| gw.team().tracks_progress(sid))
+            .and_then(|_| vis_core::agents::progress_field(kind, &fields));
+        let written = self
+            .publish_with(sid, stored, mirror, |seq| {
+                Event::new(kind, sid, seq, self.clock.wall_ms(), fields)
+            })
+            .await?;
+        if let (Some(gw), Some((key, text))) = (gateway, progress)
+            && let Err(error) = vis_core::agents::child_progress(&gw, sid, key, text).await
+        {
+            eprintln!("Cannot publish child progress: {error:?}");
+        }
+        Ok(written)
     }
 
     pub(crate) async fn publish_parse(
