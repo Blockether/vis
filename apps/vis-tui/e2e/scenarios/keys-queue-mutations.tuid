@@ -1,21 +1,17 @@
 # Keep the worker active while the keys send and reorder queued prompts.
+# Each step waits for the screen that the key makes, not for a fixed time.
 clock 1796528521958
 wait-text "Scratch pad" 120000
 keys "Wait for a stop" Enter
-sleep 500
 wait-text "THINKING" 60000
 keys "First queued report" Enter
-sleep 500
 wait-text "C-x q <n> send now" 15000
 keys "Second queued report" Enter
-sleep 500
 wait-text "Queued · 2" 15000
 keys C-x q
 wait-text "send row 1-9" 15000
 keys 2
-sleep 500
 wait-text "next ▸  Second queued report" 15000
-sleep 500
 tick 100
 snap queue-number
 keys C-x q
@@ -23,35 +19,34 @@ wait-text "send row 1-9" 15000
 keys e
 wait-text "Space mark" 5000
 keys 2 K
-sleep 500
-sleep 500
+wait-text "2       First queued report" 15000
 tick 100
 snap queue-reorder
 keys " "
-sleep 250
+wait-text "✓ Second queued report" 15000
 keys l
-sleep 500
-sleep 500
+wait-text "1  Second queued report" 15000
 tick 100
 snap queue-deliver-later
 keys s
-sleep 500
-sleep 500
+wait-text "Unsend" 15000
 tick 100
 snap queue-deliver-next
 keys Delete
-sleep 500
 wait-text "u undo" 15000
-sleep 500
+wait-text "Queued · 1" 15000
 tick 100
 snap queue-remove
 keys u
 wait-text "Queued · 2" 15000
-sleep 500
+wait-text "2  Second queued report" 15000
 tick 100
 snap queue-undo
 wait-text "Space mark" 15000
 keys 2 Enter
-sleep 1500
+wait-text "C-x q e edit" 15000
+wait-text "Queued · 1" 15000
+# The edit request goes to the gateway. Wait until the screen is quiet before the end.
+wait-idle 500
 tick 100
 snap queue-edit
