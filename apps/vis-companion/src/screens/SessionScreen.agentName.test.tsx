@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { act, screen, waitFor } from '@testing-library/react';
 import { renderSessionScreen, sessionFixture, subscriptionHub } from './session-screen-harness';
 
-describe('gateway-owned coding-agent name', () => {
+describe('gateway-owned agent name', () => {
   it('updates an open transcript from another client and refreshes after reconnect', async () => {
     const hub = subscriptionHub();
     renderSessionScreen({

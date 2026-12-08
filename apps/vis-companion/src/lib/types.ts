@@ -200,7 +200,7 @@ export interface Session {
   id: string;
   runtime_id?: string;
   title?: string;
-  /** Gateway-resolved coding-agent identity for this session. */
+  /** Gateway-resolved agent identity for this session. */
   agent_name?: string;
   channel?: string;
   /** Explicit objective; null means this session has no goal. */

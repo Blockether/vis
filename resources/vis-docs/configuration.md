@@ -24,7 +24,7 @@ vis-agent --runtime python -p "Run the tests"
 Saved sessions keep their runtime. On release or beta, `vis-agent update` installs bundled
 runtimes. [Runtime manuals and requirements](write-runtime.md#find-runtime-manuals).
 
-## Coding-agent name
+## Agent name
 
 Set the project's `agent_name` in `vis.yml`. The default is `Vis`.
 
@@ -82,7 +82,7 @@ machine_name: Studio Mac
 | 2 | `machine_name` in `~/.vis/state.yml` via the [Configuration API](configuration-api.md#name-the-machine) |
 | 3 | `machine_name` in `~/.vis/config.yml` |
 
-[Agent name rules](#coding-agent-name) apply with a 64-character maximum. Vis ignores
+[Agent name rules](#agent-name) apply with a 64-character maximum. Vis ignores
 invalid `VIS_MACHINE_NAME` values. Set it at the gateway. Project files and Settings
 offer no machine name setting.
 Companion updates immediately. **Rename** overrides it for that client only. Clear the

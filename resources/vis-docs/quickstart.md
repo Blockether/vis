@@ -1,6 +1,6 @@
 # Quickstart
 
-Vis is an AI agent that reads your project, edits code, and runs checks. Give it a task from
+Vis is an agent harness. Its tools let a model read your project, edit code, and run checks. Give it a task from
 the terminal, desktop app, or phone.
 
 <nav class="quick-links" aria-label="Quickstart">

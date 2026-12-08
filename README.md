@@ -18,7 +18,7 @@
 
 # Vis
 
-Vis is a coding agent you adapt to your project and workflow.
+Vis is an agent harness you adapt to your project and workflow.
 
 <p align="center">
   <picture>

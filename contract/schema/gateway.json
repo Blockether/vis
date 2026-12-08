@@ -11374,7 +11374,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 80,
-          "description": "Coding-agent name resolved by the gateway from the configuration of the session root."
+          "description": "Agent name resolved by the gateway from the configuration of the session root."
         },
         "title": {
           "type": [

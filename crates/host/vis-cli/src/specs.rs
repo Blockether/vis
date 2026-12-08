@@ -29,7 +29,7 @@ const EXTENSION_NAME_SCOPE: &[Arg] = &[
 ];
 
 pub(super) const ROOT_DOC: &[&str] = &[
-    "Vis - a coding agent that edits, runs and verifies code in your repo, with a persistent sandboxed runtime.",
+    "Vis - an agent harness for running models and tools in a persistent project runtime.",
     "",
     "USAGE",
     "vis-agent -p [FLAGS] \"prompt\"  Run one-shot agent work.",

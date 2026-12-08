@@ -79,7 +79,7 @@ client.routes.post_settings(
 (remove only the scoped key, leaving the parent map). Vis returns the updated row.
 
 `agent_name` is a `string` in `general`. Invalid names return 400 and leave the saved name
-in place. [Name rules](configuration.md#coding-agent-name).
+in place. [Name rules](configuration.md#agent-name).
 
 ## Change many settings
 

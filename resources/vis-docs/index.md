@@ -1,4 +1,4 @@
-Vis is an AI agent that works in your project. Vis reads files, edits code, and runs commands and checks.
+Vis is an agent harness that connects a model to tools in your project. Those tools can read files, edit code, and run commands and checks.
 
 **Activities** show each step as a view. A database query shows as formatted SQL, and its result shows as a table.
 [Give your tool a view](extension-design.md#show-a-ci-report-without-hiding-failures).
