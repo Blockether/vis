@@ -15,6 +15,7 @@ use crate::{
 };
 use serde_json::Value;
 use std::{
+    collections::BTreeMap,
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
@@ -189,6 +190,7 @@ pub(crate) fn release(ctx: &Ctx, source: &Source, choice: &Choice) -> io::Result
             choice.edition, selection.stamp.version, selection.stamp.commit, choice.track
         ));
         refresh_command(ctx)?;
+        prune_after_install(ctx, &selection.bundle);
         return Ok(selection.stamp);
     }
     let (sums, asset) = find_archive(source, &tag, &choice.edition, target)?;
@@ -245,7 +247,7 @@ pub(crate) fn finish(
         choice.edition, stamp.version, stamp.commit, choice.track
     ));
     refresh_command(ctx)?;
-    prune(&ctx.layout);
+    prune_after_install(ctx, &name);
     state::save_choices(
         &ctx.layout,
         choice.track,
@@ -694,11 +696,28 @@ pub(crate) fn select(
     state::write_atomic(&layout.file(state::SELECTED), record.line().as_bytes())
 }
 
-/// Remove bundles that are neither selected nor the rollback. A bundle that is
-/// still in use (a running gateway on Windows) stays until the next update.
-pub(crate) fn prune(layout: &Layout) {
+fn prune_after_install(ctx: &Ctx, selected: &str) {
+    for (old, pid) in prune(&ctx.layout) {
+        if old != selected {
+            ctx.say(&format!(
+                "the running gateway (pid {pid}) still uses the bundle {old}. Restart it to use \
+                 the new build. Run vis-agent gateway stop, then repeat your gateway start \
+                 command or restart its service."
+            ));
+        }
+    }
+}
+
+/// Remove bundles that are neither selected nor the rollback. A running gateway
+/// reads its jail and runtimes from its bundle, so that bundle stays until the
+/// gateway stops; a later install or update removes it.
+fn prune(layout: &Layout) -> BTreeMap<String, u32> {
     let Some(selection) = state::selection(layout) else {
-        return;
+        return BTreeMap::new();
+    };
+    // A live gateway whose program cannot be read may use any bundle.
+    let Some(running) = crate::running::bundles_in_use(layout) else {
+        return BTreeMap::new();
     };
     let keep = [Some(selection.bundle), selection.rollback];
     for entry in fs::read_dir(layout.bundles())
@@ -707,11 +726,15 @@ pub(crate) fn prune(layout: &Layout) {
         .flatten()
     {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') || keep.iter().flatten().any(|kept| *kept == name) {
+        if name.starts_with('.')
+            || running.contains_key(&name)
+            || keep.iter().flatten().any(|kept| *kept == name)
+        {
             continue;
         }
         let _ = fs::remove_dir_all(entry.path());
     }
+    running
 }
 
 /// Replace the public command with the engine of the selected bundle.
@@ -970,6 +993,42 @@ mod tests {
             )
             .is_err()
         );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// User report: an install removed the bundle of the running gateway, and each
+    /// session then failed with "Cannot start the confined session worker."
+    #[cfg(unix)]
+    #[test]
+    fn prune_keeps_the_bundle_of_a_running_gateway() {
+        let dir = std::env::temp_dir().join(format!("vis-agent-running-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let layout = Layout::at(dir.clone());
+        let stamp = Stamp::parse(&format!("0.1.0 {COMMIT} release now")).unwrap();
+        for name in ["running", "b", "c"] {
+            fs::create_dir_all(layout.bundle(name)).unwrap();
+        }
+        let program = layout.bundle("running").join("gateway");
+        fs::copy("/bin/sleep", &program).unwrap();
+        let mut gateway = Command::new(&program).arg("30").spawn().unwrap();
+        let registry = dir.join("gateway/registry");
+        fs::create_dir_all(&registry).unwrap();
+        let entry = format!(
+            r#"{{"pid":{},"port":7890,"db":"x","created_at":0}}"#,
+            gateway.id()
+        );
+        fs::write(registry.join("key.boot.json"), &entry).unwrap();
+        select(&layout, "b", &stamp, None).unwrap();
+        select(&layout, "c", &stamp, Some("b".to_owned())).unwrap();
+        assert!(prune(&layout).contains_key("running"));
+        fs::rename(registry.join("key.boot.json"), registry.join("key.json")).unwrap();
+        prune(&layout);
+        let kept = layout.bundle("running").exists();
+        let _ = gateway.kill();
+        let _ = gateway.wait();
+        assert!(kept, "the bundle of the running gateway was removed");
+        prune(&layout);
+        assert!(!layout.bundle("running").exists());
         fs::remove_dir_all(dir).unwrap();
     }
 

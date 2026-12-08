@@ -18,6 +18,7 @@ mod http;
 mod install;
 mod pathenv;
 mod paths;
+mod running;
 mod source;
 mod state;
 mod sums;

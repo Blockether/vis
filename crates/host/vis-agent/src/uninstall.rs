@@ -225,16 +225,17 @@ fn stop_gateway(ctx: &Ctx) -> bool {
 }
 
 #[cfg(unix)]
-fn alive(pid: u32) -> bool {
+pub(crate) fn alive(pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else {
         return false;
     };
     // SAFETY: signal 0 only checks that the process exists.
-    unsafe { libc::kill(pid, 0) == 0 }
+    (unsafe { libc::kill(pid, 0) } == 0)
+        || io::Error::last_os_error().kind() == io::ErrorKind::PermissionDenied
 }
 
 #[cfg(windows)]
-fn alive(pid: u32) -> bool {
+pub(crate) fn alive(pid: u32) -> bool {
     use windows_sys::Win32::{
         Foundation::{CloseHandle, STILL_ACTIVE},
         System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
@@ -242,18 +243,18 @@ fn alive(pid: u32) -> bool {
     // SAFETY: OpenProcess has no pointer arguments.
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if handle.is_null() {
-        return false;
+        return io::Error::last_os_error().kind() == io::ErrorKind::PermissionDenied;
     }
     let mut code = 0u32;
     // SAFETY: the handle is open and the code pointer is valid.
     let ok = unsafe { GetExitCodeProcess(handle, &raw mut code) } != 0;
     // SAFETY: the handle is open and is closed once.
     unsafe { CloseHandle(handle) };
-    ok && i32::try_from(code).ok() == Some(STILL_ACTIVE)
+    !ok || i32::try_from(code).ok() == Some(STILL_ACTIVE)
 }
 
 #[cfg(not(any(unix, windows)))]
-fn alive(_pid: u32) -> bool {
+pub(crate) fn alive(_pid: u32) -> bool {
     false
 }
 

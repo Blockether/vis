@@ -1330,8 +1330,25 @@ fn start_failure(
                 found.problem, found.fix
             ))
         },
-        None => failed_start(error),
+        None => removed_program_folder(exe).map_or_else(
+            || failed_start(error),
+            |folder| ToolResult {
+                fatal: true,
+                ..failed(format!(
+                    "Cannot start the confined session worker: the folder of the gateway \
+                     program, {}, was removed. An install or update replaced it. Restart the \
+                     gateway: vis-agent gateway stop, then start it again.",
+                    folder.display()
+                ))
+            },
+        ),
     }
+}
+
+/// Linux adds " (deleted)" to an unlinked file's name. Its parent stays the same.
+fn removed_program_folder(exe: &Path) -> Option<&Path> {
+    let folder = exe.parent()?;
+    (!folder.as_os_str().is_empty() && matches!(folder.try_exists(), Ok(false))).then_some(folder)
 }
 
 impl LazyWorker {
@@ -2691,12 +2708,27 @@ mod start_failure_tests {
         assert!(text.contains("vis-agent apparmor"), "{text}");
         assert!(text.contains("sysctl -w"), "{text}");
 
-        let other = start_failure(&error, &Namespaces::Available, exe);
+        let present = env::current_exe().unwrap();
+        let other = start_failure(&error, &Namespaces::Available, &present);
         assert!(!other.fatal);
         assert_eq!(
             other.error.as_deref(),
             Some("Cannot start the confined session worker.")
         );
+    }
+
+    /// User report: an install removed the bundle of the running gateway, and each
+    /// session failed with the generic worker error.
+    #[test]
+    fn a_removed_program_folder_names_the_cause_and_the_fix() {
+        let error = io::Error::other("No such file or directory");
+        let folder = env::temp_dir().join(format!("vis-removed-bundle-{}", std::process::id()));
+        let exe = folder.join("vis-agent-native (deleted)");
+        let result = start_failure(&error, &Namespaces::Available, &exe);
+        assert!(result.fatal);
+        let text = result.error.unwrap();
+        assert!(text.contains(&folder.display().to_string()), "{text}");
+        assert!(text.contains("vis-agent gateway stop"), "{text}");
     }
 }
 
