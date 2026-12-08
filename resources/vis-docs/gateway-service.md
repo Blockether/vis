@@ -1,76 +1,49 @@
 # Running a gateway
 
-The gateway runs Vis on the computer with your project files and tools. The desktop app, phone
-app, terminal clients, and scripts can all connect to it and work with the same sessions.
-
-## When to use
-
-- **You want the same sessions on your phone, in the desktop app, and in the terminal.**
-  [Start a gateway](#start-a-local-gateway) that all of them connect to.
-- **The agent must run on a remote server while you work from a laptop or a phone.**
-  [Connect from another machine](#connect-from-another-machine) through a VPN, an SSH tunnel, or
-  HTTPS.
-- **Scripts and SDK clients need a service that always runs.**
-  [Keep it running on Linux](#keep-it-running-on-linux) under a service manager.
-- **Your own program must call the gateway.** Read [Python SDK](python-sdk.md) or
-  [Build in any language](index.md#build-in-any-language).
-- **A client cannot connect, or a task makes no progress.** Read
-  [Troubleshoot a connection](#troubleshoot-a-connection) and
-  [Collect evidence when work stops progressing](#collect-evidence-when-work-stops-progressing).
-
-For terminal use on one computer, skip this page. `vis-agent tui` starts a local gateway when none
-runs, as [Runtime distributions](distributions.md#terminal-gateway-lifecycle) explains.
+The HTTP gateway runs Vis with your projects and tools and shares sessions with terminal,
+Companion, and script clients. For local terminal use, `vis-agent tui` starts it as needed.
+[Terminal lifecycle](distributions.md#terminal-gateway-lifecycle).
 
 ## Install the runtime
 
-Install a release on the computer that runs the agent. The Python SDK can download Vis
-for a private client, but a service needs its own installation:
+Install Vis on the gateway machine. The Python SDK can install a private copy for its client.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh
 ```
 
-The installer puts the `vis-agent` command in `~/.local/bin` and the runtime in `~/.vis/install`. Add that directory to `PATH`
-if needed and run `vis-agent --version`. To check platform support,
-prerequisites, and editions, read [Runtime distributions](distributions.md).
+Vis installs the launcher in `~/.local/bin` and the runtime in `~/.vis/install`.
+Add `~/.local/bin` to `PATH` if needed and check `vis-agent --version`.
+[Install paths and prerequisites](distributions.md#install-vis).
 
-Before you start a service, run Vis as the service account. Set up a
-[provider and model](configuration.md), sign in, and try a task in the project. Give the account
-a writable state directory and access to the project. A remote client does not copy files,
-settings, or credentials from your laptop to the gateway.
+As the service account, sign in, set up a [provider and model](configuration.md#providers-and-models),
+and try a task in the project. Give the account writable state and project access. Keep
+the files, settings, and credentials on the gateway machine.
 
 ## Start a local gateway
 
-If a gateway already runs, check its status and port. Do not stop a shared gateway to try this
-example. Choose an unused port and start the gateway:
+Check status and choose a free port if another gateway is running.
 
 ```bash
 vis-agent gateway start --host 127.0.0.1 --port 7890 --require-token
 ```
 
-Keep the terminal open because `vis-agent gateway start` runs in the foreground. In another
-terminal, run `vis-agent gateway status`. Connect your program to `http://127.0.0.1:7890` with the
-[Python SDK](python-sdk.md) or a client from the [OpenAPI document](index.md#build-in-any-language).
+The gateway runs in the foreground until stopped, even without clients. In another terminal,
+run `vis-agent gateway status`. Connect to `http://127.0.0.1:7890`.
+[Python SDK](python-sdk.md) or [OpenAPI](index.md#build-in-any-language).
 
-`--require-token` requires authentication even on loopback. Vis saves the token in
-`~/.vis/gateway.token` with owner-only permissions (mode `600`). Use `--token-file` to choose another
-file. The CLI reads the local token without a flag.
+`--require-token` requires authentication even on loopback. Vis saves the token to
+`~/.vis/gateway.token` (mode `600`). Set another path with `--token-file`. The CLI reads
+the local token automatically. Keep it out of source control, logs, screenshots, and arguments.
 
-The token gives access to an agent that can run tools. Keep it out of source control, logs,
-screenshots, and command arguments. To see when the gateway stops, check how it started:
-
-| Started by | Lifetime |
-| --- | --- |
-| The terminal client | See [Terminal gateway lifecycle](distributions.md#terminal-gateway-lifecycle). |
-| `vis-agent desktop` | See [Cached files and pairing](distributions.md#cached-files-and-pairing). The app opened another way starts no gateway. |
-| `vis-agent gateway start` | Until you stop it, even without clients. Use this mode under a service manager. |
+[Desktop launcher lifecycle](distributions.md#cached-files-and-pairing). Opening the app
+directly skips gateway startup.
 
 ### Stop or restart a gateway
 
-Stopping a busy gateway interrupts clients and active work. Before a planned stop,
-[hand over the work](#hand-over-work-before-a-planned-stop). For a supervised gateway, use its
-service manager so the restart policy does not undo the stop. Otherwise, check who is connected
-before you stop it:
+Stopping interrupts clients and active work. Drain before a planned stop. Use the service
+manager to stop a supervised gateway without triggering a restart. Check clients before
+stopping a standalone gateway.
 
 ```bash
 vis-agent gateway status          # show the address and connected clients
@@ -78,15 +51,13 @@ vis-agent gateway stop --if-idle  # stop only when nobody is using it
 vis-agent gateway stop            # stop even if clients are connected
 ```
 
-`--if-idle` stops only a managed gateway with no connected clients or running turns. Without it, a stop can end the
-process with SIGTERM or SIGKILL. To change the listening address, stop the gateway and start it
-with the new address.
+`--if-idle` stops only a managed gateway with no clients or running turns. A normal stop
+can send SIGTERM or SIGKILL. Restart to change the listening address.
 
 ### Hand over work before a planned stop
 
-Drain a busy gateway to keep running work and queued messages for the next gateway. You cannot
-cancel a drain. Read the protocol version from the public OpenAPI document and send a drain
-request. Do not print or commit the token:
+A drain saves turns and queued messages and can't be canceled. Read the protocol version
+from the public OpenAPI document. Keep the token private.
 
 ```bash
 export VIS_GATEWAY_URL=http://127.0.0.1:7890
@@ -98,9 +69,9 @@ curl -sS -X POST "$VIS_GATEWAY_URL/v1/admin/drain" \
   -H 'content-type: application/json' --data '{"timeout_ms": 60000, "grace_ms": 10000}'
 ```
 
-New messages queue and no new turns start. Running turns stop at the end of their current step.
-At `timeout_ms`, the gateway interrupts turns that are still inside a step. The response arrives
-when all turns stop or when the additional `grace_ms` expires:
+New messages queue and new turns wait. Active turns stop at step boundaries. At
+`timeout_ms` the gateway interrupts turns still in a step. It responds once all stop
+or the extra `grace_ms` expires.
 
 | Field | Turns counted |
 | --- | --- |
@@ -108,105 +79,81 @@ when all turns stop or when the additional `grace_ms` expires:
 | `forced` | Turns interrupted at `timeout_ms` |
 | `running` | Turns that did not stop in time |
 
-Stop the gateway and start its replacement with the same Vis home directory. The replacement
-resumes turns with the same IDs. It treats turns counted in `running` as interrupted inside a
-step. Then it runs the queue in order. You do not need to send a new message.
+Start the replacement with the same Vis home. It resumes the same turn IDs, treats
+`running` turns as interrupted mid-step, and runs the queue in order automatically.
+A crash or exit without a drain also resumes active turns as interrupted, then runs the queue.
 
-A step interrupted mid-call may leave a tool change in place. Vis tells the model to check the
-current state before it repeats the change. Vis does not replay or undo the call. After a crash
-or any other exit without a drain, the new gateway also resumes running turns as interrupted
-steps and then runs the queue.
-
-A turn can resume after any number of drains until it reaches the **Turn resume limit**,
-`turn_resume_limit`, which defaults to 8 hours. An older turn ends as interrupted. A turn also
-ends as interrupted if three gateways in a row stop without draining it.
+Tool changes may survive an interruption. Vis skips replay and rollback and tells the model
+to check state before retrying. A turn can survive any number of drains within
+`turn_resume_limit` (**Turn resume limit**, default 8 hours). It ends as interrupted at
+the limit or after three gateways stop in a row without draining it.
 
 ## Connect from another machine
 
-Use a trusted VPN, an SSH tunnel, or HTTPS with a trusted certificate. Never send a bearer token
-in plain HTTP on an untrusted network. If clients connect through a tunnel or reverse proxy,
-keep the gateway on loopback.
-
-For an SSH tunnel, forward a local port to the gateway on your server:
+Use a trusted VPN, SSH tunnel, or HTTPS with a trusted certificate. Keep bearer tokens
+out of plain HTTP on untrusted networks. Bind to loopback behind tunnels or reverse proxies.
 
 ```bash
 ssh -N -L 7891:127.0.0.1:7890 visgw@gateway.example.com
 ```
 
-Keep the tunnel open and point the SDK at `http://127.0.0.1:7891`. The gateway still requires
-authentication. For HTTPS with the Python SDK, use an origin such as `https://gateway.example.com`
-without a path prefix. Configure your proxy to forward authorization headers. Let it stream
-server-sent events without buffering or a short idle timeout.
+Keep the tunnel open and authenticate the SDK at `http://127.0.0.1:7891`. For HTTPS,
+give the Python SDK an origin like `https://gateway.example.com` without a path prefix.
+Forward authorization headers and stream SSE without buffering or short idle timeouts.
 
-Give your program the token through its secret configuration. Pairing links and QR codes also
-contain credentials, so show them only in a private terminal. To connect an app for the first
-time, follow [Pair a phone](quickstart.md#pair-a-phone).
+Use your program's secret settings for the token. Show pairing links and QR codes only
+in a private terminal. [Pair a phone](quickstart.md#pair-a-phone).
 
 ### Access from anywhere with Tailscale
 
-Put both devices on a [Tailscale](https://tailscale.com) tailnet. For private access only, bind
-the gateway to one private address and keep token authentication on. A token controls access but
-does not encrypt HTTP.
+Put both devices on a tailnet. For private access, bind to one private address and require
+a token. HTTP stays unencrypted. [Tailscale](https://tailscale.com).
 
-With `--pair` and no `--host`, the gateway listens on all IPv4 interfaces, including public ones.
-`--host 0.0.0.0` has the same effect. To select the address automatically, start the gateway with
-`--pair` and omit `--host`. Then pair the app. Vis puts the Tailscale address first without asking you to type it.
-
-The app prefers the Tailscale address because it can reach that address from any network. A
-MagicDNS name ending in `.ts.net` counts as a Tailscale address. When the gateway listens on all
-interfaces, the pairing link also lists other reachable addresses. The app tries them in order,
-so you can change networks without pairing again.
+`--pair` without `--host`, or `--host 0.0.0.0`, listens on every IPv4 interface, including
+public ones. Pair with `--host` omitted to put Tailscale first, including `.ts.net` MagicDNS
+names. When listening on all interfaces, the link includes other reachable addresses.
+The app tries them in order so you can switch networks without pairing again.
 
 ### Choose a pairing address
-
-If clients connect through a proxy, forwarded port, or public hostname, set `--advertise`:
 
 ```bash
 vis-agent gateway start --host 0.0.0.0 --require-token --pair --advertise 10.0.0.5
 vis-agent gateway pair --advertise https://gateway.example.com
 ```
 
-`--advertise` changes the pairing link, not the listener. If clients come through a router, forward
-the gateway port and advertise the public address. To reuse an address, set `VIS_GATEWAY_ADVERTISE`
-or save a [gateway pairing address](configuration.md#gateway-pairing-address).
+`--advertise` sets the link address only. Behind a router, forward the port and advertise
+the public address. To reuse an address, set `VIS_GATEWAY_ADVERTISE` or
+[gateway.advertise](configuration.md#gateway-pairing-address).
 
 ### Connect the CLI to a remote gateway
 
-Set `VIS_GATEWAY_URL` and `VIS_GATEWAY_TOKEN` in your shell to keep the token out of command
-arguments. The CLI also accepts the address and token as root flags:
+Set `VIS_GATEWAY_URL` and `VIS_GATEWAY_TOKEN` to keep the token out of arguments. The
+CLI also takes root flags.
 
 ```bash
 vis-agent --gateway 10.0.0.5 --gateway-token "$TOKEN" tui
 vis-agent --gateway https://gateway.example.com/vis --gateway-token "$TOKEN" gateway status
 ```
 
-`--gateway` accepts `HOST`, `HOST:PORT`, or a full URL. A bare host uses HTTP on port `7890`. To
-reach a loopback gateway through an SSH tunnel:
+`--gateway` accepts `HOST`, `HOST:PORT`, or a URL. A bare host uses HTTP on port `7890`.
 
 ```bash
 ssh -N -L 7890:127.0.0.1:7890 you@10.0.0.5 &
 vis-agent --gateway 127.0.0.1 tui
 ```
 
-Supply a token if that gateway requires one. With `--gateway`, Vis does not manage the target gateway.
-Start, restart, or stop it on the machine that runs it. If the target is unreachable, the command fails without falling
-back to a local gateway. `sessions` commands `list`, `show`, `fork`, `delete`, and `export` still
-read the local database.
+Supply a token if required. An unreachable target fails without local fallback. Manage
+the remote gateway on its host. The `sessions` commands `list`, `show`, `fork`, `delete`,
+and `export` use the local database.
 
 ## Keep it running on Linux
 
-Use a service manager to run a foreground gateway. `Client.stdio()` starts a private child with
-temporary session history, so repeated calls do not replace a persistent HTTP service.
+Run the foreground HTTP gateway under systemd. `Client.stdio()` starts a private child
+with temporary session history.
 
-Before you enable the systemd unit:
-
-1. Create a `visgw` account and install Vis for that account.
-2. Prepare `/srv/vis-project`.
-3. Set up the provider as `visgw`.
-4. Give `visgw` ownership of its state directory and only the project permissions it needs.
-5. Adjust the paths for your machine.
-
-Save the unit as `/etc/systemd/system/vis-gateway.service`:
+Create `visgw`, install Vis, and set up its provider. Prepare `/srv/vis-project` and give
+`visgw` its state directory and only the project permissions it needs. Adjust the paths
+and save as `/etc/systemd/system/vis-gateway.service`.
 
 ```ini
 [Unit]
@@ -232,11 +179,8 @@ UMask=0077
 WantedBy=multi-user.target
 ```
 
-On SIGTERM, the gateway exits with status 143. `SuccessExitStatus=143` tells systemd that the
-stop succeeded. Do not put `VIS_GATEWAY_URL` or `VIS_GATEWAY_TOKEN` in the unit. They select a
-remote target for clients, not the listening address.
-
-Enable and check the service:
+`SuccessExitStatus=143` marks SIGTERM as a clean stop. Keep client settings
+`VIS_GATEWAY_URL` and `VIS_GATEWAY_TOKEN` out of the unit.
 
 ```bash
 sudo systemctl daemon-reload
@@ -245,40 +189,34 @@ sudo systemctl status vis-gateway.service
 sudo journalctl -u vis-gateway.service -n 50 --no-pager
 ```
 
-Expect an active service and a listening gateway, not a restart loop. To inspect the gateway
-from Vis, run `vis-agent gateway status` as `visgw`.
-
-A service does not read your login shell profile. Set these values where the service can read them:
+Confirm the service stays active and listens. Run `vis-agent gateway status` as `visgw`.
+Services skip your login shell profile.
 
 | Setting | Where to set it |
 | --- | --- |
-| Pairing address | Use `gateway: advertise:` in the service account's config. A login shell's `VIS_GATEWAY_ADVERTISE` does not reach the service. See [Gateway pairing address](configuration.md#gateway-pairing-address). |
+| Pairing address | Set `gateway.advertise` (the `advertise` key under `gateway`) in the service account's config. The service skips `VIS_GATEWAY_ADVERTISE` from your login shell. [Gateway pairing address](configuration.md#gateway-pairing-address). |
 | Machine name | Apps show the server address by default. To use a short name, set `VIS_MACHINE_NAME` in the unit or save a [machine name](configuration.md#machine-name). |
-| Agent name | Set `VIS_AGENT_NAME` in the unit for a name clients cannot change. See [One fixed name](configuration.md#one-fixed-name). |
+| Agent name | Set `VIS_AGENT_NAME` in the unit to lock the agent name. [One fixed name](configuration.md#one-fixed-name). |
 
-Keep the complete native bundle together. `vis-agent-native` alone can start but cannot run
-Python tools. If you write a launcher, preserve the bundle layout and runtime environment.
+Keep the bundle layout and runtime environment. `vis-agent-native` needs the bundle
+to run Python tools.
 
 ## Operate a small server
 
-Use prebuilt native releases on a small VPS. If you need to compile one, use a larger builder
-for the target OS and architecture. Python workers, extensions, and commands still use memory.
-Start with low concurrency, check memory under your workload, and adjust the
-[resource limits](#resource-limits).
+Use a prebuilt release or build for the target OS and architecture on a larger machine.
+Start with low concurrency and measure memory under load from workers, extensions, and commands.
 
-The service account's `~/.vis` holds settings and history. Protect backups and keep the directory
-outside releases that you replace. Leave room for databases, attachments, logs, and project builds.
-`VIS_HOME` changes the Vis state directory for the launcher and engine, not the account
-home. Some engine settings still depend on the service account and its home. Use a separate OS
-account to give each service its own home and credentials.
+Keep the service account's `~/.vis` outside releases and protect backups. Allow room for
+databases, attachments, logs, and builds. `VIS_HOME` moves launcher and engine state.
+Some settings still use the OS account and its home. Use one account per service.
 
-Before an update, check for active work and read [Update Vis](distributions.md#update-vis).
-`vis-agent update --keep-gateway` leaves the running gateway alone. Start the new runtime in a
-maintenance window, not when each client connects.
+Check for active work before updating. Use `vis-agent update --keep-gateway` and start
+the replacement during maintenance. [Update Vis](distributions.md#update-vis).
 
 ### Resource limits
 
-Set these variables before the gateway starts:
+Set these before startup. A value of `0` or less uses the default for the first two
+variables and disables the limit for the last three.
 
 | Variable | Default | Purpose |
 | --- | ---: | --- |
@@ -288,15 +226,12 @@ Set these variables before the gateway starts:
 | `VIS_ENV_IDLE_TTL_MS` | `1800000` | Idle milliseconds before a session's Python sandbox stops |
 | `VIS_ENV_RSS_BUDGET_MB` | A third of RAM, at least `5120` and at most three quarters of RAM | Memory of the gateway and its sandboxes at which Vis stops idle sandboxes, least recently used first |
 
-A value of `0` or less uses the default for the first two variables and disables the limit for
-the last three.
-
 ## Troubleshoot a connection
 
 | Symptom | Check |
 | --- | --- |
 | Connection refused | Service state, listener port, tunnel, and firewall |
-| Authentication fails | Check that the client got this gateway's token. Do not print the token. |
+| Authentication fails | Check the client has this gateway's token. Keep the token out of output. |
 | Client reports an incompatible protocol, or an HTTP client receives `HTTP 426` | Update the SDK and gateway to compatible versions. |
 | Requests work but progress stalls | Proxy SSE buffering, idle timeouts, and client transport timeout |
 | Python tools fail after a manual install | Launcher, bundled Python runtime, file permissions, and service environment |
@@ -310,26 +245,12 @@ the last three.
 | Any other address (`0.0.0.0`, LAN, Tailscale) | Yes |
 | `127.0.0.1 --require-token` | Yes |
 
-In the app's saved machine list, green means online, red means offline, and amber means the
-token is wrong or missing. A remote client can get the token through pairing. When you add a
-local gateway that requires a token, enter it in the desktop app.
-
-`HTTP 401` means the gateway received the request but the token is wrong or missing. Pair again
-or check that the client got the right gateway's token. Keep remote authentication on.
+The saved machine list uses green for online, red for offline, and amber for a missing
+or wrong token. For `HTTP 401`, pair again or check the client's token against the gateway.
+Enter the token in the desktop app when adding a local gateway that requires it.
+Keep remote authentication on.
 
 ## Collect evidence when work stops progressing
 
-Vis saves a JSON report before it stops a session worker that stops answering.
-
-Reports go under `~/.vis/logs/YYYY-MM-DD/`, under the UTC date of capture. Review reports before
-you share them. See [Hang reports](logging.md#hang-reports) for contents and paths, and
-[Rotation and retention](logging.md#rotation-and-retention) for cleanup.
-
-## See also
-
-- To install Vis and connect your first app, follow [Quickstart](quickstart.md).
-- To work with sessions from any connected client, read [Sessions](sessions.md).
-- To change gateway settings, read [Configuration](configuration.md).
-- To connect a script or start a private local agent, read [Python SDK](python-sdk.md).
-- To build a client from the OpenAPI document, read [Build in any language](index.md#build-in-any-language).
-- To limit what service tools can access, read [Process jail and network policy](jail.md).
+Vis writes a JSON report before stopping an unresponsive worker. Review it before sharing.
+[Hang reports](logging.md#hang-reports) and [retention](logging.md#rotation-and-retention).
