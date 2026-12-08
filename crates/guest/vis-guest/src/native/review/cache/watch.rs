@@ -1,7 +1,8 @@
 //! Watch a verified package tree for changes after its stamp.
 //!
-//! A quiet watch lets a warm admission skip the metadata walk. Any event,
-//! queue overflow or read error makes the cache use the metadata check again.
+//! A quiet watch lets a warm admission skip the metadata walk. macOS can
+//! report an attribute event for an unchanged executable. Check its stamp.
+//! Other events, queue overflow and read errors require a full metadata check.
 //! A macOS file event stream is not used: it does not report a write through
 //! an open descriptor before the descriptor closes, and the kernel merges
 //! repeated events for one file. A vnode event on each entry reports each
@@ -66,7 +67,7 @@ mod platform {
     #[derive(Debug)]
     pub(in super::super) struct Watch {
         queue: OwnedFd,
-        _entries: Vec<File>,
+        entries: Vec<File>,
         _budget: Budget,
     }
 
@@ -98,7 +99,7 @@ mod platform {
 
     /// Open one entry for events only and add its watch. A change before the
     /// watch started is in the stamp, not in the queue.
-    fn watch_entry(queue: &OwnedFd, path: &Path, stamp: &Entry) -> Option<File> {
+    fn watch_entry(queue: &OwnedFd, index: usize, path: &Path, stamp: &Entry) -> Option<File> {
         let file = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_EVTONLY | libc::O_NOFOLLOW)
@@ -110,7 +111,7 @@ mod platform {
             flags: libc::EV_ADD | libc::EV_CLEAR,
             fflags: EVENTS,
             data: 0,
-            udata: std::ptr::null_mut(),
+            udata: std::ptr::without_provenance_mut(index),
         };
         // SAFETY: The change list has one valid entry. The event list is empty.
         let added = unsafe {
@@ -140,18 +141,19 @@ mod platform {
             let queue = unsafe { OwnedFd::from_raw_fd(queue) };
             let files = entries
                 .iter()
-                .map(|(path, stamp)| watch_entry(&queue, path, stamp))
+                .enumerate()
+                .map(|(index, (path, stamp))| watch_entry(&queue, index, path, stamp))
                 .collect::<Option<Vec<_>>>()?;
             let watch = Self {
                 queue,
-                _entries: files,
+                entries: files,
                 _budget: budget,
             };
-            watch.quiet().then_some(watch)
+            watch.quiet(entries).then_some(watch)
         }
 
         /// True if no entry changed since the watch started.
-        pub(in super::super) fn quiet(&self) -> bool {
+        pub(in super::super) fn quiet(&self, stamps: &[(PathBuf, Entry)]) -> bool {
             let mut event = libc::kevent {
                 ident: 0,
                 filter: 0,
@@ -164,19 +166,73 @@ mod platform {
                 tv_sec: 0,
                 tv_nsec: 0,
             };
-            // SAFETY: The event list has room for one entry. The zero timeout does not block.
-            let count = unsafe {
-                libc::kevent(
-                    self.queue.as_raw_fd(),
-                    std::ptr::null(),
-                    0,
-                    &raw mut event,
-                    1,
-                    &raw const now,
-                )
-            };
-            count == 0
+            // On macOS, executing a file can send NOTE_ATTRIB with its complete
+            // stamp unchanged. Drain those events before declaring the tree quiet.
+            for _ in 0..=self.entries.len() {
+                // SAFETY: The event list holds one entry. The zero timeout never blocks.
+                let count = unsafe {
+                    libc::kevent(
+                        self.queue.as_raw_fd(),
+                        std::ptr::null(),
+                        0,
+                        &raw mut event,
+                        1,
+                        &raw const now,
+                    )
+                };
+                match count {
+                    0 => return true,
+                    1 if self.unchanged_attributes(event, stamps) => (),
+                    _ => return false,
+                }
+            }
+            false
         }
+
+        fn unchanged_attributes(&self, event: libc::kevent, stamps: &[(PathBuf, Entry)]) -> bool {
+            if event.filter != libc::EVFILT_VNODE
+                || event.fflags != libc::NOTE_ATTRIB
+                || event.flags & !(libc::EV_ADD | libc::EV_CLEAR) != 0
+            {
+                return false;
+            }
+            let index = event.udata.addr();
+            let Some((file, (_, expected))) = self.entries.get(index).zip(stamps.get(index)) else {
+                return false;
+            };
+            usize::try_from(file.as_raw_fd()) == Ok(event.ident)
+                && file
+                    .metadata()
+                    .is_ok_and(|meta| Entry::from(&meta) == *expected)
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use crate::native::process::PrivateDir;
+    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+
+    #[test]
+    fn executing_a_watched_file_does_not_discard_its_review() {
+        let home = PrivateDir::make(&std::env::temp_dir()).unwrap();
+        let path = home.path().canonicalize().unwrap().join("entry");
+        fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        let stamp = Entry::from(&fs::metadata(&path).unwrap());
+        let entries = [(path.clone(), stamp)];
+        let watch = Watch::arm(&entries).unwrap();
+        assert!(Command::new(&path).status().unwrap().success());
+        assert!(
+            watch.quiet(&entries),
+            "executing unchanged bytes discarded a valid review"
+        );
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(
+            !watch.quiet(&entries),
+            "a mode change must be checked again"
+        );
     }
 }
 
@@ -231,11 +287,11 @@ mod platform {
                 queue,
                 _budget: budget,
             };
-            watch.quiet().then_some(watch)
+            watch.quiet(entries).then_some(watch)
         }
 
         /// True if no entry changed and the event queue did not overflow.
-        pub(in super::super) fn quiet(&self) -> bool {
+        pub(in super::super) fn quiet(&self, _stamps: &[(PathBuf, Entry)]) -> bool {
             let mut buffer = [0_u8; 256];
             matches!(
                 rustix::io::read(&self.queue, &mut buffer),

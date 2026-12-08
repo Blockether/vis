@@ -57,7 +57,9 @@ impl Verified {
     /// True if the watch saw no change and the root path still names the
     /// watched directory. A rename of a parent directory sends no event.
     fn quiet(&self, root: &Path) -> bool {
-        self.watch.as_ref().is_some_and(watch::Watch::quiet)
+        self.watch
+            .as_ref()
+            .is_some_and(|watch| watch.quiet(&self.stamp.entries))
             && root_metadata(root).is_some_and(|meta| {
                 self.stamp
                     .entries
