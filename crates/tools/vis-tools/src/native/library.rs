@@ -3,11 +3,12 @@
 use crate::{Guide, Library};
 use serde_json::Value;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     fs,
     io::Read,
     path::{Path, PathBuf},
-    sync::{Arc, RwLock},
+    sync::{Arc, LazyLock, Mutex, RwLock},
+    time::{Duration, Instant, SystemTime},
 };
 use vis_core::skills::{PackageDir, Skill, Source};
 
@@ -111,11 +112,114 @@ impl Library for NativeLibrary {
     }
 }
 
+/// A cached skill list is read again after this time even when no stamp
+/// changed: a new nested project or a new bundled file does not change a
+/// stamp that the cache keeps.
+const RESCAN: Duration = Duration::from_secs(30);
+/// The most session roots that the cache keeps.
+const CACHED_ROOTS: usize = 64;
+
+/// The time and size of one file or folder, or `None` when it is missing.
+type Stamp = (PathBuf, Option<(SystemTime, u64)>);
+
+struct Cached {
+    stamps: Vec<Stamp>,
+    at: Instant,
+    skills: Vec<Skill>,
+}
+
+/// The session root, the home, the two source switches and the package folders.
+type Key = (
+    Option<PathBuf>,
+    PathBuf,
+    (bool, bool),
+    Vec<(String, String, bool)>,
+);
+
+static CACHE: LazyLock<Mutex<HashMap<Key, Cached>>> = LazyLock::new(Mutex::default);
+
 /// The skills in their order of precedence. The first skill with a name wins:
 /// the project folders from the session root up to its Git root, then the nested
 /// projects when the session root is the Git root, then the folders of the user,
 /// then the skills of the extension packages as `package/skill`.
+///
+/// The result is kept for each session root. A change of the time or size of a
+/// skill folder, a skill or its `SKILL.md` reads the skills again.
 pub fn discover(root: Option<&Path>, home: &Path, view: &SkillView) -> Vec<Skill> {
+    let key: Key = (
+        root.map(Path::to_owned),
+        home.to_owned(),
+        (view.global, view.project),
+        view.packages
+            .iter()
+            .map(|dir| (dir.package.clone(), dir.dir.clone(), dir.own_setting))
+            .collect(),
+    );
+    let cache = || {
+        CACHE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    if let Some(entry) = cache().get(&key)
+        && entry.at.elapsed() < RESCAN
+        && entry.stamps.iter().all(|(path, seen)| stamp(path) == *seen)
+    {
+        return entry.skills.clone();
+    }
+    let skills = scan(root, home, view);
+    let mut paths = roots(root, home, view);
+    for skill in &skills {
+        let dir = Path::new(&skill.dir);
+        paths.extend(dir.parent().map(Path::to_owned));
+        paths.push(dir.to_owned());
+        paths.push(dir.join("SKILL.md"));
+    }
+    paths.sort();
+    paths.dedup();
+    let stamps = paths
+        .into_iter()
+        .map(|path| {
+            let seen = stamp(&path);
+            (path, seen)
+        })
+        .collect();
+    let mut cache = cache();
+    if cache.len() >= CACHED_ROOTS {
+        cache.clear();
+    }
+    cache.insert(
+        key,
+        Cached {
+            stamps,
+            at: Instant::now(),
+            skills: skills.clone(),
+        },
+    );
+    skills
+}
+
+fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
+    let meta = fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+/// The folders whose change can add or remove a skill.
+fn roots(root: Option<&Path>, home: &Path, view: &SkillView) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Some(root) = root.filter(|_| view.project) {
+        for owner in ancestors(root) {
+            out.extend(PROJECT.iter().map(|rel| owner.join(rel)));
+        }
+    }
+    if view.global {
+        out.extend(user_roots(home));
+        out.push(home.join(".claude/plugins/cache"));
+    }
+    out.extend(view.packages.iter().map(|dir| PathBuf::from(&dir.dir)));
+    out
+}
+
+fn scan(root: Option<&Path>, home: &Path, view: &SkillView) -> Vec<Skill> {
     let mut found: Vec<Skill> = Vec::new();
     let mut add = |skill: Skill| {
         if !found.iter().any(|known| known.name == skill.name) {
@@ -523,5 +627,42 @@ mod tests {
         let names: Vec<String> = library.guides().into_iter().map(|g| g.name).collect();
         let _ = fs::remove_dir_all(&temp);
         assert_eq!(names, ["root", "spel/browse"]);
+    }
+
+    #[test]
+    fn a_cached_skill_list_sees_a_new_changed_or_removed_skill() {
+        let temp = std::env::temp_dir().join(format!("vis-skill-cache-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp);
+        let (root, home) = (temp.join("work"), temp.join("home"));
+        let write = |rel: &str, text: &str| {
+            let path = root.join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        let view = SkillView::default();
+        let rows = || {
+            discover(Some(&root), &home, &view)
+                .into_iter()
+                .map(|s| (s.name, s.description))
+                .collect::<Vec<_>>()
+        };
+        write(".vis/skills/one/SKILL.md", "---\ndescription: One.\n---\n");
+        assert_eq!(rows(), [("one".into(), "One.".into())]);
+        write(".vis/skills/two/SKILL.md", "---\ndescription: Two.\n---\n");
+        write(
+            ".vis/skills/one/SKILL.md",
+            "---\ndescription: One, changed.\n---\n",
+        );
+        assert_eq!(
+            rows(),
+            [
+                ("one".into(), "One, changed.".into()),
+                ("two".into(), "Two.".into())
+            ]
+        );
+        fs::remove_dir_all(root.join(".vis/skills/one")).unwrap();
+        let after = rows();
+        let _ = fs::remove_dir_all(&temp);
+        assert_eq!(after, [("two".into(), "Two.".into())]);
     }
 }
