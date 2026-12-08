@@ -59,6 +59,8 @@ Folding a whole turn removes its request and answer from context, including for 
 
 ### Context budget
 
+The leader and each subagent receive fold reminders for their own session. A call to `fold_session` changes the calling agent’s context.
+
 Read `session["utilization"]` for the exact count and budgets. Programs can use the [Context management API](context-management-api.md).
 
 | Key | Value |
