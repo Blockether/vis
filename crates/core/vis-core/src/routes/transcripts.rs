@@ -11,6 +11,7 @@ mod activity;
 mod attachments;
 mod export;
 mod inspect;
+pub use inspect::{agent_can_read_history, read_agent_history};
 mod uploads;
 pub(crate) use uploads::Uploads;
 

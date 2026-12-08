@@ -5,7 +5,11 @@ pub mod agents;
 mod coding;
 mod contract_data;
 pub mod council;
-pub use routes::{events, settings::session_setting};
+pub use routes::{
+    events,
+    settings::session_setting,
+    transcripts::{agent_can_read_history, read_agent_history},
+};
 pub mod automation;
 pub mod devices;
 pub mod extensions;

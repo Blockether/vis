@@ -1,5 +1,6 @@
 //! Move admitted worker calls onto the local gateway loop.
 
+mod history;
 mod tasks;
 
 use serde_json::{Value, json};
@@ -81,6 +82,7 @@ pub(super) fn same_binding(left: &str, right: &str) -> bool {
 pub(super) fn reserved(name: &str) -> bool {
     [
         GOAL,
+        history::TOOL,
         PACKAGE_FOLD,
         PACKAGE_MCP_CALL,
         vis_guest::native::SESSION_ASK_FORM,
@@ -95,6 +97,7 @@ pub(super) fn reserved(name: &str) -> bool {
 
 #[derive(Default)]
 pub(super) struct Bindings {
+    pub history: bool,
     pub council: bool,
     pub subagents: bool,
     pub goal: bool,
@@ -221,6 +224,7 @@ impl Bindings {
                     public_contract: None,
                 }
             })
+            .chain(self.history.then(history::binding))
             .chain(self.extension_tools())
             .collect()
     }
@@ -235,6 +239,7 @@ struct Call {
 
 struct Bridge {
     calls: mpsc::Sender<Call>,
+    history: bool,
     council: bool,
     subagents: bool,
     mcp: bool,
@@ -290,6 +295,7 @@ impl HostCalls for Bridge {
             || !(self.claims(&request)
                 || council_call(name, self.council, self.subagents)
                 || (name == tasks::DOOR && self.task_door)
+                || (self.history && name == history::TOOL)
                 || (self.mcp && name == PACKAGE_MCP_CALL)
                 || (self.goal && name == GOAL)
                 || (self.fold && name == PACKAGE_FOLD)
@@ -324,6 +330,7 @@ pub(super) fn start(
         bindings.goal,
         bindings.fold.is_some(),
         bindings.task_door,
+        bindings.history,
     );
     let (send, mut recv) = mpsc::channel::<Call>(16);
     crate::server::spawn_local(Box::pin(async move {
@@ -368,6 +375,7 @@ pub(super) fn start(
         goal: bridge.4,
         fold: bridge.5,
         task_door: bridge.6,
+        history: bridge.7,
     })
 }
 
@@ -416,6 +424,9 @@ async fn dispatch(
     bindings: &Bindings,
     cancel: &CallbackCancel,
 ) -> Result<Value, ApiError> {
+    if name == history::TOOL && bindings.history {
+        return history::read(gw, sid, activation, args).await;
+    }
     if name == PACKAGE_FOLD
         && let Some(binding) = &bindings.fold
     {

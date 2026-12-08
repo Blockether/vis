@@ -1533,6 +1533,9 @@ impl LazyWorker {
             bindings = super::callbacks::Bindings::from_client(&gw, sid);
             bindings.council = vis_core::council::enabled(&gw).await.unwrap_or(false);
             bindings.subagents = vis_core::agents::enabled(&gw, &self.facts).await.is_ok();
+            bindings.history = vis_core::agent_can_read_history(&gw, sid)
+                .await
+                .unwrap_or(false);
             bindings.goal = true;
             bindings.task_door = bindings.subagents;
             if bindings.task_door && self.live_turn {

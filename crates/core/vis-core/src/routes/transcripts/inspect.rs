@@ -1,4 +1,7 @@
 use super::*;
+use std::collections::BTreeMap;
+
+type Selectors = BTreeMap<String, String>;
 
 fn selectors(view: &str) -> Option<&'static [&'static str]> {
     Some(match view {
@@ -16,8 +19,9 @@ fn bad(message: impl Into<String>) -> ApiError {
     ApiError::new(400, "invalid-request", message)
 }
 
-fn position(req: &Request, key: &str, zero: bool) -> Result<Option<i64>, ApiError> {
-    req.query_raw(key)
+fn position(query: &Selectors, key: &str, zero: bool) -> Result<Option<i64>, ApiError> {
+    query
+        .get(key)
         .map(|s| {
             s.trim()
                 .parse::<i64>()
@@ -64,197 +68,252 @@ pub(super) fn route<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let raw = path_id(p, "sid");
-        let facts = sessions::lookup(g, &raw)
-            .await?
-            .ok_or_else(|| not_found("session", &raw))?;
-        let keys = req
+        let id = path_id(p, "sid");
+        let fields = req
             .raw_query
             .as_deref()
             .unwrap_or_default()
             .split('&')
             .filter(|s| !s.is_empty())
-            .filter_map(|s| crate::http::decode(s.split_once('=').map_or(s, |(k, _)| k), true))
-            .collect::<std::collections::BTreeSet<_>>();
-        let known = [
-            "view",
-            "log",
-            "search",
-            "turn",
-            "iteration",
-            "block",
-            "offset",
-            "limit",
-        ];
-        if let Some(key) = keys.iter().find(|k| !known.contains(&k.as_str())) {
-            return Err(bad(format!("Unknown session selector: {key}")));
-        }
-        let view = req
-            .query_raw("view")
-            .map(|v| v.trim().to_owned())
-            .unwrap_or_else(|| "index".into());
-        let allowed =
-            selectors(&view).ok_or_else(|| bad("Unknown session view. See doc(read_session)."))?;
-        let extra: Vec<_> = keys
-            .iter()
-            .filter(|k| *k != "view" && !allowed.contains(&k.as_str()))
-            .map(String::as_str)
+            .filter_map(|s| {
+                let (key, value) = s.split_once('=').unwrap_or((s, ""));
+                Some((
+                    crate::http::decode(key, true)?,
+                    crate::http::decode(value, true)?,
+                ))
+            })
             .collect();
-        if !extra.is_empty() {
-            return Err(bad(format!(
-                "View {view} does not accept {}. Use {}.",
-                extra.join(", "),
-                allowed.join(", ")
-            )));
+        answer(200, inspect(g, &id, &fields).await?)
+    })
+}
+
+pub async fn agent_can_read_history(g: &Gateway, actor: &str) -> Result<bool, ApiError> {
+    Ok(read_access(g, actor).await? != ReadAccess::Disabled)
+}
+
+#[derive(PartialEq, Eq)]
+enum ReadAccess {
+    Disabled,
+    Parent(String),
+    Enabled,
+}
+
+async fn read_access(g: &Gateway, actor: &str) -> Result<ReadAccess, ApiError> {
+    if crate::routes::settings::effective_setting(g, Some(actor), "introspection").await?
+        == Some(Value::Bool(true))
+    {
+        return Ok(ReadAccess::Enabled);
+    }
+    Ok(g.services()
+        .store
+        .agent_get(actor.to_owned())
+        .await?
+        .as_ref()
+        .and_then(|row| row.get("parent_id")?.as_str())
+        .map_or(ReadAccess::Disabled, |id| ReadAccess::Parent(id.into())))
+}
+
+/// Read the same projection as the inspect route under the calling agent's grants.
+pub async fn read_agent_history(
+    g: &Gateway,
+    actor: &str,
+    target: Option<&str>,
+    fields: &Selectors,
+) -> Result<Value, ApiError> {
+    let target = crate::agents::resolve(g, actor, target.unwrap_or(actor)).await?;
+    match read_access(g, actor).await? {
+        ReadAccess::Enabled => (),
+        ReadAccess::Parent(parent) if parent.eq_ignore_ascii_case(&target) => (),
+        ReadAccess::Disabled | ReadAccess::Parent(_) => {
+            return Err(ApiError::new(
+                403,
+                "history-forbidden",
+                "Session introspection is off. Only a subagent may read its immediate parent.",
+            ));
         }
-        let turn = position(req, "turn", false)?;
-        let iteration = position(req, "iteration", false)?;
-        let block = position(req, "block", false)?;
-        let page_limit = position(req, "limit", false)?;
-        let limit = page_limit.unwrap_or(6).min(50);
-        let search = req.query_raw("search");
-        if search
-            .as_deref()
-            .is_some_and(|s| !s.chars().any(char::is_alphanumeric))
-        {
-            return Err(bad("search must have at least one word."));
-        }
-        let offset = position(req, "offset", true)?.unwrap_or(0);
-        let s = &facts.session;
-        let sid = &s.id;
-        let mut session = json!({"id":sid,"channel":s.channel,"title":s.title.as_deref().map(|t| preview(t,160)),
+    }
+    inspect(g, &target, fields).await
+}
+
+async fn inspect(g: &Gateway, id: &str, fields: &Selectors) -> Result<Value, ApiError> {
+    let facts = sessions::lookup(g, id)
+        .await?
+        .ok_or_else(|| not_found("session", id))?;
+    let known = [
+        "view",
+        "log",
+        "search",
+        "turn",
+        "iteration",
+        "block",
+        "offset",
+        "limit",
+    ];
+    if let Some(key) = fields.keys().find(|k| !known.contains(&k.as_str())) {
+        return Err(bad(format!("Unknown session selector: {key}")));
+    }
+    let view = fields
+        .get("view")
+        .map(|v| v.trim().to_owned())
+        .unwrap_or_else(|| "index".into());
+    let allowed =
+        selectors(&view).ok_or_else(|| bad("Unknown session view. See doc(read_session)."))?;
+    let extra: Vec<_> = fields
+        .keys()
+        .filter(|k| *k != "view" && !allowed.contains(&k.as_str()))
+        .map(String::as_str)
+        .collect();
+    if !extra.is_empty() {
+        return Err(bad(format!(
+            "View {view} does not accept {}. Use {}.",
+            extra.join(", "),
+            allowed.join(", ")
+        )));
+    }
+    let turn = position(fields, "turn", false)?;
+    let iteration = position(fields, "iteration", false)?;
+    let block = position(fields, "block", false)?;
+    let page_limit = position(fields, "limit", false)?;
+    let limit = page_limit.unwrap_or(6).min(50);
+    let search = fields.get("search").map(String::as_str);
+    if search.is_some_and(|s| !s.chars().any(char::is_alphanumeric)) {
+        return Err(bad("search must have at least one word."));
+    }
+    let offset = position(fields, "offset", true)?.unwrap_or(0);
+    let s = &facts.session;
+    let sid = &s.id;
+    let mut session = json!({"id":sid,"channel":s.channel,"title":s.title.as_deref().map(|t| preview(t,160)),
             "goal_status":s.goal.as_ref().and_then(|goal| goal["status"].as_str()),"created_at":s.created_at,
             "model":s.model,"turn_count":facts.turn_count});
-        for (k, v) in [
-            ("provider", json!(s.provider)),
-            ("forked_from", json!(s.forked_from)),
-        ] {
-            if !v.is_null() {
-                session[k] = v;
-            }
+    for (k, v) in [
+        ("provider", json!(s.provider)),
+        ("forked_from", json!(s.forked_from)),
+    ] {
+        if !v.is_null() {
+            session[k] = v;
         }
-        let mut result = json!({"op":"read_session","schema_version":3,"scope":"session","view":view,
+    }
+    let mut result = json!({"op":"read_session","schema_version":3,"scope":"session","view":view,
             "session_id":sid,"session":session});
-        let store = &g.services().store;
-        let load = |offset, limit| {
-            store.transcript(
-                sid.clone(),
-                TranscriptQuery {
-                    offset,
-                    limit: Some(limit),
-                    attachments: TranscriptAttachments::Descriptors,
-                },
-            )
-        };
-        if let Some(turn) = turn.filter(|t| *t > facts.turn_count) {
-            return Err(bad(format!("Turn {turn} does not exist.")));
+    let store = &g.services().store;
+    let load = |offset, limit| {
+        store.transcript(
+            sid.clone(),
+            TranscriptQuery {
+                offset,
+                limit: Some(limit),
+                attachments: TranscriptAttachments::Descriptors,
+            },
+        )
+    };
+    if let Some(turn) = turn.filter(|t| *t > facts.turn_count) {
+        return Err(bad(format!("Turn {turn} does not exist.")));
+    }
+    if let Some(turn) = turn.filter(|_| view != "index" || search.is_some()) {
+        result["selected_turn"] = json!(turn);
+    }
+    if let Some(query) = search {
+        let mut hits = Search::new(query, offset, page_limit.unwrap_or(10).min(50));
+        let total = facts.turn_count;
+        let mut end = turn.unwrap_or(total);
+        let start = turn.map_or(0, |p| p - 1);
+        if end - start > 10_000 {
+            return Err(bad("Select one turn to search this large session."));
         }
-        if let Some(turn) = turn.filter(|_| view != "index" || search.is_some()) {
-            result["selected_turn"] = json!(turn);
-        }
-        if let Some(query) = search.as_deref() {
-            let mut hits = Search::new(query, offset, page_limit.unwrap_or(10).min(50));
-            let total = facts.turn_count;
-            let mut end = turn.unwrap_or(total);
-            let start = turn.map_or(0, |p| p - 1);
-            if end - start > 10_000 {
-                return Err(bad("Select one turn to search this large session."));
+        while end > start {
+            let size = (end - start).min(32);
+            end -= size;
+            for row in load(Some(end), size).await?.rows.into_iter().rev() {
+                hits.row(&row, view == "blocks", iteration, block);
             }
-            while end > start {
-                let size = (end - start).min(32);
-                end -= size;
-                for row in load(Some(end), size).await?.rows.into_iter().rev() {
-                    hits.row(&row, view == "blocks", iteration, block);
-                }
-            }
-            hits.finish(&mut result, turn.map_or(total, |_| 1));
-            return answer(200, result);
         }
-        match view.as_str() {
-            "index" => {
-                if let Some(turn) = turn {
-                    let page = load(Some(turn - 1), 1).await?;
-                    let row = page
+        hits.finish(&mut result, turn.map_or(total, |_| 1));
+        return Ok(result);
+    }
+    match view.as_str() {
+        "index" => {
+            if let Some(turn) = turn {
+                let page = load(Some(turn - 1), 1).await?;
+                let row = page
+                    .rows
+                    .first()
+                    .ok_or_else(|| bad(format!("Turn {turn} does not exist.")))?;
+                result["turn"] = detail(row, offset, page_limit.unwrap_or(4096).min(65_536));
+            } else {
+                let start = facts
+                    .turn_count
+                    .saturating_sub(offset.saturating_add(limit))
+                    .max(0);
+                let count = facts.turn_count.saturating_sub(offset).clamp(0, limit);
+                result["turns"] = json!(
+                    load(Some(start), count)
+                        .await?
                         .rows
-                        .first()
-                        .ok_or_else(|| bad(format!("Turn {turn} does not exist.")))?;
-                    result["turn"] = detail(row, offset, page_limit.unwrap_or(4096).min(65_536));
-                } else {
-                    let start = facts
-                        .turn_count
-                        .saturating_sub(offset.saturating_add(limit))
-                        .max(0);
-                    let count = facts.turn_count.saturating_sub(offset).clamp(0, limit);
-                    result["turns"] = json!(
-                        load(Some(start), count)
-                            .await?
-                            .rows
-                            .iter()
-                            .rev()
-                            .map(index)
-                            .collect::<Vec<_>>()
-                    );
-                    let latest = load(None, 1).await?;
-                    result["current_turn"] = latest.rows.last().map_or(Value::Null, current);
-                    let next = offset.saturating_add(limit);
-                    result["next_offset"] = json!((next < facts.turn_count).then_some(next));
-                }
+                        .iter()
+                        .rev()
+                        .map(index)
+                        .collect::<Vec<_>>()
+                );
+                let latest = load(None, 1).await?;
+                result["current_turn"] = latest.rows.last().map_or(Value::Null, current);
+                let next = offset.saturating_add(limit);
+                result["next_offset"] = json!((next < facts.turn_count).then_some(next));
             }
-            "logs" => {
-                let query = crate::services::LogQuery {
-                    log: req.query_raw("log").map(|log| log.trim().to_owned()),
-                    offset: u64::try_from(offset).ok(),
-                    limit: page_limit.and_then(|limit| u64::try_from(limit).ok()),
-                };
-                let page = g
-                    .services()
-                    .sessions
-                    .session_logs(sid.clone(), query)
-                    .await?;
-                if let (Some(out), Value::Object(fields)) = (result.as_object_mut(), page) {
-                    out.extend(fields);
-                }
-            }
-            "usage" if turn.is_none() => {
-                result["usage"] = store
-                    .session_usage(sid.clone())
-                    .await?
-                    .unwrap_or(Value::Null)
-            }
-            "blocks" => {
-                let mut page = load(
-                    Some(turn.map_or(offset, |p| p - 1)),
-                    if turn.is_some() { 1 } else { limit },
-                )
+        }
+        "logs" => {
+            let query = crate::services::LogQuery {
+                log: fields.get("log").map(|log| log.trim().to_owned()),
+                offset: u64::try_from(offset).ok(),
+                limit: page_limit.and_then(|limit| u64::try_from(limit).ok()),
+            };
+            let page = g
+                .services()
+                .sessions
+                .session_logs(sid.clone(), query)
                 .await?;
-                if let Some(pos) = iteration {
-                    for row in &mut page.rows {
-                        row.iterations
-                            .retain(|i| i["position"].as_i64() == Some(pos));
-                    }
+            if let (Some(out), Value::Object(fields)) = (result.as_object_mut(), page) {
+                out.extend(fields);
+            }
+        }
+        "usage" if turn.is_none() => {
+            result["usage"] = store
+                .session_usage(sid.clone())
+                .await?
+                .unwrap_or(Value::Null)
+        }
+        "blocks" => {
+            let mut page = load(
+                Some(turn.map_or(offset, |p| p - 1)),
+                if turn.is_some() { 1 } else { limit },
+            )
+            .await?;
+            if let Some(pos) = iteration {
+                for row in &mut page.rows {
+                    row.iterations
+                        .retain(|i| i["position"].as_i64() == Some(pos));
                 }
-                if let Some(pos) = block {
-                    for row in &mut page.rows {
-                        for i in &mut row.iterations {
-                            if let Some(forms) = i["forms"].as_array_mut() {
-                                let selected = forms.get((pos - 1) as usize).cloned();
-                                *forms = selected.into_iter().collect();
-                            }
+            }
+            if let Some(pos) = block {
+                for row in &mut page.rows {
+                    for i in &mut row.iterations {
+                        if let Some(forms) = i["forms"].as_array_mut() {
+                            let selected = forms.get((pos - 1) as usize).cloned();
+                            *forms = selected.into_iter().collect();
                         }
                     }
                 }
-                result["transcript"] = json!({"turns":page.rows.into_iter().map(|row| super::hydrate(row,None)).collect::<Vec<_>>()});
             }
-            _ => {
-                return Err(ApiError::new(
-                    503,
-                    "inspection-unavailable",
-                    "This session view is not available.",
-                ));
-            }
+            result["transcript"] = json!({"turns":page.rows.into_iter().map(|row| super::hydrate(row,None)).collect::<Vec<_>>()});
         }
-        answer(200, result)
-    })
+        _ => {
+            return Err(ApiError::new(
+                503,
+                "inspection-unavailable",
+                "This session view is not available.",
+            ));
+        }
+    }
+    Ok(result)
 }
 
 fn preview(text: &str, limit: usize) -> String {
