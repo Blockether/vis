@@ -573,20 +573,30 @@ pub fn draw(
             ..queue::Row::default()
         })
         .collect();
-    let model_row = session.and_then(|session| session.model.as_ref());
+    let preview = session.and_then(|s| runtime.model_preview(&s.id));
+    let confirmed = session.and_then(|s| s.model.as_ref());
+    let previewing = preview.is_some_and(|(provider, model)| {
+        confirmed.is_none_or(|row| row["provider"].as_str() != provider || row["model"] != model)
+    });
+    let model_row = confirmed.filter(|_| !previewing);
     let model_text = |field: &str| {
         model_row
             .and_then(|model| model[field].as_str())
             .map(str::to_owned)
     };
-    let model_settings = session.and_then(|s| runtime.model_settings.get(&s.id));
+    let model_settings = session
+        .filter(|_| !previewing)
+        .and_then(|s| runtime.model_settings.get(&s.id));
     let model_setting = |key| model_settings.and_then(|settings| settings.get(key));
     let setting_text = |key| {
         model_setting(key)
             .and_then(|v| v.as_str())
             .map(str::to_owned)
     };
-    let provider = model_text("provider");
+    let (provider, model_name) = match preview {
+        Some((provider, model)) => (provider.map(str::to_owned), Some(model.to_owned())),
+        None => (model_text("provider"), model_text("model")),
+    };
     let limits = session
         .zip(provider.as_deref())
         .and_then(|(session, provider)| session.provider_limits.get(provider))
@@ -633,8 +643,8 @@ pub fn draw(
         },
         footer: Footer {
             provider,
-            model: model_text("model"),
-            reasoning: supports("reasoning", true).then(|| {
+            model: model_name,
+            reasoning: supports("reasoning", !previewing).then(|| {
                 setting_text("reasoning_effort")
                     .or_else(|| setting_text("reasoning_level"))
                     .or_else(|| model_text("reasoning_level"))
@@ -755,6 +765,91 @@ mod tests {
         ]);
         assert_eq!((usage.input, usage.output, usage.cached), (12, 23, 1));
         assert_eq!(usage.cost, 0.375);
+    }
+
+    #[test]
+    fn model_picker_previews_the_latest_choice_and_rolls_back_to_the_last_save() {
+        use crate::{
+            network::{Feature, FeatureReply},
+            state::{Message, SessionMsg},
+        };
+        use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+        use ratatui::{Terminal, backend::TestBackend};
+        use serde_json::json;
+
+        let sid = "session-a";
+        let route = |model: &str| json!({"provider":"test-provider", "model":model});
+        let mut app = App::new(None);
+        app.reduce(Message::Opened(
+            serde_json::from_value(
+                json!({"id":sid, "status":"idle", "agent_name":"", "turn_count":0, "live":false}),
+            )
+            .unwrap(),
+        ));
+        app.reduce(Message::Session {
+            id: sid.into(),
+            action: SessionMsg::Model(route("old-model")),
+        });
+        let mut runtime = Runtime::default();
+        let host = ShellState::default();
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        let mut footer = |app: &App, runtime: &mut Runtime| {
+            let mut area = Rect::default();
+            terminal
+                .draw(|frame| {
+                    area = draw(frame, app, &host, runtime, 0)
+                        .layout
+                        .area(Slot::Footer);
+                })
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            (area.left()..area.right())
+                .map(|x| buffer[(x, area.top())].symbol())
+                .collect::<String>()
+        };
+        let select = |runtime: &mut Runtime, app: &App, key: Option<KeyCode>| {
+            let fleet = json!({"providers":[{"id":"test-provider", "models":["new-model"]}]});
+            let answer = json!({"model":route("old-model"), "default":route("default-model")});
+            let entries = settings::provider::session_model_entries(&fleet, &answer);
+            runtime.feature_reply(app, FeatureReply::Models(sid.into(), entries), 0);
+            if let Some(code) = key {
+                runtime.overlay_input(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)), 0);
+            }
+            runtime.overlay_input(
+                Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+                0,
+            )
+        };
+
+        assert!(footer(&app, &mut runtime).contains("old-model"));
+        let change = select(&mut runtime, &app, Some(KeyCode::Down));
+        assert!(
+            matches!(change.requests.as_slice(), [Feature::SelectModel(id, Some(pick))] if id == sid && pick.model == "new-model")
+        );
+        assert!(change.messages.is_empty());
+        assert!(footer(&app, &mut runtime).contains("new-model"));
+
+        let change = select(&mut runtime, &app, None);
+        assert!(change.requests.is_empty());
+        assert!(footer(&app, &mut runtime).contains("default-model"));
+        let saved = runtime.feature_reply(
+            &app,
+            FeatureReply::ModelSelected(sid.into(), Ok(route("new-model"))),
+            0,
+        );
+        assert!(matches!(saved.requests.as_slice(), [Feature::SelectModel(id, None)] if id == sid));
+        for message in saved.messages {
+            app.reduce(message);
+        }
+        assert!(footer(&app, &mut runtime).contains("default-model"));
+
+        let failed = runtime.feature_reply(
+            &app,
+            FeatureReply::ModelSelected(sid.into(), Err("offline".into())),
+            0,
+        );
+        assert!(failed.repaint);
+        assert!(footer(&app, &mut runtime).contains("new-model"));
     }
 
     #[test]

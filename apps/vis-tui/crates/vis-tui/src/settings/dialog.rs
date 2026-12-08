@@ -6,7 +6,7 @@ use crate::dialogs::{
     render_hint_bar,
 };
 use ratatui::{buffer::Buffer, layout::Position};
-use serde_json::{Value, json};
+use serde_json::json;
 use vis_tui_theme::Palette;
 
 pub const SETTINGS_ID: &str = "settings";
@@ -104,7 +104,14 @@ pub fn session_model(
         .into_iter()
         .map(|entry| {
             let value = entry.choice.map_or_else(
-                || json!({"reset":true}),
+                || {
+                    let mut value = json!({"reset":true});
+                    if let Some(p) = entry.router_default {
+                        value["provider"] = json!(p.provider);
+                        value["model"] = json!(p.model);
+                    }
+                    value
+                },
                 |p| json!({"provider":p.provider,"model":p.model}),
             );
             Item {
@@ -141,6 +148,7 @@ pub struct ModelSelection<'a> {
     pub session: &'a str,
     /// `None` clears the pin; it is not cancellation.
     pub choice: Option<provider::ModelPick>,
+    pub router_default: Option<provider::ModelPick>,
 }
 
 pub fn session_model_result(effect: &Effect) -> Option<ModelSelection<'_>> {
@@ -152,13 +160,20 @@ pub fn session_model_result(effect: &Effect) -> Option<ModelSelection<'_>> {
         return None;
     };
     let session = id.strip_prefix(MODEL_PREFIX)?;
-    let choice = if item.value["reset"] == true {
-        None
-    } else {
+    let pick = || {
         Some(provider::ModelPick {
-            provider: item.value.get("provider").and_then(Value::as_str)?.into(),
-            model: item.value.get("model").and_then(Value::as_str)?.into(),
+            provider: item.value["provider"].as_str()?.into(),
+            model: item.value["model"].as_str()?.into(),
         })
     };
-    Some(ModelSelection { session, choice })
+    let (choice, router_default) = if item.value["reset"] == true {
+        (None, pick())
+    } else {
+        (Some(pick()?), None)
+    };
+    Some(ModelSelection {
+        session,
+        choice,
+        router_default,
+    })
 }

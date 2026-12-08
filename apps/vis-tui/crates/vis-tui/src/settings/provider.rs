@@ -351,6 +351,7 @@ pub struct ModelPick {
 pub struct ModelEntry {
     pub label: String,
     pub choice: Option<ModelPick>,
+    pub router_default: Option<ModelPick>,
     pub current: bool,
 }
 
@@ -362,6 +363,7 @@ pub fn session_model_entries(fleet: &Value, answer: &Value) -> Vec<ModelEntry> {
     let mut items = vec![ModelEntry {
         label: "* router default".into(),
         choice: None,
+        router_default: model_pick(&answer["default"]),
         current: current_provider.is_empty() && current_model.is_empty(),
     }];
     for provider in list(fleet, "providers") {
@@ -385,6 +387,7 @@ pub fn session_model_entries(fleet: &Value, answer: &Value) -> Vec<ModelEntry> {
                     provider: id.into(),
                     model: model.into(),
                 }),
+                router_default: None,
                 current: current_provider == id && current_model == model,
             });
         }
@@ -399,6 +402,10 @@ pub fn session_choice(answer: &Value) -> Option<ModelPick> {
     } else {
         current
     };
+    model_pick(value)
+}
+
+fn model_pick(value: &Value) -> Option<ModelPick> {
     let model = text(value, "model");
     (!model.is_empty()).then(|| ModelPick {
         provider: text(value, "provider").into(),

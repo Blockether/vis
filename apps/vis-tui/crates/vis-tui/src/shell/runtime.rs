@@ -49,6 +49,7 @@ pub struct Runtime {
     pub(super) sidebar_project_tabs: BTreeMap<String, String>,
     pub launch: crate::cli::Launch,
     pub model_settings: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
+    pub(super) pending_models: BTreeMap<String, super::model_keys::PendingModel>,
     pub navigator_intents: BTreeMap<String, (Intent, Option<dialogs::Region>)>,
     pub metrics: Option<(String, crate::navigator::metrics::MetricsState)>,
     pub settings: SettingsState,
@@ -208,7 +209,7 @@ impl Runtime {
         self.keyboard_notice(text, ttl, None);
     }
 
-    fn keyboard_notice(&mut self, text: &str, ttl: i64, session_id: Option<String>) {
+    pub(super) fn keyboard_notice(&mut self, text: &str, ttl: i64, session_id: Option<String>) {
         use crate::agent_team::notifications::{Level, Notice};
         self.team.notifications.push(
             Notice {
@@ -502,10 +503,7 @@ impl Runtime {
         if let Some(msg) = msg {
             for effect in dialogs::update(&mut self.dialogs, msg) {
                 if let Some(selected) = crate::settings::dialog::session_model_result(&effect) {
-                    input.requests.push(Feature::SelectModel(
-                        selected.session.into(),
-                        selected.choice,
-                    ));
+                    input.merge(self.choose_model(selected));
                     continue;
                 }
                 match effect {

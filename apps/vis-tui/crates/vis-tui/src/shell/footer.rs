@@ -1,11 +1,10 @@
 use std::sync::LazyLock;
 
-use crate::composer::keymap::Keymap;
 use ratatui::{buffer::Buffer, layout::Rect};
 use serde::Deserialize;
 use serde_json::Value;
 use vis_tui_text::format::{self, Tokens};
-use vis_tui_width::{truncate_columns, width};
+use vis_tui_width::{ellipsize, truncate_columns, width};
 
 use super::{
     header::button,
@@ -76,26 +75,23 @@ enum Lane {
 const LANES: [Lane; 3] = [Lane::Left, Lane::Center, Lane::Right];
 
 /// Drop order when a row is too narrow. `fit` takes away the span with the
-/// highest rank first. A span with a `fallback` changes to the fallback
-/// instead. When all spans have the same rank, `fit` cuts the longest label
-/// with "…".
+/// highest rank first. When all spans have the same rank, `fit` cuts the
+/// longest label with "…".
 ///
 /// Model row, first to go:
 /// 1. `Extra`: verbosity, thinking summary.
-/// 2. `Detail`: the provider name in the model chip. The chip keeps the model.
-/// 3. `State`: the git state.
-/// 4. `Setting`: reasoning, Codex speed, background tasks.
-/// 5. `Name`: the model name. It is cut, not dropped.
+/// 2. `State`: the git state.
+/// 3. `Setting`: reasoning, Codex speed, background tasks.
+/// 4. `Name`: the provider/model chip. It is cut, not dropped.
 ///
-/// Limits row, first to go: the `C-x m` hint (`Extra`), the cost (`State`),
-/// the token counts, the Apps marker and the second limit (`Setting`). The
-/// first limit and the goal (`Name`) stay.
+/// Limits row, first to go: the cost (`State`), then the token counts,
+/// the Apps marker and the second limit (`Setting`). The first limit and
+/// the goal (`Name`) stay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Rank {
     Name,
     Setting,
     State,
-    Detail,
     Extra,
 }
 
@@ -109,7 +105,6 @@ struct Span {
     bold: bool,
     join_left: bool,
     join_right: bool,
-    fallback: Option<Box<Span>>,
 }
 
 impl Span {
@@ -123,7 +118,6 @@ impl Span {
             bold: false,
             join_left: false,
             join_right: false,
-            fallback: None,
         }
     }
     fn ink(mut self, fg: &'static str, bold: bool) -> Self {
@@ -139,10 +133,6 @@ impl Span {
         self.join_left = true;
         self
     }
-    fn or(mut self, fallback: Span) -> Self {
-        self.fallback = Some(Box::new(fallback));
-        self
-    }
     /// A chip has one blank cell of padding on each side of its text.
     fn is_chip(&self) -> bool {
         self.action
@@ -152,14 +142,20 @@ impl Span {
 }
 
 fn model(s: &Footer) -> Option<Span> {
-    let model = format::display_model_name(s.model.as_deref()?)?;
-    let short = Span::new(format!(" {model} "), Lane::Left, Rank::Name).chip(Action::Model);
-    Some(match &s.provider {
-        Some(provider) => Span::new(format!(" {model} · {provider} "), Lane::Left, Rank::Detail)
-            .chip(Action::Model)
-            .or(short),
-        None => short,
-    })
+    let model = s.model.as_deref()?.trim();
+    if model.is_empty() {
+        return None;
+    }
+    let label = match s
+        .provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
+        Some(provider) => format!(" {provider}/{model} "),
+        None => format!(" {model} "),
+    };
+    Some(Span::new(label, Lane::Left, Rank::Name).chip(Action::Model))
 }
 
 fn model_row(s: &Footer, model_only: bool) -> Vec<Span> {
@@ -226,7 +222,7 @@ fn git_span(git: Option<&Git>) -> Span {
     };
     let repo = git.repo.as_deref().unwrap_or("?");
     let branch = git.branch.as_deref().unwrap_or("?");
-    let mut label = format!("~/{repo} {branch}");
+    let mut label = format!("{repo} ({branch}");
     for (n, prefix) in [
         (git.modified, '~'),
         (git.created, '+'),
@@ -241,6 +237,7 @@ fn git_span(git: Option<&Git>) -> Span {
     if git.is_upstream == Some(false) {
         label.push_str(" —");
     }
+    label.push(')');
     Span::new(label, Lane::Right, Rank::State).ink("footer-fg-strong", true)
 }
 
@@ -434,7 +431,7 @@ fn reported_limits(s: &Footer, now: u64) -> Vec<Span> {
     vec![Span::new(label, Lane::Left, Rank::Name)]
 }
 
-fn limits_row(s: &Footer, now: u64, keymap: &Keymap) -> Vec<Span> {
+fn limits_row(s: &Footer, now: u64) -> Vec<Span> {
     let mut spans = reported_limits(s, now);
     if let Some(apps) = &s.apps_marker {
         spans.push(Span::new(apps, Lane::Right, Rank::Setting).ink("footer-fg-muted", false));
@@ -462,12 +459,6 @@ fn limits_row(s: &Footer, now: u64, keymap: &Keymap) -> Vec<Span> {
     }
     if let Some(cost) = format::meta_cost(cost) {
         spans.push(Span::new(cost, Lane::Right, Rank::State).ink("footer-fg-muted", false));
-    }
-    if let Some(chord) = keymap.group_chord("model") {
-        spans.push(
-            Span::new(format!("{chord}  model menu"), Lane::Right, Rank::Extra)
-                .ink("footer-fg-muted", false),
-        );
     }
     spans
 }
@@ -540,11 +531,22 @@ fn fit(spans: &mut Vec<Span>, cols: usize) -> &'static str {
         {
             let current = width(&item.label);
             let budget = current.saturating_sub(1 + occupied - cols).max(1);
-            let clipped = format!("{}…", truncate_columns(&item.label, budget).trim_end());
-            let clipped = if item.is_chip() {
-                format!("{} ", clipped)
+            let room = current.saturating_sub(occupied - cols).saturating_sub(2);
+            let route = (item.action == Some(Action::Model) && room >= 5)
+                .then(|| item.label.trim().split_once('/'))
+                .flatten();
+            let clipped = if let Some((provider, model)) = route {
+                let left = width(provider).min(room - 1 - width(model).min(room / 2));
+                let right = room - 1 - left;
+                format!(
+                    " {}/{} ",
+                    ellipsize(provider, left),
+                    ellipsize(model, right)
+                )
+            } else if item.is_chip() {
+                format!("{}… ", truncate_columns(&item.label, budget).trim_end())
             } else {
-                clipped
+                format!("{}…", truncate_columns(&item.label, budget).trim_end())
             };
             if width(&clipped) < current {
                 item.label = clipped;
@@ -554,12 +556,7 @@ fn fit(spans: &mut Vec<Span>, cols: usize) -> &'static str {
         let Some(first) = spans.iter().position(|s| s.rank == highest) else {
             break;
         };
-        match spans[first].fallback.take() {
-            Some(fallback) => spans[first] = *fallback,
-            None => {
-                spans.remove(first);
-            }
-        }
+        spans.remove(first);
     }
     narrow
 }
@@ -645,13 +642,7 @@ pub fn render(
     fill(buf, area, " ", ink(ctx.palette, "footer-fg"));
     draw_row(buf, row(area, 0), model_row(values, model_only), false, ctx);
     if !model_only {
-        draw_row(
-            buf,
-            row(area, 1),
-            limits_row(values, now, ctx.keymap),
-            false,
-            ctx,
-        );
+        draw_row(buf, row(area, 1), limits_row(values, now), false, ctx);
     }
 }
 
@@ -726,21 +717,21 @@ mod tests {
             (
                 120,
                 [
-                    "  claude-opus-5-5 · anthropic-coding-plan   reasoning: balanced                                        ~/vis main ~3 ↓1",
-                    "  Limits: Claude 7d 20/100 used                                                                       C-x m  model menu",
+                    "  anthropic-coding-plan/claude-opus-5-5   reasoning: balanced                                          vis (main ~3 ↓1)",
+                    "  Limits: Claude 7d 20/100 used",
                 ],
             ),
             (
                 80,
                 [
-                    "  claude-opus-5-5   reasoning: balanced                        ~/vis main ~3 ↓1",
-                    "  Limits: Claude 7d 20/100 used                               C-x m  model menu",
+                    "  anthropic-coding-plan/claude-opus-5-5   reasoning: balanced",
+                    "  Limits: Claude 7d 20/100 used",
                 ],
             ),
             (
                 44,
                 [
-                    "  claude-opus-5-5   reasoning: balanced",
+                    "  anthropic-coding-plan/claude-opus-5-5",
                     "  Limits: Claude 7d 20/100 used",
                 ],
             ),
@@ -756,7 +747,7 @@ mod tests {
                     let mut cells = row.chars();
                     assert_eq!(cells.by_ref().take_while(|c| *c == ' ').count(), 2);
                     assert!(vis_tui_text::width(row.trim_end()) <= usize::from(cols - 1));
-                    if row.contains("model menu") || row.contains("~/vis") {
+                    if row.contains("vis (main") {
                         assert_eq!(
                             vis_tui_text::width(row.trim_end()) - 1,
                             usize::from(cols - 2)
@@ -768,31 +759,60 @@ mod tests {
     }
 
     #[test]
-    fn narrow_footers_drop_the_provider_then_git_then_reasoning() {
+    fn git_formats_the_branch_and_changes_inside_parentheses() {
+        let mut git = Git {
+            is_repo: true,
+            repo: Some("vis".into()),
+            branch: Some("main".into()),
+            ..Git::default()
+        };
+        assert_eq!(git_span(Some(&git)).label, "vis (main)");
+        git.modified = 3;
+        git.behind = 1;
+        assert_eq!(git_span(Some(&git)).label, "vis (main ~3 ↓1)");
+    }
+
+    #[test]
+    fn the_model_chip_keeps_both_parts_at_narrow_widths() {
+        let footer = Footer {
+            provider: Some("fixture-provider".into()),
+            model: Some("family/model".into()),
+            ..assessed()
+        };
+        let theme = Theme::by_id("vis-dark").unwrap();
+        let [wide, _] = paint(&footer, 80, theme);
+        assert!(wide.contains("fixture-provider/family/model"), "{wide}");
+        let [narrow, _] = paint(&footer, 20, theme);
+        let (provider, model) = narrow.trim().split_once('/').unwrap();
+        assert!(
+            provider.starts_with("fixt") && model.starts_with("fam"),
+            "{narrow}"
+        );
+    }
+
+    #[test]
+    fn narrow_footers_keep_the_route_before_git_and_reasoning() {
         let footer = Footer {
             verbosity: Some("low".into()),
             ..assessed()
         };
         let theme = Theme::by_id("vis-dark").unwrap();
         for (cols, visible) in [
-            (120, [true, true, true, true]),
-            (100, [true, true, true, true]),
-            (86, [false, true, true, true]),
-            (80, [false, false, true, true]),
-            (60, [false, false, true, true]),
-            (44, [false, false, false, true]),
-            (24, [false, false, false, false]),
+            (120, [true, true, true]),
+            (100, [true, true, true]),
+            (86, [false, true, true]),
+            (80, [false, false, true]),
+            (60, [false, false, false]),
+            (44, [false, false, false]),
         ] {
             let [model, _] = paint(&footer, cols, theme);
-            assert!(model.contains("claude-opus-5-5"), "{cols}: {model}");
-            for (chip, show) in [
-                "verbosity: low",
-                "anthropic-coding-plan",
-                "~/vis main",
-                "reasoning: balanced",
-            ]
-            .into_iter()
-            .zip(visible)
+            assert!(
+                model.contains("anthropic-coding-plan/claude-opus-5-5"),
+                "{cols}: {model}"
+            );
+            for (chip, show) in ["verbosity: low", "vis (main", "reasoning: balanced"]
+                .into_iter()
+                .zip(visible)
             {
                 assert_eq!(model.contains(chip), show, "{cols}: {model}");
             }
@@ -800,7 +820,7 @@ mod tests {
     }
 
     #[test]
-    fn narrow_limit_rows_drop_the_hint_first() {
+    fn narrow_limit_rows_keep_tokens_and_never_show_the_model_menu_hint() {
         let footer = Footer {
             usage: Usage {
                 input: 12_000,
@@ -816,7 +836,7 @@ mod tests {
             assert!(limits.contains("Limits: Claude 7d 20/100 used"));
             assert!(limits.contains("12k→3k"));
             assert_eq!(limits.contains("~$0.4200"), cols >= 80);
-            assert_eq!(limits.contains("C-x m  model menu"), cols >= 80);
+            assert!(!limits.contains("model menu"));
         }
     }
 }

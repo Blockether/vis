@@ -1102,6 +1102,7 @@ impl Runtime {
                 self.files_attached(app, &sid, result, now)
             }
             FeatureReply::ModelKey { sid, result } => self.model_key_reply(app, sid, result),
+            FeatureReply::ModelSelected(sid, result) => self.model_selected(sid, result),
             FeatureReply::TeamEnabled { sid, enabled } => self.team_key_reply(app, &sid, enabled),
             FeatureReply::Models(sid, entries) => {
                 dialogs::update(

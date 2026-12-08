@@ -10,6 +10,7 @@ use super::runtime::{Input, Runtime};
 use crate::{
     dialogs::{self, Dialog, DialogResult, DialogsMsg, Item, Modal, Picker, PickerOptions},
     network::Feature,
+    settings::{dialog::ModelSelection, provider::ModelPick},
     state::{App, Message, SessionMsg},
 };
 
@@ -99,7 +100,7 @@ pub(crate) async fn select_model(
     client: &Client,
     sid: &str,
     choice: Option<(&str, &str)>,
-) -> Result<ResultRow, Error> {
+) -> Result<Value, Error> {
     let mut answer = client.change_session_model(sid, choice).await?;
     let mut route = if pair(&answer["model"]).is_some() {
         answer["model"].take()
@@ -109,7 +110,7 @@ pub(crate) async fn select_model(
     if let Ok(fleet) = client.settings_router(Some(sid), false).await {
         project_route(&mut route, &fleet);
     }
-    Ok(ResultRow::Model(route))
+    Ok(route)
 }
 
 pub(crate) async fn refresh_model(client: &Client, sid: &str) -> Result<Value, Error> {
@@ -289,7 +290,101 @@ fn request(sid: &str, key: ModelKey) -> Input {
     }
 }
 
+#[derive(Debug)]
+struct ModelTarget {
+    choice: Option<ModelPick>,
+    router_default: Option<ModelPick>,
+}
+
+/// One write at a time per session, with only the latest unsent choice kept.
+#[derive(Debug)]
+pub(super) struct PendingModel {
+    writing: ModelTarget,
+    queued: Option<ModelTarget>,
+}
+
+fn confirmed_model(sid: String, route: Value, input: &mut Input) {
+    input.messages.extend([
+        Message::Session {
+            id: sid,
+            action: SessionMsg::Model(route),
+        },
+        Message::SettingsChanged,
+    ]);
+}
+
 impl Runtime {
+    pub(crate) fn model_preview(&self, sid: &str) -> Option<(Option<&str>, &str)> {
+        let pending = self.pending_models.get(sid)?;
+        let target = pending.queued.as_ref().unwrap_or(&pending.writing);
+        Some(
+            match target.choice.as_ref().or(target.router_default.as_ref()) {
+                Some(pick) => (Some(pick.provider.as_str()), pick.model.as_str()),
+                None => (None, "router default"),
+            },
+        )
+    }
+
+    pub(super) fn choose_model(&mut self, selected: ModelSelection<'_>) -> Input {
+        let ModelSelection {
+            session,
+            choice,
+            router_default,
+        } = selected;
+        let mut input = Input {
+            repaint: true,
+            ..Input::default()
+        };
+        let target = ModelTarget {
+            choice,
+            router_default,
+        };
+        if let Some(pending) = self.pending_models.get_mut(session) {
+            pending.queued = Some(target);
+        } else {
+            input
+                .requests
+                .push(Feature::SelectModel(session.into(), target.choice.clone()));
+            self.pending_models.insert(
+                session.into(),
+                PendingModel {
+                    writing: target,
+                    queued: None,
+                },
+            );
+        }
+        input
+    }
+
+    pub(super) fn model_selected(&mut self, sid: String, result: Result<Value, String>) -> Input {
+        let Some(pending) = self.pending_models.remove(&sid) else {
+            return Input::default();
+        };
+        let mut input = Input {
+            repaint: true,
+            ..Input::default()
+        };
+        match result {
+            Ok(route) => confirmed_model(sid.clone(), route, &mut input),
+            Err(error) if pending.queued.is_none() => {
+                self.keyboard_notice(
+                    &format!("Could not change model: {error}"),
+                    4000,
+                    Some(sid.clone()),
+                );
+            }
+            Err(_) => {}
+        }
+        if let Some(target) = pending.queued {
+            input.merge(self.choose_model(ModelSelection {
+                session: &sid,
+                choice: target.choice,
+                router_default: target.router_default,
+            }));
+        }
+        input
+    }
+
     pub(super) fn model_key(&mut self, sid: Option<&str>, verb: &str) -> Input {
         let Some(sid) = sid else {
             return Input::default();
@@ -322,17 +417,14 @@ impl Runtime {
     ) -> Input {
         match result {
             Ok(ResultRow::NoChange) => Input::default(),
-            Ok(ResultRow::Model(route)) => Input {
-                messages: vec![
-                    Message::Session {
-                        id: sid,
-                        action: SessionMsg::Model(route),
-                    },
-                    Message::SettingsChanged,
-                ],
-                repaint: true,
-                ..Input::default()
-            },
+            Ok(ResultRow::Model(route)) => {
+                let mut input = Input {
+                    repaint: true,
+                    ..Input::default()
+                };
+                confirmed_model(sid, route, &mut input);
+                input
+            }
             Ok(ResultRow::Setting(id, value)) => {
                 let settings = self.model_settings.entry(sid).or_default();
                 match id {

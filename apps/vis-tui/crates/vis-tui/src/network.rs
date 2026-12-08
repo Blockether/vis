@@ -221,6 +221,7 @@ pub enum FeatureReply {
         sid: String,
         result: Result<crate::shell::model_keys::ResultRow, String>,
     },
+    ModelSelected(String, Result<Value, String>),
     Keybinding {
         sid: String,
         label: String,
@@ -790,7 +791,7 @@ impl Feature {
                 )
                 .await
                 .map_err(error);
-                FeatureReply::ModelKey { sid, result }
+                FeatureReply::ModelSelected(sid, result)
             }
         }
     }
