@@ -51,7 +51,10 @@ assert report["answer"] == "subagent finished", report
             assert example, (role, "Missing Python fold example in initial instructions")
             ast.parse(example[0])
             assert f"{role}-unfolded-evidence" in json.dumps(second)
-            assert "ACTION REQUIRED:" in str(second[-1]["content"]), role
+            hint = str(second[-1]["content"])
+            for detail in ("ACTION REQUIRED:", "names, dates, numbers", "dirty files",
+                           "intended edit and test", "saved tokens"):
+                assert detail in hint, (role, detail)
             assert second[-1]["role"] == "user"
             assert any(m["role"] == "user" and f"folded t1/i1 · {role}-saved-gist" in str(m["content"])
                        for m in third), role
