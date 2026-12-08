@@ -18,11 +18,11 @@ Each generated method returns JSON from one request.
 
 ## Read the context of a session
 
-Replace `context["utilization"]` in this example with `context["session_utilization"]` for the gateway. The sandbox uses `utilization`.
+After the provider reports input usage, the gateway returns `session_utilization`. Inside a running sandbox block, read `session["utilization"]`.
 
 ```python
 context = client.routes.get_session_context(session.id)
-budget = context["utilization"]
+budget = context["session_utilization"]
 print(budget["latest_measured_input_tokens"], budget["auto_compress_above"], budget["model_input_limit"])
 ```
 
