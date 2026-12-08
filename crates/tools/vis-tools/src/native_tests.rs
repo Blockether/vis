@@ -675,3 +675,44 @@ fn opened_files_rank_first_in_the_file_index() {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+
+#[test]
+fn owner_ended_reaps_native_shells_and_leaves_the_leader_running() {
+    use vis_core::services::WorkCall;
+    let root = Scratch::new();
+    let ids = Ids::default();
+    let clock = Time(Instant::now());
+    let launcher = TestLauncher(&root.0);
+    let processes = NativeProcesses::new(&launcher, root.0.clone());
+    let files = NativeFiles::new(&root, &ids);
+    let mut tools = Tools::new(&files, &root, &ids).with_processes(&processes, &clock);
+    for session in ["child", "leader"] {
+        call(
+            &mut tools,
+            &caller(session),
+            "bash",
+            json!(["while :; do /bin/sleep 1; done"]),
+            json!({"id":"long"}),
+        );
+    }
+    tools.managed_work("child", WorkCall::OwnerEnded).unwrap();
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let list = tools.managed_work("child", WorkCall::Tasks).unwrap();
+        let task = &list["tasks"][0];
+        if task["state"] == "cancelled" {
+            assert_schema("gateway", "task_list", &list);
+            assert_eq!(task["cancel_reason"], "owner_ended");
+            assert!(task["ended_at"].is_number());
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "child shell did not stop: {list}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let leader = tools.managed_work("leader", WorkCall::Tasks).unwrap();
+    assert_eq!(leader["tasks"][0]["state"], "running");
+    assert!(leader["tasks"][0]["cancel_reason"].is_null());
+}

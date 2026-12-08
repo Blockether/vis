@@ -525,3 +525,17 @@ pub fn render(
         x += 1 + width(action) as i32;
     }
 }
+
+#[cfg(test)]
+mod owner_ended_tests {
+    #[test]
+    fn reads_shell_task_after_its_owner_ended() {
+        let task: super::Task = serde_json::from_str(include_str!(
+            "../../../../../../contract/fixtures/task-owner-ended.json"
+        ))
+        .unwrap();
+        assert_eq!(task.cancel_reason.as_deref(), Some("owner_ended"));
+        assert_eq!(task.details["state"], "cancelled");
+        assert_eq!(task.details["ended_at"], 200);
+    }
+}

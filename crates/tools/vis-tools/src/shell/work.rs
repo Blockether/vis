@@ -25,8 +25,13 @@ fn row(task: &Task, snapshot: &ProcessSnapshot) -> Value {
     if failed {
         value["error"] = json!("Task failed");
     }
-    if task.cancel == Some(Canceller::Person) {
-        value["cancel_reason"] = json!("person");
+    let reason = match task.cancel {
+        Some(Canceller::Person) => Some("person"),
+        Some(Canceller::Owner) => Some("owner_ended"),
+        _ => None,
+    };
+    if let Some(reason) = reason {
+        value["cancel_reason"] = json!(reason);
     }
     value
 }
@@ -49,6 +54,21 @@ pub(crate) fn call(tools: &Tools<'_>, session: &str, request: WorkCall) -> Resul
     let snapshot = |task: &Task| processes.snapshot(&task.started.process).map_err(sdk_error);
     let running = |snap: &ProcessSnapshot| matches!(snap.state, ProcessState::Running);
     match request {
+        WorkCall::OwnerEnded => {
+            let mut failure = None;
+            for task in rows {
+                match processes.cancel(&task.started.process).map_err(sdk_error) {
+                    Ok(true) => {
+                        task.cancel.get_or_insert(Canceller::Owner);
+                    }
+                    Ok(false) => (),
+                    Err(error) => {
+                        failure.get_or_insert(error);
+                    }
+                }
+            }
+            failure.map_or_else(|| Ok(json!({})), Err)
+        }
         WorkCall::Tasks => {
             let tasks = rows
                 .into_iter()

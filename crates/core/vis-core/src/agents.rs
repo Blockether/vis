@@ -1672,7 +1672,6 @@ pub fn role_guide(child: bool) -> &'static str {
 - For a missing fact, read the parent's requests and answers. Give all known words or a turn number.
 - Ask only the parent for a decision, once, with council.ask. For more iterations or files, use council.ask_budget or council.ask_files. If the parent does not reply, report the blocker.
 - Never start children.
-- Before your final answer, stop each shell, REPL and task you started.
 - Your final answer goes to your parent. Give the headline first. Use the specified format or give your checks and evidence."
     } else {
         "## Council: lead
@@ -1704,6 +1703,12 @@ pub async fn finish(
         }
         _ => status,
     };
+    if terminal(&json!(status)) {
+        gw.services()
+            .bash
+            .work(sid.into(), crate::services::WorkCall::OwnerEnded)
+            .await?;
+    }
     // `turn_ids` names leader turns only, never a turn of the child.
     let mut change = json!({"status":status,"finished_at":gw.ports().clock.wall_ms()});
     if row["result"].is_null() {
@@ -2577,6 +2582,13 @@ mod tests {
     }
 
     fn team_gateway(store: Rc<dyn crate::store::Store>) -> Gateway {
+        team_gateway_with_bash(store, crate::services::Services::default().bash)
+    }
+
+    fn team_gateway_with_bash(
+        store: Rc<dyn crate::store::Store>,
+        bash: Rc<dyn crate::services::BashHost>,
+    ) -> Gateway {
         use crate::{
             Config, Ports,
             ports::Readiness,
@@ -2593,6 +2605,7 @@ mod tests {
             Readiness::Ready,
             Services {
                 store,
+                bash,
                 ..Services::default()
             },
         )
@@ -2718,6 +2731,39 @@ mod tests {
         assert_eq!(ids, [json!("a"), json!("b")]);
         // A session without a team gives empty lists.
         assert_eq!(ready(team_frame(&gw, "other")).unwrap(), (vec![], vec![]));
+    }
+
+    #[test]
+    fn finish_stops_shells_for_each_terminal_child_but_not_the_leader() {
+        use crate::{
+            services::{ApiFuture, BashHost, WorkCall},
+            testing::ready,
+        };
+        #[derive(Default)]
+        struct Bash(RefCell<Vec<(String, WorkCall)>>);
+        impl BashHost for Bash {
+            fn work<'a>(&'a self, session: String, call: WorkCall) -> ApiFuture<'a, Value> {
+                self.0.borrow_mut().push((session, call));
+                Box::pin(async { Ok(json!({})) })
+            }
+        }
+        for status in [
+            "completed",
+            "failed",
+            "cancelled",
+            "budget_limited",
+            "blocked",
+        ] {
+            let store = Rc::new(Rows(RefCell::new(vec![json!({
+                "session_id":"a","leader_id":"leader","status":"running"
+            })])));
+            let bash = Rc::new(Bash::default());
+            let gw = team_gateway_with_bash(store, bash.clone());
+            ready(finish(&gw, "leader", &json!({}), "completed")).unwrap();
+            assert!(bash.0.borrow().is_empty());
+            ready(finish(&gw, "a", &json!({}), status)).unwrap();
+            assert_eq!(*bash.0.borrow(), vec![("a".into(), WorkCall::OwnerEnded)]);
+        }
     }
 
     #[test]

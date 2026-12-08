@@ -358,8 +358,13 @@ pub enum WorkCall {
     ResourceLogs(String),
     ResourceStop(String),
     Tasks,
-    Task { id: String, include_record: bool },
+    Task {
+        id: String,
+        include_record: bool,
+    },
     TaskCancel(String),
+    /// Stop shells when their subagent finishes.
+    OwnerEnded,
     TaskLog(String),
     TaskAcknowledge(String),
 }
@@ -374,6 +379,7 @@ impl WorkCall {
                 json!({"result":"unknown","id":id,"message":"No such resource in this session."}),
             ),
             Self::Tasks => Ok(json!({"tasks":[]})),
+            Self::OwnerEnded => Ok(json!({})),
             _ => Err(ApiError::new(404, "task-not-found", "unknown Task")),
         }
     }

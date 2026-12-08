@@ -79,6 +79,7 @@ pub trait Processes {
 enum Canceller {
     Model,
     Person,
+    Owner,
 }
 
 #[derive(Clone, Debug)]

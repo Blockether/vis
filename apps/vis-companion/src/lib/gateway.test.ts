@@ -2716,3 +2716,10 @@ it('reads the trace of the turn that filed the record', async () => {
   expect(new URL(String(fetchMock.mock.calls[0]![0])).pathname)
     .toBe('/v1/sessions/session-with-views/turns/turn-with-record/trace');
 });
+
+
+it('keeps shell tasks stopped when their subagent ended', async () => {
+  const { taskFromWire } = await import('./gateway');
+  const { default: task } = await import('../../../../contract/fixtures/task-owner-ended.json');
+  expect(taskFromWire(task)).toMatchObject({ id: 't1', state: 'cancelled', cancel_reason: 'owner_ended' });
+});

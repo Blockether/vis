@@ -209,20 +209,34 @@ mod native {
         }
     }
 
+    async fn stop_owners(entries: Vec<Rc<Entry>>) -> Result<Value, ApiError> {
+        let mut failure = None;
+        for entry in entries {
+            if let Err(error) = entry.actor.work(WorkCall::OwnerEnded).await {
+                failure.get_or_insert(error);
+            }
+        }
+        failure.map_or_else(|| Ok(json!({})), Err)
+    }
+
     impl Shells {
         pub(crate) fn release(&self, keep_out: impl Fn(&Key) -> bool) {
             self.0.borrow_mut().retain(|key, _| !keep_out(key));
         }
 
-        pub(super) async fn work(&self, sid: &str, call: WorkCall) -> Result<Value, ApiError> {
-            let entries: Vec<_> = self
-                .0
+        fn entries(&self, sid: &str) -> Vec<Rc<Entry>> {
+            self.0
                 .borrow()
                 .iter()
                 .filter(|((_, session), _)| session == sid)
                 .map(|(_, entry)| Rc::clone(entry))
-                .collect();
+                .collect()
+        }
+
+        pub(super) async fn work(&self, sid: &str, call: WorkCall) -> Result<Value, ApiError> {
+            let entries = self.entries(sid);
             match &call {
+                WorkCall::OwnerEnded => stop_owners(entries).await,
                 WorkCall::Tasks => {
                     let mut tasks = Vec::new();
                     for entry in entries {

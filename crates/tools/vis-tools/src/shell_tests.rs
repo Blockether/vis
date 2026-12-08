@@ -474,3 +474,40 @@ fn managed_resources_and_tasks_share_the_session_process() {
     );
     assert_eq!(work(WorkCall::Tasks), json!({"tasks":[]}));
 }
+
+#[test]
+fn owner_ended_stops_only_its_live_shells_and_keeps_the_task() {
+    use super::tests::{TestFile, call};
+    use vis_core::services::WorkCall;
+    let owner = caller("child");
+    let clock = Time(Cell::new(0));
+    let processes = rig(&clock, b"ready\n".to_vec());
+    let file = TestFile(RefCell::new(Vec::new()), None);
+    let ids = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
+    call(
+        &mut tools,
+        &owner,
+        "bash",
+        json!(["sleep 600"]),
+        json!({"id":"long"}),
+    );
+    tools.managed_work("leader", WorkCall::OwnerEnded).unwrap();
+    assert!(!processes.stop.get());
+    tools
+        .managed_work(&owner.session, WorkCall::OwnerEnded)
+        .unwrap();
+    assert!(processes.stop.get());
+    let list = tools.managed_work(&owner.session, WorkCall::Tasks).unwrap();
+    assert_schema("gateway", "task_list", &list);
+    assert_eq!(list["tasks"][0]["state"], "cancelled");
+    assert_eq!(list["tasks"][0]["cancel_reason"], "owner_ended");
+    assert!(list["tasks"][0]["ended_at"].is_number());
+    tools
+        .managed_work(&owner.session, WorkCall::OwnerEnded)
+        .unwrap();
+    assert_eq!(
+        tools.managed_work(&owner.session, WorkCall::Tasks).unwrap(),
+        list
+    );
+}
