@@ -81,10 +81,11 @@ export function syncPackageVersion({ quiet = false } = {}) {
   return version;
 }
 
-/** The newest release: the first `## X.Y.Z` heading of CHANGELOG.md. */
+/** Read the newest release from a dated or legacy changelog heading. */
 export function releaseVersion() {
-  const version = /^## (\d+\.\d+\.\d+)\s*$/m.exec(readFileSync(changelogFile, 'utf8'))?.[1];
-  if (!version) throw new Error(`${changelogFile} has no "## X.Y.Z" release heading`);
+  const heading = /^## (?:\[v(\d+\.\d+\.\d+)\] - \d{4}-\d{2}-\d{2}|(\d+\.\d+\.\d+))$/m.exec(readFileSync(changelogFile, 'utf8'));
+  const version = heading?.[1] ?? heading?.[2];
+  if (!version) throw new Error(`${changelogFile} has no release heading`);
   return version;
 }
 

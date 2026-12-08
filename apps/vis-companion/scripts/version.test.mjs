@@ -44,7 +44,7 @@ describe('installer link mirroring', () => {
   const readme = (v, asset = v) => `[Windows](${link(v, asset)})\n<a href="${link(v, asset)}">x</a>\n[latest](https://github.com/Blockether/vis/releases/latest)\n`;
 
   it('points every desktop installer link at the newest release of the changelog', () => {
-    sourceText(readme('0.1.0'));
+    sourceText(readme('0.1.0'), '[v1.2.3] - 2026-12-08');
     expect(syncInstallerLinks({ quiet: true, files: ['/repo/README.md'] })).toBe('1.2.3');
     expect(writeFileSync).toHaveBeenCalledExactlyOnceWith('/repo/README.md', readme('1.2.3'));
   });
