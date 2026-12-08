@@ -110,6 +110,11 @@ async fn later_turns_replay_saved_calls_but_not_opaque_thinking() {
             ..Default::default()
         })?;
         let current = make("Second question")?;
+        let wire = |id| -> db::Result<Value> {
+            Ok(turn_wire(&sid, w.db.session_turn(&sid, id)?.unwrap()))
+        };
+        assert!(wire(&current)?["completed_at"].is_null());
+        assert!(wire(&old)?["completed_at"].is_number());
         Ok((sid, current))
     }).await.unwrap();
     let history = store

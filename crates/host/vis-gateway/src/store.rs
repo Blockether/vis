@@ -550,6 +550,8 @@ pub(crate) fn turn_wire(sid: &str, row: db::Turn) -> Value {
     if let Some(provider) = &row.provider {
         cost["provider"] = json!(provider);
     }
+    let completed_at = (row.meta.status != db::TurnStatus::Running)
+        .then(|| row.meta.created_at.saturating_add(row.duration_ms));
     let mut wire = json!({"turn_id":row.meta.id,"session_id":sid,"position":row.meta.position,
         "role":"assistant","status":status,"request":turn_request(&row),
         "request_kind":row.meta.request_kind,"council":row.council,
@@ -558,7 +560,7 @@ pub(crate) fn turn_wire(sid: &str, row: db::Turn) -> Value {
         "tokens":{"input":row.input_tokens,"input_regular":row.input_regular_tokens,
         "cache_created":row.input_cache_write_tokens,"cached":row.input_cache_read_tokens,
         "output":row.output_tokens,"reasoning":row.output_reasoning_tokens},
-        "cost":cost,"created_at":row.meta.created_at,"completed_at":row.meta.created_at.saturating_add(row.duration_ms)});
+        "cost":cost,"created_at":row.meta.created_at,"completed_at":completed_at});
     if let Some(error) = row.error {
         wire["error"] = error.get("message").cloned().unwrap_or(error);
     }
