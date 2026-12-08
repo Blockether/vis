@@ -154,8 +154,11 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
+          VERSION: ${{ inputs.version }}
         run: |
-          version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)
+          version="$VERSION"
+          if [ -z "$version" ] && [ "$GITHUB_REF_TYPE" = tag ]; then version="${GITHUB_REF_NAME#v}"; fi
+          if [ -z "$version" ]; then version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1); fi
           export VIS_TUI_RELEASE="$version"
           cargo build --locked -j2 --release --target "$TARGET" -p vis-tui
           out="target/release-artifacts/$TARGET"
