@@ -135,7 +135,16 @@ pub(super) fn selected_packages(home: &Path, bundle: Option<&Path>) -> io::Resul
         return Ok(installed);
     };
     if let Some(bundle) = bundle {
-        for p in bundled(bundle)? {
+        // A broken bundle must not hide valid packages in the home store.
+        let packages = bundled(bundle).unwrap_or_else(|error| {
+            let _ = writeln!(
+                io::stderr(),
+                "Cannot read bundled runtimes in {}: {error}",
+                bundle.display()
+            );
+            Vec::new()
+        });
+        for p in packages {
             let d = p.descriptor();
             let Ok(selected) = Package::resolve_at(home, &d.id, &d.version, target) else {
                 continue;
@@ -546,6 +555,28 @@ mod tests {
         assert_eq!(pin.unwrap().new, kept);
         drop(host);
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn invalid_bundle_keeps_installed_runtimes_available() {
+        let home = Home::new();
+        write_package(&home.0, "1.0.0", 1, &[]);
+        let bundle = home.select("invalid", "");
+        fs::write(bundle.join("runtimes"), b"not a directory").unwrap();
+        let packages = selected_packages(&home.0, Some(&bundle)).unwrap();
+        assert_eq!(packages.len(), 1);
+        assert_eq!(packages.first().unwrap().descriptor().id, "toy");
+    }
+
+    #[test]
+    fn linked_bundle_keeps_installed_runtimes_available() {
+        let home = Home::new();
+        write_package(&home.0, "1.0.0", 1, &[]);
+        let bundle = home.select("linked", "");
+        std::os::unix::fs::symlink(home.0.join("runtimes"), bundle.join("runtimes")).unwrap();
+        let packages = selected_packages(&home.0, Some(&bundle)).unwrap();
+        assert_eq!(packages.len(), 1);
+        assert_eq!(packages.first().unwrap().descriptor().id, "toy");
     }
 
     #[test]
