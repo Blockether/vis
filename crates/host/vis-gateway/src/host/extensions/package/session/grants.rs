@@ -9,6 +9,20 @@ use std::{
 };
 use vis_policy::{Policy, extension_grant_permitted};
 
+/// The session root in a grant path. Packages released before the rename
+/// of the session workspace to the session root use `${workspace}`.
+const ROOTS: [&str; 2] = ["${root}", "${workspace}"];
+
+/// The part of a grant path after the session root, or None.
+pub(in super::super) fn root_tail(path: &Path) -> Option<&Path> {
+    ROOTS.iter().find_map(|root| path.strip_prefix(root).ok())
+}
+
+/// True when the grant path is the session root itself.
+pub(in super::super) fn is_root(path: &str) -> bool {
+    ROOTS.contains(&path)
+}
+
 pub(in super::super) fn rows(declaration: &Value) -> io::Result<&[Value]> {
     let Some(value) = declaration.get("grants") else {
         return Ok(&[]);
@@ -27,7 +41,7 @@ pub(in super::super) fn rows(declaration: &Value) -> io::Result<&[Value]> {
             .filter(|p| !p.trim().is_empty())
             .ok_or_else(invalid)?;
         let path = Path::new(path);
-        if !path.is_absolute() && !path.starts_with("~") && !path.starts_with("${root}") {
+        if !path.is_absolute() && !path.starts_with("~") && root_tail(path).is_none() {
             return Err(invalid());
         }
         if map
@@ -76,7 +90,7 @@ pub(super) fn check_bound(
         let repeated = declared.iter().any(|row| {
             row.get("path") == path
                 && row.get("mode") == mode
-                && (path.and_then(Value::as_str) != Some("${root}")
+                && (!path.and_then(Value::as_str).is_some_and(is_root)
                     || row["reason"].as_str() == reason)
         });
         if repeated {
@@ -85,7 +99,7 @@ pub(super) fn check_bound(
         let row = Value::Object(request.clone());
         let rooted = path
             .and_then(Value::as_str)
-            .is_some_and(|path| !path.starts_with("${root}"));
+            .is_some_and(|path| root_tail(Path::new(path)).is_none());
         if !host_paths || !rooted || rows(&serde_json::json!({ "grants": [&row] })).is_err() {
             return Err(undeclared());
         }
@@ -143,8 +157,8 @@ pub(super) fn policy(
     };
     for row in rows {
         let requested = Path::new(row["path"].as_str().ok_or_else(invalid)?);
-        let workspace_grant = requested.starts_with("${root}");
-        let resolved = if let Ok(tail) = requested.strip_prefix("${root}") {
+        let workspace_grant = root_tail(requested).is_some();
+        let resolved = if let Some(tail) = root_tail(requested) {
             // A scope without a session root, such as the global scope of a reload,
             // has nothing to grant. The package still loads.
             let Some(root_dir) = root_dir else {
@@ -278,6 +292,30 @@ mod tests {
         // An explicit host path that covers the user home is still an error.
         let home_grant = [json!({"path":"~","mode":"read","reason":"Read all."})];
         assert!(super::policy(&home_grant, Some(&project), &user, &home).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_released_package_with_the_old_root_name_loads() {
+        // Live report: four released packages declare `${workspace}` and
+        // did not load after the rename to `${root}`.
+        let base =
+            std::env::temp_dir().join(format!("vis-old-root-{}", NativeRandom.uuid().unwrap()));
+        let (user, project) = (base.join("user"), base.join("project"));
+        let home = user.join(".vis");
+        for path in [&home, &project.join("notes")] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        let _scratch = super::super::super::Scratch(base);
+        let (user, home) = (user.canonical().unwrap(), home.canonical().unwrap());
+        let declaration = json!({"grants":[
+            {"path":"${workspace}","mode":"read_write","reason":"Fix files."},
+            {"path":"${workspace}/notes","mode":"read","reason":"Read notes."}]});
+        let rows = rows(&declaration).unwrap();
+        let policy = policy_of(rows, &project, &user, &home);
+        let project = project.canonical().unwrap();
+        assert_eq!(policy.read_write, std::slice::from_ref(&project));
+        assert_eq!(policy.read_only, [project.join("notes")]);
     }
 
     #[cfg(unix)]

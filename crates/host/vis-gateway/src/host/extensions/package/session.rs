@@ -710,7 +710,7 @@ fn extension_shell(
         ..Default::default()
     };
     for row in grants::rows(declaration).unwrap_or_default() {
-        let Some(path) = row["path"].as_str().filter(|path| *path != "${root}") else {
+        let Some(path) = row["path"].as_str().filter(|path| !grants::is_root(path)) else {
             continue;
         };
         let path = expand(Path::new(path), user).to_string_lossy().into_owned();
