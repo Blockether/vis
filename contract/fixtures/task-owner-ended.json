@@ -1,0 +1,13 @@
+{
+  "id": "t1",
+  "session_id": "child",
+  "kind": "bash",
+  "name": "t1 bash",
+  "state": "cancelled",
+  "origin": {},
+  "started_at": 100,
+  "ended_at": 200,
+  "view_ids": [],
+  "detached": false,
+  "cancel_reason": "owner_ended"
+}

@@ -55,7 +55,8 @@
         "turn",
         "reload",
         "session_close",
-        "worker_death"
+        "worker_death",
+        "owner_ended"
       ]
     },
     "error": {
