@@ -177,6 +177,9 @@ impl Bus {
                                         .await
                                         .map(|row| (200, row))
                                 }
+                                Door::SdkRequest if own_session_read(&request.payload, scope) => {
+                                    session_read(&gateway, scope.ok_or_else(denied)?).await
+                                }
                                 Door::SdkRequest if request.payload["route"] != "/v1/events" => {
                                     let (sid, upload) = sdk_upload(request.payload, scope)?;
                                     gateway
@@ -455,12 +458,76 @@ fn bash_call(frame: &Value, sid: &str) -> Result<BashCall, ApiError> {
     })
 }
 
+/// True for `GET /v1/sessions/<id>` of the extension's bound session. The SDK
+/// `Session.read` sends it; vis-review reads the agent role of its session.
+fn own_session_read(frame: &Value, session: Option<&str>) -> bool {
+    let text = |key| frame.get(key).and_then(Value::as_str);
+    let route = text("route").and_then(|route| route.strip_prefix("/v1/sessions/"));
+    text("method") == Some("GET")
+        && session.is_some_and(|sid| route == Some(sid))
+        && frame.as_object().is_some_and(|fields| {
+            fields
+                .keys()
+                .all(|key| ["method", "route", "query"].contains(&key.as_str()))
+        })
+}
+
+/// Read the session record through the fixed in-process route.
+async fn session_read(gateway: &Gateway, sid: &str) -> Result<(u16, Value), ApiError> {
+    let mut req = vis_core::Request::new("GET", &format!("/v1/sessions/{sid}")).owned_stdio();
+    req.headers.insert(
+        "x-vis-protocol",
+        gateway
+            .protocol()
+            .get("protocol")
+            .map(Value::to_string)
+            .unwrap_or_default(),
+    );
+    let reply = gateway.handle(req).await;
+    let failed = || {
+        ApiError::new(
+            502,
+            "invalid-reply",
+            "The gateway did not return a session.",
+        )
+    };
+    let vis_core::Body::Bytes(bytes) = reply.body else {
+        return Err(failed());
+    };
+    let value: Value = serde_json::from_slice(&bytes).map_err(|_| failed())?;
+    if (200..300).contains(&reply.status) {
+        Ok((reply.status, value))
+    } else {
+        let message = value
+            .get("error")
+            .and_then(|error| error.get("message"))
+            .and_then(Value::as_str)
+            .unwrap_or("Cannot read the session.");
+        Err(ApiError::new(
+            reply.status,
+            "session-read",
+            message.to_owned(),
+        ))
+    }
+}
+
 fn denied() -> ApiError {
     ApiError::new(
         403,
         "permission-denied",
         "The extension may only publish signals or upload to its session through this service.",
     )
+}
+
+/// The refusal of an SDK gateway request. It names the method and route.
+fn denied_route(frame: &Value) -> ApiError {
+    let message = format!(
+        "An installed extension cannot call {} {}. It can publish signals, upload to its \
+         session and read its session.",
+        frame.get("method").and_then(Value::as_str).unwrap_or("?"),
+        frame.get("route").and_then(Value::as_str).unwrap_or("?")
+    );
+    ApiError::new(403, "permission-denied", message.clone()).public(message)
 }
 
 fn invalid() -> ApiError {
@@ -515,7 +582,7 @@ fn sdk_upload(frame: Value, session: Option<&str>) -> Result<(&str, vis_core::Re
             .keys()
             .any(|key| !["method", "route", "query", "content"].contains(&key.as_str()))
     {
-        return Err(denied());
+        return Err(denied_route(&frame));
     }
     let query = frame["query"].as_str().ok_or_else(invalid)?;
     let content = frame["content"]
@@ -559,6 +626,21 @@ fn attachment_upload(payload: Value) -> Result<vis_core::Request, ApiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_package_can_read_only_its_own_session() {
+        // User report: the vis-review hook failed with Gateway HTTP 403.
+        let read = |route: &str| serde_json::json!({"method": "GET", "route": route});
+        assert!(own_session_read(&read("/v1/sessions/own"), Some("own")));
+        assert!(!own_session_read(&read("/v1/sessions/other"), Some("own")));
+        assert!(!own_session_read(
+            &read("/v1/sessions/own/turns"),
+            Some("own")
+        ));
+        assert!(!own_session_read(&read("/v1/sessions/own"), None));
+        let post = serde_json::json!({"method": "POST", "route": "/v1/sessions/own", "body": {}});
+        assert!(!own_session_read(&post, Some("own")));
+    }
     use serde_json::json;
 
     #[test]

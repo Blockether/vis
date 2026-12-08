@@ -257,6 +257,9 @@ pub(in crate::host::extensions) struct Launch {
 pub(in crate::host::extensions) struct Homes {
     pub user: Option<PathBuf>,
     pub state: Option<PathBuf>,
+    /// `VIS_USER_HOME`: the user home of an installed package. A jailed worker
+    /// has its scratch folder as `HOME`, and finds its `~` grants here.
+    pub real: Option<PathBuf>,
 }
 
 impl Launch {
@@ -337,6 +340,9 @@ impl vis_guest_native::Launcher for Launch {
         }
         if let Some(state) = &self.homes.state {
             command.env("VIS_HOME", state);
+        }
+        if let Some(real) = &self.homes.real {
+            command.env("VIS_USER_HOME", real);
         }
         self.jail.spawn(command, purpose, stdio)
     }

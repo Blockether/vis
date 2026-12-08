@@ -11,6 +11,15 @@ fn denied(message: &'static str) -> ApiError {
     ApiError::new(403, "permission-denied", message).public(message)
 }
 
+/// A Bash write path that no grant of the extension covers. The error names it.
+fn outside_grants(path: &std::path::Path) -> ApiError {
+    let message = format!(
+        "The extension has no read_write grant for {}. Declare it with the mode read_write.",
+        path.display()
+    );
+    ApiError::new(403, "permission-denied", message.clone()).public(message)
+}
+
 fn unavailable() -> ApiError {
     ApiError::new(503, "bash-unavailable", "The Bash jail is unavailable.")
 }
@@ -329,7 +338,7 @@ mod native {
                 .ok_or_else(refused)?;
             let path = vis_jail_native::files::real_or_missing(&path).map_err(|_| refused())?;
             if !roots.iter().any(|root| path.starts_with(root)) {
-                return Err(refused());
+                return Err(outside_grants(&path));
             }
         }
         Ok(())

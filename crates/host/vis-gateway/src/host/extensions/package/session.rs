@@ -845,8 +845,9 @@ async fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_revie
                 proxy: None,
                 path: None,
                 homes: loose_review::worker::Homes {
-                    user: Some(user),
+                    user: Some(user.clone()),
                     state: state_directory,
+                    real: Some(user),
                 },
             });
         }
@@ -867,6 +868,7 @@ async fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_revie
         .ok_or_else(|| bad("The OS jail is required."))?;
     profile.exec_files.extend(programs.values().cloned());
     profile.read_write.extend(state_directory.clone());
+    let real = path.is_some().then(|| user.clone());
     Ok(loose_review::worker::Launch {
         jail: loose::launcher(loaded, user, run, launch.boot, profile),
         access: None,
@@ -874,6 +876,7 @@ async fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_revie
         homes: loose_review::worker::Homes {
             user: None,
             state: state_directory.filter(|_| path.is_some()),
+            real,
         },
         proxy,
         path,

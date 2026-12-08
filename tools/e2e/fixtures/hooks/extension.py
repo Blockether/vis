@@ -15,6 +15,7 @@ class Probe:
         return {
             "executables": json.loads(os.environ.get("VIS_EXTENSION_EXECUTABLES", "{}")),
             "state": os.environ.get("VIS_HOME"),
+            "user_home": os.environ.get("VIS_USER_HOME"),
         }
 
 

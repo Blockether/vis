@@ -80,6 +80,8 @@ def check(host, args, workspace, state, tool):
     seen = json.loads(line.removeprefix("PROBE "))
     assert seen["executables"] == {"sh": str(Path("/bin/sh").resolve())}, seen
     assert Path(seen["state"]).resolve().is_relative_to(state.resolve() / "extension-state"), seen
+    # A jailed worker has a scratch HOME. It finds its `~` grants under VIS_USER_HOME.
+    assert Path(seen["user_home"]).resolve() == (state.parent / "user").resolve(), seen
     return seen
 
 
