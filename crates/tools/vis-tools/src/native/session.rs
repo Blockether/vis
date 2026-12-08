@@ -139,9 +139,11 @@ struct Host {
 
 impl HostCalls for Host {
     fn parks_session_eval(&self, request: &HostRequest) -> bool {
-        self.other
-            .as_ref()
-            .is_some_and(|host| host.parks_session_eval(request))
+        request.tool == "session.shell_wait"
+            || self
+                .other
+                .as_ref()
+                .is_some_and(|host| host.parks_session_eval(request))
     }
 
     fn call(
@@ -855,5 +857,44 @@ mod evaluation_tests {
             assert_eq!(result.is_timeout, timeout);
             assert!(result.fatal);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vis_guest::{FrameId, HostArguments, Namespace};
+
+    #[test]
+    fn shell_wait_parks_the_eval_without_a_gateway_bridge() {
+        let namespace = Namespace("worker".into());
+        let host = Host {
+            scope: Scope {
+                session: "session".into(),
+                namespace: namespace.clone(),
+                root: Default::default(),
+                scratch: None,
+                home: Default::default(),
+            },
+            active: Default::default(),
+            commands: mpsc::channel().0,
+            other: None,
+        };
+        let mut request = HostRequest {
+            caller: namespace,
+            active_block: CallId("eval".into()),
+            id: FrameId::new(1).unwrap(),
+            tool: "session.shell_wait".into(),
+            arguments: HostArguments {
+                session: None,
+                args: vec![],
+                kwargs: None,
+                tool_args: None,
+                call_display: None,
+            },
+        };
+        assert!(host.parks_session_eval(&request));
+        request.tool = "session.shell_operation".into();
+        assert!(!host.parks_session_eval(&request));
     }
 }
