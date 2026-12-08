@@ -998,7 +998,8 @@ export function SessionsScreen({
     // poll may still be latched: drop the latch, then refresh.
     const stopWake = onWake(() => {
       pollStartedAt.current = null;
-      refreshLiveStates();
+      lastWindowReadAt.current = Date.now();
+      void load(controller.signal, true);
     });
     return () => {
       controller.abort();

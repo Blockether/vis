@@ -86,6 +86,18 @@ describe('a session list carried by the fleet stream', () => {
     return view;
   };
 
+  it('shows a turn started while away before the fleet stream reconnects', async () => {
+    const fleet = fleetHub();
+    const view = oneRow(fleet);
+    restore = view.restore;
+    await settle(200);
+    window.dispatchEvent(new Event('pagehide'));
+    view.setRows(0, [listSession({ id: 's1', title: 'First', live: true, current_turn_id: 'started-away' })]);
+    window.dispatchEvent(new Event('pageshow'));
+    await settle(350);
+    expect(screen.getByText('LIVE')).toBeVisible();
+  });
+
   it('removes a remotely deleted row immediately and keeps its neighbour', async () => {
     const fleet = fleetHub();
     const view = renderSessionsScreen({
