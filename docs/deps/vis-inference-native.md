@@ -2,16 +2,16 @@
 
 | Dependency | Use | Size cost |
 | --- | --- | --- |
-| `vis-core` | Implement the inference port and its typed refusals | Shared with micro; no inference edge in core |
-| `vis-codec` | Verify chunks of a model against its pin | Uses the same SHA-256 code as the gateway core |
-| `vis-inference-ffi` | Narrow Sherpa and ONNX Runtime interface | Full only; see its dependency record |
+| `vis-core` | Inference port and typed refusals | Shared with Micro. Core has no inference dependency |
+| `vis-codec` | Verify chunks of a model against its pin | Shared gateway SHA-256 |
+| `vis-inference-ffi` | Narrow Sherpa and ONNX Runtime interface | Full only. [Size](vis-inference-ffi.md) |
 | `serde_json` | Read model records and write route values | Shared with micro |
-| `futures-util` | Readable speech job updates | Already in the gateway closure |
+| `futures-util` | Readable speech job updates | Already linked |
 | `getrandom` | Private work IDs | Shared with micro |
-| `tokio` | Run C calls, asset installation and upload file writes outside the HTTP event loop | No Tokio networking feature added by this crate |
-| `libc` (macOS only) | Read the kernel memory pressure level, so that idle voice models unload before the system swaps | Already in the full closure through Tokio and the gateway |
-| `tokenizers` with `fancy-regex` | Read the exact Laya tokenizer and encode text without adding special tokens | Full only; it does not enter micro |
+| `tokio` | Move C calls, asset installs and upload writes off the HTTP loop | Adds no Tokio networking feature |
+| `libc` (macOS only) | Read memory pressure to unload idle voice models before swap | Already linked by Tokio and the gateway |
+| `tokenizers` with `fancy-regex` | Use the exact Laya tokenizer without adding special tokens | Full only |
 
-The full macOS arm64 executable adds 1,743,904 bytes over micro, including this crate, its dependencies and the media commands. The separate cost of each dependency was not measured. The micro executable size did not change.
+Full adds 1,743,904 bytes on macOS arm64 for this crate, its dependencies and media commands together. Micro is unchanged.
 
-The first release uses host `curl` and `tar` for speech model downloads and `unzip` for decision archives. The full runtime does not need these programs to use installed models. Download bytes are public and pinned, and shell commands and credentials are not used in the downloader.
+Downloads use host `curl` and `tar` for speech models and `unzip` for decision archives. Downloads are public and pinned, without shell evaluation or credentials. Installed models run without these tools.

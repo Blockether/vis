@@ -2,9 +2,9 @@
 
 | Name | Reason | Size cost |
 | --- | --- | --- |
-| serde | Read and write ordered transcript and result data. | Derive macros are build-only; DTO code is linked when used. |
-| serde_json | Parse provider events and build request bodies. | Already in the workspace; linked codec size is not measured. |
-| base64 | Encode PKCE octets and decode the Codex account claim. | Already in the workspace; auth-only link cost not measured. |
-| sha2 | Make the S256 challenge and the stable Copilot account key. | Already in the workspace; auth-only link cost not measured. |
-| vis-codec | Expand the pinned models.dev subset on first lookup. | Reuses the gateway Zstandard decoder. See [Size](../SIZE.md) for executable sizes. |
+| serde | Ordered transcripts and results | Build-only derives. Links DTO code on use |
+| serde_json | Parse provider events and build request bodies. | Shared workspace codec, unmeasured alone |
+| base64 | Encode PKCE octets and decode the Codex account claim. | Shared workspace crate, auth cost unmeasured |
+| sha2 | Make the S256 challenge and the stable Copilot account key. | Shared workspace crate, auth cost unmeasured |
+| vis-codec | Expand the pinned models.dev subset on first lookup. | Shared gateway Zstandard decoder |
 | vis-testkit | Validate fleet and quota test outputs against the shared schemas. | No cost in the release build. |

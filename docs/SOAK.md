@@ -1,14 +1,10 @@
 # Gateway soak test
 
-This test checks two release processes under mixed loopback load. It does
-not use provider accounts or model packs. It does not start the installed
-Vis gateway or open its home directory.
+The soak runs two gateway boots under mixed loopback load in a fresh test home.
 
 ## Run the test
 
-Use a local native archive from [bin/release](RELEASE.md), with the stock
-session and extension runtime for the host. The test verifies an archive
-before it starts the gateway. Run the short check in about one minute:
+Use a verified archive with the host's stock session and extension runtime. [Release archives](RELEASE.md).
 
 ```sh
 uv run --no-project tools/e2e/test_soak.py
@@ -16,89 +12,43 @@ tools/e2e/soak.py /path/to/vis-micro.tar.gz --quick \
   --output target/soak/quick.json
 ```
 
-`bin/check` does not run this short check. For the long check, omit
-`--quick`. The defaults are 30 minutes of load for `vis-micro` and 15 for
-`vis`, plus setup, idle checks and restart. Use `--seconds` for a different
-load time and `--clients` for a different number of concurrent clients.
-Keep the JSON report; it includes partial results if a check fails.
+The quick check takes about a minute and runs separately from `bin/check`. Keep the JSON report for partial results on failure.
 
-You can also use a stripped local build. Build each edition separately
-with `VIS_BUILD_JOBS=2 bin/build --release`. Use
-`-p vis-gateway --bin vis-micro --no-default-features` for micro and
-`-p vis-gateway --bin vis --features full` for full. Supply `--binary`,
-`--edition`, `--resources` and `--runtimes` if the paths are not the
-local defaults (`target/release`, `target/soak/resources` and
-`target/soak/runtimes`). Give `--commit` the full build commit if it is
-not your current HEAD. Use the pinned jail files and packages, not
-files from an installed Vis home. If you have the prepared runtime
-inputs from `bin/test-env stage` and the SDK suite, copy them into the
-stage. Put the full edition's inference libraries under `resources/inference`.
+| Input | Settings |
+| --- | --- |
+| Load | Omit `--quick` for 30 minutes on `vis-micro` or 15 on `vis`, plus setup, idle checks and restart. Override with `--seconds` and `--clients`. |
+| Local build | Build each edition separately with `VIS_BUILD_JOBS=2 bin/build --release`. Add `-p vis-gateway --bin vis-micro --no-default-features` or `-p vis-gateway --bin vis --features full`. |
+| Local paths | Set `--binary`, `--edition`, `--resources` and `--runtimes` as needed. Defaults use `target/release`, `target/soak/resources` and `target/soak/runtimes`. Use `--commit` with the full commit for builds outside HEAD. |
+| Staged files | Use pinned jail files and packages. Copy prepared runtime inputs from `bin/test-env stage` and the SDK suite if available. Put Full libraries in `resources/inference`. |
 
 ## Method
 
-- The test copies the runtime packages and makes new `HOME`, `VIS_HOME`,
-  scratch, store, workspaces, token and loopback ports under `$TMPDIR`.
-  The provider is a separate loopback HTTP server in the test client.
-- Three clients start a batch every four seconds by default. Each creates
-  a session and runs one text turn, one cancelled turn and one jailed
-  evaluation. The client forks the completed text turn and deletes the
-  child. The provider sends the first stream frame and then waits for the
-  client to cancel. The evaluation must show `42` in the tool trace.
-- Two subscribers start before each cycle. One reads the live stream;
-  the other does not read turn frames until all three turns finish. They
-  read through a title update, then disconnect. Both streams and replay
-  must give exactly one correct terminal event for each turn. The client
-  deletes the session and checks that the session workers exit and the
-  saved native checkpoint file is gone. After each batch, all workers
-  for its sessions must exit and leave no session scratch directories.
-- On each boot a project extension starts a jailed worker. A separate
-  session runs a tool, waits for its worker to exit after six seconds of
-  idle time, then runs the tool again with a fresh worker. The reaper
-  runs every 250 ms. The test deletes this session and checks that the
-  new worker exits. After idle exit or delete, its scratch directory
-  must be gone. The project extension worker can stay live until gateway
-  shutdown. No package workers or session scratch can remain after shutdown.
-- Halfway through the run the test drains a turn that is waiting for
-  input. It stops the gateway, reopens the same store, answers the new
-  input request and checks the saved trace and completion. Each gateway
-  must stop cleanly and leave a checkpointed database.
-- The sampler records gateway and process tree RSS, gateway open file
-  descriptors and threads, live descendants, session scratch directory
-  count, SQLite and WAL files, event journal bytes, and `/metrics`
-  aggregates every ten seconds and at both load boundaries. It does not
-  run a SQL checkpoint.
-  A changed WAL header generation or a live truncation is evidence of
-  WAL reuse. A WAL at or above 1,000 pages without reuse fails the check.
-- A slope check uses all pairwise slopes in the last two thirds of each
-  boot and takes their median. The medians of the three time groups in
-  this window must not increase by a material amount with a matching
-  fitted increase. Limits are 4 MiB or 5% for gateway RSS (whichever is
-  larger), 8 MiB or 8% for tree RSS, three descriptors, and two threads.
-  A short run can have too few samples for a slope. HTTP errors, lost
-  or duplicate terminal events, and surviving workers fail the test.
+| Check | What runs |
+| --- | --- |
+| Isolation | Copy packages and create fresh `HOME`, `VIS_HOME`, scratch, store, workspaces, token and loopback ports under `$TMPDIR`. The client hosts a separate HTTP provider. |
+| Mixed load | Every 4 s, three clients each create a session and run a text turn, a cancelled turn after the first provider frame, and a jailed eval whose trace must show `42`. Each client forks the completed text turn and deletes the child. |
+| Streams | Two subscribers join before each cycle. One reads live. The other waits for all three turns. Both read through a title update, then disconnect. Both streams and replay must give exactly one correct terminal event per turn. |
+| Cleanup | Delete sessions. All their workers, native checkpoint files and scratch directories must be gone after the batch. |
+| Idle worker | Each boot starts a jailed project extension worker. A separate session runs a tool, waits for its worker to exit after 6 s idle (250 ms reaper interval), then runs the tool on a fresh worker. Deleting the session stops the new worker. Scratch must go on idle exit or delete. The extension may stay until shutdown. |
+| Restart | Halfway through, drain a turn waiting for input. Stop the gateway, reopen the same store, answer the new request and check its saved trace and completion. Both shutdowns must leave a checkpointed database with no workers or session scratch. |
+| Samples | Every 10 s and at load boundaries, record gateway and tree RSS, gateway file descriptors and threads, live descendants, session scratch count, SQLite and WAL files, journal bytes and `/metrics` aggregates. The sampler leaves the WAL alone. A header generation change or live truncation shows reuse. A WAL of 1,000 pages or more without reuse fails. |
+| Slope | Take the median of pairwise slopes over the last two thirds of each boot. Fail when the medians of three time groups rise materially and the fit agrees. Limits are the larger of 4 MiB or 5% for gateway RSS, 8 MiB or 8% for tree RSS, 3 descriptors and 2 threads. Quick runs can have too few samples. HTTP errors, missing or duplicate terminal events and surviving workers also fail. |
 
 ## Results
 
-The host was Mac16,6 (arm64, 14 CPU cores, 36 GiB memory), with macOS
-27.2.1 (26B131). Both stripped builds used stable Rust 1.100.1 and
-`VIS_BUILD_JOBS=2`. The build under test was `6510d016`; the before
-build was `eadf5e86`. The test used the locked session package 0.5.58,
-the pinned jail, and staged inference libraries for the full edition.
-It did not load a model pack.
+Mac16,6 (arm64, 14 cores, 36 GiB), macOS 27.2.1 (26B131), stable Rust 1.100.1, stripped builds, `VIS_BUILD_JOBS=2`. Compared `6510d016` with `eadf5e86`. Both used locked runtime 0.5.58 and the pinned jail. Full staged inference libraries.
 
 | Executable | Before (bytes) | After (bytes) | Change (bytes) |
 | --- | ---: | ---: | ---: |
 | `vis-micro` | 8,116,432 | 8,116,448 | +16 |
 | `vis` | 9,397,984 | 9,397,984 | 0 |
 
-Both short runs passed 54 mixed turns with three clients. The elapsed
-time was 56.2 s for micro and 55.4 s for full. Each run checked one
-parked turn across a restart. These runs are too short for the slope
-check.
+| Quick check | Result | Micro / Full time | Micro / Full bytes |
+| --- | --- | --- | --- |
+| `6510d016` | Both passed 54 mixed turns with three clients and one parked-turn restart. Too short for slopes. | 56.2 / 55.4 s | 8,116,448 / 9,397,984 |
+| `4fb77af0` with layout and fork changes from `595a46dc` | Two-job `bin/check` passed. Both quick checks passed 54 turns and checked fork checkpoint history cleanup. | 57.9 / 61.1 s | 8,149,856 / 9,448,000 |
 
-The long runs measure mixed turns only. They do not include the idle
-or restart checks in the turn totals or latencies. Load average is the
-one-minute host value at the start, the highest sample, and the end.
+Long-run totals and latencies cover mixed turns. Load is the host's one-minute average.
 
 | Edition | Load time | Total elapsed | Turns | Host load start / peak / end |
 | --- | ---: | ---: | ---: | ---: |
@@ -110,10 +60,7 @@ one-minute host value at the start, the highest sample, and the end.
 | `vis-micro` | 1,281 | 50.6 / 241.0 | 1,534.3 / 4,279.0 | 34.4 / 171.3 |
 | `vis` | 678 | 48.3 / 139.2 | 1,745.5 / 2,663.3 | 34.3 / 81.3 |
 
-The next table shows the first, last and highest sample on each boot.
-The project extension accounts for the one child at the load boundaries.
-Up to three session workers ran at the same time. No shutdown left a
-worker or a scratch directory.
+The samples are first / last / peak per boot. One project extension worker stayed at the load boundaries. Up to three session workers ran at once.
 
 | Edition | Boot | Gateway RSS (MiB) | Tree RSS (MiB) | File descriptors | Threads | Children |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -136,35 +83,14 @@ worker or a scratch directory.
 | `vis` | 1 | 987,136 | 4,338,392 | 16,386 | 5,365,599 |
 | `vis` | 2 | 1,220,608 | 4,334,272 | 16,188 | 5,594,951 |
 
-Both editions reused the WAL on each boot. The WAL and shared-memory
-files were absent after each shutdown. No slope exceeded the failure
-criterion. At the end of each boot, micro had 667 and 617 entries in its
-usage map, and full had 340 and 341.
-
-After the layout and fork changes in `595a46dc`, the two-job `bin/check`
-passed on `4fb77af0`. The macOS quick checks each passed 54
-mixed turns again, in 57.9 s for micro and 61.1 s for full. These checks
-include removal of the fork checkpoint history. The stripped binaries
-were 8,149,856 bytes for micro and 9,448,000 bytes for full.
-These are measurements of the new base and
-the soak changes together, not a second set of long macOS runs.
-
-The Linux arm64 Micro build started in the existing Podman image with
-the locked session package and jail. The test ran as a non-root user
-with no external network. The VM had 51 GiB free before the attempt.
-Gateway startup passed, but the confined extension tool could not
-mount `/proc`. A separate bubblewrap probe reproduced the permission
-error. The test stopped before any mixed turns. The 15-minute Linux run
-is not verified. The test did not change the jail or container policy.
+Both editions passed the slopes, reused the WAL on both boots and removed WAL, shared-memory, workers and scratch at shutdown. Usage map entries at the two boot ends were 667 / 617 (Micro) and 340 / 341 (Full).
 
 ### Linux arm64 mixed soak
 
-Gateway `734ec383` passed a 600-second mixed Micro load in the [rootless
-Ubuntu 22.04 proof](receipts/linux-podman.md). It used the verified local
-`0.0.2-linux-check` archive and the unmodified stock jail. The load used
-three clients and two gateway boots. It finished 249 text, 249 tool, and
-249 cancelled turns and took 654.078 seconds including setup and restart.
-There was no live provider call.
+| Run | Result |
+| --- | --- |
+| 15-minute attempt, existing Podman image, locked package and jail, non-root, no external network, 51 GiB free | Startup passed. The confined tool failed to mount `/proc` before mixed load. System bubblewrap reproduced it with the same jail and container policy. |
+| `734ec383`, verified Micro `0.0.2-linux-check` archive, rootless Ubuntu 22.04, stock jail | Passed 600 s of load. Three clients, two boots, 249 text, 249 tool and 249 cancelled turns. Setup and restart included, 654.078 s total. |
 
 | Operation | p50 (ms) | p95 (ms) |
 | --- | ---: | ---: |
@@ -172,33 +98,16 @@ There was no live provider call.
 | Tool | 2,892 | 3,780 |
 | Cancel | 1,247 | 1,632 |
 
-Both boots reused the WAL and left no WAL or shared-memory file after
-shutdown. The test checked idle cleanup on each boot and restored and
-answered one parked turn. Gateway RSS slopes were +1.03 and +0.96 MiB/min;
-file descriptor and thread slopes were zero. No slope exceeded the test
-limit. The separate released worker lifetime test passed too: both scoped
-workers stopped with the gateway. This is a bounded fixture run on a
-shared VM, not a Linux production soak or native x64 benchmark.
+Both boots reused the WAL, removed WAL and shared-memory files, passed idle cleanup and restored and answered one parked turn. Gateway RSS slopes were +1.03 and +0.96 MiB/min. Descriptor and thread slopes were zero. Both scoped workers stopped in the separate released worker test. [Podman setup](receipts/linux-podman.md).
 
 ### Linux x64 mixed soak
 
-Gateway `cdfd2662` tried the same 600-second Micro load with the verified
-`0.0.2-linux-check` x64 archive and the stock jail under Rosetta. It
-stopped during the first boot after 76.318 seconds. Three clients
-completed five text, five tool and five cancellation turns before the
-report stopped. The loopback client raised `BrokenPipeError` when it sent
-a GET request for a turn status. This result does not identify why the
-connection closed. No restart, parked turn or slope check completed.
-The independent released worker-lifetime test passed; this does not
-make the first soak a pass.
+`cdfd2662` used the verified x64 Micro `0.0.2-linux-check` archive and stock jail on the shared VM under Rosetta. Both attempts used three clients and a 600-second load.
 
-A repeat with the same archive passed. Three clients finished
-87 text, 87 tool, and 87 cancelled turns in 703.653 seconds, including
-setup and restart. Both boots reused the WAL and finished with no WAL
-or shared-memory file. The restart restored one parked turn. All slope
-and worker-cleanup checks passed. Gateway RSS slopes were -0.43 and +0.30
-MiB/min. File descriptor slopes were zero and -0.55/min; thread slopes
-were zero. These timings include translation and shared VM load.
+| Attempt | Result |
+| --- | --- |
+| First | Stopped on boot one at 76.318 s after five turns of each type. Loopback GET for turn status raised `BrokenPipeError` with unknown cause. Restart, parked turn and slopes were untested. The separate worker-lifetime test passed. |
+| Repeat | Passed 87 turns of each type in 703.653 s with setup and restart. Both boots reused the WAL, removed WAL and shared-memory files and passed cleanup. Restart restored one parked turn. RSS slopes were -0.43 and +0.30 MiB/min, descriptor slopes zero and -0.55/min, thread slopes zero. |
 
 | Operation | p50 (ms) | p95 (ms) |
 | --- | ---: | ---: |
@@ -208,58 +117,16 @@ were zero. These timings include translation and shared VM load.
 
 ## Failures found by the test
 
-The shared Mac reached its process limit. One run could not start the
-process scanner. The test stopped, but its cleanup tried to start the
-same scanner before it signalled the gateway. The gateway and one
-extension worker stayed live. Both test processes were stopped.
-`04d8ce6c` adds the failing cleanup test and stops the gateway before
-it starts the scanner. Another run stopped when the jail could not
-start a tool worker at the same host limit. The test did not retry the
-turn or extend the timeout.
-
-The first longer run left one native checkpoint file for each completed
-tool session, even after `DELETE` succeeded. The quick check reproduced
-this with a stock worker. After the fork update, the gateway also left
-checkpoint history directories. In `840ccf87`, the store removes both
-formats for each deleted session. The store writer controls both
-checkpoint publication and deletion.
-The regression checks that release keeps a checkpoint and that a late
-capture cannot publish it after deletion.
-
-The next run left the worker scratch directory after the worker exited.
-Each directory kept about 3.7 MiB, mostly compiled bytecode. After about
-300 cycles, scratch used about 1.1 GiB. The quick check reproduced this
-after the idle worker exited. In `1af04212`, the launcher and the tool
-dispatcher share ownership of the scratch directory. The last owner
-removes it. This also cleans scratch when worker setup fails.
-
-One later trial stopped on a broken pipe. The test did not retry the
-request. `340aeec0` adds the call stack to the report so another failure
-can identify the operation. `df6c47f3` also reports the extension
-installer's error text when installation fails.
-
-A complete micro run then failed the thread slope on its second boot.
-The three medians after warm-up were 13, 14 and 16 threads. Process
-samples showed idle blocking threads in the host pool. Periodic file
-scans can keep more than one of those threads live after a burst. The
-focused check used the same blocking thread after three idle seconds.
-`1f7dc553` sets a one-second idle lifetime. It does not change request
-timeouts or the slope check.
+| Failure | Fix or result |
+| --- | --- |
+| Mac process limit blocked the scanner. Cleanup tried it again and left the gateway and one extension worker alive. | Both processes were stopped. `04d8ce6c` tests the failure and signals the gateway before starting the scanner. A separate tool spawn hit the same limit and stopped the run without retries or a longer timeout. |
+| Session `DELETE` left native checkpoints and fork checkpoint history. The quick check reproduced it with a stock worker. | `840ccf87` makes the store writer delete both formats and control publication. The regression checks that release keeps checkpoints and a late capture can't restore a deleted one. |
+| Idle worker scratch stayed after exit. About 3.7 MiB per directory, mostly bytecode, grew to 1.1 GiB after about 300 cycles. | `1af04212` shares scratch ownership between the launcher and tool dispatcher. The last owner removes it, including on setup failure. |
+| Broken pipe stopped a trial without retry. | `340aeec0` records the stack. `df6c47f3` records extension installer errors. |
+| Micro boot two failed thread slope with medians of 13, 14 and 16 after warm-up. Periodic scans kept blocking threads alive. A focused check reused the same thread after 3 s idle. | `1f7dc553` sets a 1 s idle lifetime. |
 
 ## Limits
 
-This is one synthetic workload, not an unattended production receipt.
-The lagging reader is not a test of a saturated TCP receive buffer. Forks
-select a turn before the first runtime checkpoint, so this load does
-not check whether a fork restores worker state. The restart is a
-planned process restart, not a process crash, host failure or power
-loss. Ten-second RSS samples can miss short peaks and can count shared
-pages twice. The test does not run inference, invoke live providers, or
-cover production network failures and concurrent host workloads.
+The test uses loopback with no inference models or provider accounts. It covers a planned restart, lagging SSE reader and forks before the first runtime checkpoint. It leaves out crashes, host or network failures, concurrent production workloads, saturated TCP buffers and worker state restore on fork. RSS samples can miss peaks and count shared pages twice.
 
-`/metrics` keeps one usage summary per session for the life of a gateway
-process, including deleted sessions.
-The report stores the size of that map as `per_session_count`, not all
-session IDs. The slope check does not bound the number of summaries.
-Cancelled turns count towards `turns_failed`; this metric does not decide
-whether a cancellation passed the test.
+`/metrics` retains one usage summary per session, including deleted sessions, until shutdown. The report stores `per_session_count` without IDs. The slope check leaves this count uncapped. Cancelled turns count toward `turns_failed`, which is separate from the cancellation assertion.

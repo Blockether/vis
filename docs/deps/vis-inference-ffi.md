@@ -1,12 +1,12 @@
 # vis-inference-ffi dependencies
 
-This crate has the only sidecar C calls. It does not link a native model library.
+This crate owns sidecar C calls and loads model libraries at runtime.
 
 | Dependency | Use | Size cost |
 | --- | --- | --- |
-| `libloading` | Open the pinned Sherpa C API by an absolute path, and check both runtime versions | Full executable only; also used by `ort` |
-| `ort` with `load-dynamic` and `api-24` | Load ONNX Runtime and run the decision graph | Full executable only. No `download-binaries`, `copy-dylibs`, or static runtime |
+| `libloading` | Open pinned Sherpa C API by absolute path and check both runtime versions | Full only, shared with `ort` |
+| `ort` with `load-dynamic` and `api-24` | Load ONNX Runtime and run the decision graph | Full only. `download-binaries`, `copy-dylibs` and static runtime are off |
 
-These two dependencies are part of the 1,743,904-byte increase of the full macOS arm64 executable. See the [staged library sizes](../subsystems/inference.md#release-checks) for the separate runtime files.
+Both count toward Full’s 1,743,904-byte increase on macOS arm64. [Separate sidecar sizes](../subsystems/inference.md#release-checks).
 
-`packaging/inference.json` pins the sidecar archives. `bin/stage-inference` writes a file manifest after it prepares them. No library is in Git.
+`packaging/inference.json` pins the archives. `bin/stage-inference` stages them outside Git and writes a file manifest.

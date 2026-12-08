@@ -2,4 +2,4 @@
 
 | Name | Reason | Size cost |
 | --- | --- | --- |
-| `regex-lite` | Match path and network globs. | Small engine; does not link full `regex`. |
+| `regex-lite` | Match path and network globs. | Small regex engine without full `regex` |

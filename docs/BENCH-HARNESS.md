@@ -1,15 +1,10 @@
 # Harness latency on loopback
 
-This test measures the work between a client request and a final answer. It does not
-measure a model. A local provider sends a fixed SSE answer without a simulated delay.
-There are no accounts, paid calls, or remote models. The client polls only for Vis
-startup readiness, not for turns.
+Measure request-to-answer overhead with fixed SSE responses from a local provider. The client polls startup readiness and streams turn results.
 
 ## Run
 
-Use macOS, `uv`, Node for Pi, and installed Codex and Pi executables. Use separate
-release builds for the two editions. A build with `--features full` also enables full
-features in `vis-micro` if both binaries are built in one command.
+On macOS, install `uv`, Node, Codex and Pi. Build the two editions separately so `--features full` applies only to `vis`.
 
 ```sh
 export VIS_BUILD_JOBS=2
@@ -19,8 +14,7 @@ bin/test-env stage
 bin/test-env stage --paths
 ```
 
-The first printed directory contains the `runtimes` directory. The second is the
-resource directory. Supply both paths. Do not reuse your personal Vis home.
+Use the first printed path for the test home containing `runtimes` and the second for resources.
 
 ```sh
 tools/e2e/harness_bench.py \
@@ -30,55 +24,26 @@ tools/e2e/harness_bench.py \
   --output /tmp/harness-results.json
 ```
 
-Use `--products` or `--kinds` to run a subset. For a smoke test, add
-`--runs 1 --text-turns 2 --tool-turns 2`.
+Filter with `--products` or `--kinds`. For smoke, add `--runs 1 --text-turns 2 --tool-turns 2`.
 
 ## Method
 
-- Three runs per product, with a rotation of the product order. Each run uses one
-  new process, home, workspace and persistent session for 300 sequential text turns,
-  and a separate one for 100 sequential tool turns. There is no warm-up turn. Vis
-  installs a copy of the selected runtime in each test home before the clock starts.
-  The copy has time to pass the runtime's one-second digest cache guard.
-- Vis reads `turn.completed` with the answer from a persistent gateway SSE stream.
-  Codex uses the app server JSON-RPC `turn/start` and `turn/completed` events. Pi
-  uses RPC `prompt` and `agent_end`. Each path first checks that the session is ready.
-  Cold time starts at process launch and ends at the first final event; it includes
-  session setup and first tool initialization, but not installation or OS file cache flushing.
-- The first provider request contains the indexed prompt. Tool turns send one
-  calculation (`py3` on Vis, a shell command on Codex and Pi) and must return `42`
-  in the second request. The client checks the final text. The local model has a
-  large context limit so a small context window does not stop the workload. The
-  response token counts are fixed stub values, not estimates of the true input size.
-- The JSON file contains each turn's latency, load, provider request bytes and item
-  count, and monotonic timestamps at request arrival and response write. Provider
-  time includes reading the body, parsing it, and writing the response. Overhead is
-  the wall time minus the sum of those provider intervals. The remaining intervals
-  are time to the first request, time between requests (including tool execution),
-  and time after the last response. These include client and loopback transport costs.
-- CPU is the difference of macOS process-tree counters just before and after each
-  turn. The JSON reports the main process (`main_cpu_ms`) and its children
-  (`child_cpu_ms`) separately. RSS is the sum of resident bytes in the live process
-  tree at turn end, not the peak or the amount of unique memory. Shared pages can
-  count twice. CPU can include
-  reaped children but can miss work that does not reach these counters by the sample.
-- Each table entry is a median of three run statistics. The p50 is the middle sample
-  (or mean of the middle two); the p95 uses nearest rank. Slope is the least-squares
-  fit to turn number, in ms per 100 turns. Load is the host's one-minute load average,
-  not CPU utilization. A shared host and first-turn work can affect the fit.
+| Measure | Method |
+| --- | --- |
+| Runs | Three per product, rotating order. Separate fresh processes, homes, workspaces and persistent sessions for 300 sequential text and 100 sequential tool turns. No warm-up turn. Vis copies the selected package before timing and waits out its 1 s digest cache guard. |
+| Final event | After session readiness, Vis waits for `turn.completed` on its persistent gateway SSE stream. Codex uses app server JSON-RPC `turn/start` and `turn/completed`. Pi uses RPC `prompt` and `agent_end`. |
+| Cold | Launch to first final event, including session setup and tool initialization. Keep OS file caches and exclude install time. |
+| Requests | Check the indexed prompt in the first request, tool result `42` in the second and final text. Vis runs `py3`, Codex and Pi a shell command. The stub uses a large context limit and fixed token counts. |
+| JSON | Per-turn latency, load, request bytes and item count. Monotonic timestamps mark arrival and response write. |
+| Time | Provider includes body read, parse and response write. Overhead is wall time minus provider time. Split it before the first request, between requests (including tool execution) and after the last response, with client and loopback costs included. |
+| CPU and RSS | CPU uses macOS tree counter deltas at turn boundaries. JSON splits `main_cpu_ms` and `child_cpu_ms`. CPU can include reaped children or miss work absent at sampling. End-of-turn RSS sums live processes and can double-count shared pages. |
+| Stats | Tables use medians of three run statistics. p50 uses the middle sample or mean of the middle two. p95 uses nearest rank. Slope is least squares against turn number, in ms per 100 turns. Load is one-minute host load, including other jobs. |
 
 ## Results
 
-macOS 27.2.1, arm64, shared host, 6 December 2026. Vis: `bad3686d`, default
-runtime 0.5.58 from its lock.
-The `vis` edition includes the inference code, but this test does not stage inference
-models or call inference tools. Codex CLI 0.166.0 and Pi 0.80.10 use their standard
-shell tools. These modes do not test terminal rendering, browser clients, or the
-quality of a runtime sandbox. The tool turns exercise different runtime paths.
+6 December 2026, shared arm64 Mac, macOS 27.2.1. Vis `bad3686d` with locked runtime 0.5.58, Codex 0.166.0 and Pi 0.80.10. Full includes inference code. The run leaves out model packs, live calls, inference tools, client rendering and sandbox quality checks.
 
-Latency and cold time are in ms. Slope is in ms per 100 turns. The second slope
-excludes the first 20 turns to separate cold work from growth. Load is the range
-from all three runs for that row; the JSON includes the load for each sample.
+Times are in ms. Slope is ms per 100 turns, with a second fit after the first 20. Load covers all three runs for each row.
 
 | Product | Workload | Load | All p50 / p95 | First 20 p50 / p95 | Last 20 p50 / p95 | Slope | Slope after 20 | Cold to answer |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -93,7 +58,7 @@ from all three runs for that row; the JSON includes the load for each sample.
 
 ### Time split
 
-Median wall time in ms. Medians of the parts do not necessarily add up.
+Medians in ms. Column medians can differ from their sum.
 
 | Product | Workload | Provider | Overhead | Before provider | Between requests | After provider |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -108,7 +73,7 @@ Median wall time in ms. Medians of the parts do not necessarily add up.
 
 ### CPU, RSS and request size
 
-First 20 → last 20 turn medians. Request size sums both bodies on a tool turn.
+First 20 and last 20 turn medians. Tool request size sums both bodies.
 
 | Product | Workload | CPU (ms) | Tree RSS (MiB) | Request (KiB) |
 | --- | --- | --- | --- | --- |
@@ -123,35 +88,23 @@ First 20 → last 20 turn medians. Request size sums both bodies on a tool turn.
 
 ## What grows
 
-- Both editions beat Codex for tool
-  turns. They do not beat Codex for text or Pi for either workload.
-- Vis does not have flat turn latency. In micro text turns, time before the
-  first provider request rises from 16.8 to 30.2 ms across the two windows; time
-  after the last reply rises from 2.8 to 6.6 ms. Full has a similar split. CPU
-  per text turn almost doubles in both. The next measurement to take is a
-  profile of request preparation and replay as history grows. The
-  [SQLite turn-stat triggers](../contract/engine/resources/db/sqlite/schema.sql)
-  also recompute session totals on turn writes. The time split does not assign
-  the cost to a particular function.
-- Request bytes grow for every product. For example, Vis text grows from 5.6
-  to 39.2 KiB and Codex text grows from 42.2 to 132.1 KiB. Growing request bytes
-  alone do not explain the slope: Codex and Pi text CPU stay close to flat.
-- The negative all-turn slopes for Vis tool turns include worker startup in
-  the first turn. After the first 20 turns, both editions have
-  positive tool slopes. Vis tool time grows before the first request and
-  between provider requests; the latter includes worker and tool processing.
-- Median provider time is below 1 ms for every row. The main latency and slope
-  differences are not model delays.
+Vis tool medians beat Codex. Codex text and both Pi workloads were faster. Provider medians stayed below 1 ms.
+
+| Measure | Observation |
+| --- | --- |
+| Vis text | Micro time before the first request rose from 16.8 to 30.2 ms and after the last response from 2.8 to 6.6 ms. Full was similar. CPU nearly doubled in both editions. The timing leaves request prep, history and [SQLite turn-stat triggers](../contract/engine/resources/db/sqlite/schema.sql) to profiling. |
+| Vis tools | Worker startup pulls the all-turn fit down. After turn 20, both editions slope up before the first request and between requests. |
+| Request size | Grew in every product. Codex and Pi text CPU stayed close to flat. |
 
 ## Turn path follow-up
 
-On the same arm64 Mac with macOS 27.2.0, the request and history changes in
-`44595d17` reduced Vis overhead compared with `df4be7b7`. Each report uses three
-runs with 300 text turns and 100 tool turns per product. The table gives the
-median of the run medians in ms, after subtraction of provider time. The load
-average at the start and end of runs was 27.0–46.7 for the baseline and 17.4–57.3
-for the follow-up. Codex was 0.166.0,
-and Pi was 0.73.1 in both reports.
+Same arm64 Mac, macOS 27.2.0, Codex 0.166.0 and Pi 0.73.1. Three runs of 300 text and 100 tool turns per product. Median overhead in ms.
+
+| Report | Vis build | Host load |
+| --- | --- | --- |
+| Baseline | `df4be7b7` | 27.0–46.7 at start and end |
+| Follow-up | `44595d17`, request and history changes | 17.4–57.3 at start and end |
+| Local generation 28 | Bounded checkpoint catalog and SQL tail | 17.7–32.7 |
 
 | Product | Baseline text | Follow-up text | Baseline tool | Follow-up tool |
 | --- | ---: | ---: | ---: | ---: |
@@ -160,15 +113,6 @@ and Pi was 0.73.1 in both reports.
 | Codex | 39.50 | 67.36 | 154.25 | 192.92 |
 | Pi | 3.84 | 5.08 | 17.00 | 14.56 |
 
-Both editions were below Codex in the follow-up report.
-Pi remained faster. The change in the Codex control shows the variation on
-this shared host. Do not compare these numbers with a different host or use the
-follow-up as a CPU result.
-
-A third report measured the local generation 28 build with the bounded
-checkpoint catalog and SQL tail. This build is not on main. The harness and
-control versions are the same. The load range was 17.7–32.7.
-
 | Product | Text overhead (ms) | Tool overhead (ms) |
 | --- | ---: | ---: |
 | `vis-micro` | 43.67 | 109.38 |
@@ -176,14 +120,7 @@ control versions are the same. The load range was 17.7–32.7.
 | Codex | 57.59 | 144.88 |
 | Pi | 2.88 | 17.44 |
 
-Both editions were below Codex. Pi was faster
-in both workloads. The next tables give main process CPU separately.
-
-Run the same loopback workload with `--runs 1` and set both turn counts to
-5,080. Each workload uses one continuous session. The CPU numbers are medians
-of the 100 turns that end at the stated turn number. The extra turns let the
-last profile finish.
-These are main process times. They do not include the runtime worker or model.
+For continuous runs, use `--runs 1` and 5,080 turns per workload, one session each. Report main process CPU over the 100 turns ending at each point. Extra turns let the profile finish.
 
 | Edition | Workload | Build | Turn 1,000 (ms) | Turn 5,000 (ms) |
 | --- | --- | --- | ---: | ---: |
@@ -194,22 +131,16 @@ These are main process times. They do not include the runtime worker or model.
 | Full | Text | Local generation 28 and checkpoint bounds | 18.95 | 15.49 |
 | Full | Tool | Local generation 28 and checkpoint bounds | 34.79 | 47.44 |
 
-The Micro text CPU slope drops from +4.87 to +0.03 ms per 100 turns after
-the first 20 turns. The Full text slope is -0.002 ms per 100 turns. The
-generation 28 results are local diagnostics, not release results.
-It includes incremental SQL turn statistics and a running-turn index, borrowed
-requests and cached history, scope-only reads, deferred Council checkpoint
-encoding, a bounded parsed configuration cache, and warm journal reservations.
-The bounded checkpoint catalog and SQL tail reduce the Micro tool CPU slope
-to +0.24 ms per 100 turns after the first 20. The Full tool slope in this
-report is +0.08 ms per 100 turns. Both tool requests together
-still grow from 721 to 3,752 KiB per turn across the two windows. The baseline
-tool run has no window at turn 5,000.
+| CPU slope after turn 20 (ms per 100 turns) | Baseline | Local generation 28 |
+| --- | ---: | ---: |
+| Micro text | +4.87 | +0.03 |
+| Full text | — | -0.002 |
+| Micro tool | — | +0.24 |
+| Full tool | — | +0.08 |
 
-Profiles on sessions with 900 or 4,900 saved fixture turns examine the late-turn
-path without running the earlier tool calls. The workspace and provider calls
-are real, but this does not build the earlier tool checkpoint catalog. The
-results are not estimates of continuous tool runs.
+Generation 28 includes incremental SQL stats, a running-turn index, borrowed requests, cached history, scope-only reads, deferred Council checkpoint encoding, a bounded parsed settings cache and warm journal reservations. The two tool requests grew from 721 to 3,752 KiB per turn.
+
+Saved-fixture profiles use 900 or 4,900 saved turns, a real workspace and provider calls. They skip earlier tool calls and their checkpoint catalog.
 
 | Edition | Workload | CPU at 1,000 (ms) | CPU at 5,000 (ms) |
 | --- | --- | ---: | ---: |
@@ -218,17 +149,11 @@ results are not estimates of continuous tool runs.
 | Full | Text | 24.44 | 24.89 |
 | Full | Tool | 50.52 | 57.84 |
 
-The profiles still show runtime directory verification, settings reads, journal
-writes and, on tool turns, worker checkpoint catalog reads and writes. The Chat
-request body still grows with the context because the provider takes the whole
-request. These builds do not meet the 5 ms text and 15 ms tool CPU targets.
+Profiles showed runtime verification, settings reads, journal writes, and tool checkpoint reads and writes. The Chat provider receives the full history. These runs missed 5 ms text and 15 ms tool CPU.
 
 ### Package watch, plan reuse, journal files and checkpoint flush
 
-Four later changes cut the main process CPU of warm turns. Each build has
-the local generation 28 commits and the change in its row, plus the rows
-above it. Each row is the median of three interleaved 1,080-turn Micro
-runs, at turn 1,000. The one-minute load was 8.9–18.9.
+Each row adds a change to the row above. Median of three interleaved 1,080-turn Micro runs at turn 1,000, load 8.9–18.9.
 
 | Build | Text CPU (ms) | Tool CPU (ms) | Tool overhead (ms) |
 | --- | ---: | ---: | ---: |
@@ -238,8 +163,7 @@ runs, at turn 1,000. The one-minute load was 8.9–18.9.
 | Keep open journal files | 5.63 | 12.64 | 24.16 |
 | Seal and flush checkpoints | 5.46 | 10.68 | 13.49 |
 
-The journal row is in the run noise. One continuous 5,080-turn run of each
-end build gave these CPU times:
+One continuous 5,080-turn run per end build, runtime staging `ceba5595`. Open-file journal results were within run variation.
 
 | Build | Workload | Turn 1,000 (ms) | Turn 5,000 (ms) | Slope per 100 turns | Load |
 | --- | --- | ---: | ---: | ---: | --- |
@@ -248,31 +172,25 @@ end build gave these CPU times:
 | All four changes | Text | 3.96 | 5.81 | +0.028 | 5.4–5.9 |
 | All four changes | Tool | 9.13 | 11.53 | +0.089 | 5.8–7.3 |
 
-The tool CPU is below the 15 ms target. The text CPU is near the 5 ms target
-but not always below it. These runs used the older runtime staging `ceba5595`.
-The next section has Full results and the pinned runtime.
-
-A kqueue vnode watch on each package entry replaces the metadata walk on
-macOS. Linux uses inotify. Windows uses one `ReadDirectoryChangesW` request on
-the package root and also checks the root identity. A file event
-stream is not used on macOS: in a test with 80 in-place writes that kept the
-modification time, the stream missed 79 and the vnode watch missed none.
-The watch on 2,057 entries took 55.8 ms to start; a check took 0.1 ms.
+| Watch | Behavior |
+| --- | --- |
+| macOS | kqueue vnode watch per entry. In 80 in-place writes with the same mtime, the file event stream missed 79 and the vnode watch caught all 80. Setup took 55.8 ms for 2,057 entries, then 0.1 ms per check. |
+| Linux | inotify. |
+| Windows | One `ReadDirectoryChangesW` on the package root, plus a root identity check. |
 
 ### Main with generation 28, formatting and settings reuse
 
-These runs use the same arm64 Mac with macOS 27.2.0. CPU is main process time.
-Overhead is wall time less provider time. Each value is the median of the 100
-turns that end at the stated turn.
+Same Mac, macOS 27.2.0. CPU is main process time unless marked worker CPU. Medians use the last 100 turns at each point.
 
-Before `6d7f2a5b`, each tool turn started a second runtime worker to format the
-tool source. The kept session worker now formats it. In 220 tool turns, three
-interleaved runs, load 7.6–33.7, main CPU went from 32.85 to 8.28 ms, worker CPU
-from 506.95 to 1.73 ms, and overhead from 580.93 to 9.73 ms.
+At `6d7f2a5b`, the session worker took over source formatting from a second worker. Three interleaved runs of 220 tool turns at load 7.6–33.7 gave these medians.
 
-The next table adds one change in each row. Each value is the median of three
-interleaved 1,080-turn Micro runs, at turn 1,000, with runtime staging
-`2c57a370` (runtime 0.5.63). The load was 5.1–13.0.
+| Measure | Before (ms) | With reuse (ms) |
+| --- | ---: | ---: |
+| Main CPU | 32.85 | 8.28 |
+| Worker CPU | 506.95 | 1.73 |
+| Overhead | 580.93 | 9.73 |
+
+Cumulative changes at turn 1,000 of three interleaved 1,080-turn Micro runs. Runtime 0.5.63, staging `2c57a370`, load 5.1–13.0.
 
 | Build | Text CPU (ms) | Tool CPU (ms) | Tool overhead (ms) |
 | --- | ---: | ---: | ---: |
@@ -282,19 +200,9 @@ interleaved 1,080-turn Micro runs, at turn 1,000, with runtime staging
 | WAL checkpoint on a background thread | 3.94 | 8.04 | Not measured |
 | Keep the rotated journal file open | 4.01 | 8.31 | Not measured |
 
-The last two rows are not on main: they did not lower CPU. Three continuous
-5,080-turn runs of each of the first and third builds gave a median tool slope
-of +0.091 and +0.086 ms per 100 turns. The changes do not change the slope.
+The last two trials stayed off main after CPU failed to fall. Three continuous 5,080-turn runs each of the first and third builds gave median tool slopes of +0.091 and +0.086 ms per 100 turns.
 
-A settings read is kept only when each file time is more than 2 s old. Linux
-keeps coarse file times, so two writes in one clock tick can have the same
-stamp (`44a05890`).
-
-The last table uses main at `44a05890` with the pinned runtime 0.5.64
-(staging `855aebec`). The 1,000-turn values are the median of three
-interleaved runs per edition, at load 3.7–6.0. The 5,000-turn values are
-from one continuous 5,080-turn run per edition, at load 4.1–5.2. The slope is
-the main CPU slope after turn 20.
+`44a05890` caches a settings read only when every file stamp is over 2 s old. Coarse Linux times can give two writes the same stamp. With runtime 0.5.64 (staging `855aebec`), the 1,000-turn values use three interleaved runs at load 3.7–6.0. The 5,000-turn values use one 5,080-turn run at load 4.1–5.2. CPU slopes start after turn 20.
 
 | Edition | Workload | CPU at 1,000 (ms) | Overhead at 1,000 (ms) | CPU at 1,000 → 5,000 in one run (ms) | Slope per 100 turns |
 | --- | --- | ---: | ---: | --- | ---: |
@@ -303,30 +211,13 @@ the main CPU slope after turn 20.
 | Full | Text | 3.68 | 3.53 | 3.57 → 4.08 | +0.018 |
 | Full | Tool | 7.29 | 8.53 | 7.40 → 11.28 | +0.113 |
 
-Both editions are below the 5 ms text and 15 ms tool targets at 1,000 and
-5,000 turns. The tool CPU still grows. Each tool turn sends two provider
-requests, and each request has the full history: 0.76 MB at turn 1,000 and
-3.79 MB at turn 5,000. A Time Profiler comparison of turns near 1,000 and near
-4,000 puts the growth in this request path. The parts are the body write to the
-socket, a copy of the base request with all history messages for each
-iteration, a scan of all message parts for media, the request build and the
-request drop. The copy, the scan and the drop are about one third of the
-growth. Startup and shutdown also run one SQL update for each turn receipt in
-the store. That cost is not in the turn time.
+Both editions meet 5 ms text and 15 ms tool CPU at 1,000 and 5,000 turns. Both tool requests send the full history (0.76 MB at turn 1,000 and 3.79 MB at turn 5,000). Profiles near turns 1,000 and 4,000 showed socket writes, request copying, media scans, request build and drop. Copy, scan and drop account for about one third of the growth. Startup and shutdown each run a SQL update per stored turn receipt outside the timed turn.
 
 ### Settings and runtime package checks
 
-The next build resolves internal built-in settings without the settings
-catalog. On APFS it reads metadata in groups for directories with many entries.
-It still checks the package files and the manifest before it reuses a digest.
+Generation 27, runtime 0.5.58, same Mac and macOS 27.2.0. The build after `b6384ab6` resolves built-in settings outside the catalog and batches metadata reads in large APFS directories. It still checks files and the manifest before reusing a digest.
 
-These runs use generation 27 and runtime 0.5.58 on the same arm64 Mac with
-macOS 27.2.0. The baseline is `b6384ab6`. The new build includes both changes.
-For the short test, each build ran three sessions of 120 turns per edition
-and workload. The table gives the median of the run medians over turns 21
-through 120. CPU is main process time; overhead is wall time less provider
-time. Load is the range across the runs. The tests ran at different loads, so
-these are not controlled comparisons with Codex or Pi.
+Short runs used three 120-turn sessions per build, edition and workload. Values are medians of run medians over turns 21–120. CPU is main process time. Load varies between runs.
 
 | Edition | Workload | Load before → after | Main CPU before → after (ms) | Overhead before → after (ms) |
 | --- | --- | --- | ---: | ---: |
@@ -335,44 +226,27 @@ these are not controlled comparisons with Codex or Pi.
 | Full | Text | 10.9–12.7 → 21.5–23.8 | 13.46 → 11.95 | 16.37 → 11.76 |
 | Full | Tool | 10.8–14.9 → 20.4–25.0 | 36.34 → 28.90 | 54.06 → 45.36 |
 
-For each row, each build ran one continuous 1,080-turn Micro session. The table
-reports medians for turns 901 through 1,000. Load is the range across the run.
-CPU is main process time; overhead is wall time less provider time. Load was
-different between the runs. In particular, do not attribute the tool wall time
-difference to the changes: the two runs had almost the same main process CPU.
+Continuous Micro measurements are medians for turns 901–1,000 of one 1,080-turn run per build and workload. Tool CPU was close across runs despite different load and overhead.
 
 | Workload | Load before → after | Main CPU before → after (ms) | Overhead before → after (ms) |
 | --- | --- | ---: | ---: |
 | Text | 14.4–17.2 → 28.4–35.3 | 22.00 → 14.83 | 24.52 → 14.63 |
 | Tool | 7.8–16.6 → 30.5–35.7 | 59.33 → 57.99 | 160.11 → 72.93 |
 
-One run of the same 1,080-turn test on Full reported 20.36 ms text CPU and
-69.15 ms tool CPU at turn 1,000. Overhead was 20.33 and 106.74 ms. Load was
-18.1–19.4 and 14.2–28.9, respectively. There is no Full baseline for this test.
+| Additional run | Window | Main CPU (ms) | Overhead (ms) | Load |
+| --- | --- | ---: | ---: | --- |
+| Full text, 1,080 turns | At 1,000 | 20.36 | 20.33 | 18.1–19.4 |
+| Full tool, 1,080 turns | At 1,000 | 69.15 | 106.74 | 14.2–28.9 |
+| Micro text, 5,080 turns | At 1,000 → 5,000 | 13.76 → 58.25 | 13.67 → 61.64 | 12.4–25.4 |
 
-One separate continuous 5,080-turn Micro text run used the same build. Main
-process CPU rose from 13.76 ms at turn 1,000 to 58.25 ms at turn 5,000. Overhead
-rose from 13.67 to 61.64 ms. The CPU slope after turn 20 was +0.86 ms per 100
-turns. Load was 12.4–25.4. This generation 27 build does not have flat text
-turn time. It does not have a 5,000-turn Full or tool measurement.
+Full had no baseline in the long comparison. The continuous Micro text run had a CPU slope of +0.86 ms per 100 turns after turn 20. There were no 5,000-turn Full or tool samples for generation 27.
 
-A separate test of the metadata check used a staged package with 2,056 entries.
-Each of three runs alternated 100 checks with each metadata reader. The median
-main process CPU per check dropped from 7.44 to 5.55 ms at a one-minute load of
-33.7–35.3. This test does not include the turn, the runtime, or a full package
-hash.
+| Isolated test | Before (ms) | After (ms) |
+| --- | ---: | ---: |
+| Metadata, 2,056 entries | 7.44 | 5.55 |
+| SQLite turn-stat trigger, 1,000 / 5,000 turns | 3.66 / 21.29 | 0.08 / 0.08 |
+| SQLite running-turn query, 1,000 / 5,000 turns | 0.51 / 3.05 | 0.002 / 0.002 |
 
-In a separate in-memory SQLite test, the generation 27 turn-stat trigger took
-3.66 ms at 1,000 turns and 21.29 ms at 5,000 turns. The generation 28 trigger
-took 0.08 ms at both counts. The running-turn query took 0.51 and 3.05 ms in
-generation 27, and 0.002 ms at both counts in generation 28. These are isolated
-CPU costs, not estimates of total turn time. The generation 28 measurements
-above are from a different build.
+Metadata CPU is the median per check over three runs alternating 100 checks per reader, load 33.7–35.3. It excludes turns and full package hashes. The in-memory SQLite test compares generations 27 and 28.
 
-The profiles do not assign all remaining time to one operation. On the local
-generation 28 Full build, nearly two thirds of the samples on the store thread
-at a late text turn were in a SQLite WAL checkpoint sync. That is a wall time
-observation, not a CPU cost. On tool turns, the worker and checkpoint path
-remain on the reply path. The provider still gets the full Chat history. These
-changes do not change the WAL or worker guarantees, do not meet the CPU targets,
-and do not establish a flat slope at 5,000 turns.
+On local generation 28 Full, SQLite WAL checkpoint sync accounted for nearly two thirds of store-thread samples in a late text turn. This is wall time. Tools still wait for worker and checkpoint work and send full Chat history. The settings and metadata changes keep the WAL and worker guarantees and miss the CPU targets.

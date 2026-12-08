@@ -2,7 +2,7 @@
 
 | Name | Reason | Size cost |
 | --- | --- | --- |
-| serde_json | Read provider error data and build request payloads. | Already in the workspace; marginal cost not measured. |
-| vis-codec | Hash thread identity and history without saving headers or messages. | The gateway already links SHA-256. See `docs/SIZE.md` for the release measurement. |
-| vis-engine | Supply the model adapter with turn and stream types. | Already part of the engine; marginal cost not measured. |
-| vis-providers | Use the provider catalog, codecs and routing policy. | Already part of the engine; marginal cost not measured. |
+| serde_json | Provider errors and request payloads | Shared workspace crate, unmeasured alone |
+| vis-codec | Hash thread identity and history without saving headers or messages. | Shared gateway SHA-256 |
+| vis-engine | Turn and stream types | Shared engine crate, unmeasured alone |
+| vis-providers | Provider catalog, codecs and routing | Shared engine crate, unmeasured alone |

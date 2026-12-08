@@ -1,20 +1,10 @@
 # Gateway benchmark
 
-These are loopback measurements of the two macOS arm64 editions. They are
-historical baselines, not results for the current release candidate. The
-host also ran other development jobs. Do not treat these latency results as
-limits or use them to predict production load.
+Historical loopback baselines for both gateway editions on a shared macOS arm64 host.
 
 ## Machine and method
 
-- Machine: Mac16,6, Apple M4 Max, 14 CPU cores, 36 GiB memory, macOS 27.2.1
-  (26B131).
-- Builds: stable Rust 1.100.1 and the stripped release profile from
-  `bin/build` via `bin/release`. The full edition includes the inference
-  libraries. No model pack is installed or loaded.
-
-Build the archives from a clean checkout, extract them into `micro` and
-`full`, and run:
+Mac16,6 (M4 Max, 14 cores, 36 GiB), macOS 27.2.1 (26B131), stable Rust 1.100.1. Use a clean checkout and extract the stripped `bin/release` archives into `micro` and `full`. The packer uses the `bin/build` release profile. Full includes inference libraries. The test uses no model packs or live accounts.
 
 ```sh
 VIS_RELEASE_STD=stable VIS_BUILD_JOBS=2 bin/release \
@@ -23,46 +13,23 @@ tools/e2e/bench.py --micro /path/to/micro --full /path/to/full \
   --output /path/to/bench.json
 ```
 
-Each start has a fresh `HOME`, `VIS_HOME`, runtime scratch, store,
-workspace, token and loopback port. The scripted provider runs outside the
-process tree. There is no live account. Startup time ends at the first
-authenticated `/readyz` response from the started PID.
-
-Each measurement runs 100 sequential turns: 34 text turns, 33 eval tool
-turns and 33 held turns that the client cancels after the provider receives
-them. Each kind has its own session. The script checks each final state and
-text reply, and checks `py3` stdout `42` in each tool trace. Turn latency
-starts at submission and ends when the client reads the terminal status.
-The client polls every 5 ms, so the results include poll and HTTP overhead.
-After the turns, one warm-up request precedes 1,000 sequential authenticated
-`GET /v1/sessions?limit=1` requests.
-
-RSS comes from macOS `proc_pid_rusage`. Peak is the largest sample during
-the turns at 20 ms intervals, including the first-session and final samples.
-Final RSS is after the last turn and before the GET test. Process RSS and the
-sum for live descendants are separate. The tree peak is the highest sum in
-one sample. It is not the sum of the two separate peaks. Shared pages can
-appear in more than one process. Samples can miss brief allocations. User
-plus system CPU time runs through the final GET, not shutdown. Child CPU
-includes live workers and reaped descendants. The sampler ignores children
-that exit before it can read their RSS. The CPU times exclude the provider
-and the measurement client.
-
+| Measure | Method |
+| --- | --- |
+| Startup | Fresh `HOME`, `VIS_HOME`, scratch, store, workspace, token and loopback port. Time until the first authenticated `/readyz` from the started PID. The scripted provider runs outside its process tree. |
+| Turns | 100 sequential turns in separate sessions by type. Run 34 text, 33 eval and 33 held turns. Cancel held turns after provider receipt. Check final state, text reply and `py3` stdout `42`. Measure submission to terminal status, including 5 ms polling and HTTP. |
+| Reads | Warm up once, then make 1,000 sequential authenticated `GET /v1/sessions?limit=1` requests. |
+| RSS | Sample with `proc_pid_rusage` every 20 ms during turns, including first-session and final samples. Final RSS precedes the read test. Track main and descendant RSS separately. Tree peak is the highest combined sample. Shared pages can count twice and samples can miss short-lived allocations or children. |
+| CPU | User plus system time through the last GET. Child CPU counts live and reaped descendants. Provider, client and shutdown are outside the count. |
 
 ## Turn performance follow-up
 
-This run uses the same Mac, loopback provider, 100 turns and 1,000 reads as
-above. Each row is one run. It includes a 30-second idle check before
-session creation. The idle CPU does not count in the workload CPU. The host
-also ran other jobs. Do not compare these wall times as if the host load
-were the same.
+Same workload, plus 30 s idle before session creation. Workload CPU excludes idle. Each row is one run at the listed host load. The first Before Full run timed out starting the session worker. The table shows its retry.
 
-The builds use stable Rust and the stripped release profile from
-`bin/build`. The before build is `df919dc2`. The after build is `2ef79c9f`.
-Both use runtime package 0.5.57. The separate G1 build is `655763cf`. It
-uses runtime package 0.5.58 and a smaller session worker. The full builds have the inference libraries. No model pack or
-live model account is used. The first before run of `vis` stopped when
-the session worker did not start in time. The table shows its complete retry.
+| Label | Build | Runtime |
+| --- | --- | --- |
+| Before | `df919dc2` | 0.5.57 |
+| After | `2ef79c9f` | 0.5.57 |
+| G1 | `655763cf` | 0.5.58, smaller session worker |
 
 | Build | Text p50 / p95 (ms) | Tool p50 / p95 (ms) | Cancel p50 / p95 (ms) | Tree CPU (s) | Idle CPU (30 s) | Tree RSS idle / peak / final (MiB) | Executable (bytes) | Load start to end |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -73,20 +40,9 @@ the session worker did not start in time. The table shows its complete retry.
 | After micro | 708 / 1270 | 1497 / 3060 | 599 / 1366 | 49.00 | 0.018 | 15.2 / 152.0 / 97.1 | 8,083,216 | 59.8 to 100.9 |
 | After full | 611 / 1050 | 1502 / 2202 | 597 / 1066 | 48.57 | 0.020 | 23.4 / 155.7 / 105.6 | 9,381,296 | 100.9 to 66.9 |
 
-Each turn with a pinned runtime checked the whole package before the
-provider request. The legacy package has about 225 MiB of files. Starting a
-new worker also checked the pin before opening the worker. Before the fix,
-ordinary eval turns did not keep saved workers for the next turn. G1 made
-the worker smaller, but still did both checks and started a worker for each
-ordinary eval turn. The `sample` captures on macOS show file reads and path
-resolution on the runtime check thread. The idle CPU and loopback read
-latencies do not show a busy idle loop or a loopback delay that explains
-the turn times.
+The Before and G1 builds checked all 225 MiB of the pinned package at admission and again before a new worker opened. Each eval started a worker. macOS `sample` showed runtime file reads and path resolution.
 
-The table below gives wall times from the first text, tool and cancel
-turns in a separate trace of the before build. The trace spans include
-nested calls. Do not add the rows. The store row also includes reads from
-the polling client. A dash means that the phase did not run.
+First turns in a separate Before trace. Rows overlap. SQLite includes client polls. A dash means the phase didn't run.
 
 | Phase (ms) | Text | Tool | Cancel |
 | --- | ---: | ---: | ---: |
@@ -108,76 +64,29 @@ the polling client. A dash means that the phase did not run.
 | Save checkpoint, including sync and rename | — | 64.0 | — |
 | Settle | 6.8 | 4.0 | 2.3 |
 
-The tool trace spent 20 ms in process spawn and 1431 ms waiting for
-its socket. Checkpoint sync and rename took 8.5 ms. The journal appends
-records without a sync for each event. Neither a fixed wait nor the SQLite work in this trace accounts for
-the seconds before the provider request.
+The tool trace spent 20 ms spawning and 1,431 ms waiting for its socket. Checkpoint sync and rename took 8.5 ms. Runtime verification dominated pre-provider time. Idle CPU and loopback reads also stayed low.
 
-The gateway now uses the SHA-256 implementation it already links for TLS.
-The bytes, digest and package checks are the same. The initial review and
-pin use one pass instead of two. Later pin checks still read all the
-bytes, including the check before a worker opens. The count test checks
-that review and pin read once and that verification detects changes.
+| Change in After build | Behavior and check |
+| --- | --- |
+| SHA-256 | Reuses the TLS implementation with the same bytes and digest. Review and pin share one pass. Later verification still rereads every byte, including at worker open. A test counts passes and detects changed bytes. |
+| Worker reuse | Active workers with saved checkpoints can serve the same session within 30 s, with up to 8 idle workers. File grants, changes in authority, workspace, runtime pin or tool binding, or a stale lease block reuse. The relay drops the prior bridge. Tests check one start for three nearby turns, a new start after exit and PID reuse in a release build. Live workers increase final RSS. |
 
-An ordinary worker with a saved checkpoint can run the next turn in
-the same session if it starts within 30 seconds. The existing limit of
-eight idle workers still applies. The worker must be active. A file grant, a different authority,
-workspace, runtime pin or tool binding, or a stale lease prevents reuse.
-The relay does not keep the previous turn's bridge. A count test checks
-one start for three nearby turns and a new start after process exit. The
-release profile also saw the same worker PID on the next eval turn. The
-live worker explains the higher final RSS. Cold idle RSS is almost the
-same.
+The After builds miss the 68 ms text, 60 ms cancel, 151 ms tool and 11 s CPU goals. Workspace and SDK quick checks passed.
 
-The fixes reduce CPU and turn latency, but do not reach the 68 ms text,
-60 ms cancel, 151 ms tool or 11 s CPU targets. The full package check is
-still on each admission path. A faster integrity check needs a design that
-still detects changed package bytes. Repeat the timed test on a quiet host
-and on the merge that includes G1.
+### Native session worker follow-up
 
-The workspace checks and the SDK quick suite passed. The native recorded HTTP
-replays still need the staged manual. The micro gate matched 737 exchanges,
-found two differences for `GET /docs`, and could not run six manual
-exchanges. The same two `GET /docs` differences occur on the before build.
-The full replay matched 87 exchanges, found the same two differences, and
-could not run 13 exchanges that need model packs. The pinned display pack
-was not available from its repository, so the manual could not be
-prepared.
-
-### G1 rebase
-
-Build `d2bf1bb4` applies the same fixes on `4aa1bc01`, with the native
-session worker. The same 100-turn test gives:
+`d2bf1bb4` applies the fixes to `4aa1bc01` with the native session worker. Same 100-turn test. SDK quick checks passed four tests per edition.
 
 | Build | Text p50 / p95 (ms) | Tool p50 / p95 (ms) | Cancel p50 / p95 (ms) | Tree CPU (s) | Idle CPU (30 s) | Tree RSS idle / peak / final (MiB) | Executable (bytes) | Load start to end |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Rebased micro | 385 / 684 | 857 / 1727 | 323 / 889 | 35.93 | 0.014 | 15.2 / 82.6 / 45.4 | 7,949,712 | 43.7 to 75.0 |
 | Rebased full | 612 / 1270 | 1360 / 2624 | 576 / 985 | 41.02 | 0.027 | 20.9 / 82.5 / 54.3 | 9,247,856 | 58.4 to 84.4 |
 
-The builds still miss the turn and CPU targets. The load differs
-between runs.
-
-The copied manual and locked runtime packages resolved the missing inputs.
-Micro HTTP replay matched 745 exchanges with no skips. Full replay
-matched 89 exchanges and skipped 13 that need model packs. There were no
-differences. The SDK quick suite passed four tests per edition.
-
 ### Package admission follow-up
 
-This test uses the same Mac, the locked native session worker (0.5.58),
-Both editions use stable Rust and the stripped
-release profile. The full edition loads the inference libraries. It does
-not load model packs. The provider is a loopback fixture. The test does
-not call a live provider.
+Same Mac and stripped stable profile with locked runtime 0.5.58 and Full inference libraries. `sample` on `175ced02` found file reads, metadata and path resolution on the blocking lane.
 
-First, `sample` showed file reads, metadata calls and path resolution on
-the blocking lane in the release build at `175ced02`. Temporary wall-time
-spans in micro measured eight turns of each kind with a one-minute host load of
-65.3 to 75.5. The 479 ms text median below and the earlier 385 ms text
-median come from separate runs. Use the spans to locate work, not to
-compare those two medians. Each cell is the median across turns of the
-sum for that phase. Rows overlap. The SQLite and response rows include
-poll reads. A dash means that the phase did not run.
+Micro spans cover 8 turns of each kind at host load 65.3–75.5. Each cell is the median of per-turn phase totals. Rows overlap. SQLite and response projection include poll reads. A dash means the phase didn't run.
 
 | Phase (ms) | Text | Tool | Cancel |
 | --- | ---: | ---: | ---: |
@@ -194,50 +103,20 @@ poll reads. A dash means that the phase did not run.
 | SQLite commits | 0.97 | 1.24 | 0.60 |
 | Response projection | 3.70 | 68.41 | 0.98 |
 
-The journal appends in event order, with no file sync for each event.
-The store uses SQLite WAL with `NORMAL` sync. Each iteration writes the forms, attachment references and
-replay checkpoint in one transaction. Terminal status is a separate
-write. Iterations are written before turn completion.
-Moving all writes to the end would change progress reads and recovery.
-The profile did not show a journal or commit cost that justified it.
+| Area | Behavior |
+| --- | --- |
+| Store | Journal appends in event order without per-event sync. SQLite WAL uses `NORMAL`. Each iteration commits forms, attachment references and its recovery checkpoint before turn completion. Terminal status is a separate write. |
+| Package verification | On supported local filesystems, the cache checks each path, device, inode, mode, size, nanosecond mtime and ctime, plus the full manifest digest and review marker. A verified digest is cached only if pre- and post-hash checks agree. |
+| Full hash | The first admission, install, cold worker start, metadata or scan order change, unsupported filesystem, or ctime less than 1 s old hashes all files (140 MiB in this run). |
+| Integrity checks | A unit test changes one byte and restores mtime. Verification rejects it. A release test gets HTTP 409 in both editions after changing an installed byte after two successful text turns. |
+| Worker check | First text turn leaves no worker. Two tool turns separated by a text turn reuse a PID. After expiry the PID changes. The test uses 5 s idle and a 200 ms sweep. |
+| Samples | The Micro cache check still scans about 1,900 files. Samples show 509 stacks at `lstat`, 497 at `getattrlist`, 185 at directory reads and 203 at `read`. A separate Full sample shows 601 at `read`. |
 
-The native host now checks each file and directory on supported local
-filesystems instead of reading all 140 MiB of the session package on a hit.
-The fingerprint has the path, device, inode, mode, size, nanosecond
-modification and change times, and the full manifest digest. The cache
-stores a verified digest only when the checks before and after hashing
-agree. The first admission for a package, an install and a cold worker
-start still hash all files. A metadata change, an unsupported
-filesystem or a change time less than one second old requires the
-full path. The review marker
-is checked on hits. A unit test restores the original modification time
-after changing one byte and still gets a refusal. A public release test
-changes an installed byte after two successful text turns and gets HTTP
-409 in both editions. A real worker check finds no worker after the first
-text turn, the same PID on two tool turns with a text turn between them,
-and a new PID after expiry. This test sets the idle limit to five seconds
-and the sweep interval to 200 ms. See [TURN-JOIN.md](TURN-JOIN.md) for
-the defaults and integrity rules.
-
-A second `sample` of micro, with the cache enabled, shows 509 stacks at
-`lstat`, 497 at `getattrlist` and 185 at directory reads. It shows 203 at
-`read`. The earlier full sample shows 601 at `read`. These separate
-samples locate work; they do not measure a speed ratio. The cache must
-still check metadata for each installed entry, about 1,900 files for
-this runtime release.
-The tool turn also opens or reuses the worker and saves the iteration
-checkpoint. These costs remain in the latency; the load and the 5 ms
-client polling interval also affect the result.
+[Turn defaults and integrity rules](TURN-JOIN.md).
 
 #### Timed releases
 
-Each row uses `tools/e2e/bench.py` with 100 turns, 1,000 reads and 30
-seconds of idle sampling. The CPU column covers the gateway and its
-children during the timed work. The first micro build has temporary
-spans built in but disabled during the test. Its uninstrumented baseline
-is 7,949,712 bytes in the G1 table. The cache and TTL row is from before
-the startup changes. The load differs between runs, so these rows do not
-rank the two editions.
+`tools/e2e/bench.py` ran 100 turns, 1,000 reads and 30 s idle sampling per row. Tree CPU covers the timed workload. The first Micro build has disabled spans. Its uninstrumented baseline is 7,949,712 bytes. The cache and TTL row precedes the startup changes.
 
 | Build | Text p50 / p95 (ms) | Tool p50 / p95 (ms) | Cancel p50 / p95 (ms) | Tree CPU (s) | Executable (bytes) | One-minute load, start to end |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -250,8 +129,7 @@ rank the two editions.
 | After full, lower load `68339fef` | 185.8 / 587.5 | 511.4 / 1018.2 | 178.8 / 374.4 | 8.84 | 9,281,328 | 91.5 to 85.7 |
 | Size-fixed full `b4019887` | 37.1 / 90.8 | 81.2 / 388.9 | 30.2 / 97.7 | 7.28 | 9,281,248 | 78.7 to 64.6 |
 
-The table gives measured p50 or CPU minus the target. Negative values
-meet the target in that run; positive values show the remaining gap.
+Gaps below are measured p50 or CPU minus the target.
 
 | Metric | Target | Size-fixed micro gap | Lower-load micro gap | Size-fixed full gap |
 | --- | ---: | ---: | ---: | ---: |
@@ -260,42 +138,16 @@ meet the target in that run; positive values show the remaining gap.
 | Cancel p50 (ms) | 60 | -13.5 | -20.9 | -29.8 |
 | Tree CPU (s) | 11 | -3.4 | -3.5 | -3.7 |
 
-CPU is below the target in each after run. The lower-load micro repeat
-and the size-fixed full run meet all p50 targets. The other size-fixed
-micro run still needs 15.5 ms to reach the tool target.
-The earlier full release has slower wall-time medians in its lower-load
-repeat. A one-minute load average is not a control for scheduling and
-I/O in a particular turn. The wall-time targets do not hold across runs.
-
-The size-fixed executables add 16,864 bytes to the uninstrumented micro
-baseline and 33,392 bytes to full. Both builds stay within the release
-limits. The changes add the package cache and the startup checks. The
-released binaries use the shared deadline without a second conversion,
-and the cache checks every entry in scan order. A changed order causes
-a full re-hash. No size limit changed.
+The size-fixed builds add 16,864 Micro bytes and 33,392 Full bytes over the uninstrumented baselines. They add the package cache and startup checks. The shared deadline uses one conversion. The lower-load Full retry at `68339fef` had slower wall times. Host load varied between runs.
 
 #### Cold session start under load
 
-The full release at `175ced02` matched 37 runs of `read-populated-media`
-then matched 32 of 35 exchanges at a one-minute load of 131.4. The block
-had `silent: true` and two transcript reads lacked the result `42`.
-The gateway logged a worker startup deadline before the first eval.
-There was no warm worker in the session. The old log did not name the
-startup step. The worker initializes the language engine during hello.
-It sends stdout before the eval reply on the same connection.
+The worker initializes its language engine during hello and sends stdout before the eval reply on the same connection. Hello now has 10 s from socket accept after spawn, while ordinary requests have 5 s. On startup timeout, the block carries a deadline error, `is_timeout: true`, and no stdout.
 
-The startup deadline is ten seconds between socket accept and hello after
-spawn. Hello had used the five seconds for an ordinary request.
-The pump now uses the shared startup deadline for session hello. The
-ordinary request limit is unchanged. If startup still times out, the
-block has a deadline error and `is_timeout: true`, with no stdout.
-The first full release with the fix matched all 35 exchanges in 24 runs
-at one-minute loads from 128.1 to 193.5. The size-fixed full release
-matched the same 35 exchanges in 24 runs at loads from 52.9 to 65.7.
-No replay recordings changed.
+| Full build | Cold-start result on `read-populated-media` |
+| --- | --- |
+| `175ced02` | 37 matching runs, then 32 of 35 exchanges matched at load 131.4. The block showed `silent: true` and two transcript reads lacked `42`. The gateway logged a startup deadline before first eval, with no warm worker or startup-step detail. |
+| First build with fix | 35/35 exchanges in each of 24 runs, load 128.1–193.5. |
+| `b4019887` | 35/35 exchanges in each of 24 runs, load 52.9–65.7. |
 
-`VIS_BUILD_JOBS=2 bin/check` passed on macOS arm64 with the runtime
-and manual staged. Required native replay matched 745 micro and 89 full
-exchanges. Thirteen full exchanges needed unstaged model packs. The Windows cross checks lacked the x64
-compiler and the arm64 target. Linux arm64 Clippy passed for
-`vis-guest-native`, including its test targets.
+`VIS_BUILD_JOBS=2 bin/check` passed on macOS arm64 with the runtime and manual staged. Windows cross checks lacked the x64 compiler and arm64 target. Linux arm64 Clippy passed for `vis-guest-native`, including test targets.

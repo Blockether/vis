@@ -2,28 +2,23 @@
 
 | Dependency | Use | Size cost |
 |---|---|---|
-| `serde_json` | Parse callback values and integers above `u64`. Use for Activity data only with the `native` feature. | The gateway already links it. |
-| `vis-core` | Supply clock and random ports. Use the SDK shell route port only with the `native` feature. | The gateway already links it. |
-| `vis-guest` | Share host arguments and results. Use the worker port only with the `native` feature. | The gateway already links it. |
-| `base64` | Encode attachment bytes. Encode SDK bytes and images only with the `native` feature. | Small table and codec. |
-| `regex-automata` | Smart-case content tests and glob predicates with the same Unicode and UTF-8 rules | Already linked through `regex` and `globset`; direct calls remove part of the production wrapper. See `docs/SIZE.md`. |
-| `regex-syntax` | Escape literal glob characters | Already linked through `regex-automata`; no new resolved package. |
-| `vis-testkit` | Replay shared fixtures. Check the turn test against contract schemas and fixtures only with the `native` feature. | None in releases. |
-| `rustix` | Open and check paths relative to file descriptors. Signal process groups, poll the bridge and set terminal modes. Use only with the `native` feature. | It uses `bitflags`, `errno` and `libc` on macOS and can use `linux-raw-sys` on Linux. |
-| `fff-search` | Only with the `native` feature: the file index of each workspace: walk with the Git ignore rules, file watcher, fuzzy file names with frecency, and the content prefilter of `grep`. It brings `fff-grep` and `fff-query-parser`. | Pinned by Git revision to the Blockether fork (`https://github.com/Blockether/fff`, branch `blockether/main`), built with `default-features = false, features = ["ripgrep"]`: the ripgrep walker and no Git backend. It adds `notify`, `heed` with LMDB (the frecency history), `neo_frizbee`, `rayon` and the tracing stack. |
-| `uds_windows` | Open local bridge sockets on Windows only with the `native` feature. | The worker already uses it on Windows. |
-| `windows-sys` | Call Windows APIs for files, processes and the terminal only with the `native` feature. | Shared Windows API bindings. |
-| `vis-engine` | Use turn tool and run ports only with the `native` feature. | The gateway already links it. |
-| `vis-guest-native` | Verify the callback peer only with the `native` feature. | The gateway already links it. |
-| `vis-jail-native` | Check files and launch confined workers only with the `native` feature. | Loads the staged jail library. |
-| `vis-policy` | Apply file and process policy only with the `native` feature. | The gateway already links it. |
-| `vis-providers` (test) | Script the provider and build the canonical request for the turn test only with the `native` feature. | None in releases. |
+| `serde_json` | Callback values and integers above `u64`. Activity data needs `native` | The gateway already links it. |
+| `vis-core` | Clock and random ports. SDK shell route port needs `native` | The gateway already links it. |
+| `vis-guest` | Host arguments and results. Worker port needs `native` | The gateway already links it. |
+| `base64` | Attachment bytes. SDK bytes and images need `native` | Small table and codec. |
+| `regex-automata` | Smart-case content and glob tests with shared Unicode and UTF-8 rules | Shared through `regex` and `globset`. Direct calls trim wrapper code |
+| `regex-syntax` | Escape literal glob characters | Shared through `regex-automata` |
+| `vis-testkit` | Replay shared fixtures. Turn checks against contract schemas and fixtures need `native` | None in releases. |
+| `rustix` | Descriptor-relative paths, process group signals, bridge polling and terminal modes (`native`) | `bitflags`, `errno` and `libc` on macOS, optional `linux-raw-sys` on Linux |
+| `fff-search` | Workspace index (`native`): Git ignore rules, watcher, fuzzy names with frecency and `grep` prefilter. Includes `fff-grep` and `fff-query-parser` | Pinned to Blockether’s `blockether/main` at `https://github.com/Blockether/fff`. `default-features = false, features = ["ripgrep"]` uses the ripgrep walker with Git backend off. Adds `notify`, `heed` with LMDB (frecency), `neo_frizbee`, `rayon` and tracing |
+| `uds_windows` | Local Windows bridge sockets (`native`) | The worker already uses it on Windows. |
+| `windows-sys` | Windows file, process and terminal APIs (`native`) | Shared Windows API bindings. |
+| `vis-engine` | Turn tool and run ports (`native`) | The gateway already links it. |
+| `vis-guest-native` | Verify the callback peer (`native`) | The gateway already links it. |
+| `vis-jail-native` | Check files and launch confined workers (`native`) | Loads the staged jail library. |
+| `vis-policy` | File and process policy (`native`) | The gateway already links it. |
+| `vis-providers` (test) | Scripted provider and canonical request for turn tests (`native`) | None in releases. |
 
 ## Native search
 
-The workspace index lives in the process and all sessions of the workspace share it. A session
-start or a new session starts the scan in the background. `grep` asks the index for the files that
-can match and then tests each line with its own matcher, so the reply format and the policy checks
-do not change. `ls` uses the stateless `list_directory_with` of the fork. Upstream FFF is the work
-of Dmitriy Kovalenko and its contributors, under the MIT license. The fork README lists what the
-fork adds.
+Sessions share one in-process index per workspace and start scans in the background. `grep` prefilters files with the index, then matches lines with its own matcher and uses the existing response format and policy checks. `ls` uses the fork’s stateless `list_directory_with`. FFF is MIT-licensed by Dmitriy Kovalenko and contributors. [Fork changes](https://github.com/Blockether/fff).

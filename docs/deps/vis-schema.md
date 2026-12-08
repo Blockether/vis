@@ -2,12 +2,7 @@
 
 | Dependency | Use | Size cost |
 |---|---|---|
-| `serde_json` | Schema and instance values; exact number tokens and input order | Already linked with the same features. No new package. |
-| `regex-automata` | Compile and match `pattern` and `patternProperties`; check the `regex` format | Already linked by native search. No new package. The code used by the validator is in the link measurement below. |
+| `serde_json` | Schema and instance values with exact numbers and input order | Already linked with the same features |
+| `regex-automata` | Match `pattern` and `patternProperties` and check `regex` format | Shared with native search. Validator cost included below |
 
-A stable stripped macOS arm64 `vis-micro` on base `3f06ac98` is 8,099,856
-bytes. A temporary call site that calls both public entry points is
-8,183,072 bytes, an increase of 83,216 bytes. This includes the two library
-calls, the probe, the bundled meta-schema documents and the IDN table.
-The link cost of each dependency was not measured separately. No production
-host uses the crate in this change. See [the size ledger](../SIZE.md).
+Stable stripped macOS arm64 `vis-micro` at `3f06ac98` grew from 8,099,856 to 8,183,072 bytes (+83,216) in a probe calling both public entries. This includes both calls, the bundled meta-schemas and IDN table. The probe measured both dependencies together.

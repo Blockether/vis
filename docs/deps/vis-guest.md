@@ -2,6 +2,6 @@
 
 | Name | Reason | Size cost |
 | --- | --- | --- |
-| serde | Encode and decode typed guest frames. | Derive macros are build-only. Shared at runtime. |
-| serde_json | Encode and decode JSON Lines and the JSON text inside Python replies. | Shared JSON code; no native library. |
-| vis-testkit (test only) | Check runtime descriptors and frames against the contract. | None in releases. |
+| serde | Typed guest frames | Build-only derives, shared runtime code |
+| serde_json | JSON Lines and JSON text in Python replies | Shared JSON code only |
+| vis-testkit (test only) | Contract checks for descriptors and frames | None in releases. |

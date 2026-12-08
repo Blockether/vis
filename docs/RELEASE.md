@@ -1,67 +1,26 @@
 # Release bundles
 
-| Target | `vis-micro` | `vis` |
-| --- | --- | --- |
-| Native | `bin/release` | `bin/release` with staged inference libraries |
+`bin/release` builds and verifies native archives for `vis-micro` and `vis`.
 
 ## Native bundles
 
-Build both editions on a host that matches the Rust target. For a cross-build,
-use `--cross` with the target linker and Rust standard library. Each pinned
-runtime repository owns the tools that build its package. Verify the archive on a host that can run it.
+Build from a clean checkout on the target host. For `--cross`, install the target linker and Rust standard library, then run `bin/test-release` on the target host.
 
 ```sh
 bin/release
 ```
 
-Without a target, the command selects the host Rust target. The command uses
-the Cargo lockfile and separate stripped builds of the `vis-agent` binary for
-`vis-micro` and `vis` (`full`). It writes two archives, the bootstrap binary
-`vis-agent-<target>` (`.exe` on Windows) and `SHA256SUMS` to
-`target/release-artifacts/<target>/`. Use `--output` to select a different output
-folder, or `--version` to select a numeric version instead of the workspace
-version. The packer verifies both staged archives before it moves them into the
-output directory. On a matching host, it also runs a loopback text turn from
-each extracted archive. A cross-build verifies the files but does not execute
-them. Local inference stubs skip these checks. The executable, health response
-and build stamp use the same release
-version. Use `--inference-stub` for a **local** archive test if `bin/stage-inference`
-is not yet available. Do not distribute that archive. GitHub Actions refuses it.
-`VIS_RELEASE_CACHE` may name a directory with the original jail archives.
-Use the release tag as the subdirectory, for example
-`v0.2.2/vis-jail-darwin-arm64.tar.gz` or `v0.2.2/vis-jail-windows-x64.zip`.
-A cached archive must pass the same pinned SHA-256 check as a download.
-Run `bin/test-release` to test the packer without builds or downloads.
-`vis-micro` has no executable size limit. The packer prints the size of each
-executable.
+| Setting | Behavior |
+| --- | --- |
+| Target | Defaults to the host Rust target. Uses the Cargo lockfile and separate stripped builds of `vis-agent` for `vis-micro` and `vis` (`full`). |
+| `--output` | Defaults to `target/release-artifacts/<target>/` for both archives, the Micro bootstrap `vis-agent-<target>` (`.exe` on Windows) and `SHA256SUMS`. |
+| `--version` | Numeric version. Defaults to the workspace version locally. The executable, health response and build stamp agree. |
+| Verification | Both archives are checked before publication. A matching host also runs a loopback text turn from each extracted archive. Cross-builds check files only. |
+| `--inference-stub` | Skips archive checks for local tests without `bin/stage-inference`. Keep stub archives local. GitHub Actions rejects them. |
+| `VIS_RELEASE_CACHE` | Directory of jail archives, e.g. `v0.2.2/vis-jail-darwin-arm64.tar.gz` and `v0.2.2/vis-jail-windows-x64.zip`. Cached files need the pinned SHA-256. |
+| `--micro-only` | Builds the Micro archive and bootstrap with checksums. Choose a separate output directory if the Full archive exists. |
 
-Both native editions use the small standard library by default on the
-macOS and Linux GNU release targets. Windows uses stable Rust. The packer
-does not support musl targets. See `bin/build --release-std <target>` for
-the default on one target. Install the nightly from `rust-toolchain-small` and its
-standard library source before building on a small target:
-
-```sh
-rustup toolchain install "$(cat rust-toolchain-small)" --profile minimal --component rust-src
-```
-
-Keep the stable toolchain in `rust-toolchain.toml` installed. It builds debug
-artifacts and unverified release targets. `VIS_RELEASE_STD=stable` selects the
-stable release. `bin/check` checks this fallback by default. Use
-`VIS_RELEASE_STD=small bin/check` to check the small binaries. Unit tests and lint still use stable Rust. The small
-native build logs the panic message and source file to standard error before
-it stops. It does not keep the source line and column or a Rust backtrace.
-The arm64 macOS small build uses the pinned Rust linker (LLD) with safe
-identical code folding. The stable build keeps the usual macOS linker.
-Both builds rerun the LLVM machine outliner four times. This shares
-repeated instructions without changing the macOS SDK or deployment
-target. Other targets do not use these options.
-
-The full edition runs `bin/stage-inference <target>`, which writes
-`target/inference/<target>/inference/`. Its `manifest.json` identifies the
-Rust target and lists `{file, bytes, sha256}` for each sibling file. The
-packer checks the libraries, licenses, and each size and digest. Only `vis`
-loads from this adjacent directory.
+Run `bin/test-release` without arguments to test the packer without builds or downloads. [Size reports](SIZE.md).
 
 | Target | Runner | Archive |
 | --- | --- | --- |
@@ -71,23 +30,22 @@ loads from this adjacent directory.
 | `x86_64-pc-windows-msvc` | Windows x86-64 | `zip` |
 | `aarch64-pc-windows-msvc` | Windows arm64 | `zip` |
 
-Vis does not support Intel Macs. On an Intel Mac, `install.sh` stops with an error.
+Archives start with `vis-micro-<version>-` or `vis-<version>-`. On Intel Macs, `install.sh` stops with an unsupported host error. Linux GNU bundles need a case-sensitive output volume. The pinned jail and native packages load glibc. Ubuntu 22.04 release builds check every ELF file against glibc 2.35. The Ubuntu 24.04 CI smoke test skips the release ABI check.
 
-Each filename starts with `vis-micro-<version>-` or `vis-<version>-`. Linux
-uses glibc: the pinned jail and native packages load glibc shared libraries.
-The glibc floor is 2.35. The release builds in Ubuntu 22.04 containers and checks each ELF
-file in the bundle against that limit. Use a case-sensitive output volume for
-GNU bundles. The Ubuntu 24.04 CI smoke test does not
-check the release ABI. See [SIZE.md](SIZE.md) for budgets.
+### Rust toolchains
 
-The release workflow runs on manual dispatch and on a `v*` tag. It uploads
-Actions artifacts for all five targets. It uses the same standard library selector as
-`bin/release`. The Windows arm64 job uses `--micro-only`, because no inference library
-for Windows arm64 is pinned. This option writes only the micro archive
-and its checksum. Use a separate output directory if the full archive exists.
-The workflow does not create tags or drafts. The full
-check, Linux jail tests, and Windows smoke test run each
-night and on manual CI dispatch. Push and pull request run the small check.
+Query the target default with `bin/build --release-std <target>`. macOS arm64 and Linux GNU releases use the small standard library. Windows uses stable Rust. The packer rejects musl targets.
+
+```sh
+rustup toolchain install "$(cat rust-toolchain-small)" --profile minimal --component rust-src
+```
+
+| Setting | Behavior |
+| --- | --- |
+| `rust-toolchain.toml` | Stable Rust for debug, unverified release targets, unit tests and lint. Keep it installed. |
+| `VIS_RELEASE_STD=stable` | Stable release build. `bin/check` defaults to this fallback. |
+| `VIS_RELEASE_STD=small bin/check` | Checks small binaries. A panic prints the message and source file to standard error. The source line, column and Rust backtrace are omitted. |
+| macOS arm64 | Small uses pinned LLD with safe identical code folding. Stable uses the normal macOS linker. Both rerun the machine outliner four times with the same SDK and deployment target. |
 
 ## Layout
 
@@ -103,34 +61,16 @@ vis-docs/                        # optional pinned manual, both editions
 inference/                       # vis only; manifest, libraries and licenses
 ```
 
-To include the gateway manual, stage it in `target/manual/$(bin/manual-id)`
-or pass its directory to `bin/release <target> --manual-dir <directory>`. The
-stage includes validated manuals from the locked runtime packages. Both
-binaries serve that sidecar at `/docs`. It does not change the executable. The packer checks the pin and refuses symbolic links.
-
-The Linux jail directory includes the bubblewrap and libcap licenses and source
-archives. Windows x64 and arm64 ship `visjail.dll` and `visjail-ui.exe` from v0.2.1. The
-`runtime ID ...` command uses this guarded copy-in provider. The session and
-extension worker transport still requires Unix, and the Windows archive does
-not include the locked default session package. The Linux and macOS jail resource
-root is the directory of the active executable. The native loaders verify their
-own pins; `SHA256SUMS` protects the delivery of the archives.
-
-`vis-agent version` prints `vis-agent <version>` with the same version as
-`protocol.version` in `GET /healthz`. The contract does not define
-`/v1/health`. `protocol.build` is the first 12 hexadecimal
-characters of the Git commit. The stamp uses the full commit and the
-`release` track for a stable version, `beta` for a pre-release.
+| Sidecar | Details |
+| --- | --- |
+| Manual | Stage at `target/manual/$(bin/manual-id)` or use `bin/release <target> --manual-dir <directory>`. The stage includes validated manuals from locked runtime packages. Both editions serve `/docs` without changing the executable. The packer checks the pin and rejects symlinks. |
+| Inference | `bin/stage-inference <target>` writes `target/inference/<target>/inference/`. Its `manifest.json` gives the Rust target and each sibling file's `{file, bytes, sha256}`. The packer checks libraries, licenses, sizes and digests. Only `vis` loads these files. |
+| Jail | Linux includes bubblewrap and libcap licenses and source archives. Windows x64 and arm64 include v0.2.1 `visjail.dll` and `visjail-ui.exe` for guarded copy-in in `runtime ID ...`. Session and extension worker transport needs Unix, so Windows omits the locked default session package. Linux and macOS load jail files beside the active executable. Native loaders check their pins. `SHA256SUMS` covers delivery. |
+| Version | `vis-agent version` prints `vis-agent <version>`, matching `protocol.version` in `GET /healthz`. `/v1/health` is undefined. `protocol.build` is the first 12 hex digits of the Git commit. The stamp uses the full commit and track `release` for stable or `beta` for prerelease. |
 
 ## Install with vis-agent
 
-The `vis-agent` binary is the engine, the installer and the updater in one
-file. The crate is `crates/host/vis-agent`. `bin/release` builds it once for
-each edition: `vis-micro`, and `vis` with the `full` feature. The archive keeps
-the name `vis-agent-native`. On macOS, Linux and Windows, install the newest
-stable release with a short script. The script downloads
-`vis-agent-<target>` (the `vis-micro` binary), checks it against the
-`SHA256SUMS` of the release, and then runs `vis-agent install`:
+`crates/host/vis-agent` builds the engine, installer and updater in one binary per edition. Archives name it `vis-agent-native`. The scripts download the verified Micro bootstrap and run `vis-agent install` for the latest stable release.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh
@@ -140,9 +80,7 @@ curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh
 irm https://raw.githubusercontent.com/Blockether/vis/main/install.ps1 | iex
 ```
 
-The scripts send their arguments to `vis-agent install`. `VIS_AGENT_TAG`
-selects the release of the downloaded binary. You can also download a
-`vis-agent-<target>` binary yourself and run `vis-agent install`.
+Scripts forward arguments to `vis-agent install`. Set `VIS_AGENT_TAG` to pick the bootstrap release, or download `vis-agent-<target>` and run the command yourself. The scripts verify it against the release's `SHA256SUMS`.
 
 | Command | Result |
 | --- | --- |
@@ -154,14 +92,17 @@ selects the release of the downloaded binary. You can also download a
 | `vis-agent tui` | Start the terminal client with a local gateway. |
 | `vis-agent desktop [--track T] [--update] [--no-gateway]` | Install and open the Companion desktop app. |
 
-The options of `install` and `update` are `--track release|beta|dev`,
-`--version vX.Y.Z|beta-<commit>` (install only; `update` takes the tag as an
-argument), `--edition vis-micro|vis`, `--components tui,web,desktop|all|none`,
-`--runtimes all|none|<ids>` and `--keep-gateway`. `install` also takes
-`--install-dir` and `--no-modify-path`.
+| Option | Commands and values |
+| --- | --- |
+| `--track` | `install`, `update`. Values `release\|beta\|dev`. |
+| `--version` | `install` only. Values `vX.Y.Z\|beta-<commit>`. Give the tag as a positional argument to `update`. |
+| `--edition` | `install`, `update`. Values `vis-micro\|vis`. |
+| `--components` | `install`, `update`. Values `tui,web,desktop\|all\|none`. |
+| `--runtimes` | `install`, `update`. Values `all\|none\|<ids>`. |
+| `--keep-gateway` | `install`, `update`. Skips `gateway stop --if-idle` before switching. |
+| `--install-dir`, `--no-modify-path` | `install` only. |
 
-State is in `$VIS_HOME/install`. The default is `~/.vis/install`, or
-`%LOCALAPPDATA%\Vis\install` on Windows:
+State lives in `$VIS_HOME/install` (default `~/.vis/install` or `%LOCALAPPDATA%\Vis\install` on Windows).
 
 ```text
 install.json          # the command path, the edition, and the PATH entry that install added
@@ -173,173 +114,97 @@ bundles/<tag>.<edition>.<id>/   # unpacked archives; the selected and the rollba
 src/, tui-src/        # dev track source checkouts
 ```
 
-The release source is GitHub (`VIS_REPO_SLUG`, default
-`Blockether/vis`). `release` follows `releases/latest`. `beta` reads
-the asset `installer/native-beta`. `GH_TOKEN` or `GITHUB_TOKEN` goes only to
-`api.github.com`. `VIS_AGENT_RELEASES=<dir>` reads a local folder instead:
-`<dir>/<tag>/<asset>`, `<dir>/latest` and `<dir>/installer/native-beta`.
-The tests use this folder.
+| Source | Details |
+| --- | --- |
+| GitHub | `VIS_REPO_SLUG` defaults to `Blockether/vis`. `release` follows `releases/latest`. `beta` reads `installer/native-beta`. `GH_TOKEN` or `GITHUB_TOKEN` goes only to `api.github.com`. |
+| Local test releases | Set `VIS_AGENT_RELEASES=<dir>` with `<dir>/<tag>/<asset>`, `<dir>/latest` and `<dir>/installer/native-beta`. |
+| Dev | Git and Cargo build `main` from `VIS_GATEWAY_REPO_URL` (gateway) and `VIS_REPO_URL` (`apps/vis-tui`). Dev uses the previously selected release bundle's resources. |
 
-An update finds the archive name in `SHA256SUMS`. It downloads the archive,
-checks its SHA-256, and unpacks it into a staging folder with safe paths only.
-It then checks `manifest.json` (target, edition, version, commit, and the size
-and SHA-256 of each file). The engine must print `vis-agent <version>`. After
-these checks, a rename publishes the bundle and the `selected` file changes
-in one atomic write. A failed step leaves the installation unchanged. New
-runtime packages go to `$VIS_HOME/runtimes`. Installed versions stay.
-Before the switch, the update stops an idle managed gateway with
-`gateway stop --if-idle`, unless you give `--keep-gateway`.
+An update finds the archive in `SHA256SUMS`, verifies its SHA-256 and unpacks safe paths into staging. It checks `manifest.json` for target, edition, version, commit, file sizes and digests, then checks `vis-agent <version>`. It publishes by rename and writes `selected` atomically. Failed checks leave the install intact. New runtime versions join existing ones in `$VIS_HOME/runtimes`.
 
-The public command forwards each engine command to the engine of the selected
-bundle. On Unix it uses `exec`. On Windows it starts the engine and waits.
-The engine finds its resources (jail, runtimes, inference, `vis-tui`) next to
-its own file. An update copies the new engine to the command path. On Windows
-the running command first moves to `vis-agent.exe.old-<id>`. The next start
-removes that file. On Unix the command raises the open-file limit to 65536
-(or the hard limit, if it is lower).
+The public command runs the selected engine via Unix `exec` or starts it and waits on Windows. The engine finds the jail, runtimes, inference and `vis-tui` beside its file. On Unix the command raises the open-file limit to 65536, capped at the hard limit.
 
-The `dev` track builds the `main` branch with Cargo: the gateway from
-`VIS_GATEWAY_REPO_URL` and the terminal client from `VIS_REPO_URL`
-(`apps/vis-tui`). It needs Git and Cargo. It does not need a JDK. The dev
-bundle uses the resources of the release bundle that was selected before it.
+An update copies the new engine to the command path. Windows first moves the running command to `vis-agent.exe.old-<id>`. The next start deletes it, or a hidden helper deletes it after uninstall.
 
-The desktop app comes from the Vis releases (`VIS_DESKTOP_REPO_SLUG`,
-default `Blockether/vis`), or from `VIS_DESKTOP_RELEASES=<dir>` with the same
-folder layout. The asset is `vis-companion-<version>-<platform>.<ext>`:
-`macos-universal.dmg`, `linux-x64.AppImage`, `linux-arm64.AppImage` or
-`windows-x64.msi`. It must match the `SHA256SUMS` of its release. The app goes
-to `$VIS_HOME/install/desktop/[beta/|dev/]<platform>/<version>`, and the file
-`current` in that folder names the selected version. No step needs an
-administrator: `hdiutil` and `ditto` copy `Vis.app` from the disk image, and
-`msiexec /a` unpacks the MSI into an administrative image. On macOS the app is
-also copied to `/Applications` (`VIS_APPLICATIONS_DIR`; an empty value turns
-this off). The command starts the app through `gateway desktop --`, so the
-local gateway stays up while the app runs. The `dev` track builds
-`apps/vis-companion` from the dev source with `npm`. An update refreshes the
-installed app of the same track, or installs it when the `desktop` component
-is selected. A failed desktop step only gives a warning.
+`uninstall` removes the command, `.old-*` copies, old launchers, desktop apps with a Vis bundle ID and desktop data. It removes `$VIS_HOME`, or only `$VIS_HOME/install` with `--keep-data`. It removes the `PATH` line or user `Path` entry it added.
 
-`uninstall` removes the command, the old `.old-*` copies, the old launcher
-files, `$VIS_HOME` (or only `$VIS_HOME/install` with `--keep-data`), the
-desktop app copies with a Vis bundle ID, and the desktop app data. It removes
-the `PATH` line or the user `Path` value only if `install` added it. On
-Windows the running command cannot be deleted. It moves to
-`vis-agent.exe.old-<id>`, and a hidden helper deletes it after the command ends.
+### Desktop app
 
-The release workflow builds, verifies and installs the archives, and uploads
-them as workflow artifacts. A manual run is a dry run: it never publishes. A build
-on a tag `vX.Y.Z` takes the version `X.Y.Z` from the tag. Another build needs
-the `version` input (`VIS_RELEASE_VERSION`). In GitHub Actions, `bin/release`
-refuses to build without one of the two, so an archive cannot get the
-placeholder version of `Cargo.toml`. The `install` job puts the archives in a
-local release folder and runs `install.sh` or `install.ps1` on each operating
-system, Windows x64 and arm64 included. On Linux, where AppArmor restricts user
-namespaces, `vis-agent doctor` must report it, and `vis-agent apparmor` must fix
-it with a profile for the installed engine. `tools/e2e/release-smoke.py` then uses
-the installation: it starts the installed engine as a gateway on its own port,
-makes a session, and runs a text turn and a jailed runtime tool turn against the
-loopback scripted provider. The tool turn needs a runtime with the `py3` tool. A
-platform with no package of that runtime runs the text turns only. On Linux the
-job first allows unprivileged user namespaces, as the jail needs them. Then it opens a session with the installed command in
-a pseudo terminal (a pty, or a ConPTY from `pywinpty` on Windows). It types a
-prompt at once, before the session opens, and checks that the prompt becomes a
-turn of that session. Then the job updates and uninstalls. The `ready` job
-needs all of these jobs. On a `v*` tag, the `publish` job needs `ready`. It
-attaches the archives, `install.sh`, `install.ps1` and one `SHA256SUMS` to the
-draft release of the tag. It refuses a release that is not a draft, because a
-published release is immutable. Make the draft first:
+| Setting | Behavior |
+| --- | --- |
+| Source | `VIS_DESKTOP_REPO_SLUG` (default `Blockether/vis`) or `VIS_DESKTOP_RELEASES=<dir>` with the same local layout. The asset must match its release's `SHA256SUMS`. |
+| Asset | `vis-companion-<version>-<platform>.<ext>`. Suffixes are `macos-universal.dmg`, `linux-x64.AppImage`, `linux-arm64.AppImage` and `windows-x64.msi`. |
+| Install | `$VIS_HOME/install/desktop/[beta/\|dev/]<platform>/<version>`. `current` selects the version. Installs without admin access. `hdiutil` and `ditto` copy `Vis.app`. `msiexec /a` unpacks the MSI into an administrative image. |
+| macOS copy | `/Applications` by default. Override with `VIS_APPLICATIONS_DIR` or leave it empty to skip. |
+| Run | `gateway desktop --` keeps the local gateway up while the app runs. |
+| Update | Refreshes the installed app on the same track, or installs the selected `desktop` component. Failures warn. Dev builds `apps/vis-companion` from dev source with `npm`. |
+
+### Release workflow
+
+| Job | Behavior |
+| --- | --- |
+| Build | Manual dispatch or `v*` tag. Uses the same standard library selector as `bin/release` and uploads artifacts for all five targets. Windows arm64 uses `--micro-only` because it lacks pinned inference libraries. Bundles `apps/vis-tui` via `--tui` or `VIS_RELEASE_TUI`. |
+| Version | `vX.Y.Z` supplies `X.Y.Z`. Other Actions builds need the `version` input (`VIS_RELEASE_VERSION`) to avoid the `Cargo.toml` placeholder. |
+| Install | Stages a local release folder and runs `install.sh` or `install.ps1` on each OS, including both Windows targets. Linux allows unprivileged user namespaces for the jail. Where AppArmor restricts them, `vis-agent doctor` must report it and `vis-agent apparmor` must add a profile for the installed engine. |
+| Smoke | `tools/e2e/release-smoke.py` starts the installed gateway on its own port and runs a session text turn and jailed tool turn against a scripted loopback provider. Without a runtime package with `py3`, it runs text only. It also checks a prompt typed before the session opens in a pty (Windows ConPTY via `pywinpty`), then updates and uninstalls. |
+| Publish | On a `v*` tag, `publish` waits for `ready`, which needs the preceding jobs. It attaches archives, both install scripts and one `SHA256SUMS` to the tag's existing draft. Published releases are immutable. Manual runs are dry runs. |
+| Runners | macOS arm64 uses the local `vis-macos-arm64` runner, with a home per job and no cache from the shared user home. CI runs the full check, Linux jail tests and Windows smoke nightly and on manual dispatch. Push and pull request run the small check. |
+
+Create the tag and draft before publishing.
 
 ```sh
 gh release create vX.Y.Z --draft --verify-tag
 ```
 
-The macOS arm64 jobs run on the local Mac (`vis-macos-arm64`). Each job gets its
-own home, and the job does not save the Cargo cache of the shared user home.
-
-The release workflow builds `vis-tui` from `apps/vis-tui` and adds it to each
-native archive (`--tui` or `VIS_RELEASE_TUI`).
-
 ## macOS signing
 
-`bin/release` calls `bin/sign-macos-release` before it hashes the staged
-engine. With `VIS_MACOS_SIGNING_IDENTITY` set, the helper signs the engine
-with that identity and checks the signature. Without it, the helper prints a
-skip message. `--adhoc` is for a local verification of a staging copy, not
-for distribution. The helper does not modify pinned runtime or jail files.
+`bin/release` calls `bin/sign-macos-release` before hashing the staged engine. Set `VIS_MACOS_SIGNING_IDENTITY` to sign and verify. An unset identity prints a skip message. For local checks on a staging copy, use ad hoc signing.
 
 ```sh
 bin/sign-macos-release --adhoc "$staged_engine"
 codesign --verify --strict "$staged_engine"
 ```
 
-To submit a signed distribution ZIP, run `bin/sign-macos-release --notarize
-<zip>` with the signing identity and `VIS_ASC_KEY_ID`, `VIS_ASC_ISSUER_ID`,
-and `VIS_ASC_KEY_PATH` in the environment. The helper uses only these explicit
-credentials and requires Apple to return `Accepted`. The command does not sign
-pinned sidecars, staple a ticket, publish an archive or provision identities.
-Developer ID and Apple notarization require release operator verification.
+For distribution, run `bin/sign-macos-release --notarize <zip>` on a signed ZIP. Set the signing identity and `VIS_ASC_KEY_ID`, `VIS_ASC_ISSUER_ID` and `VIS_ASC_KEY_PATH`. The helper uses only these credentials and requires `Accepted`. The release operator verifies Developer ID and Apple notarization. The helper leaves pinned sidecars alone. Ticket stapling, publishing and identity setup are separate.
 
 ## Runtime packages on a new home
 
-`vis_guest_native::discover_installed` reads installed packages using
-`Package::discover_at` in `$VIS_HOME/runtimes/<id>/<version>`. It does not
-run code or search `PATH` during discovery. Session workers start only from
-the selected descriptor and use `vis-runtime/1` inside the jail.
-
-To stage the locked packages separately on macOS or Linux, use a new state
-directory:
+On macOS or Linux, stage packages in a fresh test home.
 
 ```sh
 bin/stage-runtime-packages <test-vis-home>
 ```
 
-The packer and this command read `contract/engine/runtimes.lock`. They run
-unchanged package build scripts at the exact source commits. Those scripts
-verify the published native assets. The release manifest records each pin.
-`bin/release` lists the locked revisions that have no package for a Windows
-platform, and the manifest of that platform marks them unavailable. The archive leaves the launcher unchanged. Copy its
-`runtimes/` tree
-into a new test home; standalone staging refuses to replace an installed
-version.
+| Step | Behavior |
+| --- | --- |
+| Build | The packer and staging command read `contract/engine/runtimes.lock`. Each runtime repo builds at its exact pin with unchanged scripts that verify published native assets. The release manifest records pins and marks unavailable Windows packages. `bin/release` prints the missing revisions. |
+| Install | Copy the archive's `runtimes/` tree into the new home. The archive leaves the launcher in place. Standalone staging refuses to replace installed versions. |
+| Discover | `vis_guest_native::discover_installed` calls `Package::discover_at` under `$VIS_HOME/runtimes/<id>/<version>` without executing code or reading `PATH`. List descriptors with `vis-micro runtime list`. |
+| Run a session | Select a package with a session role via `POST /v1/sessions` or the `runtime` setting. Session creation records the version and tree digest. The gateway checks the pin before launching only the selected descriptor with jailed `vis-runtime/1`. |
+| Run a command | `vis-micro runtime ID [ARGS...]` needs a declared command. Proxy-dependent commands are unavailable. |
+| SDK | Use pinned workers. `bin/sdk-source` selects the pinned session runtime's SDK. |
 
-Use `vis-micro runtime list` to see the installed descriptors. A session can
-select a runtime ID through `POST /v1/sessions` or the `runtime` setting. The
-package must declare a session role. The gateway records its version and tree
-digest when it creates a session and checks the pin before it starts a worker.
-A package can also declare a command for `vis-micro runtime ID [ARGS...]`.
-Commands that require a proxy are not available in this build.
-
-Do not substitute unpinned workers. For an SDK client test, `bin/sdk-source`
-selects the SDK of the pinned session runtime.
-
-The macOS and Linux bundles carry the `o200k_base` vocabulary in
-`tokenizer/`. The gateway verifies its SHA-256 and loads it on the first prompt
-inspection. It does not fetch files at runtime. For a build from source, run
-`bin/test-env stage` and set `VIS_GATEWAY_RESOURCES` to the stage's `resources`
-directory to use the prompt inspector with the staged runtime.
+macOS and Linux bundles carry `o200k_base` in `tokenizer/`. The gateway verifies its SHA-256 and loads it at first prompt inspection, without a network fetch. From source, run `bin/test-env stage` and set `VIS_GATEWAY_RESOURCES` to the stage's `resources` directory.
 
 ## Test a release archive
 
-The test scripts need an interpreter with `tomllib` (3.11 or later). Put
-this interpreter first on `PATH` when the test host is Ubuntu 22.04. Run
-`bin/test-release <archive> --verify-only` to check the archive checksum,
-file manifest, runtime pins, and inference sidecars. Keep `SHA256SUMS` next to
-the archive. On the target, `--text-only` also runs a loopback text turn.
-Use `--runtime-only` to check the session package, jail, and checkpoint restore
-without the TUI. A full test of `vis` needs a model cache staged in advance.
-For the macOS or Linux managed test, add the launcher and TUI:
+Use a 3.11+ interpreter with `tomllib`. Put it first on `PATH` on Ubuntu 22.04.
+
+| Command or flag | Checks |
+| --- | --- |
+| `bin/test-release <archive> --verify-only` | Archive checksum, file manifest, runtime pins and inference sidecars. Keep `SHA256SUMS` beside the archive. |
+| `--text-only` | Also runs a loopback text turn on the target. |
+| `--runtime-only` | Session package, jail and checkpoint restore without the TUI. |
+| `--sdk-python` | An interpreter with the SDK answers guest input. |
+
+Stage a model cache before the full `vis` test. On macOS or Linux, add the launcher and TUI for managed testing.
 
 ```sh
 bin/test-release "$archive" --launcher "$launcher" --tui "$tui" \
   --model-cache "$model_cache"
 ```
 
-This test extracts the archive into a new directory. It checks the bundled
-session package, managed discovery, text and jailed tool turns, operator input,
-and restart restore. For `vis` it also checks Parakeet ASR from the staged
-sidecars and model cache. Add `--sdk-python` with an interpreter that has the
-SDK installed to also answer guest input from the SDK. The test does
-not connect to a live provider.
+The managed test extracts to a new directory and checks package discovery, text and jailed tool turns, operator input and restart restore. It also checks Parakeet ASR in `vis` using the staged sidecars and model cache. It uses a loopback provider.
 
 ## Local soak check
 
@@ -348,6 +213,4 @@ python3 tools/e2e/soak.py "$micro_archive" --turns 180 --seconds 1800 \
   --output target/soak.json
 ```
 
-The soak uses a loopback provider, a private temporary home, and the archive's
-jailed session runtime. It records startup, idle and sampled peak RSS and file
-descriptor counts, SQLite size, turn counts, and restart continuity.
+[Soak setup and reported metrics](SOAK.md).
