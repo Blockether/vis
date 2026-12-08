@@ -551,12 +551,10 @@ impl Installed {
         pin: &str,
     ) -> Result<(Arc<Package>, Option<migration::Pin>), ApiError> {
         if let Some(target) = migration::configured(id, pin) {
-            if pin.contains('/') {
-                if !store_cleanup::is_retired(&self.home, id, pin) {
-                    self.pinned(id, pin).await?;
-                }
-            } else {
+            if !pin.contains('/') {
                 migration::verify_archive(&self.home, id, pin).await?;
+            } else if !store_cleanup::is_retired(&self.home, id, pin) {
+                self.pinned(id, pin).await?;
             }
             let package = self.pinned(id, &target).await?;
             let stored = package
