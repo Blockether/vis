@@ -6,12 +6,29 @@ use vis_tools::native::{SkillGate, SkillView};
 
 impl Installed {
     /// The skills of a session in their order of precedence, before the
-    /// switches, and the package folders that gave them.
+    /// switches, and the package folders that gave them. Sessions with the
+    /// same root and sources share them until an input changes.
     pub(crate) async fn skills(
         &self,
         facts: &SessionFacts,
     ) -> Result<(Vec<Skill>, SkillView), ApiError> {
         let sources = self.prompt_sources(facts).await?;
+        let key = prompt_cache::FoundKey::new(facts, sources);
+        if let Some(found) = self.prompt_cache.found(&key) {
+            return Ok(found);
+        }
+        let found = self.read_skills(facts, sources).await?;
+        if self.watch_inputs(facts, Some(&found.1)) {
+            self.prompt_cache.keep_found(key, found.clone());
+        }
+        Ok(found)
+    }
+
+    async fn read_skills(
+        &self,
+        facts: &SessionFacts,
+        sources: ConfigSources,
+    ) -> Result<(Vec<Skill>, SkillView), ApiError> {
         let root = facts.root.as_deref().map(PathBuf::from);
         let packages = crate::host::extensions::package_skills(
             self.home.clone(),

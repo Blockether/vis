@@ -129,8 +129,8 @@ pub async fn switched(
     if !skills.iter().any(|skill| skill.own_setting) {
         return Ok(skills);
     }
-    let values =
-        crate::routes::settings::session_values(g, &facts.session.id, SETTING_PREFIX).await?;
+    let specs = skills.iter().filter_map(setting_spec).collect();
+    let values = crate::routes::settings::session_spec_values(g, &facts.session.id, specs).await?;
     Ok(enabled(skills, &values))
 }
 

@@ -28,6 +28,8 @@ use vis_tools::native::SkillView;
 
 /// A part that the watcher cannot see is built again after this time.
 const UNWATCHED: Duration = Duration::from_secs(2);
+/// The most skill lists that the cache keeps.
+const ROOTS: usize = 16;
 /// The most sessions whose parts the cache keeps.
 const SESSIONS: usize = 256;
 /// The most recent sessions that the background task builds again.
@@ -101,8 +103,31 @@ pub(super) struct Rendered {
     pub(super) variants: Vec<(prompt::Runtime, prompt::PromptInput)>,
 }
 
+/// The session root and sources of a skill list, and its generation.
+#[derive(PartialEq, Eq)]
+pub(super) struct FoundKey {
+    generation: u64,
+    root: Option<String>,
+    sources: ConfigSources,
+}
+
+impl FoundKey {
+    pub(super) fn new(facts: &SessionFacts, sources: ConfigSources) -> Self {
+        Self {
+            generation: prompt_watch::generation(),
+            root: facts.root.clone(),
+            sources,
+        }
+    }
+}
+
+/// The skills of a root before the switches, and the package folders.
+type Found = (Vec<vis_core::skills::Skill>, SkillView);
+
 pub(super) struct Cache {
     sessions: RefCell<HashMap<String, Entry>>,
+    /// The skill lists that sessions with the same root share.
+    found: RefCell<Vec<(FoundKey, Found)>>,
     /// The package of each runtime pin that a prompt read selected, by generation.
     pins: RefCell<HashMap<(String, String), KeptPin>>,
     watch: Watch,
@@ -114,6 +139,7 @@ impl Default for Cache {
         let (kick, changed) = mpsc::unbounded_channel();
         Self {
             sessions: RefCell::default(),
+            found: RefCell::default(),
             pins: RefCell::default(),
             watch: Watch::new(kick),
             changed: RefCell::new(Some(changed)),
@@ -124,6 +150,23 @@ impl Default for Cache {
 impl Cache {
     pub(super) fn release(&self, sid: &str) {
         self.sessions.borrow_mut().remove(sid);
+    }
+
+    pub(super) fn found(&self, key: &FoundKey) -> Option<Found> {
+        self.found
+            .borrow()
+            .iter()
+            .find(|(kept, _)| kept == key)
+            .map(|(_, found)| found.clone())
+    }
+
+    pub(super) fn keep_found(&self, key: FoundKey, found: Found) {
+        let mut kept = self.found.borrow_mut();
+        kept.retain(|(old, _)| old.generation == key.generation);
+        if kept.len() >= ROOTS {
+            kept.remove(0);
+        }
+        kept.push((key, found));
     }
 
     /// The kept bytes of a prompt rendered from equal inputs.
@@ -298,7 +341,7 @@ impl Installed {
     }
 
     /// Watch the folders that the parts of this session read.
-    fn watch_inputs(&self, facts: &SessionFacts, skills: Option<&SkillView>) -> bool {
+    pub(super) fn watch_inputs(&self, facts: &SessionFacts, skills: Option<&SkillView>) -> bool {
         let Ok((home, user)) = host_roots(&self.home) else {
             return false;
         };

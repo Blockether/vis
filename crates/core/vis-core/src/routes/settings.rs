@@ -267,6 +267,33 @@ pub(crate) async fn effective_setting(
     ))
 }
 
+/// Read the session values of the settings with these specs. Unlike the
+/// catalog, this does not ask the host for its settings.
+pub(crate) async fn session_spec_values(
+    gateway: &Gateway,
+    sid: &str,
+    specs: Vec<vis_config::SettingSpec>,
+) -> Result<BTreeMap<String, Value>, ApiError> {
+    if specs.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let target = target(gateway, "session", Some(sid)).await?;
+    let inputs = SettingInputs::read(gateway, &target).await?;
+    let project = inputs.config.project_raw();
+    let layers = inputs.layers(&target, &project);
+    let own = layers
+        .iter()
+        .rposition(|layer| layer.scope == target.scope)
+        .unwrap_or(usize::MAX);
+    Ok(specs
+        .into_iter()
+        .map(|spec| {
+            let row = ToggleRow::resolve(inputs.with_default(&target, spec), &layers, own);
+            (row.spec.id.clone(), row.current().value.clone())
+        })
+        .collect())
+}
+
 /// Read the global values of settings that the gateway registered at run time.
 pub(crate) async fn global_values(
     gateway: &Gateway,
