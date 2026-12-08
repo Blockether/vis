@@ -1,0 +1,323 @@
+[
+ {
+  "name": "show",
+  "operation": "cat",
+  "projection": {
+   "state": "succeeded",
+   "counts": {
+    "running": 0,
+    "succeeded": 1,
+    "failed": 0,
+    "cancelled": 0
+   },
+   "rows": [
+    {
+     "id": "show-1",
+     "sequence": 1,
+     "operation": "cat",
+     "presenter": "observation",
+     "signal": "observation",
+     "state": "succeeded",
+     "summary": "src/queue.rs",
+     "duration_ms": 3,
+     "resources": [
+      {
+       "type": "file",
+       "id": "src/queue.rs"
+      }
+     ],
+     "evidence": [],
+     "presentation": {
+      "headline": "Read",
+      "summary": "src/queue.rs · lines 40–52 of 210",
+      "content": [
+       {
+        "type": "code",
+        "language": "rust",
+        "start_line": 40,
+        "text": "pub fn requeue(&mut self, job: Job) {\n    if job.attempts >= self.max_attempts {\n        self.dead.push(job);\n        return;\n    }\n    self.ready.push_back(job);\n}\n\npub fn take(&mut self) -> Option<Job> {\n    let job = self.ready.pop_front()?;\n    self.running.insert(job.id, job.clone());\n    Some(job)\n}"
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "grep",
+  "operation": "grep",
+  "projection": {
+   "state": "succeeded",
+   "counts": {
+    "running": 0,
+    "succeeded": 1,
+    "failed": 0,
+    "cancelled": 0
+   },
+   "rows": [
+    {
+     "id": "grep-1",
+     "sequence": 1,
+     "operation": "grep",
+     "presenter": "observation",
+     "signal": "observation",
+     "state": "succeeded",
+     "summary": "requeue",
+     "duration_ms": 18,
+     "resources": [
+      {
+       "type": "file",
+       "id": "src/queue.rs"
+      },
+      {
+       "type": "file",
+       "id": "src/worker.rs"
+      }
+     ],
+     "evidence": [],
+     "presentation": {
+      "headline": "Searched",
+      "summary": "requeue · 3 matches in 2 files",
+      "content": [
+       {
+        "type": "table",
+        "columns": [
+         "File",
+         "Line",
+         "Text"
+        ],
+        "rows": [
+         [
+          "src/queue.rs",
+          "40",
+          "pub fn requeue(&mut self, job: Job) {"
+         ],
+         [
+          "src/worker.rs",
+          "88",
+          "queue.requeue(job);"
+         ],
+         [
+          "src/worker.rs",
+          "131",
+          "self.queue.requeue(failed);"
+         ]
+        ],
+        "paths": [
+         "src/queue.rs",
+         "src/worker.rs",
+         "src/worker.rs"
+        ]
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "edit",
+  "operation": "patch",
+  "projection": {
+   "state": "succeeded",
+   "counts": {
+    "running": 0,
+    "succeeded": 1,
+    "failed": 0,
+    "cancelled": 0
+   },
+   "rows": [
+    {
+     "id": "edit-1",
+     "sequence": 1,
+     "operation": "patch",
+     "presenter": "patch",
+     "signal": "mutation",
+     "state": "succeeded",
+     "summary": "src/queue.rs",
+     "duration_ms": 5,
+     "resources": [
+      {
+       "type": "file",
+       "id": "src/queue.rs"
+      }
+     ],
+     "evidence": [],
+     "presentation": {
+      "headline": "Edited",
+      "summary": "src/queue.rs · +3 −1",
+      "content": [
+       {
+        "type": "diff",
+        "language": "rust",
+        "text": "--- a/src/queue.rs\n+++ b/src/queue.rs\n@@ -40,6 +40,8 @@\n pub fn requeue(&mut self, job: Job) {\n-    if job.attempts >= self.max_attempts {\n+    self.running.remove(&job.id);\n+    if job.attempts + 1 >= self.max_attempts {\n         self.dead.push(job);\n         return;\n     }\n+    let job = Job { attempts: job.attempts + 1, ..job };"
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "command": "git status --short | head -12",
+  "name": "Git status",
+  "projection": {
+   "counts": {
+    "running": 0,
+    "failed": 0,
+    "cancelled": 0,
+    "succeeded": 1
+   },
+   "state": "succeeded",
+   "rows": [
+    {
+     "result_summary": "{\"command\":\"git status --short | head -12\",\"id\":\"job-1\",\"cwd\":\"\\/home\\/dev\\/vis\",\"status\":\"exited\",\"out\":\" M packages\\/vis-agent\\/src\\/blockether\\/vis\\/ui.py\\n M crates\\/core\\/vis-contract\\/tests\\/fixtures\\/schema\\/runtime-rows.json\\n M crates\\/core\\/vis-contract\\/tests\\/fixtures\\/schema\\/view-rows.json\\n M crates\\/core\\/vis-contract\\/src\\/view\\/rules\\/presentation\\/layout.rs\\n M crates\\/vis-inference\\/Cargo.toml\\n M crates\\/inference\\/vis-inference-native\\/src\\/backend\\/tensors\\/buffer_views.rs\\n\",\"exit\":0}",
+     "argument_key": "591239c6ff9f76993425b30ce339ceacced8f040b918ccb251c7c966d18126dc",
+     "handle_id": "job-1",
+     "id": "shell-git-status",
+     "summary": "git status --short | head -12",
+     "signal": "external",
+     "sequence": 1,
+     "operation": "bash",
+     "presentation": {
+      "summary": "",
+      "verdict": "passed",
+      "content": [
+       {
+        "command": [
+         "git status --short",
+         "| head -12"
+        ],
+        "lines": [
+         {
+          "stream": "stdout",
+          "text": " M packages/vis-agent/src/blockether/vis/ui.py"
+         },
+         {
+          "stream": "stdout",
+          "text": " M crates/core/vis-contract/tests/fixtures/schema/runtime-rows.json"
+         },
+         {
+          "stream": "stdout",
+          "text": " M crates/core/vis-contract/tests/fixtures/schema/view-rows.json"
+         },
+         {
+          "stream": "stdout",
+          "text": " M crates/core/vis-contract/src/view/rules/presentation/layout.rs"
+         },
+         {
+          "stream": "stdout",
+          "text": " M crates/vis-inference/Cargo.toml"
+         },
+         {
+          "stream": "stdout",
+          "text": " M crates/inference/vis-inference-native/src/backend/tensors/buffer_views.rs"
+         }
+        ],
+        "type": "terminal",
+        "exit": 0
+       }
+      ],
+      "headline": "git status --short"
+     },
+     "presenter": "bash",
+     "duration_ms": 1200,
+     "state": "succeeded",
+     "evidence": [
+      {
+       "text": "[\"git status --short | head -12\"]",
+       "kind": "arguments"
+      }
+     ],
+     "resources": [
+      {
+       "id": "job-1",
+       "type": "bash-handle"
+      }
+     ]
+    }
+   ]
+  },
+  "result": {
+   "command": "git status --short | head -12",
+   "id": "job-1",
+   "cwd": "/home/dev/vis",
+   "status": "exited",
+   "out": " M packages/vis-agent/src/blockether/vis/ui.py\n M crates/core/vis-contract/tests/fixtures/schema/runtime-rows.json\n M crates/core/vis-contract/tests/fixtures/schema/view-rows.json\n M crates/core/vis-contract/src/view/rules/presentation/layout.rs\n M crates/vis-inference/Cargo.toml\n M crates/inference/vis-inference-native/src/backend/tensors/buffer_views.rs\n",
+   "exit": 0
+  }
+ },
+ {
+  "command": "git push --dry-run origin refs/heads/no-such-branch-xyz",
+  "name": "Failed push",
+  "projection": {
+   "counts": {
+    "running": 0,
+    "failed": 0,
+    "cancelled": 0,
+    "succeeded": 1
+   },
+   "state": "succeeded",
+   "rows": [
+    {
+     "result_summary": "{\"command\":\"git push --dry-run origin refs\\/heads\\/no-such-branch-xyz\",\"id\":\"job-1\",\"cwd\":\"\\/home\\/dev\\/vis\",\"status\":\"exited\",\"out\":\"error: src refspec refs\\/heads\\/no-such-branch-xyz does not match any\\nerror: failed to push some refs to 'github.com:Blockether\\/vis.git'\\n\",\"exit\":1}",
+     "argument_key": "82d8bcd0a9d0464fd1fd96aeb60a557dce69dfacc41fd114669880bbcd945833",
+     "handle_id": "job-1",
+     "id": "shell-failed-push",
+     "summary": "git push --dry-run origin refs/heads/no-such-branch-xyz",
+     "signal": "external",
+     "sequence": 1,
+     "operation": "bash",
+     "presentation": {
+      "summary": "",
+      "verdict": "failed",
+      "content": [
+       {
+        "command": [
+         "git push --dry-run origin refs/heads/no-such-branch-xyz"
+        ],
+        "lines": [
+         {
+          "stream": "stdout",
+          "text": "error: src refspec refs/heads/no-such-branch-xyz does not match any"
+         },
+         {
+          "stream": "stdout",
+          "text": "error: failed to push some refs to 'github.com:Blockether/vis.git'"
+         }
+        ],
+        "type": "terminal",
+        "exit": 1
+       }
+      ],
+      "outcome": "error: src refspec refs/heads/no-such-branch-xyz does not match any",
+      "headline": "git push --dry-run origin refs/heads/no-such-branch-xyz"
+     },
+     "presenter": "bash",
+     "duration_ms": 1200,
+     "state": "succeeded",
+     "evidence": [
+      {
+       "text": "[\"git push --dry-run origin refs\\/heads\\/no-such-branch-xyz\"]",
+       "kind": "arguments"
+      }
+     ],
+     "resources": [
+      {
+       "id": "job-1",
+       "type": "bash-handle"
+      }
+     ]
+    }
+   ]
+  },
+  "result": {
+   "command": "git push --dry-run origin refs/heads/no-such-branch-xyz",
+   "id": "job-1",
+   "cwd": "/home/dev/vis",
+   "status": "exited",
+   "out": "error: src refspec refs/heads/no-such-branch-xyz does not match any\nerror: failed to push some refs to 'github.com:Blockether/vis.git'\n",
+   "exit": 1
+  }
+ }
+]

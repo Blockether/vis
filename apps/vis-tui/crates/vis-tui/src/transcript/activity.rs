@@ -61,6 +61,15 @@ fn headline(row: &Value) -> &str {
         .unwrap_or_else(|| text(row, "operation"))
 }
 
+/// What a row without a presentation touched, as Companion's `activityStepObject`.
+fn plain_object(row: &Value) -> Option<&str> {
+    if !row["presentation"].is_null() {
+        return None;
+    }
+    nonblank(text(&row["fallback"], "object"))
+        .or_else(|| nonblank(text(row, "summary")).filter(|s| *s != text(row, "operation")))
+}
+
 fn is_bash(row: &Value) -> bool {
     text(row, "presenter") == "bash"
 }
@@ -178,8 +187,13 @@ fn groups(rows: &[Value]) -> Vec<Value> {
         if nested.len() > 1 {
             for (i, r) in nested.iter_mut().enumerate() {
                 if !is_bash(r) && !headline(r).is_empty() {
-                    r["presentation"]["headline"] =
-                        Value::String(format!("{}: {}", i + 1, headline(r)));
+                    // A row without a presentation keeps it so: its object stays shown.
+                    let slot = if r["presentation"].is_null() {
+                        "fallback"
+                    } else {
+                        "presentation"
+                    };
+                    r[slot]["headline"] = Value::String(format!("{}: {}", i + 1, headline(r)));
                 }
             }
         }
@@ -633,7 +647,8 @@ impl Activity<'_> {
         } else {
             None
         }
-        .or_else(|| nonblank(text(presentation, "summary")));
+        .or_else(|| nonblank(text(presentation, "summary")))
+        .or_else(|| plain_object(r));
         let outcome = caption
             .is_none()
             .then(|| nonblank(text(presentation, "outcome")))
@@ -669,7 +684,9 @@ impl Activity<'_> {
         } else {
             title.into()
         };
-        let state_mark = (is_bash(r) || tone == Tone::Cancelled).then(|| tone.mark());
+        // Success needs no mark: only a state that asks for attention draws one.
+        let state_mark =
+            ((is_bash(r) || tone == Tone::Cancelled) && tone != Tone::Ok).then(|| tone.mark());
         let lead = state_mark.map_or("", |(mark, _)| mark);
         let raw = format!(
             "{lead}{title}{mark}{}{}",

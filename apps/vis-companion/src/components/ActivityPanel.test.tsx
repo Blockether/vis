@@ -955,7 +955,7 @@ describe('what a code block changed with its own hands', () => {
 
     expect(heads).toHaveLength(1);
     expect(heads[0].querySelector('h4')?.textContent).toContain(
-      'change 13 files and 2 directories',
+      'change ·13 files and 2 directories',
     );
     expect(children).toHaveLength(5);
     expect(
@@ -965,13 +965,13 @@ describe('what a code block changed with its own hands', () => {
         return (head.textContent ?? '').replace(duration, '');
       }),
     ).toEqual([
-      'mkdir 2 directories',
+      'mkdir ·2 directories',
       // A change that carries a diff prints it, and a count already answered by the
       // paths listed under it is not printed a second time.
       'write +4 −2',
       'copy',
-      'move vis/PLAN.md → docs/PLAN.md',
-      'delete 6 files',
+      'move ·vis/PLAN.md → docs/PLAN.md',
+      'delete ·6 files',
     ]);
     // Three levels, hard stop: the cause, the change, the paths it touched.
     expect(chronology.querySelector('[data-activity-depth="2"]')).toBeNull();

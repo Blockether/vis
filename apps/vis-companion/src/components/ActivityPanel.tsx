@@ -861,6 +861,11 @@ function stepTone(row: ActivityRow): 'running' | 'error' | 'warn' | 'ok' | 'idle
   return row.state === 'succeeded' && settled ? 'ok' : 'idle';
 }
 
+/** The mark of a row head. Success needs none: only a state that asks for attention draws one. */
+function StepMark({ tone }: { tone: ReturnType<typeof stepTone> }) {
+  return tone === 'ok' ? null : <ToneMark tone={tone} className="size-4" />;
+}
+
 /** The error of a row. The interrupt that stopped a cancelled step is the stop itself, said by its mark. */
 function stepError(row: ActivityRow): ActivityTextEvidence | undefined {
   if (row.state === 'cancelled') return undefined;
@@ -1046,7 +1051,7 @@ function ActivityStep({
   const marked = rich || row.presenter === 'bash' || cancelled;
   const label = marked ? (
     <span className="flex min-w-0 max-w-full items-center gap-2">
-      <ToneMark tone={tone} className="size-4" />
+      <StepMark tone={tone} />
       {name}
       <span className="sr-only">, {stepWord(row, tone)}</span>
     </span>
@@ -1055,8 +1060,14 @@ function ActivityStep({
     <span
       className={`flex min-w-0 flex-auto items-baseline gap-x-2 ${labelGivesWay ? 'shrink-0' : rich ? 'shrink-[10] justify-end' : ''}`}
     >
+      {/* The same dot as a summary caption: the verb, then what it touched. The space
+          keeps the two words apart for a screen reader, which skips the dot. */}
       {object ? ' ' : null}
       {object && (
+        <>
+        <span aria-hidden="true" className="text-dialog-hint">
+          ·
+        </span>
         <span className="min-w-0 flex-1 truncate font-normal text-dialog-hint" title={object}>
           {row.operation === 'cat' || row.operation === 'patch' ? (
             <ActivityPath id={object} />
@@ -1064,6 +1075,7 @@ function ActivityStep({
             <ActivityText text={object} format={row.summary_format} />
           )}
         </span>
+        </>
       )}
       {!rich && !linkedSummary && !commandError && captionLabel}
       {(rich || !linkedSummary) && metadata}

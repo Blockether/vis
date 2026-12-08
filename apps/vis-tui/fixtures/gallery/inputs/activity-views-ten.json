@@ -1,0 +1,343 @@
+[
+ {
+  "name": "show-0",
+  "operation": "cat",
+  "projection": {
+   "state": "succeeded",
+   "counts": {
+    "running": 0,
+    "succeeded": 1,
+    "failed": 0,
+    "cancelled": 0
+   },
+   "rows": [
+    {
+     "id": "show-0",
+     "sequence": 1,
+     "operation": "cat",
+     "presenter": "generic",
+     "signal": "observation",
+     "state": "succeeded",
+     "summary": "src/queue.rs",
+     "duration_ms": 2,
+     "resources": [],
+     "evidence": [],
+     "fallback": {
+      "headline": "Read",
+      "object": "src/queue.rs"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "show-1",
+  "operation": "cat",
+  "projection": {
+   "state": "succeeded",
+   "counts": {
+    "running": 0,
+    "succeeded": 1,
+    "failed": 0,
+    "cancelled": 0
+   },
+   "rows": [
+    {
+     "id": "show-1",
+     "sequence": 1,
+     "operation": "cat",
+     "presenter": "generic",
+     "signal": "observation",
+     "state": "succeeded",
+     "summary": "src/worker.rs",
+     "duration_ms": 3,
+     "resources": [],
+     "evidence": [],
+     "fallback": {
+      "headline": "Read",
+      "object": "src/worker.rs"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "show-2",
+  "operation": "cat",
+  "projection": {
+   "state": "succeeded",
+   "counts": {
+    "running": 0,
+    "succeeded": 1,
+    "failed": 0,
+    "cancelled": 0
+   },
+   "rows": [
+    {
+     "id": "show-2",
+     "sequence": 1,
+     "operation": "cat",
+     "presenter": "generic",
+     "signal": "observation",
+     "state": "succeeded",
+     "summary": "src/job.rs",
+     "duration_ms": 4,
+     "resources": [],
+     "evidence": [],
+     "fallback": {
+      "headline": "Read",
+      "object": "src/job.rs"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "show-3",
+  "operation": "cat",
+  "projection": {
+   "state": "succeeded",
+   "counts": {
+    "running": 0,
+    "succeeded": 1,
+    "failed": 0,
+    "cancelled": 0
+   },
+   "rows": [
+    {
+     "id": "show-3",
+     "sequence": 1,
+     "operation": "cat",
+     "presenter": "generic",
+     "signal": "observation",
+     "state": "succeeded",
+     "summary": "src/retry.rs",
+     "duration_ms": 5,
+     "resources": [],
+     "evidence": [],
+     "fallback": {
+      "headline": "Read",
+      "object": "src/retry.rs"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "show-4",
+  "operation": "cat",
+  "projection": {
+   "state": "succeeded",
+   "counts": {
+    "running": 0,
+    "succeeded": 1,
+    "failed": 0,
+    "cancelled": 0
+   },
+   "rows": [
+    {
+     "id": "show-4",
+     "sequence": 1,
+     "operation": "cat",
+     "presenter": "generic",
+     "signal": "observation",
+     "state": "succeeded",
+     "summary": "src/store.rs",
+     "duration_ms": 6,
+     "resources": [],
+     "evidence": [],
+     "fallback": {
+      "headline": "Read",
+      "object": "src/store.rs"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "grep",
+  "operation": "grep",
+  "projection": {
+   "state": "succeeded",
+   "counts": {
+    "running": 0,
+    "succeeded": 1,
+    "failed": 0,
+    "cancelled": 0
+   },
+   "rows": [
+    {
+     "id": "grep-1",
+     "sequence": 1,
+     "operation": "grep",
+     "presenter": "generic",
+     "signal": "observation",
+     "state": "succeeded",
+     "summary": "requeue",
+     "duration_ms": 18,
+     "resources": [],
+     "evidence": [],
+     "fallback": {
+      "headline": "Searched",
+      "object": "requeue"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "show-5",
+  "operation": "cat",
+  "projection": {
+   "state": "succeeded",
+   "counts": {
+    "running": 0,
+    "succeeded": 1,
+    "failed": 0,
+    "cancelled": 0
+   },
+   "rows": [
+    {
+     "id": "show-5",
+     "sequence": 1,
+     "operation": "cat",
+     "presenter": "generic",
+     "signal": "observation",
+     "state": "succeeded",
+     "summary": "tests/queue_test.rs",
+     "duration_ms": 7,
+     "resources": [],
+     "evidence": [],
+     "fallback": {
+      "headline": "Read",
+      "object": "tests/queue_test.rs"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "show-6",
+  "operation": "cat",
+  "projection": {
+   "state": "succeeded",
+   "counts": {
+    "running": 0,
+    "succeeded": 1,
+    "failed": 0,
+    "cancelled": 0
+   },
+   "rows": [
+    {
+     "id": "show-6",
+     "sequence": 1,
+     "operation": "cat",
+     "presenter": "generic",
+     "signal": "observation",
+     "state": "succeeded",
+     "summary": "Cargo.toml",
+     "duration_ms": 8,
+     "resources": [],
+     "evidence": [],
+     "fallback": {
+      "headline": "Read",
+      "object": "Cargo.toml"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "show-7",
+  "operation": "cat",
+  "projection": {
+   "state": "succeeded",
+   "counts": {
+    "running": 0,
+    "succeeded": 1,
+    "failed": 0,
+    "cancelled": 0
+   },
+   "rows": [
+    {
+     "id": "show-7",
+     "sequence": 1,
+     "operation": "cat",
+     "presenter": "generic",
+     "signal": "observation",
+     "state": "succeeded",
+     "summary": "README.md",
+     "duration_ms": 9,
+     "resources": [],
+     "evidence": [],
+     "fallback": {
+      "headline": "Read",
+      "object": "README.md"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "show-8",
+  "operation": "cat",
+  "projection": {
+   "state": "succeeded",
+   "counts": {
+    "running": 0,
+    "succeeded": 1,
+    "failed": 0,
+    "cancelled": 0
+   },
+   "rows": [
+    {
+     "id": "show-8",
+     "sequence": 1,
+     "operation": "cat",
+     "presenter": "generic",
+     "signal": "observation",
+     "state": "succeeded",
+     "summary": "src/lib.rs",
+     "duration_ms": 10,
+     "resources": [],
+     "evidence": [],
+     "fallback": {
+      "headline": "Read",
+      "object": "src/lib.rs"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "show-9",
+  "operation": "cat",
+  "projection": {
+   "state": "succeeded",
+   "counts": {
+    "running": 0,
+    "succeeded": 1,
+    "failed": 0,
+    "cancelled": 0
+   },
+   "rows": [
+    {
+     "id": "show-9",
+     "sequence": 1,
+     "operation": "cat",
+     "presenter": "generic",
+     "signal": "observation",
+     "state": "succeeded",
+     "summary": "src/config.rs",
+     "duration_ms": 11,
+     "resources": [],
+     "evidence": [],
+     "fallback": {
+      "headline": "Read",
+      "object": "src/config.rs"
+     }
+    }
+   ]
+  }
+ }
+]

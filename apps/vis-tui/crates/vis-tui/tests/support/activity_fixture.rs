@@ -20,7 +20,7 @@ fn activity_bubble(family: &str, input: &Value) -> Bubble {
         let code = entries
             .iter()
             .map(|x| {
-                if family == "shell" {
+                if family == "shell" || x["command"].is_string() {
                     format!(
                         "run({})",
                         serde_json::to_string(x["command"].as_str().unwrap_or_default()).unwrap()

@@ -16,7 +16,7 @@ mod activity_fixture;
 #[path = "../tests/support/live_fixture.rs"]
 mod live_fixture;
 
-const USAGE: &str = "capture docs|shell|grid --out DIR [--theme ID] [--frame first|last|N|all] [--no-crop] [--grid-json] [GRID.json ...]
+const USAGE: &str = "capture docs|shell|views|grid --out DIR [--theme ID] [--frame first|last|N|all] [--no-crop] [--grid-json] [GRID.json ...]
        capture compare OLD_DIR NEW_DIR NAME.png ...
        capture review OLD.json NEW.json OUT.png";
 const DOCS: [&str; 5] = [
@@ -27,6 +27,14 @@ const DOCS: [&str; 5] = [
     "nesting-clear",
 ];
 const SHELL: [&str; 2] = ["shell-activity", "shell-activity-open"];
+const VIEWS: [&str; 6] = [
+    "views",
+    "views-open",
+    "views-plain",
+    "views-plain-open",
+    "views-ten",
+    "views-ten-open",
+];
 
 fn docs_id(name: &str) -> String {
     if name.starts_with("nesting-") {
@@ -62,7 +70,18 @@ fn review_frame(mode: &str, name: &str, theme: &Theme) -> Result<Grid> {
         }
         term
     } else {
-        let (family, id, input, cols, rows): (_, _, Value, _, _) = if mode == "shell" {
+        let (family, id, input, cols, rows): (_, _, Value, _, _) = if mode == "views" {
+            let file = if name.starts_with("views-plain") {
+                "activity-views-plain.json"
+            } else if name.starts_with("views-ten") {
+                "activity-views-ten.json"
+            } else {
+                "activity-views.json"
+            };
+            let input = read_json(&inputs.join(file))?;
+            let open = name.ends_with("-open");
+            ("views", name, input, 100, if open { 120 } else { 30 })
+        } else if mode == "shell" {
             let input = read_json(&root.join("../../contract/fixtures/activity-shell.json"))?;
             (
                 "shell",
@@ -98,6 +117,8 @@ fn review_frame(mode: &str, name: &str, theme: &Theme) -> Result<Grid> {
         renderer: "vis-tui".to_owned(),
         input: if mode == "docs" {
             format!("fixtures/gallery/inputs/{id}.json")
+        } else if mode == "views" {
+            "fixtures/gallery/inputs/activity-views.json".to_owned()
         } else {
             "contract/fixtures/activity-shell.json".to_owned()
         },
@@ -189,6 +210,7 @@ fn main() -> Result<()> {
     let names = match mode.as_str() {
         "docs" if paths.is_empty() => DOCS.to_vec(),
         "shell" if paths.is_empty() => SHELL.to_vec(),
+        "views" if paths.is_empty() => VIEWS.to_vec(),
         "grid" => paths
             .iter()
             .map(|p| {

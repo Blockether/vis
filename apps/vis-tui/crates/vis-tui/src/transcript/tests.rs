@@ -107,6 +107,81 @@ fn transcript_gallery_shows_activity_and_navigation_controls() {
     }
 }
 
+// User report: a row without a presentation showed its verb alone, without the
+// path it read. It shows `verb · object`, as Companion does.
+#[test]
+fn a_plain_row_shows_its_verb_and_object() {
+    let row = json!({"id":"r1","sequence":1,"operation":"cat","presenter":"generic",
+        "signal":"observation","state":"succeeded","summary":"src/queue.rs","resources":[],
+        "evidence":[],"fallback":{"headline":"Read","object":"src/queue.rs"}});
+    let mut bubble = Bubble::assistant("plain", "");
+    bubble.iterations = vec![
+        json!({"forms":[{"code":"show('src/queue.rs')","duration_ms":3,
+        "activity":{"state":"succeeded","rows":[row]}}]}),
+    ];
+    let mut folds = Disclosure::default();
+    folds.set_all(true);
+    let lines: Vec<String> = bubble::layout(&bubble, 80, &folds, false, false)
+        .iter()
+        .map(Row::text)
+        .collect();
+    assert!(
+        lines.iter().any(|l| l.contains("Read · src/queue.rs")),
+        "{lines:#?}"
+    );
+}
+
+// User report: ten reads in one group showed `1: Read` .. `10: Read` without their paths.
+#[test]
+fn a_group_of_plain_reads_keeps_each_path() {
+    let read = |n: u64, path: &str| {
+        json!({"id":format!("r{n}"),"sequence":n,"operation":"cat","presenter":"generic",
+            "signal":"observation","state":"succeeded","summary":path,"resources":[],
+            "evidence":[],"fallback":{"headline":"Read","object":path}})
+    };
+    let mut bubble = Bubble::assistant("reads", "");
+    bubble.iterations = vec![json!({"forms":[{"code":"show()","duration_ms":3,
+        "activity":{"state":"succeeded","rows":[read(1, "src/a.rs"), read(2, "src/b.rs")]}}]})];
+    let mut folds = Disclosure::default();
+    folds.set_all(true);
+    let lines: Vec<String> = bubble::layout(&bubble, 80, &folds, false, false)
+        .iter()
+        .map(Row::text)
+        .collect();
+    for path in ["src/a.rs", "src/b.rs"] {
+        assert!(
+            lines.iter().any(|l| l.contains(&format!("Read · {path}"))),
+            "{lines:#?}"
+        );
+    }
+}
+
+// User report: a check mark beside every passed command was noise. A command that
+// failed, still runs or has no verdict keeps its mark.
+#[test]
+fn a_passed_command_draws_no_mark() {
+    let input = gallery_fixture("activity-shell");
+    let mut terminal = Terminal::new(TestBackend::new(100, 95)).unwrap();
+    let theme = Theme::by_id("blockether-dark").unwrap();
+    terminal
+        .draw(|frame| {
+            let area = frame.area();
+            gallery_body(
+                "shell",
+                "shell-open",
+                &input,
+                area,
+                frame.buffer_mut(),
+                theme,
+            );
+        })
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    let screen: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
+    assert!(!screen.contains('✓'), "a passed command drew a mark");
+    assert!(screen.contains('✗'), "a failed command lost its mark");
+}
+
 #[test]
 fn shell_can_place_its_own_latest_control() {
     let area = Rect::new(0, 0, 50, 5);

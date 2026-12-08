@@ -32,6 +32,15 @@ describe('Bash rows of the engine fixture', () => {
     }
   });
 
+  // User report: a green check beside every passed command and read was noise.
+  it('draws a mark only for a command that asks for attention', () => {
+    for (const { row, element } of rows()) {
+      const passed = row.state === 'succeeded' && row.presentation?.verdict === 'passed';
+      const mark = element.querySelector('svg.text-ok, svg.text-err, svg.text-warn, svg.text-accent-ink, svg.text-dialog-hint');
+      expect(mark == null, row.presentation?.headline).toBe(passed);
+    }
+  });
+
   it('writes the reason of a failed command on its own line, and no reason for a passed one', () => {
     for (const { row, element } of rows()) {
       const outcome = element.querySelector('p[data-activity-outcome]');
