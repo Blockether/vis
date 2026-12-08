@@ -27,7 +27,7 @@
 | `vis-providers` | Canonical requests and responses at the turn boundary | Shared with the turn engine; no transport |
 | `vis-providers-native` | Outbound HTTP, TLS and provider credentials | Included in the production build measurement below |
 | `vis-model` | Select a provider and run the canonical model call | Included in the production join measurement |
-| `vis-mcp-native` | Read MCP over the shared HTTP port or a jailed stdio service | MCP and client callbacks added 66,800 Micro and 83,216 Full bytes on macOS arm64 |
+| `vis-mcp` | Read MCP over the shared HTTP port or a jailed stdio service | MCP and client callbacks added 66,800 Micro and 83,216 Full bytes on macOS arm64 |
 | `vis-guest` | Neutral worker messages | Included in the production join measurement |
 | `vis-guest-native` | Launch installed Unix workers and verify Windows CLI packages and grants | Shared parser and digest. Separate worker artifact |
 | `vis-tools` (feature `native`) | Supply worker tool ports and run tools in the session worker and the host | Included in the production join measurement |

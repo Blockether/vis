@@ -17,7 +17,7 @@ use vis_core::{
 };
 use vis_guest_native::{StopScope, WorkerProcess, blocked_env};
 use vis_jail_native::files::Authority;
-use vis_mcp_native::stdio::{self, ChildPipe};
+use vis_mcp::stdio::{self, ChildPipe};
 use vis_policy::Egress;
 
 pub(super) struct Jail {

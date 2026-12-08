@@ -65,7 +65,7 @@ use vis_core::{
     services::{ApiFuture, Configuration},
     store::{SettingOwner, Store},
 };
-use vis_mcp_native::HttpMcp;
+use vis_mcp::HttpMcp;
 use vis_providers::ports::HttpPort;
 
 struct Host {
@@ -390,7 +390,7 @@ impl mcp::Host for Host {
                     global: config.global_raw(),
                     raw: config.raw(),
                 };
-                vis_mcp_native::stdio::StdioMcp::new(Rc::new(jail), self.clock.clone())
+                vis_mcp::stdio::StdioMcp::new(Rc::new(jail), self.clock.clone())
                     .with_spawner(Rc::new(crate::server::NativeSpawner))
                     .connect(server)
                     .await

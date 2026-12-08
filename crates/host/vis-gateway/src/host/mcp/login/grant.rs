@@ -12,7 +12,7 @@ use vis_core::{
     mcp::{Definition, fault},
     store::SettingOwner,
 };
-use vis_mcp_native::{HttpMcp, challenge_param};
+use vis_mcp::{HttpMcp, challenge_param};
 use vis_providers::ports::{Headers, Method};
 
 const JWT_BEARER: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";

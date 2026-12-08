@@ -2,7 +2,7 @@ id: header-lookup-inline
 language: rust
 severity: error
 message: Use vis_providers::ports::header. Do not write a new case-insensitive header search.
-note: Five copies of this search existed in vis-providers and vis-mcp-native.
+note: Five copies of this search existed in vis-providers and vis-mcp.
 rule:
   any:
     - pattern: $H.iter().find(|($K, _)| $K.eq_ignore_ascii_case($N))

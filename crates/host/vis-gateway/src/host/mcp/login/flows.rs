@@ -7,7 +7,7 @@ use std::{
     task::{Context, Poll},
 };
 use vis_core::testing::ManualClock;
-use vis_mcp_native::HttpMcp;
+use vis_mcp::HttpMcp;
 use vis_providers::ports::{Abort, ByteStream, HttpResponse, PortError};
 
 const MCP: &str = "https://mcp.example.test/mcp";

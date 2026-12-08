@@ -20,7 +20,7 @@ use vis_core::{
     },
     store::SettingOwner,
 };
-use vis_mcp_native::challenge_param;
+use vis_mcp::challenge_param;
 use vis_providers::ports::{Headers, HttpPort, HttpRequest, LocalFuture, Method, header};
 
 mod dpop;
@@ -46,7 +46,7 @@ pub(super) struct Login {
 /// How a saved token goes to its server.
 pub(super) enum Binding {
     Bearer,
-    Bound(vis_mcp_native::Prover),
+    Bound(vis_mcp::Prover),
     /// A DPoP-bound token without a usable key. It cannot go out.
     Broken,
 }
@@ -654,7 +654,7 @@ impl Login {
         owner: SettingOwner,
         def: Definition,
         mode: CallbackMode,
-        transport: &vis_mcp_native::HttpMcp,
+        transport: &vis_mcp::HttpMcp,
     ) -> Result<Value, ApiError> {
         let server_url = authorize_resource(&def).ok_or_else(|| refuse("invalid server URL"))?;
         let auth = def.spec.get("auth").unwrap_or(&NULL);

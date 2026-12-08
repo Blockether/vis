@@ -1,5 +1,5 @@
 [package]
-name = "vis-mcp-native"
+name = "vis-mcp"
 description = "MCP clients over the Vis host transports"
 version.workspace = true
 edition.workspace = true

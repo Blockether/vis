@@ -12,7 +12,7 @@ use vis_core::{
     ports::{LocalBoxFuture, Spawner},
     testing::{InlineSpawner, ManualClock, ready},
 };
-use vis_mcp_native::HttpMcp;
+use vis_mcp::HttpMcp;
 use vis_providers::ports::{
     Abort, ByteStream, Headers, HttpPort, HttpRequest, HttpResponse, LocalFuture, Method, PortError,
 };
@@ -726,7 +726,7 @@ impl HttpPort for DpopPeer {
 fn a_bound_token_sends_a_proof_per_request_and_retries_once_for_the_nonce() {
     let peer = Rc::new(DpopPeer::default());
     let host = HttpMcp::new(peer.clone(), Rc::new(ManualClock::default()));
-    let prover: vis_mcp_native::Prover =
+    let prover: vis_mcp::Prover =
         Rc::new(|method, url, nonce| Some(format!("{method}|{url}|{}", nonce.unwrap_or("-"))));
     let definition = def("mcp", "streamable_http");
     let c = ready(host.connect_bound(&definition, "tok", prover)).unwrap();
@@ -761,18 +761,18 @@ fn a_bound_token_sends_a_proof_per_request_and_retries_once_for_the_nonce() {
     assert_eq!(refused.envelope()["error"]["upstream_status"], 403);
     let challenge = host.challenge(url).unwrap();
     assert_eq!(
-        vis_mcp_native::challenge_param(&challenge, "scope").as_deref(),
+        vis_mcp::challenge_param(&challenge, "scope").as_deref(),
         Some("files:write")
     );
     assert_eq!(
-        vis_mcp_native::challenge_param(&challenge, "error").as_deref(),
+        vis_mcp::challenge_param(&challenge, "error").as_deref(),
         Some("insufficient_scope")
     );
 }
 
 #[test]
 fn a_challenge_parameter_is_read_quoted_or_bare() {
-    let read = vis_mcp_native::challenge_param;
+    let read = vis_mcp::challenge_param;
     let header = "Bearer realm=\"x\", error=insufficient_scope,scope=\"a b\", xscope=no";
     for (header, key, expected) in [
         (header, "error", Some("insufficient_scope")),

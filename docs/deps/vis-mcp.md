@@ -1,4 +1,4 @@
-# vis-mcp-native dependencies
+# vis-mcp dependencies
 
 | Dependency | Use | Size cost |
 | --- | --- | --- |

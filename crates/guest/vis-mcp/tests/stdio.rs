@@ -15,7 +15,7 @@ use vis_core::{
     services::ApiFuture,
     testing::{InlineSpawner, ManualClock, ready},
 };
-use vis_mcp_native::stdio::{ChildPipe, Jail, StdioMcp};
+use vis_mcp::stdio::{ChildPipe, Jail, StdioMcp};
 
 struct Fixture(bool);
 impl Jail for Fixture {
