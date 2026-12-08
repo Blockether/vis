@@ -732,6 +732,17 @@ struct StartOptions {
     worker_settings: Object,
 }
 
+/// Let the worker run its approved programs. `exec_files` apply only under an
+/// `exec_root`: the Linux jail refuses them without one. A worker without an
+/// `exec_root` can run each file that it can read, so it reads the programs.
+fn grant_programs(profile: &mut vis_policy::Profile, programs: &BTreeMap<String, PathBuf>) {
+    if profile.exec_root.is_some() {
+        profile.exec_files.extend(programs.values().cloned());
+    } else {
+        profile.read_only.extend(programs.values().cloned());
+    }
+}
+
 /// How the worker of a package without loose review runs.
 enum JailMode {
     /// An installed package with the jail off: it runs as the user.
@@ -866,7 +877,7 @@ async fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_revie
     let mut profile = policy
         .profile(&[], None, proxy_egress(proxy.as_deref()))
         .ok_or_else(|| bad("The OS jail is required."))?;
-    profile.exec_files.extend(programs.values().cloned());
+    grant_programs(&mut profile, &programs);
     profile.read_write.extend(state_directory.clone());
     let real = path.is_some().then(|| user.clone());
     Ok(loose_review::worker::Launch {
@@ -1666,6 +1677,20 @@ fn matches_type(ty: &Value, value: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_worker_without_an_exec_root_reads_its_programs() {
+        // CI report: on Linux, "The reviewed worker executable changed" stopped
+        // each jailed installed package with an approved program.
+        let programs = BTreeMap::from([("sh".to_owned(), PathBuf::from("/usr/bin/dash"))]);
+        let mut profile = vis_policy::Profile::default();
+        grant_programs(&mut profile, &programs);
+        assert!(profile.exec_files.is_empty());
+        assert!(profile.read_only.contains(&PathBuf::from("/usr/bin/dash")));
+        profile.exec_root = Some(PathBuf::from("/runtime"));
+        grant_programs(&mut profile, &programs);
+        assert_eq!(profile.exec_files, [PathBuf::from("/usr/bin/dash")]);
+    }
 
     #[test]
     fn a_package_from_another_runtime_version_names_the_repair() {
