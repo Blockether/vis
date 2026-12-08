@@ -64,19 +64,22 @@ pub(super) fn accepts(package: &Package, pin: &str) -> bool {
 /// True when `newer` is another version of the runtime of `pinned` and reads
 /// the state that `pinned` saved: the same stored state format and version.
 pub(super) fn same_state(newer: &Package, pinned: &Package) -> bool {
-    let format = |package: &Package| match package.descriptor().session.as_ref()?.state {
-        package::State::Stored {
-            ref format_id,
-            ref format_version,
-            ..
-        } => Some((format_id.clone(), *format_version)),
-        package::State::Ephemeral { .. } => None,
-    };
     let (new, old) = (newer.descriptor(), pinned.descriptor());
     can_run(newer)
         && new.id == old.id
         && new.version != old.version
-        && format(newer).is_some_and(|state| Some(state) == format(pinned))
+        && state_format(newer).is_some_and(|state| Some(state) == state_format(pinned))
+}
+
+pub(super) fn state_format(package: &Package) -> Option<(String, u64)> {
+    match &package.descriptor().session.as_ref()?.state {
+        package::State::Stored {
+            format_id,
+            format_version,
+            ..
+        } => Some((format_id.clone(), *format_version)),
+        package::State::Ephemeral { .. } => None,
+    }
 }
 
 pub(super) async fn verify_archive(home: &Path, id: &str, pin: &str) -> Result<(), ApiError> {
@@ -100,7 +103,7 @@ pub(super) async fn verify_archive(home: &Path, id: &str, pin: &str) -> Result<(
     .map_err(|_| error())
 }
 
-fn archive(dir: &Path, digest: &str) -> io::Result<()> {
+pub(super) fn archive(dir: &Path, digest: &str) -> io::Result<()> {
     let absent = |error: &io::Error| error.kind() == io::ErrorKind::NotFound;
     // Do not execute or unpack the old archive. If retained, its exact bytes must match.
     let mut file = match fs::symlink_metadata(dir.join("package.tar.gz")) {

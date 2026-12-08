@@ -193,6 +193,7 @@ async fn inspect(
                 .collect();
             io::Error::other(text.join("; "))
         })?;
+    let _runtime_store = super::store_cleanup::hold(home)?;
     let found = home.to_owned();
     let (packages, resources) = crate::host::spawn_blocking(move || discover(&found))
         .await

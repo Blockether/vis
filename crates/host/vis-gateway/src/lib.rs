@@ -157,6 +157,21 @@ pub fn main() -> io::Result<()> {
 
 /// Run Vis with these arguments. The program name is not one of them.
 pub fn main_with(args: Vec<String>) -> io::Result<()> {
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+    ))]
+    if args == ["--prune-runtime-store"] {
+        let options = Options::new(&vis_cli::Globals::default(), &vis_cli::Arguments::default())?;
+        let exe = env::current_exe()?;
+        if let Some(bundle) = exe.parent() {
+            host::runtime::store_cleanup::selected(&options.home, bundle, true)?;
+        }
+        return Ok(());
+    }
     #[cfg(vis_small_std)]
     std::panic::set_hook(Box::new(panic_log::write));
     let temp = match runtime_dir::prepare() {
@@ -338,7 +353,12 @@ impl vis_cli::Local for NativeLocal {
             all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
         if let vis_cli::LocalCommand::Domain(["extension", op]) = command {
-            return host::extensions::command(globals, op, &args);
+            return match Options::new(globals, &args)
+                .and_then(|options| host::runtime::store_cleanup::hold(&options.home))
+            {
+                Ok(_store) => host::extensions::command(globals, op, &args),
+                Err(error) => vis_cli::Output::user_error(error),
+            };
         }
         if command == vis_cli::LocalCommand::OneShot {
             return client::print_command(globals, &args);

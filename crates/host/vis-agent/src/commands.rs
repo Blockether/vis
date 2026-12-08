@@ -181,6 +181,7 @@ fn run_choice(ctx: &Ctx, choice: &Choice) -> io::Result<()> {
         "installed the {} track (components: {})",
         choice.track, choice.components
     ));
+    install::clean_runtime_store(ctx);
     desktop::after_update(ctx, choice.track, &choice.components);
     Ok(())
 }
@@ -432,6 +433,7 @@ fn list(ctx: &Ctx) -> io::Result<()> {
 
 fn rollback(ctx: &Ctx, _parsed: &Parsed) -> io::Result<()> {
     let stamp = install::rollback(ctx)?;
+    install::clean_runtime_store(ctx);
     ctx.say(&format!(
         "selected the previous build {} revision {} ({}). A running gateway keeps its build until it stops.",
         stamp.version, stamp.commit, stamp.track

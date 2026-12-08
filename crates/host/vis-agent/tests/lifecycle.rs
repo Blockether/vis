@@ -48,6 +48,19 @@ fn engine(marker: &str) -> Vec<u8> {
     bytes
 }
 
+fn demo_descriptor(version: &str, format: u64) -> Vec<u8> {
+    let fixtures: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../contract/fixtures/runtime-package.json"
+    ))
+    .unwrap();
+    let mut d = fixtures["valid"]["Session role only"]["value"].clone();
+    d["id"] = "demo".into();
+    d["version"] = version.into();
+    d["session"]["state"] =
+        serde_json::json!({"format_id": "demo-state", "format_version": format});
+    serde_json::to_vec(&d).unwrap()
+}
+
 /// Build the release folder `<tag>` with the archive and its SHA256SUMS in `root/built`.
 fn build_release(root: &Path, tag: &str, version: &str, commit: &str, track: &str) -> PathBuf {
     let stage = root.join("stage").join(tag);
@@ -64,9 +77,10 @@ fn build_release(root: &Path, tag: &str, version: &str, commit: &str, track: &st
         ("LICENSE".to_owned(), b"Apache-2.0\n".to_vec(), false),
         (
             "runtimes/demo/1.0.0/vis-runtime.json".to_owned(),
-            br#"{"id":"demo","version":"1.0.0"}"#.to_vec(),
+            demo_descriptor("1.0.0", 1),
             false,
         ),
+        ("runtimes/demo/1.0.0/bin/toy".to_owned(), Vec::new(), true),
         (
             format!("runtimes/demo/1.0.0/{}/file.txt", "deep".repeat(30)),
             b"long name".to_vec(),
@@ -347,9 +361,23 @@ fn install_update_switch_rollback_uninstall() {
     record["edition"] = "legacy".into();
     fs::write(&record_path, serde_json::to_vec(&record).unwrap()).unwrap();
 
+    let store = world.vis_home().join("runtimes/demo");
+    for (version, format) in [("0.8.0", 1), ("0.9.0", 2)] {
+        let path = store.join(version);
+        fs::create_dir_all(path.join("bin")).unwrap();
+        fs::write(path.join("bin/toy"), []).unwrap();
+        fs::write(
+            path.join("vis-runtime.json"),
+            demo_descriptor(version, format),
+        )
+        .unwrap();
+    }
     world.publish(v020.join().unwrap());
     fs::write(world.releases.join("latest"), "v0.2.0\n").unwrap();
-    world.ok(&world.command(), &["update"]);
+    let update = world.ok(&world.command(), &["update"]);
+    assert!(!store.join("0.8.0").exists(), "{update}");
+    assert!(store.join("0.9.0").is_dir(), "{update}");
+    assert!(update.contains("demo/0.9.0"), "{update}");
     assert_eq!(world.command_marker(), "0.2.0");
     let record: serde_json::Value =
         serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
@@ -732,15 +760,9 @@ fn build_desktop(root: &Path, version: &str) -> PathBuf {
 
 #[cfg(unix)]
 impl World {
-    /// Build a desktop release in a thread while the test goes on.
-    fn build_desktop_later(&self, version: &str) -> thread::JoinHandle<PathBuf> {
-        let (root, version) = (self.root.clone(), version.to_owned());
-        thread::spawn(move || build_desktop(&root, &version))
-    }
-
-    /// Move a built desktop release into the release folder and make it the latest.
-    fn publish_desktop(&self, built: thread::JoinHandle<PathBuf>) -> PathBuf {
-        let built = built.join().unwrap();
+    /// Build and publish one image at a time: concurrent hdiutil builds can hang.
+    fn publish_desktop(&self, version: &str) -> PathBuf {
+        let built = build_desktop(&self.root, version);
         let tag = built.file_name().unwrap().to_string_lossy().into_owned();
         let releases = self.root.join("desktop-releases");
         fs::create_dir_all(&releases).unwrap();
@@ -771,12 +793,10 @@ impl World {
 fn desktop_component_installs_updates_and_opens() {
     let world = World::new("desktop");
     let bootstrap = PathBuf::from(env!("CARGO_BIN_EXE_vis-agent"));
-    // Build the app images in parallel. Each release appears at its step.
-    let [v091, v092, v093] = ["0.9.1", "0.9.2", "0.9.3"].map(|v| world.build_desktop_later(v));
     world.release("v0.1.0", "0.1.0", COMMIT_A, "release");
     fs::write(world.releases.join("latest"), "v0.1.0\n").unwrap();
     fs::create_dir_all(world.root.join("apps")).unwrap();
-    world.publish_desktop(v091);
+    world.publish_desktop("0.9.1");
     let text = world.ok(
         &bootstrap,
         &["install", "--components", "desktop", "--no-modify-path"],
@@ -794,7 +814,7 @@ fn desktop_component_installs_updates_and_opens() {
     }
 
     // An engine update refreshes the app, also when the engine is current.
-    world.publish_desktop(v092);
+    world.publish_desktop("0.9.2");
     let text = world.ok(&world.command(), &["update"]);
     assert!(
         text.contains("updated the desktop app: 0.9.1 -> 0.9.2"),
@@ -803,7 +823,7 @@ fn desktop_component_installs_updates_and_opens() {
     assert_eq!(world.desktop_current(), "0.9.2");
 
     // A changed download is refused and the installed app stays.
-    let bad = world.publish_desktop(v093);
+    let bad = world.publish_desktop("0.9.3");
     let sums = bad.join("SHA256SUMS");
     let line = fs::read_to_string(&sums).unwrap();
     fs::write(&sums, format!("{}{}", "0".repeat(64), &line[64..])).unwrap();

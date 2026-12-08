@@ -22,9 +22,11 @@ use vis_guest::jail::{Jail, Launcher};
 use vis_guest::jail::{WindowsJail, WindowsStdio};
 #[cfg(windows)]
 use vis_guest::native::WorkerProcess;
-use vis_guest::native::{CommandPaths, Package, StopScope, Target};
+use vis_guest::native::{CommandPaths, StopScope};
 #[cfg(unix)]
 use vis_guest::native::{LaunchPurpose, LaunchStdio};
+#[cfg(windows)]
+use vis_guest::native::{Package, Target};
 #[cfg(windows)]
 use vis_guest::runtime::package::CliGrants;
 use vis_guest::runtime::package::{CliCwd, CliNetworkGrant};
@@ -84,13 +86,8 @@ pub(crate) fn alias(home: &Path, name: &str, args: &[String]) -> io::Result<Opti
     if !selects_package(&alias["legacy"], &tokens) {
         return Ok(None);
     }
-    let Some(target) = Target::host() else {
-        return Ok(None);
-    };
-    let installed = match Package::discover_at(home, target) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        other => other?,
-    };
+    let exe = env::current_exe()?;
+    let installed = super::store_cleanup::selected_packages(home, exe.parent())?;
     if !installed
         .iter()
         .any(|p| p.descriptor().id == id && p.descriptor().cli.is_some())
@@ -102,16 +99,16 @@ pub(crate) fn alias(home: &Path, name: &str, args: &[String]) -> io::Result<Opti
 }
 
 pub(crate) fn run(home: &Path, args: &[String]) -> io::Result<Output> {
+    #[cfg(windows)]
     let target = Target::host().ok_or_else(|| io::Error::other("Unsupported runtime platform."))?;
     const USAGE: &str =
         "Usage: vis-agent runtime <list | --review ID | --approve ID DIGEST | ID [ARGS...]>\n";
     if args.is_empty() || matches!(args, [flag] if matches!(flag.as_str(), "-h" | "--help")) {
         return Ok(Output::stdout(USAGE));
     }
-    let packages = match Package::discover_at(home, target) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
-        result => result?,
-    };
+    let _store = super::store_cleanup::hold(home)?;
+    let exe = env::current_exe()?;
+    let packages = super::store_cleanup::selected_packages(home, exe.parent())?;
     if matches!(args, [id] if id == "list") {
         use std::fmt::Write as _;
         let mut output = String::new();

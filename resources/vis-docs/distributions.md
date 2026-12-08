@@ -84,7 +84,12 @@ The `dev` track builds `main` and needs Git and Cargo.
 vis-agent rollback
 ```
 
-`vis-agent rollback` selects the previous build from disk.
+`vis-agent rollback` selects the previous build from disk. Vis keeps that build and its runtimes.
+
+When you update or switch builds, Vis removes old runtime packages and archives only if the
+selected runtimes can open their saved sessions. If a running gateway needs the runtime store,
+Vis waits until a later gateway start to retry. Vis lists what it kept during the update.
+A build from before this cleanup cannot read pins for packages already removed by a newer build.
 
 ### How you learn that a newer version is running
 

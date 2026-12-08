@@ -632,6 +632,31 @@ pub(crate) fn release_gateway(ctx: &Ctx) {
         .status();
 }
 
+/// Let the selected build apply its own runtime compatibility rules.
+pub(crate) fn clean_runtime_store(ctx: &Ctx) {
+    let Some(selection) = state::selection(&ctx.layout) else {
+        return;
+    };
+    let engine = ctx
+        .layout
+        .bundle(&selection.bundle)
+        .join(paths::engine_file());
+    let result = Command::new(engine)
+        .arg("--prune-runtime-store")
+        .env("VIS_HOME", &ctx.layout.home)
+        .stdin(Stdio::null())
+        .output();
+    match result {
+        Ok(output) if output.status.success() => {
+            let notice = String::from_utf8_lossy(&output.stderr);
+            if !notice.trim().is_empty() {
+                ctx.warn(notice.trim());
+            }
+        }
+        _ => ctx.warn("kept old runtimes: the selected build could not clean the runtime store"),
+    }
+}
+
 /// Move the bundle into the store and select it with one rename.
 pub(crate) fn publish(
     layout: &Layout,
@@ -828,6 +853,12 @@ pub(crate) fn rollback(ctx: &Ctx) -> io::Result<Stamp> {
         ctx.layout.bundle(&previous).join(paths::STAMP),
     )?)
     .ok_or_else(|| fail1("The previous release has an invalid build stamp."))?;
+    let bundle = ctx.layout.bundle(&previous);
+    if let Some(choice) = state::read_line(&bundle.join(CHOICE_FILE))
+        && let Some(runtimes) = choice.split_whitespace().nth(2)
+    {
+        install_runtimes(ctx, &bundle, runtimes)?;
+    }
     select(&ctx.layout, &previous, &stamp, Some(selection.bundle))?;
     refresh_command(ctx)?;
     if let Some(track) = Track::parse(&stamp.track) {

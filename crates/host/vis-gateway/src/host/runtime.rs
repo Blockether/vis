@@ -20,6 +20,7 @@ mod sdk_shell;
 mod session_facts;
 pub(super) mod setting_owner;
 mod skills;
+pub(crate) mod store_cleanup;
 use super::tokenizer;
 pub(crate) use cli::{alias as cli_alias, run as cli};
 
@@ -103,6 +104,7 @@ pub(crate) struct Installed {
     /// The skill view of each session that its worker shares.
     skill_gates: RefCell<BTreeMap<String, vis_tools::native::SkillGate>>,
     prompt_cache: prompt_cache::Cache,
+    _runtime_store: Option<fs::File>,
 }
 
 type Tool = (
@@ -122,14 +124,16 @@ impl Installed {
         vis_tools::native::keep_nested_projects_in(home.join("cache").join("nested-projects"));
         vis_tools::native::on_nested_projects(crate::host::prompt_watch::nested_ready);
         let discover_from = home.clone();
-        let (packages, resources) = crate::host::spawn_blocking(move || discover(&discover_from))
-            .await
-            .unwrap_or_else(|error| (Vec::new(), Err(error.to_string())));
+        let (packages, resources, runtime_store) =
+            crate::host::spawn_blocking(move || discover_at_startup(&discover_from))
+                .await
+                .unwrap_or_else(|error| (Vec::new(), Err(error.to_string()), None));
         Self {
             store,
             home,
             configuration,
             packages: packages.into_iter().map(Arc::new).collect(),
+            _runtime_store: runtime_store,
             pinned_versions: Default::default(),
             resources_error: resources.as_ref().err().cloned(),
             resources: resources.ok(),
@@ -548,7 +552,9 @@ impl Installed {
     ) -> Result<(Arc<Package>, Option<migration::Pin>), ApiError> {
         if let Some(target) = migration::configured(id, pin) {
             if pin.contains('/') {
-                self.pinned(id, pin).await?;
+                if !store_cleanup::is_retired(&self.home, id, pin) {
+                    self.pinned(id, pin).await?;
+                }
             } else {
                 migration::verify_archive(&self.home, id, pin).await?;
             }
@@ -577,7 +583,10 @@ impl Installed {
                 .ok_or_else(|| migration::unavailable(id, pin))?;
             return Ok((package, Some(migration)));
         }
-        let old = self.pinned(id, pin).await?;
+        let old = match self.pinned(id, pin).await {
+            Ok(old) => old,
+            Err(error) => return self.retired_pin(id, pin).await.ok_or(error),
+        };
         // A session pin is set at creation, not chosen. When the newest
         // installed package of the runtime keeps the same state format, the
         // session moves to it and keeps its saved state.
@@ -590,6 +599,22 @@ impl Installed {
             return Ok((package, Some(migration)));
         }
         Ok((old, None))
+    }
+
+    async fn retired_pin(
+        &self,
+        id: &str,
+        pin: &str,
+    ) -> Option<(Arc<Package>, Option<migration::Pin>)> {
+        let target = store_cleanup::retired_target(&self.home, id, pin)?;
+        let package = self.pinned(id, &target).await.ok()?;
+        Some((
+            package,
+            Some(migration::Pin {
+                old: pin.to_owned(),
+                new: target,
+            }),
+        ))
     }
 
     pub(crate) async fn prepare_fork(
@@ -831,12 +856,12 @@ pub(super) fn bundle_resources(bundle: &Path) -> io::Result<PathBuf> {
 }
 
 /// Copy each version of the runtime `id` that the gateway bundle carries to
-/// `home/runtimes/<id>/<version>`. An installed version stays: sessions pin it.
+/// `home/runtimes/<id>/<version>`. Staging does not replace existing bytes.
 /// Return true when a version was copied. A clean Vis home can then install
 /// extensions without a separate runtime install.
 pub(super) fn stage_bundled(bundle: &Path, home: &Path, id: &str) -> io::Result<bool> {
     let source = bundle.join("runtimes").join(id);
-    if id.is_empty() || Path::new(id).components().count() != 1 || !source.is_dir() {
+    if !package::valid_id(id) || !source.is_dir() {
         return Ok(false);
     }
     let parent = home.join("runtimes").join(id);
@@ -891,17 +916,29 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 fn discover(home: &Path) -> (Vec<Package>, Result<PathBuf, String>) {
-    let resources = env::current_exe()
-        .map_err(|error| error.to_string())
-        .and_then(|path| {
-            bundle_resources(path.parent().unwrap_or(&path)).map_err(|error| error.to_string())
-        });
-    let packages = discover_installed(home)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|package| package.with_sha256(digest::sha256))
-        .collect();
+    let exe = env::current_exe();
+    let bundle = exe.as_ref().ok().and_then(|path| path.parent());
+    let resources = exe.as_ref().map_err(ToString::to_string).and_then(|path| {
+        bundle_resources(path.parent().unwrap_or(path)).map_err(|error| error.to_string())
+    });
+    let packages = store_cleanup::selected_packages(home, bundle).unwrap_or_default();
     (packages, resources)
+}
+
+fn discover_at_startup(home: &Path) -> (Vec<Package>, Result<PathBuf, String>, Option<fs::File>) {
+    if let Ok(exe) = env::current_exe()
+        && let Some(bundle) = exe.parent()
+    {
+        store_cleanup::at_startup(home, bundle);
+    }
+    let locked = match store_cleanup::hold(home) {
+        Ok(lock) => lock,
+        Err(error) => {
+            return (Vec::new(), Err(error.to_string()), None);
+        }
+    };
+    let (packages, resources) = discover(home);
+    (packages, resources, Some(locked))
 }
 
 pub(super) struct LazyWorker {
