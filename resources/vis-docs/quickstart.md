@@ -33,15 +33,15 @@ For Python, run `pip install vis-agent`. The [SDK](python-sdk.md#install-the-sdk
 
 ### Get the desktop app
 
-For Linux ARM64, [download the AppImage](https://github.com/Blockether/vis/releases/download/v1.0.1/vis-companion-1.0.0-linux-arm64.AppImage).
+For Linux ARM64, [download the AppImage](https://github.com/Blockether/vis/releases/download/v1.1.0/vis-companion-1.1.0-linux-arm64.AppImage).
 All packages are in the [latest GitHub release](https://github.com/Blockether/vis/releases/latest).
 
 <div class="store-links" aria-label="Download the desktop app">
-<a class="store-windows" href="https://github.com/Blockether/vis/releases/download/v1.0.1/vis-companion-1.0.0-windows-x64.msi"><img src="assets/install-windows.png" alt="Download Vis for Windows x64" width="224" height="56"></a>
+<a class="store-windows" href="https://github.com/Blockether/vis/releases/download/v1.1.0/vis-companion-1.1.0-windows-x64.msi"><img src="assets/install-windows.png" alt="Download Vis for Windows x64" width="224" height="56"></a>
 <span aria-hidden="true">&nbsp;&nbsp;</span>
-<a class="store-macos" href="https://github.com/Blockether/vis/releases/download/v1.0.1/vis-companion-1.0.0-macos-universal.dmg"><img src="assets/install-macos.png" alt="Download Vis for macOS" width="224" height="56"></a>
+<a class="store-macos" href="https://github.com/Blockether/vis/releases/download/v1.1.0/vis-companion-1.1.0-macos-universal.dmg"><img src="assets/install-macos.png" alt="Download Vis for macOS" width="224" height="56"></a>
 <span aria-hidden="true">&nbsp;&nbsp;</span>
-<a class="store-linux" href="https://github.com/Blockether/vis/releases/download/v1.0.1/vis-companion-1.0.0-linux-x64.AppImage"><img src="assets/install-linux.png" alt="Download Vis for Linux x64" width="224" height="56"></a>
+<a class="store-linux" href="https://github.com/Blockether/vis/releases/download/v1.1.0/vis-companion-1.1.0-linux-x64.AppImage"><img src="assets/install-linux.png" alt="Download Vis for Linux x64" width="224" height="56"></a>
 </div>
 
 Install and open the app, then [connect it](#connect-the-desktop-app). The macOS build is universal.

@@ -2,6 +2,19 @@
 
 All notable changes to Vis are in this file.
 
+## [v1.1.0] - 2026-12-08
+
+- Vis ships as one edition with local inference.
+- The terminal shows team progress, notes, and work time in the leader’s conversation. You can reopen a child session from a failed turn and read saved thinking alongside code.
+- Long Council waits can continue past 4096 runtime frames. Waiting for shell tasks pauses the evaluation deadline.
+- The bundled extension runtime (0.5.80) can run compatible installed extensions in one process per session. Jailed extensions keep separate processes.
+- Large tool results use a shorter transcript entry. The full output is available in the execution log, subject to size and retention limits.
+
+### API changes
+
+- Session and project responses expose `root`. Use `PATCH /v1/sessions/:sid` to change it and `GET /v1/sessions/:sid/vc` for version control information.
+- Model catalog rows expose `is_reasoning_supported`, `is_tools_supported`, and `is_vision_supported`. Update clients that read the older keys.
+
 ## 1.0.1
 
 1.0.0 was tagged but never published: its release build failed.
