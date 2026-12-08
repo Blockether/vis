@@ -587,6 +587,19 @@ def main():
     if sys.argv[1:2] == ["--stage-runtimes"]:
         stage_runtimes(sys.argv[2:])
         return
+    if sys.argv[1:2] == ["--stage-jail"]:
+        # A dev bundle stages the jail that this source pins: DEST/vis-jail.
+        if len(sys.argv) != 3:
+            sys.exit("usage: release --stage-jail DEST")
+        try:
+            rust = run("rustc", "-Vv", capture_output=True)
+            target = next((line[6:] for line in rust.splitlines() if line.startswith("host: ")), None)
+            if target not in TARGETS:
+                raise ValueError("No native release target for this host.")
+            stage_jail(target, Path(sys.argv[2]).resolve())
+        except (OSError, ValueError, sp.CalledProcessError) as err:
+            sys.exit(f"release: {err}")
+        return
     if sys.argv[1:2] == ["--sums"]:
         if len(sys.argv) != 4:
             sys.exit("usage: release --sums FOLDER VERSION")
