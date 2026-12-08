@@ -6,7 +6,7 @@ Full Vis loads local speech and decision engines.
 
 Startup checks ONNX Runtime 1.30.0 and Sherpa 1.13.8 in `inference/` next to `vis` or `VIS_INFERENCE_LIB_DIR`. Missing or invalid libraries leave `Services.inference` empty and return typed unavailable replies. Startup skips models and downloads. Live voice needs VibeVoice ASR and Pocket models and clips.
 
-`vis_inference_native::NativeInference::open` takes Vis home and the sidecar path selected by `sidecar_dir`. Batch work and installation use blocking host workers. Core stays independent of inference and files.
+`vis_inference::NativeInference::open` takes Vis home and the sidecar path selected by `sidecar_dir`. Batch work and installation use blocking host workers. Core stays independent of inference and files.
 
 | Store | Default | Override |
 | --- | --- | --- |
@@ -14,7 +14,7 @@ Startup checks ONNX Runtime 1.30.0 and Sherpa 1.13.8 in `inference/` next to `vi
 | Decisions | `<vis-home>/models/decisions/<id>/<revision>/<artifact>` | `VIS_DECISION_MODELS_DIR` |
 | Pocket and Qwen clips | `<vis-home>/voices` | `VIS_VOICES_DIR` |
 
-`vis-inference-native` pins `speech-manifest.json` and `decisions-manifest.json`. Decision loads check required files and `.vis-verified`. Opt-in Piper voices require consent. Downloads verify the pinned digest before publishing. Speech keeps one partial file per digest and resumes if the server accepts ranges. Archives report download and extraction progress. Existing model stores work offline without a global ORT install.
+`vis-inference` pins `speech-manifest.json` and `decisions-manifest.json`. Decision loads check required files and `.vis-verified`. Opt-in Piper voices require consent. Downloads verify the pinned digest before publishing. Speech keeps one partial file per digest and resumes if the server accepts ranges. Archives report download and extraction progress. Existing model stores work offline without a global ORT install.
 
 ## Release files
 
@@ -26,15 +26,15 @@ In a temporary home, install pinned Parakeet and Kristin Piper under `models` an
 
 ```sh
 VIS_INFERENCE_TEST=1 VIS_INFERENCE_TEST_HOME="$test_home" \
-VIS_INFERENCE_LIB_DIR="$sidecar_dir" cargo test -j2 -p vis-inference-native offline_batch_media
+VIS_INFERENCE_LIB_DIR="$sidecar_dir" cargo test -j2 -p vis-inference offline_batch_media
 ```
 
 Missing models or libraries fail the offline test. Keep the same home and sidecars for these checks.
 
 | Pack to install | Environment | Command |
 | --- | --- | --- |
-| Pinned Laya INT8 | `VIS_INFERENCE_TEST_DECISION=1` | `cargo test -j2 -p vis-inference-native offline_laya` |
-| Pinned Pocket model and voices | `VIS_INFERENCE_TEST_POCKET=1` | `cargo test -j2 -p vis-inference-native offline_pocket` |
+| Pinned Laya INT8 | `VIS_INFERENCE_TEST_DECISION=1` | `cargo test -j2 -p vis-inference offline_laya` |
+| Pinned Pocket model and voices | `VIS_INFERENCE_TEST_POCKET=1` | `cargo test -j2 -p vis-inference offline_pocket` |
 
 Use an external cache for HTTP and WebSocket tests:
 

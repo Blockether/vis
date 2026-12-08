@@ -8,7 +8,7 @@
 | `vis-store-sqlite` | SQLite backend, opened only by `store/backend.rs` | Includes bundled SQLite |
 | `vis-core` | Run the gateway logic | Route handlers and middleware |
 | `vis-contract` | Check route audience and response kind for the owned pipe | Reuses the route table linked by `vis-core` |
-| `vis-inference-native` | Local model port when sidecars open | `full` only. 1,743,904 bytes on macOS arm64 with media commands and inference dependencies |
+| `vis-inference` | Local model port when sidecars open | `full` only. 1,743,904 bytes on macOS arm64 with media commands and inference dependencies |
 | `tokio` | Local executor, TCP, timers, stop signals, and sound previews | Standard-library child processes, Tokio `process` off |
 | `hyper` | Serve and send HTTP/1.1 | HTTP/1.1 server. Outbound provider client adds HTTP/2 and TLS |
 | `hyper-util` | Adapt Tokio sockets for Hyper | Adapter only |

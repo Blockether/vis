@@ -18,4 +18,4 @@ ignores:
   - crates/core/vis-codec/src/id.rs
   - crates/core/vis-schema/src/formats.rs
   - crates/test/vis-testkit/src/lib.rs
-  - crates/inference/vis-inference-native/src/decision_training.rs
+  - crates/inference/vis-inference/src/decision_training.rs

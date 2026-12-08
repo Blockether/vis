@@ -578,10 +578,10 @@ impl PidCache {
 }
 
 #[cfg(feature = "inference")]
-fn inference_port(home: &std::path::Path) -> Option<Rc<vis_inference_native::NativeInference>> {
+fn inference_port(home: &std::path::Path) -> Option<Rc<vis_inference::NativeInference>> {
     let exe = std::env::current_exe().ok()?;
-    let dir = vis_inference_native::sidecar_dir(&exe);
-    match vis_inference_native::NativeInference::open(home, &dir) {
+    let dir = vis_inference::sidecar_dir(&exe);
+    match vis_inference::NativeInference::open(home, &dir) {
         Ok(port) => Some(Rc::new(port)),
         Err(error) => {
             eprintln!("Local inference is unavailable: {error}");
@@ -594,7 +594,7 @@ fn inference_port(home: &std::path::Path) -> Option<Rc<vis_inference_native::Nat
 /// inference port lives. A changed setting applies within the period.
 #[cfg(feature = "inference")]
 async fn speech_settings(
-    port: std::rc::Weak<vis_inference_native::NativeInference>,
+    port: std::rc::Weak<vis_inference::NativeInference>,
     files: Rc<dyn vis_config::ConfigFiles>,
     paths: vis_config::ConfigPaths,
 ) {
@@ -606,7 +606,7 @@ async fn speech_settings(
         let read = vis_config::Config::read(files.clone(), paths.clone(), Default::default()).await;
         if let Ok(config) = read {
             let text = |id| global_value(&config, id).and_then(|v| v.as_str().map(str::to_owned));
-            let limits = vis_inference_native::SpeechLimits::from_settings(
+            let limits = vis_inference::SpeechLimits::from_settings(
                 text("speech_model_idle_unload").as_deref(),
                 text("speech_model_memory").as_deref(),
             );

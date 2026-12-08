@@ -103,7 +103,7 @@ def main():
     cache = args.models.resolve(strict=True)
     pinned = json.loads(Path(__file__).with_name("decision-pinned.json").read_text())
     manifest = {row["id"]: row for row in json.loads(
-        (ROOT / "crates/inference/vis-inference-native/decisions-manifest.json").read_text())}
+        (ROOT / "crates/inference/vis-inference/decisions-manifest.json").read_text())}
     with tempfile.TemporaryDirectory(prefix="vg-decisions-") as temp:
         root = Path(temp)
         models, body, env = prepare(root, cache, manifest)

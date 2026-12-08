@@ -3,8 +3,8 @@
 Vis uses third-party models for speech and decisions. This table lists
 their licenses, authors and download sources.
 
-This file is generated from `crates/inference/vis-inference-native/speech-manifest.json` and
-`crates/inference/vis-inference-native/decisions-manifest.json`. Edit the manifests, then run
+This file is generated from `crates/inference/vis-inference/speech-manifest.json` and
+`crates/inference/vis-inference/decisions-manifest.json`. Edit the manifests, then run
 `vis-agent speech models licenses --markdown > THIRD_PARTY_MODELS.md`. Tests check that the document matches the manifest.
 
 | Model | License | Commercial use | Source | Installation |

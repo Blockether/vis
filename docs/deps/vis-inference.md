@@ -1,4 +1,4 @@
-# vis-inference-native dependencies
+# vis-inference dependencies
 
 | Dependency | Use | Size cost |
 | --- | --- | --- |

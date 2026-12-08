@@ -4,7 +4,7 @@
       "vis-core": 1,
       "vis-engine": 1,
       "vis-gateway": 3,
-      "vis-inference-native": 1,
+      "vis-inference": 1,
       "vis-jail-native": 2,
       "vis-providers-native": 2
     },
@@ -12,7 +12,7 @@
       "vis-core": 1,
       "vis-engine": 1,
       "vis-gateway": 3,
-      "vis-inference-native": 1
+      "vis-inference": 1
     },
     "clippy::arithmetic_side_effects": {
       "vis-cli": 2,
@@ -25,7 +25,7 @@
       "vis-guest": 8,
       "vis-guest-native": 34,
       "vis-inference-ffi": 65,
-      "vis-inference-native": 68,
+      "vis-inference": 68,
       "vis-jail-native": 2,
       "vis-mcp-native": 5,
       "vis-model": 10,
@@ -47,7 +47,7 @@
       "vis-guest": 2,
       "vis-guest-native": 18,
       "vis-inference-ffi": 28,
-      "vis-inference-native": 63,
+      "vis-inference": 63,
       "vis-jail-native": 3,
       "vis-mcp-native": 1,
       "vis-model": 7,
@@ -62,7 +62,7 @@
       "vis-core": 1,
       "vis-engine": 15,
       "vis-gateway": 2,
-      "vis-inference-native": 1,
+      "vis-inference": 1,
       "vis-tools": 1
     },
     "clippy::cast_possible_truncation": {
@@ -73,7 +73,7 @@
       "vis-gateway": 32,
       "vis-guest-native": 5,
       "vis-inference-ffi": 11,
-      "vis-inference-native": 19,
+      "vis-inference": 19,
       "vis-mcp-native": 1,
       "vis-model": 1,
       "vis-providers": 9,
@@ -87,7 +87,7 @@
       "vis-engine": 2,
       "vis-gateway": 12,
       "vis-inference-ffi": 9,
-      "vis-inference-native": 5,
+      "vis-inference": 5,
       "vis-providers": 2,
       "vis-providers-native": 3,
       "vis-schema": 5,
@@ -100,7 +100,7 @@
       "vis-engine": 15,
       "vis-gateway": 5,
       "vis-inference-ffi": 4,
-      "vis-inference-native": 17,
+      "vis-inference": 17,
       "vis-model": 1,
       "vis-providers": 2,
       "vis-tools": 6
@@ -113,7 +113,7 @@
       "vis-gateway": 12,
       "vis-guest-native": 1,
       "vis-inference-ffi": 4,
-      "vis-inference-native": 5,
+      "vis-inference": 5,
       "vis-jail-native": 1,
       "vis-mcp-native": 1,
       "vis-model": 2,
@@ -148,7 +148,7 @@
       "vis-guest": 5,
       "vis-guest-native": 16,
       "vis-inference-ffi": 1,
-      "vis-inference-native": 35,
+      "vis-inference": 35,
       "vis-jail-native": 6,
       "vis-mcp-native": 22,
       "vis-model": 27,
@@ -167,7 +167,7 @@
       "vis-codec": 8,
       "vis-events": 1,
       "vis-inference-ffi": 1,
-      "vis-inference-native": 45,
+      "vis-inference": 45,
       "vis-jail-native": 2,
       "vis-policy": 1,
       "vis-schema": 3,
@@ -182,7 +182,7 @@
       "vis-core": 36,
       "vis-events": 1,
       "vis-inference-ffi": 32,
-      "vis-inference-native": 88,
+      "vis-inference": 88,
       "vis-jail-native": 6,
       "vis-policy": 2,
       "vis-schema": 32,
@@ -197,7 +197,7 @@
       "vis-events": 29,
       "vis-gateway": 504,
       "vis-guest-native": 2,
-      "vis-inference-native": 106,
+      "vis-inference": 106,
       "vis-jail-native": 1,
       "vis-mcp-native": 31,
       "vis-model": 16,
@@ -213,13 +213,13 @@
       "vis-gateway": 9,
       "vis-guest-native": 1,
       "vis-inference-ffi": 1,
-      "vis-inference-native": 2,
+      "vis-inference": 2,
       "vis-providers-native": 1,
       "vis-schema": 1
     },
     "clippy::large_stack_arrays": {
       "vis-gateway": 1,
-      "vis-inference-native": 1
+      "vis-inference": 1
     },
     "clippy::manual_let_else": {
       "vis-core": 1,
@@ -231,7 +231,7 @@
       "vis-core": 5,
       "vis-gateway": 3,
       "vis-guest-native": 1,
-      "vis-inference-native": 1,
+      "vis-inference": 1,
       "vis-providers": 2,
       "vis-providers-native": 1,
       "vis-tools": 4
@@ -252,7 +252,7 @@
       "vis-gateway": 32,
       "vis-guest-native": 4,
       "vis-inference-ffi": 4,
-      "vis-inference-native": 10,
+      "vis-inference": 10,
       "vis-jail-native": 2,
       "vis-model": 3,
       "vis-providers": 3,
@@ -270,7 +270,7 @@
       "vis-gateway": 22,
       "vis-guest-native": 2,
       "vis-inference-ffi": 1,
-      "vis-inference-native": 1,
+      "vis-inference": 1,
       "vis-providers": 4,
       "vis-providers-native": 1,
       "vis-schema": 6,
@@ -307,7 +307,7 @@
     },
     "clippy::string_slice": {
       "vis-codec": 7,
-      "vis-inference-native": 11,
+      "vis-inference": 11,
       "vis-policy": 4,
       "vis-schema": 12,
       "xtask": 4
@@ -335,7 +335,7 @@
       "vis-guest": 2,
       "vis-guest-native": 6,
       "vis-inference-ffi": 3,
-      "vis-inference-native": 13,
+      "vis-inference": 13,
       "vis-jail-native": 3,
       "vis-mcp-native": 4,
       "vis-model": 10,
@@ -366,13 +366,13 @@
     "clippy::unused_self": {
       "vis-core": 2,
       "vis-gateway": 1,
-      "vis-inference-native": 2,
+      "vis-inference": 2,
       "vis-model": 1,
       "vis-tools": 1
     },
     "clippy::unwrap_in_result": {
       "vis-codec": 4,
-      "vis-inference-native": 3
+      "vis-inference": 3
     },
     "clippy::unwrap_used": {
       "vis-cli": 10,
@@ -382,7 +382,7 @@
     "clippy::useless_let_if_seq": {
       "vis-core": 2,
       "vis-gateway": 2,
-      "vis-inference-native": 1,
+      "vis-inference": 1,
       "vis-providers": 1,
       "vis-schema": 1,
       "xtask": 1
@@ -396,7 +396,7 @@
       "vis-gateway": 51,
       "vis-guest": 2,
       "vis-guest-native": 7,
-      "vis-inference-native": 3,
+      "vis-inference": 3,
       "vis-jail-native": 1,
       "vis-mcp-native": 2,
       "vis-model": 7,
@@ -431,7 +431,7 @@
       "vis-core": 1,
       "vis-engine": 1,
       "vis-gateway": 3,
-      "vis-inference-native": 1,
+      "vis-inference": 1,
       "vis-jail-native": 2,
       "vis-providers-native": 2
     },
@@ -439,7 +439,7 @@
       "vis-core": 1,
       "vis-engine": 1,
       "vis-gateway": 3,
-      "vis-inference-native": 1
+      "vis-inference": 1
     },
     "clippy::arithmetic_side_effects": {
       "vis-cli": 2,
@@ -452,7 +452,7 @@
       "vis-guest": 8,
       "vis-guest-native": 33,
       "vis-inference-ffi": 65,
-      "vis-inference-native": 68,
+      "vis-inference": 68,
       "vis-jail-native": 3,
       "vis-mcp-native": 5,
       "vis-model": 10,
@@ -474,7 +474,7 @@
       "vis-guest": 2,
       "vis-guest-native": 22,
       "vis-inference-ffi": 28,
-      "vis-inference-native": 63,
+      "vis-inference": 63,
       "vis-jail-native": 3,
       "vis-mcp-native": 1,
       "vis-model": 7,
@@ -489,7 +489,7 @@
       "vis-core": 1,
       "vis-engine": 15,
       "vis-gateway": 2,
-      "vis-inference-native": 1,
+      "vis-inference": 1,
       "vis-tools": 1
     },
     "clippy::cast_possible_truncation": {
@@ -500,7 +500,7 @@
       "vis-gateway": 31,
       "vis-guest-native": 5,
       "vis-inference-ffi": 11,
-      "vis-inference-native": 19,
+      "vis-inference": 19,
       "vis-mcp-native": 1,
       "vis-model": 1,
       "vis-providers": 9,
@@ -515,7 +515,7 @@
       "vis-gateway": 12,
       "vis-guest-native": 4,
       "vis-inference-ffi": 9,
-      "vis-inference-native": 5,
+      "vis-inference": 5,
       "vis-providers": 2,
       "vis-providers-native": 3,
       "vis-schema": 5,
@@ -528,7 +528,7 @@
       "vis-engine": 15,
       "vis-gateway": 5,
       "vis-inference-ffi": 4,
-      "vis-inference-native": 17,
+      "vis-inference": 17,
       "vis-model": 1,
       "vis-providers": 2,
       "vis-tools": 6
@@ -540,7 +540,7 @@
       "vis-events": 1,
       "vis-gateway": 12,
       "vis-inference-ffi": 4,
-      "vis-inference-native": 5,
+      "vis-inference": 5,
       "vis-jail-native": 1,
       "vis-mcp-native": 1,
       "vis-model": 2,
@@ -575,7 +575,7 @@
       "vis-guest": 5,
       "vis-guest-native": 15,
       "vis-inference-ffi": 1,
-      "vis-inference-native": 35,
+      "vis-inference": 35,
       "vis-jail-native": 6,
       "vis-mcp-native": 22,
       "vis-model": 27,
@@ -594,7 +594,7 @@
       "vis-codec": 8,
       "vis-events": 1,
       "vis-inference-ffi": 1,
-      "vis-inference-native": 45,
+      "vis-inference": 45,
       "vis-jail-native": 4,
       "vis-policy": 1,
       "vis-schema": 3,
@@ -609,7 +609,7 @@
       "vis-core": 36,
       "vis-events": 1,
       "vis-inference-ffi": 32,
-      "vis-inference-native": 88,
+      "vis-inference": 88,
       "vis-jail-native": 6,
       "vis-policy": 2,
       "vis-schema": 32,
@@ -624,7 +624,7 @@
       "vis-events": 29,
       "vis-gateway": 498,
       "vis-guest-native": 2,
-      "vis-inference-native": 106,
+      "vis-inference": 106,
       "vis-jail-native": 1,
       "vis-mcp-native": 31,
       "vis-model": 16,
@@ -639,13 +639,13 @@
       "vis-core": 7,
       "vis-gateway": 7,
       "vis-guest-native": 2,
-      "vis-inference-native": 2,
+      "vis-inference": 2,
       "vis-providers-native": 1,
       "vis-schema": 1
     },
     "clippy::large_stack_arrays": {
       "vis-gateway": 1,
-      "vis-inference-native": 1
+      "vis-inference": 1
     },
     "clippy::manual_let_else": {
       "vis-core": 1,
@@ -657,7 +657,7 @@
       "vis-core": 5,
       "vis-gateway": 3,
       "vis-guest-native": 1,
-      "vis-inference-native": 1,
+      "vis-inference": 1,
       "vis-providers": 2,
       "vis-providers-native": 1,
       "vis-tools": 4
@@ -678,7 +678,7 @@
       "vis-gateway": 32,
       "vis-guest-native": 4,
       "vis-inference-ffi": 4,
-      "vis-inference-native": 10,
+      "vis-inference": 10,
       "vis-jail-native": 2,
       "vis-model": 3,
       "vis-providers": 3,
@@ -695,7 +695,7 @@
       "vis-gateway": 22,
       "vis-guest-native": 2,
       "vis-inference-ffi": 1,
-      "vis-inference-native": 1,
+      "vis-inference": 1,
       "vis-providers": 4,
       "vis-providers-native": 1,
       "vis-schema": 6,
@@ -729,7 +729,7 @@
     },
     "clippy::string_slice": {
       "vis-codec": 7,
-      "vis-inference-native": 11,
+      "vis-inference": 11,
       "vis-policy": 4,
       "vis-schema": 12,
       "xtask": 4
@@ -757,7 +757,7 @@
       "vis-guest": 2,
       "vis-guest-native": 6,
       "vis-inference-ffi": 1,
-      "vis-inference-native": 13,
+      "vis-inference": 13,
       "vis-jail-native": 3,
       "vis-mcp-native": 4,
       "vis-model": 10,
@@ -788,13 +788,13 @@
     "clippy::unused_self": {
       "vis-core": 2,
       "vis-gateway": 1,
-      "vis-inference-native": 2,
+      "vis-inference": 2,
       "vis-model": 1,
       "vis-tools": 1
     },
     "clippy::unwrap_in_result": {
       "vis-codec": 4,
-      "vis-inference-native": 3,
+      "vis-inference": 3,
       "vis-jail-native": 9
     },
     "clippy::unwrap_used": {
@@ -806,7 +806,7 @@
     "clippy::useless_let_if_seq": {
       "vis-core": 2,
       "vis-gateway": 2,
-      "vis-inference-native": 1,
+      "vis-inference": 1,
       "vis-providers": 1,
       "vis-schema": 1,
       "xtask": 1
@@ -820,7 +820,7 @@
       "vis-gateway": 51,
       "vis-guest": 2,
       "vis-guest-native": 7,
-      "vis-inference-native": 3,
+      "vis-inference": 3,
       "vis-mcp-native": 2,
       "vis-model": 7,
       "vis-providers": 24,
@@ -854,7 +854,7 @@
       "vis-core": 1,
       "vis-engine": 1,
       "vis-gateway": 4,
-      "vis-inference-native": 1,
+      "vis-inference": 1,
       "vis-providers-native": 2,
       "vis-tools": 1
     },
@@ -862,7 +862,7 @@
       "vis-core": 1,
       "vis-engine": 1,
       "vis-gateway": 4,
-      "vis-inference-native": 1
+      "vis-inference": 1
     },
     "clippy::arithmetic_side_effects": {
       "vis-cli": 2,
@@ -875,7 +875,7 @@
       "vis-guest": 8,
       "vis-guest-native": 32,
       "vis-inference-ffi": 65,
-      "vis-inference-native": 68,
+      "vis-inference": 68,
       "vis-mcp-native": 5,
       "vis-model": 10,
       "vis-policy": 5,
@@ -896,7 +896,7 @@
       "vis-guest": 2,
       "vis-guest-native": 16,
       "vis-inference-ffi": 28,
-      "vis-inference-native": 63,
+      "vis-inference": 63,
       "vis-jail-native": 17,
       "vis-mcp-native": 1,
       "vis-model": 7,
@@ -911,7 +911,7 @@
       "vis-core": 1,
       "vis-engine": 15,
       "vis-gateway": 2,
-      "vis-inference-native": 1,
+      "vis-inference": 1,
       "vis-tools": 1
     },
     "clippy::cast_possible_truncation": {
@@ -922,7 +922,7 @@
       "vis-gateway": 30,
       "vis-guest-native": 5,
       "vis-inference-ffi": 11,
-      "vis-inference-native": 19,
+      "vis-inference": 19,
       "vis-jail-native": 8,
       "vis-mcp-native": 1,
       "vis-model": 1,
@@ -938,7 +938,7 @@
       "vis-events": 1,
       "vis-gateway": 14,
       "vis-inference-ffi": 9,
-      "vis-inference-native": 5,
+      "vis-inference": 5,
       "vis-jail-native": 7,
       "vis-providers": 2,
       "vis-providers-native": 3,
@@ -952,7 +952,7 @@
       "vis-engine": 15,
       "vis-gateway": 5,
       "vis-inference-ffi": 4,
-      "vis-inference-native": 17,
+      "vis-inference": 17,
       "vis-model": 1,
       "vis-providers": 2,
       "vis-tools": 6
@@ -964,7 +964,7 @@
       "vis-events": 8,
       "vis-gateway": 12,
       "vis-inference-ffi": 4,
-      "vis-inference-native": 5,
+      "vis-inference": 5,
       "vis-jail-native": 4,
       "vis-mcp-native": 1,
       "vis-model": 2,
@@ -998,7 +998,7 @@
       "vis-guest": 5,
       "vis-guest-native": 13,
       "vis-inference-ffi": 1,
-      "vis-inference-native": 35,
+      "vis-inference": 35,
       "vis-jail-native": 1,
       "vis-mcp-native": 22,
       "vis-model": 27,
@@ -1017,7 +1017,7 @@
       "vis-codec": 8,
       "vis-events": 1,
       "vis-inference-ffi": 1,
-      "vis-inference-native": 45,
+      "vis-inference": 45,
       "vis-policy": 1,
       "vis-schema": 3,
       "xtask": 40
@@ -1031,7 +1031,7 @@
       "vis-core": 36,
       "vis-events": 1,
       "vis-inference-ffi": 32,
-      "vis-inference-native": 88,
+      "vis-inference": 88,
       "vis-jail-native": 1,
       "vis-policy": 2,
       "vis-schema": 32,
@@ -1046,7 +1046,7 @@
       "vis-events": 39,
       "vis-gateway": 509,
       "vis-guest-native": 2,
-      "vis-inference-native": 106,
+      "vis-inference": 106,
       "vis-jail-native": 3,
       "vis-mcp-native": 37,
       "vis-model": 16,
@@ -1061,14 +1061,14 @@
       "vis-core": 7,
       "vis-gateway": 7,
       "vis-inference-ffi": 1,
-      "vis-inference-native": 2,
+      "vis-inference": 2,
       "vis-providers-native": 1,
       "vis-schema": 1,
       "vis-tools": 1
     },
     "clippy::large_stack_arrays": {
       "vis-gateway": 1,
-      "vis-inference-native": 1
+      "vis-inference": 1
     },
     "clippy::manual_let_else": {
       "vis-core": 1,
@@ -1080,7 +1080,7 @@
       "vis-core": 5,
       "vis-gateway": 3,
       "vis-guest-native": 1,
-      "vis-inference-native": 1,
+      "vis-inference": 1,
       "vis-providers": 2,
       "vis-providers-native": 1,
       "vis-tools": 5
@@ -1101,7 +1101,7 @@
       "vis-gateway": 33,
       "vis-guest-native": 4,
       "vis-inference-ffi": 4,
-      "vis-inference-native": 10,
+      "vis-inference": 10,
       "vis-jail-native": 1,
       "vis-model": 3,
       "vis-policy": 1,
@@ -1120,7 +1120,7 @@
       "vis-gateway": 20,
       "vis-guest-native": 2,
       "vis-inference-ffi": 1,
-      "vis-inference-native": 1,
+      "vis-inference": 1,
       "vis-providers": 4,
       "vis-providers-native": 1,
       "vis-schema": 6,
@@ -1158,7 +1158,7 @@
     },
     "clippy::string_slice": {
       "vis-codec": 7,
-      "vis-inference-native": 11,
+      "vis-inference": 11,
       "vis-jail-native": 2,
       "vis-policy": 4,
       "vis-schema": 12,
@@ -1187,7 +1187,7 @@
       "vis-guest": 2,
       "vis-guest-native": 6,
       "vis-inference-ffi": 3,
-      "vis-inference-native": 13,
+      "vis-inference": 13,
       "vis-jail-native": 1,
       "vis-mcp-native": 4,
       "vis-model": 10,
@@ -1216,13 +1216,13 @@
     "clippy::unused_self": {
       "vis-core": 2,
       "vis-gateway": 1,
-      "vis-inference-native": 2,
+      "vis-inference": 2,
       "vis-model": 1,
       "vis-tools": 2
     },
     "clippy::unwrap_in_result": {
       "vis-codec": 4,
-      "vis-inference-native": 3
+      "vis-inference": 3
     },
     "clippy::unwrap_used": {
       "vis-cli": 10,
@@ -1232,7 +1232,7 @@
     "clippy::useless_let_if_seq": {
       "vis-core": 2,
       "vis-gateway": 2,
-      "vis-inference-native": 1,
+      "vis-inference": 1,
       "vis-providers": 1,
       "vis-schema": 1,
       "xtask": 1
@@ -1246,7 +1246,7 @@
       "vis-gateway": 52,
       "vis-guest": 2,
       "vis-guest-native": 7,
-      "vis-inference-native": 3,
+      "vis-inference": 3,
       "vis-jail-native": 1,
       "vis-mcp-native": 2,
       "vis-model": 7,

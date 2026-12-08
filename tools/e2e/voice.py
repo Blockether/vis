@@ -30,7 +30,7 @@ import zipfile
 
 LIVE = runpy.run_path(str(Path(__file__).with_name("live-providers.py")))
 ROOT = LIVE["ROOT"]
-SPEECH = json.loads((ROOT / "crates/inference/vis-inference-native/speech-manifest.json").read_text())
+SPEECH = json.loads((ROOT / "crates/inference/vis-inference/speech-manifest.json").read_text())
 ASR = "parakeet-local"
 VIBE = "vibevoice-asr-local"
 VIBE_TTS = "vibevoice-local"
@@ -128,7 +128,7 @@ def stage(cache, packs, offline):
 
 
 def stage_laya(cache, offline):
-    manifest = json.loads((ROOT / "crates/inference/vis-inference-native/decisions-manifest.json").read_text())
+    manifest = json.loads((ROOT / "crates/inference/vis-inference/decisions-manifest.json").read_text())
     model, = (row for row in manifest if row["id"] == "laya-typed-decisions")
     asset = model["artifacts"]["inference-int8"]
     base = cache / "decision-models"

@@ -1,5 +1,5 @@
 [package]
-name = "vis-inference-native"
+name = "vis-inference"
 description = "Local inference store and workers for the full gateway"
 version.workspace = true
 edition.workspace = true

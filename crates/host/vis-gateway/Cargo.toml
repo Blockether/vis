@@ -11,7 +11,7 @@ default = []
 turn-fixture = []
 # The `vis` release: local inference (speech, decision models). `vis-micro` has none of it.
 full = ["inference"]
-inference = ["dep:md5", "dep:vis-inference-native"]
+inference = ["dep:md5", "dep:vis-inference"]
 
 [[bin]]
 name = "vis-micro"
@@ -37,7 +37,7 @@ vis-schema = { path = "../../core/vis-schema" }
 vis-events = { path = "../../core/vis-events", features = ["native"] }
 vis-core = { path = "../../core/vis-core" }
 vis-contract = { path = "../../core/vis-contract" }
-vis-inference-native = { path = "../../inference/vis-inference-native", optional = true }
+vis-inference = { path = "../../inference/vis-inference", optional = true }
 tokio = { version = "1", features = ["rt", "net", "time", "io-util", "sync", "signal", "macros", "process"] }
 hyper = { version = "1", features = ["http1", "server", "client"] }
 http-body-util = "0.1"

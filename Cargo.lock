@@ -4806,7 +4806,7 @@ dependencies = [
  "vis-events",
  "vis-guest",
  "vis-guest-native",
- "vis-inference-native",
+ "vis-inference",
  "vis-jail-native",
  "vis-mcp-native",
  "vis-model",
@@ -4845,15 +4845,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "vis-inference-ffi"
-version = "1.0.0-dev"
-dependencies = [
- "libloading",
- "ort",
-]
-
-[[package]]
-name = "vis-inference-native"
+name = "vis-inference"
 version = "1.0.0-dev"
 dependencies = [
  "futures-util",
@@ -4865,6 +4857,14 @@ dependencies = [
  "vis-codec",
  "vis-core",
  "vis-inference-ffi",
+]
+
+[[package]]
+name = "vis-inference-ffi"
+version = "1.0.0-dev"
+dependencies = [
+ "libloading",
+ "ort",
 ]
 
 [[package]]

@@ -15,7 +15,7 @@ flowchart LR
   port[vis-store] --> gw
   sqlite[vis-store-sqlite] --> port
   guest[vis-guest-native] --> gw
-  native_inference[vis-inference-native] -. feature full .-> gw
+  native_inference[vis-inference] -. feature full .-> gw
 ```
 
 | Crate | Owns |
@@ -26,7 +26,7 @@ flowchart LR
 | `vis-providers` | Model wire styles, OAuth, routing and error classes through `Http`. |
 | `vis-store`, `vis-store-sqlite` | The sole durable state port, `Store`, and its native SQLite backend. |
 | `vis-guest-native` | Installed descriptors and `vis-runtime/1` workers. |
-| `vis-inference-native`, `vis-inference-ffi` | Local speech and decisions in `vis`. |
+| `vis-inference`, `vis-inference-ffi` | Local speech and decisions in `vis`. |
 | `vis-gateway` | Native sockets, timers, files and CLI. Builds `vis-micro` and `vis` with `full`. |
 
 ## The core is single-threaded
@@ -49,7 +49,7 @@ Hosts implement traits from `vis-core::ports`. The core makes decisions from the
 | `Guest` | run a block, guest RPC, checkpoints | worker processes |
 | `Files`, `Processes` | session files, shell Tasks | std + jail |
 | `Secrets` | tokens, keychain | files, OS keychain |
-| `Inference` | speech and decision engine operations | `vis-inference-native` or absent |
+| `Inference` | speech and decision engine operations | `vis-inference` or absent |
 
 - A missing port is `None` in `Ports` and gets the contract's unavailable reply.
 - Pass plain `vis-contract` data. Use `async fn` for generic ports and `LocalBoxFuture` for `Rc<dyn Port>`.
@@ -62,7 +62,7 @@ Both editions share handlers. Full loads engines on demand and advertises them o
 | Layer | Owns |
 | --- | --- |
 | Shared | Route and ticket admission, capabilities, PCM framing, controls and public open and close state. |
-| `vis-inference-native` | Pinned model data and digests (`catalog`), graph input and output and shared tokenizer and answer rules (`laya`). |
+| `vis-inference` | Pinned model data and digests (`catalog`), graph input and output and shared tokenizer and answer rules (`laya`). |
 | Host | Expiry and keyed tag checks, media state, ORT or Sherpa sessions, audio devices, downloads and files. |
 
 `vis-core::ports::Inference` handles batch speech, streaming engine updates and decisions. `VoiceMedia` carries live sessions. [Inference setup](inference.md)

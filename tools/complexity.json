@@ -59,7 +59,7 @@
     "loc": 1947,
     "branches": 307
   },
-  "vis-inference-native": {
+  "vis-inference": {
     "files": 20,
     "loc": 5557,
     "branches": 1186

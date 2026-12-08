@@ -86,7 +86,7 @@ impl Lease {
 
 #[derive(Clone)]
 struct Host {
-    port: Rc<vis_inference_native::NativeInference>,
+    port: Rc<vis_inference::NativeInference>,
     turns: NativeTurns,
 }
 
@@ -103,7 +103,7 @@ impl Registry {
         assert!(self.store.set(store).is_ok(), "bind the voice store once");
     }
 
-    pub(super) fn bind(&self, port: Rc<vis_inference_native::NativeInference>, turns: NativeTurns) {
+    pub(super) fn bind(&self, port: Rc<vis_inference::NativeInference>, turns: NativeTurns) {
         self.host.replace(Some(Host { port, turns }));
     }
 

@@ -8,7 +8,7 @@ use vis_core::{
     ports::{LiveUpdate, LiveUpdates},
     voice_pcm,
 };
-use vis_inference_native::NativeInference;
+use vis_inference::NativeInference;
 
 const CREDIT: u32 = 24_000;
 const MAX_SEGMENTS: usize = 8;

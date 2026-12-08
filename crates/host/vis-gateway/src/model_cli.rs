@@ -4,9 +4,9 @@ use vis_core::ports::Precision;
 
 pub(crate) fn execute(path: &[&str], globals: &Globals, args: &Arguments) -> Option<Output> {
     match path {
-        ["speech", "models", "licenses"] => Some(Output::stdout(
-            vis_inference_native::speech_licenses(args.flag("markdown")),
-        )),
+        ["speech", "models", "licenses"] => Some(Output::stdout(vis_inference::speech_licenses(
+            args.flag("markdown"),
+        ))),
         ["decisions", "models", "download"] => Some(
             (|| {
                 let home = Options::new(globals, args)?.home;
@@ -26,8 +26,7 @@ pub(crate) fn execute(path: &[&str], globals: &Globals, args: &Arguments) -> Opt
                 use std::fmt::Write;
                 let training = args.flag("training");
                 let mut out = String::new();
-                for (kind, path) in
-                    vis_inference_native::install_decision(&home, id, precision, training)?
+                for (kind, path) in vis_inference::install_decision(&home, id, precision, training)?
                 {
                     let _ = writeln!(out, "{kind}: {}", path.display());
                 }

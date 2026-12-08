@@ -756,7 +756,7 @@ async fn asr(
 pub(super) async fn run(
     io: impl AsyncRead + AsyncWrite + Unpin,
     lease: Rc<Lease>,
-    port: Rc<vis_inference_native::NativeInference>,
+    port: Rc<vis_inference::NativeInference>,
     gateway: Rc<Gateway>,
     host_turns: NativeTurns,
     store: Rc<NativeStore>,
