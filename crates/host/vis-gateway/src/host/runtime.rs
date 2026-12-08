@@ -1711,9 +1711,9 @@ impl LazyWorker {
             capabilities: None,
         });
         let mut write = policy.read_write;
-        #[cfg(target_os = "macos")]
+        #[cfg(unix)]
         let proxy = egress::start(authority.clone(), self.home.clone()).await?;
-        #[cfg(target_os = "macos")]
+        #[cfg(unix)]
         let launcher: Box<dyn vis_tools::native::Launcher + Send> =
             Box::new(vis_tools_native::PolicyShell {
                 jailed: vis_tools_native::JailedShell {
@@ -1733,7 +1733,7 @@ impl LazyWorker {
                     environment: Box::new(UserEnv),
                 },
             });
-        #[cfg(target_os = "macos")]
+        #[cfg(unix)]
         let shell = Some((launcher, scratch));
         #[cfg(windows)]
         let shell = Some((
@@ -1752,7 +1752,7 @@ impl LazyWorker {
             }) as Box<dyn vis_tools::native::Launcher + Send>,
             scratch,
         ));
-        #[cfg(not(any(target_os = "macos", windows)))]
+        #[cfg(not(any(unix, windows)))]
         let shell = None;
         let has_shell = shell.is_some();
         let bridge = self.callbacks(bindings);
