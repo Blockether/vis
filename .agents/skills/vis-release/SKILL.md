@@ -14,3 +14,4 @@ Do these steps only when the user asks for a release.
 - An app-only rebuild keeps the version and uses the git commit count as the build number.
 - Use `npm run release:ios:store` / `release:android:store` or `npm run release:mobile`, not both. Only `release:mobile` creates `companion-v<version>-build.<N>`. Never create that tag by hand or submit the same build both ways.
 - Write the root `CHANGELOG.md` by hand: each product release commit adds its dated `## [vX.Y.Z] - YYYY-MM-DD` section. CI does not edit it.
+- For a product release that includes TestFlight, start the iOS upload from the release commit. The GitHub tag only builds desktop installers. Verify the internal and external testing states in App Store Connect before reporting availability. See `docs/RELEASE.md#testflight`.

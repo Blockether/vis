@@ -2,6 +2,13 @@
 
 What each TestFlight build changed. Edit before uploading; the release script never rewrites an existing entry.
 
+## 1.1.0 (11848) — 2026-12-08
+<!-- commit: 239bb1d18511b625ec1f799d6b249d9a00ccc7f5 -->
+
+- Open a saved conversation with both code and thinking. Check that the transcript shows both and keeps each code result with its step.
+- Switch models and check the provider name beside the active model.
+- Check message alignment in light and dark themes.
+
 ## 0.2.53 (7852) — 2026-10-20
 <!-- commit: 3c679ff3027d07fdd47c2ea80c69fb754dec1486 -->
 
