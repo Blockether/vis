@@ -1545,11 +1545,12 @@ fn cli_settings_mcp_files_and_print_checks_follow_vis() {
     );
 
     // Toggles are checked against the gateway catalog before the turn.
+    // No retry delays: the failed turn below ends at once and does not wait for the backoff.
     let provider = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     fs::write(
         state.join("config.yml"),
         format!(
-            "providers:\n  - id: local\n    base_url: http://127.0.0.1:{}/v1\n    api_style: openai-compatible-chat\n    models:\n      - name: test\n",
+            "providers:\n  - id: local\n    base_url: http://127.0.0.1:{}/v1\n    api_style: openai-compatible-chat\n    models:\n      - name: test\nrouter:\n  rate_limit:\n    same_provider_delays_ms: []\n",
             provider.local_addr().unwrap().port()
         ),
     )
