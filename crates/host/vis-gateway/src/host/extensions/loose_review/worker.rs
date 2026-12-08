@@ -4,7 +4,9 @@ mod environment;
 mod proxy;
 pub(in crate::host::extensions) use environment::Environment;
 mod shell;
-pub(crate) use proxy::{Gate, Proxy, Verdict, gateway_ports};
+pub(crate) use proxy::Proxy;
+#[cfg(unix)]
+pub(crate) use proxy::{Gate, Verdict, gateway_ports};
 pub(in crate::host::extensions) use shell::{ShellHost, Shells};
 
 use super::*;

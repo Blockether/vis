@@ -138,6 +138,7 @@ impl Proxy {
     }
 
     /// A proxy for a session. Each request reads the live policy of `gate`.
+    #[cfg(unix)]
     pub async fn session(gate: Arc<dyn Gate>) -> io::Result<Self> {
         Self::with_gate(gate, Arc::new(AtomicBool::new(true))).await
     }

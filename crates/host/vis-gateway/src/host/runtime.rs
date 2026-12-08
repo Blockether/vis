@@ -2217,6 +2217,7 @@ fn jailed_path(home: &Path) -> String {
 /// names the proxy, and it keeps the proxy open while the shell lives.
 struct ShellEnv {
     home: PathBuf,
+    #[cfg(not(windows))]
     proxy: Vec<(String, String)>,
     _keep: Option<Arc<dyn std::any::Any + Send + Sync>>,
 }
@@ -2225,6 +2226,7 @@ impl ShellEnv {
     fn new(home: PathBuf) -> Self {
         Self {
             home,
+            #[cfg(not(windows))]
             proxy: Vec::new(),
             _keep: None,
         }
