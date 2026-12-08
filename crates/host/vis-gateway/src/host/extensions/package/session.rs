@@ -1082,11 +1082,19 @@ fn start<'a>(
             .await?;
             let launcher = Arc::new(launcher);
             let descriptor = runtime.descriptor().clone();
-            let peer =
-                PackageRuntime::new(runtime, run.clone(), run, launcher, services, namespace)
-                    .start(descriptor, Role::Extension)
-                    .await
-                    .map_err(|error| io::Error::other(error.message))?;
+            let mut peer =
+                PackageRuntime::new(runtime, run.clone(), run, launcher, services, namespace);
+            // Keep the worker's standard error: it names the cause when the worker stops.
+            if let Some(logs) = vis_home
+                .as_deref()
+                .and_then(crate::host::runtime::worker_log_dir)
+            {
+                peer = peer.with_logs(logs);
+            }
+            let peer = peer
+                .start(descriptor, Role::Extension)
+                .await
+                .map_err(|error| io::Error::other(error.message))?;
             let hello = peer
                 .hello(Hello {
                     protocol_version: PROTOCOL_VERSION,

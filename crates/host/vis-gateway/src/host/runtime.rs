@@ -1233,7 +1233,7 @@ fn format_display_code(source: &str, value: Value) -> Option<String> {
 
 /// A new directory for the output logs and hang evidence of one session worker:
 /// `logs/<UTC date>/runtime-<uuid>` under the Vis home.
-fn worker_log_dir(home: &Path) -> Option<PathBuf> {
+pub(crate) fn worker_log_dir(home: &Path) -> Option<PathBuf> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?
