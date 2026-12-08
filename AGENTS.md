@@ -19,7 +19,9 @@ Only what the code does not tell you.
   `.agents/skills/vis-docs/SKILL.md` before you change it. `apps/vis-docs/` is the public site.
 
 ## Work
-- Commit only when asked to change files. Release or deploy only when asked.
+- Commit only when asked to change files. A feature is done when its checks pass and its commits
+  are pushed straight to `main`. Push without asking again, including changes in sibling repos
+  before pushing their pins. Release or deploy only when asked.
 - A bug someone could see gets a test that fails without the fix. Never edit a snapshot just to pass a test.
 - Commit as the human: `type(scope): summary` under 72 characters, trailer `Vis-Session: <uuid>`,
   no Claude or Anthropic trailers. Stage by path, never `git add -A`. A deleted test that names an
