@@ -102,4 +102,19 @@ describe('composer response controls', () => {
     expect(screen.queryByRole('button', { name: /Reasoning/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Thinking summary/ })).toBeNull();
   });
+
+  // Regression, user report (paraphrased): the background chip no longer fit next to
+  // the model and thinking chips. The model name gives up its room first.
+  it('keeps the background chip whole and lets the model name shrink', () => {
+    render(
+      <ComposerResponseControls
+        controls={{ model: { value: 'anthropic-coding-plan/claude-opus-5-5', title: 'anthropic-coding-plan/claude-opus-5-5', choose: vi.fn() } }}
+        trailing={<span>2 in background</span>}
+      />,
+    );
+    expect(screen.getByText('2 in background').parentElement).toHaveClass('shrink-0');
+    const model = screen.getByRole('button', { name: 'Change provider and model' });
+    expect(model).toHaveClass('min-w-0', 'shrink');
+    expect(within(model).getByText('anthropic-coding-plan/')).toHaveClass('hidden', 'sm:inline');
+  });
 });

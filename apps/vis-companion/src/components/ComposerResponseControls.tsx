@@ -147,6 +147,17 @@ function ReasoningCycle({ control }: { control: CycleControl }) {
   );
 }
 
+/** A phone shows only the model, so the chips beside it keep their room. */
+function ModelName({ value }: { value: string }) {
+  const cut = value.lastIndexOf('/') + 1;
+  return (
+    <span className="truncate">
+      {cut > 0 && <span className="hidden sm:inline">{value.slice(0, cut)}</span>}
+      {value.slice(cut)}
+    </span>
+  );
+}
+
 /** Provider and response knobs that apply to the next submitted turn. */
 export function ComposerResponseControls({
   controls,
@@ -172,7 +183,7 @@ export function ComposerResponseControls({
         aria-label="Change provider and model"
         title={controls.model.title}
       >
-        <span className="truncate">{controls.model.value}</span>
+        <ModelName value={controls.model.value} />
       </Button>
 
       {controls.reasoning && (
@@ -245,7 +256,7 @@ export function ComposerResponseControls({
         </>
       )}
 
-      {trailing && <div className="ml-auto flex min-w-0 shrink items-center empty:hidden">{trailing}</div>}
+      {trailing && <div className="ml-auto flex shrink-0 items-center empty:hidden">{trailing}</div>}
     </div>
   );
 }
