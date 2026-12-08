@@ -12,7 +12,7 @@ native = [
     "dep:rustix",
     "dep:uds_windows",
     "dep:vis-engine",
-    "dep:vis-guest-native",
+    "vis-guest/native",
     "dep:vis-jail-native",
     "dep:vis-policy",
     "dep:windows-sys",
@@ -30,7 +30,6 @@ vis-guest = { path = "../../guest/vis-guest" }
 # The Blockether fork of FFF at tag v0.11.0-blockether.15. docs/deps/vis-tools.md tells why.
 fff-search = { git = "https://github.com/Blockether/fff", rev = "f07f4d8f66f3840ab74611f6210a975844138cec", default-features = false, features = ["ripgrep"], optional = true }
 vis-engine = { path = "../../core/vis-engine", optional = true }
-vis-guest-native = { path = "../../guest/vis-guest-native", optional = true }
 vis-jail-native = { path = "../../guest/vis-jail-native", optional = true }
 vis-policy = { path = "../../core/vis-policy", optional = true }
 

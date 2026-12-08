@@ -56,7 +56,7 @@ pub(crate) fn resolve(
                 "not an environment variable name.",
             ));
         }
-        if vis_guest_native::blocked_env(key.as_bytes()) {
+        if vis_guest::native::blocked_env(key.as_bytes()) {
             return Err(refuse(
                 key,
                 "runs code before the process jail. No call may set it.",

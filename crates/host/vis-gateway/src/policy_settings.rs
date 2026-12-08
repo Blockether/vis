@@ -757,7 +757,7 @@ mod tests {
             jail,
             {
                 let profile = profile.clone();
-                move |_: &vis_guest_native::LaunchPurpose| Ok(profile.clone())
+                move |_: &vis_guest::native::LaunchPurpose| Ok(profile.clone())
             },
             dir.to_owned(),
             dir.to_owned(),

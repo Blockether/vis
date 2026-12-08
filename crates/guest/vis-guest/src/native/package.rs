@@ -1,19 +1,19 @@
 //! Find installed runtime packages. Manifests request resources, not authority.
 
-use crate::{PackageEnvironment, PackageSha256, Target, review::portable_sha256};
+use crate::native::{PackageEnvironment, PackageSha256, Target, review::portable_sha256};
+use crate::runtime::{
+    Descriptor,
+    package::{
+        Commands, DescriptorError, MAX_DESCRIPTOR_BYTES, PackageOperation as Operation,
+        parse_descriptor, valid_id,
+    },
+};
 use std::{
     ffi::OsString,
     fs::{self, File, OpenOptions},
     io::{self, Read},
     path::{Component, Path, PathBuf},
     process::Command,
-};
-use vis_guest::runtime::{
-    Descriptor,
-    package::{
-        Commands, DescriptorError, MAX_DESCRIPTOR_BYTES, PackageOperation as Operation,
-        parse_descriptor, valid_id,
-    },
 };
 
 pub(crate) const NAME: &str = "vis-runtime.json";
@@ -51,7 +51,7 @@ pub struct Package {
     pub(crate) manifest_sha256: String,
     pub(crate) sha256: PackageSha256,
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-    pub(crate) verified: std::sync::Arc<crate::review::Cache>,
+    pub(crate) verified: std::sync::Arc<crate::native::review::Cache>,
 }
 
 impl Package {

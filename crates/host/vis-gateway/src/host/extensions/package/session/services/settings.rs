@@ -11,7 +11,7 @@ use vis_config::{
     settings::{Layer, ToggleRow},
 };
 use vis_core::{Gateway, store::SettingOwner};
-use vis_guest_native::HostFailure;
+use vis_guest::native::HostFailure;
 
 pub(in super::super) struct Settings {
     root: String,

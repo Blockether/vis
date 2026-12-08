@@ -1,4 +1,4 @@
-use crate::{
+use crate::native::{
     Error, Result,
     net::{UnixListener, UnixStream},
 };

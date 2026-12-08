@@ -16,13 +16,13 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vis_guest::native::{
+    CallbackCancel, HostCalls, HostFailure, HostRequest, LaunchPurpose, LaunchStdio, Launcher,
+    Package, PackageRuntime, StopScope, Target, WorkerProcess,
+};
 use vis_guest::{
     CallId, HostResult, Namespace,
     runtime::{self, Operation, Role, Runtime, ToolBinding},
-};
-use vis_guest_native::{
-    CallbackCancel, HostCalls, HostFailure, HostRequest, LaunchPurpose, LaunchStdio, Launcher,
-    Package, PackageRuntime, StopScope, Target, WorkerProcess,
 };
 
 struct Temp(PathBuf);

@@ -13,9 +13,9 @@ use tokio::sync::{mpsc, oneshot};
 use vis_core::{
     ApiError, Gateway, agents, council, extensions::client::Binding, store::SettingOwner,
 };
+use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 use vis_guest::runtime::ToolBinding;
 use vis_guest::{HostArguments, HostResult};
-use vis_guest_native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 
 const TASK: &str = "council:";
 const GOAL: &str = "update_goal";
@@ -83,7 +83,7 @@ pub(super) fn reserved(name: &str) -> bool {
         GOAL,
         PACKAGE_FOLD,
         PACKAGE_MCP_CALL,
-        vis_guest_native::SESSION_ASK_FORM,
+        vis_guest::native::SESSION_ASK_FORM,
     ]
     .iter()
     .chain(CALLS.iter().map(|(call, _)| call))

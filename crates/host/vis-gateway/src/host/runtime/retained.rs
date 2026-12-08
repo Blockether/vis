@@ -17,8 +17,8 @@ use std::{
     time::Duration,
 };
 use tokio::time::Instant;
+use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 use vis_guest::{HostResult, runtime::ToolBinding};
-use vis_guest_native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 
 const DEFAULT_TTL_MS: i64 = 30_000;
 const DEFAULT_REAPER_MS: u64 = 1_000;

@@ -14,7 +14,7 @@ flowchart LR
   core --> gw[vis-gateway: vis-micro, vis]
   port[vis-store] --> gw
   sqlite[vis-store-sqlite] --> port
-  guest[vis-guest-native] --> gw
+  guest[vis-guest] --> gw
   native_inference[vis-inference] -. feature full .-> gw
 ```
 
@@ -25,7 +25,7 @@ flowchart LR
 | `vis-core` | Gateway behavior from request to response or event stream. |
 | `vis-providers` | Model wire styles, OAuth, routing and error classes through `Http`. |
 | `vis-store`, `vis-store-sqlite` | The sole durable state port, `Store`, and its native SQLite backend. |
-| `vis-guest-native` | Installed descriptors and `vis-runtime/1` workers. |
+| `vis-guest` | Worker frames. With `native`: installed descriptors and `vis-runtime/1` workers. |
 | `vis-inference`, `vis-inference-ffi` | Local speech and decisions in `vis`. |
 | `vis-gateway` | Native sockets, timers, files and CLI. Builds `vis-micro` and `vis` with `full`. |
 

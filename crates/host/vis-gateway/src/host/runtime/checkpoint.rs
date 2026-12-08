@@ -19,10 +19,10 @@ use std::{
 };
 use vis_codec::etag::Sha256Hex;
 use vis_core::ports::Random;
+use vis_guest::native::transfer;
 use vis_guest::runtime::{
     CHUNKED_SESSION, Capabilities, FRAME_BYTES, Restore, RuntimeWorker, STATE_BYTES, StateFormat,
 };
-use vis_guest_native::transfer;
 
 #[derive(Debug)]
 pub(super) struct Unimported;

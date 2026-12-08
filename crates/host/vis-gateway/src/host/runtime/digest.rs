@@ -2,7 +2,7 @@
 
 use ring::digest::{Context, SHA256};
 use std::{fmt::Write, io};
-use vis_guest_native::PackageDigestInput;
+use vis_guest::native::PackageDigestInput;
 
 pub(super) fn sha256(input: PackageDigestInput<'_>) -> io::Result<String> {
     let mut hash = Context::new(&SHA256);

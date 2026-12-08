@@ -29,11 +29,11 @@ mod mac {
         queue::{Admission, Event, Previews, RoutePick, SessionQueue, validate_submission},
         transcript::{text_message, trace_wire},
     };
+    use vis_guest::native::{Package, PackageRuntime, Target};
     use vis_guest::{
         Namespace,
         runtime::{self, Operation},
     };
-    use vis_guest_native::{Package, PackageRuntime, Target};
     use vis_jail_native::{
         Jail,
         files::{Authority, Identity},
@@ -516,7 +516,7 @@ mod mac {
         }))
         .unwrap();
         tools.use_package(caps);
-        let mut add = vis_guest_native::file_bindings();
+        let mut add = vis_guest::native::file_bindings();
         add.extend(vis_tools::Tools::session_shell_bindings());
         wait(tools.worker().request(Operation::BindTools {
             add,

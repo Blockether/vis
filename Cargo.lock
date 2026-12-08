@@ -4805,7 +4805,6 @@ dependencies = [
  "vis-engine",
  "vis-events",
  "vis-guest",
- "vis-guest-native",
  "vis-inference",
  "vis-jail-native",
  "vis-mcp",
@@ -4824,22 +4823,12 @@ dependencies = [
 name = "vis-guest"
 version = "1.0.0-dev"
 dependencies = [
- "serde",
- "serde_json",
- "vis-testkit",
-]
-
-[[package]]
-name = "vis-guest-native"
-version = "1.0.0-dev"
-dependencies = [
  "libc",
  "rustix",
  "serde",
  "serde_json",
  "uds_windows",
  "vis-codec",
- "vis-guest",
  "vis-testkit",
  "windows-sys 0.61.2",
 ]
@@ -4876,7 +4865,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "vis-guest",
- "vis-guest-native",
  "vis-policy",
  "vis-testkit",
  "windows-sys 0.61.2",
@@ -5007,7 +4995,6 @@ dependencies = [
  "vis-core",
  "vis-engine",
  "vis-guest",
- "vis-guest-native",
  "vis-jail-native",
  "vis-policy",
  "vis-providers",

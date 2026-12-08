@@ -12,8 +12,8 @@ use vis_core::{
     ApiError, Gateway,
     views::{ExtensionViewBinding, Owner},
 };
+use vis_guest::native::{CallbackCancel, HostFailure};
 use vis_guest::{CallId, HostResult};
-use vis_guest_native::{CallbackCancel, HostFailure};
 
 #[derive(Clone, Copy)]
 pub(super) enum Door {

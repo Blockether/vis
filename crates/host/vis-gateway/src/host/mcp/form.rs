@@ -4,7 +4,7 @@ use serde_json::{Map, Value, json};
 use std::{fmt::Write as _, path::Path, rc::Weak};
 use tokio::sync::oneshot;
 use vis_core::{Gateway, mcp::CallInput, services::ApiFuture, views::Owner};
-use vis_guest_native::CallbackCancel;
+use vis_guest::native::CallbackCancel;
 
 pub(in crate::host) struct FormContext<'a> {
     pub gateway: Weak<Gateway>,

@@ -17,7 +17,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vis_guest_native::{
+use vis_guest::native::{
     CommandPaths, LaunchPurpose, LaunchStdio, Package, PackageEnvironment, PackageOperation,
     StopScope, WorkerProcess,
 };
@@ -586,7 +586,7 @@ pub fn policy_launcher(
     }
 }
 
-impl vis_guest_native::Launcher for WorkerLauncher {
+impl vis_guest::native::Launcher for WorkerLauncher {
     fn spawn(
         &self,
         command: Command,
@@ -1087,7 +1087,7 @@ mod tests {
             stderr: None,
         };
         let mut child =
-            vis_guest_native::Launcher::spawn(&launcher, command, LaunchPurpose::Version, stdio)
+            vis_guest::native::Launcher::spawn(&launcher, command, LaunchPurpose::Version, stdio)
                 .unwrap();
         assert!(child.wait().unwrap().success());
         let out = fs::read_to_string(&log).unwrap();
@@ -1104,7 +1104,7 @@ mod tests {
         let launcher = worker_launcher(root.join("none"), off_scope(&root), Arc::new(Off), vec![]);
         let mut command = cmd();
         command.args(["/d", "/c", "ping -n 120 127.0.0.1 >nul"]);
-        let mut child = vis_guest_native::Launcher::spawn(
+        let mut child = vis_guest::native::Launcher::spawn(
             &launcher,
             command,
             LaunchPurpose::Version,

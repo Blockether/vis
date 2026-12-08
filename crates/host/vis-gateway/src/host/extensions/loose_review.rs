@@ -325,7 +325,7 @@ pub(super) fn program_name(name: &str) -> bool {
 fn env_name(name: &str) -> bool {
     let key = name.to_ascii_uppercase();
     !key.starts_with("VIS_")
-        && !vis_guest_native::blocked_env(key.as_bytes())
+        && !vis_guest::native::blocked_env(key.as_bytes())
         && !matches!(
             key.as_str(),
             "PATH"

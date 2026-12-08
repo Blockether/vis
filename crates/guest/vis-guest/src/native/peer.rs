@@ -1,11 +1,11 @@
 //! Host callbacks admitted by the package peer.
 
+use crate::{CallId, FrameId, HostArguments, HostResult, Namespace};
 use serde_json::Value;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use vis_guest::{CallId, FrameId, HostArguments, HostResult, Namespace};
 
 #[derive(Clone, Debug)]
 pub struct CallbackCancel(Arc<AtomicBool>);

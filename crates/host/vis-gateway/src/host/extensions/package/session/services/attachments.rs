@@ -11,8 +11,8 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+use vis_guest::native::{CallbackCancel, HostFailure, HostRequest};
 use vis_guest::{HostArguments, HostResult};
-use vis_guest_native::{CallbackCancel, HostFailure, HostRequest};
 use vis_policy::{Access, Policy};
 use vis_tools::native::{FileAuthority, Scope};
 use vis_tools::{Caller, Tools, native::NativeFiles};

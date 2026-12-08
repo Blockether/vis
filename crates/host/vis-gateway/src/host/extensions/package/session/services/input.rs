@@ -13,7 +13,7 @@ use vis_core::{
     views::{InputDelivery, Owner, WorkerReceipt},
 };
 use vis_guest::CallId;
-use vis_guest_native::CallbackCancel;
+use vis_guest::native::CallbackCancel;
 
 struct Owned {
     call: Option<CallId>,

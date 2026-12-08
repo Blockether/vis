@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
-use vis_guest_native::{
+use vis_guest::native::{
     CommandKind, CommandPaths, Package, PackageOperation, Target, discover_installed,
 };
 use vis_testkit::{load_fixture, validate_root_schema};
@@ -258,7 +258,7 @@ Keep this text in the manifest."
 fn review_and_pin_reads_the_package_once_and_verify_reads_it_again() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use vis_codec::etag::Sha256Hex;
-    use vis_guest_native::PackageDigestInput;
+    use vis_guest::native::PackageDigestInput;
 
     static HASHES: AtomicUsize = AtomicUsize::new(0);
     fn sha256(input: PackageDigestInput<'_>) -> std::io::Result<String> {

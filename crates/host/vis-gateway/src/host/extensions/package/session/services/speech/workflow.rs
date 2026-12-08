@@ -7,7 +7,7 @@ use tokio::time::{Instant, sleep, timeout, timeout_at};
 use vis_codec::storage::{base64_decode, base64_encode};
 use vis_core::{Body, Gateway, Request, Response};
 use vis_guest::HostResult;
-use vis_guest_native::CallbackCancel;
+use vis_guest::native::CallbackCancel;
 
 type Result<T> = std::result::Result<T, Failure>;
 

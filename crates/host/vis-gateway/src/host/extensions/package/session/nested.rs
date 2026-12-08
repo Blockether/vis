@@ -9,7 +9,7 @@ use std::{
 use tokio::sync::{mpsc, oneshot};
 use vis_core::ApiError;
 use vis_guest::HostResult;
-use vis_guest_native::{CallbackCancel, HostFailure};
+use vis_guest::native::{CallbackCancel, HostFailure};
 
 const MAX_DEPTH: usize = 16;
 type Chain = Vec<(usize, CallId)>;

@@ -3,11 +3,11 @@
 use super::*;
 use std::sync::mpsc;
 use tokio::sync::oneshot;
+use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 use vis_guest::{
     HostResult,
     runtime::{Eval, Hello, Runtime},
 };
-use vis_guest_native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 
 #[test]
 fn startup_deadline_is_visible_in_the_tool_result() {

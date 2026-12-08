@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::rc::Weak;
 use vis_core::{ApiError, Gateway, views::Owner};
 use vis_guest::HostArguments;
-use vis_guest_native::{CallbackCancel, SESSION_ASK_FORM};
+use vis_guest::native::{CallbackCancel, SESSION_ASK_FORM};
 
 pub(super) use vis_guest::runtime::services::input_binding as binding;
 

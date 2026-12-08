@@ -2,11 +2,21 @@
 
 mod evidence;
 
-use crate::{
+use crate::native::{
     CallbackCancel, Error, HostCalls, HostRequest, LaunchPurpose, LaunchStdio, Launcher, Package,
     net::{UnixListener, UnixStream},
     package::{CommandKind, CommandPaths},
     process::{PrivateDir, Process},
+};
+use crate::{
+    CallId, FrameId, HostArguments, HostResult, Namespace,
+    codec::{Decoder, Framing, encode},
+    runtime::{
+        BindOrigin, Bound, CALL_OWNED_BUS, Call, CallKind, Capabilities, DISCOVER, DISCOVER_BYTES,
+        Descriptor, EVAL_PARK, FRAME_BYTES, Fault, GATEWAY_STREAM, Operation, PARK_BUDGET_MS,
+        PROTOCOL_VERSION, ParkAck, ParkBudget, Reply, Request, Role, Runtime, RuntimeFuture,
+        RuntimeWorker, STACK_DIAGNOSTICS, StackSample, ToolBinding, VIEW_EVENTS, discovery_entry,
+    },
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -26,16 +36,6 @@ use std::{
     task::{Poll, Waker},
     thread,
     time::{Duration, Instant},
-};
-use vis_guest::{
-    CallId, FrameId, HostArguments, HostResult, Namespace,
-    codec::{Decoder, Framing, encode},
-    runtime::{
-        BindOrigin, Bound, CALL_OWNED_BUS, Call, CallKind, Capabilities, DISCOVER, DISCOVER_BYTES,
-        Descriptor, EVAL_PARK, FRAME_BYTES, Fault, GATEWAY_STREAM, Operation, PARK_BUDGET_MS,
-        PROTOCOL_VERSION, ParkAck, ParkBudget, Reply, Request, Role, Runtime, RuntimeFuture,
-        RuntimeWorker, STACK_DIAGNOSTICS, StackSample, ToolBinding, VIEW_EVENTS, discovery_entry,
-    },
 };
 
 const MAX_OUTPUT: usize = 8 * 1024 * 1024;
@@ -957,7 +957,7 @@ impl Live {
         &self,
         host_request: HostRequest,
         cancel: &CallbackCancel,
-    ) -> Result<Result<HostResult, crate::HostFailure>, Fault> {
+    ) -> Result<Result<HostResult, crate::native::HostFailure>, Fault> {
         let block = host_request.active_block.clone();
         let supported = self
             .state
@@ -1337,9 +1337,9 @@ fn io_fault(error: io::Error) -> Fault {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtime::{EVAL_PARK, Eval, Hello, ParkBudget};
     use serde_json::json;
     use std::io::{BufRead, BufReader};
-    use vis_guest::runtime::{EVAL_PARK, Eval, Hello, ParkBudget};
 
     #[derive(Debug)]
     struct Host(mpsc::Sender<String>, bool);
@@ -1356,8 +1356,8 @@ mod tests {
             &self,
             _: HostRequest,
             _: CallbackCancel,
-        ) -> Result<HostResult, crate::HostFailure> {
-            Err(crate::HostFailure)
+        ) -> Result<HostResult, crate::native::HostFailure> {
+            Err(crate::native::HostFailure)
         }
     }
 
@@ -1374,7 +1374,7 @@ mod tests {
             &self,
             req: HostRequest,
             _: CallbackCancel,
-        ) -> Result<HostResult, crate::HostFailure> {
+        ) -> Result<HostResult, crate::native::HostFailure> {
             let args = req.arguments;
             assert_eq!(req.caller.0, "session-scope");
             let block = req.active_block.0;
@@ -1630,7 +1630,7 @@ mod tests {
 
     #[test]
     fn extension_hello_and_bind_have_a_startup_budget() {
-        use vis_guest::runtime::Bind;
+        use crate::runtime::Bind;
         let (live, mut guest, _) = socket_pair_for(Role::Extension);
         let before = Instant::now();
         let (_, _, answer, deadline) = live
@@ -1670,7 +1670,7 @@ mod tests {
 
     #[test]
     fn extension_binds_before_call_and_uses_only_admitted_services() {
-        use vis_guest::runtime::{Bind, Call, CallKind};
+        use crate::runtime::{Bind, Call, CallKind};
         let (live, mut guest, callbacks) = socket_pair_for(Role::Extension);
         handshake(&live, &mut guest);
         let bind = Operation::Bind(Bind {
@@ -1745,7 +1745,7 @@ mod tests {
         let call = Call {
             call: CallId("child".into()),
             target: "test".into(),
-            kind: vis_guest::runtime::CallKind::Tool,
+            kind: crate::runtime::CallKind::Tool,
             arguments: Default::default(),
             context: Default::default(),
         };
@@ -1785,7 +1785,7 @@ mod tests {
 
     #[test]
     fn extension_call_cleans_streams_on_result_cancel_and_disconnect() {
-        use vis_guest::runtime::{Bind, Call, CallKind};
+        use crate::runtime::{Bind, Call, CallKind};
         for capability in [Some(CALL_OWNED_BUS), Some(GATEWAY_STREAM), None] {
             let owns_calls = capability.is_some();
             let (send, close) = mpsc::channel();
@@ -1922,7 +1922,7 @@ mod tests {
 
     #[test]
     fn package_input_shares_a_park_until_the_last_answer() {
-        use crate::SESSION_ASK_FORM;
+        use crate::native::SESSION_ASK_FORM;
 
         struct Input {
             entered: mpsc::Sender<u64>,
@@ -1937,7 +1937,7 @@ mod tests {
                 &self,
                 request: HostRequest,
                 _: CallbackCancel,
-            ) -> Result<HostResult, crate::HostFailure> {
+            ) -> Result<HostResult, crate::native::HostFailure> {
                 let id = request.id.get();
                 self.entered.send(id).unwrap();
                 self.answers[id as usize - 1]

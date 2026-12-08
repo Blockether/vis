@@ -1,6 +1,6 @@
 use crate::native::Scope;
 use std::{io, path::PathBuf, sync::Arc};
-use vis_guest_native::LaunchPurpose;
+use vis_guest::native::LaunchPurpose;
 use vis_jail_native::{Jail, Launcher, files::Authority};
 use vis_policy::{Egress, WorkerPaths};
 
@@ -65,7 +65,7 @@ use std::{
     path::Path,
     process::{Command, ExitStatus},
 };
-use vis_guest_native::{StopScope, WorkerProcess};
+use vis_guest::native::{StopScope, WorkerProcess};
 
 /// The host supplies the exact Unix endpoints approved for this session.
 /// A request cannot add a write root or grant access to an arbitrary socket.

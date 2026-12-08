@@ -1,12 +1,12 @@
 //! Map package service payloads to the existing host tool dispatcher.
 
-use serde_json::{Value, json};
-use vis_guest::runtime::{
+use crate::runtime::{
     Object,
     services::{FILES, SESSION_GREP},
 };
+use serde_json::{Value, json};
 
-pub use vis_guest::runtime::services::{SESSION_ASK_FORM, file_bindings};
+pub use crate::runtime::services::{SESSION_ASK_FORM, file_bindings};
 
 /// The facts of the session first, then the target or the pattern.
 fn discovery(name: &str, payload: &mut Object) -> Vec<Value> {

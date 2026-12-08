@@ -17,13 +17,13 @@ use std::{
 };
 use vis_cli::Output;
 #[cfg(windows)]
+use vis_guest::native::WorkerProcess;
+use vis_guest::native::{CommandPaths, Package, StopScope, Target};
+#[cfg(unix)]
+use vis_guest::native::{LaunchPurpose, LaunchStdio};
+#[cfg(windows)]
 use vis_guest::runtime::package::CliGrants;
 use vis_guest::runtime::package::{CliCwd, CliNetworkGrant};
-#[cfg(windows)]
-use vis_guest_native::WorkerProcess;
-use vis_guest_native::{CommandPaths, Package, StopScope, Target};
-#[cfg(unix)]
-use vis_guest_native::{LaunchPurpose, LaunchStdio};
 #[cfg(unix)]
 use vis_jail_native::{Jail, Launcher};
 #[cfg(windows)]
@@ -251,7 +251,7 @@ pub(crate) fn run(home: &Path, args: &[String]) -> io::Result<Output> {
             }
         }
         for name in grants.env.iter().flatten() {
-            if vis_guest_native::requestable_cli_env(name)
+            if vis_guest::native::requestable_cli_env(name)
                 && let Some(value) = env::var_os(name)
             {
                 command.env(name, value);
@@ -383,7 +383,7 @@ fn run_windows(
             .env("VIS_HOME", &scratch)
             .env("TMPDIR", &scratch);
         for name in grants.env.iter().flatten() {
-            if vis_guest_native::requestable_cli_env(name)
+            if vis_guest::native::requestable_cli_env(name)
                 && let Some(value) = env::var_os(name)
             {
                 command.env(name, value);

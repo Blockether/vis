@@ -263,7 +263,7 @@ mod watch {
 
 #[cfg(test)]
 mod tests {
-    use crate::{
+    use crate::native::{
         PackageDigestInput, Target, package::NAME, process::PrivateDir, review::portable_sha256,
     };
     use std::{
@@ -289,7 +289,7 @@ mod tests {
         let descriptor = &load_fixture("runtime-package")["valid"]["An extension role with terminal grants"]
             ["value"];
         fs::write(root.join(NAME), serde_json::to_vec(descriptor).unwrap()).unwrap();
-        let package = crate::Package::read_at(&root, Target::LinuxArm64)
+        let package = crate::native::Package::read_at(&root, Target::LinuxArm64)
             .unwrap()
             .with_sha256(count);
         let digest = package.review_and_pin(&store).unwrap();

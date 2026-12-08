@@ -26,6 +26,7 @@ use vis_engine::{
     driver::{self, Invocation, Run},
     transcript::ToolResult,
 };
+use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 use vis_guest::{
     CallId, HostResult,
     runtime::{
@@ -33,7 +34,6 @@ use vis_guest::{
         Fault, Object, Problem, Role, Runtime, RuntimeWorker, SOURCE_BYTES, SourceInput,
     },
 };
-use vis_guest_native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 use vis_jail_native::files::Authority;
 
 pub type RuntimeFactory = Box<dyn FnOnce(Arc<dyn HostCalls>) -> Box<dyn Runtime>>;
@@ -477,7 +477,8 @@ impl Session {
             });
         }
         let source_ref =
-            vis_guest_native::transfer::upload_source(self.worker(), capabilities, &source).await?;
+            vis_guest::native::transfer::upload_source(self.worker(), capabilities, &source)
+                .await?;
         Ok(SourceInput::Transfer { source_ref })
     }
 
@@ -527,7 +528,7 @@ impl Session {
                 ));
             }
             if let Some(seal) = check.source_ref {
-                source = vis_guest_native::transfer::read_source(self.worker(), cap, seal).await?;
+                source = vis_guest::native::transfer::read_source(self.worker(), cap, seal).await?;
             } else if let Some(replacement) = check.source {
                 source = replacement;
             }

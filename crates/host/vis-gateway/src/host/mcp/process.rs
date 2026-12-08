@@ -15,7 +15,7 @@ use vis_core::{
     mcp::{Definition, fault},
     services::ApiFuture,
 };
-use vis_guest_native::WorkerProcess;
+use vis_guest::native::WorkerProcess;
 use vis_jail_native::{Launcher, ProcessPipe, blocked_env, files::Authority};
 use vis_mcp::stdio::{self, ChildPipe};
 use vis_policy::Egress;
@@ -180,7 +180,7 @@ fn spawn(
     let command = command(executable, cwd, &scratch.0, &scratch.0, None, spec)?;
     let launcher = Launcher::new(
         jail,
-        |_: &vis_guest_native::LaunchPurpose| {
+        |_: &vis_guest::native::LaunchPurpose| {
             Err(io::Error::other("MCP uses the admitted process profile."))
         },
         scope.home,

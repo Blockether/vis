@@ -3,7 +3,7 @@
 use super::*;
 use std::sync::Arc;
 use vis_guest::HostArguments;
-use vis_guest_native::Target;
+use vis_guest::native::Target;
 
 #[test]
 fn a_runtime_uses_its_declared_regular_entry_only() {

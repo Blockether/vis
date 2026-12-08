@@ -5,13 +5,13 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+use vis_guest::native::{
+    CallbackCancel, HostCalls, HostFailure, HostRequest, LaunchPurpose, Package, PackageRuntime,
+    Target,
+};
 use vis_guest::{
     HostResult, Namespace,
     runtime::{self, Role, Runtime},
-};
-use vis_guest_native::{
-    CallbackCancel, HostCalls, HostFailure, HostRequest, LaunchPurpose, Package, PackageRuntime,
-    Target,
 };
 use vis_jail_native::{Jail, Launcher};
 use vis_policy::{Profile, WorkerPaths};

@@ -1,5 +1,5 @@
 use super::*;
-use vis_guest_native::{Target, discover_installed};
+use vis_guest::native::{Target, discover_installed};
 
 fn path(name: &str) -> PathBuf {
     PathBuf::from(env::var_os(name).unwrap_or_else(|| panic!("Set {name}.")))

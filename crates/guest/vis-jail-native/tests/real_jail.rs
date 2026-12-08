@@ -15,15 +15,15 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+#[cfg(target_os = "macos")]
+use vis_guest::native::StopScope;
+use vis_guest::native::{
+    CallbackCancel, HostCalls, HostFailure, HostRequest, LaunchPurpose, LaunchStdio, Launcher as _,
+    Package, PackageRuntime, Target,
+};
 use vis_guest::{
     HostResult, Namespace,
     runtime::{self, Role, Runtime},
-};
-#[cfg(target_os = "macos")]
-use vis_guest_native::StopScope;
-use vis_guest_native::{
-    CallbackCancel, HostCalls, HostFailure, HostRequest, LaunchPurpose, LaunchStdio, Launcher as _,
-    Package, PackageRuntime, Target,
 };
 use vis_jail_native::{Jail, Launcher};
 use vis_policy::{Profile, Rule, WorkerPaths};
@@ -546,7 +546,7 @@ fn linux_jail_enforces_path_masks_and_network() {
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_jail_stops_a_confined_tree() {
-    use vis_guest_native::StopScope;
+    use vis_guest::native::StopScope;
 
     let temp = Temp::new();
     let root = &temp.0;
@@ -594,7 +594,7 @@ fn linux_jail_stops_a_confined_tree() {
 )]
 fn confined_package_tool_runs_one_request_and_limits_its_reply() {
     use std::os::unix::fs::PermissionsExt;
-    use vis_guest_native::{CommandPaths, Package, PackageEnvironment, PackageOperation, Target};
+    use vis_guest::native::{CommandPaths, Package, PackageEnvironment, PackageOperation, Target};
     use vis_jail_native::PackageTool;
 
     let temp = Temp::new();

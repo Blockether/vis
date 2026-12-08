@@ -11,12 +11,12 @@ use crate::host::extensions::loose_review::{self, worker};
 use crate::server::Canonical;
 use std::{cell::RefCell, collections::VecDeque};
 use vis_codec::etag::sha256_hex;
+use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 use vis_guest::{
     HostResult,
     runtime::Capabilities,
     runtime::{DISCOVER, Discover, PROTOCOL_VERSION},
 };
-use vis_guest_native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 
 #[derive(Clone, PartialEq, Eq)]
 struct Identity {

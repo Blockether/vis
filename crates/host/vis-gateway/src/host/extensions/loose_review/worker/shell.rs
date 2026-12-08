@@ -15,7 +15,7 @@ use std::{
     time::Instant,
 };
 use vis_core::{ApiError, services::BashCall};
-use vis_guest_native::{CallbackCancel, StopScope, WorkerProcess};
+use vis_guest::native::{CallbackCancel, StopScope, WorkerProcess};
 #[cfg(unix)]
 use vis_jail_native::Jail;
 use vis_jail_native::files::{Authority, Identity};

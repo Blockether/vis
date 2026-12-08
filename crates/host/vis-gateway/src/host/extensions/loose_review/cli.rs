@@ -4,7 +4,7 @@ use super::*;
 use crate::server::Canonical;
 use std::fmt::Write;
 use vis_cli::Arguments;
-use vis_guest_native::{Package, discover_installed};
+use vis_guest::native::{Package, discover_installed};
 
 fn current(packages: &[Package], identity: &Identity) -> bool {
     packages

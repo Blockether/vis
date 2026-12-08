@@ -57,11 +57,11 @@ use vis_engine::{
     prompt,
     transcript::ToolResult,
 };
+use vis_guest::native::{Package, PackageRuntime, Target, discover_installed, file_bindings};
 use vis_guest::{
     Namespace,
     runtime::{self, Descriptor, Object, Operation, Role, StateFormat, package},
 };
-use vis_guest_native::{Package, PackageRuntime, Target, discover_installed, file_bindings};
 use vis_jail_native::files::{Authority, Identity};
 #[cfg(unix)]
 use vis_jail_native::{Jail, Launcher};
@@ -74,7 +74,7 @@ use vis_policy::{Access, Policy, Rule};
 use vis_providers::{canonical::ToolDefinition, ports::LocalFuture};
 use vis_tools::native::{RuntimeFactory, Scope, Session, ToolPorts};
 #[cfg(target_os = "linux")]
-use {vis_guest_native::LaunchPurpose, vis_policy::WorkerPaths};
+use {vis_guest::native::LaunchPurpose, vis_policy::WorkerPaths};
 
 use crate::store::{
     NativeStore,
@@ -1531,7 +1531,7 @@ impl LazyWorker {
     fn callbacks(
         &self,
         bindings: super::callbacks::Bindings,
-    ) -> Arc<dyn vis_guest_native::HostCalls> {
+    ) -> Arc<dyn vis_guest::native::HostCalls> {
         super::callbacks::start(
             self.gateway.clone(),
             self.facts.session.id.clone(),
@@ -2772,7 +2772,7 @@ mod named_roots_tests {
 mod admit_pin_tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use vis_guest_native::{PackageDigestInput, Target};
+    use vis_guest::native::{PackageDigestInput, Target};
 
     static HASHES: AtomicUsize = AtomicUsize::new(0);
 

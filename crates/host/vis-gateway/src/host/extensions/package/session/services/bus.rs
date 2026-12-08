@@ -17,8 +17,8 @@ use vis_core::{
     events::ExtensionSignalOwner,
     services::{BashCall, ExtensionShell},
 };
+use vis_guest::native::{CallbackCancel, HostFailure};
 use vis_guest::{CallId, HostResult};
-use vis_guest_native::{CallbackCancel, HostFailure};
 
 #[derive(Clone, Copy)]
 pub(super) enum Door {

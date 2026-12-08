@@ -1,17 +1,47 @@
 [package]
 name = "vis-guest"
-description = "Vis guest runtime wire and block results. No I/O."
+description = "Vis guest runtime wire and block results with optional native package hosting."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+native = ["dep:libc", "dep:rustix", "dep:uds_windows", "dep:vis-codec", "dep:windows-sys"]
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+vis-codec = { path = "../../core/vis-codec", optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", optional = true }
+
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+rustix = { version = "1", features = ["fs"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+uds_windows = { version = "1", optional = true }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Threading"], optional = true }
 
 [dev-dependencies]
 vis-testkit = { path = "../../test/vis-testkit" }
+
+[[test]]
+name = "installed"
+required-features = ["native"]
+
+[[test]]
+name = "real_worker"
+required-features = ["native"]
+
+[[test]]
+name = "transfer"
+required-features = ["native"]
+
+[[test]]
+name = "windows_transport"
+required-features = ["native"]
 
 [lints]
 workspace = true

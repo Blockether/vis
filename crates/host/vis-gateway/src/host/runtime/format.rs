@@ -2,8 +2,8 @@
 
 use super::*;
 use vis_guest::HostResult;
+use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 use vis_guest::runtime::{Capabilities, Hello, Runtime, RuntimeWorker};
-use vis_guest_native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 
 struct NoCalls;
 impl HostCalls for NoCalls {

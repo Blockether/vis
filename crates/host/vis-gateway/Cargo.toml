@@ -58,8 +58,7 @@ vis-jail-native = { path = "../../guest/vis-jail-native" }
 vis-policy = { path = "../../core/vis-policy" }
 
 [target.'cfg(all(any(target_os = "macos", target_os = "linux"), any(target_arch = "aarch64", target_arch = "x86_64")))'.dependencies]
-vis-guest = { path = "../../guest/vis-guest" }
-vis-guest-native = { path = "../../guest/vis-guest-native" }
+vis-guest = { path = "../../guest/vis-guest", features = ["native"] }
 vis-tools = { path = "../../tools/vis-tools", features = ["native"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -67,8 +66,7 @@ vis-jail-native = { path = "../../guest/vis-jail-native" }
 vis-policy = { path = "../../core/vis-policy" }
 
 [target.'cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
-vis-guest = { path = "../../guest/vis-guest" }
-vis-guest-native = { path = "../../guest/vis-guest-native" }
+vis-guest = { path = "../../guest/vis-guest", features = ["native"] }
 vis-tools = { path = "../../tools/vis-tools", features = ["native"] }
 
 [lints]

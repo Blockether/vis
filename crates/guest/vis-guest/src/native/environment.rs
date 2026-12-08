@@ -1,12 +1,12 @@
 //! Host approval for descriptor environment requests.
 
+use crate::runtime::package::EnvironmentRequest;
 use std::{
     collections::BTreeMap,
     ffi::OsString,
     path::{Path, PathBuf},
     process::Command,
 };
-use vis_guest::runtime::package::EnvironmentRequest;
 
 /// The host must give these paths read-only access and deny writes in its jail.
 #[derive(Default)]
@@ -83,7 +83,7 @@ fn read_directory(value: &Path, home: &Path, vis_home: &Path) -> Option<PathBuf>
     .then_some(path)
 }
 
-pub(crate) use vis_guest::runtime::package::environment_name as valid_name;
+pub(crate) use crate::runtime::package::environment_name as valid_name;
 
 fn requestable(name: &str) -> bool {
     valid_name(name) && safe_request(name)

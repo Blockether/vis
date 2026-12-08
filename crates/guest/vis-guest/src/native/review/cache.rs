@@ -313,7 +313,7 @@ fn ext4(file: &File) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{PackageDigestInput, Target, process::PrivateDir, review::portable_sha256};
+    use crate::native::{PackageDigestInput, Target, process::PrivateDir, review::portable_sha256};
     use std::{
         fs::FileTimes,
         os::unix::fs::symlink,

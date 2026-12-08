@@ -15,7 +15,7 @@ use vis_core::{
     mcp::{Definition, fault},
     services::ApiFuture,
 };
-use vis_guest_native::{StopScope, WorkerProcess, blocked_env};
+use vis_guest::native::{StopScope, WorkerProcess, blocked_env};
 use vis_jail_native::files::Authority;
 use vis_mcp::stdio::{self, ChildPipe};
 use vis_policy::Egress;

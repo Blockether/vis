@@ -16,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vis_guest::HostResult;
-use vis_guest_native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
+use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 use vis_policy::Policy;
 
 const REQUESTS_PER_SECOND: u8 = 64;
@@ -91,7 +91,7 @@ impl Access {
         identity: Identity,
         declaration: &Value,
         policy: &mut Policy,
-        runtime: &vis_guest_native::Package,
+        runtime: &vis_guest::native::Package,
         mut environment: Option<Environment>,
     ) -> io::Result<Arc<Self>> {
         let mut access = Self {
@@ -321,13 +321,13 @@ impl Launch {
     }
 }
 
-impl vis_guest_native::Launcher for Launch {
+impl vis_guest::native::Launcher for Launch {
     fn spawn(
         &self,
         mut command: std::process::Command,
-        purpose: vis_guest_native::LaunchPurpose,
-        stdio: vis_guest_native::LaunchStdio,
-    ) -> io::Result<Box<dyn vis_guest_native::WorkerProcess>> {
+        purpose: vis_guest::native::LaunchPurpose,
+        stdio: vis_guest::native::LaunchStdio,
+    ) -> io::Result<Box<dyn vis_guest::native::WorkerProcess>> {
         Self::environment(
             &mut command,
             self.path.as_deref(),

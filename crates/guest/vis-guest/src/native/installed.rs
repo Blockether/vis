@@ -1,4 +1,4 @@
-use crate::{Package, Target};
+use crate::native::{Package, Target};
 use std::{fs, io, path::Path};
 
 /// Read the installed runtime store. Do not start a package or search elsewhere.

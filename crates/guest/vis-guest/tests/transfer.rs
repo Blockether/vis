@@ -8,8 +8,8 @@ use vis_codec::{
     etag::sha256_hex,
     storage::{base64_decode, base64_encode},
 };
+use vis_guest::native::transfer;
 use vis_guest::runtime::{self, Capabilities, Operation, RuntimeFuture, RuntimeWorker, StateChunk};
-use vis_guest_native::transfer;
 
 fn now<T>(future: impl Future<Output = T>) -> T {
     match std::pin::pin!(future).poll(&mut Context::from_waker(Waker::noop())) {

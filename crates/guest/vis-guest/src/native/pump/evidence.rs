@@ -2,7 +2,7 @@
 //!
 //! Each worker gets its own directory. The host creates it at the first write.
 
-use crate::LaunchStdio;
+use crate::native::LaunchStdio;
 use serde_json::json;
 use std::{
     ffi::OsStr,

@@ -20,6 +20,9 @@ use std::{
     rc::Rc,
     sync::Arc,
 };
+#[cfg(unix)]
+use vis_guest::native::LaunchPurpose;
+use vis_guest::native::PackageRuntime;
 use vis_guest::{
     CallId, HostArguments, Namespace,
     runtime::{
@@ -27,9 +30,6 @@ use vis_guest::{
         Operation as Frame, PROTOCOL_VERSION, Runtime, RuntimeWorker, ToolBinding,
     },
 };
-#[cfg(unix)]
-use vis_guest_native::LaunchPurpose;
-use vis_guest_native::PackageRuntime;
 #[cfg(unix)]
 use vis_policy::WorkerPaths;
 

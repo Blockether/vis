@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use vis_guest_native::{StopScope, WorkerProcess};
+use vis_guest::native::{StopScope, WorkerProcess};
 
 #[derive(Debug)]
 struct Descriptor {

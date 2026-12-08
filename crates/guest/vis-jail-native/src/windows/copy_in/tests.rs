@@ -4,7 +4,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vis_guest_native::{StopScope, WorkerProcess};
+use vis_guest::native::{StopScope, WorkerProcess};
 
 #[test]
 fn rejects_ambiguous_copy_and_work_paths() {

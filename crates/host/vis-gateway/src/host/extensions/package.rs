@@ -29,12 +29,12 @@ use std::{
 use vis_cli::{Arguments, Globals, Output};
 use vis_config::{Config, ConfigPaths, ConfigSources};
 use vis_core::ports::Random;
+use vis_guest::native::{CommandPaths, Package, PackageOperation};
 use vis_guest::runtime::{
     Role,
     package::PackageOperation as Operation,
     package_tool::{self, PreparedArtifact},
 };
-use vis_guest_native::{CommandPaths, Package, PackageOperation};
 #[cfg(unix)]
 use vis_jail_native::{Jail, Launcher, PackageTool};
 use vis_policy::{Egress, Policy, Rule};
@@ -112,7 +112,7 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
         if let Some(bundle) = env::current_exe()?.parent() {
             crate::host::runtime::stage_bundled(bundle, &home, &id)?;
         }
-        let runtime = vis_guest_native::discover_installed(&home)?
+        let runtime = vis_guest::native::discover_installed(&home)?
             .into_iter()
             .find(|p| p.descriptor().id == id && p.descriptor().roles.contains(&Role::Extension));
         let Some(runtime) = runtime else {
@@ -1155,7 +1155,7 @@ impl InstallHost<'_> {
         #[cfg(unix)]
         let launcher = Launcher::new(
             jail,
-            |_: &vis_guest_native::LaunchPurpose| Err(bad("Use the package tool profile.")),
+            |_: &vis_guest::native::LaunchPurpose| Err(bad("Use the package tool profile.")),
             self.user.to_owned(),
             scratch.0.clone(),
         );

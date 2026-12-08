@@ -1,14 +1,14 @@
 //! Stream opaque state through the negotiated package worker protocol.
 
+use crate::runtime::{
+    Bounded, CHUNK_BYTES, CHUNKED_SESSION, Capabilities, ChunkData, Fault, MIGRATE_STATE,
+    Operation, RuntimeWorker, STATE_BYTES, Seal, Sha256, SourceTransfer, StateChunk,
+    StateChunkResult, StateFormat, StateSeal,
+};
 use std::io::{Read, Write};
 use vis_codec::{
     etag::Sha256Hex,
     storage::{base64_decode, base64_encode},
-};
-use vis_guest::runtime::{
-    Bounded, CHUNK_BYTES, CHUNKED_SESSION, Capabilities, ChunkData, Fault, MIGRATE_STATE,
-    Operation, RuntimeWorker, STATE_BYTES, Seal, Sha256, SourceTransfer, StateChunk,
-    StateChunkResult, StateFormat, StateSeal,
 };
 
 fn invalid() -> Fault {
@@ -110,7 +110,7 @@ pub async fn upload_source(
     source: &str,
 ) -> Result<SourceTransfer, Fault> {
     capability(hello, CHUNKED_SESSION)?;
-    if source.is_empty() || source.len() > vis_guest::runtime::SOURCE_BYTES as usize {
+    if source.is_empty() || source.len() > crate::runtime::SOURCE_BYTES as usize {
         return Err(invalid());
     }
     upload(worker, source.as_bytes()).await

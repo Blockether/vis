@@ -28,8 +28,8 @@ use std::{
     },
 };
 use vis_core::{extensions::AuthPrint, turns::State};
+use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 use vis_guest::{CallId, HostResult};
-use vis_guest_native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 
 /// The ID is minted for this extension worker, not supplied by the session guest.
 #[derive(Clone, Default)]
