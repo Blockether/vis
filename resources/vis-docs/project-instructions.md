@@ -1,94 +1,50 @@
 # Project instructions
 
-Project instructions tell Vis how to work in your codebase. Put rules in `AGENTS.md` or save a
-repeated request as a slash command. Vis reads instructions from your project and home directory.
-When you edit an instruction or prompt template file, Vis uses the change on the next turn without a
-restart.
+Project instructions tell Vis how to work. Edits take effect on the next turn without a restart.
 
 | File | Purpose |
 |---|---|
 | `AGENTS.md` or `CLAUDE.md` | Project rules |
 | `AGENTS.local.md` or `CLAUDE.local.md` | Personal project rules outside Git |
 | `.vis/SYSTEM.md`, `.vis/APPEND_SYSTEM.md` | Replace or extend the system prompt |
-| `.vis/prompts/*.md` | Reusable prompts you run with `/name` |
-
-## When to use
-
-- **Vis keeps missing a project convention.** Write it in [`AGENTS.md`](#project-rules-agents-md).
-- **You type the same request again and again.** Save it as a
-  [prompt template](#prompt-templates-name).
-- **A task must continue until the result is verified.** Set a [goal](#explicit-goals-goal) with
-  an iteration budget.
-- **A project needs different or extra system instructions.** Add
-  [system prompt files](#system-prompt-files) under `.vis/`.
-- **You want to change how Vis reports progress or writes its replies.** Read
-  [Progress notes and writing style](#progress-notes-and-writing-style).
-- **Vis answers in a different language than you write in.** Read how Vis chooses
-  [the language of a reply](#the-language-of-a-reply).
-- **You want to run a Bash command without the model.** Start the message with
-  [`!`](#bash-shortcuts-and).
-- **Your own program must run templates, skills, or goals.** Use the
-  [Project instructions API](project-instructions-api.md).
-
-For a procedure that Vis reads only when a task needs it, write a [skill](skills.md).
+| `.vis/prompts/*.md` | Prompts you run with `/name` |
 
 ## Project rules: AGENTS.md
 
-Put test commands, code conventions, files to leave alone, and required output formats in
-`AGENTS.md` at the project root. Vis includes the file in every turn.
+Put test commands, code style, files to leave alone, and output formats in `AGENTS.md`. Vis loads it each turn.
 
-Vis reads the files in this order:
+| Order | File |
+|---|---|
+| 1 | `~/.vis/AGENTS.md` for all projects |
+| 2 | `AGENTS.md` in parent directories, such as a monorepo root |
+| 3 | `AGENTS.md` at the project root |
 
-1. `~/.vis/AGENTS.md` for your rules across projects.
-2. `AGENTS.md` in each parent directory. For example, Vis reads the monorepo's rules before a
-   subproject's.
-3. `AGENTS.md` in the project root.
-
-The nearer file wins. In each directory, Vis looks for `CLAUDE.md` only if `AGENTS.md` is missing.
-
-For personal rules, put `AGENTS.local.md` beside `AGENTS.md` and list the local file in
-`.git/info/exclude`. Vis reads the local file last in that directory, so its rules win there. Vis
-looks for `CLAUDE.local.md` only if `AGENTS.local.md` is missing.
+Nearer files win. In each directory, `CLAUDE.md` is the fallback. Put personal rules in `AGENTS.local.md` beside `AGENTS.md`. Add it to `.git/info/exclude`. Vis reads it last in that directory and falls back to `CLAUDE.local.md`.
 
 ## System prompt files
 
-Put system prompt files in the project's `.vis/` or in `~/.vis/`:
+Keep these files in the project's `.vis/` or `~/.vis/`. You can also use [configuration](configuration.md#system-prompt).
 
 | File | Effect |
 |---|---|
-| `SYSTEM.md` | Replaces the built-in system prompt |
-| `APPEND_SYSTEM.md` | Adds text after the system prompt |
-
-The project `SYSTEM.md` takes precedence over your own. Vis reads both append files, yours first.
-
-`SYSTEM.md` replaces the built-in tool descriptions too. To keep them, add instructions with
-`APPEND_SYSTEM.md` or `AGENTS.md` instead.
+| `SYSTEM.md` | Replaces the built-in prompt and tool descriptions. The project file wins. |
+| `APPEND_SYSTEM.md` | Adds to the prompt and keeps the tool descriptions. Vis reads both files, home first. |
 
 ## Progress notes and writing style
 
-The built-in prompt sets the rules for progress and replies in all projects. Do not copy the rules
-into `AGENTS.md`. A `SYSTEM.md` file replaces them along with the rest of the prompt.
+Keep the built-in progress and reply rules out of `AGENTS.md`. `SYSTEM.md` replaces them too.
 
-Before substantial work, Vis says what it will do first. Before an edit, Vis names the change. If a
-finding, decision, or blocker changes the next step, Vis writes another note. Each note has one or
-two sentences. Routine reads and searches do not get a note.
-
-The final reply starts with the answer, so you can read it without the notes.
+Vis writes one or two sentences before substantial work, before each edit, and when a finding, decision, or blocker changes the next step. It names each edit and skips routine reads and searches. The final reply starts with the answer.
 
 ### The language of a reply
 
-Vis uses the language of your latest request for progress notes and replies unless you ask for
-another language. If your request is short or mixes languages, Vis uses the language of your earlier
-requests. A technical term in another language does not make the request mixed.
+Vis follows your latest request for notes and replies. You can ask for another language. For short or mixed requests, Vis looks at your past requests. A foreign technical term alone leaves the language unchanged.
 
-Only your requests set the language. The system prompt, project rules, quotes, code, logs, tool
-output, files, and messages from other sessions do not change it.
+Only your requests set the language. Prompts, project rules, quotes, code, logs, tool output, files, and other sessions' messages leave it unchanged.
 
 ### The writing style
 
-In every language, Vis uses short sentences, puts one action in each step, names the actor, and uses
-one term for each thing. To change the style for one task, ask in your message. To change it for a
-project, set a rule in `AGENTS.md`.
+Vis uses short sentences, one action per step, named actors, and consistent terms in every language. To change it, ask in a message or set a project rule in `AGENTS.md`.
 
 ### Where each interface shows the notes and the answer
 
@@ -104,7 +60,7 @@ Your [notification settings](distributions.md#notifications-on-the-desktop) cont
 
 ## Prompt templates: /name
 
-Save a Markdown file in `.vis/prompts/` to run a prompt with the file name as its slash command:
+Save a Markdown file in `.vis/prompts/` and run it by file name.
 
 ```markdown
 ---
@@ -116,17 +72,13 @@ Review the current branch against main. Focus on: $ARGUMENTS
 End with a verdict: approve or request changes.
 ```
 
-`/review error handling` sends the file as a message with `error handling` in place of `$ARGUMENTS`.
-If the template omits `$ARGUMENTS`, Vis adds your text at the end.
+`/review error handling` replaces `$ARGUMENTS` with `error handling` and sends the prompt. Without `$ARGUMENTS`, Vis adds your text at the end.
 
-A project template wins over a template with the same name in `~/.vis/prompts/`. A slash command
-from an extension wins over a template with the same name.
+Project templates override `~/.vis/prompts/`. [Extension commands](extension-api.md#slash-commands) override both.
 
 ## Explicit goals: /goal
 
-Set a goal when Vis needs to keep working toward a result instead of stopping after a reply. `/goal`
-replaces any goal in the session. Ordinary messages do not create goals. A goal does not grant extra
-permissions, and your newer messages take precedence.
+`/goal` makes Vis work until it verifies the result. It replaces the session's goal. Goals use your current permissions and follow newer messages. Ordinary messages leave goal creation to `/goal`.
 
 ```text
 /goal Implement the parser fix and run its regression tests
@@ -138,40 +90,32 @@ permissions, and your newer messages take precedence.
 /goal --clear
 ```
 
-In Companion's header and in the TUI, open **Goal: <status> - <time>** to see the status, iterations
-used, iteration limit, and elapsed time. The button does not show the objective and disappears when
-Vis completes the goal.
+| Control | What it shows |
+|---|---|
+| **Goal:** `<status> - <time>` in Companion's header or the TUI | Status, iterations used, limit, and active elapsed time. The button goes away on completion. Find the objective in the conversation. |
+| **Limits** in the TUI | Provider quotas and reset times. Always available. |
 
-The TUI also has a **Limits** button for provider quotas and reset times. It does not need a toggle.
+[Control goals from your code](project-instructions-api.md#set-a-goal).
 
 ### Pause, resume, and cancel a goal
 
-Pause, resume, and cancel wait in the normal message queue. To interrupt work at once, use **Stop**.
+Goal commands wait in the queue. Use **Stop** to interrupt now. `/goal --resume` keeps the objective and usage without adding instructions.
 
-A resumed goal keeps its objective and usage. To resume without adding instructions, send
-`/goal --resume`.
-
-Completed, cancelled, cleared, and budget-limited goals stay stopped. Command-only turns and Council
-notifications do not resume goals. Vis does not restart stopped goals in the background. Vis keeps
-only the goals and replies in the conversation, not a separate history.
+Complete, cancelled, cleared, and budget-limited goals stay stopped. Command-only turns, Council notifications, and background work leave goals stopped. Goal history lives in the conversation's goals and replies.
 
 ### Forget a goal
 
-`/goal --clear` stops work on the goal. The model no longer sees the goal, and you cannot undo the
-command.
+`/goal --clear` stops work and removes the goal from the model's context permanently.
 
 ### Iteration budget
 
-`--budget N` limits model responses, not tokens. Each response counts once, even if it runs several
-tools. Pausing and resuming keep the count. Without `--budget`, the goal has no limit of its own.
+`--budget N` caps model replies, one count per reply even with several tools. Token use is separate. Pause and resume keep the count. By default the goal has no iteration cap of its own.
 
-Put the budget before or after the objective. After a leading `--`, Vis reads the rest as the
-objective, even a later `--budget`.
+Put the budget before or after the objective. A leading `--` makes all remaining text the objective, even `--budget`.
 
 ### How a goal ends
 
-Vis completes a goal only with evidence, such as a passing test. If Vis cannot proceed, it marks the
-goal blocked. A progress reply does not end the goal. Vis keeps working in the same turn.
+Vis needs evidence to complete a goal, such as a passing test. If it gets blocked, it says what stopped it. A progress reply keeps work in the same turn.
 
 ### Goal states
 
@@ -190,28 +134,15 @@ Only active time counts toward elapsed time. To control goals from your code, se
 
 ## Skills: /skill:name
 
-Use `/skill:<name> [task]` to
-[choose the instructions for a task](skills.md#use-a-skill-explicitly).
+Use `/skill:<name> [task]` to [load instructions for a task](skills.md#use-a-skill-explicitly).
 
 ## Bash shortcuts: ! and !&
 
-Turn on **Bash commands** in settings. Start a message with `!` to run Bash without sending the
-message to the model:
+Enable **Bash commands** in settings. Start a message with `!` to run Bash without the model.
 
 ```text
 !git status        # run and wait for the output
 !&npm run dev      # start in the background and return immediately
 ```
 
-Use `!&` for servers, watchers, or long test runs. Vis saves the output in the transcript so later
-turns can refer to it.
-
-## See also
-
-- To give Vis instructions for a specific task, read [Skills](skills.md).
-- To run templates, skills, or goals from your code, read
-  [Project instructions API](project-instructions-api.md).
-- To set the same system prompt options in configuration, read
-  [System prompt](configuration.md#system-prompt).
-- To add a slash command in an extension, read
-  [Slash commands in Extension API](extension-api.md#slash-commands).
+Use `!&` for servers, watchers, or long tests. Vis saves output in the transcript for later turns.
