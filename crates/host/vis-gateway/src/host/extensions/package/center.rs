@@ -281,28 +281,16 @@ pub(super) fn version_list(releases: Vec<Value>, active: Option<&Value>) -> Stri
 }
 
 pub(super) fn change_release(
-    op: &str,
     version: Option<&str>,
     active: &Value,
     releases: Vec<Value>,
 ) -> io::Result<Option<Value>> {
-    if op == "rollback" && version.is_none() {
-        return Err(bad("Select an older approved release with --version."));
-    }
     let release = select(releases, version)?;
     let order = key(release["version"].as_str().unwrap_or_default())
         .cmp(&key(active["version"].as_str().unwrap_or_default()));
-    if op == "rollback" {
-        return if order.is_lt() {
-            Ok(Some(release))
-        } else {
-            Err(bad(
-                "Select an approved release older than the active version.",
-            ))
-        };
-    }
+    // Only one version stays installed, so --version also selects an older one.
     if version.is_some() && order.is_lt() {
-        return Err(bad("Use extension rollback to select an older version."));
+        return Ok(Some(release));
     }
     if order.is_eq() && release["revision"] != active["revision"] {
         return Err(bad(
@@ -466,29 +454,30 @@ mod tests {
     }
 
     #[test]
-    fn update_and_rollback_select_only_the_approved_direction() {
+    fn update_selects_the_newest_or_the_named_approved_release() {
         let one = json!({"version":"1.0.0","revision":"a","prerelease":false});
         let pre = json!({"version":"1.2.0rc1","revision":"b","prerelease":true});
         let two = json!({"version":"1.10.0","revision":"c","prerelease":false});
         let releases = || vec![two.clone(), pre.clone(), one.clone()];
         assert_eq!(
-            change_release("update", None, &one, releases()).unwrap(),
+            change_release(None, &one, releases()).unwrap(),
             Some(two.clone())
         );
+        assert_eq!(change_release(None, &two, releases()).unwrap(), None);
         assert_eq!(
-            change_release("update", None, &two, releases()).unwrap(),
-            None
+            change_release(Some("1.0.0"), &two, releases()).unwrap(),
+            Some(one.clone())
         );
-        assert!(change_release("update", Some("1.0.0"), &two, releases()).is_err());
-        assert!(change_release("rollback", None, &two, releases()).is_err());
         assert_eq!(
-            change_release("rollback", Some("1.2.0rc1"), &two, releases()).unwrap(),
+            change_release(Some("1.2.0rc1"), &two, releases()).unwrap(),
             Some(pre.clone())
         );
-        assert!(change_release("rollback", Some("1.10.0"), &two, releases()).is_err());
+        assert_eq!(
+            change_release(Some("1.10.0"), &two, releases()).unwrap(),
+            None
+        );
         assert!(
             change_release(
-                "update",
                 None,
                 &json!({"version":"1.10.0","revision":"other"}),
                 releases()

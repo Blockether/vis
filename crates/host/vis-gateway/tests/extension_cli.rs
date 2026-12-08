@@ -31,7 +31,6 @@ fn a_missing_runtime_takes_precedence_over_the_trust_check() {
         ["install", "./not-present"].as_slice(),
         &["sync"],
         &["update", "invalid"],
-        &["rollback", "invalid"],
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_vis"))
             .env_clear()

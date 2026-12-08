@@ -153,10 +153,10 @@ The `/reload` report and project agent see the version and error. Declare an app
 Removing a declaration makes sync report `orphaned`. Preview with `sync --dry-run --prune` and unlink with
 `sync --trust --prune`. Sync unlinks only the `current` links it owns and keeps checkouts.
 
-Updates keep old GitHub directories and environments. `--prune` keeps the active version, a rollback version
-or newest other version, and versions running in Vis. It reports `pruned` or `would-prune` in a dry run.
-Every 3 days, the gateway prunes global and listed project extension folders by the same rules without
-changing declarations or links.
+Vis keeps one installed version of each package: the active one, and the version that sync owns when it
+differs. Each install, update, remove, and sync deletes the other versions, the copies that a new preparation
+replaced, and their approvals. A running worker uses its own copy, so it keeps working until `/reload`.
+`--prune` reports `pruned`, or `would-prune` in a dry run.
 
 | Sync problem | Action |
 | --- | --- |
@@ -300,7 +300,7 @@ Use `--subdirectory` for the package folder. With `--save`, [sync](#declare-pack
 install the recorded commit. Vis checks SHA, manifest, and runtime requirements. This skips catalog
 moderation only.
 
-`versions`, `update`, and `rollback` use approved releases and report none for a pinned commit. To switch
+`versions` and `update` use approved releases and report none for a pinned commit. To switch
 commits, bump `vis-extension.json` and `pyproject.toml`. Install the new SHA or edit `revision:` and run
 `vis-agent extension sync --trust`. Each installed name and version can have one commit.
 
@@ -309,19 +309,18 @@ commits, bump `vis-extension.json` and `pyproject.toml`. Install the new SHA or 
 Run `/reload` for a linked Python checkout. For a copied package, install a new version first. Match it in
 `pyproject.toml` if you also support Python. [Runtime manuals](write-runtime.md#find-runtime-manuals)
 
-### Check for updates and roll back
+### Check for updates
 
 Use `owner/repository` such as `example/greeting` or its full HTTPS GitHub URL. The Python name
 `vis-greeter` is invalid here. Repository names ignore case. Folders are case-sensitive. Read release notes
-first. Source changes require `--trust`. Rollback keeps extension state, outside effects, and build backend
-dependency changes.
+first. Source changes require `--trust`. A change to an older version keeps extension state, outside effects,
+and build backend dependency changes.
 
 ```bash
 vis-agent extension versions example/greeting --project
 vis-agent extension update example/greeting --project --trust
 vis-agent extension update example/greeting --version 1.3.0 --project --trust
-vis-agent extension rollback example/greeting --project --trust
-vis-agent extension rollback example/greeting --version 1.1.0 --project --trust
+vis-agent extension update example/greeting --version 1.1.0 --project --trust
 ```
 
 Vis checks the selected scope. If packages share a repository, include the folder. Use `--subdirectory .`
@@ -334,22 +333,21 @@ vis-agent extension versions example/extensions/tools/greeting
 | Command | Behavior |
 | --- | --- |
 | `versions` | Shows the installed version, approved history, latest stable version, and whether an update is available |
-| `update` | Selects a newer approved stable release. Use `--version` to name a newer release, including a prerelease. It cannot downgrade |
-| `rollback` | Restores the previous install or an older approved version you name with `--version` |
+| `update` | Selects the newest approved stable release. With `--version`, it selects that approved release: newer, older, or a prerelease |
 
-Rollback reuses installed source, including edits. Vis fetches and validates missing versions. Fetch,
-compatibility, or activation failure keeps the active version.
+Vis fetches and validates the selected version. Fetch, compatibility, or activation failure keeps the active
+version.
 
 Vis records the active version for sync. Edit a pinned version or revision to keep a different version after
 sync. Start Vis or run `/reload` to prepare dependencies and load code into live sessions.
 
-Keep needed versions and leave receipts alone. Manage development links and unmanaged directories at the
-source. `update` and `rollback` skip them. Vis can't load or migrate old layouts. Save edits before removing
-and reinstalling.
+Leave receipts alone. Manage development links and unmanaged directories at the source. `update` skips them.
+Vis can't load or migrate old layouts. Save edits to an installed copy first: a version that is not active is
+deleted.
 
 ### Download counts
 
-After fetching an approved release for install, update, rollback, or sync, Vis reports only the catalog ID.
+After fetching an approved release for install, update, or sync, Vis reports only the catalog ID.
 Extension Center counts each network address once per extension per UTC day and stores only a private code
 for that day. Failed reports leave installs intact. Vis skips cached versions, pinned commits, and local
 folders.
@@ -396,7 +394,7 @@ authenticated moderation, and verification.
 
 Publishing and approval leave installs alone. Project open and `/reload` apply
 [declarations](#declare-packages-in-configuration). To switch a managed install by hand,
-[update or roll back](#check-for-updates-and-roll-back).
+[update](#check-for-updates).
 
 ## Reload, update, or remove
 
@@ -407,8 +405,8 @@ Publishing and approval leave installs alone. Project open and `/reload` apply
 | Change dependencies in a Python package environment | Update `uv.lock` if needed and run `/reload` |
 | Change shared dependencies | Run [shared sync](extension-development.md#install-a-project-into-shared-packages) and `/reload` |
 | Change editable project dependencies | Edit the dependency declaration and lockfile, then run `/reload` |
-| Change a managed GitHub version | Run `extension update` or `extension rollback`, then `/reload` |
-| Uninstall | Remove the package's `current` link and run `/reload`. Keep or remove version directories. Keep linked checkouts |
+| Change a managed GitHub version | Run `extension update`, or pin the version and run `extension sync --trust`, then `/reload` |
+| Uninstall | Run `vis-agent extension remove <name>`, then `/reload`. It deletes the installed versions and keeps linked checkouts |
 
 Install needs a free destination. `/reload` applies declarations and rebuilds extension contexts. Live
 sessions switch next turn. Use `state` across reloads or restarts.

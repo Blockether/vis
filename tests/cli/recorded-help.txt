@@ -746,7 +746,7 @@ DESCRIPTION
 
 @@ extension
 USAGE
-  vis-agent extension <list|install|sync|requests|approve|versions|update|rollback|...> [args...]
+  vis-agent extension <list|install|sync|requests|approve|versions|update|...> [args...]
 
 DESCRIPTION
   Manage packages and review access for loose files. A runtime with discovery loads loose files without a manifest.
@@ -754,13 +754,12 @@ DESCRIPTION
 COMMANDS
   list            List packages installed for the selected runtime.
   install         Install an approved release, a reviewed commit or a local extension for the selected runtime.
-  remove          Remove the active package link for the selected runtime. Keep its source and declaration.
+  remove          Remove the active package and delete its installed versions. Keep its source and declaration.
   requests        List pending access requests from loose extensions. Review the source and requests before approval.
   approve         Approve the exact access requests in a loose extension review. Run /reload to start a new worker.
   sync            Reconcile global and project YAML packages; reuse pinned sources and ready environments.
   versions        List approved versions and check whether an installed extension has an update.
-  update          Explicitly select a newer approved extension release. Never updates automatically.
-  rollback        Select an older approved release with --version.
+  update          Select the newest approved extension release, or the one --version names. Never updates automatically.
 
 EXTENSION COMMANDS
   bash            Attach a real terminal to a live bash process (bash op "background").
@@ -798,7 +797,7 @@ USAGE
   vis-agent extension remove NAME [--project | --global]
 
 DESCRIPTION
-  Remove the active package link for the selected runtime. Keep its source and declaration.
+  Remove the active package and delete its installed versions. Keep its source and declaration.
 
 ARGUMENTS
   <name>          Installed extension name.
@@ -869,23 +868,7 @@ USAGE
   vis-agent extension update SOURCE --trust [--subdirectory PATH] [--version VERSION] [--project]
 
 DESCRIPTION
-  Explicitly select a newer approved extension release. Never updates automatically.
-
-ARGUMENTS
-  <source>        Catalog identifier owner/repository[/folder] or HTTPS URL of an installation.
-
-FLAGS
-  --subdirectory SUBDIRECTORY  Project folder; required when several extensions from this repository are installed.
-  --trust                      Allow the reviewed source and build backend to run with your permissions.
-  --version VERSION            Select an approved release explicitly.
-  --project                    Change the project installation only.
-
-@@ extension rollback
-USAGE
-  vis-agent extension rollback SOURCE --trust [--subdirectory PATH] [--version VERSION] [--project]
-
-DESCRIPTION
-  Select an older approved release with --version.
+  Select the newest approved extension release, or the one --version names. Never updates automatically.
 
 ARGUMENTS
   <source>        Catalog identifier owner/repository[/folder] or HTTPS URL of an installation.

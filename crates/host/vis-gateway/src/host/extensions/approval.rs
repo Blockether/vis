@@ -463,6 +463,34 @@ pub(super) fn copy_regular(source: &Path, target: &Path, before: &Metadata) -> i
     Ok(())
 }
 
+/// Delete every approval of `runtime` for the snapshot at `snapshot`, active
+/// or retired. The snapshot itself is gone or about to go.
+pub(super) fn forget(dir: &Path, runtime: &str, snapshot: &Path) -> io::Result<()> {
+    if !dir.exists() {
+        return Ok(());
+    }
+    real_dir(dir)?;
+    for entry in dir.read_dir()? {
+        let path = entry?.path();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        if !(name.ends_with(".json") || name.ends_with(".json.prepared")) {
+            continue;
+        }
+        let Ok(row) = document(&path, 256 * 1024) else {
+            continue;
+        };
+        if row.get("runtime_id").and_then(Value::as_str) == Some(runtime)
+            && row.get("path").and_then(Value::as_str).map(Path::new) == Some(snapshot)
+        {
+            fs::remove_file(&path)?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn retire(dir: &Path, runtime: &str, snapshot: &Path) -> io::Result<()> {
     if !dir.exists() {
         return Ok(());

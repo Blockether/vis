@@ -52,15 +52,7 @@ pub(super) fn sdk_response(result: Result<(u16, Value), vis_core::ApiError>) -> 
 pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
     if !matches!(
         op,
-        "list"
-            | "install"
-            | "remove"
-            | "versions"
-            | "update"
-            | "rollback"
-            | "sync"
-            | "requests"
-            | "approve"
+        "list" | "install" | "remove" | "versions" | "update" | "sync" | "requests" | "approve"
     ) {
         return Output::unimplemented();
     }
@@ -132,7 +124,7 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
                 "sync" if !args.flag("dry-run") => {
                     return Err(bad("Review the declared sources and pass --trust to sync."));
                 }
-                "update" | "rollback" => {
+                "update" => {
                     return Err(bad(
                         "Review the source and pass --trust to change the installation.",
                     ));
@@ -195,7 +187,7 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
         let subdirectory = args.value("subdirectory");
         let mut repository = center::Repository::from_source(source_arg, subdirectory)?;
         let mut change = None;
-        if matches!(op, "versions" | "update" | "rollback") {
+        if matches!(op, "versions" | "update") {
             let active = center::active(
                 &store,
                 source_arg,
@@ -223,7 +215,7 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
             }
             let active =
                 active.ok_or_else(|| bad("No active installation matches this extension."))?;
-            let Some(release) = center::change_release(op, version, &active, releases)? else {
+            let Some(release) = center::change_release(version, &active, releases)? else {
                 let name = remote.slug();
                 let version = active["version"].as_str().unwrap_or_default();
                 return Ok(format!(
@@ -290,11 +282,7 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
                         release: None,
                     }),
                     save: saved.as_ref(),
-                    action: match op {
-                        "update" => Some("Selected"),
-                        "rollback" => Some("Restored"),
-                        _ => None,
-                    },
+                    action: (op == "update").then_some("Selected"),
                     ..InstallOptions::default()
                 },
             )
@@ -637,11 +625,49 @@ fn finish(
     if let Some(previous) = previous {
         approval::retire(catalog, id, &container.join(previous))?;
     }
-    fs::remove_dir_all(txn)
+    fs::remove_dir_all(txn)?;
+    keep_one(container, catalog, id)
 }
 
-/// Move an installed snapshot to `.<version>.<suffix>`, or `-2` to `-100`. The
-/// files stay: a new preparation at the same version never deletes them.
+/// Keep one installed version of a package: the active one, and the one that
+/// sync owns when it differs. Every other version, each hidden copy that a
+/// preparation replaced at the same version, and their approvals are deleted.
+/// A worker runs from its own copy of the snapshot, so this never stops one.
+/// Call it with the store lock held and no open transaction.
+fn keep_one(container: &Path, catalog: &Path, id: &str) -> io::Result<()> {
+    let keep: Vec<String> = [
+        pointer(container, "current")?,
+        pointer(container, ".sync-current")?,
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    for entry in fs::read_dir(container)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let replaced = name
+            .strip_prefix('.')
+            .and_then(|rest| rest.split_once(".old-"))
+            .is_some_and(|(version, _)| version_ok(version));
+        let other = version_ok(&name) && !keep.contains(&name);
+        if other {
+            approval::forget(catalog, id, &entry.path())?;
+        }
+        if replaced || other {
+            fs::remove_dir_all(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Move an installed snapshot to `.<version>.<suffix>`, or `-2` to `-100`, so
+/// that the new preparation can take its name. `keep_one` deletes it when the
+/// install finishes.
 fn retire_snapshot(container: &Path, version: &str, suffix: &str) -> io::Result<PathBuf> {
     let target = (1..=100)
         .map(|index| {
@@ -1576,5 +1602,53 @@ mod replace_tests {
         let mut other = row("2.0.0", "b");
         other["repository_url"] = json!("https://github.com/other/tool");
         assert!(replaceable(&old, &other, false).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_install_keeps_one_version_of_the_package() {
+        // User report (paraphrased): every update left the old versions and
+        // their `.old-*` copies in the store. Keep one version.
+        use vis_core::ports::Random;
+        let base = env::temp_dir().canonical().unwrap().join(format!(
+            "vis-keep-one-{}",
+            crate::server::NativeRandom.uuid().unwrap()
+        ));
+        let container = base.join("store/tool");
+        let catalog = base.join("approvals");
+        fs::create_dir_all(&catalog).unwrap();
+        for dir in [
+            "0.4.0",
+            "0.4.1",
+            "0.4.2",
+            ".0.4.0.old-runtime",
+            ".0.4.2.old-source-2",
+        ] {
+            fs::create_dir_all(container.join(dir)).unwrap();
+        }
+        symlink("0.4.2", container.join("current")).unwrap();
+        symlink("0.4.1", container.join(".sync-current")).unwrap();
+        let row = |version: &str, file: &str| {
+            let path = container.join(version);
+            let row = json!({"path": path.to_str().unwrap(), "runtime_id": "python"});
+            fs::write(catalog.join(file), row.to_string()).unwrap();
+        };
+        row("0.4.0", "old.json");
+        row("0.4.0", "old.json.prepared");
+        row("0.4.2", "new.json");
+        keep_one(&container, &catalog, "python").unwrap();
+        let mut left: Vec<String> = fs::read_dir(&container)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        let mut rows: Vec<String> = fs::read_dir(&catalog)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        rows.sort();
+        fs::remove_dir_all(&base).unwrap();
+        assert_eq!(left, [".sync-current", "0.4.1", "0.4.2", "current"]);
+        assert_eq!(rows, ["new.json"]);
     }
 }

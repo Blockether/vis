@@ -102,7 +102,7 @@ impl Sync<'_> {
             for item in store.read_dir()? {
                 let item = item?;
                 if item.file_name().to_str().is_some_and(name_ok) && item.file_type()?.is_dir() {
-                    recover(&item.path(), self.host.catalog, self.id())?;
+                    tidy(&item.path(), self.host.catalog, self.id())?;
                 }
             }
         }
@@ -396,6 +396,16 @@ impl legacy::Installer for Sync<'_> {
         };
         self.host.install_with(store, project, options).map(drop)
     }
+}
+
+/// Finish an interrupted change, then clean a store that older versions of Vis
+/// filled. A removed package has no active link and keeps its source.
+fn tidy(container: &Path, catalog: &Path, id: &str) -> io::Result<()> {
+    recover(container, catalog, id)?;
+    if pointer(container, "current")?.is_some() {
+        keep_one(container, catalog, id)?;
+    }
+    Ok(())
 }
 
 fn owned(container: &Path, current: &str) -> io::Result<bool> {
