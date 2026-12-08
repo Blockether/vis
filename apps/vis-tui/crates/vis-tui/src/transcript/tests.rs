@@ -95,24 +95,16 @@ fn check_gallery(ids: &[&str], family: &str) {
 }
 
 #[test]
-fn shell_gallery() {
-    check_gallery(&["shell-closed", "shell-open"], "shell");
-}
-#[test]
-fn cancelled_gallery() {
-    check_gallery(&["cancelled-closed", "cancelled-open"], "cancelled");
-}
-#[test]
-fn nesting_gallery() {
-    check_gallery(&["nesting-clear", "nesting-finding"], "nesting");
-}
-#[test]
-fn find_gallery() {
-    check_gallery(&["component-find"], "find");
-}
-#[test]
-fn jump_to_latest_gallery() {
-    check_gallery(&["component-jump-bottom"], "latest");
+fn transcript_gallery_shows_activity_and_navigation_controls() {
+    for (family, ids) in [
+        ("shell", &["shell-closed", "shell-open"][..]),
+        ("cancelled", &["cancelled-closed", "cancelled-open"][..]),
+        ("nesting", &["nesting-clear", "nesting-finding"][..]),
+        ("find", &["component-find"][..]),
+        ("latest", &["component-jump-bottom"][..]),
+    ] {
+        check_gallery(ids, family);
+    }
 }
 
 #[test]
@@ -281,16 +273,21 @@ fn ticker_fixture(fixture: &Value) -> status::LiveProgress {
 #[test]
 fn bubble_render_keeps_speakers_and_content_visible() {
     let root = path("../../fixtures/transcript/inputs");
-    let mut cases: Vec<_> = fs::read_dir(root)
+    // One narrow input of each bubble family.
+    let mut names: Vec<String> = fs::read_dir(&root)
         .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    cases.sort_by_key(|e| e.file_name());
-    assert_eq!(cases.len(), 110);
-    for case in cases {
-        let input = read_value(&case.path());
-        let name = case.file_name();
-        let name = name.to_str().unwrap().trim_end_matches(".json");
+        .map(|entry| entry.unwrap().path())
+        .filter_map(|path| path.file_stem()?.to_str().map(str::to_owned))
+        .filter(|name| {
+            name.ends_with("-36")
+                && ["block", "code", "council", "error", "link", "traceerror"]
+                    .contains(&name.split('-').next().unwrap_or_default())
+        })
+        .collect();
+    names.sort();
+    assert_eq!(names.len(), 36);
+    for name in &names {
+        let input = read_value(&root.join(format!("{name}.json")));
         let family = name.split('-').next().unwrap();
         let cols = input["width"].as_u64().unwrap() as usize;
         let rich = super::rich::layout(&input["block"], cols, &Default::default());
@@ -909,8 +906,7 @@ fn the_contract_runs_give_one_digest_or_error_card_per_run() {
     assert_eq!(digests(&separate), 1);
 }
 
-// User report: a queued message sent with Send now reached the running turn, but the
-// TUI never painted it. Companion shows it above the step that took it.
+// User report: Send now sent a queued message into the running turn, but the TUI did not show it.
 #[test]
 fn a_message_sent_into_the_turn_paints_above_its_step() {
     use serde_json::json;

@@ -40,6 +40,29 @@ fn width_and_columns_follow_expected_unicode_rules() {
             }
         }
     }
+    for (text, expected) in [
+        ("x", 1),
+        ("界a", 3),
+        ("🚀", 2),
+        ("👩‍💻", 2),
+        ("┌─┐", 3),
+        ("🇵🇱", 2),
+        ("┌─┤│●", 5),
+        ("中é🚀┌", 6),
+        ("⬆️", 2),
+        ("여", 2),
+        ("a中b", 4),
+        ("café", 4),
+        ("東京", 4),
+        ("🌋", 2),
+        ("●◉▶▼", 4),
+    ] {
+        checks += 1;
+        let actual = width(text);
+        if actual != expected {
+            diffs.push(format!("{text:?}: width {actual} != {expected}"));
+        }
+    }
     eprintln!(
         "width: {}/{} checks ({} strings)",
         checks - diffs.len(),

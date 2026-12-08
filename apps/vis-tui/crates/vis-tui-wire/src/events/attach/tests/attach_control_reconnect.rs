@@ -1,6 +1,6 @@
 use super::*;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Outcome {
     Status(u16),
     Lost,
@@ -31,6 +31,7 @@ fn snapshot(feed: &mut Feed, held: &mut Held, id: u64, seq: u64) -> Stamp {
 // The matrix crosses the prior generation, the reply,
 // and the number of failures. Use synthetic time; never sleep here.
 fn failure_run(prior: bool, outcome: Outcome, failures: Option<usize>) {
+    let case = format!("prior: {prior}, outcome: {outcome:?}, failures: {failures:?}");
     let start = Instant::now();
     let mut now = start;
     let mut feed = Feed::new(1, 2);
@@ -49,21 +50,21 @@ fn failure_run(prior: bool, outcome: Outcome, failures: Option<usize>) {
     loop {
         let plan = feed.plan_at(&wanted, &held, now);
         let entries = plan.attach.as_ref().unwrap();
-        assert_eq!(entries.len(), 1);
+        assert_eq!(entries.len(), 1, "{case}");
         let id = entries[0].attach_id;
-        assert!(!posts.contains(&(feed.generation, id)));
+        assert!(!posts.contains(&(feed.generation, id)), "{case}");
         if let Some((stream, prior_id)) = posts.last()
             && *stream == feed.generation
         {
-            assert!(id > *prior_id);
+            assert!(id > *prior_id, "{case}");
         }
         posts.push((feed.generation, id));
         if Some(failed) == failures {
             let stamp = snapshot(&mut feed, &mut held, id, 99);
-            assert_eq!(stamp.attach, id);
-            assert_eq!(feed.due(false, false), None);
-            assert!(feed.remote[SID].live);
-            assert_eq!(feed.remote[SID].failures, 0);
+            assert_eq!(stamp.attach, id, "{case}");
+            assert_eq!(feed.due(false, false), None, "{case}");
+            assert!(feed.remote[SID].live, "{case}");
+            assert_eq!(feed.remote[SID].failures, 0, "{case}");
             break;
         }
         failed += 1;
@@ -72,7 +73,7 @@ fn failure_run(prior: bool, outcome: Outcome, failures: Option<usize>) {
         let mut signals = Vec::new();
         let reopen = match outcome {
             Outcome::NoSnapshot => {
-                assert!(feed.finish(&plan, accepted(&[]), now).is_empty());
+                assert!(feed.finish(&plan, accepted(&[]), now).is_empty(), "{case}");
                 now = feed.due(false, false).unwrap();
                 feed.expire(now, &mut signals)
             }
@@ -82,12 +83,15 @@ fn failure_run(prior: bool, outcome: Outcome, failures: Option<usize>) {
             }
             Outcome::Status(status @ (401 | 403 | 426)) => {
                 let message = blocked(StatusCode::from_u16(status).unwrap()).unwrap();
-                assert!(message.contains(if status == 426 {
-                    "Update"
-                } else {
-                    "authentication"
-                }));
-                assert_eq!(feed.due(false, true), None);
+                assert!(
+                    message.contains(if status == 426 {
+                        "Update"
+                    } else {
+                        "authentication"
+                    }),
+                    "{case}"
+                );
+                assert_eq!(feed.due(false, true), None, "{case}");
                 false
             }
             _ => {
@@ -105,23 +109,26 @@ fn failure_run(prior: bool, outcome: Outcome, failures: Option<usize>) {
             .any(|s| matches!(s, Signal::NotLive(_) | Signal::Disconnected));
         if expected_stop {
             if outcome == Outcome::Missing {
-                assert_eq!(signals, [Signal::Missing(tab(SID, 1))]);
-                assert_eq!(feed.due(false, false), None);
+                assert_eq!(signals, [Signal::Missing(tab(SID, 1))], "{case}");
+                assert_eq!(feed.due(false, false), None, "{case}");
             }
-            assert_eq!((posts.len(), opens), (1, 1));
+            assert_eq!((posts.len(), opens), (1, 1), "{case}");
             return;
         }
         if prior && clean {
             let seq = 10 + failed as u64;
-            assert!(feed.remote[SID].live);
-            assert!(signals.is_empty());
-            assert!(matches!(
-                feed.frame(
-                    json!({"type":"turn.started", "session_id":SID, "seq":seq}),
-                    &mut held
+            assert!(feed.remote[SID].live, "{case}");
+            assert!(signals.is_empty(), "{case}");
+            assert!(
+                matches!(
+                    feed.frame(
+                        json!({"type":"turn.started", "session_id":SID, "seq":seq}),
+                        &mut held
+                    ),
+                    Some(Signal::Session { .. })
                 ),
-                Some(Signal::Session { .. })
-            ));
+                "{case}"
+            );
         }
         if reopen {
             now += backoff(opens.saturating_sub(1));
@@ -129,243 +136,59 @@ fn failure_run(prior: bool, outcome: Outcome, failures: Option<usize>) {
             feed = Feed::new(feed.generation + 1, 2);
             feed.observe(&wanted, &mut held, now);
         } else {
-            assert!(feed.plan_at(&wanted, &held, now).attach.unwrap().is_empty());
+            assert!(
+                feed.plan_at(&wanted, &held, now).attach.unwrap().is_empty(),
+                "{case}"
+            );
             now = feed.due(false, false).expect("wanted watch has a due time");
         }
         if failures.is_none() && now - start >= Duration::from_secs(120) {
-            assert!((1..=28).contains(&(opens - u32::from(reopen))));
-            assert!((1..=84).contains(&posts.len()));
-            assert!(not_live || (prior && clean));
+            assert!((1..=28).contains(&(opens - u32::from(reopen))), "{case}");
+            assert!((1..=84).contains(&posts.len()), "{case}");
+            assert!(not_live || (prior && clean), "{case}");
             return;
         }
     }
-    assert_eq!(posts.len(), failed + 1);
+    assert_eq!(posts.len(), failed + 1, "{case}");
     assert_eq!(
         opens as usize,
         match outcome {
             Outcome::Status(404) => failed + 1,
             Outcome::NoSnapshot => 1 + failed / 3,
             _ => 1,
-        }
+        },
+        "{case}"
     );
     assert_eq!(
         not_live,
-        !(prior && matches!(outcome, Outcome::Status(400 | 409 | 413)))
+        !(prior && matches!(outcome, Outcome::Status(400 | 409 | 413))),
+        "{case}"
     );
 }
 
-macro_rules! cases {
-    ($prior:literal, $outcome:expr, $one:ident, $three:ident, $six:ident, $permanent:ident) => {
-        #[test]
-        fn $one() {
-            failure_run($prior, $outcome, Some(1));
+#[test]
+fn attach_retries_follow_control_outcomes() {
+    for prior in [false, true] {
+        for outcome in [
+            Outcome::Status(400),
+            Outcome::Status(409),
+            Outcome::Status(413),
+            Outcome::Status(404),
+            Outcome::Status(500),
+            Outcome::Status(504),
+            Outcome::Status(401),
+            Outcome::Status(403),
+            Outcome::Status(426),
+            Outcome::Lost,
+            Outcome::NoSnapshot,
+            Outcome::Missing,
+        ] {
+            for failures in [Some(1), Some(3), Some(6), None] {
+                failure_run(prior, outcome, failures);
+            }
         }
-        #[test]
-        fn $three() {
-            failure_run($prior, $outcome, Some(3));
-        }
-        #[test]
-        fn $six() {
-            failure_run($prior, $outcome, Some(6));
-        }
-        #[test]
-        fn $permanent() {
-            failure_run($prior, $outcome, None);
-        }
-    };
+    }
 }
-cases!(
-    false,
-    Outcome::Status(400),
-    initial_http_400_1,
-    initial_http_400_3,
-    initial_http_400_6,
-    initial_http_400_permanent
-);
-cases!(
-    false,
-    Outcome::Status(409),
-    initial_http_409_1,
-    initial_http_409_3,
-    initial_http_409_6,
-    initial_http_409_permanent
-);
-cases!(
-    false,
-    Outcome::Status(413),
-    initial_http_413_1,
-    initial_http_413_3,
-    initial_http_413_6,
-    initial_http_413_permanent
-);
-cases!(
-    false,
-    Outcome::Status(404),
-    initial_http_404_1,
-    initial_http_404_3,
-    initial_http_404_6,
-    initial_http_404_permanent
-);
-cases!(
-    false,
-    Outcome::Status(500),
-    initial_http_500_1,
-    initial_http_500_3,
-    initial_http_500_6,
-    initial_http_500_permanent
-);
-cases!(
-    false,
-    Outcome::Status(504),
-    initial_http_504_1,
-    initial_http_504_3,
-    initial_http_504_6,
-    initial_http_504_permanent
-);
-cases!(
-    false,
-    Outcome::Status(401),
-    initial_http_401_1,
-    initial_http_401_3,
-    initial_http_401_6,
-    initial_http_401_permanent
-);
-cases!(
-    false,
-    Outcome::Status(403),
-    initial_http_403_1,
-    initial_http_403_3,
-    initial_http_403_6,
-    initial_http_403_permanent
-);
-cases!(
-    false,
-    Outcome::Status(426),
-    initial_http_426_1,
-    initial_http_426_3,
-    initial_http_426_6,
-    initial_http_426_permanent
-);
-cases!(
-    false,
-    Outcome::Lost,
-    initial_lost_1,
-    initial_lost_3,
-    initial_lost_6,
-    initial_lost_permanent
-);
-cases!(
-    false,
-    Outcome::NoSnapshot,
-    initial_no_snapshot_1,
-    initial_no_snapshot_3,
-    initial_no_snapshot_6,
-    initial_no_snapshot_permanent
-);
-cases!(
-    false,
-    Outcome::Missing,
-    initial_missing_1,
-    initial_missing_3,
-    initial_missing_6,
-    initial_missing_permanent
-);
-cases!(
-    true,
-    Outcome::Status(400),
-    prior_http_400_1,
-    prior_http_400_3,
-    prior_http_400_6,
-    prior_http_400_permanent
-);
-cases!(
-    true,
-    Outcome::Status(409),
-    prior_http_409_1,
-    prior_http_409_3,
-    prior_http_409_6,
-    prior_http_409_permanent
-);
-cases!(
-    true,
-    Outcome::Status(413),
-    prior_http_413_1,
-    prior_http_413_3,
-    prior_http_413_6,
-    prior_http_413_permanent
-);
-cases!(
-    true,
-    Outcome::Status(404),
-    prior_http_404_1,
-    prior_http_404_3,
-    prior_http_404_6,
-    prior_http_404_permanent
-);
-cases!(
-    true,
-    Outcome::Status(500),
-    prior_http_500_1,
-    prior_http_500_3,
-    prior_http_500_6,
-    prior_http_500_permanent
-);
-cases!(
-    true,
-    Outcome::Status(504),
-    prior_http_504_1,
-    prior_http_504_3,
-    prior_http_504_6,
-    prior_http_504_permanent
-);
-cases!(
-    true,
-    Outcome::Status(401),
-    prior_http_401_1,
-    prior_http_401_3,
-    prior_http_401_6,
-    prior_http_401_permanent
-);
-cases!(
-    true,
-    Outcome::Status(403),
-    prior_http_403_1,
-    prior_http_403_3,
-    prior_http_403_6,
-    prior_http_403_permanent
-);
-cases!(
-    true,
-    Outcome::Status(426),
-    prior_http_426_1,
-    prior_http_426_3,
-    prior_http_426_6,
-    prior_http_426_permanent
-);
-cases!(
-    true,
-    Outcome::Lost,
-    prior_lost_1,
-    prior_lost_3,
-    prior_lost_6,
-    prior_lost_permanent
-);
-cases!(
-    true,
-    Outcome::NoSnapshot,
-    prior_no_snapshot_1,
-    prior_no_snapshot_3,
-    prior_no_snapshot_6,
-    prior_no_snapshot_permanent
-);
-cases!(
-    true,
-    Outcome::Missing,
-    prior_missing_1,
-    prior_missing_3,
-    prior_missing_6,
-    prior_missing_permanent
-);
 
 fn plan_ids(plan: &AttachRequest) -> Vec<&str> {
     plan.attach

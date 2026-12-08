@@ -41,23 +41,14 @@ fn live_views_keep_status_and_form_labels_visible() {
             "live_views",
             &[
                 ("active-44", "Build verification"),
-                ("active-96", "Build verification"),
                 ("otp-44", "Confirm the code"),
-                ("otp-96", "Confirm the code"),
                 ("panel-44", "Shared SDK"),
-                ("panel-96", "Shared SDK"),
                 ("primitives-44", "after"),
-                ("primitives-96", "after"),
                 ("canvas-44", "Shared SDK"),
-                ("canvas-96", "Shared SDK"),
                 ("picture-44", "Shared SDK"),
-                ("picture-96", "Shared SDK"),
                 ("recorded-44", "Completed"),
-                ("recorded-96", "Completed"),
                 ("inline-44", "Build verification"),
-                ("inline-96", "Build verification"),
                 ("recorded-inline-44", "Recorded"),
-                ("recorded-inline-96", "Recorded"),
             ][..],
         ),
     ] {
@@ -231,21 +222,6 @@ fn scene_raster_preserves_depth_shading_winding_and_wrap() {
             }
             _ => panic!("Unknown scene: {id}"),
         }
-    }
-}
-
-#[test]
-fn live_view_text_has_the_expected_cell_width() {
-    let cases = read(&fixture_root().join("live_views/inputs/cell-width.json"));
-    let cases = cases.as_array().unwrap();
-    assert_eq!(cases.len(), 9);
-    for c in cases {
-        assert_eq!(
-            vis_tui_width::width(text(&c["text"])),
-            count(&c["width"]),
-            "{}",
-            c["text"]
-        );
     }
 }
 

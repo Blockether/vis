@@ -1,6 +1,5 @@
 mod support;
 
-use std::fs;
 use vis_tui_theme::Theme;
 
 #[test]
@@ -13,17 +12,6 @@ fn diagrams_fit_and_invalid_sources_report_why() {
                 support::check(&id, &source, cols, Theme::by_id(theme).unwrap());
             }
         }
-    }
-}
-
-#[test]
-fn diagram_labels_use_terminal_cell_widths() {
-    let corpus: Vec<(String, usize)> = serde_json::from_slice(
-        &fs::read(support::fixture_root().join("inputs/width.json")).unwrap(),
-    )
-    .unwrap();
-    for (text, width) in corpus {
-        assert_eq!(vis_tui_width::width(&text), width, "{text:?}");
     }
 }
 

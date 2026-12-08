@@ -323,22 +323,27 @@ mod tests {
 
     #[test]
     fn script_checks_arguments_and_snapshot_names() {
-        assert!(step(&["snap", "../outside"]).is_err());
-        assert!(step(&["snap", "state", "2", "1"]).is_err());
-        assert!(step(&["wait-at", "0", "1", "title"]).is_err());
-        assert!(step(&["wait-idle", "-1"]).is_err());
-        assert_eq!(
-            step(&["wait-gone", "Notice", "2000"]).unwrap(),
-            Step::WaitText("Notice".into(), false, Duration::from_secs(2))
-        );
-        assert_eq!(
-            step(&["wait-exit", "0", "3000"]).unwrap(),
-            Step::WaitExit(0, Duration::from_secs(3))
-        );
-        assert!(step(&["wait-exit", "-1", "3000"]).is_err());
-        assert_eq!(
-            step(&["resize", "120", "40"]).unwrap(),
-            Step::Resize(120, 40)
-        );
+        for (fields, expected) in [
+            (&["snap", "../outside"][..], None),
+            (&["snap", "state", "2", "1"][..], None),
+            (&["wait-at", "0", "1", "title"][..], None),
+            (&["wait-idle", "-1"][..], None),
+            (&["wait-exit", "-1", "3000"][..], None),
+            (
+                &["wait-gone", "Notice", "2000"][..],
+                Some(Step::WaitText(
+                    "Notice".into(),
+                    false,
+                    Duration::from_secs(2),
+                )),
+            ),
+            (
+                &["wait-exit", "0", "3000"][..],
+                Some(Step::WaitExit(0, Duration::from_secs(3))),
+            ),
+            (&["resize", "120", "40"][..], Some(Step::Resize(120, 40))),
+        ] {
+            assert_eq!(step(fields).ok(), expected, "{fields:?}");
+        }
     }
 }

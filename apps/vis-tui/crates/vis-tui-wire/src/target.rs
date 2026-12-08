@@ -184,34 +184,39 @@ mod tests {
     fn vis_home_expands_only_a_complete_tilde_and_resolves_relative_paths() {
         let root = Path::new("/invocation");
         let home = Path::new("/user");
-        let resolve = |value: Option<&str>| vis_home_at(value.map(Path::new), home, root);
-        assert_eq!(resolve(Some("~/.isolated")), home.join(".isolated"));
-        assert_eq!(resolve(Some("~")), home);
-        assert_eq!(resolve(Some("~another/vis")), root.join("~another/vis"));
-        assert_eq!(resolve(Some("data")), root.join("data"));
-        assert_eq!(resolve(Some("/data")), Path::new("/data"));
-        assert_eq!(resolve(Some("")), home.join(".vis"));
-        assert_eq!(resolve(None), home.join(".vis"));
+        for (setting, expected) in [
+            (Some("~/.isolated"), home.join(".isolated")),
+            (Some("~"), home.to_owned()),
+            (Some("~another/vis"), root.join("~another/vis")),
+            (Some("data"), root.join("data")),
+            (Some("/data"), PathBuf::from("/data")),
+            (Some(""), home.join(".vis")),
+            (None, home.join(".vis")),
+        ] {
+            assert_eq!(
+                vis_home_at(setting.map(Path::new), home, root),
+                expected,
+                "{setting:?}"
+            );
+        }
     }
 
     #[test]
     fn default_port_scheme_and_prefix_follow_reference() {
-        let target = |url| Target::resolve(Some(url), None, None, PathBuf::new()).unwrap();
-        assert_eq!(
-            target(" service.local/path/// ").base_url(),
-            "http://service.local:7890/path"
-        );
-        assert_eq!(
-            target("http://service.local:80").base_url(),
-            "http://service.local:80"
-        );
-        assert_eq!(
-            target("https://service.local").base_url(),
-            "https://service.local:443"
-        );
-        assert_eq!(target("[::1]:8000").base_url(), "http://[::1]:8000");
-        assert!(Target::resolve(Some("ftp://service.local"), None, None, PathBuf::new()).is_err());
-        assert!(Target::resolve(Some(""), None, None, PathBuf::new()).is_err());
+        for (input, expected) in [
+            (
+                " service.local/path/// ",
+                Some("http://service.local:7890/path"),
+            ),
+            ("http://service.local:80", Some("http://service.local:80")),
+            ("https://service.local", Some("https://service.local:443")),
+            ("[::1]:8000", Some("http://[::1]:8000")),
+            ("ftp://service.local", None),
+            ("", None),
+        ] {
+            let target = Target::resolve(Some(input), None, None, PathBuf::new()).ok();
+            assert_eq!(target.as_ref().map(Target::base_url), expected, "{input:?}");
+        }
     }
 
     #[test]

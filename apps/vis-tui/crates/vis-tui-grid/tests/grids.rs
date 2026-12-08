@@ -46,9 +46,13 @@ fn colors_keep_ansi_indices_and_defaults() {
     for (index, color) in names.into_iter().enumerate() {
         assert_eq!(Color::from(color).to_string(), format!("ansi:{index}"));
     }
-    assert_eq!(Color::from(T::Indexed(255)).to_string(), "ansi:255");
-    assert_eq!(Color::from(T::Reset).to_string(), "default");
-    assert_eq!(Color::from(T::Rgb(7, 8, 255)).to_string(), "#0708ff");
+    for (color, expected) in [
+        (T::Indexed(255), "ansi:255"),
+        (T::Reset, "default"),
+        (T::Rgb(7, 8, 255), "#0708ff"),
+    ] {
+        assert_eq!(Color::from(color).to_string(), expected, "{color:?}");
+    }
     for malformed in ["ansi:256", "ansi:01", "#e2Ａ123", "#F02042", "reset"] {
         assert!(malformed.parse::<Color>().is_err(), "{malformed}");
     }

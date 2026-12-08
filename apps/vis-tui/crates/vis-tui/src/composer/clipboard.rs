@@ -147,14 +147,29 @@ mod tests {
             out,
             b"\x1b]52;c;w6k=\x07\x1bPtmux;\x1b\x1b]52;c;w6k=\x07\x1b\\"
         );
-        assert_eq!(osc52("é", Multiplexer::None), "\x1b]52;c;w6k=\x07");
-        let screen = osc52(&"é".repeat(32), Multiplexer::Screen);
-        assert_eq!(
-            screen
-                .strip_prefix("\x1bP\x1b]52;c;")
-                .unwrap()
-                .find("\x1b\\\x1bP"),
-            Some(76)
-        );
+        use Multiplexer as M;
+        for (text, mux, expected) in [
+            ("é", M::None, "\x1b]52;c;w6k=\x07"),
+            ("ą", M::None, "\x1b]52;c;xIU=\x07"),
+            (
+                "hi",
+                M::Tmux,
+                "\x1b]52;c;aGk=\x07\x1bPtmux;\x1b\x1b]52;c;aGk=\x07\x1b\\",
+            ),
+        ] {
+            assert_eq!(osc52(text, mux), expected, "{text}");
+        }
+        assert_eq!(M::detect(true, true, Some("screen")), M::Tmux);
+        for text in ["é".repeat(32), "x".repeat(70)] {
+            let screen = osc52(&text, M::Screen);
+            assert_eq!(
+                screen
+                    .strip_prefix("\x1bP\x1b]52;c;")
+                    .unwrap()
+                    .find("\x1b\\\x1bP"),
+                Some(76),
+                "{text}"
+            );
+        }
     }
 }

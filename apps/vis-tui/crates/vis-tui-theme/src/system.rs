@@ -251,19 +251,23 @@ mod tests {
 
     #[test]
     fn osc_and_dsr_use_the_threshold_and_precedence() {
-        assert_eq!(
-            terminal_report("\x1b]11;rgb:ffff/0000/0000\x07"),
-            Some(Report::Background(Scheme::Dark))
-        );
-        assert_eq!(
-            terminal_report("\x1b]11;rgba:0/f/0/f\x1b\\"),
-            Some(Report::Background(Scheme::Light))
-        );
-        assert_eq!(
-            terminal_report("\x1b[?997;2n\x1b]11;rgb:0000/0000/0000\x07"),
-            Some(Report::Dsr(Scheme::Light))
-        );
-        assert_eq!(terminal_report("\x1b]11;rgb:gg/0/0\x07"), None);
+        for (report, expected) in [
+            (
+                "\x1b]11;rgb:ffff/0000/0000\x07",
+                Some(Report::Background(Scheme::Dark)),
+            ),
+            (
+                "\x1b]11;rgba:0/f/0/f\x1b\\",
+                Some(Report::Background(Scheme::Light)),
+            ),
+            (
+                "\x1b[?997;2n\x1b]11;rgb:0000/0000/0000\x07",
+                Some(Report::Dsr(Scheme::Light)),
+            ),
+            ("\x1b]11;rgb:gg/0/0\x07", None),
+        ] {
+            assert_eq!(terminal_report(report), expected, "{report:?}");
+        }
     }
 
     #[test]

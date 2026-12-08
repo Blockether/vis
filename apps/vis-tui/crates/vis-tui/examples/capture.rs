@@ -241,11 +241,15 @@ mod tests {
 
     #[test]
     fn frame_selection() {
-        assert_eq!(indices(3, "all").unwrap(), [0, 1, 2]);
-        assert_eq!(indices(3, "first").unwrap(), [0]);
-        assert_eq!(indices(3, "1").unwrap(), [1]);
-        assert_eq!(indices(3, "last").unwrap(), [2]);
-        assert_eq!(indices(3, "900").unwrap(), [2]);
+        for (selector, expected) in [
+            ("all", &[0, 1, 2][..]),
+            ("first", &[0][..]),
+            ("1", &[1][..]),
+            ("last", &[2][..]),
+            ("900", &[2][..]),
+        ] {
+            assert_eq!(indices(3, selector).unwrap(), expected, "{selector}");
+        }
         assert!(indices(0, "all").is_err());
     }
 

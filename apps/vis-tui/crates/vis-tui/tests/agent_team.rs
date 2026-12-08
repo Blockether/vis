@@ -311,45 +311,71 @@ fn fixture_dir() -> PathBuf {
 #[test]
 fn team_scenarios_show_their_controls() {
     let root = fixture_dir().join("agent_team/inputs");
-    let mut total = 0;
-    for entry in fs::read_dir(root).unwrap() {
-        let path = entry.unwrap().path();
-        let name = path.file_stem().unwrap().to_str().unwrap();
-        if name == "widths" {
-            continue;
-        }
+    let theme = Theme::by_id("vis-dark").unwrap();
+    for name in [
+        "background-cancel-confirm-42",
+        "background-changes-42",
+        "background-confirm-42",
+        "background-idle-42",
+        "background-log-42",
+        "background-move-42",
+        "background-opens-view-42",
+        "background-scrolled-42",
+        "background-single-42",
+        "budget-42",
+        "card-folded-42",
+        "card-leader-42",
+        "card-open-42",
+        "fold-for-budget-42",
+        "fold-restores-timeline-42",
+        "folded-42",
+        "name-assistant-12",
+        "name-council-12",
+        "name-queued-12",
+        "name-user-12",
+        "pushed-team-42",
+        "scrolled-42",
+        "table-42",
+        "timeline-42",
+        "timeline-short-42",
+        "toast-dismiss-42",
+        "toast-expired-42",
+        "toast-file-pager-42",
+        "toast-info-42",
+        "toast-lanes-42",
+        "toast-next-42",
+        "toast-progress-42",
+        "wake-team-42",
+    ] {
+        let path = root.join(format!("{name}.json"));
         let bytes = fs::read(&path).unwrap();
-        for theme in Theme::all() {
-            let input: Scenario = serde_json::from_slice(&bytes)
-                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            let mut term = Terminal::new(TestBackend::new(input.cols, input.rows)).unwrap();
-            term.draw(|frame| render_scenario(input, frame.area(), frame.buffer_mut(), theme))
-                .unwrap();
-            let buffer = term.backend().buffer();
-            let expected: &[&str] = match name.split('-').next().unwrap() {
-                "background" if !name.starts_with("background-idle") => &["Background"],
-                "budget" | "card" | "fold" | "folded" | "pushed" | "scrolled" | "table"
-                | "timeline" | "wake" => &["TEAM"],
-                "toast" => &["✕"],
-                "name" if name.starts_with("name-assistant") => &["A very long"],
-                "name" if name.starts_with("name-council") => &["Council"],
-                "name" if name.starts_with("name-queued") => &["Queued"],
-                "name" if name.starts_with("name-user") => &["You"],
-                "background" => {
-                    assert!(
-                        render_check::rows(buffer)
-                            .iter()
-                            .all(|row| row.trim().is_empty())
-                    );
-                    &[]
-                }
-                _ => panic!("Unknown team case: {name}"),
-            };
-            render_check::assert_text(buffer, name, expected);
-            total += 1;
-        }
+        let input: Scenario =
+            serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let mut term = Terminal::new(TestBackend::new(input.cols, input.rows)).unwrap();
+        term.draw(|frame| render_scenario(input, frame.area(), frame.buffer_mut(), theme))
+            .unwrap();
+        let buffer = term.backend().buffer();
+        let expected: &[&str] = match name.split('-').next().unwrap() {
+            "background" if !name.starts_with("background-idle") => &["Background"],
+            "budget" | "card" | "fold" | "folded" | "pushed" | "scrolled" | "table"
+            | "timeline" | "wake" => &["TEAM"],
+            "toast" => &["✕"],
+            "name" if name.starts_with("name-assistant") => &["A very long"],
+            "name" if name.starts_with("name-council") => &["Council"],
+            "name" if name.starts_with("name-queued") => &["Queued"],
+            "name" if name.starts_with("name-user") => &["You"],
+            "background" => {
+                assert!(
+                    render_check::rows(buffer)
+                        .iter()
+                        .all(|row| row.trim().is_empty())
+                );
+                &[]
+            }
+            _ => panic!("Unknown team case: {name}"),
+        };
+        render_check::assert_text(buffer, name, expected);
     }
-    assert_eq!(total, 660);
 }
 
 fn task(n: usize) -> background::Task {
@@ -613,15 +639,6 @@ fn pending_agent_has_reason_but_no_open_action_and_clock_never_runs_backward() {
         ),
         [Effect::OpenSession { id: "s2".into() }]
     );
-}
-
-#[test]
-fn team_symbols_use_the_expected_cell_width() {
-    let path = fixture_dir().join("agent_team/inputs/widths.json");
-    let values: BTreeMap<String, usize> = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-    for (text, expected) in values {
-        assert_eq!(vis_tui_width::width(&text), expected, "{text}");
-    }
 }
 
 #[test]

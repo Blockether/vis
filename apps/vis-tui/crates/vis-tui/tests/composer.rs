@@ -1,26 +1,16 @@
-// The shell registers this feature when it integrates routing and layout.
-#[allow(dead_code, unused_imports)]
-#[path = "../src/composer.rs"]
-mod composer;
-
-#[allow(dead_code, unused_imports)]
-#[path = "../src/media.rs"]
-mod media;
-
 #[path = "support/render.rs"]
 mod render_check;
 
-use composer::{
-    ComposerEffect as Effect, ComposerMsg as Msg, ComposerState, attachments,
-    editor::{Edit, Editor},
-    keymap::{Action, BUILTIN, Group, Keymap},
-    paste, queue, suggest, update,
-};
 use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers as M};
 use ratatui::{Terminal, backend::TestBackend, layout::Rect, style::Style};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
-use vis_tui::dialogs;
+use vis_tui::composer::{
+    self, ComposerEffect as Effect, ComposerMsg as Msg, ComposerState, attachments,
+    editor::{Edit, Editor},
+    keymap::{Action, BUILTIN, Group, Keymap},
+    paste, queue, suggest, update,
+};
 use vis_tui_theme::Theme;
 
 fn key(code: K, mods: M) -> Msg {
@@ -573,7 +563,7 @@ fn queue_controls_use_only_markable_gateway_rows() {
         }),
         "drop.png LOOK AT THIS"
     );
-    // A held queue offers Continue queue at the row end, as Companion does.
+    // The last action on a held queue is Continue queue.
     let pause = queue::Pause {
         held: Some(2),
         reason: Some("turn_failed".into()),
@@ -739,25 +729,6 @@ fn intake_contract_sniffs_bytes_deduplicates_and_never_sends_paths() {
     assert_eq!(attachments::admit(None, &[], &[pdf]).rejected.len(), 1);
 }
 
-#[test]
-fn terminal_clipboard_protocols_keep_escaped_utf8_and_screen_chunks() {
-    use composer::clipboard::{Multiplexer as X, osc52};
-    assert_eq!(osc52("ą", X::None), "\x1b]52;c;xIU=\x07");
-    assert_eq!(X::detect(true, true, Some("screen")), X::Tmux);
-    assert_eq!(
-        osc52("hi", X::Tmux),
-        "\x1b]52;c;aGk=\x07\x1bPtmux;\x1b\x1b]52;c;aGk=\x07\x1b\\"
-    );
-    let screen = osc52(&"x".repeat(70), X::Screen);
-    assert_eq!(
-        screen
-            .strip_prefix("\x1bP\x1b]52;c;")
-            .unwrap()
-            .find("\x1b\\\x1bP"),
-        Some(76)
-    );
-}
-
 // User report: on a short terminal the queue tray was cut at the bottom. Later rows and
 // the focused row left the screen with no sign that they were still queued.
 #[test]
@@ -838,7 +809,7 @@ fn tray_text(tray: queue::Tray<'_>, cols: u16) -> (String, Vec<queue::Hit>) {
 
 // User report: a queued message with only a picture showed an empty row.
 #[test]
-fn a_queued_row_with_only_attachments_shows_their_names_as_in_companion() {
+fn a_queued_row_with_only_attachments_shows_their_names() {
     let rows = [
         queue::Row {
             turn_id: Some("t1".into()),

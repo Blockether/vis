@@ -1,6 +1,0 @@
-{
-  "id": "link-10",
-  "role": "user",
-  "text": "Run `curl https://example.com/api` then open https://example.com/ui",
-  "width": 96
-}

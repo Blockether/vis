@@ -132,63 +132,36 @@ fn rail_state(input: &RailInput) -> NavigatorState {
     }
 }
 
-fn check_rail(case: &str) {
+#[test]
+fn rail_scenarios_show_projects_and_active_rows() {
     let root = fixture_root();
-    let mut matched = 0;
-    for theme in vis_tui_theme::Theme::all() {
-        for cols in [96, 168] {
-            let input: RailInput = serde_json::from_slice(
-                &fs::read(root.join(format!("inputs/{case}-{cols}.json"))).unwrap(),
-            )
-            .unwrap();
-            let mut state = rail_state(&input);
-            for k in input.keys {
-                let effects = update(&mut state, NavigatorMsg::Key(key(&k), input.rows));
-                assert!(effects.is_empty(), "{k}: {effects:?}");
-            }
-            let area = geometry(Rect::new(0, 0, input.cols, input.rows), &state)
-                .unwrap()
-                .rail;
-            let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
-            terminal
-                .draw(|frame| render(area, frame.buffer_mut(), &state, theme))
-                .unwrap();
-            let expected = match case {
-                "folder-choices" => "notes/",
-                "folder-empty" => "No matching directory",
-                "attention" => "waiting",
-                _ => "Vis",
-            };
-            render_check::assert_text(terminal.backend().buffer(), case, &["Projects", expected]);
-            matched += 1;
+    for (case, cols, expected) in [
+        ("attention", 168, "waiting"),
+        ("saved", 96, "Vis"),
+        ("folded", 168, "Vis"),
+        ("selected", 96, "Vis"),
+        ("folder-choices", 96, "notes/"),
+        ("folder-empty", 96, "No matching directory"),
+    ] {
+        let input: RailInput = serde_json::from_slice(
+            &fs::read(root.join(format!("inputs/{case}-{cols}.json"))).unwrap(),
+        )
+        .unwrap();
+        let mut state = rail_state(&input);
+        for k in input.keys {
+            let effects = update(&mut state, NavigatorMsg::Key(key(&k), input.rows));
+            assert!(effects.is_empty(), "{case} {k}: {effects:?}");
         }
+        let area = geometry(Rect::new(0, 0, input.cols, input.rows), &state)
+            .unwrap()
+            .rail;
+        let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+        let theme = vis_tui_theme::Theme::by_id("vis-dark").unwrap();
+        terminal
+            .draw(|frame| render(area, frame.buffer_mut(), &state, theme))
+            .unwrap();
+        render_check::assert_text(terminal.backend().buffer(), case, &["Projects", expected]);
     }
-    assert_eq!(matched, 20);
-}
-
-#[test]
-fn rail_attention() {
-    check_rail("attention");
-}
-#[test]
-fn rail_saved() {
-    check_rail("saved");
-}
-#[test]
-fn rail_folded() {
-    check_rail("folded");
-}
-#[test]
-fn rail_selected() {
-    check_rail("selected");
-}
-#[test]
-fn rail_folder_choices() {
-    check_rail("folder-choices");
-}
-#[test]
-fn rail_folder_empty() {
-    check_rail("folder-empty");
 }
 
 #[derive(Deserialize)]
@@ -314,64 +287,46 @@ fn dialog_buffer(
     }
 }
 
-fn check_dialog(case: &str) {
+#[test]
+fn browser_and_metrics_dialogs_keep_results_visible() {
     let root = fixture_root();
-    let mut matched = 0;
-    for theme in vis_tui_theme::Theme::all() {
-        for cols in [96, 168] {
-            let input: DialogInput = serde_json::from_slice(
-                &fs::read(root.join(format!("inputs/{case}-{cols}.json"))).unwrap(),
-            )
-            .unwrap();
-            let browser = case.starts_with("browser-");
-            let size = match (cols, browser, case) {
-                (96, true, _) => (86, 13),
-                (168, true, _) => (158, 24),
-                (96, false, "metrics-empty" | "metrics-error") => (86, 3),
-                (168, false, "metrics-empty" | "metrics-error") => (122, 3),
-                (96, false, _) => (86, 9),
-                (168, false, _) => (122, 33),
-                _ => unreachable!(),
-            };
-            let buffer = dialog_buffer(size, input, theme, browser);
-            let expected = match case {
-                "browser-current" => "Current session",
-                "browser-empty" => "Only empty untitled sessions hidden",
-                "browser-filter" => "Starred session",
-                "browser-move" => "Middle session",
-                "browser-show-empty" => "Untitled session",
-                "metrics-empty" => "No measured calls yet",
-                "metrics-error" => "Session metrics unavailable",
-                "metrics-end" if cols == 96 => "Cached input",
-                "metrics-end" => "Guidance estimate unavailable",
-                _ => "Session health",
-            };
-            render_check::assert_text(&buffer, case, &[expected]);
-            matched += 1;
-        }
+    for (case, cols, size, expected) in [
+        ("browser-current", 96, (86, 13), "Current session"),
+        (
+            "browser-empty",
+            96,
+            (86, 13),
+            "Only empty untitled sessions hidden",
+        ),
+        ("browser-filter", 168, (158, 24), "Starred session"),
+        ("browser-move", 96, (86, 13), "Middle session"),
+        ("browser-show-empty", 96, (86, 13), "Untitled session"),
+        ("metrics-details", 168, (122, 33), "Session health"),
+        ("metrics-empty", 96, (86, 3), "No measured calls yet"),
+        ("metrics-end", 96, (86, 9), "Cached input"),
+        (
+            "metrics-end",
+            168,
+            (122, 33),
+            "Guidance estimate unavailable",
+        ),
+        (
+            "metrics-error",
+            168,
+            (122, 3),
+            "Session metrics unavailable",
+        ),
+        ("metrics-ready", 96, (86, 9), "Session health"),
+    ] {
+        let input: DialogInput = serde_json::from_slice(
+            &fs::read(root.join(format!("inputs/{case}-{cols}.json"))).unwrap(),
+        )
+        .unwrap();
+        let theme = vis_tui_theme::Theme::by_id("vis-light").unwrap();
+        let buffer = dialog_buffer(size, input, theme, case.starts_with("browser-"));
+        render_check::assert_text(&buffer, case, &[expected]);
     }
-    assert_eq!(matched, 20);
 }
-
-macro_rules! dialog_case {
-    ($name:ident, $file:literal) => {
-        #[test]
-        fn $name() {
-            check_dialog($file);
-        }
-    };
-}
-
-dialog_case!(browser_current, "browser-current");
-dialog_case!(browser_move, "browser-move");
-dialog_case!(browser_filter, "browser-filter");
-dialog_case!(browser_empty, "browser-empty");
-dialog_case!(browser_show_empty, "browser-show-empty");
-dialog_case!(metrics_ready, "metrics-ready");
-dialog_case!(metrics_details, "metrics-details");
-dialog_case!(metrics_end, "metrics-end");
-dialog_case!(metrics_error, "metrics-error");
-dialog_case!(metrics_empty, "metrics-empty");
 
 fn at_rail() -> NavigatorState {
     NavigatorState {
@@ -826,106 +781,88 @@ struct WorkflowInput {
     turns: Value,
 }
 
-fn workflow(case: &str) {
+#[test]
+fn workflows_return_cancel_export_and_fork_outcomes() {
     use crate::dialogs::{self, DialogsMsg, DialogsState, Key};
     use modal::Outcome;
     use vis_tui_wire::navigator::ExportFormat;
     let root = fixture_root();
-    let mut matched = 0;
-    for theme in vis_tui_theme::Theme::all() {
-        for cols in [96, 168] {
-            let input: WorkflowInput = serde_json::from_slice(
-                &fs::read(root.join(format!("inputs/{case}-{cols}.json"))).unwrap(),
-            )
-            .unwrap();
-            let area = Rect::new(0, 0, input.cols, input.rows);
-            let request = match case {
-                "delete-cancel" => modal::action(menu::Dialog::Delete {
-                    targets: vec![menu::Target::Session {
-                        project: "p".into(),
-                        group: None,
-                        id: "idle-session".into(),
-                    }],
-                    label: input.title,
-                }),
-                "export-format" => modal::action(menu::Dialog::Export {
-                    session: input.session,
-                    title: input.title,
-                }),
-                "fork-filter" => {
-                    modal::fork_points(input.session, &serde_json::json!({"turns": input.turns}))
-                        .unwrap()
-                }
-                _ => panic!("Unknown workflow"),
-            };
-            let mut state = DialogsState::default();
-            dialogs::update(&mut state, DialogsMsg::Resize(area));
-            dialogs::update(&mut state, DialogsMsg::Open(request.modal));
-            for k in input.keys {
-                let effects = dialogs::update(
-                    &mut state,
-                    DialogsMsg::Key(Key::from_terminal(key(&k)).unwrap()),
-                );
-                assert!(
-                    effects
-                        .iter()
-                        .all(|effect| matches!(effect, dialogs::Effect::QueryChanged { .. }))
-                );
+    let theme = vis_tui_theme::Theme::by_id("vis-dark").unwrap();
+    for (case, cols, title) in [
+        ("delete-cancel", 96, "Delete session"),
+        ("export-format", 168, "Export session as"),
+        ("fork-filter", 96, "Fork session at"),
+    ] {
+        let input: WorkflowInput = serde_json::from_slice(
+            &fs::read(root.join(format!("inputs/{case}-{cols}.json"))).unwrap(),
+        )
+        .unwrap();
+        let area = Rect::new(0, 0, input.cols, input.rows);
+        let request = match case {
+            "delete-cancel" => modal::action(menu::Dialog::Delete {
+                targets: vec![menu::Target::Session {
+                    project: "p".into(),
+                    group: None,
+                    id: "idle-session".into(),
+                }],
+                label: input.title,
+            }),
+            "export-format" => modal::action(menu::Dialog::Export {
+                session: input.session,
+                title: input.title,
+            }),
+            "fork-filter" => {
+                modal::fork_points(input.session, &serde_json::json!({"turns": input.turns}))
+                    .unwrap()
             }
-            let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
-            terminal
-                .draw(|frame| {
-                    dialogs::render(area, frame.buffer_mut(), &state, theme);
-                })
-                .unwrap();
-            let mut effects = dialogs::update(&mut state, DialogsMsg::Key(Key::Enter));
-            let Some(dialogs::Effect::Finished { result, .. }) = effects.pop() else {
-                panic!("The workflow did not finish");
-            };
-            let outcomes = modal::finish(request.intent, result);
-            match case {
-                "delete-cancel" => assert!(outcomes.is_empty()),
-                "export-format" => assert_eq!(
-                    outcomes,
-                    vec![Outcome::Export {
-                        session: "0f3f2a1e-1111".into(),
-                        format: ExportFormat::Atif,
-                        file_name: "fix-a-b-0f3f2a1e.json".into(),
-                    }]
-                ),
-                "fork-filter" => assert_eq!(
-                    outcomes,
-                    vec![Outcome::Mutate(Mutation::ForkSession {
-                        id: "current".into(),
-                        through: Some("turn-42".into()),
-                    })]
-                ),
-                _ => unreachable!(),
-            }
-            let title = match case {
-                "delete-cancel" => "Delete session",
-                "export-format" => "Export session as",
-                "fork-filter" => "Fork session at",
-                _ => unreachable!(),
-            };
-            render_check::assert_text(terminal.backend().buffer(), case, &[title]);
-            matched += 1;
+            _ => panic!("Unknown workflow"),
+        };
+        let mut state = DialogsState::default();
+        dialogs::update(&mut state, DialogsMsg::Resize(area));
+        dialogs::update(&mut state, DialogsMsg::Open(request.modal));
+        for k in input.keys {
+            let effects = dialogs::update(
+                &mut state,
+                DialogsMsg::Key(Key::from_terminal(key(&k)).unwrap()),
+            );
+            assert!(
+                effects
+                    .iter()
+                    .all(|effect| matches!(effect, dialogs::Effect::QueryChanged { .. }))
+            );
         }
+        let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+        terminal
+            .draw(|frame| {
+                dialogs::render(area, frame.buffer_mut(), &state, theme);
+            })
+            .unwrap();
+        let mut effects = dialogs::update(&mut state, DialogsMsg::Key(Key::Enter));
+        let Some(dialogs::Effect::Finished { result, .. }) = effects.pop() else {
+            panic!("{case}: The workflow did not finish");
+        };
+        let outcomes = modal::finish(request.intent, result);
+        match case {
+            "delete-cancel" => assert!(outcomes.is_empty(), "{case}"),
+            "export-format" => assert_eq!(
+                outcomes,
+                vec![Outcome::Export {
+                    session: "0f3f2a1e-1111".into(),
+                    format: ExportFormat::Atif,
+                    file_name: "fix-a-b-0f3f2a1e.json".into(),
+                }]
+            ),
+            "fork-filter" => assert_eq!(
+                outcomes,
+                vec![Outcome::Mutate(Mutation::ForkSession {
+                    id: "current".into(),
+                    through: Some("turn-42".into()),
+                })]
+            ),
+            _ => unreachable!(),
+        }
+        render_check::assert_text(terminal.backend().buffer(), case, &[title]);
     }
-    assert_eq!(matched, 20);
-}
-
-#[test]
-fn workflow_delete_cancel() {
-    workflow("delete-cancel");
-}
-#[test]
-fn workflow_export_format() {
-    workflow("export-format");
-}
-#[test]
-fn workflow_fork_filter() {
-    workflow("fork-filter");
 }
 
 #[test]

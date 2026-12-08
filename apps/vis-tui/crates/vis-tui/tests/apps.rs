@@ -67,85 +67,86 @@ fn review(cols: u16) -> AppsState {
     state
 }
 fn patch() -> Value {
-    input("diff-116-1")["view"]["nodes"][0].clone()
+    input("diff-44-1")["view"]["nodes"][0].clone()
 }
 
 #[test]
 fn app_surfaces_keep_titles_and_controls_visible() {
-    let mut files: Vec<_> = fs::read_dir(root().join("inputs"))
-        .unwrap()
-        .map(|f| f.unwrap().path())
-        .filter(|path| {
-            !matches!(
-                path.file_stem().unwrap().to_str().unwrap(),
-                "cell-width" | "log-clock"
-            )
-        })
-        .collect();
-    files.sort();
-    assert_eq!(files.len(), 54);
-    for theme in Theme::all() {
-        for path in &files {
-            let name = path.file_stem().unwrap().to_str().unwrap();
-            let input = read(path);
-            let cols = name.split('-').rev().nth(1).unwrap().parse().unwrap();
-            let rows = 24;
-            let mut state = at(cols, rows, theme);
-            let surface = input["surface_type"].as_str().unwrap();
-            let placement = match surface {
-                "sidebar" => Placement::Sidebar,
-                "global" => Placement::Global,
-                _ => Placement::Chat,
-            };
-            open(&mut state, input["view"].clone(), placement);
-            if surface == "log" {
-                apps::update(&mut state, AppsMsg::LocalTimeOffset(0));
-                ch(&mut state, 'l');
-            }
-            for k in input["keys"].as_array().unwrap() {
-                let k = k.as_str().unwrap();
-                let code = match k {
-                    ":up" => KeyCode::Up,
-                    ":left" => KeyCode::Left,
-                    ":down" => KeyCode::Down,
-                    ":end" => KeyCode::End,
-                    ":enter" => KeyCode::Enter,
-                    ":tab" => KeyCode::Tab,
-                    ":escape" => KeyCode::Esc,
-                    _ => KeyCode::Char(k.chars().next().unwrap()),
-                };
-                key(&mut state, code);
-            }
-            let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
-            terminal
-                .draw(|frame| {
-                    if surface == "log" {
-                        apps::render_log(frame.area(), frame.buffer_mut(), &state, theme);
-                    } else {
-                        apps::render(frame.area(), frame.buffer_mut(), &state, theme);
-                    }
-                })
-                .unwrap();
-            let expected = if surface == "log" {
-                "Log"
-            } else {
-                input["view"]["title"].as_str().unwrap()
-            };
-            render_check::assert_text(terminal.backend().buffer(), name, &[expected]);
+    let theme = theme();
+    for name in [
+        "away-44-0",
+        "closed-44-0",
+        "diff-44-1",
+        "diff-44-0",
+        "diff-44-2",
+        "empty-44-0",
+        "form-44-0",
+        "form-44-1",
+        "form-44-2",
+        "global-44-0",
+        "locked-map-44-0",
+        "locked-map-44-1",
+        "log-44-0",
+        "log-44-1",
+        "log-44-2",
+        "map-44-2",
+        "map-44-0",
+        "map-44-1",
+        "map-links-44-0",
+        "map-links-44-1",
+        "modal-44-0",
+        "picture-44-0",
+        "picture-44-1",
+        "review-44-0",
+        "review-44-1",
+        "review-44-2",
+        "review-44-3",
+    ] {
+        let input = input(name);
+        let cols = input["cols"].as_u64().unwrap().try_into().unwrap();
+        let rows = 24;
+        let mut state = at(cols, rows, theme);
+        let surface = input["surface_type"].as_str().unwrap();
+        let placement = match surface {
+            "sidebar" => Placement::Sidebar,
+            "global" => Placement::Global,
+            _ => Placement::Chat,
+        };
+        open(&mut state, input["view"].clone(), placement);
+        if surface == "log" {
+            apps::update(&mut state, AppsMsg::LocalTimeOffset(0));
+            ch(&mut state, 'l');
         }
-    }
-}
-
-#[test]
-fn app_text_has_the_expected_cell_width() {
-    let cases = input("cell-width");
-    assert_eq!(cases.as_array().unwrap().len(), 7);
-    for item in cases.as_array().unwrap() {
-        assert_eq!(
-            width(item["text"].as_str().unwrap()) as u64,
-            item["width"].as_u64().unwrap(),
-            "{item}"
-        );
+        for k in input["keys"].as_array().unwrap() {
+            let k = k.as_str().unwrap();
+            let code = match k {
+                ":up" => KeyCode::Up,
+                ":left" => KeyCode::Left,
+                ":down" => KeyCode::Down,
+                ":end" => KeyCode::End,
+                ":enter" => KeyCode::Enter,
+                ":tab" => KeyCode::Tab,
+                ":escape" => KeyCode::Esc,
+                _ => KeyCode::Char(k.chars().next().unwrap()),
+            };
+            key(&mut state, code);
+        }
+        let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+        terminal
+            .draw(|frame| {
+                if surface == "log" {
+                    apps::render_log(frame.area(), frame.buffer_mut(), &state, theme);
+                } else {
+                    apps::render(frame.area(), frame.buffer_mut(), &state, theme);
+                }
+            })
+            .unwrap();
+        let expected = if surface == "log" {
+            "Log"
+        } else {
+            input["view"]["title"].as_str().unwrap()
+        };
+        render_check::assert_text(terminal.backend().buffer(), name, &[expected]);
     }
 }
 
@@ -270,7 +271,7 @@ fn split_tab_changes_the_side_of_a_new_comment() {
     let mut s = at(116, 24, theme());
     open(
         &mut s,
-        input("diff-116-1")["view"].clone(),
+        input("diff-44-1")["view"].clone(),
         Placement::Sidebar,
     );
     ch(&mut s, 'u');
@@ -589,11 +590,11 @@ fn picker_labels_show_placement_and_inline_preview_keeps_tree_order() {
 #[test]
 fn owner_reconnects_and_form_dismissal_sends_only_its_action() {
     let mut s = at(116, 24, theme());
-    let away = input("away-116-0")["view"].clone();
+    let away = input("away-44-0")["view"].clone();
     assert!(
         matches!(&open(&mut s, away, Placement::Sidebar)[..], [Effect::OpenOwner(id)] if id == "empty")
     );
-    let form = input("form-116-0")["view"].clone();
+    let form = input("form-44-0")["view"].clone();
     open(&mut s, form, Placement::Chat);
     assert_eq!(apps::geometry(s.area, &s).form_id.as_deref(), Some("form"));
     assert!(

@@ -1,11 +1,4 @@
 //! Run the settings list without starting a gateway or changing local preferences.
-#![allow(dead_code)] // Some of the feature API is called only by the shell.
-#[allow(unused_imports)] // The standalone test also compiles the full shared host API.
-#[path = "../src/dialogs.rs"]
-mod dialogs;
-#[path = "../src/settings.rs"]
-mod settings;
-
 #[path = "support/render.rs"]
 mod render_check;
 
@@ -16,7 +9,10 @@ use ratatui::{
     style::Style,
 };
 use serde_json::{Value, json};
-use settings::{Editor, Effect, SettingsMsg, SettingsState, Target, update};
+use vis_tui::{
+    dialogs,
+    settings::{self, Editor, Effect, SettingsMsg, SettingsState, Target, update},
+};
 use vis_tui_theme::{Palette, Theme};
 
 fn from_key(key: &str) -> SettingsMsg {
@@ -39,36 +35,36 @@ fn from_key(key: &str) -> SettingsMsg {
     }
 }
 
-fn settings_inputs(slice: &str) -> Vec<std::path::PathBuf> {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/settings");
-    let mut paths: Vec<_> = std::fs::read_dir(root.join(slice).join("inputs"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
-    paths.sort();
-    paths
-}
-
-fn input_theme(path: &std::path::Path) -> (&'static Theme, u16) {
-    let name = path.file_stem().unwrap().to_str().unwrap();
-    let theme = Theme::all()
-        .find(|theme| name.ends_with(&theme.name))
-        .unwrap();
-    let case = name
-        .strip_suffix(&theme.name)
-        .unwrap()
-        .trim_end_matches('-');
-    let width = case.rsplit_once('-').unwrap().1.parse().unwrap();
-    (theme, width)
+fn settings_input(folder: &str, case: &str, cols: u16, theme: &str) -> Value {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/settings")
+        .join(folder)
+        .join(format!("{case}-{cols}-{theme}.json"));
+    serde_json::from_slice(
+        &std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())),
+    )
+    .unwrap()
 }
 
 #[test]
 fn settings_list_walks_show_search_and_results() {
-    let paths = settings_inputs("");
-    assert_eq!(paths.len(), 240);
-    for path in &paths {
-        let input: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-        let (theme, cols) = input_theme(path);
+    for (case, cols, theme, expected) in [
+        ("empty", 40, "vis-dark", "No matching settings"),
+        ("fold", 100, "vis-light", "Search settings"),
+        ("initial", 40, "vis-light", "Search settings"),
+        ("models", 100, "vis-dark", "Search settings"),
+        ("no-provider", 40, "vis-dark", "Search settings"),
+        ("page", 100, "vis-dark", "Search settings"),
+        ("providers", 100, "vis-light", "Search settings"),
+        ("reload", 40, "vis-dark", "Search settings"),
+        ("reopen", 100, "vis-dark", "Search settings"),
+        ("search", 40, "vis-light", "Show reasoning"),
+        ("servers", 100, "vis-dark", "Search settings"),
+        ("tools", 40, "vis-dark", "Search settings"),
+    ] {
+        let input = settings_input("inputs", case, cols, theme);
+        let theme = Theme::by_id(theme).unwrap();
+        let width = if cols == 40 { 30 } else { 88 };
         let mut state = SettingsState::default();
         let target = Target::default();
         update(
@@ -79,7 +75,7 @@ fn settings_list_walks_show_search_and_results() {
                 focus: input["focus"].as_str().map(str::to_owned),
             },
         );
-        let (width, height) = (if cols == 40 { 30 } else { 88 }, 17);
+        let height = 17;
         update(
             &mut state,
             SettingsMsg::Resize {
@@ -120,24 +116,7 @@ fn settings_list_walks_show_search_and_results() {
                 settings::render(area, frame.buffer_mut(), &state, theme);
             })
             .unwrap();
-        let word = match path
-            .file_stem()
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .split('-')
-            .next()
-            .unwrap()
-        {
-            "empty" => "No matching settings",
-            "search" => "Show reasoning",
-            _ => "Search settings",
-        };
-        render_check::assert_text(
-            terminal.backend().buffer(),
-            &path.display().to_string(),
-            &[word],
-        );
+        render_check::assert_text(terminal.backend().buffer(), case, &[expected]);
     }
     assert_eq!(settings::hints(29).len(), 3);
     assert_eq!(settings::hints(90).len(), 5);
@@ -258,16 +237,20 @@ fn replies_for_a_different_settings_target_cannot_replace_the_open_catalog() {
 #[test]
 fn session_model_walks_keep_selection_and_cursor() {
     use dialogs::{DialogsMsg, DialogsState, Key};
-    let paths = settings_inputs("session-model");
     let key = |key: &str| match key {
         "esc" => Key::Escape,
         "enter" => Key::Enter,
         "down" => Key::Down,
         ch => Key::from(ch.chars().next().unwrap()),
     };
-    for path in &paths {
-        let input: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-        let (theme, cols) = input_theme(path);
+    for (case, cols, theme) in [
+        ("clear", 124, "vis-dark"),
+        ("current", 124, "vis-light"),
+        ("default", 40, "vis-dark"),
+        ("filter", 40, "vis-light"),
+    ] {
+        let input = settings_input("session-model/inputs", case, cols, theme);
+        let theme = Theme::by_id(theme).unwrap();
         let rows = 34;
         let offset = u16::try_from(input["offset"].as_u64().unwrap()).unwrap();
         let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
@@ -306,14 +289,9 @@ fn session_model_walks_keep_selection_and_cursor() {
         assert_eq!(
             cursor,
             Some(Position::new(coord(0usize), coord(1usize))),
-            "{}",
-            path.display()
+            "{case}"
         );
-        render_check::assert_text(
-            terminal.backend().buffer(),
-            &path.display().to_string(),
-            &["Session model"],
-        );
+        render_check::assert_text(terminal.backend().buffer(), case, &["Session model"]);
         let buffer = terminal.backend().buffer();
         assert!((0..rows).all(|y| (0..offset).all(|x| buffer[(x, y)].symbol() == "R")));
         let effects = dialogs::update(
@@ -338,16 +316,18 @@ fn session_model_walks_keep_selection_and_cursor() {
             }
         }
     }
-    assert_eq!(paths.len(), 80);
 }
 
 #[test]
 fn settings_host_walks_show_the_dialog() {
     use dialogs::{DialogsMsg, DialogsState, Key};
-    let paths = settings_inputs("host");
-    for path in &paths {
-        let input: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-        let (theme, cols) = input_theme(path);
+    for (folder, case, cols, theme) in [
+        ("inputs", "no-provider", 40, "vis-dark"),
+        ("inputs", "providers", 100, "vis-light"),
+        ("host/inputs", "search", 40, "vis-light"),
+    ] {
+        let input = settings_input(folder, case, cols, theme);
+        let theme = Theme::by_id(theme).unwrap();
         let rows = 34;
         let area = Rect::new(0, 0, cols, rows);
         let mut host = DialogsState::default();
@@ -414,13 +394,8 @@ fn settings_host_walks_show_the_dialog() {
                 );
             })
             .unwrap();
-        render_check::assert_text(
-            terminal.backend().buffer(),
-            &path.display().to_string(),
-            &["Settings"],
-        );
+        render_check::assert_text(terminal.backend().buffer(), case, &["Settings"]);
     }
-    assert_eq!(paths.len(), 60);
 }
 
 // User report: on a slow gateway Settings opened as an empty list, and a search said

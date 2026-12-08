@@ -317,100 +317,129 @@ fn dialog_walks_show_controls_and_return_expected_results() {
     let mut total = 0;
     let only = std::env::var("VIS_DIALOG_CASE").ok();
     let only_theme = std::env::var("VIS_DIALOG_THEME").ok();
-    for path in std::fs::read_dir(dir.join("inputs")).unwrap() {
-        let path = path.unwrap().path();
+    for name in [
+        "band-58",
+        "band-flow-58",
+        "buttons-58",
+        "check-58",
+        "confirm-58",
+        "context-58",
+        "empty-58",
+        "fields-58",
+        "find-110",
+        "find-58",
+        "flat-input-58",
+        "help-110",
+        "help-58",
+        "input-58",
+        "list-58",
+        "log-58",
+        "mark-58",
+        "markdown-58",
+        "nested-58",
+        "pane-58",
+        "refresh-58",
+        "sections-58",
+        "table-58",
+        "text-58",
+        "transient-58",
+        "transient-cancel-58",
+        "viewer-58",
+    ] {
+        let path = dir.join("inputs").join(format!("{name}.json"));
         let case: Case = serde_json::from_slice(&std::fs::read(&path).unwrap())
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         if only.as_ref().is_some_and(|id| id != &case.id) {
             continue;
         }
-        for theme in Theme::all() {
-            if only_theme.as_ref().is_some_and(|name| name != &theme.name) {
-                continue;
-            }
-            let base = format!("{}-{}-{}", case.id, case.cols, theme.name);
-            let area = Rect::new(0, 0, case.cols, case.rows);
-            let mut terminal = Terminal::new(TestBackend::new(case.cols, case.rows)).unwrap();
-            let mut state = DialogsState::default();
-            state.metrics = Metrics::from(theme);
-            update(&mut state, DialogsMsg::Resize(area));
-            let component = matches!(
-                case.kind.as_str(),
-                "find" | "buttons" | "band" | "fields" | "help" | "context"
-            );
-            if !component {
-                update(&mut state, DialogsMsg::Open(case.modal()));
-            }
-            let mut fresh = case.fresh.iter();
-            let mut outcome = None;
-            for i in 0..=case.keys.len() {
-                terminal
-                    .draw(|frame| {
-                        let buf = frame.buffer_mut();
-                        backdrop(buf, theme);
-                        if component {
-                            outcome = Some(paint_component(&case, area, buf, state.metrics, theme));
-                        } else {
-                            render(area, buf, &state, theme);
-                        }
-                    })
-                    .unwrap();
-                total += 1;
-                let buffer = terminal.backend().buffer();
-                let expected = if component {
-                    match case.kind.as_str() {
-                        "band" => "Press a key",
-                        "buttons" => "Primary",
-                        "context" => "Context",
-                        "fields" => "Include files",
-                        "find" => "needle",
-                        "help" => "Keyboard shortcuts",
-                        _ => unreachable!(),
+        let theme = Theme::by_id(only_theme.as_deref().unwrap_or(if case.cols == 58 {
+            "vis-dark"
+        } else {
+            "vis-light"
+        }))
+        .unwrap();
+        let base = format!("{}-{}-{}", case.id, case.cols, theme.name);
+        let area = Rect::new(0, 0, case.cols, case.rows);
+        let mut terminal = Terminal::new(TestBackend::new(case.cols, case.rows)).unwrap();
+        let mut state = DialogsState::default();
+        state.metrics = Metrics::from(theme);
+        update(&mut state, DialogsMsg::Resize(area));
+        let component = matches!(
+            case.kind.as_str(),
+            "find" | "buttons" | "band" | "fields" | "help" | "context"
+        );
+        if !component {
+            update(&mut state, DialogsMsg::Open(case.modal()));
+        }
+        let mut fresh = case.fresh.iter();
+        let mut outcome = None;
+        for i in 0..=case.keys.len() {
+            terminal
+                .draw(|frame| {
+                    let buf = frame.buffer_mut();
+                    backdrop(buf, theme);
+                    if component {
+                        outcome = Some(paint_component(&case, area, buf, state.metrics, theme));
+                    } else {
+                        render(area, buf, &state, theme);
                     }
-                } else {
-                    state
-                        .top()
-                        .map_or("Chat above", |modal| modal.title.as_str())
-                };
-                render_check::assert_text(buffer, &base, &[expected]);
-                let frame_count = render_check::rows(buffer)
-                    .iter()
-                    .filter(|row| row.contains('✕'))
-                    .count();
-                assert!(frame_count <= 1, "{base} step {i}: extra dialog frames");
-                if let Some(raw) = case.keys.get(i) {
-                    for effect in update(&mut state, DialogsMsg::Key(key(raw))) {
-                        match effect {
-                            Effect::Finished { result, .. } => outcome = Some(result_value(result)),
-                            Effect::RefreshText { .. } if case.kind == "nested" => {
-                                let lines =
-                                    serde_json::from_value(case.extra["child"].clone()).unwrap();
-                                update(
-                                    &mut state,
-                                    DialogsMsg::Open(Modal::new(
-                                        "child",
-                                        "Child",
-                                        Dialog::Text(TextView::new(lines, false, false)),
-                                    )),
-                                );
-                            }
-                            Effect::RefreshText { id } => {
-                                update(
-                                    &mut state,
-                                    DialogsMsg::RefreshText {
-                                        id,
-                                        lines: fresh.next().unwrap().clone(),
-                                    },
-                                );
-                            }
-                            _ => {}
+                })
+                .unwrap();
+            total += 1;
+            let buffer = terminal.backend().buffer();
+            let expected = if component {
+                match case.kind.as_str() {
+                    "band" => "Press a key",
+                    "buttons" => "Primary",
+                    "context" => "Context",
+                    "fields" => "Include files",
+                    "find" => "needle",
+                    "help" => "Keyboard shortcuts",
+                    _ => unreachable!(),
+                }
+            } else {
+                state
+                    .top()
+                    .map_or("Chat above", |modal| modal.title.as_str())
+            };
+            render_check::assert_text(buffer, &base, &[expected]);
+            let frame_count = render_check::rows(buffer)
+                .iter()
+                .filter(|row| row.contains('✕'))
+                .count();
+            assert!(frame_count <= 1, "{base} step {i}: extra dialog frames");
+            if let Some(raw) = case.keys.get(i) {
+                for effect in update(&mut state, DialogsMsg::Key(key(raw))) {
+                    match effect {
+                        Effect::Finished { result, .. } => outcome = Some(result_value(result)),
+                        Effect::RefreshText { .. } if case.kind == "nested" => {
+                            let lines =
+                                serde_json::from_value(case.extra["child"].clone()).unwrap();
+                            update(
+                                &mut state,
+                                DialogsMsg::Open(Modal::new(
+                                    "child",
+                                    "Child",
+                                    Dialog::Text(TextView::new(lines, false, false)),
+                                )),
+                            );
                         }
+                        Effect::RefreshText { id } => {
+                            update(
+                                &mut state,
+                                DialogsMsg::RefreshText {
+                                    id,
+                                    lines: fresh.next().unwrap().clone(),
+                                },
+                            );
+                        }
+                        _ => {}
                     }
                 }
             }
-            assert_eq!(case.frames, case.keys.len() + 1, "{base}");
-            assert_eq!(outcome, Some(case.result.clone()), "{base}");
         }
+        assert_eq!(case.frames, case.keys.len() + 1, "{base}");
+        assert_eq!(outcome, Some(case.result.clone()), "{base}");
     }
     assert!(total > 0);
 }

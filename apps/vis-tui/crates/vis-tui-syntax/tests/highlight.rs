@@ -92,26 +92,25 @@ fn python_tokens_mark_keywords_names_numbers_and_comments() {
 
 #[test]
 fn aliases_and_uncolored_source() {
-    for lang in ["Python", "python3", "PY"] {
-        assert_eq!(
-            highlight("if True: f()", lang),
-            highlight("if True: f()", "python")
+    for (source, language, aliases) in [
+        ("if True: f()", "python", &["Python", "python3", "PY"][..]),
+        (
+            "(defn f [] :key)",
+            "clojure",
+            &["clj", "CLJS", "cljc", "Edn"][..],
+        ),
+    ] {
+        let expected = highlight(source, language);
+        for alias in aliases {
+            assert_eq!(highlight(source, alias), expected, "{alias}");
+        }
+    }
+    for (source, language) in [("(defn f [] :key)", "unknown"), ("x", "py")] {
+        assert!(
+            matches!(highlight(source, language), std::borrow::Cow::Borrowed(_)),
+            "{language}: {source}"
         );
     }
-    for lang in ["clj", "CLJS", "cljc", "Edn"] {
-        assert_eq!(
-            highlight("(defn f [] :key)", lang),
-            highlight("(defn f [] :key)", "clojure")
-        );
-    }
-    assert!(matches!(
-        highlight("(defn f [] :key)", "unknown"),
-        std::borrow::Cow::Borrowed(_)
-    ));
-    assert!(matches!(
-        highlight("x", "py"),
-        std::borrow::Cow::Borrowed(_)
-    ));
 }
 
 #[test]

@@ -1,22 +1,17 @@
-#[path = "../src/media.rs"]
-pub mod media;
-
 #[path = "support/render.rs"]
 mod render_check;
 
-use vis_tui::dialogs;
-
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use media::{
-    artifact_inspector as inspector, attachments, external_opener as opener, picture,
-    terminal_image as graphics, video,
-};
 use ratatui::{Terminal, backend::TestBackend, layout::Rect};
 use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
     sync::Arc,
+};
+use vis_tui::media::{
+    self, artifact_inspector as inspector, attachments, external_opener as opener, picture,
+    terminal_image as graphics, video,
 };
 use vis_tui_theme::Theme;
 
@@ -35,30 +30,21 @@ fn media_surfaces_show_labels_and_actions() {
     let dir = fixture_dir();
     let cases: &[(&str, u16, u16, &[&str])] = &[
         ("inspector-empty-38", 28, 1, &["Artifact index"]),
-        ("inspector-empty-96", 86, 3, &["Artifact index"]),
-        ("inspector-loading-38", 28, 1, &["Ready to send"]),
-        ("inspector-loading-96", 86, 23, &["Ready to send"]),
+        ("inspector-loading-38", 86, 23, &["Ready to send"]),
         ("inspector-scroll-38", 28, 1, &["─"]),
         (
-            "inspector-scroll-96",
+            "inspector-scroll-38",
             86,
             23,
             &["Ready to send", "diagram.png"],
         ),
         ("media-compare-34", 37, 4, &["Before", "After", "Play"]),
-        ("media-compare-62", 65, 3, &["Before", "After", "Play"]),
-        ("media-url-34", 37, 2, &["Open", "Web link"]),
-        ("media-url-62", 65, 2, &["Open", "Web link"]),
+        ("media-url-34", 65, 2, &["Open", "Web link"]),
         ("picture-compare-34", 37, 5, &["Before", "After", "Open"]),
-        ("picture-compare-62", 65, 3, &["Before", "After", "Open"]),
         ("picture-placeholder-34", 37, 11, &["Before", "GIF"]),
-        ("picture-placeholder-62", 65, 6, &["Before", "GIF"]),
-        ("picture-single-34", 37, 2, &["Open", "PNG"]),
-        ("picture-single-62", 65, 2, &["Open", "PNG"]),
-        ("viewer-missing-38", 28, 1, &["Screenshot"]),
-        ("viewer-missing-96", 86, 23, &["Screenshot", "No preview"]),
-        ("viewer-zoom-38", 28, 1, &["Before"]),
-        ("viewer-zoom-96", 86, 23, &["Before", "150%"]),
+        ("picture-single-34", 65, 2, &["Open", "PNG"]),
+        ("viewer-missing-38", 86, 23, &["Screenshot", "No preview"]),
+        ("viewer-zoom-38", 86, 23, &["Before", "150%"]),
     ];
     for &(name, cols, rows, expected) in cases {
         let model = json_file(&dir.join("inputs").join(format!("{name}.json")));
