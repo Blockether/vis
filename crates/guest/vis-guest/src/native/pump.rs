@@ -1884,7 +1884,7 @@ mod tests {
             state.bound.insert(service.into());
             let active = state.active.as_mut().unwrap();
             active.frames = MAX_FRAME_BURST;
-            active.frame_window = Instant::now() - FRAME_WINDOW;
+            active.frame_window = Instant::now().checked_sub(FRAME_WINDOW).unwrap();
         }
         wire_send(
             &mut guest,
