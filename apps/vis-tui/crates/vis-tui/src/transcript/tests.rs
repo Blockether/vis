@@ -852,7 +852,7 @@ fn a_raw_run_has_one_code_and_one_result_in_step_order() {
     use serde_json::json;
     let step = |code: &str, stdout: &str| {
         json!({"run":{"head":1,"kind":"steps"}, "forms":[{
-            "code":code, "stdout":stdout, "display_language":"python", "duration_ms":5
+            "code":code, "stdout":stdout, "duration_ms":5
         }]})
     };
     let mut bubble = Bubble::assistant("raw", "Done.");
