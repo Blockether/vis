@@ -88,6 +88,7 @@ impl ExtensionViewBinding for Binding {
 
 pub(super) fn callback(target: String, session: &str, arguments: Object) -> Option<Call> {
     Some(Call {
+        package: None,
         call: CallId(NativeRandom.uuid()?),
         target,
         kind: CallKind::Callback,

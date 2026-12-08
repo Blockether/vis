@@ -308,6 +308,7 @@ async fn forward(
             let _ = peer
                 .wire
                 .call(Call {
+                    package: None,
                     call: CallId(id),
                     kind: CallKind::Callback,
                     target: "view_event".into(),

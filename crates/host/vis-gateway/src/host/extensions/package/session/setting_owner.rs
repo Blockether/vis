@@ -356,6 +356,7 @@ async fn request(
     tokio::time::timeout(
         Duration::from_secs(10),
         worker.peer.request(Frame::Call(Call {
+            package: None,
             call,
             target,
             kind: CallKind::Callback,

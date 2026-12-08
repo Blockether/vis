@@ -4,6 +4,7 @@ mod automation;
 pub(super) mod grants;
 pub(in crate::host) mod loose;
 mod nested;
+mod pool;
 mod providers;
 pub(in crate::host) mod services;
 pub(in crate::host) mod setting_owner;
@@ -85,6 +86,7 @@ impl Snapshot {
     }
 }
 
+/// A started package worker.
 struct Worker {
     peer: Rc<services::WorkerPeer>,
     discovered: bool,
@@ -723,6 +725,132 @@ fn extension_shell(
     shell
 }
 
+/// Run local futures at the same time and give their results in order.
+async fn join_all<T>(mut futures: Vec<vis_core::ports::LocalBoxFuture<'_, T>>) -> Vec<T> {
+    let mut done: Vec<Option<T>> = futures.iter().map(|_| None).collect();
+    std::future::poll_fn(|cx| {
+        let mut pending = false;
+        for (slot, future) in done.iter_mut().zip(&mut futures) {
+            if slot.is_none() {
+                match future.as_mut().poll(cx) {
+                    std::task::Poll::Ready(value) => *slot = Some(value),
+                    std::task::Poll::Pending => pending = true,
+                }
+            }
+        }
+        if pending {
+            std::task::Poll::Pending
+        } else {
+            std::task::Poll::Ready(())
+        }
+    })
+    .await;
+    done.into_iter().flatten().collect()
+}
+
+/// One package in declaration order.
+enum Row {
+    Failed(LoadFailure),
+    Start(Place, (String, PathBuf)),
+}
+
+/// Where an admitted package adds its guidance root and nested calls.
+struct Place {
+    project: Option<PathBuf>,
+    door: Option<nested::Door>,
+}
+
+/// An admitted package: its worker, bind answer and declaration.
+struct Admitted(Place, Worker, Bound, Value);
+
+/// The facts of one load that each package start uses.
+struct Load<'a> {
+    pool: Rc<pool::Pool>,
+    runtime: &'a Arc<Package>,
+    resources: &'a Path,
+    user: &'a PathBuf,
+    host: &'a HostContext,
+    dispatcher: Option<&'a nested::Dispatcher>,
+    activity: Option<&'a Rc<services::activity::Activity>>,
+    worker_settings: &'a Object,
+    realm: ConfigSources,
+}
+
+type Started<'a> = vis_core::ports::LocalBoxFuture<'a, io::Result<(Worker, Bound, Value)>>;
+
+impl<'a> Load<'a> {
+    /// Reject conflicting settings before starting the package.
+    fn plan(
+        &self,
+        claimed: &BTreeMap<&str, usize>,
+        snapshot: Snapshot,
+        specs: &[vis_config::SettingSpec],
+        starts: &mut Vec<Started<'a>>,
+    ) -> Row {
+        if let Some(spec) = specs.iter().find(|spec| {
+            claimed
+                .get(spec.id.as_str())
+                .is_some_and(|count| *count > 1)
+        }) {
+            return Row::Failed(LoadFailure::new(
+                Some(snapshot.name().to_owned()),
+                Some(snapshot.installed.clone()),
+                &format!("Another extension also declares the setting {}.", spec.id),
+            ));
+        }
+        let door = self.dispatcher.map(nested::Dispatcher::door);
+        let place = Place {
+            project: snapshot.nested_project(),
+            door: door.clone(),
+        };
+        let label = (snapshot.name().to_owned(), snapshot.installed.clone());
+        let options = StartOptions {
+            specs: specs.to_vec(),
+            sources: self.realm,
+            nested: door,
+            automation_input: None,
+            activity: self.activity.cloned(),
+            worker_settings: self.worker_settings.clone(),
+        };
+        starts.push(start_pooled(
+            self.runtime.clone(),
+            self.resources,
+            self.user.clone(),
+            snapshot,
+            self.host,
+            options,
+            Some(self.pool.clone()),
+        ));
+        Row::Start(place, label)
+    }
+}
+
+/// The admitted package of `row`, or none when it failed. A started row takes
+/// the next start result.
+fn admitted_row(
+    row: Row,
+    started: &mut impl Iterator<Item = io::Result<(Worker, Bound, Value)>>,
+    failed: &mut Vec<LoadFailure>,
+) -> io::Result<Option<Admitted>> {
+    let (place, label) = match row {
+        Row::Failed(failure) => {
+            failed.push(failure);
+            return Ok(None);
+        }
+        Row::Start(place, label) => (place, label),
+    };
+    match started
+        .next()
+        .ok_or_else(|| bad("A worker start is missing."))?
+    {
+        Ok((live, bound, declaration)) => Ok(Some(Admitted(place, live, bound, declaration))),
+        Err(error) => {
+            failed.push(LoadFailure::new(Some(label.0), Some(label.1), &error));
+            Ok(None)
+        }
+    }
+}
+
 struct StartOptions {
     specs: Vec<vis_config::SettingSpec>,
     sources: ConfigSources,
@@ -926,6 +1054,261 @@ fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_review::wor
     })
 }
 
+/// The services and bind request of one package, before its worker starts.
+struct Prepared {
+    discovered: bool,
+    run: PathBuf,
+    boot: Vec<PathBuf>,
+    namespace: Namespace,
+    scratch: Scratch,
+    relay_root: Option<PathBuf>,
+    owner: String,
+    declaration: Value,
+    relay: Rc<services::Relay>,
+    activity: Rc<services::activity::Activity>,
+    view_binding: Option<Rc<views::Binding>>,
+    bus: Option<services::Bus>,
+    provider: services::CallProvider,
+    services: Arc<services::Services>,
+    bind: Bind,
+    hello_limits: Object,
+    stream_offered: bool,
+    loose_review: Option<(PathBuf, loose_review::Identity)>,
+    policy: Policy,
+    state_directory: Option<String>,
+    programs: BTreeMap<String, PathBuf>,
+    vis_home: Option<PathBuf>,
+    sources: ConfigSources,
+    user: PathBuf,
+}
+
+/// Build the host services of `snapshot` and its bind request.
+fn prepare(
+    runtime: &Package,
+    user: PathBuf,
+    snapshot: Snapshot,
+    host: &HostContext,
+    options: StartOptions,
+) -> io::Result<Prepared> {
+    let StartOptions {
+        specs,
+        sources,
+        nested,
+        automation_input,
+        activity,
+        worker_settings,
+    } = options;
+    let Snapshot {
+        id,
+        scratch,
+        root,
+        declaration,
+        implementation,
+        prepared,
+        policy,
+        session_root,
+        source_dir,
+        loose_review,
+        state_directory,
+        vis_home,
+        programs,
+        ..
+    } = snapshot;
+    let discovered = source_dir.is_some();
+    let run = if discovered {
+        scratch.0.join("run")
+    } else {
+        scratch.0.clone()
+    };
+    let boot = vec![runtime.root().to_owned(), root.clone()];
+    let namespace = Namespace(id);
+    let settings = services::settings::Settings::start(
+        session_root.as_deref().unwrap_or(&scratch.0),
+        session_root.clone(),
+        specs,
+        host.gateway.clone(),
+        host.session.clone(),
+        sources,
+    );
+    let relay_root = session_root.clone();
+    let scope = vis_tools::native::Scope {
+        session: host.session.clone(),
+        namespace: namespace.clone(),
+        root: session_root.unwrap_or_else(|| scratch.0.clone()),
+        scratch: Some(run.clone()),
+        home: user.clone(),
+    };
+    let files = services::AttachmentAccess::new(scope, &policy, host);
+    let owner = declaration["name"]
+        .as_str()
+        .ok_or_else(|| bad("An extension has no name."))?
+        .to_owned();
+    let relay = Rc::new(services::Relay::default());
+    let activity = activity.unwrap_or_else(|| {
+        services::activity::Activity::new(
+            host.gateway.clone(),
+            host.attachments.clone(),
+            host.session.clone(),
+        )
+    });
+    let view_binding = (automation_input.is_none() && host.gateway.strong_count() > 0)
+        .then(|| views::Binding::start(host.session.clone()));
+    let interactive = view_binding.as_ref().map(|binding| {
+        services::Interactive::start(
+            host.gateway.clone(),
+            host.session.clone(),
+            owner.clone(),
+            Rc::clone(&relay),
+            binding.clone(),
+            activity.clone(),
+        )
+    });
+    let bus = host.gateway.upgrade().map(|_| {
+        services::Bus::start(
+            host.gateway.clone(),
+            owner.clone(),
+            namespace.0.clone(),
+            (!host.session.is_empty()).then(|| host.session.clone()),
+            !discovered,
+            extension_shell(&owner, &declaration, &user, &run),
+        )
+    });
+    let provider = services::CallProvider::default();
+    let env = if discovered {
+        &Value::Null
+    } else {
+        &declaration["env"]
+    };
+    let state_directory = state_directory
+        .map(|directory| directory.open())
+        .transpose()?;
+    let services = services::Services::new(host.store.clone(), owner.clone())
+        .with_state_directory(state_directory.clone())
+        .with_attachments(files)
+        .with_caller(host)
+        .with_interactive(interactive, automation_input)
+        .with_bus(bus.clone())
+        .with_settings(settings)
+        .with_scratch(run.clone())
+        .with_host_env(env)
+        .with_nested(nested)
+        .with_provider(provider.clone());
+    let bind = Bind {
+        package: None,
+        environment: None,
+        package_dir: text(&root)?.into(),
+        declaration: declaration
+            .as_object()
+            .cloned()
+            .ok_or_else(|| bad("Use a package declaration object."))?,
+        implementation,
+        prepared,
+        origin: discovered.then_some(BindOrigin::Discovered),
+        source_dir: source_dir
+            .as_deref()
+            .map(text)
+            .transpose()?
+            .map(str::to_owned),
+        access_requests: discovered.then_some(true),
+    };
+    let stream_offered = bus.is_some() && !host.session.is_empty();
+    let mut hello_limits = worker_settings;
+    if stream_offered {
+        hello_limits.insert("gateway_stream".into(), Value::Bool(true));
+    }
+    Ok(Prepared {
+        discovered,
+        run,
+        boot,
+        namespace,
+        scratch,
+        relay_root,
+        owner,
+        declaration,
+        relay,
+        activity,
+        view_binding,
+        bus,
+        provider,
+        services: Arc::new(services),
+        bind,
+        hello_limits,
+        stream_offered,
+        loose_review,
+        policy,
+        state_directory,
+        programs,
+        vis_home,
+        sources,
+        user,
+    })
+}
+
+/// Bind the package of `prepared` on its started worker and check the answer.
+/// A loose reviewed worker brings its bind answer in `bound`.
+async fn finish(
+    prepared: Prepared,
+    peer: Box<dyn RuntimeWorker>,
+    hello: &vis_guest::runtime::Capabilities,
+    bound: Option<Bound>,
+    host: &HostContext,
+) -> io::Result<(Worker, Bound, Value)> {
+    let Prepared {
+        discovered,
+        scratch,
+        relay_root,
+        owner,
+        declaration,
+        relay,
+        activity,
+        view_binding,
+        bus,
+        provider,
+        bind,
+        stream_offered,
+        vis_home,
+        user,
+        ..
+    } = prepared;
+    if let Some(bus) = &bus {
+        bus.set_call_owned(hello.supports(CALL_OWNED_BUS));
+        bus.set_gateway_stream(stream_offered && hello.supports(GATEWAY_STREAM));
+    }
+    let peer = services::WorkerPeer::new(peer, scratch, relay_root, host.session.clone());
+    relay.install(&peer, hello, host.attachments.clone());
+    let bound = if let Some(bound) = bound {
+        bound
+    } else {
+        peer.bind(bind)
+            .await
+            .map_err(|error| io::Error::other(error.message))?
+    };
+    if let Some(vis_home) = vis_home.filter(|_| !discovered) {
+        let host = check_installed_bind(&declaration, &bound)?;
+        let (read, read_write) = grants::host_roots(&host, &user, &vis_home)?;
+        if let Some(bus) = &bus {
+            bus.grant(read, read_write);
+        }
+    } else {
+        check_bind(&declaration, &bound)?;
+    }
+    if let Some(binding) = &view_binding {
+        binding.bind(&(peer.clone() as Rc<dyn RuntimeWorker>), &bound);
+    }
+    Ok((
+        Worker {
+            peer,
+            discovered,
+            owner,
+            views: view_binding,
+            provider,
+            activity,
+        },
+        bound,
+        declaration,
+    ))
+}
+
 fn start<'a>(
     runtime: Arc<Package>,
     resources: &'a Path,
@@ -934,236 +1317,115 @@ fn start<'a>(
     host: &'a HostContext,
     options: StartOptions,
 ) -> vis_core::ports::LocalBoxFuture<'a, io::Result<(Worker, Bound, Value)>> {
+    start_pooled(runtime, resources, user, snapshot, host, options, None)
+}
+
+fn start_pooled<'a>(
+    runtime: Arc<Package>,
+    resources: &'a Path,
+    user: PathBuf,
+    snapshot: Snapshot,
+    host: &'a HostContext,
+    options: StartOptions,
+    pool: Option<Rc<pool::Pool>>,
+) -> vis_core::ports::LocalBoxFuture<'a, io::Result<(Worker, Bound, Value)>> {
     Box::pin(async move {
-        let StartOptions {
-            specs,
-            sources,
-            nested,
-            automation_input,
-            activity,
-            worker_settings,
-        } = options;
-        let Snapshot {
-            id,
-            scratch,
-            root,
-            declaration,
-            implementation,
-            prepared,
-            policy,
-            session_root,
-            source_dir,
-            loose_review,
-            state_directory,
-            vis_home,
-            programs,
-            ..
-        } = snapshot;
-        let discovered = source_dir.is_some();
-        let run = if discovered {
-            scratch.0.join("run")
-        } else {
-            scratch.0.clone()
-        };
-        let boot = vec![runtime.root().to_owned(), root.clone()];
-        let namespace = Namespace(id);
-        let settings = services::settings::Settings::start(
-            session_root.as_deref().unwrap_or(&scratch.0),
-            session_root.clone(),
-            specs,
-            host.gateway.clone(),
-            host.session.clone(),
-            sources,
-        );
-        let relay_root = session_root.clone();
-        let scope = vis_tools::native::Scope {
-            session: host.session.clone(),
-            namespace: namespace.clone(),
-            root: session_root.unwrap_or_else(|| scratch.0.clone()),
-            scratch: Some(run.clone()),
-            home: user.clone(),
-        };
-        let files = services::AttachmentAccess::new(scope, &policy, host);
-        let owner = declaration["name"]
-            .as_str()
-            .ok_or_else(|| bad("An extension has no name."))?
-            .to_owned();
-        let relay = Rc::new(services::Relay::default());
-        let activity = activity.unwrap_or_else(|| {
-            services::activity::Activity::new(
-                host.gateway.clone(),
-                host.attachments.clone(),
-                host.session.clone(),
-            )
-        });
-        let view_binding = (automation_input.is_none() && host.gateway.strong_count() > 0)
-            .then(|| views::Binding::start(host.session.clone()));
-        let interactive = view_binding.as_ref().map(|binding| {
-            services::Interactive::start(
-                host.gateway.clone(),
-                host.session.clone(),
-                owner.clone(),
-                Rc::clone(&relay),
-                binding.clone(),
-                activity.clone(),
-            )
-        });
-        let bus = host.gateway.upgrade().map(|_| {
-            services::Bus::start(
-                host.gateway.clone(),
-                owner.clone(),
-                namespace.0.clone(),
-                (!host.session.is_empty()).then(|| host.session.clone()),
-                !discovered,
-                extension_shell(&owner, &declaration, &user, &run),
-            )
-        });
-        let provider = services::CallProvider::default();
-        let env = if discovered {
-            &Value::Null
-        } else {
-            &declaration["env"]
-        };
-        let state_directory = state_directory
-            .map(|directory| directory.open())
-            .transpose()?;
-        let services = services::Services::new(host.store.clone(), owner.clone())
-            .with_state_directory(state_directory.clone())
-            .with_attachments(files)
-            .with_caller(host)
-            .with_interactive(interactive, automation_input)
-            .with_bus(bus.clone())
-            .with_settings(settings)
-            .with_scratch(run.clone())
-            .with_host_env(env)
-            .with_nested(nested)
-            .with_provider(provider.clone());
-        let bind = Bind {
-            package_dir: text(&root)?.into(),
-            declaration: declaration
-                .as_object()
-                .cloned()
-                .ok_or_else(|| bad("Use a package declaration object."))?,
-            implementation,
-            prepared,
-            origin: discovered.then_some(BindOrigin::Discovered),
-            source_dir: source_dir
-                .as_deref()
-                .map(text)
-                .transpose()?
-                .map(str::to_owned),
-            access_requests: discovered.then_some(true),
-        };
-        let services = Arc::new(services);
-        let stream_offered = bus.is_some() && !host.session.is_empty();
-        let mut hello_limits = worker_settings;
-        if stream_offered {
-            hello_limits.insert("gateway_stream".into(), Value::Bool(true));
-        }
-        let (peer, hello, bound) = if let Some((home, identity)) = loose_review {
+        let mut prepared = prepare(&runtime, user, snapshot, host, options)?;
+        let (peer, hello, bound) = if let Some((home, identity)) = prepared.loose_review.take() {
             let (peer, hello, bound) = loose::managed::WorkerLaunch {
                 runtime,
                 home,
                 identity,
-                user: user.clone(),
-                root: relay_root.clone(),
-                sources,
-                jail: loose::load_jail(resources, &run)?,
-                run,
-                policy,
-                boot,
-                bind: bind.clone(),
-                hello_limits,
+                user: prepared.user.clone(),
+                root: prepared.relay_root.clone(),
+                sources: prepared.sources,
+                jail: loose::load_jail(resources, &prepared.run)?,
+                run: prepared.run.clone(),
+                policy: prepared.policy.clone(),
+                boot: prepared.boot.clone(),
+                bind: prepared.bind.clone(),
+                hello_limits: prepared.hello_limits.clone(),
                 session: host.session.clone(),
-                namespace,
-                services,
+                namespace: prepared.namespace.clone(),
+                services: prepared.services.clone(),
             }
             .start()
             .await?;
             (peer, hello, Some(bound))
         } else {
-            let launcher = installed_launch(InstalledLaunch {
-                resources,
-                run: &run,
-                user: user.clone(),
-                boot,
-                policy,
-                state_directory: state_directory.map(PathBuf::from),
-                programs,
-                #[cfg(unix)]
-                mode: match &vis_home {
-                    Some(home) => jail_mode(home, relay_root.as_deref(), sources).await,
-                    None => JailMode::Bare,
-                },
-                #[cfg(unix)]
-                home: vis_home.clone(),
-            });
-            #[cfg(unix)]
-            let launcher = launcher.await;
-            let launcher = launcher?;
-            let launcher = Arc::new(launcher);
-            let descriptor = runtime.descriptor().clone();
-            let mut peer =
-                PackageRuntime::new(runtime, run.clone(), run, launcher, services, namespace);
-            // Keep the worker's standard error: it names the cause when the worker stops.
-            if let Some(logs) = vis_home
-                .as_deref()
-                .and_then(crate::host::runtime::worker_log_dir)
-            {
-                peer = peer.with_logs(logs);
-            }
-            let peer = peer
-                .start(descriptor, Role::Extension)
-                .await
-                .map_err(|error| io::Error::other(error.message))?;
-            let hello = peer
-                .hello(Hello {
-                    protocol_version: PROTOCOL_VERSION,
-                    role: Role::Extension,
-                    limits: hello_limits,
-                })
-                .await
-                .map_err(|error| io::Error::other(error.message))?;
+            let (peer, hello) = installed_worker(runtime, resources, &prepared, pool).await?;
             (peer, hello, None)
         };
-        if let Some(bus) = &bus {
-            bus.set_call_owned(hello.supports(CALL_OWNED_BUS));
-            bus.set_gateway_stream(stream_offered && hello.supports(GATEWAY_STREAM));
-        }
-        let peer = services::WorkerPeer::new(peer, scratch, relay_root, host.session.clone());
-        relay.install(&peer, &hello, host.attachments.clone());
-        let bound = if let Some(bound) = bound {
-            bound
-        } else {
-            peer.bind(bind)
-                .await
-                .map_err(|error| io::Error::other(error.message))?
-        };
-        if let Some(vis_home) = vis_home.filter(|_| !discovered) {
-            let host = check_installed_bind(&declaration, &bound)?;
-            let (read, read_write) = grants::host_roots(&host, &user, &vis_home)?;
-            if let Some(bus) = &bus {
-                bus.grant(read, read_write);
-            }
-        } else {
-            check_bind(&declaration, &bound)?;
-        }
-        if let Some(binding) = &view_binding {
-            binding.bind(&(peer.clone() as Rc<dyn RuntimeWorker>), &bound);
-        }
-        Ok((
-            Worker {
-                peer,
-                discovered,
-                owner,
-                views: view_binding,
-                provider,
-                activity,
-            },
-            bound,
-            declaration,
-        ))
+        finish(prepared, peer, &hello, bound, host).await
     })
+}
+
+/// Start and greet the worker of one installed package.
+async fn installed_worker(
+    runtime: Arc<Package>,
+    resources: &Path,
+    prepared: &Prepared,
+    pool: Option<Rc<pool::Pool>>,
+) -> io::Result<(Box<dyn RuntimeWorker>, vis_guest::runtime::Capabilities)> {
+    #[cfg(unix)]
+    let mode = match &prepared.vis_home {
+        Some(home) => jail_mode(home, prepared.relay_root.as_deref(), prepared.sources).await,
+        None => JailMode::Bare,
+    };
+    #[cfg(unix)]
+    if let Some(pool) = pool.filter(|_| matches!(mode, JailMode::Off) && !prepared.discovered)
+        && let Some(worker) = pool.package(runtime.clone(), resources, prepared).await?
+    {
+        return Ok(worker);
+    }
+    #[cfg(not(unix))]
+    let _ = pool;
+    let launcher = installed_launch(InstalledLaunch {
+        resources,
+        run: &prepared.run,
+        user: prepared.user.clone(),
+        boot: prepared.boot.clone(),
+        policy: prepared.policy.clone(),
+        state_directory: prepared.state_directory.clone().map(PathBuf::from),
+        programs: prepared.programs.clone(),
+        #[cfg(unix)]
+        mode,
+        #[cfg(unix)]
+        home: prepared.vis_home.clone(),
+    });
+    #[cfg(unix)]
+    let launcher = launcher.await;
+    let launcher = Arc::new(launcher?);
+    let descriptor = runtime.descriptor().clone();
+    let mut peer = PackageRuntime::new(
+        runtime,
+        prepared.run.clone(),
+        prepared.run.clone(),
+        launcher,
+        prepared.services.clone(),
+        prepared.namespace.clone(),
+    );
+    // Keep the worker's standard error: it names the cause when the worker stops.
+    if let Some(logs) = prepared
+        .vis_home
+        .as_deref()
+        .and_then(crate::host::runtime::worker_log_dir)
+    {
+        peer = peer.with_logs(logs);
+    }
+    let peer = peer
+        .start(descriptor, Role::Extension)
+        .await
+        .map_err(|error| io::Error::other(error.message))?;
+    let hello = peer
+        .hello(Hello {
+            protocol_version: PROTOCOL_VERSION,
+            role: Role::Extension,
+            limits: prepared.hello_limits.clone(),
+        })
+        .await
+        .map_err(|error| io::Error::other(error.message))?;
+    Ok((peer, hello))
 }
 
 impl Extensions {
@@ -1280,48 +1542,28 @@ impl Extensions {
             for spec in declarations.iter().flatten() {
                 *claimed.entry(spec.id.as_str()).or_default() += 1;
             }
+            // Start the workers that the session needs at once at the same time.
+            // Admit them in declaration order after all have answered.
+            let mut rows = Vec::new();
+            let mut starts = Vec::new();
+            let load = Load {
+                pool: Rc::new(pool::Pool::new(&snapshots)),
+                runtime: &runtime,
+                resources,
+                user: &user,
+                host: &host,
+                dispatcher: dispatcher.as_ref(),
+                activity: result.activity.as_ref(),
+                worker_settings: &worker_settings,
+                realm,
+            };
             for (snapshot, specs) in snapshots.into_iter().zip(&declarations) {
-                if let Some(spec) = specs.iter().find(|spec| {
-                    claimed
-                        .get(spec.id.as_str())
-                        .is_some_and(|count| *count > 1)
-                }) {
-                    failed.push(LoadFailure::new(
-                        Some(snapshot.name().to_owned()),
-                        Some(snapshot.installed.clone()),
-                        &format!("Another extension also declares the setting {}.", spec.id),
-                    ));
-                    continue;
-                }
-                let project = snapshot.nested_project();
-                let label = (snapshot.name().to_owned(), snapshot.installed.clone());
-                match start(
-                    runtime.clone(),
-                    resources,
-                    user.clone(),
-                    snapshot,
-                    &host,
-                    StartOptions {
-                        specs: specs.clone(),
-                        sources: realm,
-                        nested: dispatcher.as_ref().map(|d| d.door(result.workers.len())),
-                        automation_input: None,
-                        activity: result.activity.clone(),
-                        worker_settings: worker_settings.clone(),
-                    },
-                )
-                .await
-                {
-                    Ok((worker, bound, declaration)) => {
-                        result.add(&mut tools, worker, bound, &declaration);
-                        if let Some(project) = project {
-                            result.guidance_roots.push(project);
-                        }
-                        admitted.push(declaration);
-                    }
-                    Err(error) => {
-                        failed.push(LoadFailure::new(Some(label.0), Some(label.1), &error))
-                    }
+                rows.push(load.plan(&claimed, snapshot, specs, &mut starts));
+            }
+            let mut started = join_all(starts).await.into_iter();
+            for row in rows {
+                if let Some(row) = admitted_row(row, &mut started, &mut failed)? {
+                    result.admit(&mut tools, row, &mut admitted);
                 }
             }
             result.tools = Rc::new(tools);
@@ -1340,6 +1582,22 @@ impl Extensions {
         extensions.add(&mut tools, worker, bound, decl);
         extensions.tools = Rc::new(tools);
         extensions
+    }
+
+    fn admit(
+        &mut self,
+        tools: &mut BTreeMap<String, Export>,
+        Admitted(place, worker, bound, declaration): Admitted,
+        admitted: &mut Vec<Value>,
+    ) {
+        if let Some(door) = &place.door {
+            door.place(self.workers.len());
+        }
+        self.add(tools, worker, bound, &declaration);
+        if let Some(project) = place.project {
+            self.guidance_roots.push(project);
+        }
+        admitted.push(declaration);
     }
 
     fn add(
@@ -1544,7 +1802,9 @@ impl Extensions {
             ("session_id".into(), json!(session)),
             ("channel".into(), json!(facts.session.channel)),
         ]);
-        let callback = self.workers.get(worker)?.peer.request(Frame::Call(Call {
+        let live = self.workers.get(worker)?;
+        let callback = live.peer.request(Frame::Call(Call {
+            package: None,
             call: CallId(id),
             target: "prompt".into(),
             kind: CallKind::Callback,
@@ -1691,6 +1951,28 @@ fn matches_type(ty: &Value, value: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn worker_starts_overlap_and_keep_their_order() {
+        // User report: each new session waited about 3.5 seconds while its seven
+        // extension workers started one after another.
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let first: vis_core::ports::LocalBoxFuture<'_, u8> = Box::pin(async move {
+            rx.await.ok();
+            1
+        });
+        let second: vis_core::ports::LocalBoxFuture<'_, u8> = Box::pin(async move {
+            tx.send(()).ok();
+            2
+        });
+        let started = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            join_all(vec![first, second]),
+        )
+        .await
+        .expect("the first start waits for the second");
+        assert_eq!(started, [1, 2]);
+    }
 
     #[test]
     fn a_worker_without_an_exec_root_reads_its_programs() {

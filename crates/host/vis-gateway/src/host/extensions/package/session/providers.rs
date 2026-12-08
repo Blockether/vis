@@ -101,6 +101,7 @@ impl Extensions {
         worker
             .peer
             .request(Frame::Call(Call {
+                package: None,
                 call: call.clone(),
                 target: target(id, slot),
                 kind: CallKind::Callback,

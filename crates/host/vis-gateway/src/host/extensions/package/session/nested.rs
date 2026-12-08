@@ -75,6 +75,7 @@ pub(super) async fn invoke(
         ])
     });
     let request = Call {
+        package: None,
         call: call.clone(),
         target: export.target.clone(),
         kind: CallKind::Tool,
@@ -119,9 +120,11 @@ impl Drop for ChainGuard<'_> {
     }
 }
 
+/// A worker's way to call the tools of its session. The loader sets the
+/// worker index after the start, when the order of the workers is known.
 #[derive(Clone)]
 pub(super) struct Door {
-    worker: usize,
+    worker: Arc<std::sync::atomic::AtomicUsize>,
     tx: mpsc::Sender<Invocation>,
 }
 
@@ -150,9 +153,9 @@ impl Dispatcher {
         Self(tx, rx)
     }
 
-    pub(super) fn door(&self, worker: usize) -> Door {
+    pub(super) fn door(&self) -> Door {
         Door {
-            worker,
+            worker: Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX)),
             tx: self.0.clone(),
         }
     }
@@ -188,6 +191,12 @@ impl Dispatcher {
 }
 
 impl Door {
+    /// Bind the door to the worker at `index` of the session.
+    pub(super) fn place(&self, index: usize) {
+        self.worker
+            .store(index, std::sync::atomic::Ordering::Relaxed);
+    }
+
     pub(super) fn call(
         &self,
         owner: CallId,
@@ -200,7 +209,7 @@ impl Door {
         let (reply, result) = oneshot::channel();
         self.tx
             .try_send(Invocation {
-                worker: self.worker,
+                worker: self.worker.load(std::sync::atomic::Ordering::Relaxed),
                 owner,
                 name: name
                     .as_str()

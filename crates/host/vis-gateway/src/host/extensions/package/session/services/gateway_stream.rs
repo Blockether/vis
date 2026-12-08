@@ -397,6 +397,7 @@ mod tests {
                     call,
                     service,
                     payload,
+                    ..
                 },
         } = serde_json::from_value(request.clone()).unwrap()
         else {
@@ -469,7 +470,7 @@ mod tests {
                 if expected["op"] == "cancel" {
                     let Request {
                         id,
-                        op: Operation::Cancel { call },
+                        op: Operation::Cancel { call, .. },
                     } = serde_json::from_value(expected.clone()).unwrap()
                     else {
                         panic!("expected cancel")

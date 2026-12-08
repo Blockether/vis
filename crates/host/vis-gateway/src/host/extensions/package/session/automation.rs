@@ -87,6 +87,7 @@ pub(in crate::host) fn run_automation<'a>(
             .peer
             .timed_call(
                 Call {
+                    package: None,
                     call: id,
                     target,
                     kind: CallKind::Callback,
