@@ -28,21 +28,21 @@ def copy(runtime_id, target, version):
     (target / "vis-extension.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
 
-def check(host, args, workspace):
+def check(host, args, session_root):
     runtime_id = host.runtime_id
-    old, new = workspace.parent / "old", workspace.parent / "new"
+    old, new = session_root.parent / "old", session_root.parent / "new"
     copy(runtime_id, old, "1.0.0")
     copy(runtime_id, new, "1.1.0")
-    extensions = workspace / ".vis/extensions"
+    extensions = session_root / ".vis/extensions"
     container = extensions / NAME
     container.mkdir(parents=True)
     (container / "1.0.0").symlink_to(old)
     (container / "current").symlink_to("1.0.0")
-    (workspace / "vis.yml").write_text(f"extensions:\n  {NAME}:\n    source: {new}\n")
+    (session_root / "vis.yml").write_text(f"extensions:\n  {NAME}:\n    source: {new}\n")
 
     def sync(*extra):
         done = subprocess.run([str(args.binary), "--runtime", runtime_id, "extension", "sync",
-                               "--project", *extra], cwd=workspace, env=host.env,
+                               "--project", *extra], cwd=session_root, env=host.env,
                               capture_output=True, text=True, timeout=180)
         assert done.returncode == 0, (done.returncode, done.stdout, done.stderr)
         return done.stdout
@@ -63,12 +63,12 @@ def check(host, args, workspace):
     container.mkdir()
     (container / "1.0.0").symlink_to(old)
     (container / "current").symlink_to("1.0.0")
-    (workspace / "vis.yml").write_text("extensions: {}\n")
+    (session_root / "vis.yml").write_text("extensions: {}\n")
     stale = sync("--trust")
     assert f"project  {NAME}  retired-legacy" in stale, stale
     assert (extensions / f".{NAME}.old-product-2" / "current").is_symlink(), stale
     assert not container.exists(), stale
-    sid = host.send("/v1/sessions", {"root": str(workspace), "runtime_id": runtime_id}, timeout=60)["id"]
+    sid = host.send("/v1/sessions", {"root": str(session_root), "runtime_id": runtime_id}, timeout=60)["id"]
     report = host.send("/v1/extensions/reload", {"scope": "session", "target_id": sid}, timeout=60)
     assert report["loaded"] == 1 and report["failed"] == 0, report
     return out
@@ -93,10 +93,10 @@ def main():
 """
     with tempfile.TemporaryDirectory(prefix="vg-legacy-") as temp:
         root = Path(temp).resolve()
-        workspace = root / "workspace"
-        workspace.mkdir()
+        session_root = root / "project"
+        session_root.mkdir()
         with LIVE["gateway"](args, root / "state", root / "user") as host:
-            out = check(host, args, workspace)
+            out = check(host, args, session_root)
     print(out.strip())
     print("Sync moved the old package aside and installed the declared source.")
 

@@ -52,18 +52,18 @@ def scripted(tool):
     return reply
 
 
-def check(host, args, workspace, tool):
+def check(host, args, session_root, tool):
     runtime_id = host.runtime_id
-    source = workspace.parent / "fixture"
+    source = session_root.parent / "fixture"
     shutil.copytree(FIXTURE, source)
     manifest = json.loads((source / "vis-extension.json").read_text())
     manifest["implementations"] = {runtime_id: manifest["implementations"].pop("fixture-runtime")}
     (source / "vis-extension.json").write_text(json.dumps(manifest, indent=2) + "\n")
     install = subprocess.run([str(args.binary), "--runtime", runtime_id, "extension", "install",
-                              str(source), "--trust", "--project"], cwd=workspace,
+                              str(source), "--trust", "--project"], cwd=session_root,
                              env=host.env, capture_output=True, text=True, timeout=120)
     assert install.returncode == 0, (install.returncode, install.stdout, install.stderr)
-    sid = host.send("/v1/sessions", {"root": str(workspace), "runtime_id": runtime_id}, timeout=60)["id"]
+    sid = host.send("/v1/sessions", {"root": str(session_root), "runtime_id": runtime_id}, timeout=60)["id"]
     report = host.send("/v1/extensions/reload", {"scope": "session", "target_id": sid}, timeout=60)
     assert report["loaded"] == 1 and report["failed"] == 0, report
     reply = host.send(f"/v1/sessions/{sid}/run", {"code": DISCOVER}, timeout=120)
@@ -111,10 +111,10 @@ def main():
         is_tools_supported: true
 """
         root = Path(temp).resolve()
-        workspace = root / "workspace"
-        workspace.mkdir()
+        session_root = root / "project"
+        session_root.mkdir()
         with LIVE["gateway"](args, root / "state", root / "user") as host:
-            check(host, args, workspace, tool)
+            check(host, args, session_root, tool)
     print("The namespace tools answered as py.<name>, with their docs.")
 
 

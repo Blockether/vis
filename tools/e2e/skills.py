@@ -22,18 +22,18 @@ def write(path, text):
     path.write_text(text)
 
 
-def project(workspace):
+def project(session_root):
     """A Git root with its own skill and a nested project with a skill."""
-    subprocess.run(["git", "init", "-q"], cwd=workspace, check=True)
-    write(workspace / ".gitignore", "build/\n")
-    write(workspace / ".agents/skills/root-review/SKILL.md",
+    subprocess.run(["git", "init", "-q"], cwd=session_root, check=True)
+    write(session_root / ".gitignore", "build/\n")
+    write(session_root / ".agents/skills/root-review/SKILL.md",
           skill("root-review", "Use to review a change at the root."))
-    write(workspace / "apps/web/package.json", "{}\n")
-    write(workspace / "apps/web/.claude/skills/web-check/SKILL.md",
+    write(session_root / "apps/web/package.json", "{}\n")
+    write(session_root / "apps/web/.claude/skills/web-check/SKILL.md",
           skill("web-check", "Use to check the web app."))
-    write(workspace / "apps/web/.claude/skills/web-check/scripts/check.sh", "true\n")
+    write(session_root / "apps/web/.claude/skills/web-check/scripts/check.sh", "true\n")
     # Git ignores this tree, so it is not a nested project.
-    write(workspace / "build/gen/.agents/skills/generated/SKILL.md",
+    write(session_root / "build/gen/.agents/skills/generated/SKILL.md",
           skill("generated", "Must not show."))
 
 
@@ -86,12 +86,12 @@ def slashes(host, sid):
     return {row["name"] for row in host.send(f"/v1/sessions/{sid}/slashes", timeout=60)["commands"]}
 
 
-def check(host, args, root, workspace, bodies):
+def check(host, args, root, session_root, bodies):
     installed = subprocess.run([args.binary, "--runtime", host.runtime_id, "extension", "install",
                                 str(package(root, host.runtime_id)), "--trust", "--global"],
-                               cwd=workspace, env=host.env, capture_output=True, text=True, timeout=120)
+                               cwd=session_root, env=host.env, capture_output=True, text=True, timeout=120)
     assert installed.returncode == 0, (installed.stdout, installed.stderr)
-    sid = host.send("/v1/sessions", {"root": str(workspace), "runtime_id": host.runtime_id})["id"]
+    sid = host.send("/v1/sessions", {"root": str(session_root), "runtime_id": host.runtime_id})["id"]
 
     # 1. The prompt lists each skill. A nested project skill names its project.
     _, system, _ = run_turn(host, sid, "Say hello.", bodies)
@@ -108,8 +108,8 @@ def check(host, args, root, workspace, bodies):
         assert name in names, names
     row, _, user = run_turn(host, sid, "/skill:web-check fix the build", bodies)
     assert user.startswith('Use the skill "web-check" for this task: read it with doc("web-check")'), user
-    assert f"belongs to the project at {workspace / 'apps/web'}." in user, user
-    assert str(workspace / "apps/web/.claude/skills/web-check/scripts/check.sh") in user, user
+    assert f"belongs to the project at {session_root / 'apps/web'}." in user, user
+    assert str(session_root / "apps/web/.claude/skills/web-check/scripts/check.sh") in user, user
     assert user.endswith("Task: fix the build"), user
     assert row.get("display_request") == "/skill:web-check fix the build", row
     _, _, user = run_turn(host, sid, "/skill:fixture-skills/browse", bodies)
@@ -173,11 +173,11 @@ def main():
         is_tools_supported: true
 """
         root = Path(temp).resolve()
-        workspace = root / "workspace"
-        workspace.mkdir()
-        project(workspace)
+        session_root = root / "project"
+        session_root.mkdir()
+        project(session_root)
         with LIVE["gateway"](args, root / "state", root / "user") as host:
-            check(host, args, root, workspace, bodies)
+            check(host, args, root, session_root, bodies)
     print("Skills work end to end.")
 
 

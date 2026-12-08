@@ -29,8 +29,8 @@ CONFIG = """providers:
 """
 
 
-def load(host, workspace, runtime_id):
-    sid = host.send("/v1/sessions", {"root": str(workspace), "runtime_id": runtime_id}, timeout=60)["id"]
+def load(host, session_root, runtime_id):
+    sid = host.send("/v1/sessions", {"root": str(session_root), "runtime_id": runtime_id}, timeout=60)["id"]
     return host.send("/v1/extensions/reload", {"scope": "session", "target_id": sid}, timeout=60)
 
 
@@ -53,8 +53,8 @@ def main():
     args.config = CONFIG
     with tempfile.TemporaryDirectory(prefix="vg-bump-") as temp:
         root = Path(temp).resolve()
-        workspace, state, user = root / "workspace", root / "state", root / "user"
-        workspace.mkdir()
+        session_root, state, user = root / "project", root / "state", root / "user"
+        session_root.mkdir()
         with LIVE["gateway"](args, state, user) as host:
             runtime_id = host.runtime_id
         [staged] = versions(state, runtime_id)
@@ -70,14 +70,14 @@ def main():
             manifest["implementations"] = {runtime_id: manifest["implementations"].pop("fixture-runtime")}
             (source / "vis-extension.json").write_text(json.dumps(manifest, indent=2) + "\n")
             install = subprocess.run([str(args.binary), "--runtime", runtime_id, "extension", "install",
-                                      str(source), "--trust", "--project"], cwd=workspace, env=host.env,
+                                      str(source), "--trust", "--project"], cwd=session_root, env=host.env,
                                      capture_output=True, text=True, timeout=120)
             assert install.returncode == 0, (install.returncode, install.stdout, install.stderr)
-            report = load(host, workspace, runtime_id)
+            report = load(host, session_root, runtime_id)
             assert report["loaded"] == 1 and report["failed"] == 0, report
         parked.rename(staged)
         with LIVE["gateway"](args, state, user, reuse=True) as host:
-            report = load(host, workspace, runtime_id)
+            report = load(host, session_root, runtime_id)
             assert report["loaded"] == 1 and report["failed"] == 0, report
     print(f"The package loaded after the runtime moved from {old} to {new}.")
 

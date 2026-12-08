@@ -35,7 +35,7 @@ class Capture(Script):
 
 def compare(actual, reference, project_dir):
     # Compare the complete body. Limit exceptions to the known text differences.
-    project = reference["system"][1]["text"].replace("~/workspace", str(project_dir))
+    project = reference["system"][1]["text"].replace("~/project", str(project_dir))
     assert actual["system"][1]["text"] == project
     host = actual["system"][2]["text"]
     assert host.startswith(";; -- TURN-SYSTEM-CONTEXT --\n;; -- EXTENSIONS --\n")
@@ -93,7 +93,8 @@ def main():
                 end = host.await_value(f"{route}/{turn}",
                                        lambda row: row["status"] in {"completed", "failed", "cancelled"})
                 assert end["status"] == "completed" and REPLY in str(end["content"]), end
-            [actual] = server.requests
+            # The title request has 2 system blocks. The turn request has 4.
+            [actual] = [r for r in server.requests if len(r["system"]) == 4]
             compare(actual, reference, project_dir)
         finally:
             server.shutdown()
