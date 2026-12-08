@@ -81,7 +81,7 @@ def owner(name, obj, modules=None):
         return "ring"
     if name.lstrip("_") == "rust_eh_personality":
         return "std"
-    if name == "_main" and "vis_micro." in obj:
+    if name == "_main" and "vis." in obj:
         return "vis_gateway"
     if match := PRIMITIVE.match(name):
         if name.startswith(("<str>::", "<[")) and match[1] in {

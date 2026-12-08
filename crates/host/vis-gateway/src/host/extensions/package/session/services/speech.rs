@@ -183,7 +183,7 @@ mod tests {
     }
 
     #[test]
-    fn existing_inference_routes_keep_the_public_result_in_micro() {
+    fn inference_routes_keep_the_public_result_without_a_backend() {
         use std::rc::Rc;
         use vis_core::{
             Config, Ports,
