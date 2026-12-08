@@ -261,6 +261,11 @@ import { projectPath, sessionIsArchived } from '../lib/fleet';
 import { workspaceRelativePath } from '../lib/path';
 import { WorkspaceRootsContext } from '../lib/workspace-roots';
 import { randomUuid } from '../lib/uuid';
+import { cn } from '@/lib/utils';
+
+// The floating transcript action returns to the newest messages.
+const JUMP_TO_LATEST_CLASS =
+  'inline-flex min-h-8 items-center gap-1.5 rounded-none border border-dialog-edge bg-button px-3 font-mono text-ui font-bold text-button-foreground shadow-float transition-[opacity,transform,translate,scale,rotate,background-color] duration-150 after:absolute after:inset-x-0 after:-top-1.5 after:-bottom-1.5 after:content-[""] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-[0.97] starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none mouse:min-h-7 mouse:px-2.5 mouse:text-meta mouse:after:content-none';
 
 const RUNNING_TURN_BODY_THROTTLE_MS = 150;
 /** The share of the transcript's height that Page Up or Page Down moves, as Chromium pages it. */
@@ -6595,8 +6600,9 @@ export function SessionScreen({
               completion list occupies the same strip. */}
             {showJump && !fileMatches.length && !slashMatches.length && (
               <Button
-                variant="jump-to-latest"
-                className="absolute bottom-full left-1/2 z-20 mb-2 -translate-x-1/2"
+                variant="plain"
+                nativeClick
+                className={cn(JUMP_TO_LATEST_CLASS, 'absolute bottom-full left-1/2 z-20 mb-2 -translate-x-1/2')}
                 onClick={() => scrollToEnd('smooth')}
               >
                 <ArrowDownIcon className="size-3" />

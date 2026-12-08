@@ -24,6 +24,11 @@ import {
   ZenIcon,
 } from './icons';
 import { Button, SidebarToggle } from '@/components/ui/button';
+import { BAND_EDGE_CLASS } from '@/components/ui/classes';
+
+// Hover on the chevron or path underlines the parent path.
+const PARENT_PATH_CLASS =
+  'block max-w-full truncate rounded-none text-left group-has-[[data-parent-link]:hover]/parent:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent';
 
 const GOAL_STATUS = Object.fromEntries(
   gatewaySchema.$defs.session_goal.properties.status.oneOf.map(({ const: status, title }) => [
@@ -85,7 +90,7 @@ function GoalTime({ goal }: { goal: SessionGoal }) {
  */
 function BackButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <Button variant="band-back" type="button" aria-label={label} onClick={onClick}>
+    <Button variant="plain" nativeClick className={BAND_EDGE_CLASS} type="button" aria-label={label} onClick={onClick}>
       <ChevronIcon back className="size-4" aria-hidden />
     </Button>
   );
@@ -100,7 +105,10 @@ function BackButton({ label, onClick }: { label: string; onClick: () => void }) 
 function ParentMark({ onClick }: { onClick: () => void }) {
   return (
     <Button
-      variant="parent-mark"
+      variant="plain"
+      nativeClick
+      // The parent chevron includes the gap beside the title in its hit area.
+      className="flex shrink-0 items-center self-stretch pl-[calc(0.75rem+env(safe-area-inset-left))] pr-2 text-white"
       type="button"
       tabIndex={-1}
       aria-hidden
@@ -279,7 +287,9 @@ export function SessionHeader({
               path opens the parent session. */}
           {path && openParent ? (
             <Button
-              variant="parent-path"
+              variant="plain"
+              nativeClick
+              className={PARENT_PATH_CLASS}
               type="button"
               title="Open the parent session"
               data-parent-link

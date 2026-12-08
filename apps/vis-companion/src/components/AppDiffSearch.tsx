@@ -141,8 +141,8 @@ export function DiffSearch({ search }: { search: ReturnType<typeof useDiffSearch
       }}
     >
       <Input
-        size="diff-search"
-        // The input stays a flex item of the search bar.
+        // The diff stylesheet sets the field size and border. Keep the input in the flex row.
+        size="none"
         className="contents before:content-none after:content-none"
         autoFocus
         ref={input}

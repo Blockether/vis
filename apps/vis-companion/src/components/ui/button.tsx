@@ -1,6 +1,6 @@
 /**
- * THE CONTROL VOCABULARY. Every pressable thing in the app is one of these, and a
- * screen COMPOSES them — a screen never paints a control of its own.
+ * The registry gives screens shared controls. A screen can set a local look with
+ * the plain variant and className.
  *
  * How a control is made in the files in this folder, in order:
  *
@@ -10,7 +10,7 @@
  *    next one, and the guess is what goes stale.
  * 2. VARIANTS AND STATE. Use `variant` and `size` to select the look from
  *    `cva`. Use state props such as `pressed`, `checked`, `open`, and `selected`.
- *    Merge `className` with `cn`. Use it for position and size at the call site.
+ *    Merge `className` with `cn`. Use it for styles that belong to the call site.
  * 3. TOKENS ONLY. Tailwind v4 utilities over the tokens in `index.css`: no
  *    component CSS, no inline styles, no hex. Surfaces and controls use square
  *    corners (`rounded-none`), including switches, chips, fields and sheets.
@@ -35,6 +35,8 @@ import { buttonVariants, getButtonBehavior } from './button-variants';
 type ButtonStyle = VariantProps<typeof buttonVariants>;
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & ButtonStyle & {
   asChild?: boolean;
+  /** Wait for the browser's click event, for example when a gesture owns pointer release. */
+  nativeClick?: boolean;
   /** Show the progress of a press-and-hold in the composer. */
   holding?: boolean;
 };
@@ -47,6 +49,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     align,
     pressEffect,
     asChild = false,
+    nativeClick = false,
     holding = false,
     className,
     type,
@@ -72,7 +75,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       : onPointerDown,
     onPointerUp,
   );
-  const handlers = asChild || behavior === 'native' ? { onClick, onPointerDown, onPointerUp } : tapPress;
+  const handlers = asChild || nativeClick || behavior === 'native' ? { onClick, onPointerDown, onPointerUp } : tapPress;
   const defaultType = asChild || behavior === 'form' ? undefined : 'button';
   const Component = asChild ? Slot : 'button';
 

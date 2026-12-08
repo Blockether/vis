@@ -9,10 +9,7 @@ export const inputVariants = cva('', {
     size: {
       default: [framedField, 'h-8 text-ui mouse:h-7'],
       lg: [framedField, 'h-11 text-base mouse:h-8 mouse:text-ui'],
-      // The diff stylesheet sets the field size and border.
-      'diff-search': '',
-      // Time segments center two digits in a fixed box with no side padding.
-      'time-segment': 'h-8 w-9 rounded-none border border-field-edge bg-input text-center font-mono text-body tabular-nums text-white transition-[border-color,box-shadow] duration-150 focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent/30 disabled:text-muted motion-reduce:transition-none mouse:h-7 mouse:text-ui',
+      none: '',
     },
     hasIcon: { true: '', false: '' },
     hasAction: { true: '', false: '' },

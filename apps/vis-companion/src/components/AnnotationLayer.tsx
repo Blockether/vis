@@ -274,7 +274,10 @@ export function PenToolbar({
         <Button
           key={pen.token}
           type="button"
-          variant="pen-color"
+          variant="plain"
+          nativeClick
+          // The pen swatch keeps its size inside the touch target.
+          className="flex min-h-11 min-w-11 shrink-0 items-center justify-center mouse:min-h-7 mouse:min-w-7"
           onClick={() => onColor(pen.token)}
           aria-label={pen.label}
           aria-pressed={color === pen.token}

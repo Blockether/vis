@@ -19,6 +19,18 @@ import { Input } from '@/components/ui/input';
 import { useAnchoredLayer } from '@/components/ui/use-anchored-layer';
 import { cn } from '@/lib/utils';
 
+// Each day fills its cell and keeps the focus ring inside it.
+const CALENDAR_DAY_CLASS =
+  'relative grid h-10 place-items-center text-body tabular-nums outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset motion-reduce:transition-none mouse:h-8 mouse:text-ui';
+
+// The date and time field keeps its frame marked while the panel is open.
+const DATE_TIME_TRIGGER_CLASS =
+  "relative flex h-8 w-full min-w-0 items-center gap-2 rounded-none border border-field-edge bg-input px-2.5 text-left font-mono text-ui text-white after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] enabled:hover:text-accent-ink focus-visible:border-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 disabled:cursor-not-allowed disabled:text-muted data-[state=open]:border-accent sm:px-3 mouse:h-7 mouse:after:content-none";
+
+// Center two digits in a fixed box with no side padding.
+const TIME_SEGMENT_CLASS =
+  'h-8 w-9 rounded-none border border-field-edge bg-input text-center font-mono text-body tabular-nums text-white transition-[border-color,box-shadow] duration-150 focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent/30 disabled:text-muted motion-reduce:transition-none mouse:h-7 mouse:text-ui';
+
 const DAY_MS = 86_400_000;
 
 /** The tallest that the open panel grows before it scrolls inside itself, in CSS pixels. */
@@ -236,14 +248,15 @@ export function Calendar({
               return (
                 <span key={day} role="gridcell" aria-selected={isChosen} className="grid">
                   <Button
-                    variant="calendar-day"
+                    variant="plain"
+                    nativeClick
                     data-day={day}
                     tabIndex={day === focus ? 0 : -1}
                     aria-label={dayName(day)}
                     aria-current={isToday ? 'date' : undefined}
                     aria-disabled={isUnavailable || undefined}
                     onClick={() => choose(day)}
-                    className={cn(isChosen ? 'focus-visible:ring-accent-foreground' : 'focus-visible:ring-accent', dayFace)}
+                    className={cn(CALENDAR_DAY_CLASS, isChosen ? 'focus-visible:ring-accent-foreground' : 'focus-visible:ring-accent', dayFace)}
                   >
                     {Number(day.slice(8))}
                     {isToday && !isChosen && <DotIcon className="absolute bottom-1 left-1/2 size-1 -translate-x-1/2" />}
@@ -307,8 +320,9 @@ function TimeSegment({
   return (
     <Input
       ref={inputRef}
-      size="time-segment"
+      size="none"
       className="contents before:content-none after:content-none"
+      inputClassName={TIME_SEGMENT_CLASS}
       type="text"
       role="spinbutton"
       inputMode="numeric"
@@ -476,7 +490,9 @@ export function DateTimeField({
       <Button
         ref={triggerRef}
         id={id}
-        variant="date-time-trigger"
+        variant="plain"
+        nativeClick
+        className={DATE_TIME_TRIGGER_CLASS}
         aria-label={label}
         aria-haspopup="dialog"
         aria-expanded={isOpen}

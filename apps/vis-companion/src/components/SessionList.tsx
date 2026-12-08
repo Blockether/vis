@@ -54,6 +54,7 @@ import {
 import { hasHardwarePointer } from '../lib/pointer';
 import { SESSION_DRAG_MIME, useSessionLift } from '../lib/session-drag';
 import { markSessionId } from '../lib/session-id';
+import { cn } from '@/lib/utils';
 
 const transcriptRows = new Map<Element, (near: boolean) => void>();
 let transcriptObserver: IntersectionObserver | null = null;
@@ -247,11 +248,13 @@ function SessionRowSurface({
   }
   return (
     <Button
-      variant="session-row"
+      variant="plain"
+      nativeClick
+      // Keep the press fill during a drag until the pointer releases.
       type="button"
       aria-current={isCurrent ? 'page' : isPreviewed ? 'true' : undefined}
       aria-pressed={onSelectionClick ? isSelected : undefined}
-      className={layout}
+      className={cn('data-pressed:bg-hover active:bg-hover focus-visible:bg-hover focus-visible:outline-none', layout)}
       data-session-id={sessionId}
       data-row-surface=""
       data-pressed={isPressed ? '' : undefined}

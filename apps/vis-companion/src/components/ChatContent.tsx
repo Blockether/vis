@@ -158,6 +158,7 @@ import {
   mediaMeta,
   mediaSummary,
 } from './Media';
+import { cn } from '@/lib/utils';
 
 // Inline code flows with the line. A value longer than the column continues on the next
 // line, and the tint follows each fragment, so no box grows to the full column width.
@@ -639,10 +640,12 @@ const MarkdownPiece = memo(function MarkdownPiece({
     if (!open) return <span className={MARKDOWN_LINK}>{label}</span>;
     return (
       <Button
-        variant="artifact-link"
+        variant="plain"
+        nativeClick
+        // An artifact link opens from its place in the prose.
         type="button"
         title={title}
-        className={MARKDOWN_LINK}
+        className={cn('inline text-left', MARKDOWN_LINK)}
         onPointerDown={local ? (event) => event.stopPropagation() : undefined}
         onPointerUp={local ? (event) => event.stopPropagation() : undefined}
         onClick={() => open(attachmentId)}

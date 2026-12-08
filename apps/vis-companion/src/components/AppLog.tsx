@@ -24,6 +24,7 @@ import { CollapsibleContent } from '@/components/ui/collapsible';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Toggle } from '@/components/ui/toggle';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 
 /** The ink of each level: errors and warnings stand out, debug steps back. */
 const LEVEL_INK: Record<LiveLogLevel, string> = {
@@ -151,8 +152,10 @@ function LogEntryRow({ entry }: { entry: LiveLogEntry }) {
             aria-controls={detailId}
             aria-label={`${isOpen ? 'Hide' : 'Show'} detail of ${entry.message}`}
             onClick={() => setOpen(!isOpen)}
-            variant="log-detail"
-            className={ROW}
+            variant="plain"
+            nativeClick
+            // The detail action uses the same columns as a passive log row.
+            className={cn('cursor-pointer select-none app-focus-ring', ROW)}
           >
             <span className="grid h-4 w-3 shrink-0 place-items-center text-dialog-hint">
               <ChevronIcon open={isOpen} className="size-3 opacity-70" />

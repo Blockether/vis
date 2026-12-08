@@ -6,14 +6,15 @@ import { inputVariants } from './input-variants';
 type InputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> & {
   icon?: ReactNode;
   action?: ReactNode;
+  inputClassName?: string;
   size?: NonNullable<VariantProps<typeof inputVariants>['size']> | number;
   htmlSize?: number;
 };
 
 // The wrapper gives the 32px field a 44px touch target and holds the icon and action.
-// Placement classes apply to the wrapper. Composers and inline titles have their own controls.
+// Placement classes apply to the wrapper. Use inputClassName to style the field.
 export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
-  { className, icon, action, size, htmlSize, ...props },
+  { className, inputClassName, icon, action, size, htmlSize, ...props },
   ref,
 ) {
   return (
@@ -36,6 +37,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
           inputVariants({ size: typeof size === 'string' ? size : undefined, hasIcon: !!icon, hasAction: !!action }),
           // Keep the password dots distinct. Keep the usual spacing for other text.
           props.type === 'password' && 'tracking-[0.15em]',
+          inputClassName,
         )}
         {...props}
       />

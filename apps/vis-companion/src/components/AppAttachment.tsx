@@ -49,6 +49,10 @@ import { Kbd } from '@/components/ui/kbd';
 import { closeWith } from '@/components/ui/layers';
 import { Text } from '@/components/ui/text';
 
+// A shortcut has a 44px touch target and a 20px pointer face.
+const SHORTCUT_CLASS =
+  'inline-flex h-11 min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-1.5 font-mono text-meta font-bold normal-case tracking-normal text-dialog-hint hover:text-white data-[lit]:text-accent-ink data-[lit]:hover:text-accent-ink transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 motion-reduce:transition-none mouse:-mx-1 mouse:h-5 mouse:min-h-5 mouse:min-w-0 mouse:px-1';
+
 /** The open apps of the session, with their surfaces, for the rows of the transcript. */
 export const SessionAppViewsContext = createContext<readonly LiveViewModel[]>([]);
 
@@ -332,7 +336,9 @@ function KeyLegend({
             aria-label={shortcutName(shortcut, label)}
             aria-keyshortcuts={ariaShortcut(shortcut.key)}
             data-shortcut-key={shortcut.key}
-            variant="shortcut"
+            variant="plain"
+            nativeClick
+            className={SHORTCUT_CLASS}
             data-lit={lit === shortcut.key ? '' : undefined}
             onClick={() => onPress(shortcut)}
           >

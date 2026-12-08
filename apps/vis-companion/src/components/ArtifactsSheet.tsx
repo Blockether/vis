@@ -64,6 +64,10 @@ import { overlayLayer } from '@/components/ui/layers';
 import { Text } from '@/components/ui/text';
 import { Toggle } from '@/components/ui/toggle';
 
+// Use the full cell width so long artifact names truncate inside it.
+const ARTIFACT_TILE_CLASS =
+  'flex min-h-11 w-full min-w-0 flex-col border border-field-edge bg-panel text-left group/artifact transition-colors focus-visible:outline-2 focus-visible:outline-accent';
+
 /**
  * Two documents produced by the same turn have to stay distinguishable at a
  * glance, and neither owns a colour of its own — so one is picked from the
@@ -636,7 +640,9 @@ function Tile({
   return (
     <div className="relative min-w-0">
       <Button
-        variant="artifact-tile"
+        variant="plain"
+        nativeClick
+        className={ARTIFACT_TILE_CLASS}
         onClick={() => onOpen(artifact)}
         aria-label={`Open ${describeArtifact(artifact)}`}
       >

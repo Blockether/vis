@@ -1,10 +1,23 @@
 import { useId, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { ChevronIcon } from '../../components/icons';
 import { Button } from '@/components/ui/button';
+import { iconControlClass } from '@/components/ui/classes';
 import { ItemChoiceCell } from '@/components/ui/item';
 import { IsNestedChoice } from '@/components/ui/item-context';
 import { Text } from '@/components/ui/text';
 import { cn } from '@/lib/utils';
+
+// The settings chevron shares the selected fill of the adjacent engine cell.
+const SETTINGS_CHOICE_DISCLOSURE_CLASS =
+  'grid min-h-11 w-11 place-items-center transition-[background-color,color] duration-150 active:bg-accent-2 motion-reduce:transition-none mouse:min-h-8 mouse:w-10';
+
+// With no separate action, the full settings header is the fold target.
+const SETTINGS_HEADER_CLASS =
+  'w-full text-left transition-colors duration-150 enabled:hover:text-accent-ink focus-visible:bg-hover focus-visible:outline-none motion-reduce:transition-none';
+
+// The settings choice list opens from the row that shows the current value.
+const SETTINGS_DISCLOSURE_CLASS =
+  'flex min-h-12 w-full min-w-0 items-center gap-3 px-3 py-2 text-left sm:px-4 transition-colors duration-150 enabled:hover:text-accent-ink focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent motion-reduce:transition-none mouse:min-h-10';
 
 /**
  * One engine row with separate selection and settings controls.
@@ -41,12 +54,17 @@ export function SettingsChoiceDisclosure({
         onClick={onSelect}
       />
       <Button
-        variant="settings-choice-disclosure"
+        variant="plain"
+        nativeClick
         aria-label={`Settings for ${title}`}
         aria-expanded={isOpen}
         aria-controls={controls}
         onClick={onToggle}
-        className={isSelected ? 'bg-accent text-accent-foreground' : 'bg-input text-dialog-hint enabled:hover:text-white'}
+        className={cn(
+          iconControlClass,
+          SETTINGS_CHOICE_DISCLOSURE_CLASS,
+          isSelected ? 'bg-accent text-accent-foreground' : 'bg-input text-dialog-hint enabled:hover:text-white',
+        )}
       >
         <ChevronIcon open={isOpen} className="size-3 shrink-0" />
       </Button>
@@ -153,7 +171,10 @@ export function SettingsHeader({
     return (
       <div className={cn(layout, 'relative')}>
         <Button
-          variant="settings-header-overlay"
+          variant="plain"
+          nativeClick
+          // The fold target sits below the separate action in a settings header.
+          className="peer absolute inset-0 focus-visible:bg-hover focus-visible:outline-none"
           aria-label={disclosure.label}
           aria-expanded={disclosure.isOpen}
           onClick={disclosure.onToggle}
@@ -170,11 +191,12 @@ export function SettingsHeader({
   }
   return disclosure ? (
     <Button
-      variant="settings-header"
+      variant="plain"
+      nativeClick
       aria-label={disclosure.label}
       aria-expanded={disclosure.isOpen}
       onClick={disclosure.onToggle}
-      className={layout}
+      className={cn(SETTINGS_HEADER_CLASS, layout)}
     >
       {content}
     </Button>
@@ -194,6 +216,7 @@ export function SettingsDisclosure({
   label,
   value,
   isOpen,
+  className,
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
   label: string;
@@ -202,7 +225,9 @@ export function SettingsDisclosure({
 }) {
   return (
     <Button
-      variant="settings-disclosure"
+      variant="plain"
+      nativeClick
+      className={cn(SETTINGS_DISCLOSURE_CLASS, className)}
       aria-expanded={isOpen}
       {...props}
     >

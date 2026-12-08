@@ -34,6 +34,11 @@ import { FolderPlusIcon, ProjectsIcon, SearchIcon } from './icons';
 import type { GatewayClient } from '../lib/gateway';
 import { shellHost } from '../lib/host';
 import type { BrowseEntry } from '../lib/types';
+import { cn } from '@/lib/utils';
+
+// The crumb has extra touch reach inside the path field.
+const FOLDER_CRUMB_CLASS =
+  'relative max-w-40 shrink-0 truncate px-0.5 transition-colors duration-150 after:absolute after:inset-x-0 after:-top-1.5 after:-bottom-1.5 after:content-[""] focus-visible:bg-hover focus-visible:outline-none motion-reduce:transition-none mouse:after:content-none';
 
 /** How many crumbs stay on screen. A path too long for 390px elides from the LEFT. */
 const CRUMB_TAIL = 3;
@@ -397,7 +402,10 @@ export function ProjectFolderSheet({
                 return (
                   <span key={crumb.path} className="flex min-w-0 shrink-0 items-center">
                     <Button
-                      variant={isHere ? 'folder-crumb-current' : 'folder-crumb'}
+                      variant="plain"
+                      nativeClick
+                      // The current location stays in the path with stronger ink.
+                      className={cn(FOLDER_CRUMB_CLASS, isHere ? 'font-bold text-white' : 'text-accent-ink mouse:hover:text-white')}
                       type="button"
                       disabled={isHere}
                       aria-current={isHere ? 'location' : undefined}

@@ -53,6 +53,11 @@ import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsi
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { PROSE } from '@/components/ui/text';
+import { cn } from '@/lib/utils';
+
+// The current transcript line uses the accent fill.
+const TRANSCRIPT_LINE_CLASS =
+  'block w-full min-w-0 cursor-pointer whitespace-pre-wrap break-words border-0 bg-transparent py-0.5 text-left text-meta italic text-dialog-hint mouse:hover:text-accent aria-[current=true]:bg-accent aria-[current=true]:text-accent-foreground mouse:aria-[current=true]:hover:text-accent-foreground';
 
 /**
  * ONE picture on its own plate: the reserved frame from `lib/media-frame` with
@@ -833,8 +838,9 @@ export function MediaRecording({
                     type="button"
                     onClick={() => playFromRef.current?.(line.start)}
                     aria-current={index === activeLine ? 'true' : undefined}
-                    variant="transcript-line"
-                    className={PROSE}
+                    variant="plain"
+                    nativeClick
+                    className={cn(TRANSCRIPT_LINE_CLASS, PROSE)}
                   >
                     {line.text}
                   </Button>

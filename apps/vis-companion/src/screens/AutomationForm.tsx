@@ -7,7 +7,6 @@ import { Input } from '@/components/ui/input';
 import { ItemChoiceCell, ItemConfirm } from '@/components/ui/item';
 import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
-import { textareaVariants } from '@/components/ui/textarea-variants';
 import { cn } from '@/lib/utils';
 import { TrashIcon } from '../components/icons';
 import { FormLabel } from './settings/SettingsLayout';
@@ -39,6 +38,14 @@ import {
   type FilterDraft,
   type TriggerDraft,
 } from '../lib/automations';
+
+// Trigger kinds share the space in the automation header.
+const AUTOMATION_TRIGGER_KIND_CLASS =
+  'min-h-8 min-w-0 flex-1 truncate px-1 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 disabled:opacity-45 motion-reduce:transition-none mouse:min-h-7';
+
+// A wizard step keeps its box when it is unavailable.
+const AUTOMATION_STEP_CLASS =
+  'min-h-7 transition-colors duration-150 disabled:opacity-45 motion-reduce:transition-none mouse:min-h-6';
 
 /** Codes, paths and addresses: no automatic capitals or corrections. */
 const CODE_INPUT = { autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false } as const;
@@ -110,12 +117,14 @@ function TriggerFields({
                 return (
                   <Button
                     key={option.value}
-                    variant="automation-trigger-kind"
+                    variant="plain"
+                    nativeClick
                     role="radio"
                     aria-checked={isOn}
                     disabled={busy || (option.value === 'webhook' && isWebhookTaken)}
                     onClick={() => !isOn && onChange({ kind: option.value })}
                     className={cn(
+                      AUTOMATION_TRIGGER_KIND_CLASS,
                       index > 0 && 'border-l border-field-edge',
                       isOn
                         ? 'bg-accent font-bold text-accent-foreground'
@@ -439,11 +448,15 @@ export function AutomationForm({
         {STEPS.map((item, index) => (
           <li key={item.id}>
             <Button
-              variant="automation-step"
+              variant="plain"
+              nativeClick
               aria-current={index === at ? 'step' : undefined}
               disabled={busy || index > reached}
               onClick={() => go(index)}
-              className={index === at ? 'font-bold text-accent-ink' : 'text-dialog-hint enabled:hover:text-white'}
+              className={cn(
+                AUTOMATION_STEP_CLASS,
+                index === at ? 'font-bold text-accent-ink' : 'text-dialog-hint enabled:hover:text-white',
+              )}
             >
               {`${index + 1}. ${item.label}`}
             </Button>
@@ -538,7 +551,8 @@ export function AutomationForm({
                 value={draft.prompt}
                 rows={6}
                 disabled={busy}
-                className={textareaVariants({ size: 'prompt' })}
+                // Keep the prompt inline and use the same text size on touch and pointer.
+                className="inline-block min-h-32 p-3 text-body transition-none disabled:text-muted mouse:text-body"
                 onChange={(event) => change({ prompt: event.target.value })}
               />
             </FormLabel>

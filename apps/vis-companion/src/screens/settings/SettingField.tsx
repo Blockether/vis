@@ -15,6 +15,10 @@ import type { SettingValue, Toggle } from '../../lib/types';
 import configSchema from '../../../../../contract/schema/config.json';
 import runtimePackageSchema from '../../../../../contract/schema/runtime-package.json';
 
+// The access legend spans the editor and aligns with its add controls.
+const ACCESS_DISCLOSURE_CLASS =
+  'flex w-full min-w-0 items-center gap-2 text-left transition-colors duration-150 enabled:hover:text-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent motion-reduce:transition-none';
+
 type ObjectValue = { [key: string]: SettingValue | null };
 type FieldProps = {
   setting: Toggle;
@@ -174,7 +178,9 @@ function AccessGroup({ setting, children }: { setting: Toggle; children: ReactNo
     <fieldset className="min-w-0 space-y-3">
       <legend className="w-full">
         <Button
-          variant="access-disclosure"
+          variant="plain"
+          nativeClick
+          className={ACCESS_DISCLOSURE_CLASS}
           aria-expanded={isOpen}
           aria-controls={isOpen ? bodyId : undefined}
           onClick={() => setOpen((open) => !open)}

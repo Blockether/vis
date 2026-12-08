@@ -21,6 +21,15 @@ import type { PullPhase } from '../lib/pull-to-search';
 import { ChevronIcon, LoadingIcon, PlusIcon, ProjectsIcon, SearchIcon } from './icons';
 import { Button } from '@/components/ui/button';
 import { overlayLayer } from '@/components/ui/layers';
+import { cn } from '@/lib/utils';
+
+// Put the focus ring around the full project title cell.
+const PROJECT_DISCLOSURE_CLASS =
+  'absolute inset-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white';
+
+// The strip clips the tab, so put the focus outline inside its frame.
+const MACHINE_TAB_CLASS =
+  "relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-none border border-field-edge px-2.5 font-mono text-meta transition-colors duration-150 after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] focus-visible:outline-2 focus-visible:-outline-offset-1 motion-reduce:transition-none mouse:h-7 mouse:after:content-none";
 
 const HEADER_TYPE = 'text-title';
 
@@ -231,12 +240,14 @@ export function EditableName({
   if (draft === null)
     return (
       <Button
-        variant="editable-name"
+        variant="plain"
+        nativeClick
+        // The title keeps its text style when it becomes an input.
         type="button"
         aria-label={label}
         title={label}
         onClick={() => setDraft(value)}
-        className={face}
+        className={cn('text-left mouse:hover:text-accent-ink focus-visible:outline-none focus-visible:underline', face)}
       >
         {value}
       </Button>
@@ -365,7 +376,9 @@ export function ProjectCrumb({
     <span className="relative flex min-w-0 flex-1 items-center py-1 pl-4 pr-2 mouse:pr-2.5">
       {disclosure && (
         <Button
-          variant="project-disclosure"
+          variant="plain"
+          nativeClick
+          className={PROJECT_DISCLOSURE_CLASS}
           type="button"
           aria-expanded={disclosure.isOpen}
           aria-label={disclosure.label}
@@ -739,7 +752,17 @@ export function MachineTab({
   const age = isAgeShown && lastActivityAt != null ? shortAge(lastActivityAt, now) : null;
   return (
     <Button
-      variant={isDown ? 'machine-tab-offline' : isOn ? 'machine-tab-selected' : 'machine-tab'}
+      variant="plain"
+      nativeClick
+      // Keep the frame width when the tab gains a fill. Use error ink for the reconnect action and its outline.
+      className={cn(
+        MACHINE_TAB_CLASS,
+        isDown
+          ? 'text-err-ink focus-visible:outline-err-ink'
+          : isOn
+            ? 'bg-accent/15 font-bold text-white focus-visible:outline-white'
+            : 'text-dialog-hint hover:border-accent hover:text-white focus-visible:outline-white',
+      )}
       type="button"
       aria-pressed={isDown ? undefined : isOn}
       aria-label={label}

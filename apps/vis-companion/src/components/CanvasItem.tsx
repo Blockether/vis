@@ -27,6 +27,22 @@ import type {
 import { Markdown } from './ChatContent';
 import { AppIcon, CheckIcon, ImageIcon, PencilIcon, PlayIcon, PlusIcon, SpeakerIcon } from './icons';
 
+// Keep the comment mark above the item as it grows against the camera.
+const CANVAS_COMMENT_CLASS =
+  'absolute -right-2.5 bottom-[calc(100%+2px)] z-10 flex cursor-pointer items-center border border-field-edge bg-ink text-[color:var(--cv-ink)] hover:border-accent aria-expanded:border-accent aria-expanded:bg-accent aria-expanded:text-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none origin-[calc(100%-0.625rem)_100%] scale-[var(--cv-mark,1)] after:absolute after:left-1/2 after:top-1/2 after:min-h-full after:min-w-full after:w-[calc(44px*var(--cv-hit,1))] after:h-[calc(44px*var(--cv-hit,1))] after:-translate-x-1/2 after:-translate-y-1/2 mouse:after:w-[calc(24px*var(--cv-hit,1))] mouse:after:h-[calc(24px*var(--cv-hit,1))]';
+
+// Show the add mark on focus, hover, or while the person adds comments.
+const CANVAS_ADD_COMMENT_CLASS =
+  'pointer-events-none size-5 justify-center opacity-0 transition-opacity duration-150 aria-expanded:pointer-events-auto aria-expanded:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 [[data-canvas][data-commenting=true]_&]:pointer-events-auto [[data-canvas][data-commenting=true]_&]:opacity-100 mouse:group-hover/item:pointer-events-auto mouse:group-hover/item:opacity-100';
+
+// Keep the comment count visible.
+const CANVAS_COMMENTS_CLASS =
+  'h-5 min-w-5 gap-1 px-1 font-mono text-meta font-bold tabular-nums transition-colors duration-150 data-[canvas-talk=resolved]:aria-[expanded=false]:border-dashed';
+
+// The selection surface follows the shape of the item.
+const CANVAS_SELECT_CLASS =
+  'absolute inset-0 cursor-pointer hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent/60 transition-colors duration-150 motion-reduce:transition-none';
+
 /** The mark of a tone, with its word for a screen reader. */
 export type CanvasToneMark = (tone: LiveTone, className?: string) => ReactNode;
 
@@ -163,14 +179,17 @@ function MediaPlayer({ media }: { media: LiveCanvasMedia }) {
       <audio data-canvas-control="" src={media.url} aria-label={media.alt} className={cn('block', frame)} controls autoPlay />
     );
   }
+  const playFrame = cn(frame, isVideo ? 'justify-center text-[#f5f6f8]' : ['gap-2 px-2', TEXT]);
   return (
     <Button
       type="button"
       data-canvas-control=""
       data-canvas-media={media.kind}
       aria-label={`Play the ${isVideo ? 'video' : 'sound'}: ${media.alt}`}
-      variant="canvas-media"
-      className={cn(frame, isVideo ? 'justify-center text-[#f5f6f8]' : ['gap-2 px-2', TEXT])}
+      variant="plain"
+      nativeClick
+      // The play action fills the media frame before playback starts.
+      className={cn('group/media relative flex cursor-pointer items-center text-left', playFrame)}
       onClick={() => setIsStarted(true)}
     >
       <span
@@ -256,7 +275,9 @@ function TalkMark({
         aria-label={`Comment on ${title}`}
         title="Comment"
         aria-expanded={isOpen}
-        variant="canvas-add-comment"
+        variant="plain"
+        nativeClick
+        className={cn(CANVAS_COMMENT_CLASS, CANVAS_ADD_COMMENT_CLASS)}
         style={corner}
         onClick={onOpen}
       >
@@ -271,7 +292,9 @@ function TalkMark({
       aria-label={`${count} ${count === 1 ? 'comment' : 'comments'} on ${title}, ${TALK_WORD[state]}`}
       title="Comments"
       aria-expanded={isOpen}
-      variant="canvas-comments"
+      variant="plain"
+      nativeClick
+      className={cn(CANVAS_COMMENT_CLASS, CANVAS_COMMENTS_CLASS)}
       style={corner}
       onClick={onOpen}
     >
@@ -625,7 +648,9 @@ function Item({
             data-canvas-select={card.id}
             aria-pressed={isSelected}
             aria-label={card.title}
-            variant="canvas-select"
+            variant="plain"
+            nativeClick
+            className={CANVAS_SELECT_CLASS}
             style={
               isShape ? { clipPath: `path('${canvasShapePath(card.shape, box.width, box.height)}')` } : undefined
             }

@@ -108,13 +108,16 @@ export function ExpandableImage({
     src,
     name: alt,
   });
+  const imageFrame = cn(children ? 'flex min-w-0 items-center gap-1.5' : 'block', frameClassName);
 
   return (
     <>
       <Button
         type="button"
-        variant="image-zoom"
-        className={cn(children ? 'flex min-w-0 items-center gap-1.5' : 'block', frameClassName)}
+        variant="plain"
+        nativeClick
+        // The image fills the control that opens it.
+        className={cn('max-w-full cursor-zoom-in appearance-none border-0 bg-transparent p-0 text-left', imageFrame)}
         onClick={() => setOpen(true)}
         aria-label={`Open ${alt} full screen`}
       >

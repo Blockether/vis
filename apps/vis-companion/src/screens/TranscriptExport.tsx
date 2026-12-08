@@ -31,6 +31,10 @@ import { answerMarkdown, JUMP_MARGIN, outlineEntry } from '../lib/transcript-out
 import type { TranscriptIteration } from '../lib/types';
 import { WorkspaceRootsContext } from '../lib/workspace-roots';
 
+// A parent session name fits in the export path.
+const SUBAGENT_PATH_CLASS =
+  'min-w-0 truncate rounded-none text-left hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent';
+
 /** One opened subagent session of an export, and the scroll offset of its parent at the click. */
 type OpenedAgent = Readonly<{ sid: string; parentTop: number }>;
 
@@ -75,7 +79,9 @@ export function TranscriptExport({ data, client }: { data: TranscriptExportData;
                 {depth > 0 && <span aria-hidden="true">→</span>}
                 {depth < opened.length ? (
                   <Button
-                    variant="subagent-path"
+                    variant="plain"
+                    nativeClick
+                    className={SUBAGENT_PATH_CLASS}
                     onClick={() => openDepth(depth)}
                   >
                     <PathStep step={step} />
@@ -190,7 +196,10 @@ function SessionTranscript({ data, client, top, onOpen }: {
                       {failures.map((failure, index) => (
                         <li key={`${failure.scope}-${index}`} className="py-3">
                           <Button
-                            variant="tool-failure"
+                            variant="plain"
+                            nativeClick
+                            // A failed tool row jumps to its turn and keeps the scope next to the message.
+                            className="flex min-h-8 w-full min-w-0 items-baseline gap-2 text-left mouse:min-h-6 mouse:hover:text-accent-ink"
                             title={failure.message}
                             onClick={() => jumpToTurn(failure.turnId)}
                           >

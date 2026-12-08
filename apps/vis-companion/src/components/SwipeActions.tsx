@@ -22,6 +22,17 @@ import {
   type MenuPosition,
 } from '../lib/anchored-menu';
 import { hasHardwarePointer } from '../lib/pointer';
+import { cn } from '@/lib/utils';
+
+const SWIPE_ACTION_CLASS =
+  'flex min-w-0 flex-1 flex-col items-center justify-center gap-1 border-l border-edge-strong font-mono text-chip font-bold uppercase tracking-[0.08em] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 motion-reduce:transition-none';
+
+// Pair each fill with legible ink. Neutral actions use the row's hover fill.
+const SWIPE_ACTION_TONE_CLASS = {
+  neutral: 'bg-hover text-white',
+  accent: 'bg-accent/15 text-accent-ink',
+  danger: 'bg-err-surface text-err-ink',
+};
 
 /**
  * A ROW'S PRESS BELONGS TO THE WHOLE ROW.
@@ -575,7 +586,9 @@ export function SwipeActions({
         {actions.map((action) => (
           <Button
             key={action.key}
-            variant={action.tone === 'danger' ? 'swipe-action-destructive' : action.tone === 'accent' ? 'swipe-action-accent' : 'swipe-action'}
+            variant="plain"
+            nativeClick
+            className={cn(SWIPE_ACTION_CLASS, SWIPE_ACTION_TONE_CLASS[action.tone ?? 'neutral'])}
             type="button"
             aria-label={action.name ?? action.label}
             title={action.name ?? action.label}

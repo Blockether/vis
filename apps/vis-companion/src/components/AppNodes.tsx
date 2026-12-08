@@ -78,7 +78,7 @@ import { CollapsibleContent } from '@/components/ui/collapsible';
 import { CopyButton } from '@/components/ui/copy-button';
 import { DropdownMenu, type DropdownMenuEntry } from '@/components/ui/dropdown-menu';
 import { Textarea } from '@/components/ui/textarea';
-import { textareaVariants } from '@/components/ui/textarea-variants';
+import { cn } from '@/lib/utils';
 import { useReviewPref, useReviewState } from '../lib/review-memory';
 import { CODE_DEFAULT_CLASS, highlightSegments, languageOfPath, type SyntaxSegment } from '../lib/syntax';
 
@@ -252,7 +252,8 @@ export function DraftEditor({
         onFocus={() => setFocused(true)}
         rows={3}
         placeholder={placeholder}
-        className={textareaVariants({ size: 'comment-draft' })}
+        // The row count sets the initial height.
+        className="min-h-0 px-2.5 py-1 text-ui transition-none disabled:text-muted"
         value={text}
         aria-invalid={isTooLong || Boolean(failureReason) || undefined}
         aria-label={label}
@@ -474,7 +475,10 @@ function Gutter({
       {canComment ? (
         <Button
           type="button"
-          variant="diff-line"
+          variant="plain"
+          nativeClick
+          // The line number is also the selection target in the gutter.
+          className="diff-line-button app-focus-ring"
           aria-label={`Comment on ${path} ${line.anchor.side === 'old' ? 'old ' : ''}line ${line.anchor.line}`}
           onClick={(event) => onActivate(line, event.shiftKey)}
           onPointerDown={(event) => {
@@ -493,7 +497,10 @@ function Gutter({
       {canComment && (selected || !isDrafting) && (
         <Button
           type="button"
-          variant="diff-comment"
+          variant="plain"
+          nativeClick
+          // The gutter sets when this comment action is visible.
+          className="diff-add-comment app-focus-ring"
           {...(selected ? { 'aria-label': 'Add comment' } : { 'aria-hidden': true, tabIndex: -1, 'data-hover-only': '' })}
           onClick={() => onComment(line)}
           onPointerDown={(event) => {
@@ -850,7 +857,10 @@ function FileHeader({ file, canFold, isOpen, onToggle }: FileHeaderProps) {
     <header className={`diff-file-header ${isOpen ? 'is-open' : ''}`}>
       <Button
         type="button"
-        variant="diff-fold"
+        variant="plain"
+        nativeClick
+        // The file header sets the fold target.
+        className="diff-fold app-focus-ring"
         aria-expanded={isOpen}
         aria-label={`${isOpen ? 'Fold' : 'Unfold'} ${file.path}`}
         onClick={onToggle}
@@ -1532,7 +1542,10 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
                     })
                   }
                   key={row.key}
-                  variant="diff-tree-folder"
+                  variant="plain"
+                  nativeClick
+                  // The tree stylesheet gives folder rows their mark.
+                  className="diff-tree-folder app-focus-ring"
                   style={{ paddingLeft: 8 + row.depth * 12 }}
                 >
                   <ChevronIcon open={!treeFolded.has(row.key)} className="size-3" />
@@ -1544,8 +1557,10 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
                   type="button"
                   aria-label={`Open ${row.file.path}`}
                   aria-current={pickedFile === row.file.path ? true : undefined}
-                  variant="diff-tree-file"
-                  className={`diff-tree-${fileChange(row.file)}`}
+                  variant="plain"
+                  nativeClick
+                  // The tree stylesheet marks the current file.
+                  className={cn('diff-tree-file app-focus-ring', `diff-tree-${fileChange(row.file)}`)}
                   style={{ paddingLeft: 8 + row.depth * 12 }}
                   onClick={() => {
                     setPickedFile(row.file.path);
@@ -1729,7 +1744,9 @@ function DiffCommand({ node, commands }: { node: LiveNode; commands?: DiffComman
   return (
     <Button
       type="button"
-      variant={Icon ? 'diff-action' : 'diff-command'}
+      nativeClick
+      // A command with a label can shrink and truncate in the diff toolbar.
+      {...(Icon ? { variant: 'diff-action' } : { variant: 'plain', className: 'diff-command app-focus-ring' })}
       data-node-id={node.id}
       data-variant={node.variant}
       aria-label={Icon ? node.label : undefined}

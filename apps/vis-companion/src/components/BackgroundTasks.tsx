@@ -12,6 +12,11 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuNote 
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import { Button } from '@/components/ui/button';
 import { Kbd } from '@/components/ui/kbd';
+import { cn } from '@/lib/utils';
+
+// The task name opens output and truncates inside its column.
+const BACKGROUND_TASK_NAME_CLASS =
+  'block w-full truncate text-left font-bold focus-visible:outline-none';
 
 // Align the panel with the right edge of the composer.
 function place(chip: Element): MenuPosition | null {
@@ -314,8 +319,8 @@ function BackgroundRow({ task, time, isEnded, isCurrent, isCancelling, onSelect,
     <div aria-current={isCurrent || undefined} className={`${ROW} ${isCurrent ? 'bg-hover' : ''}`}>
       <span className={`uppercase text-dialog-hint ${CELL_RULE}`}>{task.kind}</span>
       <span className={`min-w-0 ${CELL_RULE}`}>
-        <Button variant="background-task-name" title={name} onClick={onSelect}
-          className={isEnded ? 'text-dialog-hint' : 'text-white mouse:hover:text-accent-ink'}>
+        <Button variant="plain" nativeClick title={name} onClick={onSelect}
+          className={cn(BACKGROUND_TASK_NAME_CLASS, isEnded ? 'text-dialog-hint' : 'text-white mouse:hover:text-accent-ink')}>
           {name}
         </Button>
       </span>

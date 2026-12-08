@@ -123,7 +123,10 @@ function MessageList({
         return (
           <li key={`${hit.side}-${hit.at ?? index}`}>
             <Button
-              variant="message-result"
+              variant="plain"
+              nativeClick
+              // The result fills the row so it opens from any part of the snippet.
+              className="block w-full py-2 pl-4 pr-3 text-left active:bg-hover focus-visible:bg-hover focus-visible:outline-none"
               type="button"
               onClick={onOpen}
             >

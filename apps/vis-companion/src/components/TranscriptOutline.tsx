@@ -57,6 +57,14 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 
+// The outline rail keeps its pointer events for scrubbing.
+const TRANSCRIPT_OUTLINE_RAIL_CLASS =
+  'flex w-8 touch-none select-none flex-col items-center gap-0.75 py-3 transition-opacity duration-200 [-webkit-touch-callout:none] focus-visible:bg-hover focus-visible:opacity-100 focus-visible:outline-none motion-reduce:transition-none';
+
+// Each outline row opens a turn and leaves room for its metadata.
+const TRANSCRIPT_OUTLINE_ROW_CLASS =
+  'flex w-full items-baseline gap-2 px-3 py-2.5 text-left text-ui transition-colors duration-150 focus-visible:bg-hover focus-visible:text-dialog-foreground focus-visible:outline-none motion-reduce:transition-none mouse:py-1.5';
+
 /** An estimate of the height of one row, used only until the open card is measured. */
 const ROW_ESTIMATE = 36;
 
@@ -577,16 +585,18 @@ export function TranscriptOutline({
   }, [preview]);
   const previewPlace = preview && previewPosition(preview.anchor, previewHeight, preview.viewport);
   const previewStatus = preview?.entry.status ? STATUS_TEXT[preview.entry.status] : null;
+  const railLayout = cn(!shown && !isOpen && !preview && 'max-sm:opacity-0', className);
 
   return (
     <>
       <Button
         ref={railRef}
-        variant="transcript-outline-rail"
+        variant="plain"
+        nativeClick
         aria-label="Jump to a message"
         aria-haspopup="dialog"
         aria-expanded={isOpen}
-        className={cn(!shown && !isOpen && !preview && 'max-sm:opacity-0', className)}
+        className={cn(TRANSCRIPT_OUTLINE_RAIL_CLASS, railLayout)}
         onClick={onRailClick}
         onPointerDown={onRailDown}
         onPointerMove={onRailMove}
@@ -642,13 +652,17 @@ export function TranscriptOutline({
                   return (
                     <Button
                       key={entry.id}
-                      variant="transcript-outline-row"
+                      variant="plain"
+                      nativeClick
                       data-outline-id={entry.id}
                       aria-current={isCurrent ? 'true' : undefined}
                       aria-describedby={
                         preview?.entry.id === entry.id && !preview.scrub ? previewId : undefined
                       }
-                      className={isCurrent ? 'font-bold text-dialog-foreground' : 'text-dialog-hint mouse:hover:text-dialog-foreground'}
+                      className={cn(
+                        TRANSCRIPT_OUTLINE_ROW_CLASS,
+                        isCurrent ? 'font-bold text-dialog-foreground' : 'text-dialog-hint mouse:hover:text-dialog-foreground',
+                      )}
                       onClick={() => jump(entry.id, base + index)}
                       onPointerEnter={(event) => {
                         if (event.pointerType === 'mouse') {

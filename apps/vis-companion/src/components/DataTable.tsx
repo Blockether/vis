@@ -3,6 +3,7 @@ import { useFitRows, type ListGeometry } from '../lib/fit-rows';
 import { CheckIcon, SortIcon } from './icons';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
+import { cn } from '@/lib/utils';
 
 // A CSV/TSV artifact is DATA, not a picture. `attach` emits it as a
 // ````vis-table` fence and BOTH surfaces paint it as a real grid: the TUI through
@@ -506,7 +507,10 @@ export const DataTable = memo(function DataTable({
               <tr>
                 <th scope="col" className={`${HEAD_CELL} left-0 z-20 border-r border-edge`}>
                   <Button
-                    variant="table-select-all"
+                    variant="plain"
+                    nativeClick
+                    // The select-all mark aligns with the row numbers.
+                    className="h-full w-full px-2 text-right text-chip font-bold text-code-foreground"
                     tabIndex={-1}
                     onClick={toggleAll}
                     aria-label={
@@ -530,10 +534,12 @@ export const DataTable = memo(function DataTable({
                     className={`${HEAD_CELL} ${index > 0 ? COLUMN_RULE : ''} ${aligns[index] ? 'text-right' : 'text-left'}`}
                   >
                     <Button
-                      variant="table-sort"
+                      variant="plain"
+                      nativeClick
+                      // A sort control keeps its glyph next to the column label.
                       onClick={() => toggleSort(index)}
                       aria-label={`Sort by ${cellLabel || `column ${index + 1}`}`}
-                      className={aligns[index] ? 'justify-end' : 'justify-start'}
+                      className={cn('flex h-full w-full max-w-[34ch] items-center gap-1 px-2 text-meta font-semibold text-code-foreground', aligns[index] ? 'justify-end' : 'justify-start')}
                     >
                       <span className="truncate">{cellLabel || ' '}</span>
                       <SortIcon
@@ -559,7 +565,10 @@ export const DataTable = memo(function DataTable({
                       className={`${BODY_CELL} sticky left-0 z-10 border-r border-edge ${picked ? 'bg-panel-2' : 'bg-panel'}`}
                     >
                       <Button
-                        variant="table-select-row"
+                        variant="plain"
+                        nativeClick
+                        // A row number and its selection mark share the same cell.
+                        className="flex h-full w-full items-center justify-end px-2 text-chip tabular-nums text-dialog-hint"
                         tabIndex={-1}
                         aria-pressed={picked}
                         aria-label={`Select row ${range.first + offset}`}

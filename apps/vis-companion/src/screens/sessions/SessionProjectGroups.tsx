@@ -103,6 +103,11 @@ import { unreadAfterVisit } from '../../lib/unread';
 import { isKeyboardInputElement } from '../../lib/viewport';
 import { SHELF_ROWS, nestAgentSessions, shelfRows, type NestedSession } from './agent-nesting';
 import { creationKey } from './creation-key';
+import { cn } from '@/lib/utils';
+
+// Put the focus ring inside the group band.
+const GROUP_DISCLOSURE_CLASS =
+  'flex min-w-0 items-center gap-0 py-1.5 pl-3 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white';
 
 /** Where inside the group sheet the reader is standing (`ProjectGroup`). */
 type MenuStep =
@@ -607,13 +612,14 @@ function GroupBand({
           in the list: a dot beside the name repeated what the edge already says. */}
       <span aria-hidden className={`w-1 shrink-0 ${groupSwatch(color)}`} />
       <Button
-        variant="group-disclosure"
+        variant="plain"
+        nativeClick
         type="button"
         aria-expanded={isOpen}
         aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${name}`}
         aria-describedby={!isRenaming && statuses.length > 0 ? statusId : undefined}
         onClick={onToggle}
-        className={isRenaming ? undefined : 'flex-1'}
+        className={cn(GROUP_DISCLOSURE_CLASS, isRenaming ? undefined : 'flex-1')}
       >
         {/* The child fold sits beside the leading rail; its name lines up with the project title. */}
         <span className={`mr-2 ${LIST_MARK}`}>
@@ -2915,7 +2921,10 @@ export const ProjectGroup = memo(function ProjectGroup({
                     {GROUP_COLORS.map((color) => (
                       <Button
                         key={color}
-                        variant="group-colour"
+                        variant="plain"
+                        nativeClick
+                        // The palette tile gives the swatch room for a touch target.
+                        className="flex min-h-11 min-w-11 shrink-0 items-center justify-center mouse:min-h-9 mouse:min-w-9"
                         type="button"
                         aria-label={`${color[0].toUpperCase()}${color.slice(1)}`}
                         aria-pressed={color === groupColor(band.color)}
