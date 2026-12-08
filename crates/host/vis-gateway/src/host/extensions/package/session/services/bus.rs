@@ -180,7 +180,11 @@ impl Bus {
                                 Door::SdkRequest if own_session_read(&request.payload, scope) => {
                                     session_read(
                                         &gateway,
-                                        request.payload["route"].as_str().ok_or_else(invalid)?,
+                                        request
+                                            .payload
+                                            .get("route")
+                                            .and_then(Value::as_str)
+                                            .ok_or_else(invalid)?,
                                     )
                                     .await
                                 }

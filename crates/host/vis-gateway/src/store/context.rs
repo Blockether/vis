@@ -34,8 +34,8 @@ fn utilization(db: &dyn db::Store, sid: &str, saved: Option<&Value>) -> db::Resu
         .and_then(|(tokens, health)| {
             Some(json!({
                 "latest_measured_input_tokens": tokens,
-                "model_input_limit": health["model_input_limit"].as_u64()?,
-                "auto_compress_above": health["budget_tokens"].as_u64()?,
+                "model_input_limit": health.get("model_input_limit")?.as_u64()?,
+                "auto_compress_above": health.get("budget_tokens")?.as_u64()?,
             }))
         }))
 }
@@ -106,8 +106,8 @@ impl Facts {
             goal: page.session.goal.as_ref(),
             saved: saved.as_ref(),
         });
-        if let Some(measured) = measured {
-            view["session_utilization"] = measured;
+        if let (Some(measured), Some(fields)) = (measured, view.as_object_mut()) {
+            fields.insert("session_utilization".into(), measured);
         }
         view
     }

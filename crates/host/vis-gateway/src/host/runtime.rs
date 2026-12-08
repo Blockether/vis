@@ -731,7 +731,7 @@ impl Installed {
             .await?;
         let child = standing
             .get("agent")
-            .is_some_and(|agent| agent["role"] == "subagent");
+            .is_some_and(|agent| agent.get("role").and_then(Value::as_str) == Some("subagent"));
         input.extensions = lazy.extensions.prompts(facts, child).await;
         if let Some(catalog) = &lazy.catalog {
             catalog.prompts.replace(Some(input.extensions.clone()));
