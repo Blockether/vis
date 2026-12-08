@@ -1,6 +1,10 @@
 //! Run the installed package protocol over a private Unix socket.
 
 mod evidence;
+mod shared;
+
+use shared::Sharing;
+pub use shared::{SharedExtension, SharedPackage};
 
 use crate::native::{
     CallbackCancel, Error, HostCalls, HostRequest, LaunchPurpose, LaunchStdio, Launcher, Package,
@@ -30,7 +34,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     task::{Poll, Waker},
@@ -103,7 +107,7 @@ impl PackageRuntime {
         self
     }
 
-    fn spawn(self, role: Role) -> Result<Worker, Fault> {
+    fn spawn(self, role: Role, sharing: Sharing) -> Result<Worker, Fault> {
         let (command, wait) = match role {
             Role::Session => (CommandKind::Session, START),
             Role::Extension => (CommandKind::Extension, EXTENSION_START),
@@ -157,7 +161,9 @@ impl PackageRuntime {
             .map_or(0, |root| evidence::worker_pid(root, &program));
         let live = Arc::new(Live {
             shut: stream.try_clone().map_err(io_fault)?,
-            writer: Mutex::new(stream.try_clone().map_err(io_fault)?),
+            writer: Arc::new(Mutex::new(stream.try_clone().map_err(io_fault)?)),
+            seq: Arc::default(),
+            sharing,
             state: Mutex::new(State::default()),
             callback_park: Mutex::default(),
             process: Mutex::new(Some(process)),
@@ -194,7 +200,7 @@ impl Runtime for PackageRuntime {
             return Box::pin(async { Err(protocol()) });
         }
         let runtime = self.clone();
-        let start = off_thread(move || runtime.spawn(role));
+        let start = off_thread(move || runtime.spawn(role, Sharing::None));
         Box::pin(async move { Ok(Box::new(start.await?) as Box<dyn RuntimeWorker>) })
     }
 }
@@ -280,7 +286,10 @@ impl RuntimeWorker for Worker {
             let task = thread::Builder::new()
                 .name("vis-runtime-abort".into())
                 .spawn(move || {
-                    let _ = cleanup.request(Operation::Cancel { call });
+                    let _ = cleanup.request(Operation::Cancel {
+                        call,
+                        package: None,
+                    });
                     cleanup.close(stopped());
                 });
             if task.is_ok() {
@@ -332,7 +341,9 @@ impl Drop for Worker {
 
 struct Live {
     shut: UnixStream,
-    writer: Mutex<UnixStream>,
+    writer: Arc<Mutex<UnixStream>>,
+    seq: Arc<AtomicU64>,
+    sharing: Sharing,
     state: Mutex<State>,
     callback_park: Mutex<Option<CallbackPark>>,
     process: Mutex<Option<Process>>,
@@ -353,12 +364,13 @@ struct Evidence {
 
 #[derive(Default)]
 struct State {
-    seq: u64,
     reverse: u64,
+    retired: BTreeSet<FrameId>,
     pending: BTreeMap<FrameId, Pending>,
     capabilities: Option<Capabilities>,
     extension_bound: Option<BTreeSet<String>>,
     discovering: bool,
+    binding: Option<CallbackCancel>,
     bound: BTreeSet<String>,
     active: Option<Active>,
     parents: Vec<Active>,
@@ -482,7 +494,11 @@ impl Live {
                         if eval {
                             self.unwind_timed_out(id, &wait);
                         }
-                        self.close(timeout());
+                        if self.sharing.is_lane() {
+                            self.abort_package();
+                        } else {
+                            self.close(timeout());
+                        }
                         return Err(timeout());
                     }
                 }
@@ -512,10 +528,15 @@ impl Live {
         else {
             return;
         };
-        let unwound = self.post(Operation::Cancel { call: block }).is_ok_and(|_| {
-            wait.recv_timeout(if calls { CANCEL_CALLS } else { CANCEL })
-                .is_ok()
-        });
+        let unwound = self
+            .post(Operation::Cancel {
+                call: block,
+                package: None,
+            })
+            .is_ok_and(|_| {
+                wait.recv_timeout(if calls { CANCEL_CALLS } else { CANCEL })
+                    .is_ok()
+            });
         if !unwound {
             self.capture_hang(eval);
         }
@@ -556,7 +577,11 @@ impl Live {
         mode: CallMode,
     ) -> Result<(Request, FrameId, mpsc::Receiver<Answer>, Instant), Fault> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if state.closed {
+        if state.closed
+            || self.sharing.is_lane()
+                && self.aborting.load(Ordering::Acquire)
+                && !matches!(&op, Operation::Cancel { .. })
+        {
             return Err(stopped());
         }
         let ready = match &op {
@@ -571,7 +596,7 @@ impl Live {
             return Err(protocol());
         }
         let now = Instant::now();
-        let seq = state.seq + 1;
+        let seq = self.seq.load(Ordering::Relaxed) + 1;
         let id = FrameId::new(seq)
             .filter(|id| id.get() <= MAX_ID)
             .ok_or_else(protocol)?;
@@ -612,7 +637,8 @@ impl Live {
                     && state.extension_bound.is_none()
                     && !state.discovering =>
             {
-                if bind.access_requests == Some(false)
+                if bind.environment.is_some() && bind.package.is_none()
+                    || bind.access_requests == Some(false)
                     || (bind.source_dir.is_some() || bind.access_requests.is_some())
                         && bind.origin != Some(BindOrigin::Discovered)
                     || bind.origin == Some(BindOrigin::Discovered) && !state.supports(DISCOVER)
@@ -620,6 +646,9 @@ impl Live {
                     return Err(protocol());
                 }
                 budget = EXTENSION_START;
+                if bind.package.is_some() {
+                    state.binding = Some(CallbackCancel::new());
+                }
                 Effect::ExtensionBind
             }
             Operation::Call(call) => {
@@ -708,7 +737,7 @@ impl Live {
                 budget = PARK_ACK.min(parked.lease.saturating_duration_since(now));
                 Effect::Resume(*park)
             }
-            Operation::Cancel { call }
+            Operation::Cancel { call, .. }
                 if self.role == Role::Extension || state.pending.len() <= 2 =>
             {
                 let call_owned_signals = self.role == Role::Extension && state.call_owned_signals();
@@ -755,7 +784,7 @@ impl Live {
             _ => return Err(busy()),
         };
         let (send, wait) = mpsc::channel();
-        state.seq = seq;
+        self.seq.store(seq, Ordering::Relaxed);
         state.pending.insert(id, Pending { send, effect });
         let deadline = if session_hello {
             self.startup_deadline
@@ -766,33 +795,61 @@ impl Live {
     }
 
     fn close(&self, reason: Fault) {
-        let _ = self.shut.shutdown(Shutdown::Both);
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if state.closed {
+        if let Sharing::Lane { process, .. } = &self.sharing {
+            if let Some(process) = process.upgrade() {
+                process.close(reason);
+            }
             return;
         }
-        state.closed = true;
-        if let Some(active) = state.active.take() {
-            active.cancel.cancel();
+        let _ = self.shut.shutdown(Shutdown::Both);
+        self.close_lane(&reason);
+        if let Sharing::Process(packages) = &self.sharing {
+            for lane in packages
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .values()
+            {
+                lane.close_lane(&reason);
+            }
         }
-        for parent in state.parents.drain(..) {
-            parent.cancel.cancel();
-        }
-        if self.role == Role::Extension {
-            self.host.close_extension_signals(None);
-            self.host.close_extension_call(None);
-            self.host.close_extension_inputs(None);
-        }
-        for (_, pending) in std::mem::take(&mut state.pending) {
-            let _ = pending.send.send(Err(reason.clone()));
-        }
-        drop(state);
         drop(
             self.process
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .take(),
         );
+    }
+
+    fn close_lane(&self, reason: &Fault) -> Vec<CallId> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.closed {
+            return Vec::new();
+        }
+        state.closed = true;
+        let mut calls = Vec::new();
+        if let Some(active) = state.active.take() {
+            calls.push(active.block.clone());
+            active.cancel.cancel();
+        }
+        for parent in state.parents.drain(..) {
+            calls.push(parent.block.clone());
+            parent.cancel.cancel();
+        }
+        if let Some(cancel) = state.binding.take() {
+            cancel.cancel();
+        }
+        if self.role == Role::Extension && !matches!(self.sharing, Sharing::Process(_)) {
+            self.host.close_extension_signals(None);
+            self.host.close_extension_call(None);
+            self.host.close_extension_inputs(None);
+        }
+        for (id, pending) in std::mem::take(&mut state.pending) {
+            if self.sharing.is_lane() {
+                state.retired.insert(id);
+            }
+            let _ = pending.send.send(Err(reason.clone()));
+        }
+        calls
     }
 
     fn read(self: &Arc<Self>, mut stream: UnixStream) -> Result<(), Fault> {
@@ -816,6 +873,13 @@ impl Live {
     }
 
     fn frame(self: &Arc<Self>, frame: Value) -> Result<(), Fault> {
+        if let Sharing::Process(packages) = &self.sharing {
+            return self.route_package(packages, frame);
+        }
+        self.lane_frame(frame)
+    }
+
+    fn lane_frame(self: &Arc<Self>, frame: Value) -> Result<(), Fault> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(active) = state.active.as_mut() {
             // A session can poll Council tasks throughout a long evaluation.
@@ -889,11 +953,14 @@ impl Live {
                 }
                 Reply::Error { id, error }
             };
+            if state.retired.remove(&id) {
+                return Ok(());
+            }
             return state.complete(reply, self.host.as_ref());
         }
         if row.len() != 4
             || string(row.remove("op"))? != "host_call"
-            || state.active.is_none()
+            || (!state.closed && state.active.is_none() && state.binding.is_none())
             || id.get() <= state.reverse
         {
             return Err(protocol());
@@ -909,10 +976,23 @@ impl Live {
             Role::Session => state.bound.contains(&service),
             Role::Extension => self.host.allows_extension_service(&service),
         };
-        let Some(active) = state.active.as_mut() else {
-            return Err(protocol());
+        let cancel = if let Some(active) = state.active.as_mut() {
+            if bound && active.block == call && !active.cancel.is_cancelled() {
+                if active.callbacks >= 8 {
+                    return Err(protocol());
+                }
+                active.callbacks += 1;
+                Some(active.cancel.clone())
+            } else {
+                None
+            }
+        } else {
+            state
+                .binding
+                .clone()
+                .filter(|cancel| !cancel.is_cancelled())
         };
-        if !bound || active.block != call || active.cancel.is_cancelled() {
+        let Some(cancel) = cancel.filter(|_| bound) else {
             drop(state);
             return self.reply(
                 id,
@@ -921,12 +1001,7 @@ impl Live {
                     "The tool is not bound to this block.",
                 )),
             );
-        }
-        if active.callbacks >= 8 {
-            return Err(protocol());
-        }
-        active.callbacks += 1;
-        let cancel = active.cancel.clone();
+        };
         drop(state);
         let live = Arc::clone(self);
         thread::Builder::new()
@@ -1272,6 +1347,11 @@ impl State {
             _ => (),
         }
         let pending = self.pending.remove(&id).ok_or_else(protocol)?;
+        if matches!(pending.effect, Effect::ExtensionBind)
+            && let Some(cancel) = self.binding.take()
+        {
+            cancel.cancel();
+        }
         let _ = pending.send.send(answer);
         Ok(())
     }
@@ -1405,13 +1485,13 @@ mod tests {
         }
     }
 
-    fn wire_read(stream: &mut BufReader<UnixStream>) -> Value {
+    pub(super) fn wire_read(stream: &mut BufReader<UnixStream>) -> Value {
         let mut line = String::new();
         stream.read_line(&mut line).unwrap();
         serde_json::from_str(&line).unwrap()
     }
 
-    fn wire_send(stream: &mut BufReader<UnixStream>, value: Value) {
+    pub(super) fn wire_send(stream: &mut BufReader<UnixStream>, value: Value) {
         send(stream.get_mut(), &value).unwrap();
     }
 
@@ -1436,11 +1516,21 @@ mod tests {
         role: Role,
         host: Arc<dyn HostCalls>,
     ) -> (Arc<Live>, BufReader<UnixStream>) {
+        socket_pair_sharing(role, host, Sharing::None)
+    }
+
+    pub(super) fn socket_pair_sharing(
+        role: Role,
+        host: Arc<dyn HostCalls>,
+        sharing: Sharing,
+    ) -> (Arc<Live>, BufReader<UnixStream>) {
         let (stream, guest) = UnixStream::pair().unwrap();
         guest.set_read_timeout(Some(REQUEST)).unwrap();
         let live = Arc::new(Live {
             shut: stream.try_clone().unwrap(),
-            writer: Mutex::new(stream.try_clone().unwrap()),
+            writer: Arc::new(Mutex::new(stream.try_clone().unwrap())),
+            seq: Arc::default(),
+            sharing,
             state: Mutex::default(),
             callback_park: Mutex::default(),
             process: Mutex::new(None),
@@ -1459,7 +1549,7 @@ mod tests {
         (live, BufReader::new(guest))
     }
 
-    fn request(live: &Arc<Live>, op: Operation) -> thread::JoinHandle<Answer> {
+    pub(super) fn request(live: &Arc<Live>, op: Operation) -> thread::JoinHandle<Answer> {
         let live = Arc::clone(live);
         thread::spawn(move || live.request(op))
     }
@@ -1492,7 +1582,9 @@ mod tests {
         let (host, _) = mpsc::channel();
         let live = Arc::new(Live {
             shut: stream.try_clone().unwrap(),
-            writer: Mutex::new(stream.try_clone().unwrap()),
+            writer: Arc::new(Mutex::new(stream.try_clone().unwrap())),
+            seq: Arc::default(),
+            sharing: Sharing::None,
             state: Mutex::default(),
             callback_park: Mutex::default(),
             process: Mutex::new(None),
@@ -1592,7 +1684,7 @@ mod tests {
         assert!(!logs.exists());
     }
 
-    fn handshake(live: &Arc<Live>, guest: &mut BufReader<UnixStream>) {
+    pub(super) fn handshake(live: &Arc<Live>, guest: &mut BufReader<UnixStream>) {
         assert_eq!(live.request(eval()).unwrap_err().code, "runtime-protocol");
         let hello = request(
             live,
@@ -1669,6 +1761,8 @@ mod tests {
         let (_, _, _, deadline) = live
             .admit(
                 Operation::Bind(Bind {
+                    package: None,
+                    environment: None,
                     package_dir: "/reviewed".into(),
                     declaration: Default::default(),
                     implementation: "entry#example".into(),
@@ -1689,6 +1783,8 @@ mod tests {
         let (live, mut guest, callbacks) = socket_pair_for(Role::Extension);
         handshake(&live, &mut guest);
         let bind = Operation::Bind(Bind {
+            package: None,
+            environment: None,
             package_dir: "/reviewed".into(),
             declaration: Default::default(),
             implementation: "entry#example".into(),
@@ -1698,6 +1794,7 @@ mod tests {
             access_requests: None,
         });
         let call = Operation::Call(Call {
+            package: None,
             call: CallId("fixture-call".into()),
             target: "echo".into(),
             kind: CallKind::Tool,
@@ -1768,11 +1865,17 @@ mod tests {
             active.frames = MAX_FRAME_BURST;
             active.frame_window = Instant::now() - FRAME_WINDOW;
         }
-        wire_send(&mut guest, json!({"id":1,"op":"host_call","call":"block-1",
-            "service":service,"payload":{"operation":"await","requests":[]}}));
+        wire_send(
+            &mut guest,
+            json!({"id":1,"op":"host_call","call":"block-1",
+            "service":service,"payload":{"operation":"await","requests":[]}}),
+        );
         assert_eq!(wire_read(&mut guest), json!({"id":1,"value":42}));
         assert_eq!(calls.try_recv().unwrap(), service);
-        wire_send(&mut guest, json!({"id":id,"value":{"stdout":"done","settled":true}}));
+        wire_send(
+            &mut guest,
+            json!({"id":id,"value":{"stdout":"done","settled":true}}),
+        );
         assert_eq!(eval.join().unwrap().unwrap()["stdout"], "done");
         live.close(stopped());
     }
@@ -1784,14 +1887,21 @@ mod tests {
         let eval = request(&live, eval());
         let id = wire_read(&mut guest)["id"].clone();
         live.state.lock().unwrap().active.as_mut().unwrap().frames = MAX_FRAME_BURST;
-        wire_send(&mut guest, json!({"id":id,"value":{"stdout":"","settled":true}}));
-        assert_eq!(eval.join().unwrap().unwrap_err().code, "runtime-frame-limit");
+        wire_send(
+            &mut guest,
+            json!({"id":id,"value":{"stdout":"","settled":true}}),
+        );
+        assert_eq!(
+            eval.join().unwrap().unwrap_err().code,
+            "runtime-frame-limit"
+        );
     }
 
     #[test]
     fn nested_call_admission_needs_the_suspended_parent() {
         let parent = CallId("parent".into());
         let call = Call {
+            package: None,
             call: CallId("child".into()),
             target: "test".into(),
             kind: crate::runtime::CallKind::Tool,
@@ -1858,6 +1968,8 @@ mod tests {
             let bound = request(
                 &live,
                 Operation::Bind(Bind {
+                    package: None,
+                    environment: None,
                     package_dir: "/reviewed".into(),
                     declaration: Default::default(),
                     implementation: "entry#example".into(),
@@ -1874,6 +1986,7 @@ mod tests {
                 request(
                     &live,
                     Operation::Call(Call {
+                        package: None,
                         call: CallId(id.into()),
                         target: "test".into(),
                         kind: CallKind::Tool,
@@ -1899,6 +2012,7 @@ mod tests {
             let abort = request(
                 &live,
                 Operation::Cancel {
+                    package: None,
                     call: CallId("cancelled".into()),
                 },
             );
@@ -2167,6 +2281,7 @@ mod tests {
         let cancel = request(
             &live,
             Operation::Cancel {
+                package: None,
                 call: CallId("block-1".into()),
             },
         );

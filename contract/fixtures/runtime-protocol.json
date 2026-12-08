@@ -1,5 +1,10 @@
 {
   "valid": {
+    "Advertise shared extension packages": {"definition": "hello_result", "value": {"protocol_version": 1, "capabilities": ["packages"]}},
+    "Bind a named package": {"definition": "bind_request", "value": {"id": 8, "op": "bind", "package": "example", "package_dir": "/work/example", "implementation": "extension.py", "prepared": {}, "declaration": {}, "environment": {"VIS_HOME": "/state/example"}}},
+    "Call a named package": {"definition": "call_request", "value": {"id": 9, "op": "call", "package": "example", "call": "call-9", "target": "echo", "kind": "tool", "arguments": {}, "context": {}}},
+    "Cancel a named package call": {"definition": "cancel_request", "value": {"id": 10, "op": "cancel", "package": "example", "call": "call-9"}},
+    "Request a host service for a named package": {"definition": "host_call_request", "value": {"id": 3, "op": "host_call", "package": "example", "call": "call-9", "service": "setting", "payload": {"name": "label"}}},
     "Discover one source file": {"value": {"id": 2, "op": "discover", "package_dir": "/snapshot/example", "entry": "extension.ex", "source_dir": "/work/extensions"}},
     "Bind a discovered declaration with its source directory": {
       "definition": "bind_request",

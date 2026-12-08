@@ -186,8 +186,8 @@
     "cancel_request": {
       "type": "object",
       "additionalProperties": false,
-      "maxProperties": 3,
-      "properties": {"id": {"$ref": "#/$defs/frame_id"}, "op": {"const": "cancel"}, "call": {"$ref": "#/$defs/call_id"}},
+      "maxProperties": 4,
+      "properties": {"id": {"$ref": "#/$defs/frame_id"}, "op": {"const": "cancel"}, "call": {"$ref": "#/$defs/call_id"}, "package": {"$ref": "#/$defs/package_name"}},
       "required": ["id", "op", "call"]
     },
     "dump_stacks_request": {
@@ -219,10 +219,11 @@
     "host_call_request": {
       "type": "object",
       "additionalProperties": false,
-      "maxProperties": 5,
+      "maxProperties": 6,
       "properties": {
         "id": {"$ref": "#/$defs/frame_id"},
         "op": {"const": "host_call"},
+        "package": {"$ref": "#/$defs/package_name"},
         "call": {"$ref": "#/$defs/call_id"},
         "service": {"$ref": "#/$defs/name"},
         "payload": {"$ref": "#/$defs/json_value"}
@@ -277,10 +278,12 @@
     "bind_request": {
       "type": "object",
       "additionalProperties": false,
-      "maxProperties": 9,
+      "maxProperties": 11,
       "properties": {
         "id": {"$ref": "#/$defs/frame_id"},
         "op": {"const": "bind"},
+        "package": {"$ref": "#/$defs/package_name"},
+        "environment": {"type": "object", "additionalProperties": {"type": "string"}},
         "package_dir": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 4096},
         "declaration": {"$ref": "#/$defs/declaration"},
         "implementation": {"$ref": "#/$defs/implementation"},
@@ -290,15 +293,16 @@
         "source_dir": {"$ref": "#/$defs/discover_source_directory"}
       },
       "required": ["id", "op", "package_dir", "declaration", "implementation", "prepared"],
-      "dependentRequired": {"source_dir": ["origin"], "access_requests": ["origin"]}
+      "dependentRequired": {"source_dir": ["origin"], "access_requests": ["origin"], "environment": ["package"]}
     },
     "call_request": {
       "type": "object",
       "additionalProperties": false,
-      "maxProperties": 7,
+      "maxProperties": 8,
       "properties": {
         "id": {"$ref": "#/$defs/frame_id"},
         "op": {"const": "call"},
+        "package": {"$ref": "#/$defs/package_name"},
         "call": {"$ref": "#/$defs/call_id"},
         "target": {"$ref": "#/$defs/name"},
         "kind": {"enum": ["tool", "callback"]},
@@ -742,6 +746,7 @@
       "type": "null"
     },
     "hello_result": {
+      "description": "The extension capability packages allows several named binds on one connection. Use package on bind, call, cancel and host_call in that mode.",
       "type": "object",
       "additionalProperties": false,
       "maxProperties": 2,
@@ -851,6 +856,7 @@
       "description": "The ID that links a call to its cancellation or host requests.",
       "anyOf": [{"$ref": "#/$defs/name"}, {"type": "integer", "minimum": 1, "maximum": 9007199254740991}]
     },
+    "package_name": {"type": "string", "minLength": 1, "maxLength": 128},
     "name": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 256},
     "names": {"type": "array", "maxItems": 1024, "items": {"$ref": "#/$defs/name"}, "uniqueItems": true},
     "source": {"type": "string", "maxLength": 1048576},

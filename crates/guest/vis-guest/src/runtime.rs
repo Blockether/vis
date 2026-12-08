@@ -23,6 +23,7 @@ pub const PROMPT_SECTIONS: &str = "prompt_sections";
 pub const CHUNKED_SESSION: &str = "chunked_session";
 pub const MIGRATE_STATE: &str = "migrate_state";
 pub const EVAL_PARK: &str = "eval_park";
+pub const PACKAGES: &str = "packages";
 pub const CALL_OWNED_BUS: &str = "call_owned_bus";
 pub const GATEWAY_STREAM: &str = "gateway-stream";
 pub const CALL_OWNED_INPUT: &str = "call_owned_input";
@@ -46,12 +47,16 @@ pub enum Operation {
     Hello(Hello),
     Cancel {
         call: CallId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        package: Option<String>,
     },
     /// Ask a session worker for a stack sample while a block runs.
     DumpStacks {},
     Stop {},
     HostCall {
         call: CallId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        package: Option<String>,
         service: String,
         payload: Value,
     },
@@ -197,6 +202,10 @@ pub enum BindOrigin {
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Bind {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<BTreeMap<String, String>>,
     pub package_dir: String,
     pub declaration: Object,
     pub implementation: String,
@@ -222,6 +231,8 @@ pub struct Bound {
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Call {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
     pub call: CallId,
     pub target: String,
     pub kind: CallKind,
@@ -498,7 +509,10 @@ pub trait RuntimeWorker {
         self.request(Operation::Restore(state))
     }
     fn cancel(&self, call: CallId) -> RuntimeFuture<'_, Value> {
-        self.request(Operation::Cancel { call })
+        self.request(Operation::Cancel {
+            call,
+            package: None,
+        })
     }
     fn stop(&self) -> RuntimeFuture<'_, Value> {
         self.request(Operation::Stop {})
