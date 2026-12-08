@@ -170,11 +170,13 @@ describe('the diff model', () => {
 
 // Report: with Wrap on a phone, the scroll length grew while the rows mounted. Prose wraps at spaces.
 describe('the wrapped lines of a code cell', () => {
-  it('breaks at a space, and inside a word only when it fills a line', () => {
-    expect(wrappedLines('hello world '.repeat(12), 10)).toBe(24);
-    expect(wrappedLines('x'.repeat(25), 10)).toBe(3);
-    expect(wrappedLines('ab cd', 5)).toBe(1);
-    expect(wrappedLines('', 10)).toBe(1);
+  it.each([
+    ['hello world '.repeat(12), 10, 24],
+    ['x'.repeat(25), 10, 3],
+    ['ab cd', 5, 1],
+    ['', 10, 1],
+  ])('wraps %j in a %i-character cell', (text, width, expected) => {
+    expect(wrappedLines(text, width)).toBe(expected);
   });
 });
 

@@ -64,12 +64,12 @@ describe('answerExcerpt', () => {
     expect(answerExcerpt('Start\n~~~\nopen code')).toBe('Start');
   });
 
-  it('drops the marks of lists, quotes, tasks, tables and dividers', () => {
-    expect(answerExcerpt('- one\n- [x] two\n> quoted\n1. three\n* four')).toBe(
-      'one two quoted three four',
-    );
-    expect(answerExcerpt('| a | b |\n|---|:--:|\n| 1 | 2 |')).toBe('a b 1 2');
-    expect(answerExcerpt('One\n\n---\n\nTwo\n***')).toBe('One Two');
+  it.each([
+    ['- one\n- [x] two\n> quoted\n1. three\n* four', 'one two quoted three four'],
+    ['| a | b |\n|---|:--:|\n| 1 | 2 |', 'a b 1 2'],
+    ['One\n\n---\n\nTwo\n***', 'One Two'],
+  ])('extracts the answer from %j', (input, expected) => {
+    expect(answerExcerpt(input)).toBe(expected);
   });
 
   it('keeps stars and underscores that are not emphasis', () => {
@@ -78,7 +78,7 @@ describe('answerExcerpt', () => {
   });
 
   it('cuts a long answer with an ellipsis', () => {
-    const excerpt = answerExcerpt('word '.repeat(200));
+    const excerpt = answerExcerpt('word '.repeat(81));
     expect(excerpt).toHaveLength(400);
     expect(excerpt.endsWith('…')).toBe(true);
     expect(answerExcerpt('')).toBe('');
@@ -221,19 +221,23 @@ describe('previewPosition', () => {
 });
 
 describe('scrub', () => {
-  it('gives each turn a step that a finger can hit and tell apart', () => {
-    expect(scrubStep(400, 5)).toBe(32);
-    expect(scrubStep(400, 40)).toBe(10);
-    expect(scrubStep(400, 1000)).toBe(6);
-    expect(scrubStep(400, 0)).toBe(32);
+  it.each([
+    [32, 5],
+    [10, 40],
+    [6, 1000],
+    [32, 0],
+  ])('uses step %i px for %i turns', (expected, turns) => {
+    expect(scrubStep(400, turns)).toBe(expected);
   });
 
-  it('moves one turn for each step, up to older turns, inside the list', () => {
-    expect(scrubIndex(10, -26, 10, 20)).toBe(7);
-    expect(scrubIndex(10, 4, 10, 20)).toBe(10);
-    expect(scrubIndex(2, -100, 10, 20)).toBe(0);
-    expect(scrubIndex(18, 100, 10, 20)).toBe(19);
-    expect(scrubIndex(0, 0, 10, 0)).toBe(-1);
+  it.each([
+    [10, -26, 20, 7],
+    [10, 4, 20, 10],
+    [2, -100, 20, 0],
+    [18, 100, 20, 19],
+    [0, 0, 0, -1],
+  ])('moves from index %i by %i px in a list of %i turns', (index, distance, turns, expected) => {
+    expect(scrubIndex(index, distance, 10, turns)).toBe(expected);
   });
 });
 

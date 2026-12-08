@@ -22,22 +22,15 @@ describe('the "Latest" offer', () => {
     clientHeight,
   });
 
-  it('offers nothing while the end is already on screen', () => {
-    expect(shouldOfferLatest(box(4200, 5000, 800), false)).toBe(false);
-    expect(shouldOfferLatest(box(4160, 5000, 800), false)).toBe(false);
-  });
-
-  it('offers nothing to a transcript already chasing the end', () => {
-    expect(shouldOfferLatest(box(1000, 5000, 800), true)).toBe(false);
-  });
-
-  it('offers the way down to a reader parked above the end', () => {
-    expect(shouldOfferLatest(box(1000, 5000, 800), false)).toBe(true);
-  });
-
-  it('offers nothing when there is nothing to scroll', () => {
-    expect(shouldOfferLatest(box(0, 600, 800), false)).toBe(false);
-    expect(shouldOfferLatest(null, false)).toBe(false);
+  it.each([
+    ['at the end', box(4200, 5000, 800), false, false],
+    ['with the end in view', box(4160, 5000, 800), false, false],
+    ['following the end', box(1000, 5000, 800), true, false],
+    ['parked above the end', box(1000, 5000, 800), false, true],
+    ['with no room to scroll', box(0, 600, 800), false, false],
+    ['without a scroll box', null, false, false],
+  ])('decides whether to offer Latest %s', (_name, scrollBox, following, expected) => {
+    expect(shouldOfferLatest(scrollBox, following)).toBe(expected);
   });
 });
 
@@ -55,15 +48,10 @@ describe('following the end while the transcript grows', () => {
     clientHeight,
   });
 
-  it('takes the reader to the end however much height just landed', () => {
+  it('takes the reader to the end and bills the growth once', () => {
     const grown = box(4200, 47189, 767);
     expect(followEnd(grown)).toBe(true);
     expect(grown.scrollTop).toBe(46422);
-  });
-
-  it('bills one growth exactly once', () => {
-    const grown = box(4200, 47189, 767);
-    followEnd(grown);
     expect(followEnd(grown)).toBe(false);
     expect(grown.scrollTop).toBe(46422);
   });
@@ -87,18 +75,12 @@ describe('a correction is not a gesture', () => {
     clientHeight,
   });
 
-  it('still recognises it after the transcript grew underneath', () => {
-    // The pin left 35 099; 11 000 px of history landed since, and the scroller has
-    // not moved. That is our echo, not a reader who scrolled up.
-    expect(isCorrectionEcho(box(35_099, 46_373, 767), 35_099)).toBe(true);
-  });
-
-  it('lets a real gesture through', () => {
-    expect(isCorrectionEcho(box(28_000, 46_373, 767), 35_099)).toBe(false);
-  });
-
-  it('claims nothing before the first correction', () => {
-    expect(isCorrectionEcho(box(0, 46_373, 767), -1)).toBe(false);
+  it.each([
+    ['at the last correction after growth', 35_099, 35_099, true],
+    ['after the reader moves', 28_000, 35_099, false],
+    ['before the first correction', 0, -1, false],
+  ])('detects a correction echo %s', (_name, top, correction, expected) => {
+    expect(isCorrectionEcho(box(top, 46_373, 767), correction)).toBe(expected);
   });
 });
 

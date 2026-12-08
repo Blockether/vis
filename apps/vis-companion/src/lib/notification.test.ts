@@ -20,15 +20,17 @@ function event(value: Record<string, unknown>): SseEvent {
 }
 
 describe('noticeOf', () => {
-  it('gives each vis.notice level its banner kind', () => {
+  it('reads the notice identity and text with its success kind', () => {
     expect(noticeOf(event({ text: 'Deployed', level: 'success' }))).toEqual({ id: 's:1', text: 'Deployed', kind: 'ok' });
-    expect(noticeOf(event({ text: 'Slow', level: 'warn' }))?.kind).toBe('warn');
-    expect(noticeOf(event({ text: 'Failed', level: 'error' }))?.kind).toBe('err');
-    expect(noticeOf(event({ text: 'Note', level: 'info' }))?.kind).toBe('neutral');
   });
 
-  it('shows an unknown level as information', () => {
-    expect(noticeOf(event({ text: 'Note', level: 'loud' }))?.kind).toBe('neutral');
+  it.each([
+    ['Slow', 'warn', 'warn'],
+    ['Failed', 'error', 'err'],
+    ['Note', 'info', 'neutral'],
+    ['Note', 'loud', 'neutral'],
+  ])('reads the notice %j at level %s as %s', (text, level, expected) => {
+    expect(noticeOf(event({ text, level }))?.kind).toBe(expected);
   });
 
   it('keeps the title, source, duration and notice id of a toast', () => {

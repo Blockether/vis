@@ -14,11 +14,13 @@ describe('parseTalkLink', () => {
     expect(parseTalkLink('vis://talk')?.session).toBe('new');
   });
 
-  it('leaves other links to their own handlers', () => {
-    expect(parseTalkLink('vis://share?text=hi')).toBeNull();
-    expect(parseTalkLink('vis://talking?session=s1')).toBeNull();
-    expect(parseTalkLink('https://gateway.example.com/talk')).toBeNull();
-    expect(parseTalkLink('')).toBeNull();
+  it.each([
+    'vis://share?text=hi',
+    'vis://talking?session=s1',
+    'https://gateway.example.com/talk',
+    '',
+  ])('does not claim %j', (input) => {
+    expect(parseTalkLink(input)).toBeNull();
   });
 });
 
@@ -30,16 +32,22 @@ describe('talkConnection', () => {
     alts: ['https://gateway.example.com'],
   };
 
-  it('finds the machine by address, other address or gateway id', () => {
-    const conns = [desk, laptop];
-    expect(talkConnection({ machine: 'http://10.0.0.5:7890/', session: 'new', nonce: '1' }, conns, laptop)).toBe(desk);
-    expect(talkConnection({ machine: 'https://gateway.example.com', session: 'new', nonce: '1' }, conns, desk)).toBe(laptop);
-    expect(talkConnection({ machine: 'gw-desk', session: 'new', nonce: '1' }, conns, laptop)).toBe(desk);
+  const conns = [desk, laptop];
+  const turn = { session: 'new', nonce: '1' };
+
+  it.each([
+    ['http://10.0.0.5:7890/', laptop, desk],
+    ['https://gateway.example.com', desk, laptop],
+    ['gw-desk', laptop, desk],
+    ['http://10.0.0.9:1', laptop, laptop],
+  ])('resolves machine %s', (machine, fallback, expected) => {
+    expect(talkConnection({ ...turn, machine }, conns, fallback)).toBe(expected);
   });
 
-  it('uses the fallback for an unknown or missing machine', () => {
-    expect(talkConnection({ machine: 'http://10.0.0.9:1', session: 'new', nonce: '1' }, [desk, laptop], laptop)).toBe(laptop);
-    expect(talkConnection({ session: 'new', nonce: '1' }, [desk, laptop], null)).toBe(desk);
-    expect(talkConnection({ session: 'new', nonce: '1' }, [], null)).toBeNull();
+  it.each([
+    [conns, desk],
+    [[], null],
+  ])('uses the first available connection from %j when the link names no machine', (available, expected) => {
+    expect(talkConnection(turn, available, null)).toBe(expected);
   });
 });

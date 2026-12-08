@@ -83,20 +83,15 @@ function paneWith(inner: HTMLElement): HTMLElement {
 
 describe('what the edge strip is standing on', () => {
 
-  it('gives the drag to a block the reader can scroll sideways', () => {
+  it.each([
+    [900, false],
+    [360, true],
+  ])('checks whether the edge at content width %i is free (%s)', (width, expected) => {
     const code = document.createElement('pre');
     code.style.overflowX = 'auto';
-    Object.defineProperty(code, 'scrollWidth', { value: 900 });
+    Object.defineProperty(code, 'scrollWidth', { value: width });
     Object.defineProperty(code, 'clientWidth', { value: 360 });
-    expect(edgeIsFree(code, paneWith(code))).toBe(false);
-  });
-
-  it('keeps the stroke over a block whose content already fits', () => {
-    const code = document.createElement('pre');
-    code.style.overflowX = 'auto';
-    Object.defineProperty(code, 'scrollWidth', { value: 360 });
-    Object.defineProperty(code, 'clientWidth', { value: 360 });
-    expect(edgeIsFree(code, paneWith(code))).toBe(true);
+    expect(edgeIsFree(code, paneWith(code))).toBe(expected);
   });
 
   it('stands down while a dialog is up, since that is what owns the screen', () => {

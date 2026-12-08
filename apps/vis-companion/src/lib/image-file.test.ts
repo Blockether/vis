@@ -15,9 +15,11 @@ describe('capture filenames', () => {
 // Every system sheet reports "the human changed their mind" as a throw. Showing
 // that as an error is how a cancelled photo turned into a red failure line.
 describe('dismissed system sheets', () => {
-  it('reads a cancellation as a decision, not a failure', () => {
-    expect(sheetDismissed(new Error('User cancelled photos app'))).toBe(true);
-    expect(sheetDismissed(new Error('Share dismissed'))).toBe(true);
-    expect(sheetDismissed('AbortError')).toBe(true);
+  it.each([
+    new Error('User cancelled photos app'),
+    new Error('Share dismissed'),
+    'AbortError',
+  ])('recognizes %s as a dismissed sheet', (input) => {
+    expect(sheetDismissed(input)).toBe(true);
   });
 });

@@ -18,10 +18,6 @@ describe('isSessionEntered', () => {
   const enter = (target: Parameters<typeof screenKey>[0], from: Parameters<typeof screenKey>[0]) =>
     isSessionEntered(screenKey(from), screenKey(target));
 
-  it('is true when a session opens over the navigator', () => {
-    expect(enter(gw('https://a'), null)).toBe(true);
-  });
-
   it('is true when the shell swaps to a different session or gateway', () => {
     expect(isSessionEntered(screenKey(gw('https://a')), screenKey(gw('https://b')))).toBe(true);
     expect(

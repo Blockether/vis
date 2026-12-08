@@ -29,38 +29,43 @@ import {
   GROUPED_ACTIVITY_HISTORY_IDS,
 } from '../dev/activity-history';
 
-for (const sample of copyCases) {
-  it(`portable Activity copy: ${sample.name}`, () => {
-    const projection = activityProjectionFromWire(sample.projection);
-    expect(activityCopyText(projection!)).toBe(sample.text);
-  });
-}
-for (const sample of argumentCases) {
-  it(`portable argument grouping: ${sample.name}`, () => {
-    const projection = activityProjectionFromWire(sample.projection);
-    expect(projection).toEqual(sample.projection);
-    expect(
-      argumentGroups(projection!.rows).map(({ id, rows }) => ({
-        id,
-        rows: rows.map((row) => row.id),
-      })),
-    ).toEqual(sample.groups);
-  });
-}
-// Regression #201: shared fixtures include extension headlines and fallback order.
-for (const sample of groupingCases) {
-  it(`portable grouping: ${sample.name}`, () => {
-    const projection = activityProjectionFromWire(sample.projection);
-    expect(
-      operationGroups(projection!.rows).map(({ id, label, rows }) => ({
-        id,
-        label,
-        rows: rows.map((row) => row.id),
-      })),
-    ).toEqual(sample.groups);
-    expect(projection).toEqual(sample.projection);
-  });
-}
+it('uses the canonical vocabulary and verdicts', () => {
+  expect(ACTIVITY_PRESENTERS).toEqual(contract.$defs.presenter.enum);
+  expect(ACTIVITY_SIGNALS).toEqual(contract.$defs.signal.enum);
+  expect(ACTIVITY_STATES).toEqual(contract.$defs.state.enum);
+  expect(ACTIVITY_TEXT_FORMATS).toEqual(contract.$defs.text_format.enum);
+  expect(ACTIVITY_VERDICTS).toEqual(contract.$defs.verdict.enum);
+});
+
+it.each(copyCases)('portable Activity copy: $name', (sample) => {
+  const projection = activityProjectionFromWire(sample.projection);
+  expect(activityCopyText(projection!)).toBe(sample.text);
+});
+
+it.each(argumentCases)('portable argument grouping: $name', (sample) => {
+  const projection = activityProjectionFromWire(sample.projection);
+  expect(projection).toEqual(sample.projection);
+  expect(
+    argumentGroups(projection!.rows).map(({ id, rows }) => ({
+      id,
+      rows: rows.map((row) => row.id),
+    })),
+  ).toEqual(sample.groups);
+});
+
+// Regression #201: the fixtures cover extension headlines and fallback order.
+it.each(groupingCases)('portable grouping: $name', (sample) => {
+  const projection = activityProjectionFromWire(sample.projection);
+  expect(
+    operationGroups(projection!.rows).map(({ id, label, rows }) => ({
+      id,
+      label,
+      rows: rows.map((row) => row.id),
+    })),
+  ).toEqual(sample.groups);
+  expect(projection).toEqual(sample.projection);
+});
+
 const activityProjection = (
   state: 'running' | 'succeeded' | 'failed' | 'cancelled' = 'running',
 ) => ({
@@ -87,24 +92,16 @@ const activityProjection = (
 });
 
 describe('canonical Activity admission across SDK, engine and surfaces', () => {
-  it('uses the canonical vocabulary', () => {
-    expect(ACTIVITY_PRESENTERS).toEqual(contract.$defs.presenter.enum);
-    expect(ACTIVITY_SIGNALS).toEqual(contract.$defs.signal.enum);
-    expect(ACTIVITY_STATES).toEqual(contract.$defs.state.enum);
-    expect(ACTIVITY_TEXT_FORMATS).toEqual(contract.$defs.text_format.enum);
-  });
   // These cases test gateway policy, not the shape needed to display the receipt.
   const gatewayOnly = new Set([
     'headline-utf8-byte-bound', 'presentation-rejects-lifecycle',
     'sections-reject-nesting', 'sections-reject-verdict',
   ]);
-  for (const sample of cases) {
-    it(sample.name, () => {
-      expect(activityProjectionFromWire(sample.projection)).toEqual(
-        sample.valid || gatewayOnly.has(sample.name) ? sample.projection : null,
-      );
-    });
-  }
+  it.each(cases)('$name', (sample) => {
+    expect(activityProjectionFromWire(sample.projection)).toEqual(
+      sample.valid || gatewayOnly.has(sample.name) ? sample.projection : null,
+    );
+  });
 });
 
 describe("one form's Activity read off the wire", () => {
@@ -197,58 +194,25 @@ describe("one form's Activity read off the wire", () => {
     ).toBeNull();
   });
 
-  it('rejects a missing, malformed, or retired Activity projection', () => {
-    expect(activityProjectionFromWire(undefined)).toBeNull();
-    expect(
-      activityProjectionFromWire({
-        ...activityProjection(),
-        rows: [{ id: 'broken' }],
-      }),
-    ).toBeNull();
-    // Protocol 8 dropped both: a payload still wearing either came from a gateway
-    // the compatibility gate should already have refused.
-    expect(
-      activityProjectionFromWire({
-        ...activityProjection(),
-        schema_version: 1,
-      }),
-    ).toBeNull();
-    expect(
-      activityProjectionFromWire({
-        ...activityProjection(),
-        anchor: { iteration: 1, form_index: 0 },
-      }),
-    ).toBeNull();
-  });
+  const projection = activityProjection();
+  const [row] = projection.rows;
 
-  it('rejects projections outside the one canonical closed shape', () => {
-    const projection = activityProjection();
-    const row = projection.rows[0];
-
-    expect(activityProjectionFromWire({ ...projection, extra: true })).toBeNull();
-    expect(
-      activityProjectionFromWire({
-        ...projection,
-        counts: { ...projection.counts, total: 1 },
-      }),
-    ).toBeNull();
-    // The projection has no omission count: every step stays in the chronology.
-    expect(
-      activityProjectionFromWire({ ...projection, omitted: { rows: 0, by_classification: {} } }),
-    ).toBeNull();
-    expect(activityProjectionFromWire({ ...projection, rows: [row, { ...row }] })).toBeNull();
-    expect(
-      activityProjectionFromWire({
-        ...projection,
-        rows: [{ ...row, duration_ms: 1.5 }],
-      }),
-    ).toBeNull();
-    expect(
-      activityProjectionFromWire({
-        ...projection,
-        rows: [{ ...row, resources: [{ type: 'file', id: 'a.rs', extra: true }] }],
-      }),
-    ).toBeNull();
+  it.each([
+    ['missing projection', undefined],
+    ['malformed row', { ...projection, rows: [{ id: 'broken' }] }],
+    ['retired schema version', { ...projection, schema_version: 1 }],
+    ['retired anchor', { ...projection, anchor: { iteration: 1, form_index: 0 } }],
+    ['extra field', { ...projection, extra: true }],
+    ['extra count', { ...projection, counts: { ...projection.counts, total: 1 } }],
+    ['omission count', { ...projection, omitted: { rows: 0, by_classification: {} } }],
+    ['duplicate row', { ...projection, rows: [row, { ...row }] }],
+    ['fractional duration', { ...projection, rows: [{ ...row, duration_ms: 1.5 }] }],
+    ['extra resource field', {
+      ...projection,
+      rows: [{ ...row, resources: [{ type: 'file', id: 'a.rs', extra: true }] }],
+    }],
+  ])('rejects an Activity projection with %s', (_name, input) => {
+    expect(activityProjectionFromWire(input)).toBeNull();
   });
 
   it('carries a per-field text format and refuses one it does not know', () => {
@@ -470,12 +434,6 @@ describe('complete retained Activity copy', () => {
       exportText,
       new AbortController().signal,
     )).rejects.toThrow('Activity changed.');
-  });
-});
-
-describe('Activity verdicts', () => {
-  it('uses the canonical verdicts', () => {
-    expect(ACTIVITY_VERDICTS).toEqual(contract.$defs.verdict.enum);
   });
 });
 

@@ -78,19 +78,15 @@ describe('app reveal', () => {
 });
 
 describe('sessionAppSlot', () => {
-  it('opens a sidebar app beside the chat on a desk and as a sheet on a phone', () => {
-    expect(sessionAppSlot(app('a', 'sidebar'), true)).toBe('sidebar');
-    expect(sessionAppSlot(app('a', 'sidebar'), false)).toBe('sheet');
-  });
-
-  it('opens a chat app over the chat area on every width', () => {
-    expect(sessionAppSlot(app('a', 'chat'), true)).toBe('chat');
-    expect(sessionAppSlot(app('a', 'chat'), false)).toBe('chat');
-  });
-
-  it('opens an app without surfaces in the sidebar, and an off app nowhere', () => {
-    expect(sessionAppSlot(app('a'), true)).toBe('sidebar');
-    expect(sessionAppSlot(app('a', 'off'), true)).toBeNull();
+  it.each([
+    ['sidebar', true, 'sidebar'],
+    ['sidebar', false, 'sheet'],
+    ['chat', true, 'chat'],
+    ['chat', false, 'chat'],
+    [undefined, true, 'sidebar'],
+    ['off', true, null],
+  ] as const)('places surface %s with split=%s in %s', (surface, split, expected) => {
+    expect(sessionAppSlot(app('a', surface), split)).toBe(expected);
   });
 });
 
@@ -134,9 +130,11 @@ describe('app surfaces on the wire', () => {
   });
 
   // A save of these settings must make the clients read the apps again.
-  it('knows the settings that move apps', () => {
-    expect(isAppSurfaceSetting('app_sdk_board_session')).toBe(true);
-    expect(isAppSurfaceSetting('app_sdk_board_inline')).toBe(true);
-    expect(isAppSurfaceSetting('reasoning_effort')).toBe(false);
+  it.each([
+    ['app_sdk_board_session', true],
+    ['app_sdk_board_inline', true],
+    ['reasoning_effort', false],
+  ])('identifies whether %s moves an app', (setting, expected) => {
+    expect(isAppSurfaceSetting(setting)).toBe(expected);
   });
 });

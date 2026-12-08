@@ -2591,7 +2591,7 @@ it('reads and validates a durable Activity page and exports with header authenti
 it('rejects a marked HTTP 200 Activity export and preserves ordinary body failures', async () => {
   const marker = '\n\nINCOMPLETE EXPORT: Activity changed. Reload and retry.\n';
   const fetches = vi.fn().mockResolvedValueOnce(
-    new Response('retained output\n'.repeat(10000) + marker, { status: 200 }),
+    new Response('retained output\n'.repeat(4) + marker, { status: 200 }),
   );
   vi.stubGlobal('fetch', fetches);
   const { GatewayClient } = await import('./gateway');

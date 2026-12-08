@@ -19,9 +19,11 @@ describe('file verbs', () => {
 });
 
 describe('saved file names', () => {
-  it('proposes the artifact name with its spaces and without path separators', () => {
-    expect(proposedFilename('Q3 report.pdf')).toBe('Q3 report.pdf');
-    expect(proposedFilename('../notes/a:b.txt')).toBe('-notes-a-b.txt');
-    expect(proposedFilename('..')).toBe('artifact');
+  it.each([
+    ['Q3 report.pdf', 'Q3 report.pdf'],
+    ['../notes/a:b.txt', '-notes-a-b.txt'],
+    ['..', 'artifact'],
+  ])('proposes a safe filename for %j', (input, expected) => {
+    expect(proposedFilename(input)).toBe(expected);
   });
 });

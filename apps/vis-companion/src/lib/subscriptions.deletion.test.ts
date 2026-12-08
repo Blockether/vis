@@ -15,8 +15,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-// Regression: deleting a session in the TUI or another app left this client's
-// watched session, cached transcript and composer draft alive.
+// Regression: a remote deletion left the session, cached transcript and draft in the app.
 describe('session deletion across app clients', () => {
   it.each(['session', 'fleet', 'reconnect'] as const)(
     'retires a deletion from the %s stream once',

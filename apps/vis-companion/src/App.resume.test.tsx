@@ -59,8 +59,11 @@ describe('a cold start reopens only the transcript the app died on', () => {
     view.unmount();
   });
 
-  it('starts on the list when the transcript was last seen hours ago', async () => {
-    openSession(Date.now() - 3 * 60 * MINUTE);
+  it.each([
+    ['an expired transcript', 3 * 60 * MINUTE, LAPTOP],
+    ['an unpaired machine', MINUTE, 'http://forgotten.example.com'],
+  ])('starts on the list for %s', async (_name, age, url) => {
+    openSession(Date.now() - age, url);
     const view = coldStart();
 
     expect(await screen.findByText('Session one')).toBeVisible();
@@ -75,15 +78,6 @@ describe('a cold start reopens only the transcript the app died on', () => {
 
     // Not the transcript: the list, with the machine's own tile to reconnect it.
     expect(await screen.findByRole('button', { name: 'New project on laptop' })).toBeVisible();
-    expect(screen.queryByLabelText('Message Vis')).toBeNull();
-    view.unmount();
-  });
-
-  it('starts on the list when the transcript belongs to a machine no longer paired', async () => {
-    openSession(Date.now() - MINUTE, 'http://forgotten.example.com');
-    const view = coldStart();
-
-    expect(await screen.findByText('Session one')).toBeVisible();
     expect(screen.queryByLabelText('Message Vis')).toBeNull();
     view.unmount();
   });

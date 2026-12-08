@@ -13,16 +13,11 @@ function notComponents(module: Record<string, unknown>): string[] {
     .map(([name]) => name);
 }
 
-it('exports only components from the app shell, so a change refreshes in place', () => {
-  expect(notComponents(shell)).toEqual([]);
-});
-
-// User report: a change to the review diff closed the open review panel. The update
-// went up through GlobalApps to the shell, which made its split session screen again.
-it('exports only components from the global apps, so a change below them stops there', () => {
-  expect(notComponents(globalApps)).toEqual([]);
-});
-
-it('exports only components from the review diff, so a change to it refreshes only it', () => {
-  expect(notComponents(appNodes)).toEqual([]);
+it.each([
+  ['app shell', shell],
+  // User report: a review diff edit closed the panel when the update reached the shell.
+  ['global apps', globalApps],
+  ['review diff', appNodes],
+])('exports only components from %s so changes refresh in place', (_name, module) => {
+  expect(notComponents(module)).toEqual([]);
 });

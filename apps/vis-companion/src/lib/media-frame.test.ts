@@ -75,20 +75,21 @@ describe('inline picture size', () => {
     expect(inlinePictureSize(jpeg(1600, 900, icc))).toEqual({ width: 1600, height: 900 });
   });
 
-  it('swaps the axes of a JPEG that its EXIF turns a quarter, as the browser paints it', () => {
-    const turned = { width: 2268, height: 4032 };
-    const upright = { width: 4032, height: 2268 };
-    expect(inlinePictureSize(jpeg(4032, 2268, exif(6, false)))).toEqual(turned);
-    expect(inlinePictureSize(jpeg(4032, 2268, exif(8, true)))).toEqual(turned);
-    expect(inlinePictureSize(jpeg(4032, 2268, exif(1, true)))).toEqual(upright);
-    expect(inlinePictureSize(jpeg(4032, 2268, exif(3, false)))).toEqual(upright);
+  it.each([
+    [6, false, { width: 2268, height: 4032 }],
+    [8, true, { width: 2268, height: 4032 }],
+    [1, true, { width: 4032, height: 2268 }],
+    [3, false, { width: 4032, height: 2268 }],
+  ])('reads JPEG orientation %i with little-endian EXIF=%s', (orientation, little, expected) => {
+    expect(inlinePictureSize(jpeg(4032, 2268, exif(orientation, little)))).toEqual(expected);
   });
 
-  it('answers null for another format, a short or empty header, or text that is not base64', () => {
-    const webp = base64(ascii('RIFF'), [0, 0, 0, 0], ascii('WEBPVP8 '), new Array<number>(12).fill(0));
-    expect(inlinePictureSize(webp)).toBeNull();
-    expect(inlinePictureSize('iVBORw0KGgo=')).toBeNull();
-    expect(inlinePictureSize(png(0, 332))).toBeNull();
-    expect(inlinePictureSize('%%%% not base64 %%%%')).toBeNull();
+  it.each([
+    ['WebP', base64(ascii('RIFF'), [0, 0, 0, 0], ascii('WEBPVP8 '), new Array<number>(12).fill(0))],
+    ['short PNG header', 'iVBORw0KGgo='],
+    ['PNG with zero width', png(0, 332)],
+    ['invalid base64', '%%%% not base64 %%%%'],
+  ])('returns no inline picture size for %s', (_name, input) => {
+    expect(inlinePictureSize(input)).toBeNull();
   });
 });

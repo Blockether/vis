@@ -40,30 +40,16 @@ describe('applyListScroll', () => {
     expect(viewport.scrollTop).toBe(1420);
   });
 
-  it('falls back to the pixel offset when the anchored row is gone', () => {
-    const viewport = box(0, 5000, 800);
+  it.each([
+    ['the anchor is gone', 5000, 'deleted', true, 1200],
+    ['the list is still loading', 800, 's7', false, 0],
+  ])('restores a saved offset when %s', (_name, height, id, applied, top) => {
+    const viewport = box(0, height, 800);
 
-    const applied = applyListScroll(
-      viewport,
-      { top: 1200, anchor: { id: 'deleted', offset: -20 } },
-      () => null,
-    );
+    const restored = applyListScroll(viewport, { top: 1200, anchor: { id, offset: -20 } }, () => null);
 
-    expect(applied).toBe(true);
-    expect(viewport.scrollTop).toBe(1200);
-  });
-
-  it('keeps waiting while the list is still a skeleton', () => {
-    const viewport = box(0, 800, 800);
-
-    const applied = applyListScroll(
-      viewport,
-      { top: 1200, anchor: { id: 's7', offset: -20 } },
-      () => null,
-    );
-
-    expect(applied).toBe(false);
-    expect(viewport.scrollTop).toBe(0);
+    expect(restored).toBe(applied);
+    expect(viewport.scrollTop).toBe(top);
   });
 
   it('scrolls as far as it can, and says it is not done, while rows are still arriving', () => {

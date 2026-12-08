@@ -267,11 +267,22 @@ describe('what a recording is measured against', () => {
 });
 
 describe('naming a candidate', () => {
-
-  it('falls back to the extension, and to nothing when that is unknown', () => {
-    expect(candidateMediaType('memo.M4A', '')).toBe('audio/mp4');
-    expect(candidateMediaType('clip.mov', undefined)).toBe('video/quicktime');
-    expect(candidateMediaType('notes', null)).toBe('');
+  it.each([
+    ['memo.M4A', '', 'audio/mp4'],
+    ['clip.mov', undefined, 'video/quicktime'],
+    ['notes', null, ''],
+    ['memo.m4a', 'application/octet-stream', 'audio/mp4'],
+    ['blob', 'application/octet-stream', 'application/octet-stream'],
+    ['memo.caf', '', 'audio/x-caf'],
+    ['memo.amr', '', 'audio/amr'],
+    ['memo.aiff', '', 'audio/aiff'],
+    ['memo.aac', '', 'audio/aac'],
+    ['memo.opus', '', 'audio/ogg'],
+    ['book.m4b', '', 'audio/mp4'],
+    ['rows.csv', 'image/png', 'image/png'],
+    ['notes.txt', 'text/plain', 'text/plain'],
+  ])('names %s with platform type %j as %j', (name, platformType, expected) => {
+    expect(candidateMediaType(name, platformType)).toBe(expected);
   });
 });
 
@@ -322,20 +333,6 @@ describe('what Android hands over', () => {
     expect(result.attachments[0].media_type).toBe('audio/aac');
     expect(result.attachments[0].previewUrl.startsWith('data:audio/aac;base64,')).toBe(true);
   });
-
-  it('keeps an unnameable file unnameable rather than guessing', () => {
-    expect(candidateMediaType('memo.m4a', 'application/octet-stream')).toBe('audio/mp4');
-    expect(candidateMediaType('blob', 'application/octet-stream')).toBe('application/octet-stream');
-  });
-
-  it('takes every recorder format the gateway now advertises', () => {
-    expect(candidateMediaType('memo.caf', '')).toBe('audio/x-caf');
-    expect(candidateMediaType('memo.amr', '')).toBe('audio/amr');
-    expect(candidateMediaType('memo.aiff', '')).toBe('audio/aiff');
-    expect(candidateMediaType('memo.aac', '')).toBe('audio/aac');
-    expect(candidateMediaType('memo.opus', '')).toBe('audio/ogg');
-    expect(candidateMediaType('book.m4b', '')).toBe('audio/mp4');
-  });
 });
 
 describe('Markdown attachments', () => {
@@ -367,35 +364,22 @@ describe('Markdown attachments', () => {
 
 // Regression #261: a colleague's spreadsheets came back as "media not supported".
 describe('CSV and TSV attachments', () => {
+  const csv = 'name,total\ncafé,2\n';
+  const tsv = 'name\ttotal\n';
   it.each([
-    ['rows.csv', ''],
-    ['ROWS.CSV', 'application/octet-stream'],
-    ['rows.csv', 'text/plain'],
-    ['rows.csv', 'application/vnd.ms-excel'],
-    ['shared-rows', 'text/csv; charset=utf-8'],
-    ['shared-rows', 'TEXT/X-CSV'],
-  ])('admits %s declared as %s', async (name, type) => {
-    const result = await attachmentsFromFiles([new File(['name,total\ncafé,2\n'], name, { type })]);
+    ['rows.csv', '', csv, 'text/csv'],
+    ['ROWS.CSV', 'application/octet-stream', csv, 'text/csv'],
+    ['rows.csv', 'text/plain', csv, 'text/csv'],
+    ['rows.csv', 'application/vnd.ms-excel', csv, 'text/csv'],
+    ['shared-rows', 'text/csv; charset=utf-8', csv, 'text/csv'],
+    ['shared-rows', 'TEXT/X-CSV', csv, 'text/csv'],
+    ['rows.tsv', '', tsv, 'text/tab-separated-values'],
+    ['rows.tsv', 'text/plain', tsv, 'text/tab-separated-values'],
+    ['shared-rows', 'text/tab-separated-values', tsv, 'text/tab-separated-values'],
+  ])('admits %s declared as %j', async (name, type, content, mediaType) => {
+    const result = await attachmentsFromFiles([new File([content], name, { type })]);
     expect(result.rejected).toEqual([]);
-    expect(result.attachments[0]).toMatchObject({ filename: name, media_type: 'text/csv' });
-  });
-
-  it.each([
-    ['rows.tsv', ''],
-    ['rows.tsv', 'text/plain'],
-    ['shared-rows', 'text/tab-separated-values'],
-  ])('admits %s declared as %s as a tab-separated table', async (name, type) => {
-    const result = await attachmentsFromFiles([new File(['name\ttotal\n'], name, { type })]);
-    expect(result.rejected).toEqual([]);
-    expect(result.attachments[0]).toMatchObject({
-      filename: name,
-      media_type: 'text/tab-separated-values',
-    });
-  });
-
-  it('leaves a type the platform actually named alone', () => {
-    expect(candidateMediaType('notes.txt', 'text/plain')).toBe('text/plain');
-    expect(candidateMediaType('rows.csv', 'image/png')).toBe('image/png');
+    expect(result.attachments[0]).toMatchObject({ filename: name, media_type: mediaType });
   });
 });
 

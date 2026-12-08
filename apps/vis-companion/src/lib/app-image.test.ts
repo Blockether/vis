@@ -16,9 +16,11 @@ describe('an image comparison', () => {
     expect(swipeRatio(png(), png())).toBeUndefined();
   });
 
-  it('keeps the swipe line inside the box', () => {
-    expect(swipePosition(-4)).toBe(0);
-    expect(swipePosition(140)).toBe(100);
-    expect(swipePosition(Number.NaN)).toBe(50);
+  it.each([
+    [-4, 0],
+    [140, 100],
+    [Number.NaN, 50],
+  ])('bounds swipe position %s to %s', (input, expected) => {
+    expect(swipePosition(input)).toBe(expected);
   });
 });

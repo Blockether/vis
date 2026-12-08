@@ -224,14 +224,14 @@ describe('humanInputRequestFromWire', () => {
     expect(humanInputRequestFromWire({ id: 'r', title: 'T', nodes: [{ id: 'a', type: 'plaintext' }], origin: {} })?.origin)
       .toBeUndefined();
   });
-  it('refuses a frame it could not render as an answerable form', () => {
-    expect(humanInputRequestFromWire(null)).toBeNull();
-    expect(humanInputRequestFromWire({ title: 'T', nodes: [{ id: 'a', type: 'plaintext' }] })).toBeNull();
-    expect(humanInputRequestFromWire({ id: 'r', nodes: [{ id: 'a', type: 'plaintext' }] })).toBeNull();
-    expect(humanInputRequestFromWire({ id: 'r', title: 'T', nodes: [] })).toBeNull();
-    expect(
-      humanInputRequestFromWire({ id: 'r', title: 'T', nodes: [{ type: 'plaintext' }] }),
-    ).toBeNull();
+  it.each([
+    null,
+    { title: 'T', nodes: [{ id: 'a', type: 'plaintext' }] },
+    { id: 'r', nodes: [{ id: 'a', type: 'plaintext' }] },
+    { id: 'r', title: 'T', nodes: [] },
+    { id: 'r', title: 'T', nodes: [{ type: 'plaintext' }] },
+  ])('refuses an unanswerable frame %j', (input) => {
+    expect(humanInputRequestFromWire(input)).toBeNull();
   });
 
   it('keeps only the requests a REST snapshot can show', () => {
@@ -241,7 +241,7 @@ describe('humanInputRequestFromWire', () => {
 });
 
 describe('initialHumanInputValues', () => {
-  it('opens on the request defaults, exactly like the TUI dialog', () => {
+  it('opens on the request defaults', () => {
     expect(initialHumanInputValues(parsed())).toEqual({
       env: 'prod',
       key: '',
@@ -358,7 +358,7 @@ describe('applyInputViewEvent', () => {
     expect(twice[0]).not.toBe(once[0]);
   });
 
-  it('drops the form when the request closes anywhere — TUI, timeout, or here', () => {
+  it('drops the form when the request closes or expires', () => {
     const pending = applyInputViewEvent([], requested());
     expect(applyInputViewEvent(pending, closed('req-1'))).toEqual([]);
     expect(applyInputViewEvent(pending, closed('req-1', 'timeout'))).toEqual([]);

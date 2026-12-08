@@ -30,15 +30,17 @@ import type { SessionArtifact } from './artifacts';
 import type { IterationAttachment, TranscriptTurn } from './types';
 
 describe('document media types', () => {
-  it('recognises the types the app can open', () => {
-    expect(isDocMedia('application/pdf')).toBe(true);
-    expect(isDocMedia('text/html')).toBe(true);
-    expect(isDocMedia('application/xhtml+xml')).toBe(true);
-    expect(isDocMedia('TEXT/HTML; charset=utf-8')).toBe(true);
-    expect(isDocMedia('text/csv')).toBe(true);
-    expect(isDocMedia('text/tab-separated-values')).toBe(true);
-    expect(isDocMedia('image/png')).toBe(false);
-    expect(isDocMedia(undefined)).toBe(false);
+  it.each([
+    ['application/pdf', true],
+    ['text/html', true],
+    ['application/xhtml+xml', true],
+    ['TEXT/HTML; charset=utf-8', true],
+    ['text/csv', true],
+    ['text/tab-separated-values', true],
+    ['image/png', false],
+    [undefined, false],
+  ])('checks whether %s is a document (%s)', (media, expected) => {
+    expect(isDocMedia(media)).toBe(expected);
   });
 });
 
@@ -49,23 +51,25 @@ describe('written artifacts', () => {
   const written = (over: Partial<IterationAttachment>): IterationAttachment =>
     ({ kind: 'file', ...over }) as IterationAttachment;
 
-  it('reads markdown as a document, by media type or by name', () => {
-    expect(isMarkdownMedia('text/markdown')).toBe(true);
-    expect(isMarkdownMedia('text/x-markdown; charset=utf-8')).toBe(true);
-    // The gateway's guess for a written note is routinely a generic type: the
-    // name the human gave it is the better evidence.
-    expect(isMarkdownMedia('application/octet-stream', 'notes.md')).toBe(true);
-    expect(isMarkdownMedia('text/plain', 'README.markdown')).toBe(true);
-    expect(isMarkdownMedia('text/plain', 'build.log')).toBe(false);
-    expect(isMarkdownMedia('image/png', 'chart.md')).toBe(false);
+  it.each([
+    ['text/markdown', undefined, true],
+    ['text/x-markdown; charset=utf-8', undefined, true],
+    ['application/octet-stream', 'notes.md', true],
+    ['text/plain', 'README.markdown', true],
+    ['text/plain', 'build.log', false],
+    ['image/png', 'chart.md', false],
+  ])('classifies Markdown for type %s and name %s', (media, name, expected) => {
+    expect(isMarkdownMedia(media, name)).toBe(expected);
   });
 
-  it('reads plain text too, and nothing it cannot render', () => {
-    expect(isTextMedia('text/plain')).toBe(true);
-    expect(isTextMedia('application/octet-stream', 'run.log')).toBe(true);
-    expect(isTextMedia('application/pdf')).toBe(false);
-    expect(isTextMedia('image/png')).toBe(false);
-    expect(isTextMedia(undefined)).toBe(false);
+  it.each([
+    ['text/plain', undefined, true],
+    ['application/octet-stream', 'run.log', true],
+    ['application/pdf', undefined, false],
+    ['image/png', undefined, false],
+    [undefined, undefined, false],
+  ])('classifies plain text for type %s and name %s', (media, name, expected) => {
+    expect(isTextMedia(media, name)).toBe(expected);
   });
 
   it('makes a written note openable instead of a dead tile', () => {
@@ -79,12 +83,14 @@ describe('written artifacts', () => {
     expect(artifactKind(written({ filename: 'model.bin' }))).toBe('file');
   });
 
-  it('says MD and TXT instead of calling every note a DOC', () => {
-    expect(docKindLabel('text/markdown')).toBe('MD');
-    expect(docKindLabel('application/octet-stream', 'notes.md')).toBe('MD');
-    expect(docKindLabel('text/plain', 'build.log')).toBe('TXT');
-    expect(docKindLabel('application/pdf')).toBe('PDF');
-    expect(docKindLabel('text/html')).toBe('HTML');
+  it.each([
+    ['text/markdown', undefined, 'MD'],
+    ['application/octet-stream', 'notes.md', 'MD'],
+    ['text/plain', 'build.log', 'TXT'],
+    ['application/pdf', undefined, 'PDF'],
+    ['text/html', undefined, 'HTML'],
+  ])('names the document kind for type %s and name %s', (media, name, expected) => {
+    expect(docKindLabel(media, name)).toBe(expected);
   });
 
   it('reads subtitles as a document of their own, not as plain text', () => {
@@ -139,32 +145,24 @@ describe('attachment classification', () => {
     expect(attachmentIsPlayable(run)).toBe(false);
   });
 
-  it('names the format from the filename, then the media type', () => {
-    expect(artifactMedia({ index: 0, filename: 'chart.png' })).toBe('PNG');
-    expect(
-      artifactMedia({
-        index: 0,
-        filename: 'coverage.json',
-        media_type: 'text/plain',
-      }),
-    ).toBe('JSON');
-    expect(
-      artifactMedia({
-        index: 0,
-        filename: 'report',
-        media_type: 'application/pdf',
-      }),
-    ).toBe('PDF');
-    expect(artifactMedia({ index: 0, media_type: 'application/xhtml+xml' })).toBe('XML');
-    expect(artifactMedia({ index: 0 })).toBe('FILE');
+  it.each([
+    [{ index: 0, filename: 'chart.png' }, 'PNG'],
+    [{ index: 0, filename: 'coverage.json', media_type: 'text/plain' }, 'JSON'],
+    [{ index: 0, filename: 'report', media_type: 'application/pdf' }, 'PDF'],
+    [{ index: 0, media_type: 'application/xhtml+xml' }, 'XML'],
+    [{ index: 0 }, 'FILE'],
+  ])('labels artifact format %j as %s', (artifact, expected) => {
+    expect(artifactMedia(artifact)).toBe(expected);
   });
 
-  it('renders a size only when the gateway declared one', () => {
-    expect(attachmentBytes(512)).toBe('512B');
-    expect(attachmentBytes(2048)).toBe('2.0KB');
-    expect(attachmentBytes(3 * 1024 * 1024)).toBe('3.0MB');
-    expect(attachmentBytes(undefined)).toBe('');
-    expect(attachmentBytes(-1)).toBe('');
+  it.each([
+    [512, '512B'],
+    [2048, '2.0KB'],
+    [3 * 1024 * 1024, '3.0MB'],
+    [undefined, ''],
+    [-1, ''],
+  ])('formats %s bytes as %j', (bytes, expected) => {
+    expect(attachmentBytes(bytes)).toBe(expected);
   });
 });
 

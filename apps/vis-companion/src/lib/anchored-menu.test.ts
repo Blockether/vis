@@ -8,27 +8,13 @@ const DESKTOP = { width: 1440, height: 900 };
 const HEADLESS = { width: 0, height: 0 };
 
 describe('menuPosition', () => {
-  it('hangs the menu under the anchor and right-aligns it', () => {
-    expect(menuPosition({ top: 60, bottom: 88, right: 1268 }, 320, DESKTOP)).toEqual({
-      top: 94,
-      left: 948,
-    });
-  });
-
-  it('places a measured short dropdown next to its trigger, including near the bottom', () => {
-    const middle = { top: 400, bottom: 428, right: 600 };
-    expect(menuPosition(middle, 320, DESKTOP, 150)).toEqual({ top: 434, left: 280 });
-    const bottom = { top: 800, bottom: 828, right: 600 };
-    // Flipped, it is pinned by its FOOT: the same geometry read from the other edge,
-    // 900 - 106 = 794, six pixels over the trigger.
-    expect(menuPosition(bottom, 320, DESKTOP, 150)).toEqual({ bottom: 106, left: 280 });
-  });
-
-  it('keeps a menu wider than its anchor allows away from the left edge', () => {
-    expect(menuPosition({ top: 60, bottom: 88, right: 200 }, 320, DESKTOP)).toEqual({
-      top: 94,
-      left: 12,
-    });
+  it.each([
+    ['under a right-aligned anchor', { top: 60, bottom: 88, right: 1268 }, undefined, { top: 94, left: 948 }],
+    ['at the left margin', { top: 60, bottom: 88, right: 200 }, undefined, { top: 94, left: 12 }],
+    ['below the trigger', { top: 400, bottom: 428, right: 600 }, 150, { top: 434, left: 280 }],
+    ['above a trigger near the bottom', { top: 800, bottom: 828, right: 600 }, 150, { bottom: 106, left: 280 }],
+  ])('places the menu %s', (_name, anchor, height, expected) => {
+    expect(menuPosition(anchor, 320, DESKTOP, height)).toEqual(expected);
   });
 
   it('closes a menu whose anchor has left the document', () => {
@@ -176,17 +162,13 @@ describe('menuPosition', () => {
 // A right-click on a session row drops that row's `⋯` menu at the cursor (BLO-169),
 // so the point itself is the anchor the placement above is asked about.
 describe('pointerAnchor', () => {
-  it('opens the menu down and to the right of the cursor', () => {
-    const anchor = pointerAnchor({ x: 400, y: 300 }, 320, DESKTOP);
-    expect(anchor).toEqual({ top: 300, bottom: 300, right: 720 });
-    // A measured panel: the menu starts at the cursor and drops away from it.
-    expect(menuPosition(anchor, 320, DESKTOP, 150)).toEqual({ top: 306, left: 400 });
-  });
-
-  it('opens leftward from a cursor that has no room on its right', () => {
-    const anchor = pointerAnchor({ x: 1300, y: 300 }, 320, DESKTOP);
-    expect(anchor).toEqual({ top: 300, bottom: 300, right: 1300 });
-    expect(menuPosition(anchor, 320, DESKTOP, 150)).toEqual({ top: 306, left: 980 });
+  it.each([
+    [400, 720, 400],
+    [1300, 1300, 980],
+  ])('places a menu at cursor x=%i', (x, right, left) => {
+    const anchor = pointerAnchor({ x, y: 300 }, 320, DESKTOP);
+    expect(anchor).toEqual({ top: 300, bottom: 300, right });
+    expect(menuPosition(anchor, 320, DESKTOP, 150)).toEqual({ top: 306, left });
   });
 });
 

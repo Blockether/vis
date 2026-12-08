@@ -654,8 +654,7 @@ describe('the three session events', () => {
     expect(twice.length).toBe(1);
   });
 
-  // The run is over: its record and the model's copy live elsewhere, and the
-  // rows go back to the transcript exactly as the terminal gives its band back.
+  // A close removes the view and restores the transcript rows.
   it('drops the view the close event names, and keeps the list identity otherwise', () => {
     const views = applyLiveViewEvent([], {
       type: VIEW_OPEN_EVENT,

@@ -75,9 +75,7 @@ describe('Council request provenance', () => {
   });
 });
 
-// Shared-settlement contract, task td-a972c8: the Companion retained its raw streamed fragment when
-// the shared settled boundary deliberately returned no reasoning, while the TUI
-// removed it. A complete Markdown heading disappeared from the TUI instead.
+// Regression td-a972c8: the Companion kept streamed reasoning that the engine removed.
 describe('shared reasoning settlement', () => {
   it('keeps a complete heading supplied by the settled boundary', () => {
     const running = reduceRunningTurnEvent(runningTurn, reasoning('**Planning**'));

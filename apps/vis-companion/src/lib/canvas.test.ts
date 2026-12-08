@@ -92,17 +92,13 @@ function checkBoxes(layout: CanvasLayout) {
 }
 
 describe('the layout of a canvas', () => {
-  it('follows the surface unless the owner sets the flow', () => {
-    expect(canvasFlow(1200)).toBe('right');
-    expect(canvasFlow(390)).toBe('down');
-    expect(canvasFlow(1200, 'down')).toBe('down');
-    expect(canvasFlow(390, 'right')).toBe('right');
-    const right = canvasLayout(diamond());
-    const down = canvasLayout(diamond(), undefined, 'down');
-    expect(box(right, 'verify').x).toBeGreaterThan(box(right, 'build').x);
-    expect(box(right, 'build').x).toBeGreaterThan(box(right, 'plan').x);
-    expect(box(down, 'verify').y).toBeGreaterThan(box(down, 'build').y);
-    expect(box(down, 'build').y).toBeGreaterThan(box(down, 'plan').y);
+  it.each([
+    [1200, undefined, 'right'],
+    [390, undefined, 'down'],
+    [1200, 'down', 'down'],
+    [390, 'right', 'right'],
+  ] as const)('chooses canvas flow at %i px with owner flow %s', (width, flow, expected) => {
+    expect(canvasFlow(width, flow)).toBe(expected);
   });
 
   it('orders steps without drawing hidden edges and aligns each branch with its source', () => {

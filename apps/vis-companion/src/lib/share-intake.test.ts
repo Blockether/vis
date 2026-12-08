@@ -92,37 +92,24 @@ afterEach(() => {
 
 describe('parseShareLink', () => {
 
-  it('reads shared text and title', () => {
-    expect(parseShareLink('vis://share?text=hello%20there&title=Notes')).toEqual({
-      text: 'hello there',
-      title: 'Notes',
-    });
+  it.each([
+    ['shared text and title', 'vis://share?text=hello%20there&title=Notes', { text: 'hello there', title: 'Notes' }],
+    ['a triple-slash link', 'vis:///share?text=hi', { text: 'hi' }],
+    ['a link with a nonce', 'vis://share?text=hi&at=1730000000000&extra=x', { text: 'hi' }],
+    ['text with surrounding whitespace', 'vis://share?text=%20%20hi%20%20', { text: 'hi' }],
+  ])('reads %s', (_name, input, expected) => {
+    expect(parseShareLink(input)).toEqual(expected);
   });
 
-  it('accepts the triple-slash form WebKit and Android disagree about', () => {
-    expect(parseShareLink('vis:///share?text=hi')).toEqual({ text: 'hi' });
-  });
-
-  it('ignores the `at` nonce the native senders add to defeat deep-link dedupe', () => {
-    expect(parseShareLink('vis://share?text=hi&at=1730000000000&extra=x')).toEqual({ text: 'hi' });
-  });
-
-  it('leaves other vis deep links to their own handlers', () => {
-    expect(parseShareLink('vis://gateway?host=10.0.0.5&token=t')).toBeNull();
-  });
-
-  it('does not claim https links: no universal link is registered', () => {
-    expect(parseShareLink('https://gateway.example.com/share?text=hi')).toBeNull();
-  });
-
-  it('returns null for garbage', () => {
-    expect(parseShareLink('not a url')).toBeNull();
-    expect(parseShareLink('')).toBeNull();
-  });
-
-  it('treats a bare launch as no handoff', () => {
-    expect(parseShareLink('vis://share')).toBeNull();
-    expect(parseShareLink('vis://share?text=%20%20')).toBeNull();
+  it.each([
+    'vis://gateway?host=10.0.0.5&token=t',
+    'https://gateway.example.com/share?text=hi',
+    'not a url',
+    '',
+    'vis://share',
+    'vis://share?text=%20%20',
+  ])('rejects %j as a share link', (input) => {
+    expect(parseShareLink(input)).toBeNull();
   });
 
   it('drops the duplicate link Safari sends as both url and text', () => {
@@ -135,10 +122,6 @@ describe('parseShareLink', () => {
     const link = 'https://example.com/a';
     const raw = `vis://share?url=${encodeURIComponent(link)}&title=${encodeURIComponent(link)}`;
     expect(parseShareLink(raw)).toEqual({ url: link });
-  });
-
-  it('trims surrounding whitespace', () => {
-    expect(parseShareLink('vis://share?text=%20%20hi%20%20')).toEqual({ text: 'hi' });
   });
 
   it('clips an oversized body instead of dropping the share', () => {

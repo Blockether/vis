@@ -58,17 +58,11 @@ describe('a web browser keyboard that scrolls the page', () => {
   // jump when the keyboard opens): WebKit reports the visual viewport position in
   // `scrollY` too, so `offsetTop + scrollY` counted the scroll twice and pushed the
   // shell down under an empty band above the header.
-  it('pins the shell to the visual viewport top once in WebKit', () => {
-    viewport({ offsetTop: 190, pageTop: 190, scrollY: 190 });
-    render(<ViewportProbe />);
-
-    act(() => listeners.get('resize')?.());
-
-    expect(screen.getByTestId('shell').style.transform).toBe('translateY(190px)');
-  });
-
-  it('adds the layout scroll where the browser keeps the two apart', () => {
-    viewport({ offsetTop: 120, pageTop: 190, scrollY: 70 });
+  it.each([
+    ['WebKit reports the same scroll twice', { offsetTop: 190, pageTop: 190, scrollY: 190 }],
+    ['the browser reports the offsets separately', { offsetTop: 120, pageTop: 190, scrollY: 70 }],
+  ])('pins the shell to the visual viewport when %s', (_name, offsets) => {
+    viewport(offsets);
     render(<ViewportProbe />);
 
     act(() => listeners.get('resize')?.());

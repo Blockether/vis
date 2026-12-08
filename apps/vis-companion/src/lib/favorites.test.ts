@@ -29,11 +29,10 @@ describe('favoriteRank', () => {
 });
 
 describe('nextFavoriteRank', () => {
-  it('lands a fresh star BELOW every star already there', () => {
-    expect(nextFavoriteRank([session('a', 1), session('b', 2), session('c')])).toBe(3);
-  });
-
-  it('reads the gaps unstarring leaves as order, not as free slots', () => {
-    expect(nextFavoriteRank([session('a', 1), session('b', 7)])).toBe(8);
+  it.each([
+    ['a row without a star', [session('a', 1), session('b', 2), session('c')], 3],
+    ['a gap in the ranks', [session('a', 1), session('b', 7)], 8],
+  ])('puts a new star below existing stars with %s', (_name, rows, expected) => {
+    expect(nextFavoriteRank(rows)).toBe(expected);
   });
 });

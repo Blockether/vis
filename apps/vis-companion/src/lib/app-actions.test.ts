@@ -48,24 +48,13 @@ describe('failAppAction', () => {
     expect(failAppAction(new GatewayError(0, 'network error: down')).status).toBe('offline');
   });
 
-  it('reads the 409 bodies as conflict, stale revision and closed', () => {
-    expect(
-      failAppAction(new GatewayError(409, 'conflict', { is_accepted: false, reason: 'conflict', seq: 9 })),
-    ).toEqual({ status: 'conflict', seq: 9 });
-    expect(
-      failAppAction(
-        new GatewayError(409, 'stale', { reason: 'stale_revision', seq: 9, revision: 'abc' }),
-      ),
-    ).toEqual({ status: 'stale', seq: 9, revision: 'abc' });
-    expect(failAppAction(new GatewayError(409, 'closed', { reason: 'closed' }))).toEqual({
-      status: 'closed',
-    });
-  });
-
-  it('reads a 409 for an app without its owner as disconnected', () => {
-    expect(
-      failAppAction(new GatewayError(409, 'disconnected', { is_accepted: false, reason: 'disconnected' })),
-    ).toEqual({ status: 'disconnected' });
+  it.each([
+    ['conflict', { is_accepted: false, reason: 'conflict', seq: 9 }, { status: 'conflict', seq: 9 }],
+    ['stale', { reason: 'stale_revision', seq: 9, revision: 'abc' }, { status: 'stale', seq: 9, revision: 'abc' }],
+    ['closed', { reason: 'closed' }, { status: 'closed' }],
+    ['disconnected', { is_accepted: false, reason: 'disconnected' }, { status: 'disconnected' }],
+  ])('reads an HTTP 409 for %s', (message, body, expected) => {
+    expect(failAppAction(new GatewayError(409, message, body))).toEqual(expected);
   });
 });
 

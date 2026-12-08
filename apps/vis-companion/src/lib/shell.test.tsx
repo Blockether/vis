@@ -145,8 +145,7 @@ describe('the app bar', () => {
     await waitFor(() =>
       expect(screen.queryByRole('dialog', { name: 'Search sessions' })).not.toBeInTheDocument(),
     );
-    // `C-x s s` is the same door: the chord a desktop or browser reader presses anywhere,
-    // a field included. User request: it replaces `Ctrl+/`, as in the TUI.
+    // User request: C-x s s also opens search.
     await userEvent.keyboard('{Control>}x{/Control}ss');
     expect(
       await screen.findByRole('searchbox', { name: 'Search session titles and messages' }),

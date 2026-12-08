@@ -20,7 +20,7 @@ describe('chordStep', () => {
     expect(chordStep(null, key('s')).kind).toBe('ignore');
   });
 
-  // User request: C-x s s opens the session search, as in the TUI.
+  // User request: C-x s s opens the session search.
   it('runs C-x s s, also with Ctrl still held', () => {
     expect(chordStep({ group: null }, key('s'))).toEqual({ kind: 'group', group: 'session' });
     expect(chordStep({ group: 'session' }, key('s'))).toEqual({ kind: 'verb', verb: verb('show-sessions') });

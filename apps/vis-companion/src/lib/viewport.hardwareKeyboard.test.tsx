@@ -107,36 +107,19 @@ describe('focusing an editor with a keyboard already attached', () => {
     expect(shell.style.height).toBe('');
   });
 
-  // Regression, user report: the hardware keyboard's tiny shortcut-bar event still
-  // shortened the app shell, exposing a translucent keyboard-like strip under the
-  // composer on a desktop-class window even though no software keyboard was present.
-  it('reserves nothing for the hardware keyboard shortcut bar', () => {
+  // User reports: the shortcut bar and the parked keyboard frame showed an empty band.
+  it.each([
+    ['a shortcut bar', 1180, 820, 69],
+    ['a keyboard frame parked off screen', 1194, 834, 353],
+  ])('reserves no height for %s', (_name, width, height, keyboardHeight) => {
     pointing('fine');
-    window_(1180, 820);
+    window_(width, height);
     render(<ViewportProbe />);
     const shell = screen.getByTestId('shell');
     const composer = screen.getByRole('textbox', { name: 'Message' });
 
     act(() => composer.focus());
-    act(() => native.keyboard.get('keyboardWillShow')?.({ keyboardHeight: 69 }));
-
-    expect(shell.style.height).toBe('');
-  });
-
-  // Regression, user report (paraphrased: writing on the desktop still opened a dead
-  // grey band under the composer): iPadOS hands over the keyboard's whole frame even
-  // when a hardware keyboard parks all but its shortcut bar below the screen, so the
-  // window reserved a third of itself for keys nobody could see and left the composer
-  // floating above the background, with the system's bar alone at the bottom edge.
-  it('reserves nothing for a keyboard frame parked off the screen', () => {
-    pointing('fine');
-    window_(1194, 834);
-    render(<ViewportProbe />);
-    const shell = screen.getByTestId('shell');
-    const composer = screen.getByRole('textbox', { name: 'Message' });
-
-    act(() => composer.focus());
-    act(() => native.keyboard.get('keyboardWillShow')?.({ keyboardHeight: 353 }));
+    act(() => native.keyboard.get('keyboardWillShow')?.({ keyboardHeight }));
 
     expect(shell.style.height).toBe('');
   });

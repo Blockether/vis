@@ -78,21 +78,13 @@ describe('shouldRereadCompat', () => {
   const refused = compatOf({ protocol: APP_PROTOCOL + 1, min_client: APP_PROTOCOL + 1 });
   const fine = compatOf({ protocol: APP_PROTOCOL });
 
-  it('asks on the first refusal, when nothing is known yet', () => {
-    expect(shouldRereadCompat(false, null)).toBe(true);
-  });
-
-  it('stays silent while an answer is already on its way', () => {
-    expect(shouldRereadCompat(true, null)).toBe(false);
-    expect(shouldRereadCompat(true, refused)).toBe(false);
-  });
-
-  it('stays silent once the refusal is already the verdict on screen', () => {
-    expect(shouldRereadCompat(false, refused)).toBe(false);
-  });
-
-  it('asks again when the last verdict said the gateway was fine', () => {
-    // The floor moved under a healthy connection — the case this exists for.
-    expect(shouldRereadCompat(false, fine)).toBe(true);
+  it.each([
+    ['first refusal', false, null, true],
+    ['pending first read', true, null, false],
+    ['pending read after a refusal', true, refused, false],
+    ['settled refusal', false, refused, false],
+    ['refusal after a compatible verdict', false, fine, true],
+  ])('decides whether to read compatibility again after %s', (_name, pending, last, expected) => {
+    expect(shouldRereadCompat(pending, last)).toBe(expected);
   });
 });

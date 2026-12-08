@@ -21,19 +21,20 @@ const down = (by: number) => ({ x: AT.x, y: AT.y + by });
 
 describe('reading a pull at the top of the list', () => {
 
-  it('refuses a list that is scrolled, because that pull is a scroll', () => {
-    expect(pullStart({ scrollTop: 240 }, 1, AT)).toBeNull();
+  it.each([
+    [240, 1],
+    [0, 2],
+  ])('refuses a pull at scrollTop=%i with %i fingers', (scrollTop, fingers) => {
+    expect(pullStart({ scrollTop }, fingers, AT)).toBeNull();
   });
 
-  it('refuses a second finger, because a pinch is not a question about search', () => {
-    expect(pullStart({ scrollTop: 0 }, 2, AT)).toBeNull();
-  });
-
-  it('hints once the pull is deliberate and arms once a lift would open it', () => {
-    expect(pullMove(watching, 1, down(PULL_HINT_PX - 1))?.phase).toBe('none');
-    expect(pullMove(watching, 1, down(PULL_HINT_PX))?.phase).toBe('pulling');
-    expect(pullMove(watching, 1, down(PULL_OPEN_PX - 1))?.phase).toBe('pulling');
-    expect(pullMove(watching, 1, down(PULL_OPEN_PX))?.phase).toBe('armed');
+  it.each([
+    [PULL_HINT_PX - 1, 'none'],
+    [PULL_HINT_PX, 'pulling'],
+    [PULL_OPEN_PX - 1, 'pulling'],
+    [PULL_OPEN_PX, 'armed'],
+  ])('reads a pull of %i px as %s', (distance, expected) => {
+    expect(pullMove(watching, 1, down(distance))?.phase).toBe(expected);
   });
 
   it('disarms when the finger comes back up, so the lift can be taken back', () => {
