@@ -1031,7 +1031,8 @@ impl Runtime {
                 let line = std::mem::take(&mut self.selection_line);
                 let simple = state.selection.is_none_or(|s| s.anchor == point);
                 if !line && simple {
-                    let copy = area.contains(pos)
+                    let copy = area
+                        .contains(pos)
                         .then(|| state.copy_bubble(point))
                         .flatten();
                     let mut out = self.apply_transcript(sid, TranscriptMsg::ClearSelection);
