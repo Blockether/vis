@@ -6,7 +6,8 @@ import {
   type ZenSide,
 } from '../lib/transcript-display';
 import { ImageIcon, TrashIcon } from './icons';
-import { Button, IconButton, Text } from './ui';
+import { Button, IconButton } from '@/components/ui/button';
+import { Text } from '@/components/ui/text';
 
 /**
  * The Zen pictures, one in each margin beside the transcript column. They are decoration:

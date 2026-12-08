@@ -1,25 +1,22 @@
 import { useCallback, useEffect, useId, useRef, useState, type InputHTMLAttributes } from 'react';
 import { useSessionActive } from '../lib/session-active';
+import { viewFlexChildClass } from '../lib/view-layout';
 import {
-  Banner,
-  Button,
-  Checkbox,
-  ChoiceList,
-  ChoiceRow,
-  ChoiceSegments,
-  DialogFrame,
-  Input,
-  Modal,
-  Select,
-  ViewHeading,
-  ToggleGroup,
   ViewCollapsible,
   ViewFlex,
-  viewFlexChildClass,
   ViewGrid,
-  ViewSection,
+  ViewHeading,
   ViewParagraph,
-} from './ui';
+  ViewSection,
+} from './ViewLayout';
+import { Banner } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { DialogFrame, Modal } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { ChoiceList, ChoiceRow } from '@/components/ui/item';
+import { Select } from '@/components/ui/select';
+import { ChoiceSegments, ToggleGroup } from '@/components/ui/toggle-group';
 import { COMMAND_ICONS } from './icons';
 import { Clipboard } from '@capacitor/clipboard';
 import { Capacitor } from '@capacitor/core';

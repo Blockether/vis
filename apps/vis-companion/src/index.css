@@ -997,7 +997,7 @@ ol.markdown-list > li::before {
     @apply touch-manipulation select-none disabled:cursor-default;
   }
 
-  /* A held composer control: see `holdPageSelection` in `components/ui.tsx`. */
+  /* A held composer control: see `holdPageSelection` in `lib/use-tap-press.ts`. */
   html[data-press-hold] {
     @apply select-none;
   }

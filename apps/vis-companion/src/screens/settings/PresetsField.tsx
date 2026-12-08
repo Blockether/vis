@@ -1,5 +1,9 @@
 import { useContext, useId, useState } from 'react';
-import { Button, ConfirmRow, IconButton, Input, Select, Text } from '../../components/ui';
+import { Button, IconButton } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { ConfirmRow } from '@/components/ui/item';
+import { Select } from '@/components/ui/select';
+import { Text } from '@/components/ui/text';
 import { PencilIcon, PlayIcon, PlusIcon, TrashIcon } from '../../components/icons';
 import { homeifyPath } from '../../lib/path';
 import type { CustomPreset, PresetsOptions, PresetsValue, SettingValue, Toggle } from '../../lib/types';

@@ -3,7 +3,7 @@ import { useCommands } from '../lib/commands';
 import type { Subagent, TeamClock } from '../lib/types';
 import { TeamLine, TimelineToggle, TurnAgents, currentTurn, dockTeams, hasTimeline, longestClock, type TeamProps } from './AgentTeam';
 import { ChevronIcon, MARK_NUDGE } from './icons';
-import { Fold } from './ui';
+import { Fold } from '@/components/ui/collapsible';
 
 /**
  * The subagents of the running turn, above the composer, folded to one line: the time of

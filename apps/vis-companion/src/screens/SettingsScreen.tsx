@@ -23,7 +23,13 @@ import { speechOutput } from '../lib/speech';
 import { MinusIcon, PlusIcon, SearchIcon } from '../components/icons';
 import { ZenPictureChoice } from '../components/ZenPictures';
 import { AUTO_THEME_PREF, THEMES } from '../lib/themes.generated';
-import { Banner, ChoiceCell, CloseButton, DialogFrame, IconButton, Input, Modal, Switch, Text } from '../components/ui';
+import { Banner } from '@/components/ui/alert';
+import { CloseButton, IconButton } from '@/components/ui/button';
+import { DialogFrame, Modal } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { ChoiceCell } from '@/components/ui/item';
+import { Switch } from '@/components/ui/switch';
+import { Text } from '@/components/ui/text';
 import { AddMachine, MachineRows, useFleetHealth } from '../components/Machines';
 import { ThisComputer } from '../components/ThisComputer';
 import {

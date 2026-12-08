@@ -29,7 +29,7 @@ import type { AppNodeActions } from './AppNodes';
 import { CanvasItem, type CanvasTalkState, type CanvasToneMark } from './CanvasItem';
 import { CanvasThreads } from './CanvasThreads';
 import { AppIcon, MinusIcon, PlusIcon } from './icons';
-import { Button, IconButton } from './ui';
+import { Button, IconButton } from '@/components/ui/button';
 
 /** The tallest frame. The style sheet also holds the frame under 70% of the screen. */
 const MAX_HEIGHT = 640;

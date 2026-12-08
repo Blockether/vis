@@ -18,7 +18,8 @@ import { OverlayScreen } from './DocArtifact';
 import { MediaPreview } from './FilePreview';
 import { PdfReader } from './PdfArtifact';
 import { ArrowOutIcon } from './icons';
-import { BandButton, overlayLayer, TextButton } from './ui';
+import { BandButton, TextButton } from '@/components/ui/button';
+import { overlayLayer } from '@/components/ui/layers';
 
 /** What the gateway said about the file of a reference, read once for its stream address. */
 type ReferenceRead =

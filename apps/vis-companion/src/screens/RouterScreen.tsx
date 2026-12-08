@@ -1,16 +1,13 @@
 import { useCallback, useEffect, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { GatewayClient } from '../lib/gateway';
 import type { ModelPref, RouterProvider } from '../lib/types';
-import {
-  Banner,
-  CloseButton,
-  DialogFrame,
-  Fold,
-  Input,
-  ListRow,
-  Modal,
-  Text,
-} from '../components/ui';
+import { Banner } from '@/components/ui/alert';
+import { CloseButton } from '@/components/ui/button';
+import { Fold } from '@/components/ui/collapsible';
+import { DialogFrame, Modal } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { ListRow } from '@/components/ui/item';
+import { Text } from '@/components/ui/text';
 import { CheckIcon, SearchIcon } from '../components/icons';
 import {
   ProviderLimitMeters,

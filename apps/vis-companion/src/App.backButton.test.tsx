@@ -22,7 +22,7 @@ vi.mock('@capacitor/app', () => ({
 }));
 
 import { renderApp } from './app-harness';
-import { Modal } from './components/ui';
+import { Modal } from '@/components/ui/dialog';
 import { listSession } from './screens/sessions-screen-harness';
 
 let restore = () => {};

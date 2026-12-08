@@ -57,7 +57,12 @@ import { readArtifactText, TextFrame } from './TextArtifact';
 import { AlertIcon, DotsIcon, MicIcon, PlayIcon } from './icons';
 import { ZipArchive } from './ZipArchive';
 import { ReferenceAttachment } from './ReferenceAttachment';
-import { Chip, DialogHeader, IconButton, ListRow, LoadMore, Text, overlayLayer } from './ui';
+import { IconButton, LoadMore } from '@/components/ui/button';
+import { DialogHeader } from '@/components/ui/dialog';
+import { ListRow } from '@/components/ui/item';
+import { overlayLayer } from '@/components/ui/layers';
+import { Text } from '@/components/ui/text';
+import { Chip } from '@/components/ui/toggle';
 
 /**
  * Two documents produced by the same turn have to stay distinguishable at a

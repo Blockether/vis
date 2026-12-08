@@ -1,6 +1,6 @@
 /**
  * The session navigator's feature vocabulary. These pieces belong to the session list,
- * not to the app-wide control vocabulary in `ui.tsx`.
+ * not to the app-wide control vocabulary in `ui/button.tsx`.
  */
 import {
   forwardRef,
@@ -19,7 +19,8 @@ import { useClock } from '../lib/clock';
 import { shortAge } from '../lib/fleet';
 import type { PullPhase } from '../lib/pull-to-search';
 import { ChevronIcon, LoadingIcon, PlusIcon, ProjectsIcon, SearchIcon } from './icons';
-import { IconButton, overlayLayer } from './ui';
+import { IconButton } from '@/components/ui/button';
+import { overlayLayer } from '@/components/ui/layers';
 
 const HEADER_TYPE = 'text-title';
 

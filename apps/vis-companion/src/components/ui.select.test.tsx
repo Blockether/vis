@@ -5,7 +5,9 @@ import userEvent, { PointerEventsCheckLevel } from '@testing-library/user-event'
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { dismissTopLayer } from '../lib/edge-back';
-import { Button, DialogFrame, Modal, Select } from './ui';
+import { Button } from '@/components/ui/button';
+import { DialogFrame, Modal } from '@/components/ui/dialog';
+import { Select } from '@/components/ui/select';
 
 const choices = [
   { value: 'auto', label: 'Automatic' },

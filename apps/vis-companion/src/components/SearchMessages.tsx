@@ -9,7 +9,8 @@ import { remarkMessageGfm } from '../lib/markdown-trees';
 import type { ForkPoint } from '../lib/types';
 import { searchRanges, searchSegments, searchTerms } from '../lib/search-highlight';
 import { JustifiedProse } from './JustifiedProse';
-import { MetaButton, PROSE, Text } from './ui';
+import { MetaButton } from '@/components/ui/button';
+import { PROSE, Text } from '@/components/ui/text';
 
 const MARK = 'bg-accent/20 px-0.5 font-bold text-white';
 

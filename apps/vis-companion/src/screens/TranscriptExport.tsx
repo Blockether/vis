@@ -13,7 +13,8 @@ import {
 import { TranscriptOutline } from '../components/TranscriptOutline';
 import { SyntaxCodeBlock } from '../components/ChatContent';
 import { ChevronIcon } from '../components/icons';
-import { BAND_EDGE_CLASS, Disclosure, Fold } from '../components/ui';
+import { BAND_EDGE_CLASS } from '@/components/ui/classes';
+import { Disclosure, Fold } from '@/components/ui/collapsible';
 import { councilRequestContent } from '../lib/council-request';
 import type { GatewayClient } from '../lib/gateway';
 import {

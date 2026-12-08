@@ -35,7 +35,8 @@ import {
   SectionHeader,
   sessionStatusTone,
 } from '../../components/SessionNavigator';
-import { Menu, MenuItem, MenuNote, MENU_WIDTH, PANEL_SIZES } from '../../components/Menu';
+import { Menu, MenuItem, MenuNote } from '@/components/ui/menu';
+import { MENU_WIDTH, PANEL_SIZES } from '@/components/ui/menu-sizes';
 import { ScopedSettingsDialog } from '../settings/ScopedSettingsDialog';
 import type { SettingsTarget } from '../../lib/types';
 import {
@@ -51,7 +52,9 @@ import {
   TrashIcon,
   UploadIcon,
 } from '../../components/icons';
-import { Button, Fold, IconButton, Input, LoadMore, TextButton } from '../../components/ui';
+import { Button, IconButton, LoadMore, TextButton } from '@/components/ui/button';
+import { Fold } from '@/components/ui/collapsible';
+import { Input } from '@/components/ui/input';
 import { menuPosition, pointerAnchor, type AnchorBox, type MenuPosition } from '../../lib/anchored-menu';
 import {
   draftMessageKey,

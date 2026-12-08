@@ -37,20 +37,15 @@ import {
   StopIcon,
   TrashIcon,
 } from '../../components/icons';
-import {
-  Banner,
-  Button,
-  Chip,
-  ConfirmRow,
-  Fold,
-  IconButton,
-  Input,
-  ListRow,
-  MetaButton,
-  Select,
-  Switch,
-  Text,
-} from '../../components/ui';
+import { Banner } from '@/components/ui/alert';
+import { Button, IconButton, MetaButton } from '@/components/ui/button';
+import { Fold } from '@/components/ui/collapsible';
+import { Input } from '@/components/ui/input';
+import { ConfirmRow, ListRow } from '@/components/ui/item';
+import { Select } from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
+import { Text } from '@/components/ui/text';
+import { Chip } from '@/components/ui/toggle';
 import {
   AddProviderButton,
   AddProviderPicker,

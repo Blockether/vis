@@ -8,8 +8,10 @@ import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { useCommands } from '../lib/commands';
 import { chordLabel, KEYMAP_VERBS } from '../lib/keymap';
 import { keepKeyboard } from '../lib/keyboard';
-import { Menu, MENU_WIDTH, MenuHeading, MenuNote } from './Menu';
-import { Button, KeyCap, MetaButton } from './ui';
+import { Menu, MenuHeading, MenuNote } from '@/components/ui/menu';
+import { MENU_WIDTH } from '@/components/ui/menu-sizes';
+import { Button, MetaButton } from '@/components/ui/button';
+import { KeyCap } from '@/components/ui/kbd';
 
 // Align the panel with the right edge of the composer.
 function place(chip: Element): MenuPosition | null {

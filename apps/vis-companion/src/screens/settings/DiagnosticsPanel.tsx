@@ -4,7 +4,9 @@ import { APP_BUILD_COMMIT, APP_BUILD_NUMBER } from '../../lib/build-info';
 import { APP_MIN_GATEWAY_PROTOCOL, APP_PROTOCOL, APP_VERSION } from '../../lib/compat';
 import { RETAINED_LOG_POLICY, exportDiagnostics } from '../../lib/diagnostics';
 import { PERF_BUILD, perfActive, reloadWithStoredPerf, setPerfEnabled } from '../../lib/perf';
-import { Banner, Button, Text } from '../../components/ui';
+import { Banner } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Text } from '@/components/ui/text';
 import { SettingsPanel } from './SettingsLayout';
 
 /** Compact reference facts share the app's readable metadata role.

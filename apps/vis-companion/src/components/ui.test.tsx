@@ -6,12 +6,16 @@
 //
 // What a control LOOKS like is not asserted here: look at it in the app. Rules about the SOURCE
 // (the closed vocabulary, corner and shadow rungs, named ways out) are review
-// rules in the header of `ui.tsx`, not tests.
+// rules in the header of `ui/button.tsx`, not tests.
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
-import { ConfirmRow, HoverNote, Input, ToggleGroup, ViewParagraph } from './ui';
+import { ViewParagraph } from './ViewLayout';
+import { Input } from '@/components/ui/input';
+import { ConfirmRow } from '@/components/ui/item';
+import { ToggleGroup } from '@/components/ui/toggle-group';
+import { HoverNote } from '@/components/ui/tooltip';
 import { ProjectStatusCounts } from './SessionNavigator';
 
 // Regression, user report (project status values ran together and only LIVE was

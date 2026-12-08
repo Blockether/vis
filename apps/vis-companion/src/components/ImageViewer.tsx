@@ -23,7 +23,9 @@ import {
   TrimIcon,
 } from './icons';
 import { useFileActions } from './Media';
-import { Button, DialogHeader, IconButton, Spinner } from './ui';
+import { Button, IconButton } from '@/components/ui/button';
+import { DialogHeader } from '@/components/ui/dialog';
+import { Spinner } from '@/components/ui/spinner';
 import { useGalleryStep, type GalleryPicture } from '../lib/gallery';
 import { useStickyOverlay } from '../lib/sticky-overlay';
 

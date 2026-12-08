@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState, type Ref } from 'react';
-import { Button, Spinner } from './ui';
+import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
 import {
   decodeFrame,
   liveScanSupported,

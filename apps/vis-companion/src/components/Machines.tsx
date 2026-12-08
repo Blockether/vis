@@ -28,7 +28,14 @@ import { onWake } from '../lib/wake';
 import { hasHardwarePointer } from '../lib/pointer';
 import { warm } from '../lib/warm';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
-import { Banner, Button, ConfirmRow, CopyChip, Fold, Input, ListRow, Spinner, Text } from './ui';
+import { Banner } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Fold } from '@/components/ui/collapsible';
+import { CopyChip } from '@/components/ui/copy-button';
+import { Input } from '@/components/ui/input';
+import { ConfirmRow, ListRow } from '@/components/ui/item';
+import { Spinner } from '@/components/ui/spinner';
+import { Text } from '@/components/ui/text';
 import {
   AddressIcon,
   ChevronIcon,
@@ -39,7 +46,8 @@ import {
   TrashIcon,
 } from './icons';
 import { SwipeActions, type SwipeAction } from './SwipeActions';
-import { MENU_WIDTH, Menu, MenuHeading, MenuItem } from './Menu';
+import { Menu, MenuHeading, MenuItem } from '@/components/ui/menu';
+import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 
 /**
  * THE MACHINES THIS DEVICE IS PAIRED WITH, AND THE WAY TO ADD ONE — two pieces,

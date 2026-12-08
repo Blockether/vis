@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ProviderResetCredits, ProviderResetOutcome } from '../lib/types';
-import { Button, DialogFrame, Modal } from './ui';
+import { Button } from '@/components/ui/button';
+import { DialogFrame, Modal } from '@/components/ui/dialog';
 
 export interface ProviderLimitResetProps {
   credits?: ProviderResetCredits;

@@ -4,8 +4,9 @@ import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { FastIcon, ReasoningIcon, ThinkingIcon, VerbosityIcon } from './icons';
 import { useCommands } from '../lib/commands';
 import { keepKeyboard } from '../lib/keyboard';
-import { Menu, MENU_WIDTH, MenuItem } from './Menu';
-import { MetaButton } from './ui';
+import { Menu, MenuItem } from '@/components/ui/menu';
+import { MENU_WIDTH } from '@/components/ui/menu-sizes';
+import { MetaButton } from '@/components/ui/button';
 
 type CycleControl = {
   label: string;

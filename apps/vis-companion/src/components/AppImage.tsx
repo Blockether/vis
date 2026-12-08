@@ -19,7 +19,7 @@ import {
 import type { LiveImageNode, LivePicture } from '../lib/live-view';
 import { ExpandableImage } from './ImageViewer';
 import { ImageIcon, SideBySideIcon, SwipeHandleIcon, SwipeIcon } from './icons';
-import { Chip } from './ui';
+import { Chip } from '@/components/ui/toggle';
 
 /** No picture grows past this part of the screen height. */
 const MAX_HEIGHT = '70vh';

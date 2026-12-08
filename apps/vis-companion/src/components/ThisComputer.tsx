@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 import { hasEngineUpdate, type EngineTask, type LocalEngine } from '../lib/local-engine';
-import { Button, MetaButton, Spinner, Text } from './ui';
+import { Button, MetaButton } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
+import { Text } from '@/components/ui/text';
 import { CircleXIcon } from './icons';
 
 const DOING: Record<EngineTask, string> = {

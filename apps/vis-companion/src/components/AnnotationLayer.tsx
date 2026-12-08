@@ -17,7 +17,7 @@ import {
   type Stroke,
 } from '../lib/annotate';
 import { ClearIcon, UndoIcon } from './icons';
-import { IconButton } from './ui';
+import { IconButton } from '@/components/ui/button';
 
 /**
  * A transparent sheet you can draw on, and the tools that drive it.

@@ -1,5 +1,6 @@
 import { PANE_BAR } from '../components/SessionHeader';
-import { SidebarToggle, Text } from '../components/ui';
+import { SidebarToggle } from '@/components/ui/button';
+import { Text } from '@/components/ui/text';
 
 /**
  * What the desk's transcript column holds while no session is open.

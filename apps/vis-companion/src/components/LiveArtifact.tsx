@@ -24,7 +24,9 @@ import { liveRecordFromText, type LiveRecord } from '../lib/live-view';
 import { useStickyOverlay } from '../lib/sticky-overlay';
 import type { IterationAttachment } from '../lib/types';
 import { LiveViewPanel, RunDialog } from './LiveView';
-import { BandLabel, ExecutionAction, ListRow, Text } from './ui';
+import { ExecutionAction } from '@/components/ui/button';
+import { ListRow } from '@/components/ui/item';
+import { BandLabel, Text } from '@/components/ui/text';
 
 /** Under this, the whole record is folded patch by patch — the honest replay. */
 export const LIVE_RECORD_FOLD_LIMIT = 1_000_000;

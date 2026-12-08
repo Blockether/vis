@@ -1,7 +1,8 @@
 import type { Compat } from '../lib/compat';
 import { machineLabel } from '../lib/fleet';
 import type { GatewayConn } from '../lib/types';
-import { BandLabel, Button } from '../components/ui';
+import { Button } from '@/components/ui/button';
+import { BandLabel } from '@/components/ui/text';
 
 interface Props {
   compat: Compat;

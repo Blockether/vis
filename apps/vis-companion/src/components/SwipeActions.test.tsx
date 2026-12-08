@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { SwipeActions } from './SwipeActions';
 import { PencilIcon, StarIcon, TrashIcon } from './icons';
-import { IconButton } from './ui';
+import { IconButton } from '@/components/ui/button';
 
 // Touch keeps its swipe gesture; desktop actions live behind one vertical-dot trigger.
 

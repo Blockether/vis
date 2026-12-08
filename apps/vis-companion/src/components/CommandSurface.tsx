@@ -24,7 +24,9 @@ import {
   type KeymapVerb,
 } from '../lib/keymap';
 import { SearchIcon } from './icons';
-import { DialogFrame, Input, KeyCap, Modal } from './ui';
+import { DialogFrame, Modal } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { KeyCap } from '@/components/ui/kbd';
 
 /** Every command of the palette: the C-x verbs, then the commands without a key. */
 const PALETTE_VERBS: readonly KeymapVerb[] = [...KEYMAP_VERBS, ...PALETTE_ONLY_VERBS];

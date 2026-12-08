@@ -45,7 +45,9 @@ import {
   unregisterFromPush,
 } from '../../lib/relay';
 import { getGatewayNotify } from '../../lib/storage';
-import { Banner, Button, NotifyConnectionSwitch } from '../../components/ui';
+import { Banner } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
 import { SettingsPanel } from './SettingsLayout';
 
 /**
@@ -559,4 +561,74 @@ function gatewayHost(url: string): string {
   } catch {
     return url;
   }
+}
+
+/**
+ * IS THIS DEVICE CONNECTED TO THIS MACHINE — the answer, and the verb that changes
+ * it, in the one control at the end of the panel's own band.
+ *
+ * The notifications panel used to answer an OPERATOR's question instead: it
+ * listed every push token the gateway holds, so one iPhone reinstalled three
+ * times stood in it four times under four masked tokens, and the reader's own
+ * question — am I connected? — survived only as the verb on a button. Reported
+ * as: same device, four entries, and no way to just see whether alerts arrive.
+ *
+ * THE CONTROL IS THE VERB, AND NOTHING ELSE. It used to be `Switch`, whose entire
+ * face is the state it is ALREADY in, standing under two lines that had just said
+ * it: `Not connected`, then `<machine> will not alert this device.`, then a box
+ * reading `OFF` — the same no three times over. Dropping the switch for a verb left
+ * the two lines behind, and they were reported again: the panel is too big, I want
+ * one Connect/Disconnect button there. `Switch` still belongs to a setting this
+ * device owns outright (a feature toggle, an MCP server) where the press IS the new
+ * state; this one is a round trip to a machine that can refuse, and a round trip is
+ * a verb.
+ *
+ * THEN THE MARK BECAME THE SWITCH. Reported over the same panel (paraphrased: make
+ * these buttons circles with icons and put them in the headers, the settings are too
+ * big) the word became a bell in the band's trailing cell; reported again over that
+ * bell (paraphrased: drop the address beside it — notifications are simply on or off,
+ * so that should be a toggle too), the bell became the control every other on/off
+ * setting in this dialog already wears. The round trip did not go away, it is spoken
+ * by the same `isBusy` every gateway-backed toggle here uses: the knob pulses while
+ * the machine is being asked. The sentence survives as the pointer's `title` —
+ * `Connect notifications from <machine>` — and the machine's name rides the switch's
+ * own accessible name, so the band no longer prints an address a reader already read
+ * three rows above.
+ */
+function NotifyConnectionSwitch({
+  machine,
+  isOn,
+  isBusy = false,
+  isChecking = false,
+  disabled = false,
+  onClick,
+}: {
+  /** The paired machine this control speaks for; it names itself in the sentence. */
+  machine: string;
+  isOn: boolean;
+  isBusy?: boolean;
+  /** Before the first answer lands, what this device is registered for is unknown. */
+  isChecking?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  const isWaiting = isBusy || isChecking;
+  // The pointer gets the whole sentence, because a switch says WHICH WAY it will go
+  // and not what that means; a screen reader gets the setting's name and its state
+  // from the control itself.
+  const action = isChecking
+    ? `Asking ${machine} whether this device is registered`
+    : isOn
+      ? `Disconnect notifications from ${machine}`
+      : `Connect notifications from ${machine}`;
+  return (
+    <Switch
+      label={`Notifications from ${machine}`}
+      isOn={isOn}
+      isBusy={isWaiting}
+      title={action}
+      disabled={disabled}
+      onClick={onClick}
+    />
+  );
 }

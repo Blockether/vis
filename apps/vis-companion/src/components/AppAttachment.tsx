@@ -41,7 +41,13 @@ import { ReviewMemoryContext, ReviewPrefsContext, useReviewScroll, useVisitState
 import { LiveViewPanel, RunDialog } from './LiveView';
 import { AppBandMenu, AppLogPanel } from './AppLog';
 import { AppIcon, ChevronIcon } from './icons';
-import { BandButton, BandSlotContext, DialogFrame, DialogHeader, ExecutionAction, KeyCap, ListRow, Modal, PaneHeader, Text, closeWith } from './ui';
+import { BandSlotContext } from '@/components/ui/band-slot';
+import { BandButton, ExecutionAction } from '@/components/ui/button';
+import { DialogFrame, DialogHeader, Modal, PaneHeader } from '@/components/ui/dialog';
+import { ListRow } from '@/components/ui/item';
+import { KeyCap } from '@/components/ui/kbd';
+import { closeWith } from '@/components/ui/layers';
+import { Text } from '@/components/ui/text';
 
 /** The open apps of the session, with their surfaces, for the rows of the transcript. */
 export const SessionAppViewsContext = createContext<readonly LiveViewModel[]>([]);

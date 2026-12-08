@@ -5,7 +5,7 @@ import { homeifyPath } from '../lib/path';
 import type { Notices } from '../lib/use-notices';
 import { useOpenPath } from '../lib/open-path';
 import { fileUrlLink, linkedText, type OpenPath } from './linked-text';
-import { Toast } from './ui';
+import { Toast } from '@/components/ui/toast';
 
 /**
  * The text of a notice. Each bare URL is a link. The path of a kept file is a link too: a

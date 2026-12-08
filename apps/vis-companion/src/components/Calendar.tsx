@@ -14,7 +14,8 @@ import { createPortal } from 'react-dom';
 
 import { useBackLayer } from '../lib/edge-back';
 import { CalendarIcon, ChevronIcon, DotIcon } from './icons';
-import { Button, useAnchoredLayer } from './ui';
+import { Button } from '@/components/ui/button';
+import { useAnchoredLayer } from '@/components/ui/use-anchored-layer';
 
 const DAY_MS = 86_400_000;
 

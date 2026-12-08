@@ -8,7 +8,8 @@ import { useClock } from '../lib/clock';
 import { appStateWord, canOpenApp } from '../lib/app-view';
 import { isIosNativeApp } from '../lib/host';
 import { markSessionId } from '../lib/session-id';
-import { Menu, MenuItem, MENU_WIDTH } from './Menu';
+import { Menu, MenuItem } from '@/components/ui/menu';
+import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import {
   AlertIcon,
   AppIcon,
@@ -22,7 +23,8 @@ import {
   SettingsIcon,
   ZenIcon,
 } from './icons';
-import { BAND_EDGE_CLASS, IconButton, SidebarToggle } from './ui';
+import { IconButton, SidebarToggle } from '@/components/ui/button';
+import { BAND_EDGE_CLASS } from '@/components/ui/classes';
 
 const GOAL_STATUS = Object.fromEntries(
   gatewaySchema.$defs.session_goal.properties.status.oneOf.map(({ const: status, title }) => [

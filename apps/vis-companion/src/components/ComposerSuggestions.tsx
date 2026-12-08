@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 
 import type { FileSuggestion, SlashCommand } from '../lib/types';
-import { OptionRow } from './ui';
+import { OptionRow } from '@/components/ui/item';
 
 type FileSuggestions = {
   kind: 'files';

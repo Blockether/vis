@@ -3,7 +3,8 @@ import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
-import { Button, ComposerButton, Modal } from './ui';
+import { Button, ComposerButton } from '@/components/ui/button';
+import { Modal } from '@/components/ui/dialog';
 import { renderSessionScreen } from '../screens/session-screen-harness';
 
 /**

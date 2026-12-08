@@ -13,17 +13,12 @@ import { humanMs, legacyQuotaValue, providerQuotaMark } from './provider-limits'
 import { clientAuthFlow, watchAuth, type AuthWatch } from '../lib/oauth';
 import { openExternalUrl } from '../lib/desktop';
 import { useClock } from '../lib/clock';
-import {
-  Banner,
-  Button,
-  ConfirmRow,
-  Fold,
-  IconButton,
-  Input,
-  ListRow,
-  MetaButton,
-  Text,
-} from './ui';
+import { Banner } from '@/components/ui/alert';
+import { Button, IconButton, MetaButton } from '@/components/ui/button';
+import { Fold } from '@/components/ui/collapsible';
+import { Input } from '@/components/ui/input';
+import { ConfirmRow, ListRow } from '@/components/ui/item';
+import { Text } from '@/components/ui/text';
 import {
   AccountKeyIcon,
   ChevronIcon,
@@ -39,7 +34,8 @@ import {
   ThinkingIcon,
   TrashIcon,
 } from './icons';
-import { MENU_WIDTH, Menu, MenuHeading, MenuItem } from './Menu';
+import { Menu, MenuHeading, MenuItem } from '@/components/ui/menu';
+import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import { SwipeActions, type SwipeAction } from './SwipeActions';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 

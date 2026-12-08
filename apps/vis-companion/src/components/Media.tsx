@@ -49,7 +49,10 @@ import {
   PlayIcon,
   ShareIcon,
 } from './icons';
-import { BandButton, Disclosure, Fold, IconButton, PROSE, Spinner } from './ui';
+import { BandButton, IconButton } from '@/components/ui/button';
+import { Disclosure, Fold } from '@/components/ui/collapsible';
+import { Spinner } from '@/components/ui/spinner';
+import { PROSE } from '@/components/ui/text';
 
 /**
  * ONE picture on its own plate: the reserved frame from `lib/media-frame` with

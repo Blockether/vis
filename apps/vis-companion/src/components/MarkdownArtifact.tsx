@@ -4,7 +4,7 @@ import { diffHeaderAnchors, diffHeaderPath } from '../lib/diff';
 import { useOpenPath } from '../lib/open-path';
 import { Markdown } from './ChatContent';
 import { readArtifactText } from './TextArtifact';
-import { Text } from './ui';
+import { Text } from '@/components/ui/text';
 
 export type DocumentChrome = (parts: {
   actions: ReactNode;

@@ -17,31 +17,26 @@ import {
 import { createPortal } from 'react-dom';
 import { useSessionActive } from '../lib/session-active';
 import { useClock } from '../lib/clock';
+import { viewFlexChildClass } from '../lib/view-layout';
 import {
-  BandLabel,
-  Button,
-  Chip,
-  ChoiceRow,
-  CopyChip,
-  BandSlotContext,
-  DialogFrame,
-  Disclosure,
-  Fold,
-  ExecutionAction,
-  Input,
-  ListRow,
-  Modal,
-  KeyCap,
-  Spinner,
-  TextButton,
-  ViewHeading,
   ViewCollapsible,
   ViewFlex,
-  viewFlexChildClass,
   ViewGrid,
-  ViewSection,
+  ViewHeading,
   ViewParagraph,
-} from './ui';
+  ViewSection,
+} from './ViewLayout';
+import { BandSlotContext } from '@/components/ui/band-slot';
+import { Button, ExecutionAction, TextButton } from '@/components/ui/button';
+import { Disclosure, Fold } from '@/components/ui/collapsible';
+import { CopyChip } from '@/components/ui/copy-button';
+import { DialogFrame, Modal } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { ChoiceRow, ListRow } from '@/components/ui/item';
+import { KeyCap } from '@/components/ui/kbd';
+import { Spinner } from '@/components/ui/spinner';
+import { BandLabel } from '@/components/ui/text';
+import { Chip } from '@/components/ui/toggle';
 import { InlineMarkdown } from './ChatContent';
 import { HumanInputFieldRow } from './HumanInputPrompt';
 import { AppCommandMenu, DiffNodeView, ThreadNodeView, type AppNodeActions } from './AppNodes';

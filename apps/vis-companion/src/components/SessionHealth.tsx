@@ -1,7 +1,8 @@
 import { useId, useState } from 'react';
 import { humanizeCount } from '../lib/usage';
 import type { SessionHealthData } from '../lib/types';
-import { Disclosure, Fold, Text } from './ui';
+import { Disclosure, Fold } from '@/components/ui/collapsible';
+import { Text } from '@/components/ui/text';
 
 /** Context pressure, prompt provenance and filesystem access in session metrics. */
 export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {

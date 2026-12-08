@@ -1,7 +1,8 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 
 import { recordDiagnostic } from '../lib/diagnostics';
-import { Button, Text } from './ui';
+import { Button } from '@/components/ui/button';
+import { Text } from '@/components/ui/text';
 
 /** The deterministic recovery surface; the boundary only supplies the caught message. */
 export function ErrorFallback({ message, onReload }: { message: string; onReload: () => void }) {

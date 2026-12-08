@@ -1,6 +1,10 @@
 import { useContext, useId, useState, type ReactNode } from 'react';
 import { RefreshIcon } from '../../components/icons';
-import { Banner, Button, CompactText, Disclosure, Fold, IconButton, Text } from '../../components/ui';
+import { Banner } from '@/components/ui/alert';
+import { Button, IconButton } from '@/components/ui/button';
+import { Disclosure, Fold } from '@/components/ui/collapsible';
+import { Text } from '@/components/ui/text';
+import { CompactText } from '@/components/ui/text-context';
 import { GatewayError, type GatewayClient } from '../../lib/gateway';
 import { OpenScopedSettings } from '../../lib/open-settings';
 import type {

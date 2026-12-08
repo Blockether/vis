@@ -1,16 +1,11 @@
 import { useState, type ReactNode } from 'react';
 import { DateTimeField } from '../components/Calendar';
-import {
-  Banner,
-  Button,
-  Checkbox,
-  ChoiceCell,
-  CloseButton,
-  ConfirmRow,
-  IconButton,
-  Input,
-  Select,
-} from '../components/ui';
+import { Banner } from '@/components/ui/alert';
+import { Button, CloseButton, IconButton } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { ChoiceCell, ConfirmRow } from '@/components/ui/item';
+import { Select } from '@/components/ui/select';
 import { TrashIcon } from '../components/icons';
 import { FormLabel } from './settings/SettingsLayout';
 import {

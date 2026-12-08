@@ -13,7 +13,8 @@ import {
 import type { IterationAttachment } from '../lib/types';
 import { OverlayScreen } from './DocArtifact';
 import { FullScreenIcon } from './icons';
-import { ListRow, TextButton } from './ui';
+import { TextButton } from '@/components/ui/button';
+import { ListRow } from '@/components/ui/item';
 
 /** The tallest that an inline view can make itself. */
 const INLINE_MAX_HEIGHT = 720;

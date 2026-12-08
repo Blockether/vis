@@ -8,7 +8,15 @@ import {
 } from '../lib/board';
 import type { LiveBoardNode } from '../lib/live-view';
 import { Markdown } from './ChatContent';
-import { Banner, Button, Checkbox, CommitInput, DialogFrame, Field, IconButton, Input, MetaButton, Modal, Select, SurfaceButton, Text, TextArea } from './ui';
+import { Banner } from '@/components/ui/alert';
+import { Button, IconButton, MetaButton, SurfaceButton } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { DialogFrame, Modal } from '@/components/ui/dialog';
+import { Field } from '@/components/ui/field';
+import { CommitInput, Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
+import { Text } from '@/components/ui/text';
+import { TextArea } from '@/components/ui/textarea';
 
 const KIND_MARK = {
   task: [CheckSquare, 'text-link'], story: [Layers, 'text-ok-ink'], bug: [Bug, 'text-err-ink'],

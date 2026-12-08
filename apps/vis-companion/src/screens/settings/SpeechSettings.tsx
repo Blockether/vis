@@ -27,18 +27,13 @@ import {
   type DeviceVoice,
 } from '../../lib/speech-voices';
 import { onWake } from '../../lib/wake';
-import {
-  Banner,
-  Button,
-  ChoiceCell,
-  ConfirmRow,
-  Fold,
-  Input,
-  SettingsChoiceDisclosure,
-  SettingsChoiceGroup,
-  SettingsDisclosure,
-  Text,
-} from '../../components/ui';
+import { SettingsChoiceDisclosure, SettingsChoiceGroup, SettingsDisclosure } from './SettingsSection';
+import { Banner } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Fold } from '@/components/ui/collapsible';
+import { Input } from '@/components/ui/input';
+import { ChoiceCell, ConfirmRow } from '@/components/ui/item';
+import { Text } from '@/components/ui/text';
 import { SwipeActions } from '../../components/SwipeActions';
 import { FormLabel, SettingsPanel } from './SettingsLayout';
 

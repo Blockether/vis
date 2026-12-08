@@ -1,5 +1,5 @@
 import { CloseIcon, MicIcon } from './icons';
-import { Button } from './ui';
+import { Button } from '@/components/ui/button';
 import { liveVoiceStatus } from '../lib/live-voice';
 import type { LiveVoiceOwner } from '../lib/live-voice-owner';
 

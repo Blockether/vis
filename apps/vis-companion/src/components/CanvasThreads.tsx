@@ -13,7 +13,7 @@ import viewSchema from '../../../../contract/schema/view.json';
 import type { LiveCanvasCard, LiveCanvasNode, LiveMessage, LiveThread } from '../lib/live-view';
 import { ActionStatus, DraftEditor, type AppNodeActions } from './AppNodes';
 import { AppIcon, CheckIcon, PencilIcon, PlusIcon, TrashIcon } from './icons';
-import { Button, CloseButton, IconButton } from './ui';
+import { Button, CloseButton, IconButton } from '@/components/ui/button';
 
 const draftLimit = viewSchema.$defs.component.oneOf
   .find((branch) => branch.properties.type?.const === 'canvas')

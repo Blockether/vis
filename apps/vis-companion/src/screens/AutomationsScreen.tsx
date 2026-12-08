@@ -18,7 +18,11 @@ import {
   type AutomationSecret,
   type AutomationSecretKind,
 } from '../lib/automations';
-import { Banner, Button, ConfirmRow, CopyChip, IconButton, ListRow, MetaButton, Text } from '../components/ui';
+import { Banner } from '@/components/ui/alert';
+import { Button, IconButton, MetaButton } from '@/components/ui/button';
+import { CopyChip } from '@/components/ui/copy-button';
+import { ConfirmRow, ListRow } from '@/components/ui/item';
+import { Text } from '@/components/ui/text';
 import {
   AutomationsIcon,
   ChevronIcon,

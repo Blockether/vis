@@ -2,10 +2,10 @@
 import { render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { Menu } from './Menu';
+import { Menu } from './menu';
 
 const keyboard = vi.hoisted(() => ({ inset: 0 }));
-vi.mock('../lib/viewport', () => ({ useKeyboardInset: () => keyboard.inset }));
+vi.mock('../../lib/viewport', () => ({ useKeyboardInset: () => keyboard.inset }));
 
 const height = window.innerHeight;
 beforeEach(() => {

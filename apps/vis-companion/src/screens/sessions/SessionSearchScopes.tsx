@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
-import { Select, Text } from '../../components/ui';
+import { Select } from '@/components/ui/select';
+import { Text } from '@/components/ui/text';
 import { SessionRow } from '../../components/SessionList';
 import { EMPTY_DRAFT_MESSAGE, draftMessageKey } from '../../lib/draft-messages';
 import { machineKey, machineLabel, projectLabel, sessionRowKey } from '../../lib/fleet';

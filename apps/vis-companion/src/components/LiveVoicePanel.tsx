@@ -12,8 +12,10 @@ import {
   SpeakerIcon,
   StopIcon,
 } from './icons';
-import { Menu, MenuItem, MENU_WIDTH } from './Menu';
-import { Button, Checkbox, IconButton } from './ui';
+import { Menu, MenuItem } from '@/components/ui/menu';
+import { MENU_WIDTH } from '@/components/ui/menu-sizes';
+import { Button, IconButton } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import {
   createLiveVoiceAudio,

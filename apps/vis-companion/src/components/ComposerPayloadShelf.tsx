@@ -7,7 +7,7 @@ import type { ComposerPaste } from '../lib/paste';
 import { MicIcon } from './icons';
 import { ExpandableImage } from './ImageViewer';
 import { ClipVideo } from './Media';
-import { CloseButton, TextButton } from './ui';
+import { CloseButton, TextButton } from '@/components/ui/button';
 
 export type ComposerPayloadCommands = {
   editPaste: (id: number) => void;

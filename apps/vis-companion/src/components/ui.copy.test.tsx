@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { CopyChip } from './ui';
+import { CopyChip } from '@/components/ui/copy-button';
 
 afterEach(() => {
   cleanup();

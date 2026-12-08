@@ -23,8 +23,11 @@
  * that slides up from the bottom.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
-import { Button, Chip, Spinner, Text } from './ui';
-import { AnchoredPanel, MenuHeading, MenuItem, MenuNote } from './Menu';
+import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
+import { Text } from '@/components/ui/text';
+import { Chip } from '@/components/ui/toggle';
+import { AnchoredPanel, MenuHeading, MenuItem, MenuNote } from '@/components/ui/menu';
 import type { MenuPosition } from '../lib/anchored-menu';
 import { FolderPlusIcon, ProjectsIcon, SearchIcon } from './icons';
 import type { GatewayClient } from '../lib/gateway';

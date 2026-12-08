@@ -14,7 +14,8 @@ import {
 } from '../lib/session-export';
 import type { Notices } from '../lib/use-notices';
 import { DownloadIcon, ShareIcon } from './icons';
-import { MENU_WIDTH, Menu, MenuHeading, MenuItem } from './Menu';
+import { Menu, MenuHeading, MenuItem } from '@/components/ui/menu';
+import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 
 /** What each way to keep an export does, as the hint of its row. */
 const WAY_HINTS: Record<ExportWay, string> = {

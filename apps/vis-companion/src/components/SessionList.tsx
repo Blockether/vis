@@ -9,7 +9,10 @@ import {
   type ReactNode,
 } from 'react';
 
-import { Banner, ConfirmRow, Fold, LIST_EDGE } from './ui';
+import { Banner } from '@/components/ui/alert';
+import { Fold } from '@/components/ui/collapsible';
+import { ConfirmRow } from '@/components/ui/item';
+import { LIST_EDGE } from '@/components/ui/text';
 import { SessionHealth } from './SessionHealth';
 import {
   EditableNameField,

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useContext, useEffect, useState } from 'react';
-import { IconButton } from '../../components/ui';
+import { IconButton } from '@/components/ui/button';
 import { MinusIcon, PlusIcon } from '../../components/icons';
 import type { AutomationsClient, AutomationsForm } from '../AutomationsScreen';
 import { SettingsBandsOpen, SettingsPanel } from './SettingsLayout';

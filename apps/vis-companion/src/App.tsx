@@ -83,7 +83,7 @@ import { discardSharedFiles } from './lib/share-files';
 import { connectWebLaunch, type WebLaunch } from './lib/web-launch';
 import { paintThemePref } from './lib/theme';
 import { getThemePref } from './lib/storage';
-import { IconButton, IconLink } from './components/ui';
+import { IconButton, IconLink } from '@/components/ui/button';
 import { BrandLogo } from './components/BrandLogo';
 import { useBrand, VIS_NAME } from './lib/brand';
 import { appIconName } from './lib/view';

@@ -6,7 +6,11 @@ import type { FileMedia, TranscriptionSegment, WorkspaceFile } from '../lib/type
 import { ArrowOutIcon } from './icons';
 import { ImageViewer } from './ImageViewer';
 import { MediaRecording, mediaMeta, RecordingPlayer } from './Media';
-import { BandButton, Banner, DialogFrame, Modal, Spinner, Text } from './ui';
+import { Banner } from '@/components/ui/alert';
+import { BandButton } from '@/components/ui/button';
+import { DialogFrame, Modal } from '@/components/ui/dialog';
+import { Spinner } from '@/components/ui/spinner';
+import { Text } from '@/components/ui/text';
 
 /**
  * The bytes of a base64 string. A picture can be several MiB, so this fills one

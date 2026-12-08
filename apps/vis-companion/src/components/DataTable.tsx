@@ -1,7 +1,8 @@
 import { memo, useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useFitRows, type ListGeometry } from '../lib/fit-rows';
 import { CheckIcon, SortIcon } from './icons';
-import { Button, Select } from './ui';
+import { Button } from '@/components/ui/button';
+import { Select } from '@/components/ui/select';
 
 // A CSV/TSV artifact is DATA, not a picture. `attach` emits it as a
 // ````vis-table` fence and BOTH surfaces paint it as a real grid: the TUI through

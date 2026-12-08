@@ -1,5 +1,6 @@
 import { useContext, useState } from 'react';
-import { IconButton, Text } from '../../components/ui';
+import { IconButton } from '@/components/ui/button';
+import { Text } from '@/components/ui/text';
 import { PlusIcon, StarIcon, TrashIcon } from '../../components/icons';
 import type { ModelPref, SettingValue, Toggle } from '../../lib/types';
 import { ProviderRouterDialog } from '../RouterScreen';

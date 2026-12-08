@@ -12,7 +12,8 @@ import {
   type PerfReport,
 } from '../lib/perf';
 import { DotIcon, MinusIcon } from './icons';
-import { Banner, Button } from './ui';
+import { Banner } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
 
 const REFRESH_MS = 2_000;
 /** Samples kept for the trend lines: three minutes at the default refresh. */

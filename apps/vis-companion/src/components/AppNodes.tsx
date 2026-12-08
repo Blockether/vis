@@ -72,7 +72,11 @@ import { DiffSearch, useDiffSearch } from './AppDiffSearch';
 import { ImageNodeView } from './AppImage';
 import { MediaNodeView } from './AppMedia';
 import { ariaShortcut } from '../lib/app-shortcuts';
-import { BandSlotContext, Button, CopyChip, DropdownMenu, Fold, type DropdownItem } from './ui';
+import { BandSlotContext } from '@/components/ui/band-slot';
+import { Button } from '@/components/ui/button';
+import { Fold } from '@/components/ui/collapsible';
+import { CopyChip } from '@/components/ui/copy-button';
+import { DropdownMenu, type DropdownItem } from '@/components/ui/dropdown-menu';
 import { useReviewPref, useReviewState } from '../lib/review-memory';
 import { CODE_DEFAULT_CLASS, highlightSegments, languageOfPath, type SyntaxSegment } from '../lib/syntax';
 

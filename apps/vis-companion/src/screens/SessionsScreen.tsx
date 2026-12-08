@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Banner, LoadMore, overlayLayer, Text } from '../components/ui';
+import { Banner } from '@/components/ui/alert';
+import { LoadMore } from '@/components/ui/button';
+import { overlayLayer } from '@/components/ui/layers';
+import { Text } from '@/components/ui/text';
 import { NoticeToast } from '../components/NoticeToast';
 import { useSessionExport } from '../components/SessionExportMenu';
 import { useSessionImport } from '../components/SessionImport';
@@ -30,7 +33,7 @@ import {
   type ProjectGroupReading,
   type SessionRowsContext,
 } from './sessions/SessionProjectGroups';
-import { PANEL_SIZES } from '../components/Menu';
+import { PANEL_SIZES } from '@/components/ui/menu-sizes';
 import {
   GatewayClient,
   onTurnSending,

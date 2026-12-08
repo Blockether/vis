@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppActionResult } from '../lib/app-actions';
 import type { LiveDiffNode } from '../lib/live-view';
 import { DiffNodeView, DraftEditor, type AppNodeActions } from './AppNodes';
-import { BandSlotContext } from './ui';
+import { BandSlotContext } from '@/components/ui/band-slot';
 
 afterEach(cleanup);
 

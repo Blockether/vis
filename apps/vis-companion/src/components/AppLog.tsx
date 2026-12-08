@@ -18,8 +18,12 @@ import {
 import type { LiveLogEntry, LiveLogLevel } from '../lib/live-view';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { ChevronIcon, FullScreenIcon, LogIcon, MoreIcon } from './icons';
-import { Menu, MenuItem, MENU_WIDTH } from './Menu';
-import { BandButton, Chip, CopyChip, Fold } from './ui';
+import { Menu, MenuItem } from '@/components/ui/menu';
+import { MENU_WIDTH } from '@/components/ui/menu-sizes';
+import { BandButton } from '@/components/ui/button';
+import { Fold } from '@/components/ui/collapsible';
+import { CopyChip } from '@/components/ui/copy-button';
+import { Chip } from '@/components/ui/toggle';
 
 /** The ink of each level: errors and warnings stand out, debug steps back. */
 const LEVEL_INK: Record<LiveLogLevel, string> = {

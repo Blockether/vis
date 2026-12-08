@@ -6,7 +6,7 @@ import { useCommands } from '../lib/commands';
 import type { QueuedTurn, QueuePausedInfo } from '../lib/types';
 import { MOTION_KEY, useListMotion } from '../lib/list-motion';
 import { ChevronIcon, PencilIcon, SendIcon, TrashIcon } from './icons';
-import { Button, IconButton, MetaButton } from './ui';
+import { Button, IconButton, MetaButton } from '@/components/ui/button';
 
 type QueuedTurnsTrayProps = {
   client: GatewayClient;

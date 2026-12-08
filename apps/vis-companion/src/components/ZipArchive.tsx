@@ -18,7 +18,9 @@ import { DataTable, parseCsv } from './DataTable';
 import { ChevronIcon } from './icons';
 import { MediaShareButton } from './Media';
 import { TextBody } from './TextArtifact';
-import { Fold, ListRow, Text } from './ui';
+import { Fold } from '@/components/ui/collapsible';
+import { ListRow } from '@/components/ui/item';
+import { Text } from '@/components/ui/text';
 
 const TEXT_EXTENSIONS = new Set([
   'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'jsonl', 'ndjson', 'log', 'xml', 'html', 'htm',

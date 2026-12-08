@@ -19,7 +19,8 @@ import { axisLabel, axisMarks, formatDuration as formatAgentTime } from '../lib/
 export { axisMarks, formatAgentTime };
 import { Markdown } from './ChatContent';
 import { ChevronIcon, MARK_NUDGE, TimelineIcon } from './icons';
-import { Fold, HoverNote } from './ui';
+import { Fold } from '@/components/ui/collapsible';
+import { HoverNote } from '@/components/ui/tooltip';
 
 /** The roles of the agents contract, in its order. A role is a label: it sets no limit. */
 export const ROLES: readonly { const: string; title: string }[] = agentsSchema.$defs.role.oneOf;

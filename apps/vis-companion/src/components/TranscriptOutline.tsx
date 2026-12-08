@@ -53,7 +53,7 @@ import {
   type PreviewAnchor,
 } from '../lib/transcript-outline';
 import { JustifiedProse } from './JustifiedProse';
-import { Spinner } from './ui';
+import { Spinner } from '@/components/ui/spinner';
 
 /** An estimate of the height of one row, used only until the open card is measured. */
 const ROW_ESTIMATE = 36;

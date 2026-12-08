@@ -3,7 +3,10 @@ import { BadgeRow, CompareGrid, NumberedCode, StepsRows, TallyBar } from './View
 import { ToneMark } from './ViewTone';
 import { TONE_WORD } from '../lib/view-ink';
 import { InlineMarkdown, Markdown, SyntaxCodeBlock } from './ChatContent';
-import { BandLabel, BandTally, CopyChip, Disclosure, Fold, LoadMore } from './ui';
+import { LoadMore } from '@/components/ui/button';
+import { Disclosure, Fold } from '@/components/ui/collapsible';
+import { CopyChip } from '@/components/ui/copy-button';
+import { BandLabel, BandTally } from '@/components/ui/text';
 import type {
   ActivityDiffEvidence,
   ActivityProjection,

@@ -1,6 +1,8 @@
 import { Children, createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
-import { Fold, SettingsHeader, Text } from '../../components/ui';
+import { SettingsHeader } from './SettingsSection';
+import { Fold } from '@/components/ui/collapsible';
+import { Text } from '@/components/ui/text';
 
 export function FormLabel({
   label,

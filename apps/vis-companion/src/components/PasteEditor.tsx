@@ -3,7 +3,8 @@ import { useState } from 'react';
 import { keepKeyboard } from '../lib/keyboard';
 import { pasteSummary, type ComposerPaste } from '../lib/paste';
 import { useSafeBottomStyle } from '../lib/viewport';
-import { Button, DialogHeader } from './ui';
+import { Button } from '@/components/ui/button';
+import { DialogHeader } from '@/components/ui/dialog';
 
 export function PasteEditor({
   paste,

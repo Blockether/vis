@@ -22,7 +22,11 @@ import { PdfReader } from './PdfArtifact';
 import { TextFrame } from './TextArtifact';
 import { ChevronIcon } from './icons';
 import { useFileActions } from './Media';
-import { BandButton, DialogHeader, ListRow, Text, overlayLayer } from './ui';
+import { BandButton } from '@/components/ui/button';
+import { DialogHeader } from '@/components/ui/dialog';
+import { ListRow } from '@/components/ui/item';
+import { overlayLayer } from '@/components/ui/layers';
+import { Text } from '@/components/ui/text';
 import { useStickyOverlay } from '../lib/sticky-overlay';
 import { useBackLayer } from '../lib/edge-back';
 

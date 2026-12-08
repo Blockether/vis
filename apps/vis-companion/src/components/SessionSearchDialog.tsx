@@ -1,6 +1,8 @@
 import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { SearchIcon } from './icons';
-import { CloseButton, DialogFrame, Input, Modal } from './ui';
+import { CloseButton } from '@/components/ui/button';
+import { DialogFrame, Modal } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
 
 /**
  * THE SESSION SEARCH IS A DIALOG OF ITS OWN.

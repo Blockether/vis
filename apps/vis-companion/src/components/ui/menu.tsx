@@ -12,41 +12,24 @@
  * in the app could have produced. The same glyph, one line apart in the same
  * list, meant two different things — so `⋯` stopped being a promise.
  *
- * The width lives here too: an anchored popover is placed from its own width
+ * The width lives in `menu-sizes.ts`: an anchored popover is placed from its own width
  * BEFORE it has ever been measured, so the number and the class it paints itself
  * at have to travel together.
  */
+
 import { useRef, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-
-import { EDGE_MARGIN, type MenuPosition } from '../lib/anchored-menu';
-import { useBackLayer } from '../lib/edge-back';
-import { useKeyboardInset } from '../lib/viewport';
-import { ChevronIcon } from './icons';
-import { CloseButton } from './ui';
-
-/**
- * The two widths an anchored panel comes in, each paired with the class that paints
- * it. An anchored popover is PLACED from its own width before it has ever been
- * measured, so the number and the class have to travel together or they drift — and
- * a drifted pair is a menu that right-aligns to nothing. The class clamps itself to
- * the screen — `24px` is twice the margin the placement keeps — because a phone is
- * narrower than the browse panel is wide.
- */
-export const PANEL_SIZES = {
-  /** A list of verbs. */
-  menu: { width: 320, className: 'w-[min(20rem,calc(100vw-24px))]' },
-  /** A list of folders, which need room for a name and a hint on one line. */
-  browse: { width: 384, className: 'w-[min(24rem,calc(100vw-24px))]' },
-} as const;
+import { EDGE_MARGIN, type MenuPosition } from '../../lib/anchored-menu';
+import { useBackLayer } from '../../lib/edge-back';
+import { useKeyboardInset } from '../../lib/viewport';
+import { ChevronIcon } from '../icons';
+import { CloseButton } from './button';
+import { PANEL_SIZES } from './menu-sizes';
 
 export type PanelSize = keyof typeof PANEL_SIZES;
 
 /** The clearance needed to keep a field and its action usable beside the trigger. */
 const MIN_KEYBOARD_ROOM = 80;
-
-/** The width in px the panel paints where the screen has room for it. */
-export const MENU_WIDTH = PANEL_SIZES.menu.width;
 
 /**
  * THE PANEL, and every layer this app anchors to a control is it.
@@ -148,8 +131,11 @@ const BAND = 'px-3 py-2 font-mono text-chip font-bold uppercase tracking-[0.08em
  * belongs to the heading's verb, not to the whole strip behind it.
  */
 const LOUD = 'border-b border-edge-strong bg-dialog-title text-dialog-title-foreground';
+
 const QUIET = 'border-b border-edge-strong bg-panel-2 text-dialog-hint';
+
 const ACCENT = 'border-b border-accent bg-accent text-accent-foreground';
+
 // Use the row text size for the accent band.
 const ACCENT_BAND = 'px-3 py-2 font-mono text-ui font-bold';
 

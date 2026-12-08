@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { canvasPngBlob } from '../lib/image-file';
-import { CopyChip } from './ui';
+import { CopyChip } from '@/components/ui/copy-button';
 
 // A `mermaid` fence is a PICTURE, and both surfaces paint it as one: the TUI
 // ranks and draws the flowchart with box-drawing glyphs,

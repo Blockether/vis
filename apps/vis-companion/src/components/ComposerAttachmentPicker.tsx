@@ -4,8 +4,8 @@ import { useRef, useState, type ChangeEvent } from 'react';
 import { useCommands } from '../lib/commands';
 import { keepKeyboard } from '../lib/keyboard';
 import { CameraIcon, ClipIcon, ImageIcon, PlusIcon } from './icons';
-import { MenuItem } from './Menu';
-import { ComposerButton } from './ui';
+import { MenuItem } from '@/components/ui/menu';
+import { ComposerButton } from '@/components/ui/button';
 
 export type ComposerAttachmentSource = 'camera' | 'media' | 'files';
 

@@ -12,6 +12,7 @@ Only what the code does not tell you.
 - The terminal client talks to the gateway over HTTP and SSE only. It links no gateway crate.
 - `vis-core` and `vis-contract` get sockets, files, clocks and processes from `vis-gateway` via ports.
 - The Companion relay keeps no device tokens and takes no OAuth callbacks.
+- Companion control -> `apps/vis-companion/src/components/ui/` (shadcn/ui style, one family per file).
 - Runtimes, `vis-jail` and the SDK live in their own repos, pinned in `contract/engine/runtimes.lock`.
   Runtime-specific text stays in the runtime. Finish a sibling repo change there, then bump the pin.
 - A new dependency needs a row in `docs/deps/<crate>.md`: why, and what it costs in size.

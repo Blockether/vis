@@ -12,8 +12,9 @@ import {
 import { flushSync } from 'react-dom';
 import { ICON_END, LIST_EDGE_END } from './SessionNavigator';
 import { DotsIcon } from './icons';
-import { IconButton } from './ui';
-import { Menu, MenuItem, MENU_WIDTH } from './Menu';
+import { IconButton } from '@/components/ui/button';
+import { Menu, MenuItem } from '@/components/ui/menu';
+import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import {
   menuPosition,
   pointerAnchor,

@@ -91,20 +91,17 @@ import {
 import { ReferenceAttachment } from './ReferenceAttachment';
 import { captionsFor, parseSubtitles, subtitleSegments } from '../lib/subtitles';
 import {
-  BandLabel,
-  BandTally,
-  CopyChip,
-  Disclosure,
-  Fold,
   Button,
   IconButton,
-  ListRow,
   LoadMore,
   MetaButton,
-  PROSE,
-  Spinner,
   TextButton,
-} from './ui';
+} from '@/components/ui/button';
+import { Disclosure, Fold } from '@/components/ui/collapsible';
+import { CopyChip } from '@/components/ui/copy-button';
+import { ListRow } from '@/components/ui/item';
+import { Spinner } from '@/components/ui/spinner';
+import { BandLabel, BandTally, PROSE } from '@/components/ui/text';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import { councilMarkdown } from '../lib/council-markdown';

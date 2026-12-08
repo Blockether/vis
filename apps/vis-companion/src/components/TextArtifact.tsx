@@ -3,7 +3,7 @@ import { isMarkdownMedia, isSubtitleMedia } from '../lib/artifacts';
 import { parseSubtitles, type SubtitleCue } from '../lib/subtitles';
 import { Markdown } from './ChatContent';
 import { clockTime } from './Media';
-import { Text } from './ui';
+import { Text } from '@/components/ui/text';
 
 /**
  * A WRITTEN artifact — a note, a comment, a log — read by the app itself.

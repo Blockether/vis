@@ -4,7 +4,11 @@ import {
   AppsIcon, AutomationsIcon, ChevronIcon, FastIcon, PencilIcon, PlusIcon, ProjectsIcon,
   SearchIcon, SendIcon, SettingsIcon, StarIcon, TimelineIcon,
 } from '../../components/icons';
-import { Button, Chip, DialogFrame, IconButton, Input, ListRow, Modal } from '../../components/ui';
+import { Button, IconButton } from '@/components/ui/button';
+import { DialogFrame, Modal } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { ListRow } from '@/components/ui/item';
+import { Chip } from '@/components/ui/toggle';
 import { automations, destinations, machines, projects, sessions, type Destination, type Machine, type Session } from './navigation-data';
 
 const icons = {

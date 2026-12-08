@@ -1,9 +1,14 @@
-import { Disclosure, Fold, IconButton, Input, Select, Switch, Text } from '../../components/ui';
+import { IconButton } from '@/components/ui/button';
+import { Disclosure, Fold } from '@/components/ui/collapsible';
+import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
+import { Text } from '@/components/ui/text';
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { FormLabel, SettingsBandsOpen } from './SettingsLayout';
 import { ChevronIcon, PlusIcon, ProjectsIcon, TrashIcon } from '../../components/icons';
 import { ProjectFolderSheet } from '../../components/ProjectFolderSheet';
-import { PANEL_SIZES } from '../../components/Menu';
+import { PANEL_SIZES } from '@/components/ui/menu-sizes';
 import { FRAMED_ROOM, framedPosition, roomBelow, type MenuPosition } from '../../lib/anchored-menu';
 import type { GatewayClient } from '../../lib/gateway';
 import type { SettingValue, Toggle } from '../../lib/types';

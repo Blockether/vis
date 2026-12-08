@@ -2,7 +2,7 @@
 import { render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { DialogFrame } from './ui';
+import { DialogFrame } from '@/components/ui/dialog';
 
 afterEach(() => {
   document.body.innerHTML = '';

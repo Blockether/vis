@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { GatewayConn } from '../lib/types';
-import { Banner, CloseButton } from '../components/ui';
+import { Banner } from '@/components/ui/alert';
+import { CloseButton } from '@/components/ui/button';
 import { AddMachine, MachineRows, useFleetHealth } from '../components/Machines';
 import { ThisComputer } from '../components/ThisComputer';
 import {

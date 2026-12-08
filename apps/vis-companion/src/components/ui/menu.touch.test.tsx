@@ -3,8 +3,8 @@ import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
-import { dismissTopLayer } from '../lib/edge-back';
-import { Menu } from './Menu';
+import { dismissTopLayer } from '../../lib/edge-back';
+import { Menu } from './menu';
 
 function OpenMenu() {
   const [isOpen, setIsOpen] = useState(true);

@@ -4,7 +4,9 @@
  */
 
 import { useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
-import { Chip, CloseButton, Disclosure, Fold } from './ui';
+import { CloseButton } from '@/components/ui/button';
+import { Disclosure, Fold } from '@/components/ui/collapsible';
+import { Chip } from '@/components/ui/toggle';
 import { ResizeEdge } from './ResizeEdge';
 import { clampWidth, useChosenWidth } from '../lib/chosen-width';
 import { LiveView, ToneMark, runSummary, runTone } from './LiveView';
