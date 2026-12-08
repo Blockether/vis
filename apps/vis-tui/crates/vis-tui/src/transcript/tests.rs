@@ -847,6 +847,36 @@ fn steps_between_two_notes_share_one_digest() {
     assert_eq!(second.matches("CODE").count(), 0);
 }
 
+#[test]
+fn a_raw_run_has_one_code_and_one_result_in_step_order() {
+    use serde_json::json;
+    let step = |code: &str, stdout: &str| {
+        json!({"run":{"head":1,"kind":"steps"}, "forms":[{
+            "code":code, "stdout":stdout, "display_language":"python", "duration_ms":5
+        }]})
+    };
+    let mut bubble = Bubble::assistant("raw", "Done.");
+    bubble.iterations = vec![step("first()", "first out"), step("second()", "second out")];
+    let mut folds = Disclosure::default();
+    folds.set_all(true);
+    let lines = bubble::layout(&bubble, 80, &folds, false, false)
+        .iter()
+        .map(Row::text)
+        .collect::<Vec<_>>();
+    let headers = |label: &str| {
+        lines
+            .iter()
+            .filter(|line| line.trim_start().starts_with(label))
+            .count()
+    };
+    assert_eq!(headers("CODE"), 1);
+    assert_eq!(headers("RESULT"), 1);
+    let at = |text: &str| lines.iter().position(|line| line.contains(text)).unwrap();
+    assert!(at("first()") < at("second()"));
+    assert!(at("second()") < at("RESULT"));
+    assert!(at("first out") < at("second out"));
+}
+
 // The gateway owns the runs (`contract/fixtures/trace-runs.json`). The client paints one
 // digest or one error card per run and has no rule of its own.
 #[test]

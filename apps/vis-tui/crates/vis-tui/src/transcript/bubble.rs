@@ -795,6 +795,32 @@ fn iteration(
     if !forms.is_empty() {
         rows.push(Row::new());
     }
+    // The gateway's run stays one execution when all its forms are raw code.
+    if run.len() > 1
+        && errors.is_empty()
+        && let [first, _, ..] = forms.as_slice()
+        && forms.iter().all(|form| {
+            !source(form).is_empty()
+                && language(form) == language(first)
+                && form["error"].is_null()
+                && nonblank(text(form, "comment")).is_none()
+                && list(&form["activity"], "rows").is_empty()
+                && form["activity"]["history"].is_null()
+        })
+    {
+        combined_form_rows(
+            rows,
+            forms.iter().copied(),
+            cols,
+            folds,
+            &format!("{}:{}:1", bubble.id, head + 1),
+        );
+        for &(index, step) in run {
+            artifact::recorded_rows(rows, step, cols);
+            artifact::files(rows, bubble, step, index, cols, folds);
+        }
+        return;
+    }
     for &(index, step) in run {
         step_rows(rows, bubble, step, index, cols, folds);
     }
@@ -813,27 +839,10 @@ fn step_rows(
     let receipts = forms
         .iter()
         .any(|f| !list(&f["activity"], "rows").is_empty());
-    let stamp = forms
-        .iter()
-        .filter_map(|f| f["duration_ms"].as_u64())
-        .fold(0, u64::saturating_add);
     if forms.len() > 1 && !receipts && forms.iter().all(|f| f["error"].is_null()) {
-        let code = forms
-            .iter()
-            .map(source)
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        let stdout = forms
-            .iter()
-            .map(|f| text(f, "stdout").trim_end())
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n");
-        let combined = serde_json::json!({"code":code,"stdout":stdout,"duration_ms":stamp,"display_language":language(&forms[0])});
-        form_rows(
+        combined_form_rows(
             rows,
-            &combined,
+            forms.iter(),
             cols,
             folds,
             &format!("{}:{}:1", bubble.id, index + 1),
@@ -849,6 +858,32 @@ fn step_rows(
     }
     artifact::recorded_rows(rows, step, cols);
     artifact::files(rows, bubble, step, index, cols, folds);
+}
+
+fn combined_form_rows<'a>(
+    rows: &mut Vec<Row>,
+    forms: impl Iterator<Item = &'a Value>,
+    cols: usize,
+    folds: &Disclosure,
+    node: &str,
+) {
+    let mut forms = forms.peekable();
+    let lang = forms.peek().map_or("", |form| language(form));
+    let (mut code, mut stdout, mut stamp) = (Vec::new(), Vec::new(), 0_u64);
+    for form in forms {
+        if let Some(src) = nonblank(source(form)) {
+            code.push(src);
+        }
+        if let Some(output) = nonblank(text(form, "stdout").trim_end()) {
+            stdout.push(output);
+        }
+        stamp = stamp.saturating_add(form["duration_ms"].as_u64().unwrap_or(0));
+    }
+    let combined = serde_json::json!({
+        "code": code.join("\n\n"), "stdout": stdout.join("\n"),
+        "duration_ms": stamp, "display_language": lang
+    });
+    form_rows(rows, &combined, cols, folds, node);
 }
 
 fn form_rows(rows: &mut Vec<Row>, form: &Value, cols: usize, folds: &Disclosure, node: &str) {
