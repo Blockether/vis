@@ -176,10 +176,10 @@ pub(crate) const COMPLETION: &[Extra] = &[
     },
     Extra {
         name: "completion",
-        doc: "Write the shell completion script",
+        doc: "Install or print shell completion",
         values: &[],
         flags: &[],
-        positional: Some("shells"),
+        positional: Some("completion-actions"),
     },
 ];
 

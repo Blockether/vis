@@ -540,10 +540,11 @@ fn keep_data_uninstall_and_a_fresh_path_entry() {
     });
     if cfg!(unix) {
         let text = fs::read_to_string(&profile).unwrap();
-        assert_eq!(
-            text,
-            "\n# Vis Agent command\nexport PATH=\"$HOME/.local/bin:$PATH\"\n"
+        assert!(
+            text.starts_with("\n# Vis Agent command\nexport PATH=\"$HOME/.local/bin:$PATH\"\n")
         );
+        assert!(text.contains("# >>> Vis Agent completion >>>"));
+        assert!(text.contains("bash-completion/completions/vis-agent"));
     }
     fs::write(world.vis_home().join("config.edn"), "{}").unwrap();
     world.ok(&world.command(), &["uninstall", "--yes", "--keep-data"]);

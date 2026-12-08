@@ -183,3 +183,71 @@ fn completion_blocks_are_removed_on_uninstall() {
     assert_eq!(fs::read_to_string(&zshrc).unwrap(), "export A=1\n");
     assert!(!script.exists());
 }
+
+#[test]
+#[cfg(unix)]
+fn completion_install_writes_scripts_and_preserves_profiles() {
+    let home = Home::new("completion-install");
+    let rc = home.0.join(".bashrc");
+    fs::write(&rc, "export KEEP_ME=yes\n").unwrap();
+    let profile = home.0.join(".profile");
+    fs::write(&profile, "export LOGIN=yes\n").unwrap();
+    let out = home.run(&["completion", "install"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let script = home
+        .0
+        .join(".local/share/bash-completion/completions/vis-agent");
+    assert!(fs::read_to_string(script).unwrap().contains("__complete"));
+    let login = fs::read_to_string(&profile).unwrap();
+    assert!(login.starts_with("export LOGIN=yes\n"));
+    assert!(login.contains("# >>> Vis Agent completion >>>"));
+    assert!(!home.0.join(".bash_profile").exists());
+    for (shell, command) in [
+        ("bash", ". \"$1\"; complete -p vis-agent"),
+        ("sh", ". \"$1\""),
+    ] {
+        let out = Command::new(shell)
+            .args(["-c", command, "completion-test"])
+            .arg(&profile)
+            .env_remove("BASH_VERSION")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", text(&out.stderr));
+    }
+    let first = fs::read_to_string(&rc).unwrap();
+    assert!(first.starts_with("export KEEP_ME=yes\n"));
+    assert!(first.contains("# >>> Vis Agent completion >>>"));
+    assert!(home.run(&["completion", "install"]).status.success());
+    assert_eq!(fs::read_to_string(&rc).unwrap(), first);
+    let out = home.run(&["__complete", "completion", "=ins"]);
+    assert!(text(&out.stdout).starts_with("install\t"));
+    let out = home.run(&["uninstall", "--yes"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(fs::read_to_string(&rc).unwrap(), "export KEEP_ME=yes\n");
+    assert_eq!(fs::read_to_string(&profile).unwrap(), "export LOGIN=yes\n");
+}
+
+#[test]
+#[cfg(unix)]
+fn completion_install_reports_write_errors() {
+    let home = Home::new("completion-install-error");
+    fs::write(home.0.join(".local"), "blocked").unwrap();
+    let out = home.run(&["completion", "install"]);
+    assert!(!out.status.success());
+    assert!(!out.stderr.is_empty());
+}
+
+#[test]
+fn completion_install_help_and_bad_arguments_do_not_install() {
+    let home = Home::new("completion-install-help");
+    let out = home.run(&["completion", "install", "--help"]);
+    assert!(out.status.success());
+    assert!(text(&out.stdout).contains("Restart your shell"));
+    assert!(
+        !home
+            .run(&["completion", "install", "typo"])
+            .status
+            .success()
+    );
+    assert!(!home.0.join(".local").exists());
+}

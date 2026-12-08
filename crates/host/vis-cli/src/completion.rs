@@ -167,6 +167,13 @@ pub fn static_values(kind: &str) -> Option<&'static [(&'static str, &'static str
         ],
         "transports" => &[("stdio", ""), ("http", ""), ("sse", "")],
         "precisions" => &[("int8", ""), ("fp32", "")],
+        "completion-actions" => &[
+            ("install", "Install completion for detected shells."),
+            ("bash", ""),
+            ("zsh", ""),
+            ("fish", ""),
+            ("powershell", ""),
+        ],
         "shells" => &[("bash", ""), ("zsh", ""), ("fish", ""), ("powershell", "")],
         _ => return None,
     })

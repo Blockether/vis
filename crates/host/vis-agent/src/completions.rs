@@ -189,6 +189,28 @@ fn write(path: &Path, text: &str) -> io::Result<()> {
     fs::write(path, text)
 }
 
+pub(crate) const INSTALL_HELP: &str = "Usage: vis-agent completion install
+
+Install completion for detected shells in your user folders.
+Restart your shell to load it. No administrator access is needed.
+
+";
+
+/// Explicit installs report any write failure as a command error.
+pub(crate) fn install_command(ctx: &Ctx) -> io::Result<()> {
+    let targets = targets(ctx);
+    if targets.is_empty() {
+        return Err(io::Error::other("could not find your home folder"));
+    }
+    for target in targets {
+        write(&target.file, &script(target.shell, PROGRAM))?;
+        add_loader(ctx, &target)?;
+        ctx.say(&format!("installed completion: {}", target.file.display()));
+    }
+    ctx.say("restart your shell to load completion");
+    Ok(())
+}
+
 /// Write the completion scripts. With `profiles`, also add the blocks that
 /// load them. A failure is a warning: the installation stays.
 pub(crate) fn install(ctx: &Ctx, profiles: bool) {
@@ -237,7 +259,11 @@ fn add_loader(ctx: &Ctx, target: &Target) -> io::Result<()> {
                 // Do not make a .zshrc for a user of another shell.
                 return Ok(());
             }
-            let text = fs::read_to_string(&rc).unwrap_or_default();
+            let text = match fs::read_to_string(&rc) {
+                Ok(text) => text,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+                Err(error) => return Err(error),
+            };
             if text.contains(".zfunc") && without_block(&text) == text {
                 // The user loads ~/.zfunc already.
                 return Ok(());
@@ -257,7 +283,27 @@ fn add_loader(ctx: &Ctx, target: &Target) -> io::Result<()> {
             }
             Ok(())
         }
-        Shell::Bash | Shell::Fish => Ok(()),
+        Shell::Bash => {
+            let Some(home) = user_home(&ctx.env) else {
+                return Ok(());
+            };
+            let path = target.file.to_string_lossy().replace('\'', "'\\''");
+            let block = format!(
+                "{BEGIN}\nif [ -n \"${{BASH_VERSION:-}}\" ] && [ -f '{path}' ]; then\n  . '{path}'\nfi\n{END}\n"
+            );
+            let login = [".bash_profile", ".bash_login", ".profile"]
+                .into_iter()
+                .map(|name| home.join(name))
+                .find(|path| path.exists())
+                .unwrap_or_else(|| home.join(".bash_profile"));
+            for rc in [home.join(".bashrc"), login] {
+                if let Some(text) = with_block(&rc, Some(&block), false)? {
+                    write(&rc, &text)?;
+                }
+            }
+            Ok(())
+        }
+        Shell::Fish => Ok(()),
     }
 }
 
@@ -270,6 +316,9 @@ pub(crate) fn installed(ctx: &Ctx) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut profiles = powershell_profiles(&ctx.env);
     if let Some(home) = user_home(&ctx.env) {
         profiles.push(zdotdir(&ctx.env, &home).join(".zshrc"));
+        for name in [".bashrc", ".bash_profile", ".bash_login", ".profile"] {
+            profiles.push(home.join(name));
+        }
     }
     let profiles = profiles
         .into_iter()

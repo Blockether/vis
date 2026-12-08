@@ -23,8 +23,7 @@ pub(crate) fn launcher(ctx: &Ctx, args: &[String]) -> Option<io::Result<ExitCode
     let (command, rest) = args.split_first()?;
     match command.as_str() {
         "completion" => {
-            let output = vis_gateway::vis_cli::completion_command(&paths::program_name(), rest);
-            return Some(Ok(emit(&output)));
+            return Some(completion_command(ctx, rest));
         }
         "__complete" => {
             let text = vis_gateway::vis_cli::completion::complete(
@@ -67,6 +66,32 @@ pub(crate) fn launcher(ctx: &Ctx, args: &[String]) -> Option<io::Result<ExitCode
             .and_then(|parsed| parsed.map_or(Ok(()), |parsed| run(ctx, &parsed)))
             .map(|()| ExitCode::SUCCESS),
     )
+}
+
+fn completion_command(ctx: &Ctx, args: &[String]) -> io::Result<ExitCode> {
+    if let Some((command, rest)) = args.split_first()
+        && command == "install"
+    {
+        return match rest {
+            [] => completions::install_command(ctx).map(|()| ExitCode::SUCCESS),
+            [flag] if matches!(flag.as_str(), "--help" | "-h") => {
+                ctx.print(completions::INSTALL_HELP);
+                Ok(ExitCode::SUCCESS)
+            }
+            _ => Err(ui::fail1(completions::INSTALL_HELP.trim_end())),
+        };
+    }
+    if args.is_empty()
+        || args
+            .iter()
+            .any(|arg| matches!(arg.as_str(), "--help" | "-h"))
+    {
+        ctx.print(completions::INSTALL_HELP);
+    }
+    Ok(emit(&vis_gateway::vis_cli::completion_command(
+        &paths::program_name(),
+        args,
+    )))
 }
 
 fn desktop_command(ctx: &Ctx, args: &[String]) -> io::Result<ExitCode> {
