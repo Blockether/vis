@@ -1,11 +1,8 @@
 # vis-companion-relay
 
-A Cloudflare Worker for Companion push notifications.
-The publisher keeps APNs and FCM credentials in the Worker. Each gateway uses
-a delivery grant instead of receiving those credentials.
-
-APNs credentials must match the app's Apple team and topic. A gateway cannot
-use an unrelated team's key for the store-distributed app:
+A Cloudflare Worker sends Companion push notifications with publisher-owned APNs
+and FCM credentials. Gateways send delivery grants. The APNs key must match
+the app's Apple team and topic.
 
 ```
 app     -> POST /v1/grants  {device_token}   => encrypted delivery grant
@@ -15,42 +12,43 @@ gateway -> POST /v1/push    Bearer <grant>   => relay authenticates and sends
 
 ## Grant storage
 
-The relay has no device-token database. It uses no D1, KV, Durable Object, cron or queue.
-Each grant contains the device token, platform, environment and
-expiry, encrypted with AES-256-GCM using a Worker secret (`src/seal.ts`):
+`src/seal.ts` seals the device token, platform, environment and expiry with
+AES-256-GCM and a Worker secret. Gateways get only the grant.
 
 ```
 vg1.<base64url( iv(12) || AES-GCM({device token, platform, environment, expiry}) )>
 ```
 
-- GCM authenticates the encrypted fields; `additionalData` authenticates the
-  format version. Modified grants are rejected.
-- Gateways receive the encrypted grant, not the device token.
-- Grants contain their expiry (`GRANT_TTL_DAYS`, default 90), so the relay can
-  validate expiry without stored records or a cleanup job.
-- Individual grants cannot be revoked. They expire, or the operator can rotate
-  `RELAY_SEAL_KEY` to invalidate grants encrypted with the old key.
+| Property | Behavior |
+| --- | --- |
+| Integrity | GCM authenticates the fields. `additionalData` authenticates the format version. The relay rejects modified grants. |
+| Storage | No device-token database, D1, KV, Durable Object, cron or queue. |
+| Expiry | The relay reads expiry from the grant. `GRANT_TTL_DAYS` defaults to 90. |
+| Revocation | Rotate `RELAY_SEAL_KEY` and remove the old key to revoke its grants. Individual grants can only expire. |
 
 ## No OAuth callbacks
 
-This service provides Push only, not OAuth callbacks. MCP and model-provider sign-in must not
-send authorization codes, state, PKCE verifiers or provider tokens through it.
-Callbacks return to the initiating client and go directly to its paired gateway;
-device authorization talks directly to the provider. There is no shared HTTPS
-callback or browser fallback here. OAuth paths are ordinary unknown routes (404).
+MCP and model-provider callbacks return to the initiating client, which talks
+directly to its gateway. Device authorization goes straight to the provider.
+Keep authorization codes, state, PKCE verifiers and provider tokens off the
+relay. It returns `404` for OAuth paths, including shared HTTPS callbacks and
+browser fallbacks.
 
 ## Routes
 
-| route | who calls it | answer |
+| Route | Caller | Response |
 | --- | --- | --- |
-| `GET /healthz` | anyone | provider availability, topic, `is_accepting_grants` |
-| `POST /v1/grants` | the app | `201 {grant, relay_url, platform, environment, expires_at}` |
-| `POST /v1/push` | a gateway, `Authorization: Bearer <grant>` | `200 {is_delivered:true}` |
+| `GET /healthz` | Anyone | Provider availability, topic, `is_accepting_grants` and active limits |
+| `POST /v1/grants` | App, public | `201 {grant, relay_url, platform, environment, expires_at}` |
+| `POST /v1/push` | Gateway, `Authorization: Bearer <grant>` | `200 {is_delivered:true}` |
 
-Gateways remove device registrations after `404` (invalid or expired grant)
-or `410` (provider reports an unavailable device). `429` indicates a rate
-limit, `502` a provider failure, and `503` missing relay credentials for the
-requested platform.
+| Status | Meaning |
+| --- | --- |
+| `404` | Invalid or expired grant. Gateway removes the registration. |
+| `410` | Provider reports an unavailable device. Gateway removes the registration. |
+| `429` | Rate limit |
+| `502` | Provider failure |
+| `503` | Missing relay credentials for the platform |
 
 ```bash
 curl -sS -X POST "$RELAY/v1/grants" -H 'content-type: application/json' \
@@ -63,9 +61,6 @@ curl -sS -X POST "$RELAY/v1/push" -H "authorization: Bearer $GRANT" \
 
 ## Request limits
 
-Grant creation is public. Push delivery requires a valid grant. The Worker
-applies these limits:
-
 | Check | Limit or behavior |
 | --- | --- |
 | Pushes per client address | `PUSH_ADDRESS_LIMIT`: 60/min, checked before reading or decrypting the body |
@@ -77,16 +72,13 @@ applies these limits:
 | Device tokens | Platform-specific format validation at grant creation |
 | Provider requests | 10-second timeout |
 
-Cloudflare's infrastructure protections do not replace application limits.
-On `workers.dev`, the Worker enforces body limits itself. A custom domain can
-also use WAF rules to reject oversized requests before Worker execution.
-Review Cloudflare's current limits and pricing before deployment and configure
-a spending limit where available.
+The Worker enforces limits on `workers.dev` too. A custom-domain WAF rule can
+reject oversized requests before the Worker runs. Check Cloudflare limits and
+pricing before deployment and set a spending limit where available.
 
-Treat grants as credentials: anyone holding one can send notifications to its
-device until expiry or key rotation. Push does not expose sessions or
-return device tokens. It does receive notification titles, bodies and data
-when forwarding pushes; those payloads are not end-to-end encrypted.
+Anyone with a valid grant can send pushes to its device. Push exposes neither
+sessions nor device tokens. The relay receives titles, bodies and data without
+end-to-end encryption.
 
 ## Deploy
 
@@ -98,15 +90,12 @@ npx wrangler secret put FCM_SERVICE_ACCOUNT   # the service-account JSON
 npm run deploy
 ```
 
-Public configuration is in `wrangler.jsonc` under `vars`: `APNS_KEY_ID`,
-`APNS_TEAM_ID`, `APNS_TOPIC`, `APNS_DEFAULT_ENV`, `GRANT_TTL_DAYS` and
-`MAX_REQUEST_BYTES`. Configure APNs for iOS, FCM for Android, or both.
-`/healthz` reports provider availability and active limits.
+Set `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_TOPIC`, `APNS_DEFAULT_ENV`,
+`GRANT_TTL_DAYS` and `MAX_REQUEST_BYTES` under public `vars` in `wrangler.jsonc`.
+Use APNs for iOS, FCM for Android, or both.
 
-`FCM_SERVICE_ACCOUNT` must contain the service-account JSON. Invalid JSON makes
-`fcm.is_available` false in `/healthz`; check that field after configuration.
-If macOS Keychain returns a hex-encoded value, decode it before passing it to
-Wrangler:
+If `/healthz` shows `fcm.is_available` is false, check `FCM_SERVICE_ACCOUNT`
+for valid service-account JSON. Decode hex from macOS Keychain first.
 
 ```bash
 security find-generic-password -s vis-fcm -a service_account -w \
@@ -114,20 +103,16 @@ security find-generic-password -s vis-fcm -a service_account -w \
   | npx wrangler secret put FCM_SERVICE_ACCOUNT
 ```
 
-Then point a gateway at it:
-
 ```bash
 export VIS_PUSH_RELAY_URL=https://push.example.com
 ```
 
-The store app includes its publisher's relay URL. It obtains a grant there
-and registers `{grant, relay_url}` with the paired gateway using HTTPS.
-Gateways also use the publisher's relay by default; `VIS_PUSH_RELAY_URL`
-overrides that choice. A self-hosted relay needs credentials for the app build
-it serves and a matching relay URL in that build.
+The store app and gateway default to the publisher's relay. The app gets a
+grant there and registers `{grant, relay_url}` with its paired gateway over HTTPS.
+`VIS_PUSH_RELAY_URL` overrides the gateway default. For self-hosting, use the app
+build's credentials and set the relay URL in that build.
 
-`npm run dev` uses `--remote` because local workerd lacks the HTTP/2 support
-required by APNs.
+`npm run dev` uses `--remote` for APNs HTTP/2 support, which local workerd lacks.
 
 ### Rotating encryption keys
 
@@ -136,37 +121,34 @@ npx wrangler secret put RELAY_SEAL_KEY_PREVIOUS   # the current value
 npx wrangler secret put RELAY_SEAL_KEY            # a new one
 ```
 
-The relay accepts grants encrypted with either key and creates new grants
-with `RELAY_SEAL_KEY`. Remove `RELAY_SEAL_KEY_PREVIOUS` after devices
-re-register, or immediately to invalidate grants using that key.
+The relay accepts both keys and issues grants with `RELAY_SEAL_KEY`. Remove
+`RELAY_SEAL_KEY_PREVIOUS` after devices re-register, or immediately to revoke
+that key's grants.
 
 ## Continuous deployment
 
-`.github/workflows/relay.yml` runs when relay code, deployment helpers or the workflow changes.
-It also supports manual dispatch.
+`.github/workflows/relay.yml` runs on changes to the relay, deployment helpers
+or workflow, and on manual dispatch.
 
-1. **verify** also runs on PRs. It checks types, formatting, lint, Worker behavior and deployment helpers.
-2. **deploy** (main only): skips with a `::notice` unless
-   `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are configured.
-   It builds the deployment configuration, then runs `wrangler deploy`. When `RELAY_HEALTHCHECK_URL` is configured, it requires an enabled
-   production Custom Domain for this Worker, configures HTTP → HTTPS, then checks exact
-   308 redirects (GET and HEAD, preserving path and query) and `/healthz` to confirm grant
-   acceptance and credentials for at least one provider. Checks retry during propagation;
-   an incorrect redirect or unhealthy relay fails the deployment.
-
-| where | name |
+| Job | Behavior |
 | --- | --- |
-| secret | `CLOUDFLARE_API_TOKEN` (Workers Scripts:Edit and the Custom Domain zone’s Single Redirect:Edit), `CLOUDFLARE_ACCOUNT_ID` |
-| variable | `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_TOPIC`, `APNS_DEFAULT_ENV`, `GRANT_TTL_DAYS`, `RELAY_HEALTHCHECK_URL` |
+| **verify** | Also runs on PRs. Checks types, format, lint, Worker behavior and deployment helpers. |
+| **deploy** | On `main`, builds config and runs `wrangler deploy`. With either Cloudflare secret missing, it skips with a `::notice`. |
+| Health checks | With `RELAY_HEALTHCHECK_URL`, deploy requires an enabled production Custom Domain and configures HTTP → HTTPS. GET and HEAD must return 308 and preserve path and query. `/healthz` must report that the relay accepts grants and has at least one provider. Checks retry during propagation. Bad redirects or health fail the deployment. |
 
-Set `RELAY_HEALTHCHECK_URL` to `https://<custom-domain>/healthz`, not a `workers.dev`
-URL. [`scripts/cloudflare-https.mjs`](../../scripts/cloudflare-https.mjs) manages one
-hostname-scoped edge rule before the Worker runs. It preserves unrelated rules and does not
-change zone-wide HTTPS settings, DNS or certificates. Local development is unaffected.
+| Where | Name |
+| --- | --- |
+| Secret | `CLOUDFLARE_API_TOKEN` (Workers Scripts:Edit and the Custom Domain zone's Single Redirect:Edit), `CLOUDFLARE_ACCOUNT_ID` |
+| Variable | `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_TOPIC`, `APNS_DEFAULT_ENV`, `GRANT_TTL_DAYS`, `RELAY_HEALTHCHECK_URL` |
 
-`wrangler deploy` preserves existing Worker secrets. `RELAY_SEAL_KEY`,
-`APNS_KEY_P8` and `FCM_SERVICE_ACCOUNT` remain in Cloudflare, not GitHub CI.
-The deployment configuration preserves existing public Worker variables when the CI environment does not supply replacements.
+Set `RELAY_HEALTHCHECK_URL` to `https://<custom-domain>/healthz`. The HTTPS
+helper edits one edge rule for that hostname before the Worker runs. It
+leaves unrelated rules, zone settings, DNS, certificates and local development
+alone. [HTTPS helper](../../scripts/cloudflare-https.mjs)
+
+Keep `RELAY_SEAL_KEY`, `APNS_KEY_P8` and `FCM_SERVICE_ACCOUNT` in Cloudflare.
+`wrangler deploy` keeps existing secrets. Deploy config reuses public Worker
+variables that CI leaves unset.
 
 ## Tests
 
@@ -175,5 +157,5 @@ npm run typecheck
 npm test
 ```
 
-Push tests mock provider requests and rate limiters. WebCrypto verifies ES256/RS256 signatures.
-The suite needs no Cloudflare account or external provider calls.
+Tests mock providers and rate limiters. WebCrypto verifies ES256/RS256 signatures.
+The suite runs without a Cloudflare account or provider calls.

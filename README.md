@@ -18,8 +18,7 @@
 
 # Vis
 
-Vis is a coding agent that you adapt to your tools and your workflow. Give it tools for your
-project. Measure the results on real tasks. Use each failure to improve the tools and the checks.
+Vis is a coding agent you adapt to your project and workflow.
 
 <p align="center">
   <picture>
@@ -28,17 +27,15 @@ project. Measure the results on real tasks. Use each failure to improve the tool
   </picture>
 </p>
 
-Run the same tasks again after each change, and compare the results.
+Compare results after each change.
 
-Follow the work from your terminal, desktop or phone. Each client shows the same sessions.
-
-Vis is written in Rust. One gateway runs the agent. The terminal client, the Companion app and the
-SDK talk to the gateway over HTTP and server-sent events.
+The Rust gateway runs the agent. The terminal, desktop and phone clients share sessions.
+The TUI, Companion and SDK connect over HTTP and server-sent events.
 
 ## Install
 
-Vis runs on macOS on Apple silicon, Linux (x64 and ARM64) and Windows (x64 and ARM64).
-The installer downloads `vis-agent`, checks it against the `SHA256SUMS` of the release, and installs Vis.
+Vis runs on Apple silicon macOS and x64 or ARM64 Linux and Windows.
+The installer checks the downloaded `vis-agent` against the release's `SHA256SUMS` and installs Vis.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh
@@ -48,10 +45,15 @@ curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh
 irm https://raw.githubusercontent.com/Blockether/vis/main/install.ps1 | iex
 ```
 
-`vis-agent update` installs the newest release, `vis-agent rollback` selects the previous one, and
-`vis-agent uninstall` removes Vis. [docs/RELEASE.md](docs/RELEASE.md#install-with-vis-agent) tells the details.
+| Command | Result |
+| --- | --- |
+| `vis-agent update` | Install the latest release |
+| `vis-agent rollback` | Select the previous release |
+| `vis-agent uninstall` | Remove Vis |
 
-Then run `vis-agent tui` for the terminal, or install the Companion for the desktop and the phone:
+[docs/RELEASE.md](docs/RELEASE.md#install-with-vis-agent)
+
+Run `vis-agent tui` or install Companion for desktop or phone.
 
 <p>
 <a class="store-windows" href="https://github.com/Blockether/vis/releases/download/v1.0.0/vis-companion-1.0.0-windows-x64.msi"><img src="resources/vis-docs/assets/install-windows.png" alt="Download Vis for Windows x64" height="40"></a>
@@ -67,11 +69,8 @@ Then run `vis-agent tui` for the terminal, or install the Companion for the desk
 
 | Edition | What it contains |
 | --- | --- |
-| `vis-micro` | The gateway without local inference: no decision models, no speech recognition (ASR), no speech synthesis (TTS). It uses model providers over the network. |
-| `vis` | The full gateway: `vis-micro` plus local inference for decision models, ASR and TTS. |
-
-Both editions come from one package (`crates/host/vis-gateway`). The `vis` edition is the `full`
-Cargo feature.
+| `vis-micro` | `crates/host/vis-gateway` with network model providers and no local inference |
+| `vis` | The same package with Cargo's `full` feature for local decision models, speech recognition (ASR) and speech synthesis (TTS) |
 
 ## Layout
 
@@ -99,14 +98,12 @@ bin/release <target>                      # build and pack both editions for one
 
 ## [Documentation](https://vis.blockether.com/)
 
-The source of the manual is in `resources/vis-docs/`. The manual also tells how to connect a script
-to Vis with the SDK or embed an agent.
+The manual covers SDK scripts and embedding an agent.
 
 ## [Benchmarks](https://blockether.github.io/curated-terminal-benchmark/)
 
 ## License
 
-Vis uses the Apache License 2.0. See [LICENSE](LICENSE).
+Vis uses the Apache License 2.0. [LICENSE](LICENSE)
 
-The speech service can install third-party models that have their own license terms.
-[THIRD_PARTY_MODELS.md](THIRD_PARTY_MODELS.md) lists their authors and licenses.
+The speech service can install third-party models with their own licenses. [Model authors and licenses](THIRD_PARTY_MODELS.md)

@@ -1,55 +1,40 @@
 # vis-companion
 
-A web, Android and iOS client for the Vis gateway, built with React 19,
-Tailwind CSS v4 and Capacitor 8. It connects to the same gateway as the TUI.
-Native push notifications use the [notification relay](../vis-companion-relay/README.md).
+Companion is the Vis gateway's desktop, web, Android and iOS client. It shares
+the TUI's gateway (`crates/host/vis-gateway/`) and uses React 19, Tailwind CSS v4
+and Capacitor 8. Native push uses the [notification relay](../vis-companion-relay/README.md).
 
 ## What it does
 
-- **Pair with a gateway** by scanning the QR from `vis-agent gateway pair`, opening the
-  `vis://gateway?url=…&token=…` deep link, or pasting the URL + bearer token.
-- **Sessions** — list, create, and open sessions. Send turns and follow replies on the
-  [attachment stream](../../resources/vis-docs/sessions-api.md#attach-to-live-sessions).
-- **Voice dictation** — uploads a WAV recording and follows its transcription
-  job through `GET /v1/sessions/:sid/voice/jobs/:id/events`. Match the
-  `voice.job` event name, not the payload shape. This stream is separate from
-  session events and distinguishes upload progress from transcription progress.
-- **Settings** — reads `GET /v1/settings?channel=all`. Toggle changes persist in
-  the gateway and apply to both the TUI and app.
-- **Themes** — uses the theme catalog in `src/lib/themes.generated.{css,ts}`.
-  Theme selection is local to the app.
-- **Group colours** — a session group stores a palette token on the gateway. The
-  tokens and their hues are in
-  `src/lib/group-colors.generated.ts` and `src/lib/themes.generated.css`, so every
-  device paints a group the same way in every theme.
-- **Multiple gateways** — save several (home LAN, Tailscale, cloudflared) and
-  switch between them.
-
-The gateway implementation is in `crates/host/vis-gateway/`.
+| Feature | Behavior |
+| --- | --- |
+| Pairing | Scan the QR from `vis-agent gateway pair`, open `vis://gateway?url=…&token=…`, or paste the URL and bearer token. |
+| Sessions | List, create and open sessions. Send turns and follow replies on the [attachment stream](../../resources/vis-docs/sessions-api.md#attach-to-live-sessions). |
+| Voice dictation | Upload WAV and follow `GET /v1/sessions/:sid/voice/jobs/:id/events`. Match events by the `voice.job` name. The job stream is separate from session events and shows upload and transcription progress separately. |
+| Settings | Read `GET /v1/settings?channel=all`. The gateway saves toggles for both Companion and TUI. |
+| Themes | The app saves the choice locally. The catalog is in `src/lib/themes.generated.{css,ts}`. |
+| Group colours | The gateway saves each group's palette token. `src/lib/group-colors.generated.ts` and `src/lib/themes.generated.css` keep hues consistent across themes and devices. |
+| Multiple gateways | Save and switch between gateways over LAN, Tailscale or cloudflared. |
 
 ## Connect from anywhere: Tailscale or cloudflared
 
-The gateway itself is unchanged; you only choose how the phone reaches it.
-
-**Tailscale** — put both devices on one tailnet, then on the host:
+For Tailscale, join both devices to one tailnet. Run on the host.
 
 ```sh
 vis-agent gateway start --host 0.0.0.0 --require-token --pair
 ```
 
-The pairing QR prefers the machine's `100.x` Tailscale address for access
-outside the LAN. `0.0.0.0` listens on all IPv4 interfaces; use
-`--host 100.x.y.z` to listen only on Tailscale.
+The QR prefers the Tailscale `100.x` address outside the LAN. `0.0.0.0` binds
+all IPv4 interfaces. Use `--host 100.x.y.z` to bind only Tailscale.
 
-**cloudflared** — expose the loopback gateway through a tunnel:
+With cloudflared, tunnel to the loopback gateway.
 
 ```sh
 vis-agent gateway start --host 127.0.0.1 --require-token --pair   # note the token it prints
 cloudflared tunnel --url http://127.0.0.1:7890              # prints https://<name>.trycloudflare.com
 ```
 
-In the app's manual pairing form, enter the tunnel URL and gateway token.
-Keep `--require-token` enabled when a tunnel exposes a loopback gateway.
+Keep `--require-token` on. Enter the tunnel URL and gateway token in manual pairing.
 
 ## Develop
 
@@ -72,154 +57,83 @@ npm run test:storybook      # only the story tests
 npm run storybook:contrast  # contrast audit of every story in every theme, in Chromium
 ```
 
-Each test answers one kind of question. Pick the layer by what you want to
-know, and keep a test in a single layer:
+| Test | What to check |
+| --- | --- |
+| Behavior (default) | Use Testing Library to check role, accessible name and state. Follow `src/components/ui.test.tsx`. Add `// @vitest-environment jsdom` when a file needs a DOM. Other tests use Node. |
+| Appearance | Use `npm run storybook` for layout, colour and scrolling. Story tests play every story in jsdom and check behavior and accessibility. Run `npm run storybook:contrast` after colour or theme changes. It builds Storybook and runs axe on every story and theme in Chromium. It takes about 30 minutes and runs separately from `npm test`. Use `CONTRAST_THEMES=blockether-dark,high-contrast-dark` to limit themes and `CONTRAST_REPORT=report.json` to save all failures. |
 
-- **Behavior** is the default: render the component with Testing Library and
-  ask the accessibility tree — role, accessible name, state.
-  `src/components/ui.test.tsx` is the reference suite. A file that needs a
-  DOM says so with a `// @vitest-environment jsdom` docblock; everything
-  else stays in the fast node environment.
-- **Looks** belong to Storybook. The story tests play every story in jsdom,
-  which checks what a story does and how assistive technology reads it, not
-  how it is laid out. Review layout, colour and scrolling in the browser with
-  `npm run storybook`. After you change a colour or a theme, run
-  `npm run storybook:contrast`: it builds Storybook and checks every story in
-  every theme with axe in Chromium. That takes about half an hour, so it is
-  not part of `npm test`. `CONTRAST_THEMES=blockether-dark,high-contrast-dark`
-  checks only those themes, and `CONTRAST_REPORT=report.json` writes every
-  failure to a file.
-
-Do not test copy. A test that only checks a label, a heading, a hint or a
-message breaks on every change of wording and finds no bug. Use text only as
-a handle to find an element, then check what the element does.
-
-Do not pin rendered markup with `toContain` string matches, class names or
-computed styles. Do not read source as text with `?raw` or `readFileSync`.
-These checks break on every styling change and assert nothing a user can
-perceive.
+Keep each test in one layer. Use text to find controls and test their behavior.
+Skip assertions on copy, markup via `toContain`, class names or computed styles.
+Skip source reads with `?raw` or `readFileSync`.
 
 ### Stories
 
-The Storybook tree follows the app, in the order that `.storybook/preview.tsx`
-sets:
+`.storybook/preview.tsx` sets the tree order.
 
-- `Foundations`: the control vocabulary, the menu and the calendar.
-- `App`: the frame around the screens, such as the header, the split view and pairing.
-- `Session list`: the list, its rows, the projects and the search.
-- `Session`: one session, with its header, transcript, composer, Live view and artifacts.
-- `Settings`: machines, providers, automations and the settings fields.
+| Area | Stories |
+| --- | --- |
+| `Foundations` | Controls, menu and calendar |
+| `App` | App frame, header, split view and pairing |
+| `Session list` | List, rows, projects and search |
+| `Session` | Header, transcript, composer, Live view and artifacts |
+| `Settings` | Machines, providers, automations and fields |
 
-Name a story file's title `Area/Part`, or `Area/Group/Part` for a group of parts.
-Write each title segment in sentence case. Name the whole screen of an area
-`Screen`. Put each new title into the `storySort` order: the screen first, then
-the parts in the order of use.
-
-Name a story by the state that it shows, such as `Running`, `Failed`, `Empty` or
-`SignedOut`. Name the usual state `Default`. Do not name a story after a
-viewport, a fixture or a sentence.
-
-Add a story only for a state that can break: a long name, zero, busy or
-failed. Do not add a story for a viewport, a theme or a pointer. Use the
-toolbar for those. Give a story a `play` only for an interaction, such as a
-click, a key or typed text.
-
-A story that needs real browser layout to play (line fitting, a scroll
-position) has `tags: ['!test']` and a comment that says why. The story tests
-skip it; Storybook still shows it, and the contrast audit still checks it.
-
-Stories run axe once. A failed accessibility report fails Vitest, including
-scanner errors. Reports marked `todo` remain warnings. Disabled checks do
-not run. Browser checks still cover layout and colour.
+- Use `Area/Part` or `Area/Group/Part` with sentence case in each segment. Call the whole screen `Screen`. Add new titles to `storySort`, screen first, then parts in order of use.
+- Name stories for the state, for example `Running`, `Failed`, `Empty` or `SignedOut`. Use `Default` for the usual state. Add stories for states that can break, like a long name, zero, busy or failed. Use the toolbar for viewport, theme and pointer.
+- Use `play` for clicks, key presses or typing. For real layout needs such as line fitting or scroll position, add `tags: ['!test']` and explain why in a comment. Storybook and the contrast audit still include it.
+- Run axe once per story. Accessibility failures and scanner errors fail Vitest. `todo` results warn, and disabled checks are skipped. Check layout and colour in the browser.
 
 ### How the suite runs
 
-The suite runs as three Vitest projects, and none of them starts a browser:
+| Vitest project | Coverage | Pool |
+| --- | --- | --- |
+| `unit` | All `*.test.ts` and `*.test.tsx` under `src` | `vmForks` |
+| `scripts` | Real toolchain, including a production Vite build | Separate processes for the native bundler |
+| `storybook` | Stories in jsdom | `vmForks` |
 
-- `unit` covers every `*.test.ts` and `*.test.tsx` file under `src`.
-- `scripts` covers the tests that drive the real toolchain, such as a
-  production Vite build.
-- `storybook` plays the stories in jsdom.
-
-`unit` and `storybook` use the `vmForks` pool: each file still gets its own
-module registry and its own jsdom, but in a VM context inside a pooled process
-instead of a worker started for that one file. For `unit`, building a DOM for
-each file cost 190s of CPU and now costs 20s, which halves the run; on a
-two-core machine — what CI gets — it went from 124s to 46s. `scripts` keeps
-real processes, because a native bundler refuses the objects a VM realm hands
-it.
-
-One test opens the production session bundle in Playwright's Chromium. It is
-too heavy for every local run, so only CI runs it. To run it yourself, use
+With `vmForks`, files share processes and keep separate module registries and
+DOMs. The projects run without a browser by default. CI also opens the
+production session bundle in Playwright Chromium. To run it locally, use
 `CI=1 npx vitest run scripts/session-bundle.test.mjs`.
 
 ### Serial tests
 
-Vitest runs one test file at a time.
-To keep a slow
-run from failing, every `findBy*` query and `waitFor` call waits up to five
-seconds, and every test may take up to 15 seconds. A test that hangs therefore
-takes 15 seconds to fail.
+Vitest runs one file at a time. `findBy*` and `waitFor` time out after 5 seconds.
+Tests time out after 15 seconds.
 
 ## Find what uses memory
 
-Use the memory overlay when the app gets heavier the longer you use it, for
-example after you open many sessions. It shows live counters for the page and a
-heatmap of what the app keeps for each session, so you can tell a cache that
-grows from registrations that are never removed.
+The memory overlay starts off. It tracks registrations after page load and adds
+overhead, so compare readings with the overlay on.
 
-The overlay is off by default, because its probes add some overhead. Turn it on in
-one of these ways:
-
-- In any Vis app, including the desktop and mobile apps: open **Settings**, expand
-  **Diagnostics** and select **Show memory overlay**. Vis reloads with the overlay
-  on. Select **Hide memory overlay** to turn it off again.
-- In a web build: open the page with `?perf=1` in its address. The browser
-  remembers that choice until you open the page with `?perf=0` or hide the overlay
-  in Settings.
-- From this directory: build and serve a web copy that always has the overlay on.
+| Where | Turn it on and off |
+| --- | --- |
+| Any app | In **Settings** → **Diagnostics**, select **Show memory overlay** to reload with it on, or **Hide memory overlay** to turn it off. |
+| Web | Open `?perf=1`. The browser remembers until you use `?perf=0` or hide it in Settings. |
+| From this directory | Serve a web build with the overlay always on. |
 
 ```sh
 npm run perf       # build the released bundle with the overlay, then serve it
 ```
 
-`npm run perf` builds the same code as `npm run build` into `dist-perf/`, left
-unminified with source maps, and serves it at http://127.0.0.1:5274. If a Vis
-gateway is running on this machine, the page opens connected to it.
+`npm run perf` builds the same code as `npm run build` into `dist-perf/`
+with source maps and no minification. It serves http://127.0.0.1:5274 and
+connects automatically to a local gateway if one is running.
 
-The overlay shows:
+| View | What it shows |
+| --- | --- |
+| Counters | JS heap, page elements, event listeners, listeners on removed elements, intervals, pending timeouts, observed elements and object URLs. Red flags a registration on a removed element. |
+| Memory by session | Rows are sessions. Columns include `transcript`, `session`, `session attaches` and `stream listeners`. The open session gets an outline and bold name. Cells estimate cached bytes. **Show items** gives counts. |
+| Listeners | Select **Set baseline**, then use the app, for example by opening and leaving ten sessions. The overlay shows growing listener sources and the functions that added them. |
+| **Copy report** | Copy all numbers as JSON for issues or comparisons. |
 
-- **Counters**: JS heap, elements in the page, event listeners, listeners on
-  elements that were removed from the page, intervals, pending timeouts, elements
-  watched by observers and object URLs. A red counter means something was left on a
-  removed element.
-- **Memory by session**: a row per session and a column per cache, such as cached
-  transcripts (`transcript`), session snapshots (`session`), attached sessions
-  (`session attaches`), and stream listeners (`stream listeners`).
-  Cells show approximate bytes; select **Show items** for counts. The session you
-  have open is outlined and its name is bold.
-- **Listeners added since the baseline**: select **Set baseline**, use the app (for
-  example, open and leave ten sessions), and the overlay lists the listener sources
-  that kept growing, with the function that added each one.
-- **Copy report** copies every number as JSON, to attach to an issue or compare
-  two runs.
-
-Keep these limits in mind:
-
-- Byte sizes are estimated from the size of the data a cache holds, not measured
-  heap usage. For exact retained sizes, take a heap snapshot in the browser's
-  developer tools.
-- Only Chromium browsers report the JS heap. In Safari and other WebKit views, such
-  as the macOS desktop app, it reads "Not reported"; the other counters and the
-  heatmap still work.
-- The overlay sees only what is registered after the page starts, and its probes
-  add some overhead. Compare its numbers with each other, not with measurements
-  taken while it is off.
+Use a browser heap snapshot for exact retained sizes. Only Chromium reports
+JS heap. WebKit, including Safari and the macOS app, shows “Not reported” and
+still shows the other counters and heatmap.
 
 ## Native builds
 
-Capacitor's generated `android/` and `ios/` projects are gitignored; create them
-on demand:
+Capacitor creates ignored `android/` and `ios/` projects on demand.
 
 ```sh
 npm run build
@@ -227,57 +141,53 @@ npm run add:android && npm run android   # needs Android Studio / SDK
 npm run add:ios && npm run ios           # needs Xcode (macOS)
 ```
 
-For QR scanning on device, install the optional ML Kit plugin:
+Install optional ML Kit scanning on devices. On the web, paste the pairing link.
 
 ```sh
 npm install @capacitor-mlkit/barcode-scanning
 ```
 
-On the web, scanning falls back to pasting the pairing link.
-
 ## Release the companion app
 
-The `[workspace.package] version` in the root `Cargo.toml` defines the product version. Regular
-Vis releases start the mobile workflow after the main release succeeds.
-For an app-only release at the same version, use the mobile release command:
+A Vis release starts the mobile workflow after the main release succeeds.
+For an app-only release at the same version, commit and push first. Use a
+clean `main` matching `origin/main`.
 
 ```sh
 npm run release:mobile -- --dry-run
 npm run release:mobile
 ```
 
-Commit and push first. The mobile release command requires a clean `main`
-matching `origin/main`. It creates an immutable `companion-vX.Y.Z-build.N` tag,
-where `N` is the commit count, to release both stores. It does not create a
-companion tag when a regular `vX.Y.Z` release already identifies `HEAD`.
-
-To build or release one store directly, use:
+The command tags `origin/main` with immutable `companion-vX.Y.Z-build.N` to
+release both stores. `N` is the commit count. It skips tagging if `vX.Y.Z`
+already points to `HEAD`. Let the command tag the commit, and submit each build
+through one release path.
 
 ```sh
 npm run release:ios:store -- --no-upload
 npm run release:android:store -- --no-upload
 ```
 
-Do not submit the same build through both release methods or create companion
-tags manually. `scripts/version.mjs` copies the workspace version into the package
-manifests. Store scripts use these version sources:
+`scripts/version.mjs` copies `[workspace.package] version` from root `Cargo.toml`
+to the package manifests.
 
 | Store field | Source |
 | --- | --- |
-| `CFBundleShortVersionString` / Android `versionName` | root `Cargo.toml` workspace version (npm metadata is only a mirror) |
-| `CFBundleVersion` / Android `versionCode` | `git rev-list --count HEAD` — strictly monotonic and shared by both stores |
+| `CFBundleShortVersionString` / Android `versionName` | Workspace version, mirrored through `package.json` on Android |
+| `CFBundleVersion` / Android `versionCode` | `git rev-list --count HEAD`, strictly increasing and shared by both stores |
 
-Before archiving manually in Xcode, run the iOS release script with `--prepare`.
-It builds the web bundle, syncs Capacitor and writes version settings into
-`App.xcodeproj`. Xcode archives read those project settings:
+Before a manual Xcode archive, run the iOS release script with `--prepare`.
+It builds the web bundle, syncs Capacitor and writes the archive's version
+settings to `App.xcodeproj`.
 
 ```sh
 open ios/App/App.xcworkspace   # scheme App, destination "Any iOS Device (arm64)"
 ```
 
-Signing uses Xcode-managed distribution certificates for the configured Apple
-team. `-allowProvisioningUpdates` creates missing profiles. For API-key
-authentication during upload, set:
+Xcode manages distribution certificates for the configured team.
+`-allowProvisioningUpdates` creates missing profiles. Artifacts go to `build/ios/`.
+
+For API-key upload authentication, set these variables.
 
 ```sh
 export VIS_ASC_KEY_ID=XXXXXXXXXX
@@ -285,9 +195,8 @@ export VIS_ASC_ISSUER_ID=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 export VIS_ASC_KEY_PATH=~/.appstoreconnect/private_keys/AuthKey_XXXXXXXXXX.p8
 ```
 
-Alternatively, set `VIS_ASC_APPLE_ID` and `VIS_ASC_APP_PASSWORD`. Without either
-method, `xcodebuild -exportArchive` uses the account signed into
-**Xcode → Settings → Accounts**. Build artifacts are written to `build/ios/`.
+You can also set `VIS_ASC_APPLE_ID` and `VIS_ASC_APP_PASSWORD`. Otherwise
+`xcodebuild -exportArchive` uses **Xcode → Settings → Accounts**.
 
 ### TestFlight audiences
 
@@ -298,35 +207,31 @@ npm run release:ios:store -- --audience internal   # team only, no Beta App Revi
 npm run release:testflight                         # same distribution step for the LAST uploaded build
 ```
 
-The default `--audience all` distributes the build to external groups and
-internal groups that do not receive all builds automatically. Use
-`--audience internal` to omit external distribution. Unknown values are
-rejected before building.
+| Audience | Distribution |
+| --- | --- |
+| `--audience all` (default) | External groups plus internal groups without automatic builds |
+| `--audience internal` | Internal only, with no Beta App Review |
 
-External distribution waits for App Store Connect processing, associates the
-build with a beta group and submits it for Beta App Review. The default group
-is **Public**, with a public link. Review timing is controlled by Apple.
-Internal testers do not require Beta App Review. The script prints the public
-URL after distribution.
-
-Public test link: <https://testflight.apple.com/join/4anYT4Wk>. To use the
-existing **External Testers** group, pass its name explicitly:
+Unknown values fail before the build. External distribution waits for App Store
+Connect processing, adds the build to **Public** by default and submits it for
+Apple's Beta App Review. The script prints the [public test link](https://testflight.apple.com/join/4anYT4Wk)
+after distribution. To use the existing **External Testers** group, run:
 
 ```sh
 node scripts/testflight.mjs --group "External Testers"
 ```
 
-Beta metadata must use the app's primary locale. The distribution script reads
-`primaryLocale` rather than assuming `en-US`. A locale mismatch can cause
-`betaAppReviewSubmissions` to report that `betaAppLocalizations` is missing.
+Beta metadata must match `primaryLocale`, which the script reads instead of
+defaulting to `en-US`. If `betaAppReviewSubmissions` reports missing
+`betaAppLocalizations`, check the locale.
 
 ## Release to Google Play (Android)
 
-> When publishing is disabled in `scripts/android-publish-freeze.mjs`,
-> `release:android:store` refuses uploads, and CI skips Play and Firebase
-> distribution. Local builds with `--no-upload`, track inspection with
-> `--tracks`, and iOS releases remain available. Only the release owner may
-> authorize re-enabling Android publication.
+With publication frozen in `scripts/android-publish-freeze.mjs`,
+`release:android:store` blocks uploads and CI skips Play and Firebase.
+`--no-upload`, `--tracks` and iOS releases still work. Only the release owner
+can lift the freeze.
+
 ```sh
 npm run release:android:store                             # signed .aab → EVERY tester track
 npm run release:android:store -- --track all              # the default, spelled out
@@ -338,35 +243,25 @@ npm run release:android:store -- --reuse-existing --build 4090 --track alpha  # 
 npm run release:android:store -- --tracks                 # what each track serves today
 ```
 
-`--track` accepts a comma-separated list and defaults to `all`. The script
-queries Play for available testing tracks and updates the selected tracks in
-one transaction. It rejects unknown names before building. Production is
-excluded unless explicitly requested. A staged `--rollout` requires exactly
-one track.
+| Option | Behavior |
+| --- | --- |
+| `--track` | Takes comma-separated names and defaults to `all`. The script queries Play for testing tracks, rejects unknown names before the build and updates selected tracks in one transaction. Name `production` explicitly to include it. |
+| `--rollout` | Requires exactly one track. |
+| `beta` | Open testing with a [public opt-in link](https://play.google.com/apps/testing/com.blockether.viscompanion) once live |
+| `internal` | Up to 100 named testers |
+| `alpha` | Closed testing |
 
-`beta` is open testing: users join through a public URL. `internal` supports
-up to 100 named testers; `alpha` is closed testing.
-
-Opt-in URL once the track is live:
-**<https://play.google.com/apps/testing/com.blockether.viscompanion>**
-
-While the app is still a **draft** in Play Console (never published), the API
-refuses a normal rollout with *"Only releases with status draft may be created
-on draft app"*. Upload with `--draft` in the meantime:
+If Play says “Only releases with status draft may be created on draft app”,
+upload with `--draft`. Complete the store listing and App content declarations
+in Play Console before publishing.
 
 ```sh
 npm run release:android:store -- --track beta --draft
 ```
 
-Then complete the store listing and required App content declarations in Play
-Console before publishing.
-
-Android uses the workspace version through `package.json` for `versionName` and
-`git rev-list --count HEAD` for `versionCode`. `scripts/android-prepare.mjs`
-writes them to the generated project along with signing configuration,
-`sdk.dir` and the barcode plugin's minimum SDK version.
-
-Two credentials, both kept in the macOS login keychain, never in the repo:
+`scripts/android-prepare.mjs` writes the versions, signing configuration,
+`sdk.dir` and the barcode plugin's minimum SDK to the generated project.
+Keep both credentials in the macOS login keychain and out of the repo.
 
 ```sh
 npm run secrets keystore create                # upload key, once, 30-year validity
@@ -374,68 +269,51 @@ npm run secrets play <service-account.json>    # Play Developer API access
 npm run secrets doctor                         # what is configured
 ```
 
-Google Play re-signs the bundle with its app-signing key. Your upload keystore
-authenticates uploads; back it up with `npm run secrets export-keystore` before
-replacing a machine. Configure the service account in Play Console with
-permission to release to testing tracks.
+Google Play signs bundles with its app-signing key. The upload keystore
+authenticates uploads. Back it up with `npm run secrets export-keystore` before
+replacing a machine. In Play Console, grant the service account testing-track
+release permission.
 
-Gradle needs a **stock JDK 21** for the Android build: Capacitor 8 compiles with
-`source 21`, and some vendor JDKs ship a `jlink` that cannot run AGP's JdkImageTransform. The script finds one
-itself and says so if none is installed (`sdk install java 21.0.11-tem`).
+Gradle needs a stock JDK 21 for Capacitor 8's `source 21`. Some vendor
+`jlink` builds fail AGP's JdkImageTransform. The script finds a JDK or reports
+it missing. Install one with `sdk install java 21.0.11-tem`.
 
 ## Automatic releases
 
-The Companion uses the workspace version in the root `Cargo.toml`. Follow the root release
-instructions to update versions and publish the annotated `vX.Y.Z` tag.
-Tag and version must match; do not move a published tag.
+Follow the [root release instructions](../../docs/RELEASE.md) for a matching,
+immutable annotated `vX.Y.Z` tag. The workflow verifies source and builds
+native artifacts in parallel, so a separate native dry run is optional.
+Artifacts stay in a private draft until verification allows store delivery
+and stable publication.
 
-The release workflow runs source verification and native builds in parallel.
-Native artifacts remain in an unpublished draft; store delivery and stable
-publication still require their verification gates. You do not need to run a
-second full native dry run before every tag: the release runs those checks itself.
+| Desktop packaging | Details |
+| --- | --- |
+| Workflow | `.github/workflows/desktop-companion.yml` packages the web bundle with [Pake](https://github.com/tw93/pake). All supported installers must exist before publication. **Run workflow** from a branch saves artifacts without publishing. |
+| macOS | Universal Intel and Apple silicon `.dmg` on a self-hosted runner. Local builds require Xcode. |
+| Linux | x64 and ARM64 `.deb` and `.AppImage` on native GitHub-hosted runners. Local builds require WebKitGTK. |
+| Windows | x64 `.msi` on `windows-2022`. Local builds need Visual Studio Build Tools with **Desktop development with C++** and WebView2. |
+| Local build | Install Rust, then run `npm run build` and `npm run package:desktop`. Find installers in `build/desktop/` and flags and asset names in `scripts/desktop-package.mjs`. |
+| Cache | Cargo uses `build/desktop-target/` or `CARGO_TARGET_DIR` separately from npx. CI keys it by OS, architecture, compiler and Pake version. Cold builds compile dependencies. Cache hits still run compilation, signing and notarization checks. |
 
-The tag also runs `.github/workflows/desktop-companion.yml`, which packages the
-web bundle with [Pake](https://github.com/tw93/pake): macOS Universal
-(Intel + Apple silicon, `.dmg`) and Linux x64/ARM64 (`.deb`, `.AppImage`).
-Windows release packaging is currently disabled. macOS uses the self-hosted
-runner; Linux uses native GitHub-hosted runners. All supported installers must
-be present before the GitHub Release becomes public.
+[Desktop setup](../../resources/vis-docs/distributions.md#open-the-desktop-app)
 
-`scripts/desktop-package.mjs` holds the flags and asset names. To build installers
-for your host, run `npm run build` followed by `npm run package:desktop`; output
-lands in `build/desktop/`. Builds need a Rust toolchain and the platform's native
-build dependencies: Xcode on macOS, WebKitGTK on Linux, or Visual Studio Build Tools
-with **Desktop development with C++** and WebView2 on Windows.
-Cargo compilation is reused from `build/desktop-target/`, independently of npx's
-package cache. Set `CARGO_TARGET_DIR` to use another cache location. CI keys this
-cache by OS, architecture, compiler and Pake version. A cold build still compiles
-dependencies; cache hits do not skip compilation, signing or notarization checks.
-A **Run workflow** from a branch keeps installers as workflow artifacts and
-publishes nothing.
-
-See [Desktop setup](../../resources/vis-docs/distributions.md#open-the-desktop-app)
-for installation and gateway pairing.
-
-For an app-only build, commit and push the changes, then run:
+For an app-only build, commit and push, then run these commands.
 
 ```sh
 npm run release:mobile -- --dry-run
 npm run release:mobile
 ```
 
-The command tags the current `origin/main` with `companion-vX.Y.Z-build.N`.
-`.github/workflows/mobile-release.yml` distributes that build to TestFlight
-audiences and Android testing tracks, subject to the publishing controls
-above. CI uses the same store scripts as local releases. Missing credentials may
-skip an optional app-only platform; they fail a complete product release.
+`.github/workflows/mobile-release.yml` uses the same scripts as local releases
+for TestFlight audiences and Android testing tracks. Publishing controls apply.
+Missing credentials can skip an optional platform in app-only releases and
+fail full product releases.
 
-Before retrying, check whether the exact version/build already reached the store.
-Do not upload it again merely because review is pending. Android's
-`--reuse-existing --build N` promotes an uploaded build without rebuilding;
-TestFlight distribution can be retried with `release:testflight`. API acceptance
-is not review approval: check TestFlight's external build state and Play Console's
-Publishing overview before telling external testers an update is available.
-Apple/Google review and notarization queues are external waits, not build time.
+Before retrying, look up the exact version and build. If uploaded, wait for
+review or retry TestFlight distribution with `release:testflight`. On Android,
+`--reuse-existing --build N` promotes the uploaded build without rebuilding.
+Check TestFlight's external build state and Play Console's **Publishing overview**
+before notifying testers. Store review and Apple notarization are external waits.
 
 | Secret | Value |
 | --- | --- |
