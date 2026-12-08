@@ -339,6 +339,29 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
     }
 }
 
+/// Refuse to replace the active package `before` with `payload` when the
+/// source is different, or when the same version gets another revision.
+/// A new version from the same source replaces it, also when a person
+/// installed the active package: the declared pin wins, and the old version
+/// stays on disk.
+fn replaceable(before: &Value, payload: &Value, same_version: bool) -> io::Result<()> {
+    let differ = |keys: &[&str]| {
+        keys.iter()
+            .any(|key| field(before, key) != field(payload, key))
+    };
+    if differ(&["repository_url", "subdirectory", "source"]) {
+        return Err(bad(
+            "This name already has a different active source. Remove its link first.",
+        ));
+    }
+    if same_version && differ(&["revision", "archive_sha256"]) {
+        return Err(bad(
+            "An installed name and version cannot change its source or revision.",
+        ));
+    }
+    Ok(())
+}
+
 /// A field of a JSON map, null when it is missing, as `value[key]` reads it.
 fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
     value.get(key).unwrap_or(&Value::Null)
@@ -1177,33 +1200,7 @@ impl InstallHost<'_> {
         };
         if let Some(previous) = previous.as_deref() {
             let before = snapshot_data(&container, name, previous)?;
-            if ["repository_url", "subdirectory", "source"]
-                .iter()
-                .any(|key| field(&before, key) != field(&payload, key))
-            {
-                return Err(bad(
-                    "This name already has a different active source. Remove its link first.",
-                ));
-            }
-            if managed
-                && owner.as_deref() != Some(previous)
-                && ["version", "revision", "archive_sha256"]
-                    .iter()
-                    .any(|key| field(&before, key) != field(&payload, key))
-            {
-                return Err(bad(
-                    "This active package is not owned by sync or does not match the declared source.",
-                ));
-            }
-            if previous == version
-                && ["revision", "archive_sha256"]
-                    .iter()
-                    .any(|key| field(&before, key) != field(&payload, key))
-            {
-                return Err(bad(
-                    "An installed name and version cannot change its source or revision.",
-                ));
-            }
+            replaceable(&before, &payload, previous == version)?;
         }
         let snapshot = container.join(version);
         let identity = approval::identity(&snapshot, id, version_runtime, &runtime_digest)?;
@@ -1557,4 +1554,25 @@ fn installed_message(
         ));
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod replace_tests {
+    use super::*;
+
+    #[test]
+    fn a_new_pin_replaces_a_package_that_a_person_installed() {
+        // User report: sync kept a hand-installed package after its pin
+        // in vis.yml changed, and the old package did not load.
+        let row = |version: &str, revision: &str| {
+            json!({"version": version, "revision": revision, "subdirectory": "",
+                "repository_url": "https://github.com/owner/tool"})
+        };
+        let old = row("1.0.0", "a");
+        assert!(replaceable(&old, &row("2.0.0", "b"), false).is_ok());
+        assert!(replaceable(&old, &row("1.0.0", "b"), true).is_err());
+        let mut other = row("2.0.0", "b");
+        other["repository_url"] = json!("https://github.com/other/tool");
+        assert!(replaceable(&old, &other, false).is_err());
+    }
 }

@@ -5,6 +5,7 @@ declares another source or pin, `extension sync` cannot migrate the old package.
 move the old folder to a hidden `.old-product` name, keep its files and install the
 declared package. The session then loads the declared package. An old folder that no
 declaration names moves aside when the runtime store has a package of its name.
+A package that a person installed gives way to a new declared pin of the same source.
 """
 
 import argparse
@@ -74,6 +75,31 @@ def check(host, args, session_root):
     return out
 
 
+def check_pin(host, args, project):
+    """A person installed version 1.0.0. The declaration now gives 2.0.0: sync installs it."""
+    runtime_id = host.runtime_id
+    source = project.parent / "pinned-source"
+    copy(runtime_id, source, "1.0.0")
+    project.mkdir()
+
+    def cli(*command):
+        done = subprocess.run([str(args.binary), "--runtime", runtime_id, "extension", *command],
+                              cwd=project, env=host.env, capture_output=True, text=True, timeout=180)
+        assert done.returncode == 0, (command, done.returncode, done.stdout, done.stderr)
+        return done.stdout
+
+    cli("install", str(source), "--trust", "--project")
+    store = project / ".vis/extensions/.runtimes" / runtime_id / NAME
+    assert (store / "current").readlink() == Path("1.0.0")
+    manifest = json.loads((source / "vis-extension.json").read_text())
+    manifest["version"] = "2.0.0"
+    (source / "vis-extension.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    (project / "vis.yml").write_text(f"extensions:\n  {NAME}:\n    source: {source}\n")
+    out = cli("sync", "--project", "--trust")
+    assert (store / "current").readlink() == Path("2.0.0"), out
+    assert (store / "1.0.0").is_dir(), out
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=LIVE["ROOT"] / "target/release/vis-micro")
@@ -97,8 +123,10 @@ def main():
         session_root.mkdir()
         with LIVE["gateway"](args, root / "state", root / "user") as host:
             out = check(host, args, session_root)
+            check_pin(host, args, root / "pinned")
     print(out.strip())
     print("Sync moved the old package aside and installed the declared source.")
+    print("Sync replaced a package that a person installed with the declared pin.")
 
 
 if __name__ == "__main__":
