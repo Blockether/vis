@@ -233,7 +233,36 @@ fn user_attachment(row: serde_json::Map<String, Value>) -> Option<db::NewAttachm
     })
 }
 
+fn image_part((media, bytes): (String, Vec<u8>)) -> Option<vis_providers::canonical::Part> {
+    let mime = vis_tools::native::file_image(&bytes)?;
+    if mime != media {
+        return None;
+    }
+    let data = vis_codec::storage::base64_encode(&bytes);
+    Some(
+        vis_providers::canonical::Content::Image {
+            url: format!("data:{mime};base64,{data}"),
+            detail: None,
+        }
+        .into(),
+    )
+}
+
 impl NativeStore {
+    pub(crate) fn tool_images(
+        &self,
+        turn: String,
+        position: i64,
+    ) -> StoreFuture<'_, Vec<vis_providers::canonical::Part>> {
+        self.call(move |w| {
+            Ok(w.db
+                .tool_images(&turn, position)?
+                .into_iter()
+                .filter_map(image_part)
+                .collect())
+        })
+    }
+
     pub(crate) fn bind_council(
         &self,
         sid: String,
@@ -717,9 +746,13 @@ impl NativeStore {
         cost_usd: Option<f64>,
         request_health: Option<crate::turns::usage::RequestHealth>,
         selected: Option<vis_providers::canonical::Route>,
-    ) -> StoreFuture<'_, (bool, Option<db::FinishTurn>)> {
+    ) -> StoreFuture<'_, (bool, Option<db::FinishTurn>, Vec<Value>)> {
         self.call(move |w| match record {
-            Record::Start(_) => Ok((w.db.turn_run_is_active(&run.turn_id, &run.run_id)?, None)),
+            Record::Start(_) => Ok((
+                w.db.turn_run_is_active(&run.turn_id, &run.run_id)?,
+                None,
+                vec![],
+            )),
             Record::Step(mut step) => {
                 tool_output::save(&w.home, &run.session_id, &mut step);
                 let replay = restart::replay_step(&run, &step)?;
@@ -756,6 +789,7 @@ impl NativeStore {
                         ..Default::default()
                     },
                 ));
+                let has_files = !attachments.is_empty();
                 let saved = w.db.iteration_append_checkpoint(
                     &db::NewIteration {
                         turn_id: run.turn_id.clone(),
@@ -793,7 +827,13 @@ impl NativeStore {
                 if let Some(iteration) = &saved {
                     log_routing(&w.home, &run, iteration, routing_events);
                 }
-                Ok((saved.is_some(), None))
+                let visible = match saved.as_deref() {
+                    Some(id) if has_files => {
+                        transcript::descriptors(id, w.db.iteration_attachments_meta(id)?)
+                    }
+                    _ => vec![],
+                };
+                Ok((saved.is_some(), None, visible))
             }
             Record::End {
                 outcome,
@@ -860,7 +900,7 @@ impl NativeStore {
                 if let Some(error) = forgot {
                     eprintln!("Cannot clear the finished turn checkpoint: {error}");
                 }
-                Ok((written, written.then_some(finish)))
+                Ok((written, written.then_some(finish), vec![]))
             }
             Record::Park { clean, .. } => {
                 #[cfg(any(
@@ -873,7 +913,7 @@ impl NativeStore {
                 w.discard_attachments(&run);
                 w.council_publications
                     .retain(|(state, _), _| *state != run.run_id);
-                Ok((restart::park(&*w.db, &run, clean)?, None))
+                Ok((restart::park(&*w.db, &run, clean)?, None, vec![]))
             }
         })
     }

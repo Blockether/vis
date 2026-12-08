@@ -205,6 +205,61 @@ async fn keeps_a_long_text_history_warm_past_the_fingerprint_limit() {
 }
 
 #[tokio::test]
+async fn tool_images_use_only_inline_model_visible_bytes_of_the_requested_iteration() {
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9kiZsAAAAASUVORK5CYII=";
+    let home = Shadow::new();
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let turn = store
+        .call(|w| {
+            let session_id = w.db.session_create(&db::NewSession {
+                root: "/images".into(),
+                ..Default::default()
+            })?;
+            let turn = w.db.turn_create(&db::NewTurn {
+                session_id,
+                ..Default::default()
+            })?;
+            let image = |audience: &str| db::NewAttachment {
+                media_type: "image/png".into(),
+                base64: Some(PNG.into()),
+                audience: Some(audience.into()),
+                tool_call_id: Some("call".into()),
+                ..Default::default()
+            };
+            w.db.iteration_append(&db::NewIteration {
+                turn_id: turn.clone(),
+                attachments: vec![
+                    image("both"),
+                    image("user"),
+                    db::NewAttachment {
+                        media_type: "image/jpeg".into(),
+                        ..image("both")
+                    },
+                    image("model"),
+                    db::NewAttachment {
+                        storage_uri: Some("vis-ref:///never-open".into()),
+                        ..image("both")
+                    },
+                ],
+                ..Default::default()
+            })?;
+            Ok(turn)
+        })
+        .await
+        .unwrap();
+    let images = store.tool_images(turn.clone(), 1).await.unwrap();
+    let expected = vis_providers::canonical::Part::from(vis_providers::canonical::Content::Image {
+        url: format!("data:image/png;base64,{PNG}"),
+        detail: None,
+    });
+    assert_eq!(images, [expected.clone(), expected]);
+    assert!(store.tool_images(turn, 2).await.unwrap().is_empty());
+    drop(store);
+    worker.join().unwrap();
+}
+
+#[tokio::test]
 async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
     use std::future::poll_fn;
     use vis_codec::sse::{Decoder, Item, MAX_FRAME_BYTES};
@@ -276,7 +331,7 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
         presentation: None,
         error: None,
     };
-    let (saved, _) = store
+    let (saved, _, _) = store
         .turn_record(
             Run {
                 session_id: sid.clone(),
@@ -2985,7 +3040,7 @@ async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
         presentation: None,
         error: None,
     };
-    let (saved, _) = store
+    let (saved, _, _) = store
         .turn_record(run, Record::Step(Box::new(step)), None, None, None)
         .await
         .unwrap();
@@ -3184,7 +3239,7 @@ async fn the_trace_and_the_transcript_carry_the_run_of_each_step() {
             turn_id: turn_id.clone(),
             run_id: run_id.clone(),
         };
-        let (saved, _) = store
+        let (saved, _, _) = store
             .turn_record(run, Record::Step(Box::new(record)), None, None, None)
             .await
             .unwrap();

@@ -328,6 +328,19 @@ impl SqliteStore {
 }
 
 impl AttachmentStore for SqliteStore {
+    fn tool_images(&self, turn: &str, position: i64) -> vis_store::Result<Vec<(String, Vec<u8>)>> {
+        // Four images of at most 5 MiB bound a single provider request.
+        self.read(|db| rows(db,
+            "SELECT a.media_type,a.bytes,a.storage_codec FROM session_attachment a
+             JOIN session_turn_iteration i ON i.id=a.session_turn_iteration_id
+             WHERE i.session_turn_state_id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=?1 ORDER BY version DESC LIMIT 1)
+               AND i.position=?2 AND a.tool_call_id IS NOT NULL AND a.audience IN ('both','model')
+               AND a.bytes IS NOT NULL AND a.storage_uri IS NULL AND a.size_bytes BETWEEN 1 AND 5242880
+               AND a.media_type IN ('image/png','image/jpeg','image/webp','image/gif')
+             ORDER BY a.rowid LIMIT 4", params![turn,position],
+            |r| Ok((r.get(0)?,bytes(r)?.unwrap_or_default()))))
+    }
+
     fn attachment_bytes(&self, id: &str) -> vis_store::Result<Option<Vec<u8>>> {
         self.read(|db| {
             Ok(one(

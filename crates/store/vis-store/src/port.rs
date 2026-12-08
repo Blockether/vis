@@ -184,6 +184,8 @@ pub trait IterationStore {
 
 /// Attachments of turns and iterations.
 pub trait AttachmentStore {
+    /// Inline model-visible images produced by tools in one committed iteration.
+    fn tool_images(&self, turn: &str, position: i64) -> Result<Vec<(String, Vec<u8>)>>;
     fn attachment_bytes(&self, id: &str) -> Result<Option<Vec<u8>>>;
     fn turns_attachments(
         &self,

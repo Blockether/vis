@@ -291,7 +291,7 @@ fn nonempty_array(value: &Value) -> bool {
     value.as_array().is_some_and(|rows| !rows.is_empty())
 }
 
-fn descriptors(iteration: &str, rows: Vec<db::AttachmentMeta>) -> Vec<Value> {
+pub(super) fn descriptors(iteration: &str, rows: Vec<db::AttachmentMeta>) -> Vec<Value> {
     rows.into_iter()
         .filter(|row| row.info.audience != "model")
         .enumerate()

@@ -128,6 +128,7 @@ struct Session {
 
 #[derive(Default)]
 struct Observation {
+    attachments: Vec<Value>,
     seq: Option<u64>,
     terminal_content: Option<Value>,
     selected: Option<canonical::Route>,
@@ -659,7 +660,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 }
                 Err(error) => {
                     eprintln!("Turn {id} stopped: {error:?}");
-                    if let Ok((_, Some(finish))) = this
+                    if let Ok((_, Some(finish), _)) = this
                         .0
                         .store
                         .turn_record(
@@ -1566,8 +1567,8 @@ impl driver::Journal for NativeTurns {
                     selected,
                 )
                 .await;
-            let finish = match result {
-                Ok((true, finish)) => finish,
+            let (finish, attachments) = match result {
+                Ok((true, finish, attachments)) => (finish, attachments),
                 result => {
                     if let Some(warmer) = warmer
                         && !warms.is_empty()
@@ -1580,6 +1581,15 @@ impl driver::Journal for NativeTurns {
                     });
                 }
             };
+            if !attachments.is_empty() {
+                self.session(&run.session_id)
+                    .lock()
+                    .await
+                    .observations
+                    .entry(run.turn_id.clone())
+                    .or_default()
+                    .attachments = attachments;
+            }
             if suspended {
                 self.0
                     .suspended
@@ -1611,8 +1621,29 @@ impl driver::Journal for NativeTurns {
         })
     }
 }
+impl NativeTurns {
+    async fn publish_attachments(&self, run: &Run, event: &mut Event) {
+        if let Some(payload) = event.payload.as_object_mut() {
+            payload.remove("attachments");
+            if let Some(row) = self
+                .session(&run.session_id)
+                .lock()
+                .await
+                .observations
+                .get_mut(&run.turn_id)
+                && !row.attachments.is_empty()
+            {
+                payload.insert(
+                    "attachments".into(),
+                    Value::Array(std::mem::take(&mut row.attachments)),
+                );
+            }
+        }
+    }
+}
+
 impl driver::Events for NativeTurns {
-    fn emit<'a>(&'a self, run: &'a Run, event: Event) -> LocalFuture<'a, Result<(), RunError>> {
+    fn emit<'a>(&'a self, run: &'a Run, mut event: Event) -> LocalFuture<'a, Result<(), RunError>> {
         Box::pin(async move {
             let current = self
                 .0
@@ -1624,6 +1655,9 @@ impl driver::Events for NativeTurns {
                 });
             if !current {
                 return Err(RunError::StaleRun);
+            }
+            if event.kind == "iteration.completed" {
+                self.publish_attachments(run, &mut event).await;
             }
             let start = event.kind == "turn.started";
             if matches!(
@@ -1987,6 +2021,30 @@ impl driver::Policy for TurnPolicy {
         if let Some(ready) = self.started.take() {
             let _ = ready.send(());
         }
+    }
+
+    async fn provider_request(
+        &self,
+        mut request: driver::CallRequest,
+    ) -> Result<driver::CallRequest, RunError> {
+        if request.iteration > 1 {
+            let position = i64::try_from(request.iteration.saturating_sub(1)).unwrap_or(i64::MAX);
+            let images = self
+                .host
+                .0
+                .store
+                .tool_images(request.run.turn_id.clone(), position)
+                .await
+                .map_err(|_| RunError::Store("Cannot read tool images.".into()))?;
+            if !images.is_empty() {
+                request
+                    .request_mut()
+                    .messages
+                    .push(Message::new(Role::User, images));
+                request.cache = None;
+            }
+        }
+        Ok(request)
     }
 
     fn before_send(&self, request: &driver::CallRequest) {

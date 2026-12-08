@@ -195,6 +195,10 @@ pub trait Policy {
     fn active_goal(&self) -> bool {
         false
     }
+    /// Hydrate provider-only input after making the checkpoint used for delegation.
+    async fn provider_request(&self, request: CallRequest) -> Result<CallRequest, RunError> {
+        Ok(request)
+    }
     /// Save the exact model input for delegation, including a retry projection.
     fn before_send(&self, _request: &CallRequest) {}
     /// Update goal accounting and exact utilization after an accepted reply, before tool work.
@@ -742,14 +746,17 @@ impl<P: Policy> Driver<'_, P> {
             self.ports.policy.before_send(request);
             let Some(attempt) = self
                 .cancel
-                .race(self.ports.provider.request(request.clone()))
+                .race(async {
+                    let wire = self.ports.policy.provider_request(request.clone()).await?;
+                    Ok(self.ports.provider.request(wire).await)
+                })
                 .await
             else {
                 return Ok(Asked::Cancelled);
             };
             let mut routing_retry = None;
             let failure =
-                match attempt {
+                match attempt? {
                     Err(error) => Failure::from_stream(error, self.ports.clock.wall_ms()),
                     Ok(mut stream) => loop {
                         let Some(frame) = self
