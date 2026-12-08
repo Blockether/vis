@@ -152,70 +152,71 @@ pub async fn reload(g: &Gateway, root: Option<String>, args: &str) -> Result<Str
     if !matches!(args, "" | "--all") {
         return Ok("**Usage: /reload [--all]**".into());
     }
+    let started = g.ports().clock.wall_ms();
     let (_, report) = crate::extensions::reload(g, root).await?;
-    Ok(reload_report(report, args == "--all"))
+    let took = g.ports().clock.wall_ms().saturating_sub(started);
+    Ok(reload_report(report, args == "--all", took))
 }
 
-fn reload_report(report: Reload, all: bool) -> String {
+/// One short table: a row for each extension scope, then the configuration and the
+/// prompt inputs that the reload reads again.
+fn reload_report(report: Reload, all: bool, took_ms: u64) -> String {
     use std::fmt::Write as _;
     let plural = if report.loaded == 1 { "" } else { "s" };
-    let mut body = format!("**Reloaded {} extension{plural}", report.loaded);
+    let mut body = format!("**Reloaded {} extension{plural}**", report.loaded);
     if all {
         body.push_str(" · all loaded again");
     }
     if report.failed != 0 {
         let _ = write!(body, " · {} failed", report.failed);
     }
-    body.push_str("**");
-    // A scope reads as a short label, then its names as code: a name is one word, so
-    // a justified line keeps natural gaps instead of stretching between short words.
-    for scope in report.scopes {
+    let _ = write!(body, " · {}", seconds(took_ms));
+    body.push_str("\n\n| Part | State |\n| --- | --- |");
+    for scope in &report.scopes {
         let name = scope["scope"].as_str().unwrap_or_default();
-        let mut label = name.chars();
-        let label = label
-            .next()
-            .map(|first| first.to_uppercase().chain(label).collect::<String>())
-            .unwrap_or_default();
-        let _ = write!(
-            body,
-            "\n- **{label}** · {}",
-            scope["loaded"].as_u64().unwrap_or_default()
-        );
+        let mut state = format!("{} loaded", scope["loaded"].as_u64().unwrap_or_default());
         if let Some(n) = scope["failed"].as_u64().filter(|n| *n != 0) {
-            let _ = write!(body, " · {n} failed");
+            let _ = write!(state, ", {n} failed");
         }
-        if let Some(names) = scope["extensions"].as_array().filter(|a| !a.is_empty()) {
-            let names = names
-                .iter()
-                .filter_map(Value::as_str)
-                .map(|name| format!("`{name}`"))
-                .collect::<Vec<_>>()
-                .join(" ");
-            let _ = write!(body, ": {names}");
-        }
+        let _ = write!(body, "\n| Extensions, {name} | {state} |");
     }
+    body.push_str("\n| Configuration | read again |");
+    body.push_str("\n| Skills and guidance | read again |");
     body
+}
+
+/// A short duration: milliseconds under one second, else seconds with one decimal.
+fn seconds(ms: u64) -> String {
+    if ms < 1000 {
+        format!("{ms} ms")
+    } else {
+        format!("{}.{} s", ms / 1000, ms % 1000 / 100)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // Regression, user report (paraphrased): the reload answer looked ugly, a sentence of
-    // short names that the Companion justified with wide holes between the words.
+    // Regression, user report (paraphrased): the reload answer looked ugly. It is one
+    // short table, as the person chose from the pictures.
     #[test]
-    fn reload_report_names_each_scope_and_shows_names_as_code() {
+    fn reload_report_is_one_short_table() {
         let report = Reload {
-            loaded: 3,
+            loaded: 10,
+            failed: 1,
             scopes: vec![
-                json!({"scope":"global","loaded":1,"extensions":["vis-music"]}),
-                json!({"scope":"project","loaded":2,"failed":1,"extensions":["gh","uplink"]}),
+                json!({"scope":"global","loaded":0,"failed":0,"extensions":[]}),
+                json!({"scope":"project","loaded":10,"failed":1,"extensions":["gh"]}),
             ],
-            ..Reload::default()
         };
         assert_eq!(
-            reload_report(report, false),
-            "**Reloaded 3 extensions**\n- **Global** · 1: `vis-music`\n- **Project** · 2 · 1 failed: `gh` `uplink`"
+            reload_report(report, false, 1432),
+            "**Reloaded 10 extensions** · 1 failed · 1.4 s\n\n| Part | State |\n| --- | --- |\n| Extensions, global | 0 loaded |\n| Extensions, project | 10 loaded, 1 failed |\n| Configuration | read again |\n| Skills and guidance | read again |"
+        );
+        assert!(
+            reload_report(Reload::default(), true, 80)
+                .starts_with("**Reloaded 0 extensions** · all loaded again · 80 ms\n")
         );
     }
 
