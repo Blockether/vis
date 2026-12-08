@@ -1584,6 +1584,16 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
         .map(|(key, value)| (key.to_owned(), value.to_owned()))
         .into_iter()
         .collect();
+    call(
+        &g,
+        "POST",
+        "/v1/settings",
+        json!({"scope":"session","target_id":sid,
+        "id":"introspection","action":"value","value":false}),
+        200,
+        Some("setting"),
+    )
+    .await;
     assert!(!vis_core::agent_can_read_history(&g, sid).await.unwrap());
     assert_eq!(
         vis_core::read_agent_history(&g, sid, None, &fields)

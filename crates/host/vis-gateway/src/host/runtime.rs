@@ -1536,6 +1536,7 @@ impl LazyWorker {
             bindings.history = vis_core::agent_can_read_history(&gw, sid)
                 .await
                 .unwrap_or(false);
+            bindings.manual_history = (!self.live_turn).then(|| self.attachment_owner.clone());
             bindings.goal = true;
             bindings.task_door = bindings.subagents;
             if bindings.task_door && self.live_turn {

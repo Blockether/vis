@@ -39,9 +39,10 @@ fn arguments(args: HostArguments) -> Result<Arguments, ApiError> {
     }
     let id = fields
         .remove("session_id")
-        .map(|v| match v {
-            Value::String(id) => Ok(id),
-            _ => Err(bad("session_id must be a session ID.")),
+        .map(|v| {
+            v.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| bad("session_id must be a session ID."))
         })
         .transpose()?;
     let fields = fields
@@ -64,9 +65,18 @@ pub(super) async fn read(
     gw: &Gateway,
     actor: &str,
     activation: &str,
+    manual: Option<&crate::store::guest_files::Active>,
     args: HostArguments,
 ) -> Result<Value, ApiError> {
-    if !gw.services().turns.active_activation(actor, activation) {
+    let active = manual.map_or_else(
+        || gw.services().turns.active_activation(actor, activation),
+        |scope| {
+            scope
+                .invocation(actor)
+                .is_some_and(|(run, _)| run.turn_id == activation)
+        },
+    );
+    if !active {
         return Err(ApiError::new(
             409,
             "inactive-session",

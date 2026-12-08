@@ -98,6 +98,7 @@ pub(super) fn reserved(name: &str) -> bool {
 #[derive(Default)]
 pub(super) struct Bindings {
     pub history: bool,
+    pub manual_history: Option<crate::store::guest_files::Active>,
     pub council: bool,
     pub subagents: bool,
     pub goal: bool,
@@ -191,19 +192,17 @@ impl Bindings {
                 "Fold completed work. Pass a gist to keep a short summary.",
             )))
             .map(|(name, fields, summary)| {
-                let mut contract = vis_guest::runtime::Object::new();
-                contract.insert(
-                    "parameters".into(),
-                    Value::Array(
-                        fields
-                            .iter()
-                            .filter(|field| !matches!(**field, "outcome"))
-                            .map(|field| (*field, name != GOAL))
-                            .chain(council_options(name).iter().map(|field| (*field, false)))
-                            .map(|(field, required)| json!({"name":field,"required":required}))
-                            .collect(),
-                    ),
+                let parameters = Value::Array(
+                    fields
+                        .iter()
+                        .filter(|field| !matches!(**field, "outcome"))
+                        .map(|field| (*field, name != GOAL))
+                        .chain(council_options(name).iter().map(|field| (*field, false)))
+                        .map(|(field, required)| json!({"name":field,"required":required}))
+                        .collect(),
                 );
+                let mut contract =
+                    vis_guest::runtime::Object::from_iter([("parameters".into(), parameters)]);
                 if name == PACKAGE_FOLD
                     && let Some(fields) = contract["parameters"].as_array_mut()
                 {
@@ -425,7 +424,7 @@ async fn dispatch(
     cancel: &CallbackCancel,
 ) -> Result<Value, ApiError> {
     if name == history::TOOL && bindings.history {
-        return history::read(gw, sid, activation, args).await;
+        return history::read(gw, sid, activation, bindings.manual_history.as_ref(), args).await;
     }
     if name == PACKAGE_FOLD
         && let Some(binding) = &bindings.fold

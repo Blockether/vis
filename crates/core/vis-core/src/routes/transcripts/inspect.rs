@@ -75,13 +75,18 @@ pub(super) fn route<'a>(
             .unwrap_or_default()
             .split('&')
             .filter(|s| !s.is_empty())
-            .filter_map(|s| {
-                let (key, value) = s.split_once('=').unwrap_or((s, ""));
+            .filter_map(|pair| {
+                let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
                 Some((
                     crate::http::decode(key, true)?,
-                    crate::http::decode(value, true)?,
+                    crate::http::decode(value, true),
                 ))
             })
+            .collect::<BTreeMap<_, _>>();
+        validate_keys(fields.keys())?;
+        let fields = fields
+            .into_iter()
+            .filter_map(|(k, v)| Some((k, v?)))
             .collect();
         answer(200, inspect(g, &id, &fields).await?)
     })
@@ -135,10 +140,7 @@ pub async fn read_agent_history(
     inspect(g, &target, fields).await
 }
 
-async fn inspect(g: &Gateway, id: &str, fields: &Selectors) -> Result<Value, ApiError> {
-    let facts = sessions::lookup(g, id)
-        .await?
-        .ok_or_else(|| not_found("session", id))?;
+fn validate_keys<'a>(mut keys: impl Iterator<Item = &'a String>) -> Result<(), ApiError> {
     let known = [
         "view",
         "log",
@@ -149,9 +151,14 @@ async fn inspect(g: &Gateway, id: &str, fields: &Selectors) -> Result<Value, Api
         "offset",
         "limit",
     ];
-    if let Some(key) = fields.keys().find(|k| !known.contains(&k.as_str())) {
+    if let Some(key) = keys.find(|k| !known.contains(&k.as_str())) {
         return Err(bad(format!("Unknown session selector: {key}")));
     }
+    Ok(())
+}
+
+fn checked_view(fields: &Selectors) -> Result<String, ApiError> {
+    validate_keys(fields.keys())?;
     let view = fields
         .get("view")
         .map(|v| v.trim().to_owned())
@@ -170,16 +177,18 @@ async fn inspect(g: &Gateway, id: &str, fields: &Selectors) -> Result<Value, Api
             allowed.join(", ")
         )));
     }
-    let turn = position(fields, "turn", false)?;
-    let iteration = position(fields, "iteration", false)?;
-    let block = position(fields, "block", false)?;
-    let page_limit = position(fields, "limit", false)?;
-    let limit = page_limit.unwrap_or(6).min(50);
+    Ok(view)
+}
+
+fn search_term(fields: &Selectors) -> Result<Option<&str>, ApiError> {
     let search = fields.get("search").map(String::as_str);
     if search.is_some_and(|s| !s.chars().any(char::is_alphanumeric)) {
         return Err(bad("search must have at least one word."));
     }
-    let offset = position(fields, "offset", true)?.unwrap_or(0);
+    Ok(search)
+}
+
+fn session_summary(facts: &crate::store::SessionFacts) -> Value {
     let s = &facts.session;
     let sid = &s.id;
     let mut session = json!({"id":sid,"channel":s.channel,"title":s.title.as_deref().map(|t| preview(t,160)),
@@ -193,6 +202,23 @@ async fn inspect(g: &Gateway, id: &str, fields: &Selectors) -> Result<Value, Api
             session[k] = v;
         }
     }
+    session
+}
+
+async fn inspect(g: &Gateway, id: &str, fields: &Selectors) -> Result<Value, ApiError> {
+    let facts = sessions::lookup(g, id)
+        .await?
+        .ok_or_else(|| not_found("session", id))?;
+    let view = checked_view(fields)?;
+    let turn = position(fields, "turn", false)?;
+    let iteration = position(fields, "iteration", false)?;
+    let block = position(fields, "block", false)?;
+    let page_limit = position(fields, "limit", false)?;
+    let limit = page_limit.unwrap_or(6).min(50);
+    let search = search_term(fields)?;
+    let offset = position(fields, "offset", true)?.unwrap_or(0);
+    let sid = &facts.session.id;
+    let session = session_summary(&facts);
     let mut result = json!({"op":"read_session","schema_version":3,"scope":"session","view":view,
             "session_id":sid,"session":session});
     let store = &g.services().store;
@@ -215,18 +241,14 @@ async fn inspect(g: &Gateway, id: &str, fields: &Selectors) -> Result<Value, Api
     if let Some(query) = search {
         let mut hits = Search::new(query, offset, page_limit.unwrap_or(10).min(50));
         let total = facts.turn_count;
-        let mut end = turn.unwrap_or(total);
         let start = turn.map_or(0, |p| p - 1);
-        if end - start > 10_000 {
-            return Err(bad("Select one turn to search this large session."));
-        }
-        while end > start {
-            let size = (end - start).min(32);
-            end -= size;
-            for row in load(Some(end), size).await?.rows.into_iter().rev() {
-                hits.row(&row, view == "blocks", iteration, block);
-            }
-        }
+        hits.scan(
+            g,
+            sid,
+            start..turn.unwrap_or(total),
+            (view == "blocks", iteration, block),
+        )
+        .await?;
         hits.finish(&mut result, turn.map_or(total, |_| 1));
         return Ok(result);
     }
@@ -287,22 +309,7 @@ async fn inspect(g: &Gateway, id: &str, fields: &Selectors) -> Result<Value, Api
                 if turn.is_some() { 1 } else { limit },
             )
             .await?;
-            if let Some(pos) = iteration {
-                for row in &mut page.rows {
-                    row.iterations
-                        .retain(|i| i["position"].as_i64() == Some(pos));
-                }
-            }
-            if let Some(pos) = block {
-                for row in &mut page.rows {
-                    for i in &mut row.iterations {
-                        if let Some(forms) = i["forms"].as_array_mut() {
-                            let selected = forms.get((pos - 1) as usize).cloned();
-                            *forms = selected.into_iter().collect();
-                        }
-                    }
-                }
-            }
+            select_blocks(&mut page.rows, iteration, block);
             result["transcript"] = json!({"turns":page.rows.into_iter().map(|row| super::hydrate(row,None)).collect::<Vec<_>>()});
         }
         _ => {
@@ -314,6 +321,25 @@ async fn inspect(g: &Gateway, id: &str, fields: &Selectors) -> Result<Value, Api
         }
     }
     Ok(result)
+}
+
+fn select_blocks(rows: &mut [TranscriptTurn], iteration: Option<i64>, block: Option<i64>) {
+    if let Some(pos) = iteration {
+        for row in rows.iter_mut() {
+            row.iterations
+                .retain(|i| i["position"].as_i64() == Some(pos));
+        }
+    }
+    if let Some(pos) = block {
+        for row in rows.iter_mut() {
+            for i in &mut row.iterations {
+                if let Some(forms) = i["forms"].as_array_mut() {
+                    let selected = forms.get((pos - 1) as usize).cloned();
+                    *forms = selected.into_iter().collect();
+                }
+            }
+        }
+    }
 }
 
 fn preview(text: &str, limit: usize) -> String {
@@ -335,6 +361,41 @@ struct Search {
 }
 
 impl Search {
+    async fn scan(
+        &mut self,
+        g: &Gateway,
+        sid: &str,
+        range: std::ops::Range<i64>,
+        selectors: (bool, Option<i64>, Option<i64>),
+    ) -> Result<(), ApiError> {
+        let start = range.start;
+        let mut end = range.end;
+        if end - start > 10_000 {
+            return Err(bad("Select one turn to search this large session."));
+        }
+        let (blocks, iteration, block) = selectors;
+        while end > start {
+            let size = (end - start).min(32);
+            end -= size;
+            let page = g
+                .services()
+                .store
+                .transcript(
+                    sid.to_owned(),
+                    TranscriptQuery {
+                        offset: Some(end),
+                        limit: Some(size),
+                        attachments: TranscriptAttachments::Descriptors,
+                    },
+                )
+                .await?;
+            for row in page.rows.into_iter().rev() {
+                self.row(&row, blocks, iteration, block);
+            }
+        }
+        Ok(())
+    }
+
     fn new(query: &str, offset: i64, limit: i64) -> Self {
         let mut words = Vec::new();
         for word in query.to_lowercase().split_whitespace() {
