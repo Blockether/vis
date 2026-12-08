@@ -286,12 +286,12 @@ pub(super) async fn overview(
             counts[0] += 1;
             counts[1] += i64::from(g.services().events.working(&s.session.id));
             counts[2] += i64::from(g.services().events.awaiting(&s.session.id));
-            counts[3] += i64::from(
-                marks
-                    .get(&s.session.id)
-                    .is_some_and(|mark| *mark < s.answer_count),
-            );
-            counts[4] += i64::from(s.was_interrupted || s.was_failed);
+            // STOPPED is part of NEW: a stopped session that was read since counts in neither.
+            let unread = marks
+                .get(&s.session.id)
+                .is_some_and(|mark| *mark < s.answer_count);
+            counts[3] += i64::from(unread);
+            counts[4] += i64::from(unread && (s.was_interrupted || s.was_failed));
             activity = activity.max(s.last_activity_ms);
         }
         for (sum, n) in totals.iter_mut().zip(counts) {
