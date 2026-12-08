@@ -1,5 +1,5 @@
 import { cva } from 'class-variance-authority';
-import { BAND_NAME } from './classes';
+import { BAND_NAME, THINKING_LABEL } from './classes';
 
 // Disclosure keeps its tone names as variants. Default stays default, compact uses sm,
 // and comfortable uses lg.
@@ -9,7 +9,7 @@ export const collapsibleTriggerVariants = cva(
     variants: {
       variant: {
         step: [BAND_NAME, 'text-white enabled:hover:text-accent-ink'],
-        thinking: 'font-bold italic tracking-[0.07em] text-thinking enabled:hover:text-dialog-hint-key',
+        thinking: [THINKING_LABEL, 'enabled:hover:text-dialog-hint-key'],
         muted: 'text-footer-muted enabled:hover:text-accent-ink',
         caption: 'w-auto uppercase tracking-[0.08em] text-dialog-hint enabled:hover:text-accent-ink',
         branch: 'font-bold text-white enabled:hover:text-accent-ink',

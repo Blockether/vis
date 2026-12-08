@@ -94,6 +94,7 @@ import {
   Button,
   LoadMore,
 } from '@/components/ui/button';
+import { THINKING_LABEL } from '@/components/ui/classes';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Item } from '@/components/ui/item';
@@ -2196,7 +2197,7 @@ export const ThinkingBand = memo(function ThinkingBand({
           <span className="min-w-0 truncate">THINKING</span>
         </CollapsibleTrigger>
       ) : (
-        <div className="mb-1 font-mono text-chip">THINKING</div>
+        <div className={`mb-1 flex min-h-8 items-center mouse:min-h-6 ${THINKING_LABEL}`}>THINKING</div>
       )}
       {/* Sentences that normalization makes into paragraphs keep this pinned gap;
           consecutive authored lines in a paragraph keep zero gap. The collapsed
@@ -3082,7 +3083,7 @@ function StepDigest({
         : [],
     ),
   ];
-  if (!parts.length) parts.push({ text: forms.length ? 'RAW EXECUTION' : 'THINKING', tone: '' });
+  if (!parts.length) parts.push({ text: forms.length ? 'RAW EXECUTION' : 'THINKING', tone: forms.length ? '' : THINKING_LABEL });
   // Total measured time of the steps, not wall time across concurrent calls.
   const measured = forms.reduce(
     (total, form) => total + (formatDuration(form.duration_ms) == null ? 0 : form.duration_ms!),

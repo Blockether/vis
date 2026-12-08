@@ -9,6 +9,7 @@ export const iconControlClass =
  * Font size and primary ink match transcript text; counts stay secondary.
  */
 export const BAND_NAME = 'font-semibold tracking-[0.06em]';
+export const THINKING_LABEL = 'font-mono text-ui font-bold italic tracking-[0.07em] text-thinking';
 
 /**
  * A band edge spans the band height and includes the phone's safe area.

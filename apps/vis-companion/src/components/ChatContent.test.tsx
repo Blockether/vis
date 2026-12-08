@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -1973,8 +1973,11 @@ describe('steps between progress notes', () => {
       <IterationTrace whole showCode live={live} iterations={[{ id: 'think', thinking: thought, forms: [] }]} />,
     );
     const digest = painted.getByRole('button', { name: 'Expand steps: THINKING' });
+    expect(painted.getByText('THINKING')).toHaveClass('text-ui', 'font-bold', 'italic');
     expect(painted.container.textContent).not.toContain(thought);
     fireEvent.click(digest);
+    const band = painted.container.querySelector('.bg-thinking-surface')!;
+    expect(within(band as HTMLElement).getByText('THINKING')).toHaveClass('text-ui', 'font-bold', 'italic');
     expect(painted.container.textContent).toContain(thought);
     fireEvent.click(digest);
     painted.rerender(
