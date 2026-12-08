@@ -395,7 +395,10 @@ class ReleaseTest(unittest.TestCase):
             (folder / "SOURCE").write_text(RELEASE["manual_id"]() + "\n")
             return folder
 
-        with patch.dict(release.__globals__, {
+        # A tag build sets these variables. This test gives its own version.
+        branch = {key: value for key, value in os.environ.items()
+                  if key not in {"GITHUB_ACTIONS", "GITHUB_REF_NAME", "GITHUB_REF_TYPE"}}
+        with patch.dict(os.environ, branch, clear=True), patch.dict(release.__globals__, {
             "run": run, "build": build, "bundle_runtimes": runtimes, "build_manual": manual,
             "stage_jail": lambda _, work: (work / "vis-jail").mkdir(),
             "stage_tokenizer": lambda work: (work / "tokenizer").mkdir(),

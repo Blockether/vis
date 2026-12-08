@@ -12,6 +12,8 @@ members = [
     "crates/xtask",
     "apps/vis-tui/crates/*",
 ]
+# The desktop Companion build unpacks a Tauri project here. It is not a member.
+exclude = ["apps/vis-companion/build"]
 
 [workspace.package]
 version = "1.0.0-dev"

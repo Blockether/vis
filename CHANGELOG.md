@@ -2,7 +2,9 @@
 
 All notable changes to Vis are in this file.
 
-## 1.0.0
+## 1.0.1
+
+1.0.0 was tagged but never published: its release build failed.
 
 ### Highlights
 
