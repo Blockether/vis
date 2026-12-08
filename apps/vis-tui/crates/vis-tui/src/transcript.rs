@@ -17,6 +17,7 @@ pub mod rich;
 mod scroll;
 mod selection;
 mod status;
+mod team;
 
 use crate::media::saved_picture;
 
@@ -58,6 +59,7 @@ pub struct Bubble {
     pub role: Role,
     pub text: String,
     pub iterations: Vec<Value>,
+    team: team::Team,
     pub status: String,
     pub error: Value,
     pub session: Option<String>,
@@ -85,6 +87,7 @@ impl Bubble {
             role: Role::Assistant,
             text: text.into(),
             iterations: Vec::new(),
+            team: Default::default(),
             status: String::new(),
             error: Value::Null,
             session: None,
@@ -114,6 +117,7 @@ impl Bubble {
         assistant.status = text(turn, "status").to_owned();
         assistant.error = model::turn_error(content, turn.get("error"));
         assistant.iterations = list(turn, "iterations").to_vec();
+        assistant.team = team::Team::stored(turn);
         assistant.position = user.position;
         assistant.meta = text(turn, "meta_summary").to_owned();
         let mut bubbles = Vec::new();
@@ -122,6 +126,7 @@ impl Bubble {
         }
         if !assistant.text.is_empty()
             || !assistant.iterations.is_empty()
+            || !assistant.team.agents.is_empty()
             || !assistant.error.is_null()
             || matches!(
                 assistant.status.as_str(),
@@ -196,6 +201,7 @@ pub enum FindAction {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
+    AgentSession(String),
     Toggle(String),
     Copy(Arc<str>),
     CopyActivity(String),
@@ -287,6 +293,7 @@ pub enum TranscriptMsg {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
+    OpenSession(String),
     ReadBefore {
         first: String,
     },
@@ -627,6 +634,7 @@ impl TranscriptState {
             session,
             self.time_offset.unwrap_or(time::UtcOffset::UTC),
             &self.saved_pictures,
+            self.clock_ms,
         );
         let mut effects = self.pages.walk(&mut bubbles);
         self.pages.overlay(&mut bubbles);
@@ -898,6 +906,7 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
                 state.folds.set(key, value);
                 state.layout(None, true);
             }
+            Target::AgentSession(sid) => effects.push(Effect::OpenSession(sid)),
             Target::Copy(text) => effects.push(Effect::Copy(clean_copied_text(&text))),
             Target::CopyActivity(node) => {
                 if let Some(effect) = state.activity_copy(&node) {

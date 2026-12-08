@@ -98,6 +98,7 @@ pub(super) fn layout(
     if user {
         user_body(&mut rows, bubble, cols, queued, folds, native);
     } else if error {
+        trace_rows(&mut rows, bubble, cols, folds);
         let error = if bubble.error.is_null() {
             Value::String(bubble.text.clone())
         } else {
@@ -132,6 +133,9 @@ pub(super) fn layout(
         {
             row.activity_ink_carry = header_ink;
         }
+    }
+    if !user {
+        bubble.team.append(&mut rows, &bubble.id, cols, folds);
     }
     if !user && !cancelled && !bubble.meta.is_empty() {
         rows.push(Row::new());

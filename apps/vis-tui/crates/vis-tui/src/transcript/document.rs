@@ -125,6 +125,7 @@ fn same_body(old: &Bubble, new: &Bubble) -> bool {
     old.role == new.role
         && old.text == new.text
         && old.iterations == new.iterations
+        && old.team == new.team
         && old.status == new.status
         && old.error == new.error
         && old.session == new.session

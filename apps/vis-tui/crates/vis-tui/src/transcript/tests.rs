@@ -965,3 +965,41 @@ fn a_message_sent_into_the_turn_paints_above_its_step() {
     assert!(at("🖼 shot.png") < at("RAW EXECUTION"));
     assert!(!lines.iter().any(|line| line.contains("raw")));
 }
+
+#[test]
+fn failed_turn_keeps_its_progress_notes_and_team() {
+    let turn = json!({"turn_id":"t","status":"failed","error":{"message":"invalid frame"},
+        "iterations":[{"assistant_prose":"Checking the session."}],
+        "team_clock":{"worked_ms":233000},
+        "agents":[{"session_id":"a","team_id":"t","status":"cancelled","role":"implement","title":"Python peer",
+            "worked_ms":233000,"note":"Recovered the first patch."},
+            {"session_id":"b","team_id":"t","status":"cancelled","title":"Protocol mux"}]});
+    let bubbles = Bubble::from_turn(&turn, "leader");
+    let assistant = bubbles.last().unwrap();
+    let mut folds = Disclosure::default();
+    let closed = bubble::layout(assistant, 80, &folds, false, false);
+    assert!(
+        closed
+            .iter()
+            .any(|r| r.text().contains("Checking the session."))
+    );
+    assert!(closed.iter().any(|r| r.text().contains("▸ TEAM ● ●")));
+    folds.set(crate::agent_team::card::node_id("t"), true);
+    let open = bubble::layout(assistant, 80, &folds, false, false);
+    let child = open
+        .iter()
+        .find(|r| r.text().contains("Python peer"))
+        .unwrap();
+    assert!(child.text().contains("CANCELLED  3m 53s"));
+    assert!(
+        child
+            .hits
+            .iter()
+            .any(|(_, _, hit)| hit == &Target::AgentSession("a".into()))
+    );
+    assert!(
+        open.iter()
+            .any(|r| r.text().contains("Recovered the first patch."))
+    );
+    assert!(open.iter().any(|r| r.text().contains("invalid frame")));
+}

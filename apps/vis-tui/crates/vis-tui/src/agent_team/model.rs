@@ -201,17 +201,21 @@ impl Agent {
     }
 
     fn note(&self, agents: &[Self]) -> String {
+        let nonblank = |text: &String| !text.trim().is_empty();
+        let note = self.note.as_ref().filter(|s| nonblank(s));
         if self.active() {
-            if let Some(note) = &self.note {
+            if let Some(note) = note {
                 return markdown_line(note);
             }
-            if let Some(activity) = &self.activity {
+            if let Some(activity) = self.activity.as_ref().filter(|s| nonblank(s)) {
                 return one_line(activity);
             }
         }
         self.result
-            .as_deref()
-            .map_or_else(|| self.end_reason(agents), markdown_line)
+            .as_ref()
+            .filter(|s| nonblank(s))
+            .or(note)
+            .map_or_else(|| self.end_reason(agents), |s| markdown_line(s))
     }
 }
 

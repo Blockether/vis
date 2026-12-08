@@ -17,13 +17,14 @@ pub(super) fn session_bubbles(
     session: &SessionState,
     offset: UtcOffset,
     pictures: &std::collections::BTreeMap<String, Option<crate::media::saved_picture::Picture>>,
+    now_ms: u64,
 ) -> Vec<Bubble> {
     session
         .transcript_turns()
         .iter()
         .enumerate()
         .filter(|(_, turn)| turn.status != TurnStatus::Deleted)
-        .flat_map(|(i, turn)| turn_bubbles(turn, session, offset, pictures, i))
+        .flat_map(|(i, turn)| turn_bubbles(turn, session, offset, pictures, i, now_ms))
         .collect()
 }
 
@@ -152,6 +153,7 @@ fn turn_bubbles(
     offset: UtcOffset,
     pictures: &std::collections::BTreeMap<String, Option<crate::media::saved_picture::Picture>>,
     index: usize,
+    now_ms: u64,
 ) -> Vec<Bubble> {
     let id = turn
         .id
@@ -190,6 +192,7 @@ fn turn_bubbles(
         // The reference keeps the turn pending until its stored result arrives.
         assistant.status = "running".into();
     }
+    assistant.team = super::team::Team::for_turn(&turn.wire, &assistant.id, &session.team, now_ms);
     assistant.iterations = turn.trace.iter().map(iteration).collect();
     assistant.error = super::model::turn_error(&turn.content, turn.wire.get("error"));
     if status == TurnStatus::Running {
