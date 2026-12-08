@@ -5074,25 +5074,23 @@ dependencies = [
  "regex",
  "serde_json",
  "time",
- "vis-tui-grid",
+ "vis-tui-theme",
  "vis-tui-width",
 ]
 
 [[package]]
 name = "vis-tui-syntax"
 version = "1.0.0-dev"
-dependencies = [
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "vis-tui-text"
 version = "1.0.0-dev"
 dependencies = [
  "pulldown-cmark",
+ "ratatui",
  "serde_json",
  "vis-tui-syntax",
+ "vis-tui-theme",
  "vis-tui-width",
 ]
 

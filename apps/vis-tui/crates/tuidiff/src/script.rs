@@ -229,12 +229,15 @@ impl Script {
                 }
             };
             if let Err(error) = result {
-                // Preserve diagnostics without producing a golden for a failed step.
+                // Save the screen when a step fails.
                 let _ = fs::write(out.join("failure.txt"), terminal.plain());
                 return Err(error).with_context(|| format!("{}:{}", self.path.display(), line));
             }
         }
-        Ok(())
+        if matches!(self.steps.last(), Some((_, Step::WaitExit(..)))) {
+            return Ok(());
+        }
+        terminal.check_child()
     }
 }
 

@@ -4,7 +4,7 @@ use super::{
 };
 use std::ops::Range;
 
-/// The uncolored lexical kind. IDs match the golden token numbers.
+/// The uncolored lexical kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum PythonKind {

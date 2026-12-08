@@ -1,0 +1,10 @@
+[
+  {"cols":20,"id":"shade","rows":20,"scene":{"fov":0,"height":10,"objects":[{"color":"#ff0000","id":"box","mesh":"box","scale":2,"x":5,"y":5}],"width":10}},
+  {"cols":20,"id":"emissive","rows":20,"scene":{"fov":0,"height":10,"objects":[{"color":"#123456","id":"box","is_emissive":true,"mesh":"box","scale":2,"x":5,"y":5}],"width":10}},
+  {"cols":20,"id":"depth","rows":20,"scene":{"fov":0,"height":10,"objects":[{"color":"#00ff00","id":"far","is_emissive":true,"mesh":"box","scale":3,"x":5,"y":5},{"color":"#0000ff","id":"near","is_emissive":true,"mesh":"box","scale":2,"x":5,"y":5,"z":4}],"width":10}},
+  {"cols":20,"id":"reverse-depth","rows":20,"scene":{"fov":0,"height":10,"objects":[{"color":"#0000ff","id":"near","is_emissive":true,"mesh":"box","scale":2,"x":5,"y":5,"z":4},{"color":"#00ff00","id":"far","is_emissive":true,"mesh":"box","scale":3,"x":5,"y":5}],"width":10}},
+  {"cols":20,"id":"front","rows":20,"scene":{"fov":0,"height":10,"meshes":[{"faces":[[0,1,2]],"id":"tri","vertices":[[-3,-3,0],[3,-3,0],[0,3,0]]}],"objects":[{"color":"#ffffff","id":"t","is_emissive":true,"mesh":"tri","x":5,"y":5}],"width":10}},
+  {"cols":20,"id":"back","rows":20,"scene":{"fov":0,"height":10,"meshes":[{"faces":[[0,2,1]],"id":"tri","vertices":[[-3,-3,0],[3,-3,0],[0,3,0]]}],"objects":[{"color":"#ffffff","id":"t","is_emissive":true,"mesh":"tri","x":5,"y":5}],"width":10}},
+  {"cols":20,"id":"wrap","rows":20,"scene":{"fov":0,"height":10,"is_wrapping":true,"objects":[{"id":"box","mesh":"box","scale":0.5,"x":15,"y":15}],"width":10}},
+  {"cols":20,"id":"rotation","rows":20,"scene":{"fov":0,"height":10,"meshes":[{"faces":[[0,1,3],[0,3,2],[4,6,7],[4,7,5],[0,4,5],[0,5,1],[2,3,7],[2,7,6],[0,2,6],[0,6,4],[1,5,7],[1,7,3]],"id":"bar","vertices":[[-0.3,-4,-0.3],[-0.3,-4,0.3],[-0.3,4,-0.3],[-0.3,4,0.3],[0.3,-4,-0.3],[0.3,-4,0.3],[0.3,4,-0.3],[0.3,4,0.3]]}],"objects":[{"id":"box","mesh":"bar","rx":90,"ry":90,"scale":1,"x":5,"y":5}],"width":10}}
+]

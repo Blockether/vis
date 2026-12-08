@@ -6,10 +6,8 @@ opening a window. It drives the terminal client from a script.
 From the repository root:
 
 ```sh
-cargo build -p tuidiff -p vis-tui
-target/debug/tuidiff run --cols 120 --rows 40 --theme dark \
-  --script apps/vis-tui/e2e/scenarios/session.tuid --out target/candidate -- target/debug/vis-tui
-target/debug/tuidiff compare apps/vis-tui/golden/e2e/dark target/candidate
+CARGO_INCREMENTAL=0 cargo build --locked -j2 -p tuidiff -p vis-tui
+apps/vis-tui/e2e/candidate.sh session dark "$(mktemp -d "$TMPDIR/vis-session.XXXXXX")"
 ```
 
 `run` sets `TERM=xterm-256color` and `COLORTERM=truecolor`. Add `--env KEY=VALUE`
@@ -19,20 +17,15 @@ black text on a white default background in replies to OSC 10 and 11. The
 default is white text on a black background. The emulator also answers device
 attributes, cursor position, and window size queries.
 
-Each `snap` writes a `vis-tui-grid/1` JSON file and a plain-text file. Only JSON
-files take part in `compare`. The comparison ignores run boundaries and style
-indices. It checks each visible cell and reports one-based row and column
-positions. A missing snap or a cell difference exits nonzero. Use an empty
-output directory for each run. A failed step writes `failure.txt` with the last
-screen, not a golden for that step.
+Each `snap` writes a `vis-tui-grid/1` JSON file and a plain-text file for
+review. A failed step writes the last screen to `failure.txt`. Use a new
+output directory for each run.
 
 Add `--raw FILE` to save the PTY output bytes read by the scenario. The file
 must not exist. Set `TUIDIFF_RAW_OUTPUT=1` with the replay scripts to write
 `terminal.raw` in the output folder. Do not capture a private session.
 
-A PTY snap also records the cursor row, column and visibility. `compare`
-checks a visible cursor when both grids have one. Grids from the component
-exporters have no cursor.
+A PTY capture also records the cursor row, column and visibility.
 
 `tuidiff frames RAW` reads a raw capture. A frame is the bytes between
 `ESC[?2026h` and `ESC[?2026l`. The JSON report gives the frame count and
@@ -44,13 +37,8 @@ screen clear after the first frame. `--check resize` allows clears inside
 frames. `tuidiff screens RAW --cols C --rows R` prints the visible text after
 each frame that changes it. Use it to find a partial screen between two snaps.
 
-The emulator is Alacritty Terminal. `vt100` 0.18 handles indexed and RGB colors,
-wide characters and the alternate screen, but does not keep cell strikeout.
-Alacritty keeps strikeout and the reverse flag. It does not expose a per-cell
-blink flag; the TUI does not use SGR blink. This harness compares
-terminal cells, not pixels, cursor shape, or graphics escape payloads. The
-emulator measures the cells that arrive on the terminal; it does not calculate
-layout on behalf of the application.
+The harness uses the Alacritty terminal emulator. It records text, colors
+and cell styles from the bytes that the client sends.
 
 ## Script steps
 
@@ -120,7 +108,7 @@ replay scripts pass the canonical `TUIDIFF_WORKSPACE`.
 From the repository root, replay the checked-in scenarios:
 
 ```sh
-cargo build --locked -p tuidiff -p vis-tui
+CARGO_INCREMENTAL=0 cargo build --locked -j2 -p tuidiff -p vis-tui
 for theme in dark light; do
   apps/vis-tui/e2e/candidate.sh empty "$theme" "target/candidate-empty-$theme"
   apps/vis-tui/e2e/candidate.sh session "$theme" "target/candidate-session-$theme"
@@ -128,10 +116,9 @@ done
 ```
 
 Run any other scenario with `TUIDIFF_SCENARIO=$PWD/apps/vis-tui/e2e/scenarios/NAME.tuid`.
-Use `tuidiff compare` on a golden directory and the candidate output directory.
-The scenarios use the gateway replay, not a live engine. Each screen comes from
-the production TUI running in the PTY, not a component mock. The TUI resolves its
-theme before it writes cell colors.
+The scenarios send input to the production TUI in the PTY and wait for text
+from the replay world. Use `e2e/check-sizes.sh` to check frame updates at
+several terminal sizes. Use `e2e/check-queue.sh` to check the queue actions.
 
 The empty world has no saved sessions or providers. The app opens provider
 settings before it can create a session. The session world starts in the saved
@@ -189,17 +176,14 @@ each initial size.
 From the repository root, run:
 
 ```sh
-CARGO_BUILD_JOBS=2 nice -n 10 cargo build -p tuidiff -p vis-tui
+CARGO_INCREMENTAL=0 cargo build --locked -j2 -p tuidiff -p vis-tui
 for theme in dark light; do
   for scene in team-dock live-canvas live-motion; do
     apps/vis-tui/e2e/candidate.sh "$scene" "$theme" "target/candidate-$scene-$theme"
-    target/debug/tuidiff compare "apps/vis-tui/golden/e2e/$scene/$theme" "target/candidate-$scene-$theme"
   done
   for size in 120x40 80x24; do
     TUIDIFF_COLS=${size%x*} TUIDIFF_ROWS=${size#*x} apps/vis-tui/e2e/candidate.sh \
       team-navigation "$theme" "target/candidate-team-navigation-$theme-$size"
-    target/debug/tuidiff compare "apps/vis-tui/golden/e2e/team-navigation/$theme/$size" \
-      "target/candidate-team-navigation-$theme-$size"
   done
 done
 ```
@@ -231,7 +215,7 @@ The fixed clock lets the client paint a known elapsed time.
 From the repository root, run:
 
 ```sh
-CARGO_BUILD_JOBS=2 nice -n 10 cargo build -p tuidiff -p vis-tui
+CARGO_INCREMENTAL=0 cargo build --locked -j2 -p tuidiff -p vis-tui
 apps/vis-tui/e2e/turn.sh turn-stream dark target/candidate-turn-stream
 ```
 

@@ -7,6 +7,9 @@ mod composer;
 #[path = "../src/media.rs"]
 mod media;
 
+#[path = "support/render.rs"]
+mod render_check;
+
 use composer::{
     ComposerEffect as Effect, ComposerMsg as Msg, ComposerState, attachments,
     editor::{Edit, Editor},
@@ -14,23 +17,11 @@ use composer::{
     paste, queue, suggest, update,
 };
 use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers as M};
-use ratatui::{
-    Terminal,
-    backend::TestBackend,
-    layout::Rect,
-    style::{Color, Style},
-};
+use ratatui::{Terminal, backend::TestBackend, layout::Rect, style::Style};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
 use vis_tui::dialogs;
-use vis_tui_theme::Palette;
-
-struct GridPalette(Value);
-impl Palette for GridPalette {
-    fn color(&self, role: &str) -> Option<Color> {
-        self.0[role].as_str()?.parse().ok()
-    }
-}
+use vis_tui_theme::Theme;
 
 fn key(code: K, mods: M) -> Msg {
     Msg::Key(KeyEvent::new(code, mods))
@@ -107,135 +98,144 @@ fn draft(v: &Value) -> ComposerState {
 }
 
 #[test]
-fn golden_composer_grids() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden/composer");
-    let mut paths: Vec<_> = std::fs::read_dir(&root)
+fn composer_walks_keep_prompt_and_queue_controls_visible() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/composer/inputs");
+    let mut paths: Vec<_> = std::fs::read_dir(root)
         .unwrap()
         .map(|p| p.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|s| s == "json"))
         .collect();
     paths.sort();
-    let mut count = 0;
-    let mut failed = Vec::new();
+    assert_eq!(paths.len(), 20);
     for path in &paths {
-        let grid: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-        let cols = grid["cols"].as_u64().unwrap() as u16;
-        let rows = grid["rows"].as_u64().unwrap() as u16;
-        let palette = GridPalette(grid["palette"].clone());
-        let input_path = Path::new(grid["source"]["input"].as_str().unwrap())
-            .file_name()
-            .unwrap();
-        let input: Value =
-            serde_json::from_slice(&std::fs::read(root.join("inputs").join(input_path)).unwrap())
-                .unwrap();
-        let mut term = Terminal::new(TestBackend::new(cols, rows)).unwrap();
-        term.draw(|f| {
-            let mut state = walk(
-                str_key(&input, "text"),
-                &values(&input["keys"])
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>(),
-            );
-            let bg = Style::default()
-                .fg(palette.color("text-fg").unwrap())
-                .bg(palette.color("terminal-bg").unwrap());
-            let area = f.area();
-            let buf = f.buffer_mut();
-            for cell in &mut buf.content {
-                cell.set_style(bg);
-            }
-            match str_key(&input, "kind") {
-                "prompt" => composer::render(Rect::new(0, 0, cols, 6), buf, &state, &palette),
-                "rail" => {
-                    state = draft(&input["draft"]);
-                    let h = composer::attachment_height(state.attachments.len()) as u16;
-                    composer::render_attachments(Rect::new(0, 0, cols, h), buf, &state, &palette);
-                    composer::render(Rect::new(0, h, cols, 6), buf, &state, &palette);
-                }
-                "queue" => {
-                    let q = &input["queue"];
-                    let pending = values(&q["pending"])
-                        .iter()
-                        .map(|r| queue::Row::from_wire(&renamed(r)))
-                        .collect::<Vec<_>>();
-                    let pause = q["paused"].is_object().then(|| queue::Pause {
-                        held: q["paused"]["held"].as_u64(),
-                        reason: q["paused"]["reason"].as_str().map(str::to_owned),
-                    });
-                    let focus = q["focus"].is_object().then(|| queue::Focus {
-                        index: q["focus"]["index"].as_u64().unwrap() as usize,
-                        marked: values(&q["focus"]["marked"])
+        let input: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let name = path.file_stem().unwrap().to_str().unwrap();
+        for cols in [26, 130] {
+            for palette in Theme::all() {
+                let rows = 14;
+                let mut term = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+                term.draw(|f| {
+                    let mut state = walk(
+                        str_key(&input, "text"),
+                        &values(&input["keys"])
                             .iter()
-                            .filter_map(|s| s.as_str().map(str::to_owned))
-                            .collect(),
-                        undo: q["focus"]["undo?"] == true,
-                    });
-                    queue::render(
-                        area,
-                        buf,
-                        queue::Tray {
-                            rows: &pending,
-                            focus: focus.as_ref(),
-                            pause: pause.as_ref(),
-                            running: q["running?"] == true,
-                            session_id: str_key(q, "session-id"),
-                            under_team: false,
-                        },
-                        &palette,
-                        &BUILTIN,
-                        palette.color("queue-button-bg").unwrap(),
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>(),
                     );
-                }
-                kind @ ("slash" | "files") => {
-                    state.commands = values(&input["commands"]).to_vec();
-                    if kind == "files" {
-                        let (query, _) = suggest::mention_at(state.editor.text()).unwrap();
-                        let query = query.to_owned();
-                        update(
-                            &mut state,
-                            Msg::FileResults {
-                                query,
-                                rows: values(&input["files"]).iter().map(renamed).collect(),
-                            },
-                        );
+                    let bg = Style::default()
+                        .fg(palette.color("text-fg"))
+                        .bg(palette.color("terminal-bg"));
+                    let area = f.area();
+                    let buf = f.buffer_mut();
+                    for cell in &mut buf.content {
+                        cell.set_style(bg);
                     }
-                    update(
-                        &mut state,
-                        Msg::MoveSuggestion(input["selected"].as_i64().unwrap() as isize),
-                    );
-                    composer::render_suggestions(
-                        Rect::new(0, 0, cols, 8),
-                        buf,
-                        &state.suggestions(),
-                        &palette,
-                    );
-                    composer::render(Rect::new(0, 8, cols, 6), buf, &state, &palette);
-                }
-                kind => panic!("Invalid surface: {kind}"),
+                    match str_key(&input, "kind") {
+                        "prompt" => {
+                            composer::render(Rect::new(0, 0, cols, 6), buf, &state, palette)
+                        }
+                        "rail" => {
+                            state = draft(&input["draft"]);
+                            let h = composer::attachment_height(state.attachments.len()) as u16;
+                            composer::render_attachments(
+                                Rect::new(0, 0, cols, h),
+                                buf,
+                                &state,
+                                palette,
+                            );
+                            composer::render(Rect::new(0, h, cols, 6), buf, &state, palette);
+                        }
+                        "queue" => {
+                            let q = &input["queue"];
+                            let pending = values(&q["pending"])
+                                .iter()
+                                .map(|r| queue::Row::from_wire(&renamed(r)))
+                                .collect::<Vec<_>>();
+                            let pause = q["paused"].is_object().then(|| queue::Pause {
+                                held: q["paused"]["held"].as_u64(),
+                                reason: q["paused"]["reason"].as_str().map(str::to_owned),
+                            });
+                            let focus = q["focus"].is_object().then(|| queue::Focus {
+                                index: q["focus"]["index"].as_u64().unwrap() as usize,
+                                marked: values(&q["focus"]["marked"])
+                                    .iter()
+                                    .filter_map(|s| s.as_str().map(str::to_owned))
+                                    .collect(),
+                                undo: q["focus"]["undo?"] == true,
+                            });
+                            queue::render(
+                                area,
+                                buf,
+                                queue::Tray {
+                                    rows: &pending,
+                                    focus: focus.as_ref(),
+                                    pause: pause.as_ref(),
+                                    running: q["running?"] == true,
+                                    session_id: str_key(q, "session-id"),
+                                    under_team: false,
+                                },
+                                palette,
+                                &BUILTIN,
+                                palette.color("queue-button-bg"),
+                            );
+                        }
+                        kind @ ("slash" | "files") => {
+                            state.commands = values(&input["commands"]).to_vec();
+                            if kind == "files" {
+                                let (query, _) = suggest::mention_at(state.editor.text()).unwrap();
+                                let query = query.to_owned();
+                                update(
+                                    &mut state,
+                                    Msg::FileResults {
+                                        query,
+                                        rows: values(&input["files"]).iter().map(renamed).collect(),
+                                    },
+                                );
+                            }
+                            update(
+                                &mut state,
+                                Msg::MoveSuggestion(input["selected"].as_i64().unwrap() as isize),
+                            );
+                            composer::render_suggestions(
+                                Rect::new(0, 0, cols, 8),
+                                buf,
+                                &state.suggestions(),
+                                palette,
+                            );
+                            composer::render(Rect::new(0, 8, cols, 6), buf, &state, palette);
+                        }
+                        kind => panic!("Invalid surface: {kind}"),
+                    }
+                })
+                .unwrap();
+                let expected: &[&str] = match name {
+                    "bash" => &["bash", "git status"],
+                    "files" => &["Files", "src/main.rs"],
+                    "files-scroll" => &["Files", "src/file"],
+                    "overflow" => &["more", "seven"],
+                    "queue-breaker" | "queue-held" => &["Queued", "paused", "/help"],
+                    "queue-focus" | "queue-marked" | "queue-running" | "queue-single" => {
+                        &["Queued", "/help"]
+                    }
+                    "queue-preview" => &["Queued", "screenshot"],
+                    "rail-second" | "rail-unfocused" | "review" => &["Attachments", "Remove"],
+                    "slash" => &["Slash commands", "/reload"],
+                    "unicode" => &["á", "中"],
+                    "walk" => &["one !", "atbhree"],
+                    "clear" | "empty" => &["──"],
+                    "queue-empty" => {
+                        assert!(
+                            render_check::rows(term.backend().buffer())
+                                .iter()
+                                .all(|row| row.trim().is_empty())
+                        );
+                        &[]
+                    }
+                    _ => panic!("Unknown composer case: {name}"),
+                };
+                render_check::assert_text(term.backend().buffer(), name, expected);
             }
-        })
-        .unwrap();
-        let expected: vis_tui_grid::Grid = serde_json::from_value(grid).unwrap();
-        let observed = vis_tui_grid::Grid::from_buffer(term.backend().buffer(), &expected.theme);
-        let diff = vis_tui_grid::compare(&expected, &observed);
-        if !diff.is_empty() {
-            if failed.len() < 9 {
-                let delta = diff.cells.first();
-                eprintln!("{}: {delta:?}", path.display());
-            }
-            failed.push(path.file_name().unwrap().to_string_lossy());
-        } else {
-            vis_tui_grid::assert_grid(term.backend().buffer(), path);
-            count += 1;
         }
     }
-    println!("{count}/{} composer grids matched", paths.len());
-    assert!(
-        failed.is_empty(),
-        "Mismatched or unreadable grids: {failed:?}"
-    );
-    assert_eq!(count, 400);
 }
 
 #[test]

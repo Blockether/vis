@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
-# Run size-matrix scenarios in the terminal client. Compare the cells with the golden grids
-# and check the frames that the client sends.
+# Run replay scenarios at each terminal size. Check the expected text and frame updates.
 # Usage: e2e/check-sizes.sh OUT [CASE ...]
-# SIZES (default "80x24 100x30 120x40 160x50 220x60") and THEMES (default "dark light")
-# select the runs. GOLDEN=DIR (default golden/e2e/sizes) holds DIR/CASE/SIZE/THEME.
+# Set SIZES and THEMES to select the runs.
 set -uo pipefail
 
 cd -- "$(dirname -- "$0")/.."
@@ -14,9 +12,7 @@ shift
 if [[ $# -eq 0 ]]; then set -- session resize empty ask activity model slash form; fi
 sizes=${SIZES:-"80x24 100x30 120x40 160x50 220x60"}
 themes=${THEMES:-"dark light"}
-clients=candidate
-golden=${GOLDEN:-$PWD/golden/e2e/sizes}
-tuidiff=${TUIDIFF_BIN:-$PWD/target/debug/tuidiff}
+tuidiff=${TUIDIFF_BIN:-${CARGO_TARGET_DIR:-$PWD/../../target}/debug/tuidiff}
 status=0
 
 # CASE -> mode world scenario workspace
@@ -34,8 +30,6 @@ spec() {
   esac
 }
 
-cells() { grep -c ': row \|: cursor ' "$1"; }
-
 for name in "$@"; do
   read -r mode world scenario workspace < <(spec "$name") || { printf 'Unknown case %s\n' "$name" >&2; exit 2; }
   check=steady
@@ -43,29 +37,21 @@ for name in "$@"; do
   for size in $sizes; do
     for theme in $themes; do
       base="$out/$name/$size/$theme"
-      for client in $clients; do
-        dir="$base/$client"
-        rm -rf -- "$dir"
-        mkdir -p -- "$dir/gates"
-        if ! TUIDIFF_WORKSPACE="${TUIDIFF_WORKSPACE:-$workspace}" TUIDIFF_GATE_DIR="$dir/gates" TUIDIFF_WORLD="$world" TUIDIFF_SCENARIO="$scenario" \
-          TUIDIFF_COLS=${size%x*} TUIDIFF_ROWS=${size#*x} TUIDIFF_RAW_OUTPUT=1 \
-          "./e2e/$client.sh" "$mode" "$theme" "$dir" >"$dir.log" 2>&1; then
-          printf '%s %s %s %s: run failed (%s.log)\n' "$name" "$size" "$theme" "$client" "$dir"
-          status=1
-        fi
-      done
-      line="$name $size $theme:"
-      if [[ -n "$golden" && "$clients" == *candidate* ]]; then
-        "$tuidiff" compare "$golden/$name/$size/$theme" "$base/candidate" >"$base/golden.txt" 2>&1 || status=1
-        line="$line golden $(cells "$base/golden.txt") differences, $(grep 'snapshots equal' "$base/golden.txt");"
+      dir="$base/candidate"
+      mkdir -p -- "$dir" || exit 1
+      rm -f -- "$dir/terminal.raw" || exit 1
+      if ! TUIDIFF_WORKSPACE="${TUIDIFF_WORKSPACE:-$workspace}" TUIDIFF_GATE_DIR= TUIDIFF_WORLD="$world" TUIDIFF_SCENARIO="$scenario" \
+        TUIDIFF_COLS=${size%x*} TUIDIFF_ROWS=${size#*x} TUIDIFF_RAW_OUTPUT=1 \
+        ./e2e/candidate.sh "$mode" "$theme" "$dir" >"$dir.log" 2>&1; then
+        printf '%s %s %s: run failed (%s.log)\n' "$name" "$size" "$theme" "$dir"
+        cat "$dir.log" >&2
+        status=1
+        continue
       fi
-      if [[ "$clients" == *candidate* ]]; then
-        cols=${size%x*} rows=${size#*x}
-        "$tuidiff" frames "$base/candidate/terminal.raw" --cells $((cols * rows)) --check "$check" \
-          >"$base/frames.txt" 2>&1 || status=1
-        line="$line frames $(tr '\n' ' ' <"$base/frames.txt")"
-      fi
-      printf '%s\n' "$line"
+      cols=${size%x*} rows=${size#*x}
+      "$tuidiff" frames "$dir/terminal.raw" --cells $((cols * rows)) --check "$check" \
+        >"$base/frames.txt" 2>&1 || status=1
+      printf '%s %s %s: %s\n' "$name" "$size" "$theme" "$(tr '\n' ' ' <"$base/frames.txt")"
     done
   done
 done

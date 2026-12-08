@@ -281,7 +281,7 @@ pub(crate) fn width(ch: char) -> usize {
 
 // The code points that take no cell inside a grapheme. This flag differs
 // from a scalar width of zero, for example on spacing marks and Hangul Jamo.
-// The golden grids under golden/ check these ranges.
+// The width tests check these ranges.
 #[rustfmt::skip]
 const GRAPHEME_ZERO: &[(u32, u32)] = &[
     (0x0, 0x1f), (0x7f, 0x9f), (0x300, 0x36f), (0x483, 0x489),
@@ -393,9 +393,9 @@ pub fn zero_in_grapheme(ch: char) -> bool {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn code_point_width_matches_golden() {
+    fn code_point_width_matches_the_width_table() {
         let ranges: Vec<(u32, usize)> =
-            serde_json::from_str(include_str!("../../../golden/text/codepoint-widths.json"))
+            serde_json::from_str(include_str!("../../../fixtures/text/codepoint-widths.json"))
                 .unwrap();
         let mut count = 0;
         let mut runs = ranges.into_iter().peekable();

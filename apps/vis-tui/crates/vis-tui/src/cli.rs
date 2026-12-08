@@ -3,7 +3,7 @@
 use std::env;
 use vis_tui_wire::model::RUNTIME_ID_MAX;
 
-pub const HELP: &str = include_str!("../../../golden/cli/help.txt");
+pub const HELP: &str = include_str!("../../../fixtures/cli/help.txt");
 const SCREEN_USAGE: &str = "vis-agent [--runtime ID] tui [--gateway HOST[:PORT]] [--gateway-token TOKEN] [--session-id ID | --resume | --continue] [--no-global] [--no-project] [--vanilla] [--extensions LIST] [--tools LIST] [--debug]";
 
 pub fn version() -> &'static str {

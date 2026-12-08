@@ -2,11 +2,11 @@ use serde_json::{Value, json};
 use vis_tui_text::{columns as c, format as f, table as t, util};
 
 fn fixture() -> Value {
-    serde_json::from_str(include_str!("../../../golden/text/helpers.json")).unwrap()
+    serde_json::from_str(include_str!("../../../fixtures/text/helpers.json")).unwrap()
 }
 
 #[test]
-fn column_plans_match_golden() {
+fn column_plans_match_examples() {
     let fixture = fixture();
     let cases = fixture["columns"].as_array().unwrap();
     let children = [
@@ -84,7 +84,7 @@ fn column_plans_match_golden() {
 }
 
 #[test]
-fn csv_matches_golden() {
+fn csv_matches_examples() {
     let f = fixture();
     let csv = &f["csv"];
     let rows = t::parse_csv(csv["source"].as_str().unwrap());
@@ -111,7 +111,7 @@ fn csv_matches_golden() {
 }
 
 #[test]
-fn text_labels_match_golden() {
+fn text_labels_match_examples() {
     let fixture = fixture();
     let format = &fixture["format"];
     let mut checks = 0;
@@ -190,7 +190,7 @@ fn text_labels_match_golden() {
 }
 
 #[test]
-fn string_helpers_match_golden() {
+fn string_helpers_match_examples() {
     let fixture = fixture();
     let fences = fixture["util"]["fences"].as_array().unwrap();
     for case in fences {

@@ -11,7 +11,6 @@ use std::{env, path::Path};
 
 const USAGE: &str = "Usage:
   tuidiff run --cols C --rows R --script FILE --out DIR [--theme dark|light] [--cwd DIR] [--raw FILE] [--env K=V]... -- COMMAND...
-  tuidiff compare DIR_A DIR_B
   tuidiff frames RAW [--cells N] [--list] [--check steady|resize]
   tuidiff screens RAW --cols C --rows R
   tuidiff gateway record --origin URL --token TOKEN --out FILE --port P
@@ -134,7 +133,6 @@ fn gateway(mut args: VecDeque<String>) -> Result<()> {
 fn dispatch(mut args: VecDeque<String>) -> Result<()> {
     match args.pop_front().as_deref() {
         Some("run") => run(args.into()),
-        Some("compare") if args.len() == 2 => grid::compare(args[0].as_ref(), args[1].as_ref()),
         Some("gateway") => gateway(args),
         Some("screens") => {
             let path = args.pop_front().context("missing raw file")?;

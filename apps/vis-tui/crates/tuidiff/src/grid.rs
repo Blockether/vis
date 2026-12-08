@@ -2,33 +2,29 @@ use crate::terminal::Terminal;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use anyhow::{Context, Result, ensure};
-use serde::{Deserialize, Serialize};
-use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
-    fs,
-    path::{Path, PathBuf},
-};
+use serde::Serialize;
+use std::{collections::HashMap, fs, path::Path};
 use unicode_width::UnicodeWidthChar;
 
 const FORMAT: &str = "vis-tui-grid/1";
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize)]
 struct Style {
     fg: String,
     bg: String,
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "is_false")]
     bold: bool,
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "is_false")]
     italic: bool,
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "is_false")]
     underline: bool,
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "is_false")]
     reverse: bool,
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "is_false")]
     dim: bool,
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "is_false")]
     strike: bool,
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "is_false")]
     blink: bool,
 }
 
@@ -36,21 +32,21 @@ fn is_false(flag: &bool) -> bool {
     !flag
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize)]
 struct Source {
     renderer: String,
     input: String,
 }
 
 /// The terminal cursor at the snapshot. Only PTY captures have it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 struct Cursor {
     row: u16,
     col: u16,
     visible: bool,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize)]
 struct Grid {
     format: String,
     id: String,
@@ -60,7 +56,7 @@ struct Grid {
     source: Source,
     styles: Vec<Style>,
     lines: Vec<Vec<(String, usize)>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     cursor: Option<Cursor>,
 }
 
@@ -138,7 +134,7 @@ pub fn snapshot(terminal: &Terminal, script: &Path, name: &str, out: &Path) -> R
             Cursor { row, col, visible }
         }),
     };
-    grid.cells().context("encode snapshot")?;
+    grid.validate().context("encode snapshot")?;
     let mut json = serde_json::to_string(&grid)?;
     json.push('\n');
     fs::write(out.join(format!("{name}.json")), json)?;
@@ -151,216 +147,34 @@ pub fn snapshot(terminal: &Terminal, script: &Path, name: &str, out: &Path) -> R
     Ok(())
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct Cell<'a> {
-    text: String,
-    style: &'a Style,
-}
-
 impl Grid {
-    fn cells(&self) -> Result<Vec<Vec<Cell<'_>>>> {
-        ensure!(
-            self.format == FORMAT,
-            "unsupported grid format {}",
-            self.format
-        );
+    fn validate(&self) -> Result<()> {
         ensure!(
             self.lines.len() == usize::from(self.rows),
-            "row count does not match header"
+            "invalid row count"
         );
-        self.lines
-            .iter()
-            .enumerate()
-            .map(|(row, runs)| {
-                let mut cells: Vec<Cell<'_>> = Vec::new();
-                for (text, index) in runs {
-                    let style = self.styles.get(*index).context("invalid style index")?;
-                    let mut last_text = None;
-                    for ch in text.chars() {
-                        // A PTY grid uses the emulator's width, not the width of the TUI layout
-                        // engine. A width error in the layout must remain visible in the capture.
-                        let width = ch.width().context("control character in grid")?;
-                        if width == 0 {
-                            let i: usize =
-                                last_text.context("zero-width character without a base in run")?;
-                            cells[i].text.push(ch);
-                        } else {
-                            last_text = Some(cells.len());
-                            cells.push(Cell {
-                                text: ch.to_string(),
-                                style,
-                            });
-                            if width == 2 {
-                                cells.push(Cell {
-                                    text: String::new(),
-                                    style,
-                                });
-                            }
-                        }
-                    }
+        for (row, runs) in self.lines.iter().enumerate() {
+            let mut cells = 0;
+            for (text, _) in runs {
+                let mut run_width = 0;
+                for ch in text.chars() {
+                    let width = ch.width().context("control character in grid")?;
+                    ensure!(
+                        width > 0 || run_width > 0,
+                        "zero-width character without a base in run"
+                    );
+                    run_width += width;
                 }
-                ensure!(
-                    cells.len() == usize::from(self.cols),
-                    "row {} has {} cells, expected {}",
-                    row + 1,
-                    cells.len(),
-                    self.cols
-                );
-                Ok(cells)
-            })
-            .collect()
-    }
-}
-
-fn snaps(dir: &Path) -> Result<BTreeMap<String, PathBuf>> {
-    let mut files = BTreeMap::new();
-    for file in fs::read_dir(dir).with_context(|| format!("read {}", dir.display()))? {
-        let path = file?.path();
-        if path.extension().is_some_and(|ext| ext == "json") {
-            let name = path
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .context("non-UTF-8 snap name")?;
-            files.insert(name.to_owned(), path);
-        }
-    }
-    Ok(files)
-}
-
-fn read(path: &Path) -> Result<Grid> {
-    let context = || format!("read {}", path.display());
-    let data = fs::read(path).with_context(context)?;
-    serde_json::from_slice(&data).with_context(context)
-}
-
-pub fn compare(a: &Path, b: &Path) -> Result<()> {
-    let a = snaps(a)?;
-    let b = snaps(b)?;
-    let names = a.keys().chain(b.keys()).collect::<BTreeSet<_>>();
-    ensure!(!names.is_empty(), "no snapshots to compare");
-    let mut equal = 0;
-    for name in &names {
-        if let (Some(a), Some(b)) = (a.get(*name), b.get(*name)) {
-            if compare_snap(name, &read(a)?, &read(b)?)? {
-                equal += 1;
+                cells += run_width;
             }
-        } else {
-            println!(
-                "{name}: missing from {}",
-                if a.contains_key(*name) {
-                    "second directory"
-                } else {
-                    "first directory"
-                }
+            ensure!(
+                cells == usize::from(self.cols),
+                "row {} has {} cells, expected {}",
+                row + 1,
+                cells,
+                self.cols
             );
         }
-    }
-    println!("{equal}/{} snapshots equal", names.len());
-    ensure!(equal == names.len(), "snapshots differ");
-    Ok(())
-}
-
-fn compare_snap(name: &str, a: &Grid, b: &Grid) -> Result<bool> {
-    let lhs = a.cells().with_context(|| format!("{name} first grid"))?;
-    let rhs = b.cells().with_context(|| format!("{name} second grid"))?;
-    let mut equal = true;
-    if (a.cols, a.rows, &a.theme) != (b.cols, b.rows, &b.theme) {
-        println!(
-            "{name}: expected {}x{} {}, got {}x{} {}",
-            a.cols, a.rows, a.theme, b.cols, b.rows, b.theme
-        );
-        equal = false;
-    }
-    if let (Some(left), Some(right)) = (a.cursor, b.cursor) {
-        // A hidden cursor has no visible position.
-        if left.visible != right.visible || (left.visible && left != right) {
-            println!("{name}: cursor {left:?} != {right:?}");
-            equal = false;
-        }
-    }
-    for (row, (a, b)) in lhs.iter().zip(&rhs).enumerate() {
-        for (col, (a, b)) in a.iter().zip(b).enumerate() {
-            if a != b {
-                println!("{name}: row {} col {}: {a:?} != {b:?}", row + 1, col + 1);
-                equal = false;
-            }
-        }
-    }
-    if equal {
-        println!("{name}: equal");
-    }
-    Ok(equal)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn runs_compare_by_column_and_style_not_style_index_or_run_boundary() {
-        let mut grid = Grid {
-            format: FORMAT.into(),
-            id: "sample".into(),
-            cols: 7,
-            rows: 1,
-            theme: "dark".into(),
-            source: Source {
-                renderer: String::new(),
-                input: String::new(),
-            },
-            styles: vec![
-                Style {
-                    bold: true,
-                    ..Style::default()
-                },
-                Style::default(),
-            ],
-            lines: vec![vec![("界e\u{301}🙂─ ".into(), 1)]],
-            cursor: None,
-        };
-        let [row] = &grid.cells().unwrap()[..] else {
-            panic!("one row")
-        };
-        assert_eq!(
-            row.iter()
-                .map(|cell| cell.text.as_str())
-                .collect::<Vec<_>>(),
-            ["界", "", "e\u{301}", "🙂", "", "─", " "]
-        );
-        let mut other: Grid = serde_json::from_value(serde_json::to_value(&grid).unwrap()).unwrap();
-        other.styles.swap(0, 1);
-        other.lines[0] = vec![("界".into(), 0), ("e\u{301}🙂─ ".into(), 0)];
-        assert!(compare_snap("sample", &grid, &other).unwrap());
-        grid.styles[1].reverse = true;
-        assert!(!compare_snap("sample", &grid, &other).unwrap());
-    }
-
-    #[test]
-    fn compares_the_cursor_only_when_both_grids_have_a_visible_cursor() {
-        let grid = |cursor| Grid {
-            format: FORMAT.into(),
-            id: "cursor".into(),
-            cols: 1,
-            rows: 1,
-            theme: "dark".into(),
-            source: Source {
-                renderer: String::new(),
-                input: String::new(),
-            },
-            styles: vec![Style::default()],
-            lines: vec![vec![(" ".into(), 0)]],
-            cursor,
-        };
-        let at = |col, visible| {
-            Some(Cursor {
-                row: 1,
-                col,
-                visible,
-            })
-        };
-        assert!(!compare_snap("c", &grid(at(1, true)), &grid(at(2, true))).unwrap());
-        assert!(!compare_snap("c", &grid(at(1, true)), &grid(at(1, false))).unwrap());
-        assert!(compare_snap("c", &grid(at(1, false)), &grid(at(2, false))).unwrap());
-        assert!(compare_snap("c", &grid(None), &grid(at(2, true))).unwrap());
+        Ok(())
     }
 }

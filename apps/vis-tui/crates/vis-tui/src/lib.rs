@@ -18,3 +18,7 @@ pub mod terminal;
 pub mod transcript;
 pub mod view;
 pub mod voice;
+
+#[cfg(test)]
+#[path = "../tests/support/render.rs"]
+mod render_check;

@@ -2,9 +2,9 @@ use serde_json::Value;
 use vis_tui_width::*;
 
 #[test]
-fn width_and_columns_match_golden() {
+fn width_and_columns_follow_expected_unicode_rules() {
     let corpus: Vec<Value> =
-        serde_json::from_str(include_str!("../../../golden/text/width.json")).unwrap();
+        serde_json::from_str(include_str!("../../../fixtures/text/width.json")).unwrap();
     let mut diffs = Vec::new();
     let mut checks = 0;
     for sample in &corpus {
@@ -54,7 +54,7 @@ fn width_and_columns_match_golden() {
 fn changes_from_unicode_width() {
     use unicode_width::UnicodeWidthChar;
     let corpus: Vec<(u32, usize)> =
-        serde_json::from_str(include_str!("../../../golden/text/codepoint-widths.json")).unwrap();
+        serde_json::from_str(include_str!("../../../fixtures/text/codepoint-widths.json")).unwrap();
     let mut differences = Vec::new();
     let mut runs = corpus.into_iter().peekable();
     while let Some((start, expected)) = runs.next() {

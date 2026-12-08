@@ -362,6 +362,14 @@ impl Terminal {
         }
     }
 
+    pub fn check_child(&mut self) -> Result<()> {
+        self.pump_for(Duration::ZERO)?;
+        if let Some(status) = self.child.try_wait()? {
+            ensure!(status.success(), "child failed: {status}");
+        }
+        Ok(())
+    }
+
     pub fn wait_exit(&mut self, code: u32, timeout: Duration) -> Result<()> {
         let until = Instant::now() + timeout;
         loop {

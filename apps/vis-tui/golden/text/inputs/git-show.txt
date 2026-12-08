@@ -1,4 +1,0 @@
-[33m432221156[m test(gateway): wait for the parked row drop after the interrupt
-
- .../internal/gateway/state_test.lua    | 12 [32m++++++++[m[31m----[m
- 1 file changed, 8 insertions(+), 4 deletions(-)

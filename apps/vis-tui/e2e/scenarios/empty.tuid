@@ -2,3 +2,9 @@
 wait-text "No providers yet" 120000
 wait-text "Esc clear/close"
 snap startup-empty
+mouse click-marker "✕"
+wait-gone "Search settings" 5000
+wait-text "Starting session" 5000
+wait-idle 150
+keys C-c
+wait-exit 0 15000

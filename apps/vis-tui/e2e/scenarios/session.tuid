@@ -42,3 +42,7 @@ wait-text "Providers          3"
 wait-text "Tools              1"
 wait-text "Esc clear/close"
 snap settings
+mouse click-marker "✕"
+wait-gone "Search settings" 5000
+keys C-c
+wait-exit 0 15000

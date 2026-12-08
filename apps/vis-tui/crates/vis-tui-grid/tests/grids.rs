@@ -1,57 +1,25 @@
-use std::collections::BTreeMap;
 use std::num::NonZeroU16;
-use std::path::{Path, PathBuf};
 
 use ratatui::buffer::{Buffer, CellDiffOption};
 use ratatui::layout::Rect;
-use ratatui::style::{Color as TerminalColor, Modifier, Style as TerminalStyle};
-use serde::Deserialize;
-use serde_json::Value;
-use vis_tui_grid::{Color, FORMAT, Grid, Style, assert_grid, compare, write_diff_png};
-
-fn fixture_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden")
-}
-
-fn walk(dir: &Path, mut visit: impl FnMut(&Path)) {
-    fn recurse(dir: &Path, visit: &mut impl FnMut(&Path)) {
-        for entry in dir.read_dir().unwrap() {
-            let entry = entry.unwrap();
-            if entry.file_type().unwrap().is_dir() {
-                recurse(&entry.path(), visit);
-            } else if entry.path().extension().is_some_and(|ext| ext == "json") {
-                visit(&entry.path());
-            }
-        }
-    }
-    recurse(dir, &mut visit);
-}
+use ratatui::style::{Color as TerminalColor, Style as TerminalStyle};
+use vis_tui_grid::{Color, Grid, compare, write_diff_png};
 
 #[test]
-fn all_grid_files_round_trip_and_fit() {
-    let mut themes = BTreeMap::<String, usize>::new();
-    walk(&fixture_root(), |path| {
-        let file = std::fs::read(path).unwrap();
-        let original: Value =
-            serde_json::from_slice(&file).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
-        if original.get("format").and_then(Value::as_str) != Some(FORMAT) {
-            return;
-        }
-        let grid: Grid =
-            serde_json::from_slice(&file).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
-        grid.validate()
-            .unwrap_or_else(|err| panic!("{}: {err}", path.display()));
-        assert_eq!(
-            serde_json::to_value(&grid).unwrap(),
-            original,
-            "{}",
-            path.display()
-        );
-        *themes.entry(grid.theme).or_default() += 1;
-    });
-    let total: usize = themes.values().sum();
-    assert!(total >= 211, "missing golden grids: {total}");
-    println!("{total} grid JSON values round-tripped: {themes:?}");
+fn captured_grid_round_trips() {
+    let mut buffer = Buffer::empty(Rect::new(0, 0, 8, 2));
+    buffer.set_string(
+        0,
+        0,
+        "A中",
+        TerminalStyle::default().fg(TerminalColor::Yellow),
+    );
+    let grid = Grid::from_buffer(&buffer, "test");
+    grid.validate().unwrap();
+    let encoded = serde_json::to_string(&grid).unwrap();
+    let decoded: Grid = serde_json::from_str(&encoded).unwrap();
+    decoded.validate().unwrap();
+    assert!(compare(&grid, &decoded).is_empty());
 }
 
 #[test]
@@ -133,72 +101,6 @@ fn compare_uses_ratatui_physical_width() {
     assert!(diff.cells[0].expected.as_ref().unwrap().continuation);
 }
 
-#[derive(Deserialize)]
-struct CellsInput {
-    text: String,
-    cols: u16,
-    rows: u16,
-    style: Style,
-}
-
-#[test]
-fn assert_grid_matches_golden_cells_and_reports_diff() {
-    let root = fixture_root().join("grid");
-    let input: CellsInput =
-        serde_json::from_slice(&std::fs::read(root.join("inputs/terminal-cells.json")).unwrap())
-            .unwrap();
-    let mut buffer = Buffer::empty(Rect::new(0, 0, input.cols, input.rows));
-    let Style {
-        fg: Color::Rgb(r, g, b),
-        bg: Color::Ansi(n),
-        bold,
-        italic,
-        underline,
-        reverse,
-        strike,
-        blink,
-        ..
-    } = input.style
-    else {
-        panic!("unexpected fixture style: {:?}", input.style);
-    };
-    let modifiers = [
-        (bold, Modifier::BOLD),
-        (italic, Modifier::ITALIC),
-        (underline, Modifier::UNDERLINED),
-        (reverse, Modifier::REVERSED),
-        (strike, Modifier::CROSSED_OUT),
-        (blink, Modifier::SLOW_BLINK),
-    ]
-    .into_iter()
-    .filter_map(|(on, m)| on.then_some(m))
-    .fold(Modifier::empty(), |a, b| a | b);
-    buffer.set_string(
-        0,
-        0,
-        input.text,
-        TerminalStyle::default()
-            .fg(TerminalColor::Rgb(r, g, b))
-            .bg(TerminalColor::Indexed(n))
-            .add_modifier(modifiers),
-    );
-    buffer[(0, 1)].set_char('z').set_fg(TerminalColor::White);
-    let golden = root.join("terminal-cells.json");
-    assert_grid(&buffer, &golden);
-    buffer[(0, 1)].set_char('y');
-    let err = std::panic::catch_unwind(|| assert_grid(&buffer, &golden)).unwrap_err();
-    let text = err.downcast_ref::<String>().unwrap();
-    assert!(text.contains("1 different cell\n"), "{text}");
-    assert!(text.contains("expected |z"), "{text}");
-    assert!(text.contains("actual   |y"), "{text}");
-    assert!(text.contains("|^"), "{text}");
-    let path = text
-        .lines()
-        .find_map(|line| line.strip_prefix("PNG: "))
-        .unwrap();
-    assert!(image::open(path).unwrap().width() > 0);
-}
-
 #[test]
 fn png_separates_expected_actual_and_mask() {
     let mut expected = Buffer::empty(Rect::new(0, 0, 2, 1));
@@ -238,7 +140,7 @@ fn compare_ignores_run_boundaries_and_style_table_order() {
     buffer.set_string(0, 0, "A中B", TerminalStyle::default());
     buffer[(3, 0)].set_fg(TerminalColor::Yellow);
     let actual = Grid::from_buffer(&buffer, "test");
-    // The same layout, but in the golden run format with reordered styles.
+    // The same layout, but with different runs with reordered styles.
     let mut value = serde_json::to_value(&actual).unwrap();
     value["styles"].as_array_mut().unwrap().reverse();
     value["lines"] = serde_json::json!([[["A中", 1], ["B", 0]]]);

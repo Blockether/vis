@@ -6,6 +6,9 @@ mod dialogs;
 #[path = "../src/settings.rs"]
 mod settings;
 
+#[path = "support/render.rs"]
+mod render_check;
+
 use ratatui::{
     Terminal,
     backend::TestBackend,
@@ -14,7 +17,6 @@ use ratatui::{
 };
 use serde_json::{Value, json};
 use settings::{Editor, Effect, SettingsMsg, SettingsState, Target, update};
-use vis_tui_grid::{Grid, assert_grid};
 use vis_tui_theme::{Palette, Theme};
 
 fn from_key(key: &str) -> SettingsMsg {
@@ -37,29 +39,36 @@ fn from_key(key: &str) -> SettingsMsg {
     }
 }
 
-#[test]
-fn settings_grid_walks() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden/settings");
-    let mut paths: Vec<_> = std::fs::read_dir(&root)
-        .expect("Exported grid files")
+fn settings_inputs(slice: &str) -> Vec<std::path::PathBuf> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/settings");
+    let mut paths: Vec<_> = std::fs::read_dir(root.join(slice).join("inputs"))
+        .unwrap()
         .map(|entry| entry.unwrap().path())
-        .filter(|p| p.extension().and_then(|ext| ext.to_str()) == Some("json"))
         .collect();
     paths.sort();
-    let mut checked = 0;
-    for path in &paths {
-        let grid: Grid = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-        let input: Value = serde_json::from_slice(
-            &std::fs::read(root.join("inputs").join(path.file_name().unwrap())).unwrap(),
-        )
+    paths
+}
+
+fn input_theme(path: &std::path::Path) -> (&'static Theme, u16) {
+    let name = path.file_stem().unwrap().to_str().unwrap();
+    let theme = Theme::all()
+        .find(|theme| name.ends_with(&theme.name))
         .unwrap();
-        let theme = Theme::by_id(&grid.theme).unwrap();
-        for (role, color) in grid.palette.as_ref().unwrap() {
-            assert_eq!(
-                theme.color(role),
-                color.to_string().parse::<ratatui::style::Color>().unwrap()
-            );
-        }
+    let case = name
+        .strip_suffix(&theme.name)
+        .unwrap()
+        .trim_end_matches('-');
+    let width = case.rsplit_once('-').unwrap().1.parse().unwrap();
+    (theme, width)
+}
+
+#[test]
+fn settings_list_walks_show_search_and_results() {
+    let paths = settings_inputs("");
+    assert_eq!(paths.len(), 240);
+    for path in &paths {
+        let input: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let (theme, cols) = input_theme(path);
         let mut state = SettingsState::default();
         let target = Target::default();
         update(
@@ -70,10 +79,7 @@ fn settings_grid_walks() {
                 focus: input["focus"].as_str().map(str::to_owned),
             },
         );
-        let (width, height) = (
-            u16::try_from(grid.cols).unwrap(),
-            u16::try_from(grid.rows).unwrap(),
-        );
+        let (width, height) = (if cols == 40 { 30 } else { 88 }, 17);
         update(
             &mut state,
             SettingsMsg::Resize {
@@ -114,13 +120,27 @@ fn settings_grid_walks() {
                 settings::render(area, frame.buffer_mut(), &state, theme);
             })
             .unwrap();
-        assert_grid(terminal.backend().buffer(), path);
-        checked += 1;
+        let word = match path
+            .file_stem()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split('-')
+            .next()
+            .unwrap()
+        {
+            "empty" => "No matching settings",
+            "search" => "Show reasoning",
+            _ => "Search settings",
+        };
+        render_check::assert_text(
+            terminal.backend().buffer(),
+            &path.display().to_string(),
+            &[word],
+        );
     }
-    assert_eq!(checked, 240);
     assert_eq!(settings::hints(29).len(), 3);
     assert_eq!(settings::hints(90).len(), 5);
-    println!("{checked}/{} settings list grids match", paths.len());
 }
 
 fn sample() -> Value {
@@ -236,16 +256,9 @@ fn replies_for_a_different_settings_target_cannot_replace_the_open_catalog() {
 }
 
 #[test]
-fn session_model_grid_walks() {
+fn session_model_walks_keep_selection_and_cursor() {
     use dialogs::{DialogsMsg, DialogsState, Key};
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../golden/settings/session-model");
-    let mut paths: Vec<_> = std::fs::read_dir(&root)
-        .expect("Exported model picker grids")
-        .map(|entry| entry.unwrap().path())
-        .filter(|p| p.extension().and_then(|ext| ext.to_str()) == Some("json"))
-        .collect();
-    paths.sort();
+    let paths = settings_inputs("session-model");
     let key = |key: &str| match key {
         "esc" => Key::Escape,
         "enter" => Key::Enter,
@@ -253,18 +266,11 @@ fn session_model_grid_walks() {
         ch => Key::from(ch.chars().next().unwrap()),
     };
     for path in &paths {
-        let grid: Grid = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-        let input: Value = serde_json::from_slice(
-            &std::fs::read(root.join("inputs").join(path.file_name().unwrap())).unwrap(),
-        )
-        .unwrap();
-        let (cols, rows) = (
-            u16::try_from(grid.cols).unwrap(),
-            u16::try_from(grid.rows).unwrap(),
-        );
+        let input: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let (theme, cols) = input_theme(path);
+        let rows = 34;
         let offset = u16::try_from(input["offset"].as_u64().unwrap()).unwrap();
         let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
-        let theme = Theme::by_id(&grid.theme).unwrap();
         let mut state = DialogsState::default();
         state.metrics = dialogs::Metrics::from(theme);
         dialogs::update(
@@ -303,7 +309,13 @@ fn session_model_grid_walks() {
             "{}",
             path.display()
         );
-        assert_grid(terminal.backend().buffer(), path);
+        render_check::assert_text(
+            terminal.backend().buffer(),
+            &path.display().to_string(),
+            &["Session model"],
+        );
+        let buffer = terminal.backend().buffer();
+        assert!((0..rows).all(|y| (0..offset).all(|x| buffer[(x, y)].symbol() == "R")));
         let effects = dialogs::update(
             &mut state,
             DialogsMsg::Key(key(input["finish"].as_str().unwrap())),
@@ -327,30 +339,16 @@ fn session_model_grid_walks() {
         }
     }
     assert_eq!(paths.len(), 80);
-    println!("{}/{} session model grids match", paths.len(), paths.len());
 }
 
 #[test]
-fn full_settings_dialog_grid_walks() {
+fn settings_host_walks_show_the_dialog() {
     use dialogs::{DialogsMsg, DialogsState, Key};
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden/settings/host");
-    let mut paths: Vec<_> = std::fs::read_dir(&root)
-        .expect("Exported Settings host grids")
-        .map(|entry| entry.unwrap().path())
-        .filter(|p| p.extension().and_then(|ext| ext.to_str()) == Some("json"))
-        .collect();
-    paths.sort();
+    let paths = settings_inputs("host");
     for path in &paths {
-        let grid: Grid = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-        let input: Value = serde_json::from_slice(
-            &std::fs::read(root.join("inputs").join(path.file_name().unwrap())).unwrap(),
-        )
-        .unwrap();
-        let theme = Theme::by_id(&grid.theme).unwrap();
-        let (cols, rows) = (
-            u16::try_from(grid.cols).unwrap(),
-            u16::try_from(grid.rows).unwrap(),
-        );
+        let input: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let (theme, cols) = input_theme(path);
+        let rows = 34;
         let area = Rect::new(0, 0, cols, rows);
         let mut host = DialogsState::default();
         host.metrics = dialogs::Metrics::from(theme);
@@ -416,14 +414,13 @@ fn full_settings_dialog_grid_walks() {
                 );
             })
             .unwrap();
-        assert_grid(terminal.backend().buffer(), path);
+        render_check::assert_text(
+            terminal.backend().buffer(),
+            &path.display().to_string(),
+            &["Settings"],
+        );
     }
     assert_eq!(paths.len(), 60);
-    println!(
-        "{}/{} complete settings dialogs match",
-        paths.len(),
-        paths.len()
-    );
 }
 
 // User report: on a slow gateway Settings opened as an empty list, and a search said

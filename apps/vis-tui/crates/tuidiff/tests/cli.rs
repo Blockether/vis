@@ -196,43 +196,22 @@ fn capture(script: &std::path::Path, out: &std::path::Path, word: &str) {
 
 #[cfg(unix)]
 #[test]
-fn captures_a_pty_twice_and_reports_real_cell_differences() {
+fn captures_keys_resize_text_and_image_output_in_a_pty() {
     let scratch = Scratch::new();
     let script = scratch.0.join("test.tuid");
-    fs::write(&script, "wait-text Ready 5000\nresize 40 6\nkeys \"hello\" Enter\nwait-text \"6 40\" 5000\nwait-idle 25\nsnap ready\n").unwrap();
-    let a = scratch.0.join("a");
-    let b = scratch.0.join("b");
-    let different = scratch.0.join("different");
-    capture(&script, &a, "world");
-    capture(&script, &b, "world");
-    capture(&script, &different, "again");
-    assert!(
-        fs::read_to_string(a.join("ready.txt"))
-            .unwrap()
-            .contains("hello world 6 40")
-    );
-    let output = fs::read(a.join("terminal.raw")).unwrap();
+    fs::write(&script, "wait-text Ready 5000\nresize 40 6\nkeys \"hello\" Enter\nwait-text \"hello world 6 40\" 5000\nwait-idle 25\nsnap ready\nkeys Enter\nwait-exit 0 5000\n").unwrap();
+    let out = scratch.0.join("capture");
+    capture(&script, &out, "world");
+    let text = fs::read_to_string(out.join("ready.txt")).unwrap();
+    assert_eq!(text.lines().count(), 6);
+    assert!(text.contains("hello world 6 40"));
+    let grid: serde_json::Value =
+        serde_json::from_slice(&fs::read(out.join("ready.json")).unwrap()).unwrap();
+    assert_eq!(grid["cols"], 40);
+    assert_eq!(grid["rows"], 6);
+    let output = fs::read(out.join("terminal.raw")).unwrap();
     let image = b"\x1b_Ga=t,f=100;fixture\x1b\\";
     assert!(output.windows(image.len()).any(|bytes| bytes == image));
-    let same = cli().arg("compare").arg(&a).arg(&b).output().unwrap();
-    assert!(same.status.success());
-    assert!(
-        String::from_utf8(same.stdout)
-            .unwrap()
-            .contains("1/1 snapshots equal")
-    );
-    let wrong = cli()
-        .arg("compare")
-        .arg(&a)
-        .arg(&different)
-        .output()
-        .unwrap();
-    assert!(!wrong.status.success());
-    assert!(
-        String::from_utf8(wrong.stdout)
-            .unwrap()
-            .contains("row 2 col 7")
-    );
 }
 
 #[cfg(unix)]

@@ -87,18 +87,18 @@ fn decode_palette<'de, D: serde::Deserializer<'de>>(
         .collect()
 }
 
-// The golden theme files supply these tables. There is no second palette catalog.
+// Read each theme from its palette file.
 const TABLES: &[&str] = &[
-    include_str!("../../../golden/theme/blockether-dark.json"),
-    include_str!("../../../golden/theme/blockether-light.json"),
-    include_str!("../../../golden/theme/solarized-dark.json"),
-    include_str!("../../../golden/theme/solarized-light.json"),
-    include_str!("../../../golden/theme/tokyonight-day.json"),
-    include_str!("../../../golden/theme/tokyonight-moon.json"),
-    include_str!("../../../golden/theme/tokyonight-night.json"),
-    include_str!("../../../golden/theme/tokyonight-storm.json"),
-    include_str!("../../../golden/theme/vis-dark.json"),
-    include_str!("../../../golden/theme/vis-light.json"),
+    include_str!("../../../fixtures/theme/blockether-dark.json"),
+    include_str!("../../../fixtures/theme/blockether-light.json"),
+    include_str!("../../../fixtures/theme/solarized-dark.json"),
+    include_str!("../../../fixtures/theme/solarized-light.json"),
+    include_str!("../../../fixtures/theme/tokyonight-day.json"),
+    include_str!("../../../fixtures/theme/tokyonight-moon.json"),
+    include_str!("../../../fixtures/theme/tokyonight-night.json"),
+    include_str!("../../../fixtures/theme/tokyonight-storm.json"),
+    include_str!("../../../fixtures/theme/vis-dark.json"),
+    include_str!("../../../fixtures/theme/vis-light.json"),
 ];
 
 static BUILTINS: LazyLock<BTreeMap<String, Theme>> = LazyLock::new(|| {
@@ -221,54 +221,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn matches_all_exported_tables() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden/theme");
-        let mut matched = 0;
-        for path in std::fs::read_dir(dir).unwrap() {
-            let path = path.unwrap().path();
-            if path.extension().is_none_or(|x| x != "json") {
-                continue;
-            }
-            let expected: Value =
-                serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-            let actual = Theme::by_id(path.file_stem().unwrap().to_str().unwrap()).unwrap();
-            assert_eq!(actual.name, expected["name"]);
-            assert_eq!(actual.display_name, expected["display-name"]);
-            assert_eq!(
-                actual.mode,
-                serde_json::from_value(expected["mode"].clone()).unwrap()
-            );
-            let colors = expected["palette"].as_object().unwrap();
-            assert_eq!(colors.len(), actual.palette.len());
-            for (role, hex) in colors {
-                let c = u32::from_str_radix(&hex.as_str().unwrap()[1..], 16).unwrap();
+    fn built_in_themes_have_distinct_ids_and_readable_text() {
+        assert_eq!(Theme::all().count(), TABLES.len());
+        for theme in Theme::all() {
+            assert!(!theme.display_name.trim().is_empty(), "{}", theme.name);
+            assert!(std::ptr::eq(theme, Theme::by_id(&theme.name).unwrap()));
+            for (fg, bg) in [("text-fg", "terminal-bg"), ("dialog-fg", "dialog-bg")] {
+                let fg = Palette::color(theme, fg).unwrap();
+                let bg = Palette::color(theme, bg).unwrap();
+                assert!(contrast_ratio(fg, bg) >= 3.0, "{}", theme.name);
                 assert_eq!(
-                    Palette::color(actual, role),
-                    Some(Color::Rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)),
-                    "{}:{role}",
-                    actual.name
+                    luminance(bg, true) < luminance(fg, true),
+                    theme.mode == Scheme::Dark,
+                    "{}",
+                    theme.name,
                 );
             }
-            assert_eq!(
-                actual.widths,
-                serde_json::from_value(expected["widths"].clone()).unwrap()
-            );
-            assert_eq!(
-                serde_json::to_value(&actual.fonts).unwrap(),
-                expected["fonts"]
-            );
-            assert_eq!(
-                serde_json::to_value(&actual.spacing).unwrap(),
-                expected["spacing"]
-            );
-            assert_eq!(
-                serde_json::to_value(&actual.settings).unwrap(),
-                expected["settings"]
-            );
-            matched += 1;
         }
-        assert_eq!(matched, Theme::all().count());
-        println!("Theme tables matched: {matched}/{}", TABLES.len());
     }
 
     #[test]

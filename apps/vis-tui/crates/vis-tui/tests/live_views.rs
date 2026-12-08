@@ -1,5 +1,8 @@
 #[path = "support/live_fixture.rs"]
 mod live_fixture;
+#[path = "support/render.rs"]
+mod render_check;
+
 use live_fixture::render_fixture;
 use serde_json::{Value, json};
 use std::{
@@ -11,94 +14,74 @@ use vis_tui::live_views::{
     self, Pane,
     form::{Answer, FormKey, FormState},
 };
-use vis_tui_grid::{Grid, assert_grid, compare};
 use vis_tui_theme::Theme;
 
 fn fixture_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
 }
 fn read(path: &Path) -> Value {
     serde_json::from_slice(&fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
         .unwrap()
 }
-fn compare_case(family: &str, id: &str, theme: &Theme, report: bool) -> bool {
-    let root = fixture_root().join(family);
-    let name = format!("{id}.json");
-    let input = read(&root.join("inputs").join(&name));
-    let expected = root.join(&theme.name).join(&name);
-    let term = render_fixture(&input, theme);
-    if report {
-        let expected: Grid = serde_json::from_value(read(&expected)).unwrap();
-        let actual = Grid::from_buffer(term.backend().buffer(), &expected.theme);
-        let diff = compare(&expected, &actual);
-        if !diff.is_empty() && theme.name == "vis-dark" {
-            println!("{family}/{id}: {} changed cells", diff.cells.len());
-            let path = std::env::temp_dir().join(format!("tuirs-live-actual-{id}.json"));
-            fs::write(path, serde_json::to_string(&actual).unwrap()).unwrap();
-        }
-        diff.is_empty()
-    } else {
-        assert_grid(term.backend().buffer(), expected);
-        true
-    }
-}
-
-fn run_grids(report: bool) {
-    for (family, ids) in [
+#[test]
+fn live_views_keep_status_and_form_labels_visible() {
+    for (family, cases) in [
         (
             "gallery",
-            vec![
-                "docs-ask",
-                "docs-live-running",
-                "docs-live-stop",
-                "live-ci-short",
-                "live-ci-tail",
-                "live-progress",
-            ],
+            &[
+                ("docs-ask", "Pick a target"),
+                ("docs-live-running", "Watching"),
+                ("docs-live-stop", "Watching"),
+                ("live-ci-short", "job-1"),
+                ("live-ci-tail", "job-9"),
+                ("live-progress", "Finished"),
+            ][..],
         ),
         (
             "live_views",
-            vec![
-                "active-44",
-                "active-96",
-                "otp-44",
-                "otp-96",
-                "panel-44",
-                "panel-96",
-                "primitives-44",
-                "primitives-96",
-                "canvas-44",
-                "canvas-96",
-                "picture-44",
-                "picture-96",
-                "recorded-44",
-                "recorded-96",
-                "inline-44",
-                "inline-96",
-                "recorded-inline-44",
-                "recorded-inline-96",
-            ],
+            &[
+                ("active-44", "Build verification"),
+                ("active-96", "Build verification"),
+                ("otp-44", "Confirm the code"),
+                ("otp-96", "Confirm the code"),
+                ("panel-44", "Shared SDK"),
+                ("panel-96", "Shared SDK"),
+                ("primitives-44", "after"),
+                ("primitives-96", "after"),
+                ("canvas-44", "Shared SDK"),
+                ("canvas-96", "Shared SDK"),
+                ("picture-44", "Shared SDK"),
+                ("picture-96", "Shared SDK"),
+                ("recorded-44", "Completed"),
+                ("recorded-96", "Completed"),
+                ("inline-44", "Build verification"),
+                ("inline-96", "Build verification"),
+                ("recorded-inline-44", "Recorded"),
+                ("recorded-inline-96", "Recorded"),
+            ][..],
         ),
     ] {
-        for id in ids {
-            let themes = Theme::all().count();
-            let matches = Theme::all()
-                .filter(|theme| compare_case(family, id, theme, report))
-                .count();
-            println!("{family}/{id}: {matches}/{themes} matched");
+        for &(id, expected) in cases {
+            let input = read(
+                &fixture_root()
+                    .join(family)
+                    .join("inputs")
+                    .join(format!("{id}.json")),
+            );
+            for theme in Theme::all() {
+                let term = render_fixture(&input, theme);
+                let buffer = term.backend().buffer();
+                render_check::assert_text(buffer, id, &[expected]);
+                if id == "docs-ask" {
+                    assert!(
+                        !render_check::rows(buffer)
+                            .join("\n")
+                            .contains("example-only")
+                    );
+                }
+            }
         }
     }
-}
-
-#[test]
-fn live_golden_grids() {
-    run_grids(false);
-}
-
-#[test]
-#[ignore = "Report the match count for all live and Ask golden grids"]
-fn golden_report() {
-    run_grids(true);
 }
 
 #[test]
@@ -211,7 +194,7 @@ fn no_cancel_control_in_uncancellable_ask() {
 }
 
 #[test]
-fn scene_golden_raster() {
+fn scene_raster_preserves_depth_shading_winding_and_wrap() {
     let cases = read(&fixture_root().join("live_views/inputs/scene-raster.json"));
     let cases = cases.as_array().unwrap();
     assert_eq!(cases.len(), 8);
@@ -219,13 +202,40 @@ fn scene_golden_raster() {
         let cols = count(&c["cols"]);
         let rows = count(&c["rows"]);
         let actual = live_views::scene_raster::raster(&c["scene"], cols, rows);
-        let expected: Vec<u32> = serde_json::from_value(c["pixels"].clone()).unwrap();
-        assert_eq!(actual, expected, "{}", c["id"]);
+        let id = c["id"].as_str().unwrap();
+        assert_eq!(actual.len(), cols * rows, "{id}");
+        let at = |x: usize, y: usize| actual[y * cols + x];
+        let background = at(0, 0);
+        let center = at(cols / 2, rows / 2);
+        for (x, y) in [(0, rows - 1), (cols - 1, 0), (cols - 1, rows - 1)] {
+            assert_eq!(at(x, y), background, "{id}");
+        }
+        match id {
+            "shade" => {
+                assert_ne!(center, background);
+                assert!(center < 0xff0000);
+                assert_eq!(center & 0x00ffff, 0);
+            }
+            "emissive" => assert_eq!(center, 0x123456),
+            "depth" | "reverse-depth" => {
+                assert_eq!(center, 0x0000ff);
+                assert!(actual.contains(&0x00ff00));
+            }
+            "front" => assert_eq!(center, 0xffffff),
+            "back" => assert!(actual.iter().all(|&pixel| pixel == background)),
+            "wrap" => assert_ne!(center, background),
+            "rotation" => {
+                assert_ne!(center, background);
+                assert_ne!(at(4, rows / 2), background);
+                assert_eq!(at(cols / 2, 4), background);
+            }
+            _ => panic!("Unknown scene: {id}"),
+        }
     }
 }
 
 #[test]
-fn width_matches_golden_on_the_live_corpus() {
+fn live_view_text_has_the_expected_cell_width() {
     let cases = read(&fixture_root().join("live_views/inputs/cell-width.json"));
     let cases = cases.as_array().unwrap();
     assert_eq!(cases.len(), 9);

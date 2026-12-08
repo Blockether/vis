@@ -47,10 +47,10 @@ change that state, put I/O in the effect task, and dispatch the screen from
 ## Screen tests
 
 Use `ratatui::Terminal::new(ratatui::backend::TestBackend::new(cols, rows))`.
-Build the app input that the golden grid records. Call
-`terminal.draw(|frame| view::draw(frame, &app))`, then get the rendered cells
-with `terminal.backend().buffer()`. Compare them with `vis_tui_grid::assert_grid`
-and the golden grid in `golden/<slice>/`. A smoke test does not prove the cells.
+Load the case input from `fixtures/`. Call
+`terminal.draw(|frame| view::draw(frame, &app))`. Read the painted cells with
+`terminal.backend().buffer()`. Check visible labels, chip positions and frame
+bounds. Test state changes with key input. See [Render tests](GRID.md).
 
 ## Limits
 

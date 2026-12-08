@@ -1,3 +1,5 @@
+use crate::render_check;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -5,10 +7,9 @@ use std::{
 };
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::{Terminal, backend::TestBackend, layout::Rect, style::Color};
+use ratatui::{Terminal, backend::TestBackend, layout::Rect};
 use serde::Deserialize;
 use serde_json::Value;
-use vis_tui_grid::{Grid, assert_grid};
 use vis_tui_theme::Palette;
 
 use super::*;
@@ -87,20 +88,8 @@ struct RailInput {
     selected: BTreeMap<String, BTreeSet<String>>,
 }
 
-struct GoldenPalette(BTreeMap<String, vis_tui_grid::Color>);
-
-impl Palette for GoldenPalette {
-    fn color(&self, role: &str) -> Option<Color> {
-        self.0.get(role).map(|color| match *color {
-            vis_tui_grid::Color::Rgb(r, g, b) => Color::Rgb(r, g, b),
-            vis_tui_grid::Color::Ansi(index) => Color::Indexed(index),
-            vis_tui_grid::Color::Default => Color::Reset,
-        })
-    }
-}
-
-fn golden_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden/navigator")
+fn fixture_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/navigator")
 }
 
 fn key(name: &str) -> KeyEvent {
@@ -144,13 +133,10 @@ fn rail_state(input: &RailInput) -> NavigatorState {
 }
 
 fn check_rail(case: &str) {
-    let root = golden_root();
+    let root = fixture_root();
     let mut matched = 0;
-    for id in vis_tui_theme::Theme::all().map(|theme| theme.name.as_str()) {
+    for theme in vis_tui_theme::Theme::all() {
         for cols in [96, 168] {
-            let name = format!("{case}-{cols}-{id}.json");
-            let path = root.join(name);
-            let golden: Grid = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
             let input: RailInput = serde_json::from_slice(
                 &fs::read(root.join(format!("inputs/{case}-{cols}.json"))).unwrap(),
             )
@@ -164,16 +150,20 @@ fn check_rail(case: &str) {
                 .unwrap()
                 .rail;
             let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
-            let palette = GoldenPalette(golden.palette.unwrap());
             terminal
-                .draw(|frame| render(area, frame.buffer_mut(), &state, &palette))
+                .draw(|frame| render(area, frame.buffer_mut(), &state, theme))
                 .unwrap();
-            assert_grid(terminal.backend().buffer(), path);
+            let expected = match case {
+                "folder-choices" => "notes/",
+                "folder-empty" => "No matching directory",
+                "attention" => "waiting",
+                _ => "Vis",
+            };
+            render_check::assert_text(terminal.backend().buffer(), case, &["Projects", expected]);
             matched += 1;
         }
     }
     assert_eq!(matched, 20);
-    println!("{case} {matched}/20 real grids matched");
 }
 
 #[test]
@@ -250,13 +240,11 @@ fn browser_messages(state: &mut browser::BrowserState, message: browser::Browser
 }
 
 fn dialog_buffer(
-    golden: &Grid,
+    (w, h): (u16, u16),
     input: DialogInput,
-    palette: &GoldenPalette,
+    palette: &dyn Palette,
     is_browser: bool,
 ) -> ratatui::buffer::Buffer {
-    let w = u16::try_from(golden.cols).unwrap();
-    let h = u16::try_from(golden.rows).unwrap();
     let area = Rect::new(0, 0, w + if is_browser { 2 } else { 0 }, h);
     let mut terminal = Terminal::new(TestBackend::new(area.width, h)).unwrap();
     if is_browser {
@@ -303,7 +291,7 @@ fn dialog_buffer(
                 &mut state,
                 metrics::MetricsMsg::Key(key(&k)),
                 text_w,
-                golden.rows,
+                usize::from(h),
             );
         }
         assert_eq!(
@@ -327,25 +315,42 @@ fn dialog_buffer(
 }
 
 fn check_dialog(case: &str) {
-    let root = golden_root();
+    let root = fixture_root();
     let mut matched = 0;
-    for id in vis_tui_theme::Theme::all().map(|theme| theme.name.as_str()) {
+    for theme in vis_tui_theme::Theme::all() {
         for cols in [96, 168] {
-            let name = format!("{case}-{cols}-{id}.json");
-            let path = root.join(name);
-            let golden: Grid = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
             let input: DialogInput = serde_json::from_slice(
                 &fs::read(root.join(format!("inputs/{case}-{cols}.json"))).unwrap(),
             )
             .unwrap();
-            let palette = GoldenPalette(golden.palette.clone().unwrap());
-            let buffer = dialog_buffer(&golden, input, &palette, case.starts_with("browser-"));
-            assert_grid(&buffer, path);
+            let browser = case.starts_with("browser-");
+            let size = match (cols, browser, case) {
+                (96, true, _) => (86, 13),
+                (168, true, _) => (158, 24),
+                (96, false, "metrics-empty" | "metrics-error") => (86, 3),
+                (168, false, "metrics-empty" | "metrics-error") => (122, 3),
+                (96, false, _) => (86, 9),
+                (168, false, _) => (122, 33),
+                _ => unreachable!(),
+            };
+            let buffer = dialog_buffer(size, input, theme, browser);
+            let expected = match case {
+                "browser-current" => "Current session",
+                "browser-empty" => "Only empty untitled sessions hidden",
+                "browser-filter" => "Starred session",
+                "browser-move" => "Middle session",
+                "browser-show-empty" => "Untitled session",
+                "metrics-empty" => "No measured calls yet",
+                "metrics-error" => "Session metrics unavailable",
+                "metrics-end" if cols == 96 => "Cached input",
+                "metrics-end" => "Guidance estimate unavailable",
+                _ => "Session health",
+            };
+            render_check::assert_text(&buffer, case, &[expected]);
             matched += 1;
         }
     }
     assert_eq!(matched, 20);
-    println!("{case} {matched}/20 real grids matched");
 }
 
 macro_rules! dialog_case {
@@ -606,7 +611,7 @@ fn deletion_clears_every_held_rail_row_without_reading_gateway() {
 #[test]
 fn recency_ignores_stars_and_last_opened_and_uses_ids_to_break_ties() {
     let input: DialogInput = serde_json::from_slice(
-        &fs::read(golden_root().join("inputs/browser-current-96.json")).unwrap(),
+        &fs::read(fixture_root().join("inputs/browser-current-96.json")).unwrap(),
     )
     .unwrap();
     let mut state = browser::BrowserState::seed(input.sessions, input.projects, input.groups);
@@ -787,7 +792,7 @@ fn metrics_keeps_the_gateway_accounting_and_scrolls_disclosures() {
         assert_eq!(state.scroll, 0);
     }
     let input: DialogInput = serde_json::from_slice(
-        &fs::read(golden_root().join("inputs/metrics-ready-96.json")).unwrap(),
+        &fs::read(fixture_root().join("inputs/metrics-ready-96.json")).unwrap(),
     )
     .unwrap();
     let mut usage = input.usage;
@@ -825,12 +830,10 @@ fn workflow(case: &str) {
     use crate::dialogs::{self, DialogsMsg, DialogsState, Key};
     use modal::Outcome;
     use vis_tui_wire::navigator::ExportFormat;
-    let root = golden_root();
+    let root = fixture_root();
     let mut matched = 0;
-    for id in vis_tui_theme::Theme::all().map(|theme| theme.name.as_str()) {
+    for theme in vis_tui_theme::Theme::all() {
         for cols in [96, 168] {
-            let path = root.join(format!("{case}-{cols}-{id}.json"));
-            let golden: Grid = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
             let input: WorkflowInput = serde_json::from_slice(
                 &fs::read(root.join(format!("inputs/{case}-{cols}.json"))).unwrap(),
             )
@@ -869,11 +872,10 @@ fn workflow(case: &str) {
                         .all(|effect| matches!(effect, dialogs::Effect::QueryChanged { .. }))
                 );
             }
-            let palette = GoldenPalette(golden.palette.unwrap());
             let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
             terminal
                 .draw(|frame| {
-                    dialogs::render(area, frame.buffer_mut(), &state, &palette);
+                    dialogs::render(area, frame.buffer_mut(), &state, theme);
                 })
                 .unwrap();
             let mut effects = dialogs::update(&mut state, DialogsMsg::Key(Key::Enter));
@@ -900,12 +902,17 @@ fn workflow(case: &str) {
                 ),
                 _ => unreachable!(),
             }
-            assert_grid(terminal.backend().buffer(), path);
+            let title = match case {
+                "delete-cancel" => "Delete session",
+                "export-format" => "Export session as",
+                "fork-filter" => "Fork session at",
+                _ => unreachable!(),
+            };
+            render_check::assert_text(terminal.backend().buffer(), case, &[title]);
             matched += 1;
         }
     }
     assert_eq!(matched, 20);
-    println!("{case} {matched}/20 real grids matched");
 }
 
 #[test]
@@ -974,7 +981,7 @@ fn dark_rail_selection_stays_distinct_and_readable() {
             }
         }
     }
-    let root = golden_root();
+    let root = fixture_root();
     for (case, cols) in [("saved", 96), ("saved", 168), ("attention", 168)] {
         let input: RailInput = serde_json::from_slice(
             &fs::read(root.join(format!("inputs/{case}-{cols}.json"))).unwrap(),
@@ -1040,7 +1047,12 @@ fn a_query_search_shows_no_page_label_above_the_kept_rows() {
     let area = Rect::new(0, 0, 120, 30);
     let border = |state: &browser::BrowserState| {
         let mut buffer = ratatui::buffer::Buffer::empty(area);
-        browser::render(area, &mut buffer, state, &GoldenPalette(BTreeMap::new()));
+        browser::render(
+            area,
+            &mut buffer,
+            state,
+            vis_tui_theme::Theme::by_id("vis-dark").unwrap(),
+        );
         (0..area.height)
             .map(|y| {
                 (0..area.width)

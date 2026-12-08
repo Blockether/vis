@@ -1,2 +1,4 @@
 # Two trailing spaces encode a hard break in this Markdown fixture.
 fixtures/text/inputs/edges.md whitespace=-blank-at-eol
+# Keep CRLF in this syntax input.
+fixtures/syntax/inputs/*/streaming.py.txt -text whitespace=cr-at-eol

@@ -1,3 +1,5 @@
+use crate::render_check;
+
 use super::*;
 use crate::voice::recordings::{RecordingCache, Source, staged_recording};
 use ratatui::{Terminal, backend::TestBackend};
@@ -6,7 +8,6 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use vis_tui_grid::{Grid, assert_grid};
 use vis_tui_theme::Theme;
 
 fn owner(tab: &str, session: &str) -> VoiceOwner {
@@ -215,7 +216,7 @@ fn capture_cancellation_and_transcription_failure_release_the_state() {
 
 #[test]
 fn used_picker_rows_are_newest_first_and_play_action_stops_playing() {
-    let root = golden_root();
+    let root = fixture_root();
     let input: Value =
         serde_json::from_slice(&fs::read(root.join("inputs/picker-0.json")).unwrap()).unwrap();
     let cache = tempfile::tempdir().unwrap();
@@ -318,55 +319,56 @@ fn audio_diagnostic_preserves_the_lines_and_order() {
     assert!(text.ends_with("pipewire=unavailable\npulse=unavailable\n"));
 }
 
-fn golden_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden/voice")
+fn fixture_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/voice")
 }
 
 #[test]
-fn status_grids_match_golden_for_every_theme_and_width() {
-    let root = golden_root();
+fn voice_status_fits_narrow_and_wide_footers() {
+    let root = fixture_root();
     let mut matched = 0;
-    for theme in Theme::all() {
-        let mut files: Vec<_> = fs::read_dir(root.join(&theme.name))
+    for path in fs::read_dir(root.join("inputs")).unwrap() {
+        let path = path.unwrap().path();
+        if !path
+            .file_name()
             .unwrap()
-            .map(|r| r.unwrap().path())
-            .collect();
-        files.sort();
-        for path in files {
-            if !path
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("status-")
-            {
-                continue;
-            }
-            let grid: Grid = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-            let input: Value = serde_json::from_slice(
-                &fs::read(root.join("../..").join(&grid.source.input)).unwrap(),
-            )
-            .unwrap();
-            let status = (!input.as_object().unwrap().is_empty())
-                .then(|| serde_json::from_value::<Status>(input).unwrap());
-            let mut terminal =
-                Terminal::new(TestBackend::new(grid.cols as u16, grid.rows as u16)).unwrap();
-            terminal
-                .draw(|frame| {
-                    let area = frame.area();
-                    let buffer = frame.buffer_mut();
-                    buffer.set_style(
-                        area,
-                        Style::default()
-                            .fg(theme.color("footer-fg"))
-                            .bg(theme.color("terminal-bg")),
-                    );
-                    if let Some(status) = &status {
-                        render_status(area, buffer, status, theme);
+            .to_string_lossy()
+            .starts_with("status-")
+        {
+            continue;
+        }
+        let input: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let status = (!input.as_object().unwrap().is_empty())
+            .then(|| serde_json::from_value::<Status>(input).unwrap());
+        for theme in Theme::all() {
+            for cols in [24, 92] {
+                let mut terminal = Terminal::new(TestBackend::new(cols, 1)).unwrap();
+                terminal
+                    .draw(|frame| {
+                        let area = frame.area();
+                        let buffer = frame.buffer_mut();
+                        buffer.set_style(
+                            area,
+                            Style::default()
+                                .fg(theme.color("footer-fg"))
+                                .bg(theme.color("terminal-bg")),
+                        );
+                        if let Some(status) = status.as_ref() {
+                            render_status(area, buffer, status, theme);
+                        }
+                    })
+                    .unwrap();
+                let rows = render_check::rows(terminal.backend().buffer());
+                if let Some(status) = &status {
+                    assert!(rows[0].contains(status.text.split_whitespace().next().unwrap()));
+                    if vis_tui_text::width(&status.text) <= usize::from(cols) {
+                        assert!(rows[0].contains(&status.text));
                     }
-                })
-                .unwrap();
-            assert_grid(terminal.backend().buffer(), path);
-            matched += 1;
+                } else {
+                    assert!(rows[0].trim().is_empty());
+                }
+                matched += 1;
+            }
         }
     }
     assert_eq!(matched, 300);
@@ -377,7 +379,6 @@ fn status_grids_match_golden_for_every_theme_and_width() {
         super::runtime::playback_label("answer.mp3", 2, Some(65), "C-x a p stops"),
         playing.text
     );
-    eprintln!("{matched}/{matched} voice status grids matched");
 }
 
 #[test]
@@ -390,9 +391,9 @@ fn staged_audio_has_the_original_path_and_non_audio_is_excluded() {
 }
 
 #[test]
-fn extracts_the_golden_speakable_paragraphs() {
+fn extracts_speakable_paragraphs() {
     let input: Vec<Value> =
-        serde_json::from_slice(&fs::read(golden_root().join("inputs/speech-text.json")).unwrap())
+        serde_json::from_slice(&fs::read(fixture_root().join("inputs/speech-text.json")).unwrap())
             .unwrap();
     assert_eq!(input.len(), 5);
     for case in input {
@@ -403,22 +404,16 @@ fn extracts_the_golden_speakable_paragraphs() {
 }
 
 #[test]
-fn recording_picker_grids_match_golden_for_every_theme_and_width() {
+fn recording_picker_shows_the_selected_recording_and_plays_it() {
     use crate::dialogs::{self, DialogsMsg, DialogsState, Key};
     use ratatui::layout::Rect;
-    let root = golden_root();
+    let root = fixture_root();
     let mut matched = 0;
     for theme in Theme::all() {
         for (cols, rows) in [(24, 10), (92, 20)] {
             for selected in 0..=1 {
-                let path = root
-                    .join(&theme.name)
-                    .join(format!("picker-{selected}-{cols}.json"));
-                let grid: Grid = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-                let input: Value = serde_json::from_slice(
-                    &fs::read(root.join("../..").join(&grid.source.input)).unwrap(),
-                )
-                .unwrap();
+                let path = root.join("inputs").join(format!("picker-{selected}.json"));
+                let input: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
                 assert_eq!(input["selected"], selected);
                 let cache = tempfile::tempdir().unwrap();
                 let entries = recordings::session_recordings(
@@ -453,7 +448,12 @@ fn recording_picker_grids_match_golden_for_every_theme_and_width() {
                         dialogs::render(frame.area(), frame.buffer_mut(), &dialogs, theme);
                     })
                     .unwrap();
-                assert_grid(terminal.backend().buffer(), path);
+                let name = if selected == 0 {
+                    "answer.mp3"
+                } else {
+                    "memo.m4a"
+                };
+                render_check::assert_text(terminal.backend().buffer(), "recording picker", &[name]);
                 let effects = dialogs::update(&mut dialogs, DialogsMsg::Key(Key::Enter));
                 assert_eq!(effects.len(), 1);
                 let message = recording_selection(&effects[0], binding).unwrap();

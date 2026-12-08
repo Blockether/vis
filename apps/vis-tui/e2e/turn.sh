@@ -15,6 +15,7 @@ case "$scene" in
 esac
 case "$2" in dark|light) theme=$2 ;; *) usage ;; esac
 out=$3
+[[ "$out" = /* ]] || out="$PWD/$out"
 gateway=${4:-}
 app=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 target=${CARGO_TARGET_DIR:-"$app/../../target"}

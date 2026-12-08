@@ -1082,7 +1082,7 @@ async fn cancellation_keeps_first_origin_and_interrupts_late_registration() {
 }
 
 #[test]
-fn golden_iteration_states_match_live_and_resume() {
+fn iteration_states_match_live_and_resume() {
     fn read(path: &std::path::Path) -> Value {
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
     }
@@ -1124,7 +1124,7 @@ fn golden_iteration_states_match_live_and_resume() {
             );
         }
     }
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden/state");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/state");
     let mut matched = 0;
     for file in std::fs::read_dir(&root)
         .unwrap()
@@ -1167,7 +1167,7 @@ fn golden_iteration_states_match_live_and_resume() {
         matched += 1;
     }
     assert_eq!(matched, 7);
-    println!("{matched}/7 golden states matched");
+    println!("{matched}/7 iteration states checked");
 }
 
 #[test]

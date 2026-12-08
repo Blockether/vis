@@ -314,6 +314,30 @@
     },
     {
       "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "query": [
+          [
+            "include",
+            "resume"
+          ]
+        ],
+        "body": "{\"channel\":\"tui\",\"idempotency_key\":\"tui:dd749cdc-f91f-42e8-b55d-32d8a473b74b\",\"root\":\"/private/tmp/tuidiff-slice/project\"}"
+      },
+      "response": {
+        "status": 503,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"error\":{\"type\":\"no-provider\",\"message\":\"make-router requires at least one provider\"}}"
+      }
+    },
+    {
+      "request": {
         "method": "GET",
         "path": "/v1/router"
       },

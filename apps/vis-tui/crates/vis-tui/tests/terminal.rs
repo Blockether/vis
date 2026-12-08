@@ -11,10 +11,27 @@ use std::{
 
 struct ChildGuard(Box<dyn Child + Send + Sync>);
 
+impl ChildGuard {
+    fn wait_until(
+        &mut self,
+        deadline: Instant,
+    ) -> std::io::Result<Option<portable_pty::ExitStatus>> {
+        loop {
+            let status = self.0.try_wait()?;
+            if status.is_some() || Instant::now() >= deadline {
+                return Ok(status);
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
 impl Drop for ChildGuard {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        if matches!(self.0.try_wait(), Ok(None)) {
+            let _ = self.0.kill();
+            let _ = self.wait_until(Instant::now() + Duration::from_secs(1));
+        }
     }
 }
 
@@ -42,13 +59,12 @@ fn boot_and_exit(signal: Option<&str>, exit_code: u32, win32: bool, full_frame: 
     command.env_remove("VIS_GATEWAY_TOKEN");
     command.env_remove("WT_SESSION");
     command.env_remove("VIS_FORCE_FULL_FRAME");
+    command.env_remove("NO_COLOR");
     if full_frame {
         command.env("VIS_FORCE_FULL_FRAME", "1");
     }
-    command.env(
-        "VIS_HOME",
-        std::env::temp_dir().join("vis-tui-terminal-test-no-home"),
-    );
+    let vis_home = tempfile::tempdir().unwrap();
+    command.env("VIS_HOME", vis_home.path());
     command.env("TERM", "xterm-256color");
     command.env_remove("TMUX");
     command.env("TERM_PROGRAM", "kitty");
@@ -163,7 +179,11 @@ fn boot_and_exit(signal: Option<&str>, exit_code: u32, win32: bool, full_frame: 
     read.join().unwrap();
     drop(input);
     drop(pair.master);
-    let actual_exit = child.0.wait().unwrap().exit_code();
+    let actual_exit = child
+        .wait_until(deadline)
+        .unwrap()
+        .expect("Terminal client did not exit after closing its PTY")
+        .exit_code();
     assert!(
         stopped && answered,
         "terminal did not draw or query its color scheme: {actual_exit}; full frame: {full_frame}; resize: {resize_at:?}; output: {:?}",

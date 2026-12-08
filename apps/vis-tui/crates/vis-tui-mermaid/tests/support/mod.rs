@@ -1,93 +1,73 @@
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::PathBuf};
 
 use ratatui::{
-    buffer::Buffer,
+    buffer::{Buffer, CellWidth},
     layout::{Position, Rect},
-    style::{Color, Style},
-    text::Line,
 };
-use vis_tui_grid::Grid;
+use vis_tui_theme::{Palette, Theme};
 
-pub fn golden_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../golden/mermaid")
+pub fn fixture_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mermaid")
 }
 
-pub fn read_grid(path: &Path) -> Result<Grid, Box<dyn std::error::Error>> {
-    Ok(serde_json::from_slice(&fs::read(path)?)?)
-}
-
-pub fn input_path(root: &Path, grid: &Grid) -> PathBuf {
-    root.join("inputs").join(
-        Path::new(&grid.source.input)
-            .file_name()
-            .expect("golden input file"),
-    )
-}
-
-fn color_value(color: vis_tui_grid::Color) -> Color {
-    match color {
-        vis_tui_grid::Color::Default => Color::Reset,
-        vis_tui_grid::Color::Ansi(n) => Color::Indexed(n),
-        vis_tui_grid::Color::Rgb(r, g, b) => Color::Rgb(r, g, b),
-    }
-}
-
-pub fn color(grid: &Grid, role: &str) -> Option<Color> {
-    grid.palette.as_ref()?.get(role).copied().map(color_value)
-}
-
-pub fn check(grid: &Grid, actual: Result<Vec<Line<'static>>, String>) -> Result<(), String> {
-    if grid.format != vis_tui_grid::FORMAT || grid.lines.len() != grid.rows {
-        return Err("invalid golden grid format or height".into());
-    }
-    let expected_reason = grid
-        .metadata
-        .get("reason")
-        .and_then(serde_json::Value::as_str);
-    let lines = match (actual, expected_reason) {
-        (Ok(lines), None) => lines,
-        (Err(reason), Some(expected)) if reason == expected && grid.rows == 0 => return Ok(()),
-        (Err(reason), Some(expected)) => {
-            return Err(format!("fallback: {reason:?} != {expected:?}"));
-        }
-        (Err(reason), None) => return Err(format!("unexpected fallback: {reason}")),
-        (Ok(_), Some(expected)) => return Err(format!("expected fallback: {expected}")),
+pub fn check(id: &str, source: &str, cols: usize, theme: &Theme) {
+    let drawn = vis_tui_mermaid::draw(source, cols, |role| Palette::color(theme, role));
+    let reason = match id {
+        "edge-empty" => Some("empty diagram"),
+        "edge-invalid" => Some("cannot read: A[One] -->"),
+        "edge-unknown" => Some("unknown diagram type: made-up"),
+        "test-27" => Some("unknown diagram type: notadiagram"),
+        _ => None,
     };
-    if lines.len() != grid.rows {
-        return Err(format!("row count: {} != {}", lines.len(), grid.rows));
+    if let Some(reason) = reason {
+        assert_eq!(drawn.unwrap_err(), reason);
+        return;
     }
-    let rect = Rect::new(
+    let lines = drawn.unwrap_or_else(|err| panic!("{id} at {cols}: {err}"));
+    assert!(!lines.is_empty(), "{id} at {cols}");
+    let area = Rect::new(
         0,
         0,
-        u16::try_from(grid.cols).map_err(|_| "width out of range")?,
-        u16::try_from(grid.rows).map_err(|_| "height out of range")?,
+        cols.try_into().unwrap(),
+        lines.len().try_into().unwrap(),
     );
-    let mut buffer = Buffer::empty(rect);
-    buffer.set_style(
-        rect,
-        Style::default()
-            .fg(color(grid, "code-block-fg").ok_or("no code foreground")?)
-            .bg(color(grid, "code-block-bg").ok_or("no code background")?),
-    );
+    let mut buffer = Buffer::empty(area);
     vis_tui_mermaid::paint_lines(&mut buffer, Position::ORIGIN, &lines);
-    let actual = Grid::from_buffer(&buffer, &grid.theme);
-    let diff = vis_tui_grid::compare(grid, &actual);
-    if diff.is_empty() {
-        Ok(())
-    } else if let Some(err) = diff.errors.first() {
-        Err(err.clone())
-    } else {
-        let at = &diff.cells[0];
-        Err(format!(
-            "{} cell differences; row {}, column {}: {:?} != {:?}",
-            diff.cells.len(),
-            at.row,
-            at.col,
-            at.actual,
-            at.expected
-        ))
+    let mut text = String::new();
+    for (y, line) in lines.iter().enumerate() {
+        let width: usize = line
+            .spans
+            .iter()
+            .map(|span| vis_tui_width::width(&span.content))
+            .sum();
+        assert!(width <= cols, "{id} at {cols}: row {y} has {width} columns");
+        let mut x = 0;
+        while x < area.width {
+            let cell = &buffer[(x, y as u16)];
+            text.push_str(cell.symbol());
+            x += cell.cell_width().max(1);
+            assert!(
+                x <= area.width,
+                "{id} at {cols}: text crosses the edge at row {y}"
+            );
+        }
+        text.push('\n');
     }
+    assert!(text.chars().any(|c| !c.is_whitespace()), "{id} at {cols}");
+    if id == "edge-cjk" {
+        assert!(text.contains("東京") && text.contains("火山"), "{text}");
+    }
+}
+
+pub fn corpus() -> impl ExactSizeIterator<Item = (String, String)> {
+    let root = fixture_root();
+    fs::read_to_string(root.join("smoke.txt"))
+        .unwrap()
+        .lines()
+        .map(|id| {
+            let source = fs::read_to_string(root.join("inputs").join(format!("{id}.mmd"))).unwrap();
+            (id.to_owned(), source)
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
 }

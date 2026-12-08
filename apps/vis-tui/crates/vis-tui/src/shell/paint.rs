@@ -60,7 +60,7 @@ pub fn text(buf: &mut Buffer, area: Rect, x: usize, value: &str, style: Style) {
             break;
         }
         if w != 0 && screen_x >= usize::from(clip.x) {
-            // Ratatui does not use the same width table as the golden grids.
+            // Ratatui can measure a symbol with a different width.
             let x = screen_x as u16;
             if glyph == "\t" {
                 fill(buf, Rect::new(x, area.y, w as u16, 1), " ", style);

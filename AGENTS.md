@@ -20,8 +20,8 @@ Only decisions that the code cannot show. Contracts live in code and schemas, in
 - Guest runtimes, `vis-jail` and the SDK live in their own repositories. `contract/engine/runtimes.lock`
   pins the runtime packages. A runtime ID is an open string. Runtime-specific text stays in the
   runtime (`xtask runtime-names` limits it here).
-- `apps/vis-tui/golden/` holds the snapshot grids of the terminal client. Never edit a snapshot by hand
-  to make a test pass.
+- Terminal client tests check behavior and invariants. Keep few inline text snapshots.
+  Never edit an inline snapshot to make a test pass without a reason in the commit.
 - The Companion relay has no device-token store and accepts no OAuth callbacks.
 - `apps/vis-docs/` is the public site and Extension Center, never a `doc()` page.
   `resources/vis-docs/site.json` owns the manual titles and navigation.

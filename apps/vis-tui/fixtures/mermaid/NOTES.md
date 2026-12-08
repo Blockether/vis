@@ -1,16 +1,13 @@
-# Mermaid golden grids
+# Mermaid diagram inputs
 
-The smoke test checks the diagrams listed in `smoke.txt` at 40, 80, and 120 columns in the Vis dark and light themes.
-`tests/goldens.rs` uses the full grid cell comparator. The examples include wide text, long labels, cycles,
-and diagrams that fall back to their source.
+`smoke.txt` lists the diagrams in `inputs/`. The examples cover wide text,
+long labels, cycles and invalid input. The tests check that the diagrams fit
+at 40, 80, and 120 columns in both themes. They also check narrow widths and
+fallback messages.
 
-Compare the grids from the repository root:
+Run the render checks from the repository root.
 
 ```sh
-cargo test -p vis-tui-mermaid
-cargo run --release -p vis-tui-mermaid --example corpus -- apps/vis-tui/golden/mermaid
+CARGO_INCREMENTAL=0 cargo test --locked -j2 -p vis-tui-mermaid
+CARGO_INCREMENTAL=0 cargo run --locked -j2 --release -p vis-tui-mermaid --example corpus
 ```
-
-Each file has the theme role colors for that grid. The comparator fails on a different cell, style,
-row count, or fallback reason. The timing excludes file input and cell comparison.
-Only the smoke grids and their inputs are in the repository. A change to a golden grid needs review.

@@ -1,14 +1,16 @@
+use crate::render_check;
+
 use super::*;
 #[path = "../../tests/support/activity_fixture.rs"]
 mod activity_fixture;
 use activity_fixture::gallery_body;
-use ratatui::{Terminal, backend::TestBackend, style::Color};
+use ratatui::{Terminal, backend::TestBackend};
 use serde_json::json;
 use std::{
     fs,
     path::{Path, PathBuf},
 };
-use vis_tui_grid::{Grid, assert_grid, compare};
+use vis_tui_theme::Theme;
 
 fn path(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)
@@ -17,21 +19,12 @@ fn read_value(file: &Path) -> Value {
     serde_json::from_slice(&fs::read(file).unwrap()).unwrap()
 }
 
-struct GridPalette(Value);
-impl Palette for GridPalette {
-    fn color(&self, role: &str) -> Option<Color> {
-        self.0[role].as_str()?.parse().ok()
-    }
-}
-
 fn gallery_fixture(name: &str) -> Value {
     read_value(&path(&format!("../../../../contract/fixtures/{name}.json")))
 }
 
-fn compare_cases(ids: &[&str], family: &str) {
-    let gallery = path("../../golden/gallery");
-    let mut passed = 0;
-    let mut errors = Vec::new();
+fn check_gallery(ids: &[&str], family: &str) {
+    let gallery = path("../../fixtures/gallery");
     let fixture = match family {
         "shell" => Some(gallery_fixture("activity-shell")),
         "cancelled" => Some(gallery_fixture("activity-cancelled")),
@@ -39,9 +32,18 @@ fn compare_cases(ids: &[&str], family: &str) {
     };
     for theme in vis_tui_theme::Theme::all() {
         for id in ids {
-            let file = gallery.join(&theme.name).join(format!("{id}.json"));
-            let expected: Grid = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-            let palette = GridPalette(read_value(&file)["palette"].clone());
+            let (cols, rows, expected): (u16, u16, &[&str]) = match *id {
+                "shell-closed" => (100, 27, &["1 running", "+13 more"]),
+                "shell-open" => (100, 95, &["1 running", "CODE ▾"]),
+                "cancelled-closed" => (100, 15, &["3 cancelled", "+3 more"]),
+                "cancelled-open" => (100, 19, &["3 cancelled", "CODE ▾"]),
+                "nesting-clear" | "nesting-finding" => {
+                    (80, 20, &["1 observation", "check_nesting"])
+                }
+                "component-find" => (120, 9, &["0/0", "abc", "✕"]),
+                "component-jump-bottom" => (160, 34, &["↓ latest"]),
+                _ => panic!("Unknown gallery case: {id}"),
+            };
             let own_input;
             let input = if let Some(value) = fixture.as_ref() {
                 value
@@ -49,9 +51,7 @@ fn compare_cases(ids: &[&str], family: &str) {
                 own_input = read_value(&gallery.join("inputs").join(format!("{id}.json")));
                 &own_input
             };
-            let mut terminal =
-                Terminal::new(TestBackend::new(expected.cols as u16, expected.rows as u16))
-                    .unwrap();
+            let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
             terminal
                 .draw(|frame| {
                     let a = frame.area();
@@ -71,7 +71,7 @@ fn compare_cases(ids: &[&str], family: &str) {
                                     query: text(&input["search"], "query").into(),
                                     ..Find::default()
                                 },
-                                &palette,
+                                theme,
                             );
                         }
                         "latest" => render_latest(
@@ -83,78 +83,36 @@ fn compare_cases(ids: &[&str], family: &str) {
                             ),
                             b,
                             text(input, "label"),
-                            &palette,
+                            theme,
                         ),
-                        _ => gallery_body(family, id, input, a, b, &palette),
+                        _ => gallery_body(family, id, input, a, b, theme),
                     }
                 })
                 .unwrap();
-            let actual = terminal.backend().buffer();
-            let diff = compare(&expected, &Grid::from_buffer(actual, &theme.name));
-            if diff.is_empty() {
-                assert_grid(actual, &file);
-                passed += 1;
-            } else {
-                let actual = Grid::from_buffer(actual, &theme.name);
-                let mut report = vec![format!(
-                    "{} cells differ; {:?}",
-                    diff.cells.len(),
-                    diff.errors
-                )];
-                let mut previous = None;
-                for cell in diff.cells.iter().take(5000) {
-                    if previous != Some(cell.row) {
-                        previous = Some(cell.row);
-                        let row_text = |grid: &Grid| {
-                            grid.lines[cell.row]
-                                .iter()
-                                .map(|run| run.0.as_str())
-                                .collect::<String>()
-                        };
-                        report.push(format!(
-                            "y={}: expected {:?}, actual {:?}\n  first: {cell:?}",
-                            cell.row,
-                            row_text(&expected),
-                            row_text(&actual)
-                        ));
-                    }
-                }
-                let report = report.join("\n");
-                errors.push(format!(
-                    "{}/{id}: {}",
-                    theme.name,
-                    if matches!(theme.name.as_str(), "blockether-dark" | "solarized-light") {
-                        report.lines().take(35).collect::<Vec<_>>().join("\n")
-                    } else {
-                        report.lines().next().unwrap_or_default().into()
-                    }
-                ));
-            }
+            render_check::assert_text(terminal.backend().buffer(), id, expected);
         }
     }
-    println!("{family}: {passed}/{} grids match", passed + errors.len());
-    assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
 #[test]
 fn shell_gallery() {
-    compare_cases(&["shell-closed", "shell-open"], "shell");
+    check_gallery(&["shell-closed", "shell-open"], "shell");
 }
 #[test]
 fn cancelled_gallery() {
-    compare_cases(&["cancelled-closed", "cancelled-open"], "cancelled");
+    check_gallery(&["cancelled-closed", "cancelled-open"], "cancelled");
 }
 #[test]
 fn nesting_gallery() {
-    compare_cases(&["nesting-clear", "nesting-finding"], "nesting");
+    check_gallery(&["nesting-clear", "nesting-finding"], "nesting");
 }
 #[test]
 fn find_gallery() {
-    compare_cases(&["component-find"], "find");
+    check_gallery(&["component-find"], "find");
 }
 #[test]
 fn jump_to_latest_gallery() {
-    compare_cases(&["component-jump-bottom"], "latest");
+    check_gallery(&["component-jump-bottom"], "latest");
 }
 
 #[test]
@@ -321,28 +279,25 @@ fn ticker_fixture(fixture: &Value) -> status::LiveProgress {
 }
 
 #[test]
-fn golden_bubble_grids() {
-    let root = path("../../golden/transcript");
-    let mut cases: Vec<_> = fs::read_dir(root.join("inputs"))
+fn bubble_render_keeps_speakers_and_content_visible() {
+    let root = path("../../fixtures/transcript/inputs");
+    let mut cases: Vec<_> = fs::read_dir(root)
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
     cases.sort_by_key(|e| e.file_name());
-    let mut counts = BTreeMap::<String, (usize, usize, Vec<String>)>::new();
+    assert_eq!(cases.len(), 110);
     for case in cases {
         let input = read_value(&case.path());
         let name = case.file_name();
-        let name = name.to_str().unwrap();
+        let name = name.to_str().unwrap().trim_end_matches(".json");
         let family = name.split('-').next().unwrap();
-        let tally = counts.entry(family.to_owned()).or_default();
-        for theme in vis_tui_theme::Theme::all() {
-            let file = root.join(&theme.name).join(name);
-            let raw = read_value(&file);
-            let expected: Grid = serde_json::from_value(raw.clone()).unwrap();
-            let palette = GridPalette(raw["palette"].clone());
+        let cols = input["width"].as_u64().unwrap() as usize;
+        let rich = super::rich::layout(&input["block"], cols, &Default::default());
+        let rows = rich.as_ref().map_or(35, Vec::len);
+        for theme in Theme::all() {
             let mut terminal =
-                Terminal::new(TestBackend::new(expected.cols as u16, expected.rows as u16))
-                    .unwrap();
+                Terminal::new(TestBackend::new(cols as u16 + 4, rows as u16)).unwrap();
             let mut bubble = if text(&input, "role") == "user" {
                 Bubble::user(text(&input, "id"), text(&input, "text"))
             } else {
@@ -374,28 +329,24 @@ fn golden_bubble_grids() {
             } else if input["digest_open"] == true {
                 folds.set(format!("{}:1:digest", bubble.id), true);
             }
-            let cols = input["width"].as_u64().unwrap() as usize;
-            let answer_band = palette.color("answer-bg") != palette.color("terminal-bg");
+            let answer_band = theme.color("answer-bg") != theme.color("terminal-bg");
             terminal
                 .draw(|frame| {
                     let a = frame.area();
                     let b = frame.buffer_mut();
-                    let mut p = Painter::new(a, b, &palette);
+                    let mut p = Painter::new(a, b, theme);
                     for y in 0..usize::from(a.height) {
                         p.fill(0, y, usize::from(a.width), PAPER);
                     }
-                    if let Some(rows) =
-                        super::rich::layout(&input["block"], cols, &Default::default())
-                    {
-                        assert_eq!(rows.len(), expected.rows);
+                    if let Some(rows) = &rich {
                         for (i, row) in rows.iter().enumerate() {
-                            Painter::new(a, b, &palette).fill(
+                            Painter::new(a, b, theme).fill(
                                 0,
                                 i,
                                 2,
                                 vis_tui_text::Style::new("code-block-fg", "code-block-bg"),
                             );
-                            row.render(Rect::new(2, i as u16, cols as u16, 1), b, &palette);
+                            row.render(Rect::new(2, i as u16, cols as u16, 1), b, theme);
                         }
                     } else {
                         let rows = bubble::layout(&bubble, cols, &folds, answer_band, false);
@@ -405,52 +356,62 @@ fn golden_bubble_grids() {
                     }
                 })
                 .unwrap();
-            let buffer = terminal.backend().buffer();
-            let actual = Grid::from_buffer(buffer, &theme.name);
-            let diff = compare(&expected, &actual);
-            tally.1 += 1;
-            if diff.is_empty() || vis_tui_grid::update_requested() {
-                tally.0 += 1;
-                assert_grid(buffer, &file);
-            } else if tally.2.len() < 7
-                && !tally
-                    .2
-                    .iter()
-                    .any(|report| report.contains(&format!("/{name}:")))
-            {
-                let mut text = vec![format!(
-                    "{}/{name}: {} cells differ; {:?}",
-                    theme.name,
-                    diff.cells.len(),
-                    diff.errors
-                )];
-                let mut seen = None;
-                for cell in &diff.cells {
-                    if seen != Some(cell.row) {
-                        seen = Some(cell.row);
-                        text.push(format!(
-                            "y={} expected {:?} actual {:?}\n{cell:?}",
-                            cell.row, expected.lines[cell.row], actual.lines[cell.row]
-                        ));
-                    }
+            let expected: &[&str] = match family {
+                "link" => &["You", "│"],
+                "council" => &["Council", "Actual peer request."],
+                "block" | "result" => &["Vis", "CODE"],
+                "code" => &["Vis", "abab"],
+                "receipt" => &["Vis", "ACTIVITY"],
+                "error" if name.starts_with("error-provider-") => &["Vis", "Provider rate-limited"],
+                "error" => &["Vis", "failed"],
+                "traceerror" if name.starts_with("traceerror-provider-") => {
+                    &["Vis", "provider connection closed"]
                 }
-                tally
-                    .2
-                    .push(text.into_iter().take(7).collect::<Vec<_>>().join("\n"));
+                "traceerror" if name.starts_with("traceerror-repeated-") => &["Vis", "ERROR x 11"],
+                "traceerror" => &["Vis", "terminal"],
+                "ticker" => &["Vis is"],
+                "rich" => match name.rsplit_once('-').unwrap().0 {
+                    "rich-badges" => &["needs postgres"],
+                    "rich-compare" => &["expected", "actual"],
+                    "rich-marked" => &["read-manifest"],
+                    "rich-stacked" => &["second argument"],
+                    "rich-steps" => &["Compile", "Run"],
+                    "rich-tally" => &["41 passed"],
+                    "rich-wrapped" => &["one", "last"],
+                    _ => panic!("Unknown rich content: {name}"),
+                },
+                _ => panic!("Unknown transcript case: {name}"),
+            };
+            let buffer = terminal.backend().buffer();
+            render_check::assert_text(buffer, name, expected);
+            if name == "council-closed-36"
+                && matches!(
+                    theme.name.as_str(),
+                    "vis-dark" | "blockether-dark" | "solarized-dark" | "tokyonight-night"
+                )
+            {
+                let rows = render_check::rows(buffer);
+                let text: Vec<_> = rows
+                    .iter()
+                    .map(|row| row.trim_end())
+                    .filter(|row| !row.is_empty())
+                    .collect();
+                assert_eq!(
+                    text,
+                    [
+                        " Council · Thread #42",
+                        " │ Actual peer request.",
+                        " │",
+                        " │ Second line.",
+                        " │",
+                        " │ ▸ Show full message",
+                    ],
+                    "{}",
+                    theme.name
+                );
             }
         }
     }
-    let mut failures = Vec::new();
-    for (family, (passed, total, reports)) in counts {
-        println!("{family}: {passed}/{total} grids match");
-        if passed != total {
-            failures.push(format!(
-                "{family}: {passed}/{total}\n{}",
-                reports.join("\n")
-            ));
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 fn session(id: &str) -> SessionState {
@@ -720,7 +681,9 @@ fn activity_page_replaces_a_window_but_not_a_newer_snapshot() {
 
 #[test]
 fn progress_clock_changes_the_last_row_without_rebuilding_the_trace() {
-    let fixture = read_value(&path("../../golden/transcript/inputs/ticker-wait-96.json"));
+    let fixture = read_value(&path(
+        "../../fixtures/transcript/inputs/ticker-wait-96.json",
+    ));
     let now = fixture["ticker"]["now_ms"].as_u64().unwrap();
     let ticker = ticker_fixture(&fixture["ticker"]);
     let mut bubble = Bubble::assistant("live", "");

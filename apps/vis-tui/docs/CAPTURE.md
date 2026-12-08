@@ -7,7 +7,7 @@ directory for review. The command replaces PNGs with the same names.
 ## Capture documentation panes
 
 ```sh
-cargo run --locked -p vis-tui --example capture -- docs \
+CARGO_INCREMENTAL=0 cargo run --locked -j2 -p vis-tui --example capture -- docs \
   --theme blockether-light --out "$TMPDIR/vis-docs-png"
 ```
 
@@ -16,15 +16,14 @@ This writes `ask.png`, `live-running.png`, `live-stop.png`,
 `../../resources/vis-docs/assets/screenshots/`. Ask and the live panes
 paint at 80 columns by 36 rows. The live clock is 12,000 ms. Ask uses only
 an example password and checks that the renderer masks it. The two nesting
-panes paint at 80 columns by 20 rows with the same before and after
-Activity data as the golden gallery. No gateway or private session is
-necessary.
+panes paint at 80 columns by 20 rows from the Activity fixtures.
+Use the fixture data for each capture.
 
 ## Capture Activity for review
 
 ```sh
 for theme in blockether-dark blockether-light; do
-  cargo run --locked -p vis-tui --example capture -- shell \
+  CARGO_INCREMENTAL=0 cargo run --locked -j2 -p vis-tui --example capture -- shell \
     --theme "$theme" --out "$TMPDIR/vis-shell-png-$theme"
 done
 ```
@@ -41,13 +40,13 @@ Build the real client and the PTY runner. Use a fresh replay directory and
 a fixed clock. This records cells from the Rust binary, not a live session.
 
 ```sh
-cargo build --locked -p tuidiff -p vis-tui
+CARGO_INCREMENTAL=0 cargo build --locked -j2 -p tuidiff -p vis-tui
 mkdir -p "$TMPDIR/vis-docs-replay"
 TUIDIFF_COLS=114 TUIDIFF_ROWS=30 \
 TUIDIFF_WORKSPACE="$TMPDIR/vis-docs-replay/project" \
 TUIDIFF_SCENARIO="$PWD/e2e/scenarios/docs-capture.tuid" \
   e2e/candidate.sh session dark "$TMPDIR/vis-docs-replay"
-cargo run --locked -p vis-tui --example capture -- grid --theme blockether-dark --no-crop \
+CARGO_INCREMENTAL=0 cargo run --locked -j2 -p vis-tui --example capture -- grid --theme blockether-dark --no-crop \
   --out "$TMPDIR/vis-docs-png" "$TMPDIR/vis-docs-replay/"tui-*.json
 ```
 
@@ -67,11 +66,11 @@ JSON files separate from the PNGs.
 To compare decoded pixels, point the command at two directories:
 
 ```sh
-cargo run --locked -p vis-tui --example capture -- compare \
+CARGO_INCREMENTAL=0 cargo run --locked -j2 -p vis-tui --example capture -- compare \
   "$TMPDIR/approved-png" "$TMPDIR/vis-docs-png" \
   ask.png live-running.png live-stop.png nesting-finding.png nesting-clear.png
 ```
 
 The command reports the image sizes and the number of different RGBA
-pixels in their overlap. A PNG checks the review raster, not terminal font
-shaping. Use the grid tests to check symbols, colors, and style flags.
+pixels in their overlap. Use the PNG to review the raster. Use the render tests to check visible
+labels and layout.

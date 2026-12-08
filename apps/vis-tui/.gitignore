@@ -1,3 +1,2 @@
 target/
-# Media inputs of the goldens are tracked.
-!golden/**/*.mp4
+!fixtures/media/inputs/moving-bar.mp4

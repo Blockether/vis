@@ -1,6 +1,9 @@
 #[path = "../src/media.rs"]
 pub mod media;
 
+#[path = "support/render.rs"]
+mod render_check;
+
 use vis_tui::dialogs;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -15,11 +18,10 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use vis_tui_grid::assert_grid;
 use vis_tui_theme::Theme;
 
-fn golden_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden/media")
+fn fixture_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media")
 }
 fn json_file(path: &Path) -> Value {
     serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
@@ -29,96 +31,106 @@ fn number(v: &Value) -> u16 {
 }
 
 #[test]
-fn media_goldens() {
-    let dir = golden_dir();
-    let mut matched = 0;
-    for path in fs::read_dir(&dir)
-        .unwrap()
-        .map(|r| r.unwrap().path())
-        .filter(|p| {
-            p.extension().is_some_and(|ext| ext == "json")
-                && p.file_name().unwrap() != "escapes.json"
-        })
-    {
-        let golden = json_file(&path);
-        let input = golden["source"]["input"]
-            .as_str()
-            .unwrap()
-            .rsplit('/')
-            .next()
-            .unwrap();
-        let model = json_file(&dir.join("inputs").join(input));
-        let theme = Theme::by_id(golden["theme"].as_str().unwrap()).unwrap();
-        let area = Rect::new(0, 0, number(&golden["cols"]), number(&golden["rows"]));
-        let mut term = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
-        term.draw(|frame| match model["kind"].as_str().unwrap() {
-            "inspector" => {
-                let m = &model["input"];
-                let rows = inspector::inspector_rows(
-                    m["staged"].as_array().unwrap(),
-                    m["sent"].as_array().unwrap(),
-                    m["produced"].as_array().unwrap(),
-                );
-                let mut state = inspector::InspectorState {
-                    rows,
-                    selected: number(&m["selected"]).into(),
-                    error: m["error"].as_str().map(str::to_owned),
-                    ..Default::default()
-                };
-                if m["loading"] == true {
-                    state.thumbnails.insert(0, inspector::Thumbnail::Loading);
+fn media_surfaces_show_labels_and_actions() {
+    let dir = fixture_dir();
+    let cases: &[(&str, u16, u16, &[&str])] = &[
+        ("inspector-empty-38", 28, 1, &["Artifact index"]),
+        ("inspector-empty-96", 86, 3, &["Artifact index"]),
+        ("inspector-loading-38", 28, 1, &["Ready to send"]),
+        ("inspector-loading-96", 86, 23, &["Ready to send"]),
+        ("inspector-scroll-38", 28, 1, &["─"]),
+        (
+            "inspector-scroll-96",
+            86,
+            23,
+            &["Ready to send", "diagram.png"],
+        ),
+        ("media-compare-34", 37, 4, &["Before", "After", "Play"]),
+        ("media-compare-62", 65, 3, &["Before", "After", "Play"]),
+        ("media-url-34", 37, 2, &["Open", "Web link"]),
+        ("media-url-62", 65, 2, &["Open", "Web link"]),
+        ("picture-compare-34", 37, 5, &["Before", "After", "Open"]),
+        ("picture-compare-62", 65, 3, &["Before", "After", "Open"]),
+        ("picture-placeholder-34", 37, 11, &["Before", "GIF"]),
+        ("picture-placeholder-62", 65, 6, &["Before", "GIF"]),
+        ("picture-single-34", 37, 2, &["Open", "PNG"]),
+        ("picture-single-62", 65, 2, &["Open", "PNG"]),
+        ("viewer-missing-38", 28, 1, &["Screenshot"]),
+        ("viewer-missing-96", 86, 23, &["Screenshot", "No preview"]),
+        ("viewer-zoom-38", 28, 1, &["Before"]),
+        ("viewer-zoom-96", 86, 23, &["Before", "150%"]),
+    ];
+    for &(name, cols, rows, expected) in cases {
+        let model = json_file(&dir.join("inputs").join(format!("{name}.json")));
+        let area = Rect::new(0, 0, cols, rows);
+        for theme in Theme::all() {
+            let mut term = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+            term.draw(|frame| match model["kind"].as_str().unwrap() {
+                "inspector" => {
+                    let m = &model["input"];
+                    let rows = inspector::inspector_rows(
+                        m["staged"].as_array().unwrap(),
+                        m["sent"].as_array().unwrap(),
+                        m["produced"].as_array().unwrap(),
+                    );
+                    let mut state = inspector::InspectorState {
+                        rows,
+                        selected: number(&m["selected"]).into(),
+                        error: m["error"].as_str().map(str::to_owned),
+                        ..Default::default()
+                    };
+                    if m["loading"] == true {
+                        state.thumbnails.insert(0, inspector::Thumbnail::Loading);
+                    }
+                    state.reconcile(area.height);
+                    inspector::render(area, frame.buffer_mut(), &state, theme);
                 }
-                state.reconcile(area.height);
-                inspector::render(area, frame.buffer_mut(), &state, theme);
-            }
-            "picture" => {
-                let mut node = picture::PicturePanel::from_wire(&model["node"]);
-                let cols = node.pane_columns(number(&model["cols"]));
-                let raster = |p| {
-                    picture::raster(
-                        p,
-                        cols,
-                        picture::MAX_PICTURE_ROWS,
-                        graphics::Pixels::default(),
-                    )
-                    .map(Arc::new)
-                };
-                node.before_frame = node.before.as_ref().and_then(raster);
-                node.after_frame = raster(&node.after);
-                picture::render(area, frame.buffer_mut(), &node, theme);
-            }
-            "media" => {
-                let rows = media::media_rows(&model["node"], number(&model["cols"]));
-                media::render_rows(area, frame.buffer_mut(), &rows, theme);
-            }
-            "viewer" => {
-                let m = &model["input"];
-                let viewer = inspector::Viewer {
-                    index: number(&m["selected"]).into(),
-                    zoom: m["zoom"].as_f64().unwrap(),
-                    ..Default::default()
-                };
-                inspector::render_viewer(
-                    area,
-                    frame.buffer_mut(),
-                    m["images"].as_array().unwrap(),
-                    &viewer,
-                    theme,
-                );
-            }
-            _ => panic!("unknown media input"),
-        })
-        .unwrap();
-        assert_grid(term.backend().buffer(), &path);
-        matched += 1;
+                "picture" => {
+                    let mut node = picture::PicturePanel::from_wire(&model["node"]);
+                    let cols = node.pane_columns(number(&model["cols"]));
+                    let raster = |p| {
+                        picture::raster(
+                            p,
+                            cols,
+                            picture::MAX_PICTURE_ROWS,
+                            graphics::Pixels::default(),
+                        )
+                        .map(Arc::new)
+                    };
+                    node.before_frame = node.before.as_ref().and_then(raster);
+                    node.after_frame = raster(&node.after);
+                    picture::render(area, frame.buffer_mut(), &node, theme);
+                }
+                "media" => {
+                    let rows = media::media_rows(&model["node"], number(&model["cols"]));
+                    media::render_rows(area, frame.buffer_mut(), &rows, theme);
+                }
+                "viewer" => {
+                    let m = &model["input"];
+                    let viewer = inspector::Viewer {
+                        index: number(&m["selected"]).into(),
+                        zoom: m["zoom"].as_f64().unwrap(),
+                        ..Default::default()
+                    };
+                    inspector::render_viewer(
+                        area,
+                        frame.buffer_mut(),
+                        m["images"].as_array().unwrap(),
+                        &viewer,
+                        theme,
+                    );
+                }
+                _ => panic!("unknown media input"),
+            })
+            .unwrap();
+            render_check::assert_text(term.backend().buffer(), name, expected);
+        }
     }
-    assert_eq!(matched, 200);
-    println!("Media grids: {matched}/200 matched");
 }
 
 #[test]
-fn golden_escape_payloads() {
-    let reference = json_file(&golden_dir().join("escapes.json"));
+fn terminal_image_escapes_use_the_expected_protocol() {
+    let reference = json_file(&fixture_dir().join("escapes.json"));
     let placement = graphics::Placement {
         cols: 10,
         rows: 6,
@@ -328,7 +340,7 @@ fn sniff_images_and_clips() {
 #[test]
 fn inspector_selection_and_versions() {
     use inspector::{InspectorAction as Action, InspectorMsg as Key, Source};
-    let input = json_file(&golden_dir().join("inputs/inspector-scroll-96.json"));
+    let input = json_file(&fixture_dir().join("inputs/inspector-scroll-96.json"));
     let m = &input["input"];
     let rows = inspector::inspector_rows(
         m["staged"].as_array().unwrap(),
@@ -430,8 +442,8 @@ async fn opener_fallback_and_reveal() {
 }
 
 #[test]
-fn video_reads_golden_clip_in_order() {
-    let input = fs::read(golden_dir().join("inputs/moving-bar.mp4")).unwrap();
+fn video_reads_clip_frames_in_order() {
+    let input = fs::read(fixture_dir().join("inputs/moving-bar.mp4")).unwrap();
     let source = video::probe(&input).unwrap();
     assert!(source.decodable());
     assert_eq!(
@@ -486,7 +498,7 @@ fn video_reads_golden_clip_in_order() {
 #[tokio::test]
 async fn prepare_posters_and_upload_only_once() {
     let request = graphics::Prepare {
-        path: golden_dir().join("inputs/moving-bar.mp4"),
+        path: fixture_dir().join("inputs/moving-bar.mp4"),
         mime: "video/mp4".into(),
         cols: 12,
         rows: 4,

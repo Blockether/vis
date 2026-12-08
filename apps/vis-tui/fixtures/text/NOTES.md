@@ -1,15 +1,10 @@
-# Text golden corpus
+# Text layout inputs
 
-The grids and the helper data are the golden contract of the text layout.
-Each grid has the actual theme colors. The answer, ANSI, and table painters
-lay out each input at 30, 60, and 100 columns in each of the ten themes.
-`cases.json` records the inputs so the Rust tests can replay them.
-`git-show.txt` is output from `git show --color=always --format='%C(yellow)%h%Creset %s' --stat=58 --no-ext-diff 432221156`.
-The shell fixture supplies real uncolored tool output. The SGR input exercises
-more codes than the Git output. `syntax.md` requires the Haskell and Python
-highlighters. The golden tests use `vis-tui-syntax` through the
-`markdown::Highlighter` trait. The text library can use a plain fallback.
-A change to a golden grid needs review.
+`cases.json` lists the inputs for the Markdown, ANSI, and table tests.
+The tests paint at 30, 60, and 100 columns in each built-in theme.
+`git-show.txt` contains the color output from Git. The shell input contains
+tool output. `syntax.md` contains highlighted code fences.
+`vis-tui-text` uses the syntax crate through the `markdown::Highlighter` trait.
 
 ## Parser and painter rules
 
@@ -27,8 +22,7 @@ Apply these rules before line layout:
 - An image uses its title or source URL, not the alt text. See `edges.md`
   and the README input.
 - Headings, quotes, and nested lists carry different fill and text roles.
-  Keep each style on the golden cells. See `edges.md` and the rendered
-  Markdown AST regression fixture.
+  See `edges.md` and the Markdown AST input.
 - The paragraph optimizer uses display columns. Keep explicit line breaks,
   the list and quote prefixes, and the spaces in inline code. The
   `justify.md` cases test restrained and full justification.
@@ -38,16 +32,15 @@ Apply these rules before line layout:
 Run from the repository root:
 
 ```sh
-cargo test -p vis-tui-text -p vis-tui-width -- --nocapture
-cargo test --release -p vis-tui-text --test goldens time_text_corpus -- --ignored --nocapture
+CARGO_INCREMENTAL=0 cargo test --locked -j2 -p vis-tui-text -p vis-tui-width -- --nocapture
+CARGO_INCREMENTAL=0 cargo test --locked -j2 --release -p vis-tui-text --test layout time_text_corpus -- --ignored --nocapture
 ```
 
-The width tests check each non-ASCII scalar against the golden code point
-widths. They also check cell width, clipping, wrapping, and tab expansion for
-complete strings in the golden corpus. The code point measure does not
+The width tests check each non-ASCII scalar against the expected code point widths. They also check cell width, clipping, wrapping, and tab expansion for
+complete strings in the input corpus. The code point measure does not
 determine grapheme boundaries by itself. The tests use the default Unicode
 width mode, not the alternate terminal modes.
 
 The timing parses and plans rows at each width. It excludes fixture reads,
-process startup, terminal writes, and grid comparison. It is a sample time
+process startup, and terminal writes. It is a sample time
 for text layout, not a full client benchmark.

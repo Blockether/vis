@@ -18,17 +18,16 @@ source stays plain.
 
 This crate does not format Python.
 
-## Golden comparison
+## Syntax tests
 
-The golden files hold ANSI text, SGR spans, and the colors for each run
-before cell layout. They also hold lexical token arrays. Do not edit them by
-hand. A change to a golden file needs review.
+The tests use source files in `fixtures/syntax/inputs/`. They check token
+roles, UTF-16 span bounds and source text after SGR removal.
 
-From the repository root:
+From the repository root, run these commands.
 
 ```sh
-cargo test -p vis-tui-syntax -- --nocapture
-cargo test --release -p vis-tui-syntax --test golden benchmark -- --ignored --nocapture
+CARGO_INCREMENTAL=0 cargo test --locked -j2 -p vis-tui-syntax
+CARGO_INCREMENTAL=0 cargo test --locked -j2 --release -p vis-tui-syntax --test highlight benchmark -- --ignored --nocapture
 ```
 
 Each benchmark loads the inputs once and warms up before it

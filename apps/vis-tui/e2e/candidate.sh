@@ -24,7 +24,7 @@ target=${CARGO_TARGET_DIR:-"$app/../../target"}
 tuidiff=${TUIDIFF_BIN:-"$target/debug/tuidiff"}
 candidate=${VIS_TUI_BIN:-"$target/debug/vis-tui"}
 workspace=${TUIDIFF_WORKSPACE:-/tmp/tuidiff-slice/project}
-[[ -x "$tuidiff" && -x "$candidate" ]] || { printf 'Build with cargo build -p tuidiff -p vis-tui.
+[[ -x "$tuidiff" && -x "$candidate" ]] || { printf 'Build with CARGO_INCREMENTAL=0 cargo build --locked -j2 -p tuidiff -p vis-tui.
 ' >&2; exit 1; }
 mkdir -p -- "$workspace" "$out"
 private=$(mktemp -d "${TMPDIR:-/tmp}/tuidiff-rust.XXXXXX")
@@ -43,7 +43,7 @@ if [[ -z ${TUIDIFF_GATE_DIR:-} ]]; then
   mkdir -- "$TUIDIFF_GATE_DIR"
 fi
 
-# These scenarios test the chosen palette, not terminal theme reports.
+# Use the selected palette in these scenarios.
 if [[ "$mode" == team-navigation || "$mode" == live-motion ]]; then
   mkdir -p -- "$private/tui"
   printf '{"theme_name":"blockether-%s"}\n' "$theme" >"$private/tui/config.json"
@@ -90,7 +90,7 @@ fi
 capture=()
 if [[ ${TUIDIFF_RAW_OUTPUT:-} = 1 ]]; then capture=(--raw "$out/terminal.raw"); fi
 TZ=UTC "$tuidiff" run ${capture[@]+"${capture[@]}"} --cols "${TUIDIFF_COLS:-120}" --rows "${TUIDIFF_ROWS:-40}" --theme "$theme" --cwd "$workspace" \
-  --env "VIS_HOME=$client_home" --env VIS_TUI_LOCAL_GATEWAY= --env "TERM=${TUIDIFF_TERM:-xterm-256color}" --env "COLORTERM=${TUIDIFF_COLORTERM-truecolor}" \
+  --env "VIS_HOME=$client_home" --env NO_COLOR= --env VIS_TUI_LOCAL_GATEWAY= --env "TERM=${TUIDIFF_TERM:-xterm-256color}" --env "COLORTERM=${TUIDIFF_COLORTERM-truecolor}" \
   ${gateway_env[@]+"${gateway_env[@]}"} ${artifact_env[@]+"${artifact_env[@]}"} \
   --script "${TUIDIFF_SCENARIO:-e2e/scenarios/$mode.tuid}" --out "$out" -- \
   "$candidate" ${gateway_flags[@]+"${gateway_flags[@]}"} ${args[@]+"${args[@]}"}

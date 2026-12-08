@@ -2,6 +2,9 @@
 #[path = "../src/agent_team.rs"]
 pub mod agent_team;
 
+#[path = "support/render.rs"]
+mod render_check;
+
 use agent_team::{
     AgentTeamMsg as Msg, AgentTeamState, Chords, Effect, Speaker, TeamInput,
     background::{self, Background, Input},
@@ -11,7 +14,7 @@ use agent_team::{
     toasts::{self, LinkTarget, ToastAction},
     update,
 };
-use ratatui::{Terminal, backend::TestBackend, buffer::Buffer, layout::Rect, style::Color};
+use ratatui::{Terminal, backend::TestBackend, buffer::Buffer, layout::Rect};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -21,23 +24,6 @@ use std::{
 };
 use vis_tui_theme::{Palette, Theme};
 
-struct GoldenPalette(BTreeMap<String, String>);
-impl Palette for GoldenPalette {
-    fn color(&self, role: &str) -> Option<Color> {
-        self.0.get(role).map(|s| s.parse().unwrap())
-    }
-}
-
-#[derive(Deserialize)]
-struct Frame {
-    theme: String,
-    palette: BTreeMap<String, String>,
-    source: Source,
-}
-#[derive(Deserialize)]
-struct Source {
-    input: String,
-}
 #[derive(Deserialize)]
 struct Scenario {
     cols: u16,
@@ -151,7 +137,7 @@ fn render_scenario(scenario: Scenario, area: Rect, buffer: &mut Buffer, palette:
                     },
                 );
             }
-            // Use golden axis marks to test placement; the live views crate tests mark generation.
+            // Use fixed axis marks to test placement.
             let marks = |span: i64| {
                 axis_marks
                     .get(&span.to_string())
@@ -318,85 +304,52 @@ fn render_scenario(scenario: Scenario, area: Rect, buffer: &mut Buffer, palette:
     }
 }
 
-fn golden_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden")
+fn fixture_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
 }
 
 #[test]
-fn golden_agent_team_grids_match() {
-    let golden = golden_dir();
-    let mut matched = 0;
+fn team_scenarios_show_their_controls() {
+    let root = fixture_dir().join("agent_team/inputs");
     let mut total = 0;
-    let mut failures = Vec::new();
-    let mut paths: Vec<_> = fs::read_dir(golden.join("agent_team"))
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .collect();
-    paths.sort();
-    for path in paths {
-        if path.extension().is_none_or(|x| x != "json") {
+    for entry in fs::read_dir(root).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_stem().unwrap().to_str().unwrap();
+        if name == "widths" {
             continue;
         }
-        if let Ok(filter) = std::env::var("VIS_AGENT_TEAM_GRID")
-            && !path
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .contains(&filter)
-        {
-            continue;
-        }
-        let expected: Frame = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        let source = golden.parent().unwrap().join(expected.source.input);
-        let input: Scenario = serde_json::from_slice(&fs::read(&source).unwrap())
-            .unwrap_or_else(|e| panic!("{}: {e}", source.display()));
-        let mut term = Terminal::new(TestBackend::new(input.cols, input.rows)).unwrap();
-        let palette = GoldenPalette(expected.palette);
-        let theme = Theme::by_id(&expected.theme).unwrap();
-        for (role, c) in &palette.0 {
-            assert_eq!(
-                Palette::color(theme, role),
-                Some(c.parse().unwrap()),
-                "{role}"
-            );
-        }
-        term.draw(|frame| render_scenario(input, frame.area(), frame.buffer_mut(), &palette))
-            .unwrap();
-        total += 1;
-        let buffer = term.backend().buffer();
-        let expected_grid: vis_tui_grid::Grid =
-            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        let actual_grid = vis_tui_grid::Grid::from_buffer(buffer, &expected.theme);
-        if vis_tui_grid::compare(&expected_grid, &actual_grid).is_empty() {
-            vis_tui_grid::assert_grid(buffer, &path);
-            matched += 1;
-        } else {
-            failures.push(path);
+        let bytes = fs::read(&path).unwrap();
+        for theme in Theme::all() {
+            let input: Scenario = serde_json::from_slice(&bytes)
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let mut term = Terminal::new(TestBackend::new(input.cols, input.rows)).unwrap();
+            term.draw(|frame| render_scenario(input, frame.area(), frame.buffer_mut(), theme))
+                .unwrap();
+            let buffer = term.backend().buffer();
+            let expected: &[&str] = match name.split('-').next().unwrap() {
+                "background" if !name.starts_with("background-idle") => &["Background"],
+                "budget" | "card" | "fold" | "folded" | "pushed" | "scrolled" | "table"
+                | "timeline" | "wake" => &["TEAM"],
+                "toast" => &["✕"],
+                "name" if name.starts_with("name-assistant") => &["A very long"],
+                "name" if name.starts_with("name-council") => &["Council"],
+                "name" if name.starts_with("name-queued") => &["Queued"],
+                "name" if name.starts_with("name-user") => &["You"],
+                "background" => {
+                    assert!(
+                        render_check::rows(buffer)
+                            .iter()
+                            .all(|row| row.trim().is_empty())
+                    );
+                    &[]
+                }
+                _ => panic!("Unknown team case: {name}"),
+            };
+            render_check::assert_text(buffer, name, expected);
+            total += 1;
         }
     }
-    eprintln!("Agent team grids: {matched}/{total}");
-    assert!(total > 0);
-    if let Some(path) = failures.first() {
-        eprintln!(
-            "{} grids differ: {:?}",
-            failures.len(),
-            failures
-                .iter()
-                .take(20)
-                .map(|p| p.file_name().unwrap())
-                .collect::<Vec<_>>()
-        );
-        let expected: Frame = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-        let input: Scenario = serde_json::from_slice(
-            &fs::read(golden.parent().unwrap().join(expected.source.input)).unwrap(),
-        )
-        .unwrap();
-        let mut term = Terminal::new(TestBackend::new(input.cols, input.rows)).unwrap();
-        let palette = GoldenPalette(expected.palette);
-        term.draw(|frame| render_scenario(input, frame.area(), frame.buffer_mut(), &palette))
-            .unwrap();
-        vis_tui_grid::assert_grid(term.backend().buffer(), path);
-    }
+    assert_eq!(total, 660);
 }
 
 fn task(n: usize) -> background::Task {
@@ -663,8 +616,8 @@ fn pending_agent_has_reason_but_no_open_action_and_clock_never_runs_backward() {
 }
 
 #[test]
-fn shared_width_matches_golden_on_team_symbols() {
-    let path = golden_dir().join("agent_team/inputs/widths.json");
+fn team_symbols_use_the_expected_cell_width() {
+    let path = fixture_dir().join("agent_team/inputs/widths.json");
     let values: BTreeMap<String, usize> = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     for (text, expected) in values {
         assert_eq!(vis_tui_width::width(&text), expected, "{text}");

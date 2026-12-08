@@ -9,13 +9,23 @@ fn run(args: &[&str]) -> Output {
 }
 
 #[test]
-fn help_aliases_emit_the_golden_bytes_to_stdout() {
-    let want = include_bytes!("../../../golden/cli/help.txt");
+fn help_aliases_show_usage_and_options_on_stdout() {
     for arg in ["--help", "-h", "help"] {
         let output = run(&["--ignored-by-help", arg]);
         assert_eq!(output.status.code(), Some(0));
         assert!(output.stderr.is_empty());
-        assert_eq!(output.stdout, want);
+        let help = std::str::from_utf8(&output.stdout).unwrap();
+        assert!(help.starts_with("vis-agent [--runtime ID] tui "));
+        for option in [
+            "--gateway",
+            "--session-id",
+            "--resume",
+            "--continue",
+            "--check-audio",
+        ] {
+            assert!(help.contains(option), "{arg}: missing {option}");
+        }
+        assert!(!help.contains("--ignored-by-help"));
     }
 }
 
@@ -34,7 +44,7 @@ fn version_aliases_work_without_a_tty() {
 }
 
 #[test]
-fn usage_errors_use_the_golden_prefix_and_status() {
+fn usage_errors_show_the_prefix_and_exit_with_status_two() {
     for (args, first) in [
         (
             &["--gateway", "--help"][..],

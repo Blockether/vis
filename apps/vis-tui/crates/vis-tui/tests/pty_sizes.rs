@@ -1,7 +1,6 @@
 #![cfg(unix)]
-//! Run the terminal client in a pseudo terminal at several sizes against recorded worlds
-//! of the gateway. Compare each screen with its golden grid (`golden/e2e/sizes`), and check that
-//! each frame is one synchronized update that changes the screen. `e2e/check-sizes.sh` does the work; see `docs/TUIDIFF.md`.
+//! Run terminal replay scenarios at several sizes.
+//! Check the expected text and verify that each update changes the screen.
 
 use std::{
     path::{Path, PathBuf},
@@ -34,7 +33,7 @@ impl Drop for Scratch {
 }
 
 #[test]
-fn screens_match_the_golden_grids_at_each_size_without_extra_frames() {
+fn size_scenarios_show_expected_text_without_extra_frames() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let tui = PathBuf::from(env!("CARGO_BIN_EXE_vis-tui"));
     let tuidiff = tui.with_file_name("tuidiff");
@@ -73,11 +72,10 @@ fn screens_match_the_golden_grids_at_each_size_without_extra_frames() {
             .arg(&out.0)
             .arg(case)
             .current_dir(&app)
-            .env("GOLDEN", app.join("golden/e2e/sizes"))
             .env("SIZES", sizes)
             .env("THEMES", themes)
             .env("TUIDIFF_BIN", &tuidiff)
-            .env("VIS_TUI_RS_BIN", &tui)
+            .env("VIS_TUI_BIN", &tui)
             .env_remove("TUIDIFF_WORKSPACE")
             .env_remove("TUIDIFF_RAW_OUTPUT")
             .output()

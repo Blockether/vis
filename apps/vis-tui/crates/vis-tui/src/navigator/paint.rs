@@ -34,7 +34,7 @@ pub(super) fn legible(ink: Color, bg: Color, theme: &dyn Palette) -> Color {
 
 static SWATCHES: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
-        "../../../../golden/navigator/inputs/group-colors.json"
+        "../../../../fixtures/navigator/inputs/group-colors.json"
     ))
     .expect("contract group colors")
 });

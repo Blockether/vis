@@ -1,4 +1,4 @@
-//! Golden terminal grids and cell-level checks.
+//! Terminal grids for capture and review.
 
 mod png;
 mod width;
@@ -6,8 +6,8 @@ mod width;
 pub use png::write_capture_png;
 
 use std::collections::{BTreeMap, HashMap};
-use std::fmt::{self, Write as _};
-use std::path::{Path, PathBuf};
+use std::fmt;
+use std::path::Path;
 use std::str::FromStr;
 
 use ratatui::buffer::{Buffer, Cell as BufferCell, CellWidth};
@@ -171,7 +171,7 @@ pub struct Grid {
     #[serde(flatten)]
     pub metadata: BTreeMap<String, serde_json::Value>,
     // A Ratatui symbol can occupy a different number of cells than the same
-    // text under the golden width rules. Record the width of those single-cell runs.
+    // text with the capture width rules. Record the width of those single-cell runs.
     #[serde(skip)]
     run_widths: BTreeMap<(usize, usize), usize>,
 }
@@ -374,196 +374,6 @@ pub fn compare(expected: &Grid, actual: &Grid) -> Diff {
         }
     }
     diff
-}
-
-fn diff_text(expected: &Grid, actual: &Grid, diff: &Diff) -> String {
-    let count = diff.cells.len();
-    let unit = if count == 1 { "cell" } else { "cells" };
-    let mut out = format!("{}: {count} different {unit}\n", expected.id);
-    for err in &diff.errors {
-        let _ = writeln!(out, "{err}");
-    }
-    let mut rows = BTreeMap::<_, Vec<_>>::new();
-    for cell in &diff.cells {
-        rows.entry(cell.row).or_default().push(cell);
-    }
-    for (row, cells) in rows {
-        let text = |grid: &Grid| match grid.lines.get(row) {
-            Some(runs) => runs.iter().map(|run| run.0.as_str()).collect(),
-            None => "<missing>".to_owned(),
-        };
-        let mut marks = String::new();
-        for col in 0..=cells.last().expect("row with differences").col {
-            marks.push(if cells.iter().any(|cell| cell.col == col) {
-                '^'
-            } else {
-                ' '
-            });
-        }
-        let _ = writeln!(
-            out,
-            "{row:>4} expected |{}|\n     actual   |{}|\n              |{}",
-            text(expected),
-            text(actual),
-            marks
-        );
-        for cell in cells.into_iter().take(6) {
-            let _ = writeln!(
-                out,
-                "  col {}: {:?} -> {:?}",
-                cell.col, cell.expected, cell.actual
-            );
-        }
-    }
-    out
-}
-
-fn artifact_path(id: &str) -> PathBuf {
-    let root = std::env::var_os("CARGO_TARGET_DIR").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../target"),
-        PathBuf::from,
-    );
-    let mut path = root.join("grid-diff");
-    for part in id.split('/') {
-        let name: String = part
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        path.push(if matches!(name.as_str(), "" | "." | "..") {
-            "_"
-        } else {
-            &name
-        });
-    }
-    let filename = format!(
-        "{}.png",
-        path.file_name().unwrap_or_default().to_string_lossy()
-    );
-    path.set_file_name(filename);
-    path
-}
-
-/// `VIS_TUI_GRID_UPDATE=1` tells a golden test to write the actual paint over a
-/// golden grid that differs. Review the changed grids and their PNGs before a commit.
-pub fn update_requested() -> bool {
-    std::env::var("VIS_TUI_GRID_UPDATE").as_deref() == Ok("1")
-}
-
-/// Write `actual` to `path` in the golden file layout. The identity, source and
-/// palette come from `expected`, so only the cells change.
-pub fn write_golden(expected: &Grid, actual: &Grid, path: impl AsRef<Path>) -> std::io::Result<()> {
-    let mut grid = actual.clone();
-    grid.format.clone_from(&expected.format);
-    grid.id.clone_from(&expected.id);
-    grid.theme.clone_from(&expected.theme);
-    grid.source.clone_from(&expected.source);
-    grid.palette.clone_from(&expected.palette);
-    grid.metadata.clone_from(&expected.metadata);
-    std::fs::write(path, grid.golden_text()?)
-}
-
-/// Escape each character outside ASCII, as the golden files do.
-fn ascii_json(value: &impl Serialize) -> std::io::Result<String> {
-    let text = serde_json::to_string(value)?;
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if c.is_ascii() {
-            out.push(c);
-        } else {
-            let mut units = [0u16; 2];
-            for unit in c.encode_utf16(&mut units) {
-                let _ = write!(out, "\\u{unit:04x}");
-            }
-        }
-    }
-    Ok(out)
-}
-
-impl Grid {
-    /// One key on each line and one grid row on each line, as in `golden/`.
-    fn golden_text(&self) -> std::io::Result<String> {
-        let mut out = String::from("{\n");
-        let mut field = |key: &str, value: String| {
-            let _ = writeln!(out, "  \"{key}\": {value},");
-        };
-        field("format", ascii_json(&self.format)?);
-        field("id", ascii_json(&self.id)?);
-        field("cols", self.cols.to_string());
-        field("rows", self.rows.to_string());
-        field("theme", ascii_json(&self.theme)?);
-        field("source", ascii_json(&self.source)?);
-        if let Some(palette) = &self.palette {
-            field("palette", ascii_json(palette)?);
-        }
-        let styles: Vec<serde_json::Value> = self
-            .styles
-            .iter()
-            .map(serde_json::to_value)
-            .collect::<Result<_, _>>()?;
-        field("styles", ascii_json(&styles)?);
-        for (key, value) in &self.metadata {
-            field(key, ascii_json(value)?);
-        }
-        out.push_str("  \"lines\": [\n");
-        // Join neighbouring runs of one style, as a reviewed golden file does.
-        let merged = self.lines.iter().map(|line| {
-            let mut runs: Vec<Run> = Vec::with_capacity(line.len());
-            for Run(text, style) in line {
-                match runs.last_mut() {
-                    Some(Run(last, previous)) if previous == style => last.push_str(text),
-                    _ => runs.push(Run(text.clone(), *style)),
-                }
-            }
-            runs
-        });
-        let rows = merged
-            .map(|line| ascii_json(&line).map(|row| format!("    {row}")))
-            .collect::<std::io::Result<Vec<_>>>()?;
-        out.push_str(&rows.join(",\n"));
-        out.push_str("\n  ]\n}\n");
-        Ok(out)
-    }
-}
-
-/// Compare a paint to a golden grid file. Write a three-panel PNG on failure,
-/// or on every comparison when `VIS_TUI_GRID_PNG=1`.
-#[track_caller]
-pub fn assert_grid(buffer: &Buffer, golden_path: impl AsRef<Path>) {
-    let path = golden_path.as_ref();
-    let file = std::fs::File::open(path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
-    let expected: Grid = serde_json::from_reader(std::io::BufReader::new(file))
-        .unwrap_or_else(|err| panic!("{}: {err}", path.display()));
-    let mut actual = Grid::from_buffer(buffer, &expected.theme);
-    actual.palette.clone_from(&expected.palette);
-    let diff = compare(&expected, &actual);
-    let artifact = artifact_path(&expected.id);
-    let png = if !diff.is_empty() || std::env::var("VIS_TUI_GRID_PNG").as_deref() == Ok("1") {
-        match write_diff_png(&expected, &actual, &artifact) {
-            Ok(()) => format!("PNG: {}", artifact.display()),
-            Err(err) => format!("could not write {}: {err}", artifact.display()),
-        }
-    } else {
-        String::new()
-    };
-    if !diff.is_empty() && update_requested() {
-        match write_golden(&expected, &actual, path) {
-            Ok(()) => eprintln!("updated {}\n{png}", path.display()),
-            Err(err) => panic!("could not write {}: {err}", path.display()),
-        }
-        return;
-    }
-    if !diff.is_empty() {
-        panic!("{}\n{png}", diff_text(&expected, &actual, &diff));
-    }
-    if !png.is_empty() {
-        eprintln!("{png}");
-    }
 }
 
 /// Draw the expected grid, actual grid and changed-cell mask, left to right.

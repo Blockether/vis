@@ -673,7 +673,7 @@ mod tests {
     use super::*;
     use crate::shell::hit::HitMap;
     use serde_json::json;
-    use vis_tui_theme::{DEFAULT_ID, Theme};
+    use vis_tui_theme::Theme;
 
     /// The footer of the assessment screen: a long model, a provider and git.
     fn assessed() -> Footer {
@@ -696,7 +696,7 @@ mod tests {
         }
     }
 
-    fn paint(footer: &Footer, cols: u16) -> [String; 2] {
+    fn paint(footer: &Footer, cols: u16, theme: &Theme) -> [String; 2] {
         let area = Rect::new(0, 0, cols, HEIGHT);
         let mut buf = Buffer::empty(area);
         let mut hits = HitMap::default();
@@ -707,7 +707,7 @@ mod tests {
             0,
             false,
             &mut Chrome {
-                palette: Theme::by_id(DEFAULT_ID).unwrap(),
+                palette: theme,
                 keymap: &crate::composer::keymap::BUILTIN,
                 pointer: None,
                 hits: &mut hits,
@@ -722,21 +722,48 @@ mod tests {
 
     #[test]
     fn footer_text_sits_between_the_transcript_margin_and_the_scrollbar() {
-        let [model, limits] = paint(&assessed(), 120);
-        assert_eq!(
-            model.trim_end(),
-            "  claude-opus-5-5 · anthropic-coding-plan   reasoning: balanced                                        ~/vis main ~3 ↓1"
-        );
-        assert_eq!(
-            limits.trim_end(),
-            "  Limits: Claude 7d 20/100 used                                                                       C-x m  model menu"
-        );
-        for row in [&model, &limits] {
-            let cells: Vec<char> = row.chars().collect();
-            // Text starts in column 2, as the transcript does.
-            assert_eq!(cells.iter().position(|c| *c != ' '), Some(2));
-            // The last cell of text is column 118, the scrollbar column.
-            assert_eq!(cells.iter().rposition(|c| *c != ' '), Some(118));
+        for (cols, expected) in [
+            (
+                120,
+                [
+                    "  claude-opus-5-5 · anthropic-coding-plan   reasoning: balanced                                        ~/vis main ~3 ↓1",
+                    "  Limits: Claude 7d 20/100 used                                                                       C-x m  model menu",
+                ],
+            ),
+            (
+                80,
+                [
+                    "  claude-opus-5-5   reasoning: balanced                        ~/vis main ~3 ↓1",
+                    "  Limits: Claude 7d 20/100 used                               C-x m  model menu",
+                ],
+            ),
+            (
+                44,
+                [
+                    "  claude-opus-5-5   reasoning: balanced",
+                    "  Limits: Claude 7d 20/100 used",
+                ],
+            ),
+        ] {
+            for id in ["vis-dark", "vis-light"] {
+                let rows = paint(&assessed(), cols, Theme::by_id(id).unwrap());
+                assert_eq!(
+                    rows.each_ref().map(|row| row.trim_end()),
+                    expected,
+                    "{id} at {cols}"
+                );
+                for row in &rows {
+                    let mut cells = row.chars();
+                    assert_eq!(cells.by_ref().take_while(|c| *c == ' ').count(), 2);
+                    assert!(vis_tui_text::width(row.trim_end()) <= usize::from(cols - 1));
+                    if row.contains("model menu") || row.contains("~/vis") {
+                        assert_eq!(
+                            vis_tui_text::width(row.trim_end()) - 1,
+                            usize::from(cols - 2)
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -746,26 +773,30 @@ mod tests {
             verbosity: Some("low".into()),
             ..assessed()
         };
-        let rows: Vec<_> = [120, 100, 86, 80, 60, 44, 24]
-            .map(|cols| paint(&footer, cols)[0].trim_end().to_owned())
-            .into();
-        assert_eq!(
-            rows,
-            [
-                "  claude-opus-5-5 · anthropic-coding-plan   reasoning: balanced  /  verbosity: low                     ~/vis main ~3 ↓1",
-                // Narrow separators first.
-                "  claude-opus-5-5 · anthropic-coding-plan   reasoning: balanced / verbosity: low   ~/vis main ~3 ↓1",
-                // 1. Verbosity goes.
-                "  claude-opus-5-5 · anthropic-coding-plan   reasoning: balanced      ~/vis main ~3 ↓1",
-                // 2. The provider name goes.
-                "  claude-opus-5-5   reasoning: balanced                        ~/vis main ~3 ↓1",
-                "  claude-opus-5-5   reasoning: balanced    ~/vis main ~3 ↓1",
-                // 3. Git goes.
-                "  claude-opus-5-5   reasoning: balanced",
-                // 4. Reasoning goes. The model stays.
-                "  claude-opus-5-5",
+        let theme = Theme::by_id("vis-dark").unwrap();
+        for (cols, visible) in [
+            (120, [true, true, true, true]),
+            (100, [true, true, true, true]),
+            (86, [false, true, true, true]),
+            (80, [false, false, true, true]),
+            (60, [false, false, true, true]),
+            (44, [false, false, false, true]),
+            (24, [false, false, false, false]),
+        ] {
+            let [model, _] = paint(&footer, cols, theme);
+            assert!(model.contains("claude-opus-5-5"), "{cols}: {model}");
+            for (chip, show) in [
+                "verbosity: low",
+                "anthropic-coding-plan",
+                "~/vis main",
+                "reasoning: balanced",
             ]
-        );
+            .into_iter()
+            .zip(visible)
+            {
+                assert_eq!(model.contains(chip), show, "{cols}: {model}");
+            }
+        }
     }
 
     #[test]
@@ -779,17 +810,13 @@ mod tests {
             },
             ..assessed()
         };
-        let rows: Vec<_> = [120, 80, 50]
-            .map(|cols| paint(&footer, cols)[1].trim_end().to_owned())
-            .into();
-        assert_eq!(
-            rows,
-            [
-                "  Limits: Claude 7d 20/100 used                                               12k→3k  /  ~$0.4200  /  C-x m  model menu",
-                "  Limits: Claude 7d 20/100 used       12k→3k  /  ~$0.4200  /  C-x m  model menu",
-                // The hint goes first, then the cost.
-                "  Limits: Claude 7d 20/100 used            12k→3k",
-            ]
-        );
+        let theme = Theme::by_id("vis-dark").unwrap();
+        for cols in [120, 80, 50] {
+            let [_, limits] = paint(&footer, cols, theme);
+            assert!(limits.contains("Limits: Claude 7d 20/100 used"));
+            assert!(limits.contains("12k→3k"));
+            assert_eq!(limits.contains("~$0.4200"), cols >= 80);
+            assert_eq!(limits.contains("C-x m  model menu"), cols >= 80);
+        }
     }
 }

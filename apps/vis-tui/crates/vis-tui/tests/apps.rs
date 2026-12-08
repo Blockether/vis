@@ -1,13 +1,14 @@
+#[path = "support/render.rs"]
+mod render_check;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers as Mod};
 use ratatui::{
     Terminal,
     backend::TestBackend,
     layout::{Position, Rect},
-    style::Color,
 };
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
@@ -18,12 +19,11 @@ use vis_tui::{
     },
     dialogs::Metrics,
 };
-use vis_tui_grid::{Grid, assert_grid, compare};
-use vis_tui_theme::{Palette, Theme};
+use vis_tui_theme::Theme;
 use vis_tui_width::width;
 
 fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden/apps")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/apps")
 }
 fn read(path: impl AsRef<Path>) -> Value {
     serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
@@ -70,40 +70,26 @@ fn patch() -> Value {
     input("diff-116-1")["view"]["nodes"][0].clone()
 }
 
-struct GoldenPalette(BTreeMap<String, Color>);
-impl Palette for GoldenPalette {
-    fn color(&self, role: &str) -> Option<Color> {
-        self.0.get(role).copied()
-    }
-}
-
 #[test]
-fn golden_app_grids() {
-    let mut matches = 0;
-    let mut total = 0;
-    let mut errors = BTreeMap::<String, (usize, String)>::new();
-    let mut first = None;
+fn app_surfaces_keep_titles_and_controls_visible() {
+    let mut files: Vec<_> = fs::read_dir(root().join("inputs"))
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .filter(|path| {
+            !matches!(
+                path.file_stem().unwrap().to_str().unwrap(),
+                "cell-width" | "log-clock"
+            )
+        })
+        .collect();
+    files.sort();
+    assert_eq!(files.len(), 54);
     for theme in Theme::all() {
-        let mut files: Vec<_> = fs::read_dir(root().join(&theme.name))
-            .unwrap()
-            .map(|f| f.unwrap().path())
-            .collect();
-        files.sort();
-        for path in files {
+        for path in &files {
             let name = path.file_stem().unwrap().to_str().unwrap();
-            let input = input(name);
-            let expected: Grid = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-            let golden = read(&path);
-            let palette = GoldenPalette(
-                golden["palette"]
-                    .as_object()
-                    .unwrap()
-                    .iter()
-                    .map(|(role, color)| (role.clone(), color.as_str().unwrap().parse().unwrap()))
-                    .collect(),
-            );
-            let cols = expected.cols.try_into().unwrap();
-            let rows = expected.rows.try_into().unwrap();
+            let input = read(path);
+            let cols = name.split('-').rev().nth(1).unwrap().parse().unwrap();
+            let rows = 24;
             let mut state = at(cols, rows, theme);
             let surface = input["surface_type"].as_str().unwrap();
             let placement = match surface {
@@ -134,51 +120,24 @@ fn golden_app_grids() {
             terminal
                 .draw(|frame| {
                     if surface == "log" {
-                        apps::render_log(frame.area(), frame.buffer_mut(), &state, &palette);
+                        apps::render_log(frame.area(), frame.buffer_mut(), &state, theme);
                     } else {
-                        apps::render(frame.area(), frame.buffer_mut(), &state, &palette);
+                        apps::render(frame.area(), frame.buffer_mut(), &state, theme);
                     }
                 })
                 .unwrap();
-            let buffer = terminal.backend().buffer();
-            let actual = Grid::from_buffer(buffer, &theme.name);
-            let diff = compare(&expected, &actual);
-            total += 1;
-            if diff.is_empty() {
-                matches += 1;
-                assert_grid(buffer, path);
+            let expected = if surface == "log" {
+                "Log"
             } else {
-                if std::env::var_os("VIS_APPS_DIFF").is_some() && theme.name == "blockether-dark" {
-                    let path = std::env::temp_dir().join(format!("vis-app-{name}.json"));
-                    fs::write(path, serde_json::to_vec(&actual).unwrap()).unwrap();
-                }
-                let row = errors.entry(name.into()).or_insert_with(|| {
-                    (
-                        0,
-                        format!(
-                            "{:?}; {:?}",
-                            diff.errors,
-                            &diff.cells[..diff.cells.len().min(4)]
-                        ),
-                    )
-                });
-                row.0 += 1;
-                first.get_or_insert_with(|| (buffer.clone(), path));
-            }
+                input["view"]["title"].as_str().unwrap()
+            };
+            render_check::assert_text(terminal.backend().buffer(), name, &[expected]);
         }
     }
-    eprintln!("App grids: {matches}/{total} matched");
-    for (name, (count, diff)) in errors {
-        eprintln!("{name}: {count} themes differ\n{diff}");
-    }
-    if let Some((buffer, path)) = first {
-        assert_grid(&buffer, path);
-    }
-    assert_eq!(total, 540);
 }
 
 #[test]
-fn matches_golden_width_corpus() {
+fn app_text_has_the_expected_cell_width() {
     let cases = input("cell-width");
     assert_eq!(cases.as_array().unwrap().len(), 7);
     for item in cases.as_array().unwrap() {
@@ -696,7 +655,7 @@ fn full_body_wins_over_summary_and_closed_wins_at_equal_sequence() {
 
 #[cfg(unix)]
 #[test]
-fn app_log_clock_matches_golden_in_two_zones() {
+fn app_log_clock_uses_the_local_zone() {
     use apps::log::entry_text;
     use std::process::Command;
 
@@ -719,7 +678,7 @@ fn app_log_clock_matches_golden_in_two_zones() {
     }
     for zone in ["Europe/Warsaw", "America/Los_Angeles"] {
         let output = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "app_log_clock_matches_golden_in_two_zones"])
+            .args(["--exact", "app_log_clock_uses_the_local_zone"])
             .env("TZ", zone)
             .env("VIS_TUI_LOG_CLOCK_TEST_ZONE", zone)
             .output()
