@@ -272,6 +272,89 @@ mod tests {
     use super::*;
     use vis_engine::{driver::Run, transcript::text_message};
     use vis_providers::canonical::Role;
+    use vis_store::{IterationStore, SessionStore, TurnStore};
+
+    #[test]
+    fn iteration_fold_survives_turn_end_and_accepts_another_fold() {
+        // Session d3e4c99f: a whole-turn fold worked, then t12/i1 made
+        // every later fold fail because its saved intent omitted `turns`.
+        let db = vis_store_sqlite::SqliteStore::memory().unwrap();
+        let sid = db
+            .session_create(&db::NewSession {
+                root: "/fold-fixture".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let first = db
+            .turn_create(&db::NewTurn {
+                session_id: sid.clone(),
+                user_request: Some("First question".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        db.turn_finish(
+            &first,
+            &db::FinishTurn {
+                status: Some(db::TurnStatus::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let second = db
+            .turn_create(&db::NewTurn {
+                session_id: sid.clone(),
+                user_request: Some("Next question".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        let run = Run {
+            session_id: sid.clone(),
+            turn_id: second.clone(),
+            run_id: db.turn_states(&second).unwrap()[0].state_id.clone(),
+        };
+        fold_session(&db, &run, 1, json!("t1"), Some(json!("First gist")))
+            .unwrap()
+            .unwrap();
+        db.iteration_append(&db::NewIteration {
+            turn_id: second.clone(),
+            code: "settled work".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let (_, selected) = fold_session(&db, &run, 2, json!("t2/i1"), Some(json!("Step gist")))
+            .unwrap()
+            .unwrap();
+        assert!(selected[1].turns.is_empty());
+        db.turn_finish_run(
+            &second,
+            &run.run_id,
+            &db::FinishTurn {
+                status: Some(db::TurnStatus::Done),
+                ctx: Some(json!({})),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let saved = db.session_latest_ctx(&sid).unwrap().unwrap();
+        assert!(saved["session_summaries"][1].get("turns").is_none());
+        assert_eq!(ledger(&saved).unwrap(), selected);
+        let third = db
+            .turn_create(&db::NewTurn {
+                session_id: sid.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+        let run = Run {
+            session_id: sid,
+            run_id: db.turn_states(&third).unwrap()[0].state_id.clone(),
+            turn_id: third,
+        };
+        let (_, selected) = fold_session(&db, &run, 1, json!("-t2"), Some(json!("Combined gist")))
+            .unwrap()
+            .unwrap();
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].turns, BTreeSet::from([1, 2]));
+    }
 
     #[test]
     fn folds_are_owned_by_the_running_version_and_keep_saved_history() {

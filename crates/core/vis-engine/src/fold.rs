@@ -116,7 +116,7 @@ pub struct Intent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gist: Option<String>,
     pub scopes: BTreeSet<String>,
-    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub turns: BTreeSet<u64>,
 }
 
