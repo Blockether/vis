@@ -1254,9 +1254,11 @@ impl InstallHost<'_> {
             .then(|| approval::carried(self.catalog, &identity))
             .flatten();
         if existing {
+            // A local source can change at the same version, also its declaration.
             let frozen = snapshot_data(&container, name, version)?;
             if frozen != payload
-                || document(&snapshot.join("vis-extension.json"), 128 * 1024)? != declaration
+                || mode != "source"
+                    && document(&snapshot.join("vis-extension.json"), 128 * 1024)? != declaration
             {
                 return Err(bad(
                     "An installed name and version cannot change its source or revision.",

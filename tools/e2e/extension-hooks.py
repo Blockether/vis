@@ -66,9 +66,14 @@ def check(host, args, session_root, state, tool):
     assert "The probe refused the block." in refused["result"], refused
     assert [row["phase"] for row in journal(state)] == ["before", "after", "before"], journal(state)
 
-    # A reinstall of a changed local source at the same version uses the new files.
+    # A reinstall of a changed local source at the same version uses the new files,
+    # also a changed declaration.
     code = source / "extension.py"
     code.write_text(code.read_text().replace('"phase": "before",', '"phase": "before", "edition": 2,'))
+    declared = source / "vis-extension.json"
+    manifest = json.loads(declared.read_text())
+    manifest["description"] += " Edition 2."
+    declared.write_text(json.dumps(manifest, indent=2) + "\n")
     again = subprocess.run([str(args.binary), "--runtime", runtime_id, "extension", "install",
                             str(source), "--trust", "--project"], cwd=session_root,
                            env=host.env, capture_output=True, text=True, timeout=120)
