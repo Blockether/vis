@@ -1139,8 +1139,9 @@ fn prepare(
         home: user.clone(),
     };
     let files = services::AttachmentAccess::new(scope, &policy, host);
-    let owner = declaration["name"]
-        .as_str()
+    let owner = declaration
+        .get("name")
+        .and_then(Value::as_str)
         .ok_or_else(|| bad("An extension has no name."))?
         .to_owned();
     let relay = Rc::new(services::Relay::default());

@@ -36,8 +36,9 @@ mod unix {
             Self {
                 policy: policy.clone(),
                 programs: programs.clone(),
-                environment: declaration["env"]
-                    .as_array()
+                environment: declaration
+                    .get("env")
+                    .and_then(Value::as_array)
                     .into_iter()
                     .flatten()
                     .filter_map(Value::as_str)
@@ -86,7 +87,7 @@ mod unix {
 
         fn count(&mut self, authority: Authority) {
             if let Some((_, count, _)) = self.0.iter_mut().find(|(key, _, _)| key == &authority) {
-                *count += 1;
+                *count = count.saturating_add(1);
             } else {
                 self.0.push((authority, 1, Rc::new(OnceCell::new())));
             }

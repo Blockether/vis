@@ -390,7 +390,43 @@ struct Active {
     output_frames: usize,
 }
 
+impl State {
+    fn ready_for(&self, op: &Operation, role: Role) -> bool {
+        match op {
+            Operation::Hello(v) => {
+                self.capabilities.is_none()
+                    && v.role == role
+                    && v.protocol_version == PROTOCOL_VERSION
+            }
+            _ => self.capabilities.is_some(),
+        }
+    }
+
+    fn accept_reverse(&mut self, id: FrameId) -> Result<(), Fault> {
+        if id.get() <= self.reverse {
+            return Err(protocol());
+        }
+        self.reverse = id.get();
+        Ok(())
+    }
+}
+
 impl Active {
+    fn start_callback(
+        &mut self,
+        bound: bool,
+        call: &CallId,
+    ) -> Result<Option<CallbackCancel>, Fault> {
+        if !bound || self.block != *call || self.cancel.is_cancelled() {
+            return Ok(None);
+        }
+        if self.callbacks >= 8 {
+            return Err(protocol());
+        }
+        self.callbacks = self.callbacks.saturating_add(1);
+        Ok(Some(self.cancel.clone()))
+    }
+
     fn cancel(&self, host: &dyn HostCalls, call_owned_signals: bool) {
         let was_active = !self.cancel.is_cancelled();
         self.cancel.cancel();
@@ -571,28 +607,22 @@ impl Live {
         }
     }
 
+    fn lane_stopping(&self, op: &Operation) -> bool {
+        self.sharing.is_lane()
+            && self.aborting.load(Ordering::Acquire)
+            && !matches!(op, Operation::Cancel { .. })
+    }
+
     fn admit(
         &self,
         op: Operation,
         mode: CallMode,
     ) -> Result<(Request, FrameId, mpsc::Receiver<Answer>, Instant), Fault> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if state.closed
-            || self.sharing.is_lane()
-                && self.aborting.load(Ordering::Acquire)
-                && !matches!(&op, Operation::Cancel { .. })
-        {
+        if state.closed || self.lane_stopping(&op) {
             return Err(stopped());
         }
-        let ready = match &op {
-            Operation::Hello(v) => {
-                state.capabilities.is_none()
-                    && v.role == self.role
-                    && v.protocol_version == PROTOCOL_VERSION
-            }
-            _ => state.capabilities.is_some(),
-        };
-        if !ready || !op.from_host(self.role) {
+        if !state.ready_for(&op, self.role) || !op.from_host(self.role) {
             return Err(protocol());
         }
         let now = Instant::now();
@@ -961,7 +991,6 @@ impl Live {
         if row.len() != 4
             || string(row.remove("op"))? != "host_call"
             || (!state.closed && state.active.is_none() && state.binding.is_none())
-            || id.get() <= state.reverse
         {
             return Err(protocol());
         }
@@ -971,21 +1000,13 @@ impl Live {
         if !valid_text(&call.0, 256) || !valid_text(&service, 256) {
             return Err(protocol());
         }
-        state.reverse = id.get();
+        state.accept_reverse(id)?;
         let bound = match self.role {
             Role::Session => state.bound.contains(&service),
             Role::Extension => self.host.allows_extension_service(&service),
         };
         let cancel = if let Some(active) = state.active.as_mut() {
-            if bound && active.block == call && !active.cancel.is_cancelled() {
-                if active.callbacks >= 8 {
-                    return Err(protocol());
-                }
-                active.callbacks += 1;
-                Some(active.cancel.clone())
-            } else {
-                None
-            }
+            active.start_callback(bound, &call)?
         } else {
             state
                 .binding

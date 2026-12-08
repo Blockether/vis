@@ -2,6 +2,7 @@
 
 use crate::{discovery::pid_alive, store::NativeStore};
 use serde_json::{Value, json};
+use std::io::Write as _;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -262,7 +263,10 @@ impl NativeEvents {
         if let (Some(gw), Some((key, text))) = (gateway, progress)
             && let Err(error) = vis_core::agents::child_progress(&gw, sid, key, text).await
         {
-            eprintln!("Cannot publish child progress: {error:?}");
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "Cannot publish child progress: {error:?}"
+            );
         }
         Ok(written)
     }

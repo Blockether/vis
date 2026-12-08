@@ -971,7 +971,7 @@ fn failed_turn_keeps_its_progress_notes_and_team() {
     let turn = json!({"turn_id":"t","status":"failed","error":{"message":"invalid frame"},
         "iterations":[{"assistant_prose":"Checking the session."}],
         "team_clock":{"worked_ms":233000},
-        "agents":[{"session_id":"a","team_id":"t","status":"cancelled","role":"implement","title":"Python peer",
+        "agents":[{"session_id":"a","team_id":"t","status":"cancelled","role":"implement","title":"Runtime peer",
             "worked_ms":233000,"note":"Recovered the first patch."},
             {"session_id":"b","team_id":"t","status":"cancelled","title":"Protocol mux","worked_ms":0}]});
     let bubbles = Bubble::from_turn(&turn, "leader");
@@ -988,7 +988,7 @@ fn failed_turn_keeps_its_progress_notes_and_team() {
     let open = bubble::layout(assistant, 80, &folds, false, false);
     let child = open
         .iter()
-        .find(|r| r.text().contains("Python peer"))
+        .find(|r| r.text().contains("Runtime peer"))
         .unwrap();
     assert!(
         open.iter()

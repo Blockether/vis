@@ -14,6 +14,7 @@ pub(crate) mod usage;
 mod voice;
 use crate::{events::NativeEvents, server::NativeRandom, store::NativeStore};
 use serde_json::{Value, json};
+use std::io::Write as _;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -2025,7 +2026,10 @@ impl driver::Policy for TurnPolicy {
                 && let (Some(gw), Some(row)) = (self.host.gateway(), row.as_ref())
                 && let Err(error) = agents::child_started(&gw, row).await
             {
-                eprintln!("Cannot publish the child start: {error:?}");
+                let _ = writeln!(
+                    std::io::stderr().lock(),
+                    "Cannot publish the child start: {error:?}"
+                );
             }
             self.handoff.set(false);
             self.exhausted.set(false);

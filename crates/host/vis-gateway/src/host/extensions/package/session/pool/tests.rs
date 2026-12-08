@@ -1,7 +1,7 @@
 use super::super::*;
 use vis_guest::native::discover_installed;
 
-fn snapshot(home: &Path, name: &str) -> Snapshot {
+fn snapshot(home: &Path, name: &str, runtime: &str) -> Snapshot {
     let run = home.join(name);
     let frozen = run.join("snapshot");
     fs::create_dir_all(&frozen).unwrap();
@@ -19,7 +19,7 @@ def proof():
         root: frozen.clone(),
         installed: frozen.join("vis-extension.json"),
         declaration: json!({"contract_version":2, "name":name, "description":"Inspect this worker.",
-            "implementations":{"python":"proof.py"},
+            "implementations":{(runtime):"proof.py"},
             "tools":[{"id":"proof","doc":"Inspect this worker.","parameters":[],"result":{"type":"array"}}]}),
         implementation: "proof.py".into(),
         prepared: Object::new(),
@@ -32,7 +32,7 @@ def proof():
         source_dir: None,
         loose_review: None,
         state_directory: Some(
-            state_directory::Directory::for_package(home, "python", "global", home, name).unwrap(),
+            state_directory::Directory::for_package(home, runtime, "global", home, name).unwrap(),
         ),
         vis_home: Some(home.to_owned()),
         programs: BTreeMap::new(),
@@ -69,7 +69,7 @@ async fn installed_packages_keep_their_own_state_in_shared_and_dedicated_workers
         discover_installed(Path::new(&staged))
             .unwrap()
             .into_iter()
-            .find(|package| package.descriptor().id == "python")
+            .find(|package| package.descriptor().id == vis_config::distribution_runtime())
             .unwrap(),
     );
     prove(runtime.clone(), &resources, false, shared).await;
@@ -97,7 +97,11 @@ async fn prove(runtime: Arc<Package>, resources: &Path, jailed: bool, shared: bo
         attachments: Default::default(),
         gateway: Default::default(),
     };
-    let snapshots = vec![snapshot(&home.0, "alpha"), snapshot(&home.0, "beta")];
+    let id = &runtime.descriptor().id;
+    let snapshots = vec![
+        snapshot(&home.0, "alpha", id),
+        snapshot(&home.0, "beta", id),
+    ];
     let pool = Rc::new(pool::Pool::new(&snapshots));
     let starts = snapshots
         .into_iter()

@@ -1,13 +1,13 @@
 {
   "vis-agent": {
     "files": 22,
-    "loc": 5920,
-    "branches": 1245
+    "loc": 5884,
+    "branches": 1240
   },
   "vis-cli": {
     "files": 4,
-    "loc": 3932,
-    "branches": 296
+    "loc": 3927,
+    "branches": 294
   },
   "vis-codec": {
     "files": 8,
@@ -16,8 +16,8 @@
   },
   "vis-config": {
     "files": 9,
-    "loc": 2587,
-    "branches": 563
+    "loc": 2607,
+    "branches": 566
   },
   "vis-contract": {
     "files": 4,
@@ -25,29 +25,29 @@
     "branches": 28
   },
   "vis-core": {
-    "files": 103,
-    "loc": 31579,
-    "branches": 6313
+    "files": 104,
+    "loc": 31768,
+    "branches": 6351
   },
   "vis-engine": {
     "files": 23,
-    "loc": 8274,
-    "branches": 1385
+    "loc": 8262,
+    "branches": 1378
   },
   "vis-events": {
     "files": 15,
-    "loc": 3793,
+    "loc": 3798,
     "branches": 565
   },
   "vis-gateway": {
-    "files": 157,
-    "loc": 50281,
-    "branches": 9534
+    "files": 158,
+    "loc": 50853,
+    "branches": 9612
   },
   "vis-guest": {
-    "files": 43,
-    "loc": 9703,
-    "branches": 1801
+    "files": 44,
+    "loc": 10114,
+    "branches": 1861
   },
   "vis-inference": {
     "files": 20,
@@ -86,13 +86,13 @@
   },
   "vis-store": {
     "files": 23,
-    "loc": 2254,
+    "loc": 2255,
     "branches": 156
   },
   "vis-store-sqlite": {
     "files": 26,
-    "loc": 6312,
-    "branches": 1701
+    "loc": 6336,
+    "branches": 1707
   },
   "vis-testkit": {
     "files": 1,
@@ -101,12 +101,12 @@
   },
   "vis-tools": {
     "files": 38,
-    "loc": 11848,
-    "branches": 2243
+    "loc": 11865,
+    "branches": 2251
   },
   "xtask": {
     "files": 18,
-    "loc": 5175,
+    "loc": 5172,
     "branches": 1078
   }
 }

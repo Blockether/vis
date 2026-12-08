@@ -905,6 +905,10 @@ pub fn progress_field(
     fields: &Map<String, Value>,
 ) -> Option<(&'static str, String)> {
     use vis_events::Kind;
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "only prose and activity events supply progress"
+    )]
     let (key, text) = match kind {
         // The driver publishes accepted progress prose in one delta before running its code.
         Kind::ContentBlockDelta

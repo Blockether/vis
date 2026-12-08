@@ -242,8 +242,8 @@ fn wait_for<T>(future: impl Future<Output = T>, timeout: Duration) -> T {
 }
 
 #[test]
-#[ignore = "needs an installed Python worker and about 90 seconds of Council polling"]
-fn python_council_watch_survives_more_than_4096_frames() {
+#[ignore = "needs the bundled session worker and about 90 seconds of Council polling"]
+fn council_watch_survives_more_than_4096_frames() {
     struct Watch(AtomicU32);
     impl HostCalls for Watch {
         fn call(&self, req: HostRequest, _: CallbackCancel) -> Result<HostResult, HostFailure> {
@@ -268,7 +268,8 @@ fn python_council_watch_survives_more_than_4096_frames() {
         }
     }
 
-    let path = env::var_os("VIS_TEST_SESSION_PACKAGE").expect("Set the Python worker path");
+    let path =
+        env::var_os("VIS_TEST_SESSION_PACKAGE").expect("Set the session worker package path");
     let package = Arc::new(Package::read_at(Path::new(&path), Target::host().unwrap()).unwrap());
     let descriptor = package.descriptor().clone();
     let temp = Temp::new();

@@ -41,13 +41,14 @@ pub(super) fn load(
         }
         agent.turn_ids.iter().any(|id| turns.contains_key(id))
     });
-    for mut row in super::agents::display_rows(db, agents)? {
+    for mut row in agents::display_rows(db, agents)? {
         if let Some(fields) = row.as_object_mut() {
             fields.remove("spawn_key");
             fields.remove("spawn_fingerprint");
         }
-        let agent_ids = row["turn_ids"]
-            .as_array()
+        let agent_ids = row
+            .get("turn_ids")
+            .and_then(Value::as_array)
             .into_iter()
             .flatten()
             .filter_map(Value::as_str);

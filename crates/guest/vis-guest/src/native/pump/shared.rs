@@ -150,6 +150,10 @@ impl RuntimeWorker for SharedPackage {
     }
 
     fn request(&self, mut op: Operation) -> RuntimeFuture<'_, Value> {
+        #[expect(
+            clippy::wildcard_enum_match_arm,
+            reason = "a shared package accepts only its own bind, call, cancel and stop"
+        )]
         match &mut op {
             Operation::Bind(bind) if bind.origin.is_none() => {
                 bind.package = Some(self.name.clone());
@@ -210,11 +214,12 @@ impl Live {
         let _ = thread::Builder::new()
             .name("vis-runtime-abort".into())
             .spawn(move || {
-                for call in calls {
-                    if let Err(error) = lane.cancel_closed_call(call, name.clone()) {
-                        process.close(error);
-                        return;
-                    }
+                if let Err(error) = calls
+                    .into_iter()
+                    .try_for_each(|call| lane.cancel_closed_call(call, name.clone()))
+                {
+                    process.close(error);
+                    return;
                 }
                 if process.last_package_stopped() {
                     let _ = process.request(Operation::Stop {});
@@ -236,7 +241,11 @@ impl Live {
 
     fn cancel_closed_call(&self, call: CallId, name: String) -> Result<(), Fault> {
         let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
-        let seq = self.seq.load(Ordering::Relaxed) + 1;
+        let seq = self
+            .seq
+            .load(Ordering::Relaxed)
+            .checked_add(1)
+            .ok_or_else(protocol)?;
         let id = FrameId::new(seq)
             .filter(|id| id.get() <= MAX_ID)
             .ok_or_else(protocol)?;
@@ -263,9 +272,8 @@ impl Live {
         packages: &Packages,
         frame: Value,
     ) -> Result<(), Fault> {
-        let mut row = match frame {
-            Value::Object(row) => row,
-            _ => return Err(protocol()),
+        let Value::Object(mut row) = frame else {
+            return Err(protocol());
         };
         let id = row
             .get("id")
@@ -278,25 +286,24 @@ impl Live {
                 Some(Value::String(name)) if valid_text(&name, 128) => name,
                 _ => return Err(protocol()),
             };
-            {
-                let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-                if id.get() <= state.reverse {
-                    return Err(protocol());
-                }
-                state.reverse = id.get();
-            }
+            self.state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .accept_reverse(id)?;
             let lane = packages
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .get(&package)
                 .cloned();
-            return match lane {
-                Some(lane) => lane.lane_frame(Value::Object(row)),
-                None => self.reply(
-                    id,
-                    Err(fault("unknown-target", "The package is not bound.")),
-                ),
-            };
+            return lane.map_or_else(
+                || {
+                    self.reply(
+                        id,
+                        Err(fault("unknown-target", "The package is not bound.")),
+                    )
+                },
+                |lane| lane.lane_frame(Value::Object(row)),
+            );
         }
         let lane = packages
             .lock()
