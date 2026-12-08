@@ -1,27 +1,11 @@
 # Components
 
-Components are the controls, text, and layouts that Vis uses in forms and live views. Build them in
-Python with `ui`. A form returns values on submit. A live view sends changes to `on_event`.
-
-## When to use
-
-- **You build a form and need the right input for a value.** Find it in [Inputs](#inputs).
-- **You show work in a live view and want progress, counters, or a log.** Read [State](#state).
-- **You show test results, or an expected and an actual value.** Read [Tally](#tally),
-  [Compare](#compare), and [Code](#code).
-- **You want rows, links, or cards that a person can select.** Read [Data](#data).
-- **You want short labels, a list of points, or numbers as a chart.** Read [Badge](#badge),
-  [List](#list), and [Chart](#chart).
-- **You need a date or a time from a person.** Read [Datetime](#datetime).
-- **You want controls side by side, a folding section, or a small form inside a view.** Read
-  [Layout](#layout) and [Button](#button).
-
-To ask a question and wait for the answer, read [Forms and user input](human-input.md). To keep a
-view open while work runs, read [Live views](live-views.md).
+Components are controls, text, and layouts you build with Python's `ui`. A [form](human-input.md)
+returns values on submit. A [live view](live-views.md#collect-input-in-a-view) sends changes to `on_event`.
 
 ## How components work
 
-A component is a JSON object with an `id` and `type`:
+Each component is a JSON object with an `id` and `type`.
 
 ```python
 from blockether.vis import View, hitl, ui
@@ -36,38 +20,33 @@ finally:
     view.close()
 ```
 
-The engine checks each object against the `component` schema in
-`contract/schema/view.json` and refuses unknown keys. Clients
-draw the same text, values, and state in their own style. See how to [handle input events](live-views.md#collect-input-in-a-view).
-
-Text and status fields accept [inline Markdown](live-views.md#layout-and-text). A `tone` is one of
-`idle`, `running`, `ok`, `warn`, and `error`.
+The engine applies the `component` schema in `contract/schema/view.json` and rejects unknown keys.
+Clients style the same text, values, and state. Text and status accept [inline Markdown](live-views.md#layout-and-text).
+Tones are `idle`, `running`, `ok`, `warn`, and `error`.
 
 ### Command icons
 
-Buttons, menus, `plaintext` inputs, sections, collapsible sections, and toggle options accept
-these names in `icon`. If an icon replaces the visible label, the label remains the accessible
-name. [App icons](live-views.md#apps) use a different list.
+Set `icon` on buttons, menus, `plaintext` inputs, sections, collapsibles, or toggle options.
+The label stays accessible when hidden. [App icons](live-views.md#apps) have their own list.
 
-- `refresh`, `more`, `plus`, `search`, `filter`.
-- `list`, `grid`, `columns`, `rows`, `wrap`, `expand`, `collapse`.
-- `copy`, `edit`, `trash`, `sort`, `settings`.
+- `refresh`, `more`, `plus`, `search`, `filter`
+- `list`, `grid`, `columns`, `rows`, `wrap`, `expand`, `collapse`
+- `copy`, `edit`, `trash`, `sort`, `settings`
 
 ## Text
 
 ### Heading
 
-`ui.heading(id, text, level=2)` shows a title at `level` 1 to 6. Forms also accept `ui.heading(text)`.
+`ui.heading(id, text, level=2)` shows a title at level 1–6. Forms accept `ui.heading(text)`.
 
 ### Paragraph
 
-`ui.paragraph(id, text)` shows inline Markdown. Forms also accept `ui.paragraph(text)`.
+`ui.paragraph(id, text)` shows inline Markdown. Forms accept `ui.paragraph(text)`.
 
 ### Code
 
-`ui.code(id, text, language="python")` preserves whitespace and does not run the code. Give
-`start_line` to set the first line number. Pass a list of line numbers in `marks` to highlight those
-lines. Each mark must name a line in the code.
+`ui.code(id, text, language="python")` shows literal code with whitespace intact.
+Set the first line with `start_line`. List lines to highlight in `marks`.
 
 ```python
 ui.code("source", text, language="python", start_line=80, marks=[82])
@@ -75,30 +54,28 @@ ui.code("source", text, language="python", start_line=80, marks=[82])
 
 ### Divider
 
-`ui.divider(id)` draws a rule between nodes or between commands in a [menu](#menu).
+`ui.divider(id)` separates nodes or [menu](#menu) commands.
 
 ## State
 
 ### Status
 
-`ui.status(id, text, tone="running", detail=None)` shows a status line. Change it with
-`view[id].set(text, tone=...)`.
+`ui.status(id, text, tone="running", detail=None)` shows a line. Change it with `view[id].set(text, tone=...)`.
 
 ### Spinner
 
-`ui.spinner(id, text, variant="braille", is_active=True)` shows work with no known end. Completed
-views do not animate. See the [spinner variants](live-views.md#add-spinners-and-buttons).
+`ui.spinner(id, text, variant="braille", is_active=True)` shows activity of unknown length.
+Completed views stop animating. [Variants](live-views.md#add-spinners-and-buttons).
 
 ### Progress
 
-`ui.progress(id, value=0.4)` shows a bar on a scale from 0 to 1. For a count, pass `done` and `total`.
-With no value, the bar shows progress of unknown length.
+`ui.progress(id, value=0.4)` shows a bar from 0 to 1. For a count, pass `done` and `total`.
+Without a value, the bar shows progress of unknown length.
 
 ### Stat
 
-`ui.stat(id, stats=[...])` shows counters. Items have `id`, `label`, `value_text`, and an optional
-`tone`. Companion draws each counter as a tile. The terminal and Companion put the tone's mark before
-the value for `running`, `ok`, `warn`, and `error`.
+`ui.stat(id, stats=[...])` takes counters with `id`, `label`, `value_text`, and optional `tone`.
+Companion uses tiles. Both clients put a mark before values for `running`, `ok`, `warn`, and `error`.
 
 ```python
 ui.stat("summary", stats=[{"id": "open", "label": "Open", "value_text": "3"},
@@ -108,9 +85,9 @@ ui.stat("summary", stats=[{"id": "open", "label": "Open", "value_text": "3"},
 
 ### Tally
 
-`ui.tally(id, segments=[...])` shows one bar with colored segments and a count under each segment. A segment has `label`,
-`count`, and `tone`. Pass `total` to show the part still uncounted. The counts must not add up to
-more than `total`. Update with `view[id].set(segments, total=...)`.
+`ui.tally(id, segments=[...])` shows one bar with colored segments and a count under each. Each needs `label`,
+`count`, and `tone`. Pass `total` to show the uncounted part. Counts may sum to at most `total`.
+Update with `view[id].set(segments, total=...)`.
 
 ```python
 ui.tally("tests", segments=[{"label": "passed", "count": 41, "tone": "ok"},
@@ -119,8 +96,8 @@ ui.tally("tests", segments=[{"label": "passed", "count": 41, "tone": "ok"},
 
 ### Compare
 
-`ui.compare(id, rows=[...])` stacks 1 to 16 values, such as expected and actual output, with the labels in one column.
-Each row has `label` and `text`, with optional `tone` and `language`. Update with `view[id].set(rows)`.
+`ui.compare(id, rows=[...])` stacks 1–16 values with labels in one column. Rows need `label`
+and `text`, with optional `tone` and `language`. Update with `view[id].set(rows)`.
 
 ```python
 ui.compare("values", rows=[{"label": "expected", "text": ":ok", "tone": "ok"},
@@ -129,33 +106,33 @@ ui.compare("values", rows=[{"label": "expected", "text": ":ok", "tone": "ok"},
 
 ### Steps
 
-`ui.steps(id, steps=[...])` shows a checklist. A step has `id`, `label`, `tone`, and optional `detail`.
-Add or change a step with `view[id].set(step_id, label, tone="ok")`.
+`ui.steps(id, steps=[...])` shows a checklist. Steps need `id`, `label`, `tone`, and optional
+`detail`. Add or update with `view[id].set(step_id, label, tone="ok")`.
 
 ### Timeline
 
-`ui.timeline(id, lanes=[...])` shows a bar for each lane on a shared time axis. Pass `id`, `label`,
-`tone`, and `start`, plus optional `end` and `detail`. Times are epoch milliseconds. Without `end`,
-a lane grows to the current time. Update with `view[id].set(lane_id, label, start, end=None, tone="running")`.
+`ui.timeline(id, lanes=[...])` shows bars on one time axis. Each lane needs `id`, `label`, `tone`,
+and `start`. Use epoch milliseconds. `detail` is optional. Omit `end` to extend the bar to the current time.
+Update with `view[id].set(lane_id, label, start, end=None, tone="running")`.
 
 ### Log
 
-`ui.output(id, label="Build log")` shows output lines and has wire type `log`. Add lines with
-`view[id].write(...)` and an optional `tone` per line. See [log windows, search, and severity](live-views.md#add-severity-to-streaming-output).
+`ui.output(id, label="Build log")` builds a `log` node. Append lines with `view[id].write(...)`.
+[Log search](live-views.md#read-and-search-a-log) · [Line tones](live-views.md#add-severity-to-streaming-output)
 
 ## Data
 
 ### Table
 
-`ui.table(id, columns=[...], rows=[...])` shows rows with IDs. Build it with `ui.table.column`,
-`ui.table.row`, and `ui.table.group`. With `is_selectable=True`, `selected_ids` holds the selection.
-Clients mark selected rows with `●` and other rows with `○`.
+`ui.table(id, columns=[...], rows=[...])` uses `ui.table.column`, `ui.table.row`, and `ui.table.group`.
+Rows have IDs. With `is_selectable=True`, `selected_ids` holds the selection. Clients show `●` for
+selected rows and `○` for other rows.
 
 ### Choose one value for each item
 
-A table cell holds only text. Use a selectable table to pick items. To pick a value for each item,
-put one `ui.select` per item outside the table. Put the selects and the submit button directly in the same [section](#section).
-The submit event gives each value under the name of its select:
+Table cells hold text only. To assign values, put one `ui.select` per item and the submit
+button directly in one [section](#section), outside the table. Submit returns values by select
+name. A nested [flex](#flex) changes the [submit scope](live-views.md#collect-input-in-a-view).
 
 ```python
 ITEMS = [("item-1", "Item one"), ("item-2", "Item two"), ("item-3", "Item three"),
@@ -169,32 +146,28 @@ ui.section(
 )
 ```
 
-A button in a nested [flex](#flex) has a different [submit scope](live-views.md#collect-input-in-a-view).
-
 ### Link
 
-`ui.link(id, links=[...])` shows targets a person can open. Each link has `id`, `label`, `target`,
-and a `target_kind` of `url`, `path`, or `attachment`.
+`ui.link(id, links=[...])` shows links with `id`, `label`, `target`, and `target_kind`
+(`url`, `path`, or `attachment`).
 
 ### Card
 
-`ui.card(id, title, text=None, tone=None, meta=None)` shows short text and metadata under a title.
-With `is_selectable=True`, the card acts like a button. Read `view[id].clicks` or handle `activate`.
-
-To show another app of the same owner, set `reveals="key"` on a selectable card or button. When
-someone activates the control, the client shows the app with that key. If the app is not open yet,
-the client waits for it. Open the app in your `activate` handler.
+`ui.card(id, title, text=None, tone=None, meta=None)` shows text and metadata below a title.
+With `is_selectable=True`, read `view[id].clicks` or handle `activate` as for a button.
 
 ```python
 ui.card("task-7", "T7 Fix the login timeout", text="In review", tone="warn",
          is_selectable=True)
 ```
 
+Set `reveals="key"` on a selectable card or button. On activation the client shows that app from
+the same owner, waiting if needed. Open it in your `activate` handler.
+
 ### Badge
 
-`ui.badge(id, badges=[...])` shows up to 32 short labels, such as `Stable`, `Beta`, or `3 open`.
-Each badge has `id`, `label`, and an optional `tone` that puts a mark before the label. Add or
-change a badge with `view[id].set(badge_id, label, tone="ok")`.
+`ui.badge(id, badges=[...])` shows up to 32 short labels like `3 open`. Each needs `id` and `label`.
+Optional `tone` adds a mark before the label. Add or update with `view[id].set(badge_id, label, tone="ok")`.
 
 ```python
 ui.badge("labels", badges=[{"id": "stable", "label": "Stable", "tone": "ok"},
@@ -203,11 +176,9 @@ ui.badge("labels", badges=[{"id": "stable", "label": "Stable", "tone": "ok"},
 
 ### List
 
-`ui.listing(id, items=[...])` shows up to 200 items. Each item has `id`, `text`, and optional
-`detail` and `tone`. The wire type is `list`. Set `is_ordered=True` to number items, or change
-numbering with `view[id].order(True)`.
-
-Add or change an item with `view[id].set(item_id, text, detail=None, tone=None)`.
+`ui.listing(id, items=[...])` shows up to 200 items (wire type `list`). Items need `id` and `text`,
+with optional `detail` and `tone`. Number them with `is_ordered=True` or `view[id].order(True)`.
+Add or update with `view[id].set(item_id, text, detail=None, tone=None)`.
 
 ```python
 ui.listing("todo", is_ordered=True,
@@ -217,15 +188,7 @@ ui.listing("todo", is_ordered=True,
 
 ### Chart
 
-`ui.chart(id, series=[...], kind="bar", categories=[...])` draws bars by default. Set `kind` to `line` to draw lines.
-A chart holds up to 8 series and 64 values per series. Each series has `id`, `label`, `values`,
-and an optional `tone`. `categories` labels values in order across all series.
-
-A bar chart always shows zero. Negative bars extend left of zero. The terminal uses block
-characters and puts the number at the end of each bar.
-
-Add or change a series with `view[id].set(series_id, label, values, tone=None)`. Change the kind or
-categories with `view[id].configure(kind="line")`.
+`ui.chart(id, series=[...], kind="bar", categories=[...])` draws a bar or line chart.
 
 ```python
 ui.chart("load", categories=["Mon", "Tue", "Wed"],
@@ -233,10 +196,16 @@ ui.chart("load", categories=["Mon", "Tue", "Wed"],
                      {"id": "web", "label": "Web", "values": [4, 7, 11]}])
 ```
 
+| Setting | Rule |
+|---|---|
+| `kind` | `bar` (default) always shows zero. Negative bars extend left. The terminal uses block characters with a number at each bar's end. Use `line` for lines. |
+| `series` | Up to 8, each with `id`, `label`, up to 64 `values`, and optional `tone`. Add or update with `view[id].set(series_id, label, values, tone=None)`. |
+| `categories` | Labels values in order across series. Change categories or kind with `view[id].configure(kind="line")`. |
+
 ## Inputs
 
 Inputs have `name`, `label`, and optional `description`, `placeholder`, `default`, `is_required`,
-and `validate`. A form returns values by `name`. An input in a live view keeps its `value`.
+and `validate`. [Forms](human-input.md#fields) return values by `name`. Live inputs keep their `value`.
 
 | Builder | Type | Value |
 | --- | --- | --- |
@@ -250,35 +219,33 @@ and `validate`. A form returns values by `name`. An input in a live view keeps i
 | `ui.slider(name, min=0, max=100, step=1)` | `range` | A number |
 | `ui.datetime(name, mode="datetime")` | `datetime` | Text for a date, a time, or both |
 
-See the [form field rules](human-input.md#fields).
-
 ### Plaintext
 
-`ui.plaintext(name, label="Title")` takes one line. Set length bounds with `min_length` and `max_length`.
+`ui.plaintext(name, label="Title")` takes `min_length` and `max_length`.
 
 ### Multiline
 
-`ui.multiline(name, label="Details")` takes text with line breaks.
+`ui.multiline(name, label="Details")` keeps line breaks.
 
 ### Password
 
-`ui.password(name, label="Token")` builds a masked input. A nonblank answer contains an opaque
-`vis-secret:` handle. A live view does
-not show or store the text. A `change` event carries only `is_set`. See how to [read the secret](human-input.md#the-answer)
-with `secrets.reveal(handle)` on the trusted side.
+`ui.password(name, label="Token")` masks input. Nonblank answers give opaque `vis-secret:` handles.
+Live views keep the text out of display and storage. `change` gives only `is_set`.
+Use [`secrets.reveal(handle)`](human-input.md#the-answer) on the trusted side.
 
 ### Otp
 
-`ui.otp(name, label="Code")` builds an input with one box per digit. A nonblank answer contains a
-`vis-secret:` handle.
-See the [length limits](human-input.md#fields).
+`ui.otp(name, label="Code")` shows one box per digit. Nonblank answers give `vis-secret:` handles.
+[Length limits](human-input.md#fields).
 
 ### Select
 
-`ui.select(name, options, label="Target")` takes one option by default. Give each option as a string,
-or use `ui.select.option(value, label)` if the label differs. Without `is_multiple=True`, `value` and
-`default` are strings or `None`. With `ui.select(name, options, is_multiple=True)`, the person can
-choose any number. `value` and `default` are then lists in the order of `options`.
+`ui.select(name, options, label="Target")` takes strings or `ui.select.option(value, label)`.
+
+| Selection | `value` and `default` |
+|---|---|
+| Single (default) | String or `None`. |
+| `ui.select(name, options, is_multiple=True)` | Lists of any number of choices in `options` order. |
 
 | Options | Display |
 | --- | --- |
@@ -286,24 +253,26 @@ choose any number. `value` and `default` are then lists in the order of `options
 | Six or more options | Both clients show the current option on one line. Press it to open the list. In the terminal, press **Space**. |
 | Other sets | Both clients show the options as rows. |
 
-The list opens on the current option and scrolls if not all options fit. The terminal shows at most
-8 rows. Arrow keys, **Page Up**, **Page Down**, **Home**, **End**, and typed letters move in the list.
-**Enter** or **Space** chooses an option and closes the list without submitting the form.
-**Escape** closes the list without changing the value.
+The list opens on the current option and scrolls as needed. The terminal shows up to 8 rows.
+
+| Keys | Action |
+|---|---|
+| Arrows, **Page Up**, **Page Down**, **Home**, **End**, letters | Move in the list. |
+| **Enter** or **Space** | Choose and close without submitting. |
+| **Escape** | Close without changing the value. |
 
 ### Checkbox
 
-`ui.checkbox(name, label="I read the runbook")` takes `True` or `False`. A person must tick a
-required checkbox.
+Tick a required checkbox to submit. For example, `ui.checkbox(name, label="I read the runbook")`.
 
 ### Range
 
-`ui.slider(name, min=0, max=100, step=5)` takes a number on a track. The wire type is `range`.
+`ui.slider(name, min=0, max=100, step=5)` shows a number on a track.
 
 ### Datetime
 
 `ui.datetime(name, mode="date", min="2026-01-01", max="2026-12-31")` takes text without a time zone.
-`mode` sets the format for the value, `min`, `max`, and `default`:
+Use the same format for the value, `min`, `max`, and `default`.
 
 | `mode` | Form | Example |
 | --- | --- | --- |
@@ -311,18 +280,13 @@ required checkbox.
 | `time` | `HH:MM` | `09:30` |
 | `datetime`, the default | `YYYY-MM-DDTHH:MM` | `2026-03-14T09:30` |
 
-Vis refuses the wrong format or a value outside the bounds. Companion uses the device's date or
-time control. The terminal takes typed text and shows the format as a hint.
+Vis rejects wrong formats and out-of-bounds values. Companion uses the device picker.
+The terminal accepts typed text and shows a format hint.
 
 ### Toggle
 
-`ui.toggle(name, options, is_multiple=False)` keeps two to eight options visible as joined buttons.
-With `is_multiple=True`, the value is a list, as for [Select](#select). Both inputs accept `label`,
-`default`, `is_required`, and `validate`.
-
-An option from `ui.toggle.option(value, label, icon=...)` shows the [command icon](#command-icons)
-in place of the label. For a single choice, arrow keys move focus without changing the value.
-Press **Space** or **Enter** to select the focused option.
+`ui.toggle(name, options, is_multiple=False)` shows 2–8 joined buttons. With `is_multiple=True`,
+it returns a list, like [Select](#select). Both accept `label`, `default`, `is_required`, and `validate`.
 
 ```python
 ui.toggle("file-layout", [
@@ -331,12 +295,15 @@ ui.toggle("file-layout", [
 ], label="File layout", default="list")
 ```
 
+`ui.toggle.option(value, label, icon=...)` shows a [command icon](#command-icons) instead of text.
+For single choices, arrows move focus. **Space** and **Enter** select.
+
 ## Actions
 
 ### Button
 
-`ui.button(id, label, action="activate")` adds a button to a live view. A form has its own submit
-and cancel buttons. The extension handles the press, so no code goes to the client.
+`ui.button(id, label, action="activate")` adds a live view button. Only the extension runs press
+handlers. Forms supply submit and cancel.
 
 | Option | Effect |
 | --- | --- |
@@ -346,15 +313,13 @@ and cancel buttons. The extension handles the press, so no code goes to the clie
 | `is_selected=True` | Marks the button as pressed or the current choice in a [menu](#menu). For joined choices, use [Toggle](#toggle). |
 | `variant` | `secondary` by default. Use `variant="primary"` for the main action and `variant="destructive"` for deletion or discard. |
 
-The terminal fills a primary button. For an unknown variant, Vis returns an error with allowed values.
+The terminal fills primary buttons. An unknown variant returns an error listing allowed values.
 
 ### Menu
 
-`ui.menu(id, label, *items, icon=None)` opens a list of 1 to 64 items. A button sends `activate` with
-its own ID unless disabled. A nested menu opens a submenu, and a divider separates commands.
-An `icon` replaces the trigger label on screen but keeps its accessible name.
-
-Menus work in the body of a live view, an app header, or a diff header.
+`ui.menu(id, label, *items, icon=None)` opens 1–64 items in a live view body, app header,
+or diff header. Enabled buttons send `activate` with their ID. Nested menus open submenus.
+Dividers split commands. An `icon` hides the trigger label but keeps its accessible name.
 
 ```python
 ui.menu("file-actions", "File actions",
@@ -367,14 +332,12 @@ ui.menu("file-actions", "File actions",
 
 ## Layout
 
-A layout needs at least one child and returns no input value. Give every layout an ID in a live
-view. In a form, a flex, grid, or section can omit its ID.
+Layouts need at least one child and return no input value. IDs are required except for
+flex, grid, and section in forms.
 
 ### Flex
 
-`ui.flex(id, *children, direction="column")` stacks children. Set `direction="row"` to put them side
-by side. In a row, `is_wrapping=True` starts a new line when the next child does not fit. The default
-is `False`.
+`ui.flex(id, *children, direction="column")` stacks children. Use `direction="row"` for a row.
 
 | Option | Values and effect |
 | --- | --- |
@@ -382,9 +345,10 @@ is `False`.
 | `align` | Alignment across the layout direction. Accepts `start`, `center`, `end`, `stretch` (default), and `baseline`. |
 | `justify` | Placement along a row. Accepts `start` (default), `center`, `end`, and `between`. `between` puts free space between children. |
 | `is_growing=True` | Lets a child take free width in a flex row. Other parents ignore it. |
+| `is_wrapping` | Defaults to `False`. Use `True` to wrap a row that won't fit. |
 
-In a terminal row, `baseline` works like `start`. If a row is too wide and wrapping is off, the
-terminal marks continuation rows. Companion lets you scroll sideways.
+In terminal rows, `baseline` uses `start`. Wide rows with wrapping off show continuation marks
+in the terminal and scroll sideways in Companion.
 
 ```python
 ui.flex("filters",
@@ -396,10 +360,8 @@ ui.flex("filters",
 
 ### Grid
 
-`ui.grid(id, *children, columns=None, min_width="md")` uses equal columns. As the available width
-decreases, fewer columns fit, but at least one stays visible. Set `columns` to a limit from 1 to 12.
-`gap` takes the same values as [Flex](#flex). `min_width` sets the minimum column width and defaults
-to `md`.
+`ui.grid(id, *children, columns=None, min_width="md")` fits equal columns, down to one.
+Set a column limit of 1–12 with `columns`. `gap` uses [Flex](#flex) values.
 
 | `min_width` | Companion app | Terminal |
 | --- | --- | --- |
@@ -418,8 +380,8 @@ ui.grid("services",
 
 ### Section
 
-`ui.section(id, *children, label=None, description=None, icon=None)` groups nodes under a header.
-The header shows any label, description, or icon you supply.
+`ui.section(id, *children, label=None, description=None, icon=None)` groups nodes under
+a header with the supplied label, description, or icon.
 
 ```python
 ui.section("build",
@@ -430,10 +392,7 @@ ui.section("build",
 
 ### Collapsible
 
-`ui.collapsible(id, label, *children, default_expanded=False)` lets a person hide or show part of
-a form or view. Set `default_expanded=True` to start open. Updates keep the person's choice.
-In a completed receipt, the section starts closed. A closed section still shows its `description`
-under the trigger label. The trigger accepts an optional `icon`.
+`ui.collapsible(id, label, *children, default_expanded=False)` folds part of a form or view.
 
 ```python
 ui.collapsible("details", "Build details",
@@ -441,11 +400,12 @@ ui.collapsible("details", "Build details",
 )
 ```
 
+Use `default_expanded=True` to start open. Updates keep the reader's choice. Receipts start closed.
+The trigger takes an optional `icon`. `description` stays under its label when closed.
+
 ### Dialog
 
-`ui.dialog(id, title, *children, is_open=False)` puts children over the live view when open.
-`description` adds text under the title. Open with `view[id].set(is_open=True)`. When the person
-closes the dialog, the host sets `is_open` to `False` and sends `activate` with the dialog's ID.
+`ui.dialog(id, title, *children, is_open=False)` overlays the view. `description` goes under the title.
 
 ```python
 ui.dialog("create", "New issue",
@@ -455,8 +415,7 @@ ui.dialog("create", "New issue",
 )
 ```
 
-## See also
+Open with `view[id].set(is_open=True)`. On dismissal, the host sets `is_open=False` and sends
+`activate` with the dialog ID.
 
-- To open a view, update it, and handle events, read [Live views](live-views.md).
-- To collect an answer with these controls, read [Forms and user input](human-input.md).
-- To call forms and views from an extension, read [Extension API](extension-api.md#asking-the-human-and-showing-live-work).
+- [Extension API](extension-api.md#asking-the-human-and-showing-live-work)
