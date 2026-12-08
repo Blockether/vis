@@ -985,6 +985,17 @@ pub fn inline_images(area: Rect, state: &TranscriptState) -> Vec<InlineImage> {
     images
 }
 
+/// Keep text off the left edge. The layout reserves the scroll gutter on the right.
+pub(crate) fn content_area(area: Rect) -> Rect {
+    let left = area.width.min(2);
+    Rect::new(
+        area.x.saturating_add(left),
+        area.y,
+        area.width.saturating_sub(left),
+        area.height,
+    )
+}
+
 /// A transcript excerpt with one leading row and no live scroll controls.
 /// Development galleries use the same layout and painter as the full transcript.
 #[doc(hidden)]
@@ -995,10 +1006,11 @@ pub fn render_excerpt(
     disclosure: &Disclosure,
     palette: &dyn Palette,
 ) {
+    let content = content_area(area);
     let answer_band = palette.color("answer-bg") != palette.color("terminal-bg");
     let rows = bubble::layout(
         bubble,
-        usize::from(area.width).saturating_sub(4),
+        usize::from(content.width).saturating_sub(4),
         disclosure,
         answer_band,
         false,
@@ -1014,13 +1026,26 @@ pub fn render_excerpt(
     }
     for (i, row) in rows.iter().enumerate() {
         painter.visible_row(
-            usize::from(area.x),
+            usize::from(content.x),
             usize::from(area.y) + i + 1,
             row,
             0,
             false,
         );
     }
+}
+
+/// The rows that `render_excerpt` paints for this bubble, its leading row included.
+#[doc(hidden)]
+pub fn excerpt_height(bubble: &Bubble, width: u16, disclosure: &Disclosure) -> usize {
+    1 + bubble::layout(
+        bubble,
+        usize::from(content_area(Rect::new(0, 0, width, 0)).width).saturating_sub(4),
+        disclosure,
+        true,
+        false,
+    )
+    .len()
 }
 
 pub fn render(area: Rect, buffer: &mut Buffer, state: &TranscriptState, palette: &dyn Palette) {

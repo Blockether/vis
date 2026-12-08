@@ -626,10 +626,7 @@ fn delivered(rows: &mut Vec<Row>, step: &Value, index: usize, cols: usize, folds
     }
     // The projection keeps the zero-based step place; the wire `iter` is one-based.
     let iteration = step["position"].as_u64().unwrap_or(index as u64) + 1;
-    while rows.last().is_some_and(Row::is_padding) {
-        rows.pop();
-    }
-    rows.push(Row::new());
+    gap(rows);
     let mut header = Row::new();
     let hint = ink(PAPER, "dialog-hint");
     let x = header.push(0, "You", bold(ink(PAPER, "user-role-fg")));
@@ -659,6 +656,18 @@ fn delivered(rows: &mut Vec<Row>, step: &Value, index: usize, cols: usize, folds
     user_body(rows, &Bubble::user(id, body), cols, false, folds, false);
 }
 
+/// Exactly one blank row before a note or a queued message. The filled bottom row of an open
+/// panel stays: it belongs to the panel, and the blank row lies outside it.
+fn gap(rows: &mut Vec<Row>) {
+    while rows
+        .last()
+        .is_some_and(|row| row.is_padding() && row.fill.is_none())
+    {
+        rows.pop();
+    }
+    rows.push(Row::new());
+}
+
 fn iteration(
     rows: &mut Vec<Row>,
     bubble: &Bubble,
@@ -674,7 +683,7 @@ fn iteration(
     let errors: Vec<&Value> = run.iter().flat_map(|(_, s)| list(s, "errors")).collect();
     let prose_text = text(first, "assistant_prose");
     if !prose_text.trim().is_empty() {
-        rows.push(Row::new());
+        gap(rows);
         rows.extend(prose::rows(prose_text, cols, 0, LayoutKind::Answer));
     }
     // A run reads the reasoning of all its steps as one band.

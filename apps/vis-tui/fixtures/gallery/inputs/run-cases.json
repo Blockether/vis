@@ -1,0 +1,936 @@
+{
+ "settled": [
+  {
+   "assistant_prose": "Najpierw czytam kolejkę.",
+   "forms": [
+    {
+     "code": "show('src/queue.rs')\nshow('src/worker.rs')",
+     "source": "show('src/queue.rs')\nshow('src/worker.rs')",
+     "duration_ms": 20,
+     "activity": {
+      "state": "succeeded",
+      "counts": {
+       "running": 0,
+       "succeeded": 2,
+       "failed": 0,
+       "cancelled": 0
+      },
+      "rows": [
+       {
+        "id": "call-1",
+        "sequence": 1,
+        "operation": "cat",
+        "presenter": "generic",
+        "signal": "observation",
+        "state": "succeeded",
+        "summary": "src/queue.rs",
+        "duration_ms": 3,
+        "resources": [
+         {
+          "type": "file",
+          "id": "src/queue.rs"
+         }
+        ],
+        "evidence": [],
+        "fallback": {
+         "headline": "Read",
+         "object": "src/queue.rs"
+        }
+       },
+       {
+        "id": "call-2",
+        "sequence": 2,
+        "operation": "cat",
+        "presenter": "generic",
+        "signal": "observation",
+        "state": "succeeded",
+        "summary": "src/worker.rs",
+        "duration_ms": 4,
+        "resources": [
+         {
+          "type": "file",
+          "id": "src/worker.rs"
+         }
+        ],
+        "evidence": [],
+        "fallback": {
+         "headline": "Read",
+         "object": "src/worker.rs"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "position": 1,
+   "id": "step-1",
+   "run": {
+    "head": 1,
+    "kind": "steps"
+   }
+  },
+  {
+   "thinking": "Gdzie jeszcze woła się requeue?",
+   "forms": [
+    {
+     "code": "grep({'query': 'requeue'})",
+     "source": "grep({'query': 'requeue'})",
+     "duration_ms": 18,
+     "activity": {
+      "state": "succeeded",
+      "counts": {
+       "running": 0,
+       "succeeded": 1,
+       "failed": 0,
+       "cancelled": 0
+      },
+      "rows": [
+       {
+        "id": "call-1",
+        "sequence": 1,
+        "operation": "grep",
+        "presenter": "generic",
+        "signal": "observation",
+        "state": "succeeded",
+        "summary": "requeue",
+        "duration_ms": 18,
+        "resources": [],
+        "evidence": [],
+        "fallback": {
+         "headline": "Searched",
+         "object": "requeue"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "position": 2,
+   "id": "step-2",
+   "run": {
+    "head": 1,
+    "kind": "steps"
+   }
+  },
+  {
+   "assistant_prose": "Poprawiam licznik prób.",
+   "forms": [
+    {
+     "code": "edit('src/queue.rs', …)",
+     "source": "edit('src/queue.rs', …)",
+     "duration_ms": 5,
+     "activity": {
+      "state": "succeeded",
+      "counts": {
+       "running": 0,
+       "succeeded": 1,
+       "failed": 0,
+       "cancelled": 0
+      },
+      "rows": [
+       {
+        "id": "call-1",
+        "sequence": 1,
+        "operation": "patch",
+        "presenter": "generic",
+        "signal": "mutation",
+        "state": "succeeded",
+        "summary": "src/queue.rs",
+        "duration_ms": 5,
+        "resources": [
+         {
+          "type": "file",
+          "id": "src/queue.rs"
+         }
+        ],
+        "evidence": [],
+        "fallback": {
+         "headline": "Edited",
+         "object": "src/queue.rs"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "position": 3,
+   "id": "step-3",
+   "run": {
+    "head": 3,
+    "kind": "steps"
+   }
+  },
+  {
+   "assistant_prose": "Uruchamiam testy kolejki.",
+   "forms": [
+    {
+     "code": "bash('cargo test -p queue')",
+     "source": "bash('cargo test -p queue')",
+     "duration_ms": 1200,
+     "activity": {
+      "state": "failed",
+      "counts": {
+       "running": 0,
+       "succeeded": 0,
+       "failed": 1,
+       "cancelled": 0
+      },
+      "rows": [
+       {
+        "id": "call-1",
+        "sequence": 1,
+        "operation": "bash",
+        "presenter": "bash",
+        "signal": "external",
+        "state": "failed",
+        "summary": "cargo test -p queue",
+        "duration_ms": 1200,
+        "resources": [],
+        "evidence": [],
+        "handle_id": "job-71",
+        "presentation": {
+         "headline": "cargo test -p queue",
+         "summary": "",
+         "content": [
+          {
+           "type": "terminal",
+           "command": [
+            "cargo test -p queue"
+           ],
+           "lines": [
+            {
+             "text": "test requeue_counts ... FAILED",
+             "stream": "stdout"
+            },
+            {
+             "text": "error: test failed, to rerun pass `-p queue --lib`",
+             "stream": "stdout"
+            }
+           ],
+           "exit": 101
+          }
+         ],
+         "verdict": "failed",
+         "outcome": "error: test failed, to rerun pass `-p queue --lib`"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "position": 4,
+   "id": "step-4",
+   "run": {
+    "head": 4,
+    "kind": "steps"
+   }
+  },
+  {
+   "user_input": [
+    {
+     "queued_turn_id": "q1",
+     "request": "Sprawdź też worker.rs"
+    }
+   ],
+   "forms": [
+    {
+     "code": "show('src/worker.rs')",
+     "source": "show('src/worker.rs')",
+     "duration_ms": 3,
+     "activity": {
+      "state": "succeeded",
+      "counts": {
+       "running": 0,
+       "succeeded": 1,
+       "failed": 0,
+       "cancelled": 0
+      },
+      "rows": [
+       {
+        "id": "call-1",
+        "sequence": 1,
+        "operation": "cat",
+        "presenter": "generic",
+        "signal": "observation",
+        "state": "succeeded",
+        "summary": "src/worker.rs",
+        "duration_ms": 3,
+        "resources": [
+         {
+          "type": "file",
+          "id": "src/worker.rs"
+         }
+        ],
+        "evidence": [],
+        "fallback": {
+         "headline": "Read",
+         "object": "src/worker.rs"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "position": 5,
+   "id": "step-5",
+   "run": {
+    "head": 5,
+    "kind": "steps"
+   }
+  },
+  {
+   "assistant_prose": "Zastanawiam się nad podejściem.",
+   "thinking": "Licznik musi rosnąć przed sprawdzeniem limitu, inaczej ostatnia próba wypada.",
+   "forms": [],
+   "position": 6,
+   "id": "step-6",
+   "run": {
+    "head": 6,
+    "kind": "steps"
+   }
+  },
+  {
+   "assistant_prose": "Liczę limit prób.",
+   "forms": [
+    {
+     "code": "max_attempts = 5\nprint([n for n in range(max_attempts)])",
+     "source": "max_attempts = 5\nprint([n for n in range(max_attempts)])",
+     "duration_ms": 2
+    }
+   ],
+   "position": 7,
+   "id": "step-7",
+   "run": {
+    "head": 7,
+    "kind": "steps"
+   }
+  },
+  {
+   "error": {
+    "message": "Provider timeout."
+   },
+   "position": 8,
+   "id": "step-8",
+   "run": {
+    "head": 8,
+    "kind": "error",
+    "error": {
+     "message": "Provider timeout."
+    }
+   },
+   "forms": [
+    {
+     "error": {
+      "message": "Provider timeout."
+     }
+    }
+   ]
+  },
+  {
+   "error": {
+    "message": "Provider timeout."
+   },
+   "position": 9,
+   "id": "step-9",
+   "run": {
+    "head": 8,
+    "kind": "error",
+    "error": {
+     "message": "Provider timeout."
+    }
+   },
+   "forms": [
+    {
+     "error": {
+      "message": "Provider timeout."
+     }
+    }
+   ]
+  },
+  {
+   "assistant_prose": "Czytam resztę modułów.",
+   "forms": [
+    {
+     "code": "show('src/queue.rs')\nshow('src/worker.rs')\nshow('src/job.rs')\nshow('src/retry.rs')\nshow('src/store.rs')\nshow('tests/queue_test.rs')\nshow('Cargo.toml')\nshow('README.md')\nshow('src/lib.rs')\nshow('src/config.rs')",
+     "source": "show('src/queue.rs')\nshow('src/worker.rs')\nshow('src/job.rs')\nshow('src/retry.rs')\nshow('src/store.rs')\nshow('tests/queue_test.rs')\nshow('Cargo.toml')\nshow('README.md')\nshow('src/lib.rs')\nshow('src/config.rs')",
+     "duration_ms": 60,
+     "activity": {
+      "state": "succeeded",
+      "counts": {
+       "running": 0,
+       "succeeded": 10,
+       "failed": 0,
+       "cancelled": 0
+      },
+      "rows": [
+       {
+        "id": "call-1",
+        "sequence": 1,
+        "operation": "cat",
+        "presenter": "generic",
+        "signal": "observation",
+        "state": "succeeded",
+        "summary": "src/queue.rs",
+        "duration_ms": 2,
+        "resources": [
+         {
+          "type": "file",
+          "id": "src/queue.rs"
+         }
+        ],
+        "evidence": [],
+        "fallback": {
+         "headline": "Read",
+         "object": "src/queue.rs"
+        }
+       },
+       {
+        "id": "call-2",
+        "sequence": 2,
+        "operation": "cat",
+        "presenter": "generic",
+        "signal": "observation",
+        "state": "succeeded",
+        "summary": "src/worker.rs",
+        "duration_ms": 3,
+        "resources": [
+         {
+          "type": "file",
+          "id": "src/worker.rs"
+         }
+        ],
+        "evidence": [],
+        "fallback": {
+         "headline": "Read",
+         "object": "src/worker.rs"
+        }
+       },
+       {
+        "id": "call-3",
+        "sequence": 3,
+        "operation": "cat",
+        "presenter": "generic",
+        "signal": "observation",
+        "state": "succeeded",
+        "summary": "src/job.rs",
+        "duration_ms": 4,
+        "resources": [
+         {
+          "type": "file",
+          "id": "src/job.rs"
+         }
+        ],
+        "evidence": [],
+        "fallback": {
+         "headline": "Read",
+         "object": "src/job.rs"
+        }
+       },
+       {
+        "id": "call-4",
+        "sequence": 4,
+        "operation": "cat",
+        "presenter": "generic",
+        "signal": "observation",
+        "state": "succeeded",
+        "summary": "src/retry.rs",
+        "duration_ms": 5,
+        "resources": [
+         {
+          "type": "file",
+          "id": "src/retry.rs"
+         }
+        ],
+        "evidence": [],
+        "fallback": {
+         "headline": "Read",
+         "object": "src/retry.rs"
+        }
+       },
+       {
+        "id": "call-5",
+        "sequence": 5,
+        "operation": "cat",
+        "presenter": "generic",
+        "signal": "observation",
+        "state": "succeeded",
+        "summary": "src/store.rs",
+        "duration_ms": 6,
+        "resources": [
+         {
+          "type": "file",
+          "id": "src/store.rs"
+         }
+        ],
+        "evidence": [],
+        "fallback": {
+         "headline": "Read",
+         "object": "src/store.rs"
+        }
+       },
+       {
+        "id": "call-6",
+        "sequence": 6,
+        "operation": "cat",
+        "presenter": "generic",
+        "signal": "observation",
+        "state": "succeeded",
+        "summary": "tests/queue_test.rs",
+        "duration_ms": 7,
+        "resources": [
+         {
+          "type": "file",
+          "id": "tests/queue_test.rs"
+         }
+        ],
+        "evidence": [],
+        "fallback": {
+         "headline": "Read",
+         "object": "tests/queue_test.rs"
+        }
+       },
+       {
+        "id": "call-7",
+        "sequence": 7,
+        "operation": "cat",
+        "presenter": "generic",
+        "signal": "observation",
+        "state": "succeeded",
+        "summary": "Cargo.toml",
+        "duration_ms": 8,
+        "resources": [
+         {
+          "type": "file",
+          "id": "Cargo.toml"
+         }
+        ],
+        "evidence": [],
+        "fallback": {
+         "headline": "Read",
+         "object": "Cargo.toml"
+        }
+       },
+       {
+        "id": "call-8",
+        "sequence": 8,
+        "operation": "cat",
+        "presenter": "generic",
+        "signal": "observation",
+        "state": "succeeded",
+        "summary": "README.md",
+        "duration_ms": 9,
+        "resources": [
+         {
+          "type": "file",
+          "id": "README.md"
+         }
+        ],
+        "evidence": [],
+        "fallback": {
+         "headline": "Read",
+         "object": "README.md"
+        }
+       },
+       {
+        "id": "call-9",
+        "sequence": 9,
+        "operation": "cat",
+        "presenter": "generic",
+        "signal": "observation",
+        "state": "succeeded",
+        "summary": "src/lib.rs",
+        "duration_ms": 10,
+        "resources": [
+         {
+          "type": "file",
+          "id": "src/lib.rs"
+         }
+        ],
+        "evidence": [],
+        "fallback": {
+         "headline": "Read",
+         "object": "src/lib.rs"
+        }
+       },
+       {
+        "id": "call-10",
+        "sequence": 10,
+        "operation": "cat",
+        "presenter": "generic",
+        "signal": "observation",
+        "state": "succeeded",
+        "summary": "src/config.rs",
+        "duration_ms": 11,
+        "resources": [
+         {
+          "type": "file",
+          "id": "src/config.rs"
+         }
+        ],
+        "evidence": [],
+        "fallback": {
+         "headline": "Read",
+         "object": "src/config.rs"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "position": 10,
+   "id": "step-10",
+   "run": {
+    "head": 10,
+    "kind": "steps"
+   }
+  },
+  {
+   "assistant_prose": "Testy jeszcze raz.",
+   "forms": [
+    {
+     "code": "bash('cargo test -p queue')",
+     "source": "bash('cargo test -p queue')",
+     "duration_ms": 1100,
+     "activity": {
+      "state": "succeeded",
+      "counts": {
+       "running": 0,
+       "succeeded": 1,
+       "failed": 0,
+       "cancelled": 0
+      },
+      "rows": [
+       {
+        "id": "call-1",
+        "sequence": 1,
+        "operation": "bash",
+        "presenter": "bash",
+        "signal": "external",
+        "state": "succeeded",
+        "summary": "cargo test -p queue",
+        "duration_ms": 1100,
+        "resources": [],
+        "evidence": [],
+        "handle_id": "job-71",
+        "presentation": {
+         "headline": "cargo test -p queue",
+         "summary": "",
+         "content": [
+          {
+           "type": "terminal",
+           "command": [
+            "cargo test -p queue"
+           ],
+           "lines": [
+            {
+             "text": "test result: ok. 14 passed; 0 failed",
+             "stream": "stdout"
+            }
+           ],
+           "exit": 0
+          }
+         ],
+         "verdict": "passed"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "position": 11,
+   "id": "step-11",
+   "run": {
+    "head": 11,
+    "kind": "steps"
+   }
+  }
+ ],
+ "live": [
+  {
+   "assistant_prose": "Najpierw czytam kolejkę.",
+   "forms": [
+    {
+     "code": "show('src/queue.rs')\nshow('src/worker.rs')",
+     "source": "show('src/queue.rs')\nshow('src/worker.rs')",
+     "duration_ms": 20,
+     "activity": {
+      "state": "succeeded",
+      "counts": {
+       "running": 0,
+       "succeeded": 2,
+       "failed": 0,
+       "cancelled": 0
+      },
+      "rows": [
+       {
+        "id": "call-1",
+        "sequence": 1,
+        "operation": "cat",
+        "presenter": "generic",
+        "signal": "observation",
+        "state": "succeeded",
+        "summary": "src/queue.rs",
+        "duration_ms": 3,
+        "resources": [
+         {
+          "type": "file",
+          "id": "src/queue.rs"
+         }
+        ],
+        "evidence": [],
+        "fallback": {
+         "headline": "Read",
+         "object": "src/queue.rs"
+        }
+       },
+       {
+        "id": "call-2",
+        "sequence": 2,
+        "operation": "cat",
+        "presenter": "generic",
+        "signal": "observation",
+        "state": "succeeded",
+        "summary": "src/worker.rs",
+        "duration_ms": 4,
+        "resources": [
+         {
+          "type": "file",
+          "id": "src/worker.rs"
+         }
+        ],
+        "evidence": [],
+        "fallback": {
+         "headline": "Read",
+         "object": "src/worker.rs"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "position": 1,
+   "id": "step-1",
+   "run": {
+    "head": 1,
+    "kind": "steps"
+   }
+  },
+  {
+   "thinking": "Gdzie jeszcze woła się requeue?",
+   "forms": [
+    {
+     "code": "grep({'query': 'requeue'})",
+     "source": "grep({'query': 'requeue'})",
+     "duration_ms": 18,
+     "activity": {
+      "state": "succeeded",
+      "counts": {
+       "running": 0,
+       "succeeded": 1,
+       "failed": 0,
+       "cancelled": 0
+      },
+      "rows": [
+       {
+        "id": "call-1",
+        "sequence": 1,
+        "operation": "grep",
+        "presenter": "generic",
+        "signal": "observation",
+        "state": "succeeded",
+        "summary": "requeue",
+        "duration_ms": 18,
+        "resources": [],
+        "evidence": [],
+        "fallback": {
+         "headline": "Searched",
+         "object": "requeue"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "position": 2,
+   "id": "step-2",
+   "run": {
+    "head": 1,
+    "kind": "steps"
+   }
+  },
+  {
+   "assistant_prose": "Poprawiam licznik prób.",
+   "forms": [
+    {
+     "code": "edit('src/queue.rs', …)",
+     "source": "edit('src/queue.rs', …)",
+     "duration_ms": 5,
+     "activity": {
+      "state": "succeeded",
+      "counts": {
+       "running": 0,
+       "succeeded": 1,
+       "failed": 0,
+       "cancelled": 0
+      },
+      "rows": [
+       {
+        "id": "call-1",
+        "sequence": 1,
+        "operation": "patch",
+        "presenter": "generic",
+        "signal": "mutation",
+        "state": "succeeded",
+        "summary": "src/queue.rs",
+        "duration_ms": 5,
+        "resources": [
+         {
+          "type": "file",
+          "id": "src/queue.rs"
+         }
+        ],
+        "evidence": [],
+        "fallback": {
+         "headline": "Edited",
+         "object": "src/queue.rs"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "position": 3,
+   "id": "step-3",
+   "run": {
+    "head": 3,
+    "kind": "steps"
+   }
+  },
+  {
+   "assistant_prose": "Uruchamiam testy kolejki.",
+   "forms": [
+    {
+     "code": "bash('cargo test -p queue')",
+     "source": "bash('cargo test -p queue')",
+     "duration_ms": 1200,
+     "activity": {
+      "state": "failed",
+      "counts": {
+       "running": 0,
+       "succeeded": 0,
+       "failed": 1,
+       "cancelled": 0
+      },
+      "rows": [
+       {
+        "id": "call-1",
+        "sequence": 1,
+        "operation": "bash",
+        "presenter": "bash",
+        "signal": "external",
+        "state": "failed",
+        "summary": "cargo test -p queue",
+        "duration_ms": 1200,
+        "resources": [],
+        "evidence": [],
+        "handle_id": "job-71",
+        "presentation": {
+         "headline": "cargo test -p queue",
+         "summary": "",
+         "content": [
+          {
+           "type": "terminal",
+           "command": [
+            "cargo test -p queue"
+           ],
+           "lines": [
+            {
+             "text": "test requeue_counts ... FAILED",
+             "stream": "stdout"
+            },
+            {
+             "text": "error: test failed, to rerun pass `-p queue --lib`",
+             "stream": "stdout"
+            }
+           ],
+           "exit": 101
+          }
+         ],
+         "verdict": "failed",
+         "outcome": "error: test failed, to rerun pass `-p queue --lib`"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "position": 4,
+   "id": "step-4",
+   "run": {
+    "head": 4,
+    "kind": "steps"
+   }
+  },
+  {
+   "position": 5,
+   "id": "step-5",
+   "run": {
+    "head": 5,
+    "kind": "steps"
+   },
+   "assistant_prose": "Uruchamiam pełne testy.",
+   "forms": [
+    {
+     "code": "bash('cargo test --workspace')",
+     "source": "bash('cargo test --workspace')",
+     "activity": {
+      "state": "running",
+      "counts": {
+       "running": 1,
+       "succeeded": 0,
+       "failed": 0,
+       "cancelled": 0
+      },
+      "rows": [
+       {
+        "id": "call-1",
+        "sequence": 1,
+        "operation": "bash",
+        "presenter": "bash",
+        "signal": "external",
+        "state": "running",
+        "summary": "cargo test --workspace",
+        "resources": [],
+        "evidence": [],
+        "handle_id": "job-19",
+        "presentation": {
+         "headline": "cargo test --workspace",
+         "summary": "",
+         "content": [
+          {
+           "type": "terminal",
+           "command": [
+            "cargo test --workspace"
+           ],
+           "lines": [
+            {
+             "text": "Compiling vis-queue v0.1.0",
+             "stream": "stdout"
+            },
+            {
+             "text": "Running unittests src/lib.rs",
+             "stream": "stdout"
+            }
+           ]
+          }
+         ]
+        }
+       }
+      ]
+     },
+     "is_running": true
+    }
+   ]
+  }
+ ]
+}

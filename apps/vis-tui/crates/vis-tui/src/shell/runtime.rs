@@ -1534,12 +1534,14 @@ mod tests {
 
     #[test]
     fn transcript_mouse_copies_source_on_click_and_cells_on_drag() {
+        let area = Rect::new(0, 0, 41, 10);
+        let body = super::super::viewport::content(area);
         let mut runtime = Runtime::default();
         let mut state = TranscriptState::default();
         transcript::update(
             &mut state,
             TranscriptMsg::Resize {
-                columns: 41,
+                columns: body.width.into(),
                 rows: 8,
                 answer_band: false,
             },
@@ -1551,12 +1553,10 @@ mod tests {
                 has_older: false,
             },
         );
-        let area = Rect::new(0, 0, 41, 10);
         // Find the rendered text rather than assuming a bubble's internal offsets.
         let mut row = None;
         for y in 1..9 {
-            let point =
-                state.document_point(super::super::viewport::content(area), Position::new(0, y));
+            let point = state.document_point(body, Position::new(body.x, y));
             transcript::update(&mut state, TranscriptMsg::BeginSelection(point));
             transcript::update(
                 &mut state,
@@ -1585,25 +1585,25 @@ mod tests {
                 1,
             )
         };
-        mouse(MouseEventKind::Down(MouseButton::Left), 0);
+        mouse(MouseEventKind::Down(MouseButton::Left), body.x);
         assert_eq!(
-            mouse(MouseEventKind::Up(MouseButton::Left), 0)
+            mouse(MouseEventKind::Up(MouseButton::Left), body.x)
                 .copy
                 .as_deref(),
             Some("words to copy"),
         );
-        assert!(mouse(MouseEventKind::Down(MouseButton::Left), 2).repaint);
-        mouse(MouseEventKind::Drag(MouseButton::Left), 32);
+        assert!(mouse(MouseEventKind::Down(MouseButton::Left), body.x + 2).repaint);
+        mouse(MouseEventKind::Drag(MouseButton::Left), body.x + 32);
         assert!(
-            mouse(MouseEventKind::Up(MouseButton::Left), 32)
+            mouse(MouseEventKind::Up(MouseButton::Left), body.x + 32)
                 .copy
                 .unwrap()
                 .contains("rds to copy")
         );
-        mouse(MouseEventKind::Down(MouseButton::Left), 0);
-        mouse(MouseEventKind::Drag(MouseButton::Left), 32);
+        mouse(MouseEventKind::Down(MouseButton::Left), body.x);
+        mouse(MouseEventKind::Drag(MouseButton::Left), body.x + 32);
         assert!(
-            mouse(MouseEventKind::Up(MouseButton::Left), 32)
+            mouse(MouseEventKind::Up(MouseButton::Left), body.x + 32)
                 .copy
                 .unwrap()
                 .contains("words to copy")

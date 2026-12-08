@@ -33,7 +33,8 @@ fn check_gallery(ids: &[&str], family: &str) {
     for theme in vis_tui_theme::Theme::all() {
         for id in ids {
             let (cols, rows, expected): (u16, u16, &[&str]) = match *id {
-                "shell-closed" => (100, 27, &["1 running", "+13 more"]),
+                // The left gutter makes one more source line wrap at 100 columns.
+                "shell-closed" => (100, 27, &["1 running", "+14 more"]),
                 "shell-open" => (100, 95, &["1 running", "CODE ▾"]),
                 "cancelled-closed" => (100, 15, &["3 cancelled", "+3 more"]),
                 "cancelled-open" => (100, 19, &["3 cancelled", "CODE ▾"]),
@@ -1085,4 +1086,66 @@ fn failed_turn_keeps_its_progress_notes_and_team() {
             .any(|r| r.text().contains("Recovered the first patch."))
     );
     assert!(open.iter().any(|r| r.text().contains("invalid frame")));
+}
+
+// User report: a note sat glued under the panel of the open digest above, and `Queued` lay right
+// on the red panel without a blank row. Each note, queued message and digest keeps exactly one
+// blank row above it, outside the panel; the panel keeps its own bottom row.
+#[test]
+fn notes_digests_and_queued_messages_keep_one_blank_row_between_them() {
+    let input: Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/gallery/inputs/run-cases.json"
+    ))
+    .unwrap();
+    for (key, open) in [("settled", false), ("settled", true), ("live", false)] {
+        let steps = input[key].as_array().unwrap().clone();
+        let mut bubble = Bubble::assistant("cases", "");
+        let mut folds = Disclosure::default();
+        for step in &steps {
+            if open && step["run"]["kind"] == "steps" {
+                folds.set(format!("cases:{}:digest", step["run"]["head"]), true);
+            }
+        }
+        bubble.iterations = steps;
+        let rows = bubble::layout(&bubble, 80, &folds, false, false);
+        let blank = |row: &Row| row.is_padding() && row.fill.is_none();
+        let parts = [
+            "Najpierw",
+            "Poprawiam",
+            "Uruchamiam",
+            "You · Queued",
+            "Zastanawiam",
+            "Liczę",
+            "Czytam",
+            "Testy",
+            "▸ ",
+            "▾ ",
+        ];
+        let mut seen = 0;
+        for (at, row) in rows.iter().enumerate().skip(2) {
+            let text = row.text();
+            let text = text.trim();
+            if !parts.iter().any(|part| text.starts_with(part)) {
+                continue;
+            }
+            seen += 1;
+            assert!(
+                blank(&rows[at - 1]),
+                "{key} open={open}: no gap above {text:?}"
+            );
+            assert!(
+                !blank(&rows[at - 2]),
+                "{key} open={open}: two gaps above {text:?}"
+            );
+        }
+        assert!(seen >= 8, "{key} open={open}: {seen} parts");
+        if open {
+            let queued = rows
+                .iter()
+                .position(|row| row.text().starts_with("You · Queued"))
+                .unwrap();
+            // The bottom row of the panel above stays; the blank row lies outside it.
+            assert!(rows[queued - 2].is_padding() && rows[queued - 2].fill.is_some());
+        }
+    }
 }

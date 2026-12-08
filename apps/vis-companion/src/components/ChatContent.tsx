@@ -3332,7 +3332,7 @@ function DeliveredUserInputBand({
   sid?: string;
 }) {
   return (
-    <div className="mb-2.5 min-w-0 pt-[1lh]" data-transcript-user-input>
+    <div className="mb-2.5 min-w-0" data-transcript-user-input>
       {/* User report: `You` sat on its own row below `Queued`; it leads the one header row. */}
       <div className="mb-1.5 font-mono text-meta font-bold">
         <span className="text-you-role">You</span>
@@ -3493,7 +3493,10 @@ const TraceSegment = memo(function TraceSegment({
   return (
     <section
       ref={paintSkip}
-      className={`relative flow-root min-w-0 ${enters ? transcriptEnterClass : ''}`}
+      // An open digest ends in its panel. The bottom inset matches the touch row of a closed digest,
+      // so the next note or queued message keeps the same one gap after either.
+      // A run without a note starts at its digest row, whose touch inset already gives the gap.
+      className={`relative flow-root min-w-0 ${digest && open ? 'pb-3.5 mouse:pb-1.5' : ''} ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-3.5 mouse:not-first:-mt-1.5' : ''} ${enters ? transcriptEnterClass : ''}`}
       data-transcript-part
     >
       {segment.head.userInput.length > 0 && (

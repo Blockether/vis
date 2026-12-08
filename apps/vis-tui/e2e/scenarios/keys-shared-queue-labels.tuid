@@ -15,7 +15,8 @@ wait-text "C-x q <n> send now" 60000
 tick 654
 keys C-x b z
 tick 1
-snap queue-labels 10 1 "A THINKING" 33 4 "S  Save"
+# The transcript label follows its two-column gutter; the queue stays in its own row.
+snap queue-labels 10 3 "A THINKING" 33 4 "S  Save"
 keys C-g
 wait-text "▸ THINKING"
 tick 1

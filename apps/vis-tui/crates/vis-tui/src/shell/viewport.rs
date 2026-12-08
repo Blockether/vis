@@ -11,7 +11,12 @@ use super::{
 use crate::transcript::{Target, TranscriptState};
 
 pub(crate) fn content(area: Rect) -> Rect {
-    Rect::new(area.x, area.y, area.width, area.height.saturating_sub(1))
+    crate::transcript::content_area(Rect::new(
+        area.x,
+        area.y,
+        area.width,
+        area.height.saturating_sub(1),
+    ))
 }
 
 pub(crate) struct Bar {
@@ -101,7 +106,7 @@ mod tests {
     use crate::transcript::{self, Bubble, TranscriptMsg};
 
     #[test]
-    fn user_messages_start_at_column_zero_after_one_blank_line() {
+    fn user_messages_keep_a_left_gutter_after_one_blank_line() {
         let frame = super::super::layout::frame(
             Rect::new(0, 0, 80, 30),
             super::super::layout::Heights {
@@ -139,15 +144,15 @@ mod tests {
         let lines: Vec<_> = lines.iter().map(|line| line.trim_end()).collect();
         let second = lines
             .iter()
-            .position(|line| *line == "Second request")
+            .position(|line| *line == "  Second request")
             .unwrap();
         let gap = frame.area(super::super::layout::Slot::HeaderGap);
         assert_eq!(gap.height, 1);
         let start = usize::from(gap.y);
-        assert_eq!(&lines[start..start + 3], ["", "You", "First request"]);
+        assert_eq!(&lines[start..start + 3], ["", "  You", "  First request"]);
         assert_eq!(
             &lines[second - 3..=second],
-            ["First answer", "", "You", "Second request"]
+            ["  First answer", "", "  You", "  Second request"]
         );
 
         let short = Rect::new(0, 0, 80, 5);
@@ -173,7 +178,7 @@ mod tests {
     fn the_track_uses_the_same_visible_rows_as_transcript_selection() {
         let panel = Rect::new(4, 8, 24, 6);
         let body = content(panel);
-        assert_eq!(body, Rect::new(4, 8, 24, 5));
+        assert_eq!(body, Rect::new(6, 8, 22, 5));
         let mut state = TranscriptState::default();
         transcript::update(
             &mut state,
@@ -201,5 +206,62 @@ mod tests {
         assert_eq!(bar.position(panel.bottom(), 0), state.bottom());
         transcript::update(&mut state, TranscriptMsg::ScrollTo(0));
         assert!(Bar::new(panel, &state).unwrap().is_thumb(panel.y));
+    }
+
+    #[test]
+    fn left_gutter_keeps_text_links_selection_and_excerpts_aligned() {
+        use ratatui::layout::Position;
+
+        let theme = vis_tui_theme::Theme::all().next().unwrap();
+        for panel in [Rect::new(0, 0, 40, 12), Rect::new(7, 3, 80, 12)] {
+            let body = content(panel);
+            let bubble = Bubble::assistant("a", "[Page](https://example.com)");
+            let mut state = TranscriptState::default();
+            transcript::update(
+                &mut state,
+                TranscriptMsg::Resize {
+                    columns: body.width.into(),
+                    rows: body.height.into(),
+                    answer_band: false,
+                },
+            );
+            transcript::update(
+                &mut state,
+                TranscriptMsg::Replace {
+                    bubbles: vec![bubble.clone()],
+                    has_older: false,
+                },
+            );
+            let mut buffer = Buffer::empty(panel);
+            transcript::render_body(body, &mut buffer, &state, theme);
+            let link = transcript::body_hits(body, &state)
+                .into_iter()
+                .find(|hit| matches!(hit.target, Target::Link { .. }))
+                .unwrap();
+            assert_eq!(link.bounds.x, panel.x + 2);
+            assert_eq!(buffer[(link.bounds.x, link.bounds.y)].symbol(), "P");
+            let point = state.document_point(body, Position::new(link.bounds.x, link.bounds.y));
+            assert_eq!(point.col, 0);
+            assert!(state.copy_bubble(point).unwrap().contains("[Page]"));
+            assert!(
+                crate::render_check::rows(&buffer)
+                    .iter()
+                    .all(|line| line.starts_with("  "))
+            );
+
+            let mut excerpt = Buffer::empty(panel);
+            transcript::render_excerpt(panel, &mut excerpt, &bubble, &Default::default(), theme);
+            let page = crate::render_check::rows(&excerpt)
+                .into_iter()
+                .find(|line| line.contains("Page"))
+                .unwrap();
+            assert!(page.starts_with("  Page"));
+        }
+        for width in 0..=2 {
+            let panel = Rect::new(7, 3, width, 5);
+            let body = content(panel);
+            assert_eq!(body.width, 0);
+            assert!(body.x <= panel.right());
+        }
     }
 }

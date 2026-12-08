@@ -1,0 +1,74 @@
+// Measure real transcript gaps on a touch phone and a desktop in all disclosure states.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { chromium } from 'playwright';
+import { createServer } from 'vite';
+const root = resolve(import.meta.dirname, '..');
+const cases = JSON.parse(readFileSync(resolve(root, '../vis-tui/fixtures/gallery/inputs/run-cases.json'), 'utf8'));
+const notes = [...cases.settled, ...cases.live].map((step) => step.assistant_prose).filter(Boolean);
+const server = await createServer({ root, logLevel: 'error', server: { host: '127.0.0.1', port: 0 } });
+await server.listen();
+const browser = await chromium.launch();
+try {
+  for (const [device, options] of Object.entries({
+    phone: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
+    desktop: { viewport: { width: 1280, height: 900 } },
+  })) {
+    const context = await browser.newContext(options);
+    const page = await context.newPage();
+    let expected;
+    for (const state of ['closed', 'open', 'live']) {
+      await page.goto(`${server.resolvedUrls.local[0]}look.html?scene=RunCases&state=${state}&theme=blockether-dark`);
+      await page.waitForSelector(`body[data-look-ready="${state}"]`);
+      await page.evaluate(() => document.fonts.ready);
+      const boxes = await page.evaluate((notes) => {
+        const boxes = [];
+        const ink = (node) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return range.getBoundingClientRect();
+        };
+        const add = (kind, node, box) => boxes.push({ kind, text: node.textContent.trim(), top: box.top, bottom: box.bottom, left: box.left });
+        for (const part of document.querySelectorAll('section[data-transcript-part]')) {
+          for (const el of part.children) {
+            if (el.matches('[data-transcript-user-input]')) {
+              add('queued', el, ink(el));
+              continue;
+            }
+            const row = el.matches('[data-digest-row]') ? el : el.querySelector(':scope > [data-digest-row]');
+            if (row) {
+              add('digest', row, ink(row.querySelector('button') ?? row));
+              if (row !== el && el.getBoundingClientRect().bottom > row.getBoundingClientRect().bottom) add('panel', el, el.getBoundingClientRect());
+              continue;
+            }
+            const box = el.getBoundingClientRect();
+            if (!box.height) continue;
+            const note = notes.includes(el.textContent.trim());
+            add(note ? 'prose' : 'panel', el, note ? ink(el) : box);
+          }
+        }
+        return boxes;
+      }, notes);
+      assert.equal(boxes[0].kind, 'prose');
+      assert.equal(boxes[1].kind, 'digest');
+      expected ??= boxes[1].top - boxes[0].bottom;
+      assert.ok(expected > 0, `${device}: no gap after prose`);
+      let checked = 0;
+      for (let i = 1; i < boxes.length; i++) {
+        const current = boxes[i];
+        if (current.kind === 'panel') continue;
+        const gap = current.top - boxes[i - 1].bottom;
+        assert.ok(Math.abs(gap - expected) < 1, `${device}/${state}: ${current.kind} ${current.text.slice(0, 40)}: gap ${gap}, expected ${expected}`);
+        checked++;
+      }
+      assert.ok(checked >= 7, `${device}/${state}: missing transcript parts`);
+      assert.ok(boxes[0].left >= 14, `${device}/${state}: no left gutter`);
+      console.log(`${device}/${state}: ${checked} boundaries, ${expected}px gap`);
+    }
+    await context.close();
+  }
+} finally {
+  await browser.close();
+  await server.close();
+}

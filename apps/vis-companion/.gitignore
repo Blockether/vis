@@ -6,6 +6,8 @@ dist-ssr
 dist-web
 # `npm run perf` output: the released bundle with the memory overlay on.
 dist-perf
+# `npm run look` screenshots.
+/look
 
 # Release artefacts (xcarchives, ipas) written by scripts/ios-release.mjs.
 /build

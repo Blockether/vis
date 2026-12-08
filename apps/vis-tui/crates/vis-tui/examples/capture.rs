@@ -7,7 +7,7 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
 };
-use vis_tui::transcript;
+use vis_tui::transcript::{self, Bubble, Disclosure};
 use vis_tui_grid::{Grid, Source, write_capture_png, write_diff_png};
 use vis_tui_theme::Theme;
 
@@ -16,7 +16,7 @@ mod activity_fixture;
 #[path = "../tests/support/live_fixture.rs"]
 mod live_fixture;
 
-const USAGE: &str = "capture docs|shell|views|grid --out DIR [--theme ID] [--frame first|last|N|all] [--no-crop] [--grid-json] [GRID.json ...]
+const USAGE: &str = "capture docs|shell|views|cases|grid --out DIR [--theme ID] [--frame first|last|N|all] [--no-crop] [--grid-json] [GRID.json ...]
        capture compare OLD_DIR NEW_DIR NAME.png ...
        capture review OLD.json NEW.json OUT.png";
 const DOCS: [&str; 5] = [
@@ -35,6 +35,40 @@ const VIEWS: [&str; 6] = [
     "views-ten",
     "views-ten-open",
 ];
+const CASES: [&str; 3] = ["cases", "cases-open", "cases-live"];
+
+/// Every run case of one turn (`fixtures/gallery/inputs/run-cases.json`). `-open` opens each
+/// digest; `-live` is a running turn.
+fn cases_frame(name: &str, theme: &Theme) -> Result<Terminal<TestBackend>> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let input: Value = read_json(&root.join("fixtures/gallery/inputs/run-cases.json"))?;
+    let live = name.ends_with("-live");
+    let steps = input[if live { "live" } else { "settled" }]
+        .as_array()
+        .context("steps")?
+        .clone();
+    let mut bubble = Bubble::assistant("cases", if live { "" } else { "Gotowe." });
+    if live {
+        bubble.status = "running".into();
+    }
+    let mut folds = Disclosure::default();
+    if name.ends_with("-open") {
+        for step in &steps {
+            if step["run"]["kind"] == "steps" {
+                folds.set(format!("cases:{}:digest", step["run"]["head"]), true);
+            }
+        }
+    }
+    bubble.iterations = steps;
+    let cols = 100;
+    let rows = u16::try_from(transcript::excerpt_height(&bubble, cols, &folds) + 1)?;
+    let mut term = Terminal::new(TestBackend::new(cols, rows))?;
+    term.draw(|frame| {
+        let area = frame.area();
+        transcript::render_excerpt(area, frame.buffer_mut(), &bubble, &folds, theme);
+    })?;
+    Ok(term)
+}
 
 fn docs_id(name: &str) -> String {
     if name.starts_with("nesting-") {
@@ -52,7 +86,9 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
 fn review_frame(mode: &str, name: &str, theme: &Theme) -> Result<Grid> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let inputs = root.join("fixtures/gallery/inputs");
-    let term = if mode == "docs" && !name.starts_with("nesting-") {
+    let term = if mode == "cases" {
+        cases_frame(name, theme)?
+    } else if mode == "docs" && !name.starts_with("nesting-") {
         let input = read_json(&inputs.join(format!("{}.json", docs_id(name))))?;
         let term = live_fixture::render_fixture(&input, theme);
         if name == "ask" {
@@ -119,6 +155,8 @@ fn review_frame(mode: &str, name: &str, theme: &Theme) -> Result<Grid> {
             format!("fixtures/gallery/inputs/{id}.json")
         } else if mode == "views" {
             "fixtures/gallery/inputs/activity-views.json".to_owned()
+        } else if mode == "cases" {
+            "fixtures/gallery/inputs/run-cases.json".to_owned()
         } else {
             "contract/fixtures/activity-shell.json".to_owned()
         },
@@ -211,6 +249,7 @@ fn main() -> Result<()> {
         "docs" if paths.is_empty() => DOCS.to_vec(),
         "shell" if paths.is_empty() => SHELL.to_vec(),
         "views" if paths.is_empty() => VIEWS.to_vec(),
+        "cases" if paths.is_empty() => CASES.to_vec(),
         "grid" => paths
             .iter()
             .map(|p| {

@@ -24,6 +24,8 @@
     "typecheck": "node scripts/gen-live-vocabulary.mjs --check && tsc -b --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:spacing": "node scripts/check-transcript-spacing.mjs",
+    "look": "node scripts/look.mjs",
     "lint": "node scripts/lint.mjs",
     "postinstall": "npm rebuild typescript-7",
     "cap:config": "node scripts/gen-capacitor-config.mjs",
