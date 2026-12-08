@@ -55,6 +55,7 @@ const FOLDERS: &[&str] = &["skills", "skill", "extensions", "plugins"];
 pub(crate) fn bump() {
     PACKAGE_GENERATION.fetch_add(1, Ordering::AcqRel);
     GENERATION.fetch_add(1, Ordering::AcqRel);
+    wake();
 }
 
 /// An input changed: make the kept parts old and build them again in the
@@ -122,7 +123,6 @@ fn watcher() -> Option<notify::RecommendedWatcher> {
                     .for_each(|path| vis_tools::native::nested_changed(path));
             }
             bump();
-            wake();
         }
     })
     .ok()
@@ -232,6 +232,14 @@ pub(crate) fn folders(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_settings_write_or_extension_reload_wakes_the_prompt_builder() {
+        let (kick, mut changed) = tokio::sync::mpsc::unbounded_channel();
+        let _watch = Watch::new(kick);
+        bump();
+        assert_eq!(changed.try_recv(), Ok(()));
+    }
 
     #[test]
     fn only_prompt_inputs_count_as_changes() {
