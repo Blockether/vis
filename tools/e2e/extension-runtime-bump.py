@@ -66,6 +66,8 @@ def main():
         session_root.mkdir()
         with LIVE["gateway"](args, state, user) as host:
             runtime_id = host.runtime_id
+        # Restarts must use the runtime versions in this home.
+        args.packages = None
         [staged] = versions(state, runtime_id)
         old, new = args.older.resolve().name, staged.name
         assert old != new, (old, new)
@@ -84,6 +86,8 @@ def main():
             assert install.returncode == 0, (install.returncode, install.stdout, install.stderr)
             report = load(host, session_root, runtime_id)
             assert report["loaded"] == 1 and report["failed"] == 0, report
+            assert rebuilt(state, runtime_id, old), f"Missing approval for {old}"
+            assert not rebuilt(state, runtime_id, new), f"Already approved for {new}"
         parked.rename(staged)
         with LIVE["gateway"](args, state, user, reuse=True) as host:
             report = load(host, session_root, runtime_id)
