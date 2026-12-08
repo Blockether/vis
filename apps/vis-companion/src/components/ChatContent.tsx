@@ -2132,8 +2132,6 @@ export function observeBox(box: Element, measure: () => (() => void) | void): ()
   };
 }
 
-const USER_PROSE = 'hyphens-auto [hyphenate-limit-chars:6_3_3] text-pretty';
-
 export const ThinkingBand = memo(function ThinkingBand({
   children,
   railed = false,
@@ -3279,7 +3277,7 @@ function DeliveredMessage({
   );
   return (
     <div
-      className={`min-w-0 whitespace-pre-wrap break-words ${USER_PROSE} ${index > 0 ? 'mt-2 border-t border-edge pt-2' : ''}`}
+      className={`min-w-0 whitespace-pre-wrap break-words ${PROSE} ${index > 0 ? 'mt-2 border-t border-edge pt-2' : ''}`}
     >
       <UserMessageParts parts={parseUserMessage(deliveredText(message))} />
       {pictures.length > 0 && (
@@ -3342,7 +3340,7 @@ function DeliveredUserInputBand({
         <span className="font-normal text-dialog-hint"> · sent now · iter {step}</span>
       </div>
       <div
-        className="text-left text-ui text-you-message-foreground mouse:text-title"
+        className="text-ui text-you-message-foreground mouse:text-title"
       >
         {messages.map((message, index) => (
           <DeliveredMessage
@@ -5269,10 +5267,16 @@ function CouncilRequestBody({ children }: { children: string }) {
 }
 
 function UserRequestText({ text, openPath }: { text: string; openPath: OpenPath | null }) {
-  // Keep authored breaks and literal spacing. The human's lines stay left-aligned, as in
-  // the terminal client. Fenced lines get no links.
+  // Keep authored breaks and literal spacing. Native justification keeps ordinary lines
+  // aligned without collapsing their spaces.
+  // Indentation, tabs and fences mark literal lines, which stay left-aligned.
   let fence = '';
-  return text.split(/\r?\n/).map((line, index) => {
+  // Authored lines never reorder; a repeated line counts its copies for its key.
+  const seen = new Map<string, number>();
+  return text.split(/\r?\n/).map((line) => {
+    const copy = seen.get(line) ?? 0;
+    seen.set(line, copy + 1);
+    const key = `${copy}:${line}`;
     const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line);
     const literal = Boolean(fence || marker);
     if (marker) {
@@ -5286,8 +5290,17 @@ function UserRequestText({ text, openPath }: { text: string; openPath: OpenPath 
         fence = '';
       }
     }
-    return (
-      <p key={index} className="min-h-[1lh] whitespace-pre-wrap break-words text-left">
+    const ordinarySpacing = !/[ \t]{2}|\t|\r/.test(line.replace(/([.!?…]["')\]]?) {2,}/gu, '$1 '));
+    const prose = line && !literal && line.trim() === line && !/[\t\r]/.test(line);
+    return prose && ordinarySpacing ? (
+      <JustifiedProse key={key} className={`${PROSE} whitespace-normal break-words`}>
+        {linkedText(line, openPath)}
+      </JustifiedProse>
+    ) : (
+      <p
+        key={key}
+        className={`min-h-[1lh] whitespace-pre-wrap break-words ${prose ? PROSE : 'text-left'}`}
+      >
         {literal ? line : linkedText(line, openPath)}
       </p>
     );
@@ -5607,7 +5620,7 @@ export const UserMessage = memo(function UserMessage({
       />
       {isCouncil || hasBody ? (
         <div
-          className={`block whitespace-pre-wrap break-words text-left text-ui mouse:text-title text-you-message-foreground ${USER_PROSE}`}
+          className={`block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
         >
           {isCouncil ? (
             <UserCouncilMessageBody

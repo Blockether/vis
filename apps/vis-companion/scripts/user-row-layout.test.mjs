@@ -68,6 +68,7 @@ it.runIf(process.env.CI)('aligns each user heading and body with one line above 
             line: parseFloat(getComputedStyle(article).lineHeight),
             inset: range.getBoundingClientRect().left - heading.getBoundingClientRect().left,
             borders: [getComputedStyle(body).borderLeftWidth, getComputedStyle(body).borderRightWidth],
+            align: getComputedStyle(body.querySelector('p')).textAlign,
           };
         }));
       expect(rows).toHaveLength(2);
@@ -75,6 +76,8 @@ it.runIf(process.env.CI)('aligns each user heading and body with one line above 
         expect(row.gap).toBeCloseTo(row.line, 1);
         expect(row.inset).toBe(0);
         expect(row.borders).toEqual(['0px', '0px']);
+        // The human's prose keeps the justified edge of the agent's prose.
+        expect(row.align).toBe('justify');
       }
     }
   } finally {
