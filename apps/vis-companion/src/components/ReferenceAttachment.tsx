@@ -18,7 +18,7 @@ import { OverlayScreen } from './DocArtifact';
 import { MediaPreview } from './FilePreview';
 import { PdfReader } from './PdfArtifact';
 import { ArrowOutIcon } from './icons';
-import { BandButton, TextButton } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { overlayLayer } from '@/components/ui/layers';
 
 /** What the gateway said about the file of a reference, read once for its stream address. */
@@ -177,7 +177,7 @@ function ReferencePdf({
           actions={
             <>
               {actions}
-              <BandButton onClick={onKeep}>{keepVerb}</BandButton>
+              <Button variant="band" onClick={onKeep}>{keepVerb}</Button>
             </>
           }
           onClose={onClose}
@@ -309,23 +309,24 @@ export function ReferenceCard({
       <div className="flex min-w-0 items-center gap-1.5">
         <ArrowOutIcon className="size-3 shrink-0 opacity-70" />
         {openName ? (
-          <TextButton isToken aria-label={`Open ${name}`} className="flex-1" onClick={openName}>
+          <Button variant="link-token" aria-label={`Open ${name}`} className="flex-1" onClick={openName}>
             {name}
-          </TextButton>
+          </Button>
         ) : (
           <span className="min-w-0 flex-1 truncate text-dialog-foreground">{name}</span>
         )}
       </div>
       <p className="mt-0.5 min-w-0 truncate">{meta}</p>
       {onOpen && openPath && path ? (
-        <TextButton
+        <Button
+          variant="link"
           aria-label={`Preview ${path}`}
           title={path}
           className="block min-w-0 max-w-full truncate !px-0 text-left !text-chip !text-footer-muted"
           onClick={() => openPath(path)}
         >
           {path}
-        </TextButton>
+        </Button>
       ) : (
         <p className="min-w-0 truncate" title={path}>
           {path}

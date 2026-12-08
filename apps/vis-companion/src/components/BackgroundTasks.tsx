@@ -10,8 +10,8 @@ import { chordLabel, KEYMAP_VERBS } from '../lib/keymap';
 import { keepKeyboard } from '../lib/keyboard';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuNote } from '@/components/ui/dropdown-menu';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
-import { Button, MetaButton } from '@/components/ui/button';
-import { KeyCap } from '@/components/ui/kbd';
+import { Button } from '@/components/ui/button';
+import { Kbd } from '@/components/ui/kbd';
 
 // Align the panel with the right edge of the composer.
 function place(chip: Element): MenuPosition | null {
@@ -257,8 +257,9 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
   const current = held.find(({ task }) => task.id === currentId);
   return (
     <>
-      <MetaButton
-        density="compact"
+      <Button
+        variant="meta"
+        size="sm"
         className="shrink-0"
         id={chipId}
         onMouseDown={keepKeyboard}
@@ -270,7 +271,7 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
       >
         <span aria-hidden="true" className="size-1.5 shrink-0 animate-pulse bg-accent motion-reduce:animate-none" />
         {total} in background
-      </MetaButton>
+      </Button>
       {menu && (
         <DropdownMenu open onOpenChange={dismiss}><DropdownMenuContent label="Background tasks" at={menu}>
           <div ref={content} tabIndex={-1} data-command-popover className="select-none outline-none [overflow-anchor:none]">
@@ -323,7 +324,7 @@ function BackgroundRow({ task, time, isEnded, isCurrent, isCancelling, onSelect,
         {isEnded
           ? <span className="text-dialog-hint">ended</span>
           : (
-            <Button variant="quiet" density="inline" className="-my-0.5 px-0" aria-label={`Stop ${name}`}
+            <Button variant="ghost" size="inline" className="-my-0.5" aria-label={`Stop ${name}`}
               aria-keyshortcuts={isCurrent ? 'x' : undefined} disabled={isCancelling} onClick={onStop}>
               <span className={`underline underline-offset-2 ${isCurrent ? 'text-err-ink' : 'text-dialog-foreground'}`}>
                 {isCancelling ? 'stopping…' : 'stop'}
@@ -348,7 +349,7 @@ function ListFooter({ showStopAll, confirming, canStopAll, scope, enter, onAsk, 
         {confirming
           ? <span role="alert" className="font-bold text-err-ink">{scope}</span>
           : (
-            <Button variant="quiet" density="inline" className="gap-1.5 px-0" disabled={!canStopAll} onClick={onAsk}>
+            <Button variant="ghost" size="inline" className="gap-1.5" disabled={!canStopAll} onClick={onAsk}>
               <span className={canStopAll ? 'font-bold text-err-ink underline underline-offset-2' : 'font-bold text-dialog-hint'}>stop all</span>
               <span className="hidden font-normal text-dialog-hint mouse:inline">({stopAllChord})</span>
             </Button>
@@ -356,12 +357,12 @@ function ListFooter({ showStopAll, confirming, canStopAll, scope, enter, onAsk, 
       </div>}
       {confirming && (
         <div className="flex items-center justify-center gap-4 border-t border-edge-strong px-3 py-2 font-mono text-meta">
-          <Button variant="quiet" density="inline" className="gap-1.5 px-0 font-normal" disabled={!canStopAll} onClick={onYes}>
-            <KeyCap keyName="Enter" isPointerOnly size="text" /><span className="text-err-ink underline underline-offset-2">yes</span>
+          <Button variant="ghost" size="inline" className="gap-1.5 font-normal" disabled={!canStopAll} onClick={onYes}>
+            <Kbd keyName="Enter" pointerOnly size="text" /><span className="text-err-ink underline underline-offset-2">yes</span>
           </Button>
           <span aria-hidden="true" className="hidden text-dialog-hint mouse:inline">·</span>
-          <Button variant="quiet" density="inline" className="gap-1.5 px-0 font-normal" onClick={onNo}>
-            <KeyCap keyName="Escape" isPointerOnly size="text" /><span className="underline underline-offset-2">no</span>
+          <Button variant="ghost" size="inline" className="gap-1.5 font-normal" onClick={onNo}>
+            <Kbd keyName="Escape" pointerOnly size="text" /><span className="underline underline-offset-2">no</span>
           </Button>
         </div>
       )}
@@ -370,7 +371,7 @@ function ListFooter({ showStopAll, confirming, canStopAll, scope, enter, onAsk, 
           <Fragment key={key}>
             {index > 0 && <span aria-hidden="true">·</span>}
             <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
-              {key === 'ArrowDown' ? <span><KeyCap keyName="ArrowUp" size="text" /><KeyCap keyName="ArrowDown" size="text" /></span> : <KeyCap keyName={key} size="text" />}
+              {key === 'ArrowDown' ? <span><Kbd keyName="ArrowUp" size="text" /><Kbd keyName="ArrowDown" size="text" /></span> : <Kbd keyName={key} size="text" />}
               <span className="italic">{action}</span>
             </span>
           </Fragment>
@@ -422,7 +423,7 @@ function TaskOutput({ client, sid, task, ended }: { client: GatewayClient; sid: 
       )}
       <p className="hidden flex-wrap items-baseline justify-center gap-x-2.5 gap-y-1 border-t border-edge-strong px-3 py-2 font-mono text-meta text-dialog-hint mouse:flex">
         <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
-          <KeyCap keyName="Escape" size="text" /><span className="italic">back</span>
+          <Kbd keyName="Escape" size="text" /><span className="italic">back</span>
         </span>
       </p>
     </>

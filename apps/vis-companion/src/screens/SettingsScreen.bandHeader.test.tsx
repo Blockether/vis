@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { IconButton } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { SettingsBandsOpen, SettingsPanel, SettingsSection } from './settings/SettingsLayout';
 
 afterEach(() => {
@@ -72,9 +72,9 @@ describe('every settings band with a body folds', () => {
       <SettingsPanel
         title="Automations"
         action={
-          <IconButton label="New automation" onClick={() => (added += 1)}>
+          <Button size="icon" variant="outline" aria-label="New automation" onClick={() => (added += 1)}>
             +
-          </IconButton>
+          </Button>
         }
       >
         <p>Morning summary</p>

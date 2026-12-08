@@ -7,8 +7,8 @@ import { ArrowOutIcon } from './icons';
 import { ImageViewer } from './ImageViewer';
 import { MediaRecording, mediaMeta, RecordingPlayer } from './Media';
 import { Alert } from '@/components/ui/alert';
-import { BandButton } from '@/components/ui/button';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { Text } from '@/components/ui/text';
 
@@ -132,9 +132,9 @@ export function FilePreview({
         closeLabel={`Close ${name}`}
         onClose={onClose}
         actions={
-          <BandButton label="Open in editor" disabled={isOpening} onClick={openThere}>
+          <Button variant="band" size="icon" title="Open in editor" aria-label="Open in editor" disabled={isOpening} onClick={openThere}>
             <ArrowOutIcon />
-          </BandButton>
+          </Button>
         }
       >
         <div className="min-h-0 flex-1 overflow-auto py-1 font-mono text-chip">

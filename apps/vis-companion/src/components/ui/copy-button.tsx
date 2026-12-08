@@ -11,9 +11,9 @@ import {
 import { cn } from '@/lib/utils';
 import { useTapPress } from '../../lib/use-tap-press';
 import { AlertIcon, CheckIcon, CopyIcon, ImageIcon } from '../icons';
-import { IconButton } from './button';
 import { copyEdgeClass, copyValueVariants } from './copy-button-variants';
-import { Spinner } from './spinner';
+import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
 
 /** Read the injected Capacitor global to avoid loading a plugin. */
 function isNativeShell(): boolean {
@@ -177,12 +177,12 @@ export const CopyButton = forwardRef<HTMLButtonElement, Omit<ButtonHTMLAttribute
 
   if (iconOnly && variant === 'default') {
     return (
-      <IconButton
+      <Button
         ref={ref}
-        label={statusLabel}
+        aria-label={statusLabel}
         {...stateProps}
-        variant="quiet"
-        density={compact ? 'compact' : 'default'}
+        variant="ghost"
+        size={compact ? 'icon' : 'icon-roomy'}
         onClick={copy}
         onPointerDown={onPointerDown}
         onPointerUp={onPointerUp}
@@ -191,7 +191,7 @@ export const CopyButton = forwardRef<HTMLButtonElement, Omit<ButtonHTMLAttribute
       >
         {icon}
         {failure}
-      </IconButton>
+      </Button>
     );
   }
 

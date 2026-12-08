@@ -3,8 +3,8 @@ import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
-import { Button, ComposerButton } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
 import { renderSessionScreen } from '../screens/session-screen-harness';
 
 /**
@@ -65,11 +65,11 @@ describe('the send button under a finger', () => {
 });
 
 describe("the composer's own press", () => {
-  const button = (props: Partial<Parameters<typeof ComposerButton>[0]> = {}) => {
+  const button = (props: Partial<Parameters<typeof Button>[0]> = {}) => {
     render(
-      <ComposerButton label="Send message" {...props}>
+      <Button variant="composer" aria-label="Send message" {...props}>
         {'\u2191'}
-      </ComposerButton>,
+      </Button>,
     );
     return screen.getByRole('button', { name: 'Send message' });
   };

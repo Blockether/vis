@@ -9,7 +9,7 @@ import { remarkMessageGfm } from '../lib/markdown-trees';
 import type { ForkPoint } from '../lib/types';
 import { searchRanges, searchSegments, searchTerms } from '../lib/search-highlight';
 import { JustifiedProse } from './JustifiedProse';
-import { MetaButton } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { PROSE, Text } from '@/components/ui/text';
 
 const MARK = 'bg-accent/20 px-0.5 font-bold text-white';
@@ -72,9 +72,9 @@ export function SearchMessages({
         <h2 className="min-w-0 flex-1 [overflow-wrap:anywhere]">
           <Text variant="label"><Highlighted text={title} terms={terms} /></Text>
         </h2>
-        <MetaButton isPicker onClick={onOpen}>
+        <Button variant="meta-picker" onClick={onOpen}>
           Open
-        </MetaButton>
+        </Button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[env(safe-area-inset-bottom)]">
         {rows.length > 0 ? (

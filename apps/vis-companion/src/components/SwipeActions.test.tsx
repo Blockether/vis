@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { SwipeActions } from './SwipeActions';
 import { PencilIcon, StarIcon, TrashIcon } from './icons';
-import { IconButton } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 
 // Touch keeps its swipe gesture; desktop actions live behind one vertical-dot trigger.
 
@@ -294,9 +294,9 @@ describe('the slide', () => {
     render(
       <>
         {row('first')}
-        <IconButton label="Search sessions" onClick={onSearch}>
+        <Button size="icon" variant="outline" aria-label="Search sessions" onClick={onSearch}>
           <StarIcon />
-        </IconButton>
+        </Button>
       </>,
     );
     const search = screen.getByRole('button', { name: 'Search sessions' });

@@ -408,7 +408,7 @@ function ActivityFiles({
       </ul>
       {hidden > 0 && (
         <LoadMore
-          label={showAll ? 'Show fewer paths' : `Show ${hidden} more paths`}
+          aria-label={showAll ? 'Show fewer paths' : `Show ${hidden} more paths`}
           onClick={() => setShowAll((wasOpen) => !wasOpen)}
         >
           {showAll ? 'show fewer files' : `show ${moreCount(hidden, 'file')}`}
@@ -1552,7 +1552,7 @@ function ActivityHistoryThread({
           <p role="alert" className="pb-2 text-ui text-err-ink">
             {error}
           </p>
-          <LoadMore label="Reload operations" onClick={() => setAttempt((count) => count + 1)}>
+          <LoadMore aria-label="Reload operations" onClick={() => setAttempt((count) => count + 1)}>
             Reload operations
           </LoadMore>
         </>

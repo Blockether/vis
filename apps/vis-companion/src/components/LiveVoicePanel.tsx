@@ -14,7 +14,7 @@ import {
 } from './icons';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
-import { Button, IconButton } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import {
@@ -315,9 +315,9 @@ export function LiveVoicePanelContent({
             )}
           </div>
           {stopped && onDismiss && (
-            <IconButton label="Close voice panel" variant="quiet" align="trailing" className="-mt-1" onClick={onDismiss}>
+            <Button size="icon" aria-label="Close voice panel" variant="ghost" align="trailing" className="-mt-1" onClick={onDismiss}>
               <CloseIcon className="size-3.5" />
-            </IconButton>
+            </Button>
           )}
         </div>
       )}
@@ -347,7 +347,7 @@ export function LiveVoicePanelContent({
       {status ? (
         <div className="mt-2 flex items-center gap-2">
           <Button
-            variant={status.muted ? 'primary' : 'secondary'}
+            variant={status.muted ? 'default' : 'outline'}
             className={cell}
             disabled={!live}
             aria-label={status.muted ? 'Unmute microphone' : 'Mute microphone'}
@@ -362,18 +362,19 @@ export function LiveVoicePanelContent({
             {status.muted ? 'Unmute' : 'Mute'}
           </Button>
           {stoppable && (
-            <Button variant="secondary" className={cell} onClick={onStopSpeech}>
+            <Button variant="outline" className={cell} onClick={onStopSpeech}>
               <StopIcon className={`size-3 ${mark}`} />
               Stop speech
             </Button>
           )}
-          <Button variant="danger" className={cell} aria-label="End voice mode" onClick={onEnd}>
+          <Button variant="destructive" className={cell} aria-label="End voice mode" onClick={onEnd}>
             <CloseIcon className={`size-3.5 ${mark}`} />
             End
           </Button>
-          <IconButton
-            label="More voice controls"
-            variant="quiet"
+          <Button
+            size="icon"
+            aria-label="More voice controls"
+            variant="ghost"
             disabled={!live}
             aria-haspopup="dialog"
             aria-expanded={menu !== null}
@@ -382,7 +383,7 @@ export function LiveVoicePanelContent({
             }
           >
             <MoreIcon className="size-3.5" />
-          </IconButton>
+          </Button>
           {menu && view && (
             <DropdownMenu open onOpenChange={() => setMenu(null)}><DropdownMenuContent label="More voice controls" at={menu}>
               <DropdownMenuItem

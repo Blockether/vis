@@ -1,8 +1,8 @@
 import { useContext, useId, useState, type ReactNode } from 'react';
 import { RefreshIcon } from '../../components/icons';
 import { Alert } from '@/components/ui/alert';
-import { Button, IconButton } from '@/components/ui/button';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
+import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import { CompactText } from '@/components/ui/text-context';
 import { GatewayError, type GatewayClient } from '../../lib/gateway';
@@ -253,15 +253,16 @@ export function ExtensionsPanel({
       headingLevel={headingLevel}
       action={
         hasActions ? (
-          <IconButton
-            variant="quiet"
+          <Button
+            size="icon"
+            variant="ghost"
             align="trailing"
-            label="Reload extensions"
+            aria-label="Reload extensions"
             disabled={busy}
             onClick={() => void reload()}
           >
             <RefreshIcon isBusy={busy} className="size-4" />
-          </IconButton>
+          </Button>
         ) : undefined
       }
     >
@@ -287,7 +288,7 @@ export function ExtensionsPanel({
             </>
           )}
           {isReported && openProject && (
-            <Button variant="secondary" density="panel" className="mt-1" onClick={openProject}>Open Project settings</Button>
+            <Button variant="outline" size="panel" className="mt-1" onClick={openProject}>Open Project settings</Button>
           )}
         </div>
       )}

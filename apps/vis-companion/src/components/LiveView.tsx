@@ -27,13 +27,13 @@ import {
   ViewSection,
 } from './ViewLayout';
 import { BandSlotContext } from '@/components/ui/band-slot';
-import { Button, ExecutionAction, TextButton } from '@/components/ui/button';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Input } from '@/components/ui/input';
 import { ItemChoice, Item } from '@/components/ui/item';
-import { KeyCap } from '@/components/ui/kbd';
+import { Button } from '@/components/ui/button';
+import { Kbd } from '@/components/ui/kbd';
 import { Spinner } from '@/components/ui/spinner';
 import { Text } from '@/components/ui/text';
 import { Toggle } from '@/components/ui/toggle';
@@ -977,7 +977,7 @@ function LogRows({
         {/* The actions wrap as ONE group at the right edge, also on their own line. */}
         {/* Copy wears the filled face, Search the outline. */}
         <span className="ml-auto flex shrink-0 items-center gap-2">
-          <Button type="submit" variant="secondary" density="panel">
+          <Button type="submit" variant="outline" size="panel">
             Search
           </Button>
           <CopyButton
@@ -1019,18 +1019,18 @@ function LogRows({
             </p>
           )}
           <div className="flex flex-wrap gap-x-2 gap-y-5">
-            <Button variant="secondary" onClick={() => void find(search)}>
+            <Button variant="outline" onClick={() => void find(search)}>
               Refresh results
             </Button>
-            <Button variant="secondary" onClick={clearSearch}>
+            <Button variant="outline" onClick={clearSearch}>
               Clear search
             </Button>
             {(previous !== null || next !== null) && (
               <>
-                <Button variant="secondary" disabled={isSearching || previous === null} onClick={() => void find(search, previous ?? 0)}>
+                <Button variant="outline" disabled={isSearching || previous === null} onClick={() => void find(search, previous ?? 0)}>
                   Previous matches
                 </Button>
-                <Button variant="secondary" disabled={isSearching || next === null} onClick={() => void find(search, next ?? 0)}>
+                <Button variant="outline" disabled={isSearching || next === null} onClick={() => void find(search, next ?? 0)}>
                   Next matches
                 </Button>
               </>
@@ -1049,7 +1049,7 @@ function LogRows({
           <p role="alert" className="font-mono text-ui text-err">
             Could not read the earlier lines.
           </p>
-          <Button variant="secondary" onClick={() => setReadAttempt((count) => count + 1)}>
+          <Button variant="outline" onClick={() => setReadAttempt((count) => count + 1)}>
             Try again
           </Button>
         </div>
@@ -1708,7 +1708,7 @@ type NodePresentation = {
 /** The key cap of a bound node. A touch screen has no keys, so it shows only with a mouse. */
 function NodeKey({ shortcut }: { shortcut?: LiveShortcut }) {
   if (!shortcut) return null;
-  return <KeyCap keyName={shortcut.key} isPointerOnly className="ml-2 align-middle" />;
+  return <Kbd keyName={shortcut.key} pointerOnly className="ml-2 align-middle" />;
 }
 
 /** Wait this long after the last keystroke before a `change` goes out. */
@@ -1841,13 +1841,13 @@ function CardTile({
 }
 
 /**
- * The control rank of each wire variant (#430). A primary action is FILLED, so it
- * reads without colour; a destructive one takes the error ink of `danger`.
+ * The control rank of each wire variant (#430). A fill shows the primary rank
+ * without color. A destructive action uses the error ink.
  */
 const BUTTON_RANK = {
-  primary: 'primary',
-  secondary: 'secondary',
-  destructive: 'danger',
+  primary: 'default',
+  secondary: 'outline',
+  destructive: 'destructive',
 } as const satisfies Record<ViewButtonVariant, ComponentProps<typeof Button>['variant']>;
 
 function ActionButton({
@@ -2035,7 +2035,7 @@ function NodeCell({
       {node.type === 'spinner' && (
         <p className="flex items-center gap-2 font-mono text-body text-white">
           {node.is_active && !presentation.isSettled && (
-            <Spinner variant={node.variant} tone="accent" />
+            <Spinner pattern={node.variant} variant="accent" />
           )}
           <span>{node.text}</span>
         </p>
@@ -2365,7 +2365,7 @@ export function LiveViewPanel({
     (view.nodes[0]?.type === 'status' || view.nodes[0]?.type === 'progress');
   const stopButton = (
     <Button
-      variant="secondary"
+      variant="outline"
       className="shrink-0"
       onClick={() => setNote('')}
       disabled={isInterrupting}
@@ -2400,7 +2400,8 @@ export function LiveViewPanel({
           }
         >
           {embedded ? (
-            <ExecutionAction
+            <Button
+              variant="execution"
               className="min-w-0 flex-1"
               aria-label={`Open run ${view.title}`}
               onClick={() => setOpened(true)}
@@ -2412,7 +2413,7 @@ export function LiveViewPanel({
               {summary && (
                 <span className="min-w-0 flex-1 truncate text-dialog-hint">{summary}</span>
               )}
-            </ExecutionAction>
+            </Button>
           ) : (
             isCard && (
               <span className="min-w-0 flex-1">
@@ -2432,14 +2433,14 @@ export function LiveViewPanel({
           {canInterrupt &&
             !isCard &&
             (embedded ? (
-              <TextButton
-                isBand
+              <Button
+                variant="link-band"
                 className="shrink-0 self-center"
                 onClick={() => setNote('')}
                 disabled={isInterrupting}
               >
                 {isInterrupting ? 'Stopping...' : 'Interrupt'}
-              </TextButton>
+              </Button>
             ) : (
               stopButton
             ))}
@@ -2457,14 +2458,14 @@ export function LiveViewPanel({
                   |
                 </span>
               )}
-              <TextButton
-                isBand
+              <Button
+                variant="link-band"
                 className="shrink-0"
                 aria-label={`Open the live run ${view.title}`}
                 onClick={() => setOpened(true)}
               >
                 LIVE
-              </TextButton>
+              </Button>
             </>
           )}
         </header>
@@ -2498,10 +2499,10 @@ export function LiveViewPanel({
               placeholder="why stop it? (optional)"
               aria-label={`Why are you stopping ${view.title}?`}
             />
-            <Button type="submit" variant="primary" disabled={isInterrupting}>
+            <Button type="submit" variant="default" disabled={isInterrupting}>
               Interrupt
             </Button>
-            <Button type="button" variant="secondary" onClick={() => setNote(null)}>
+            <Button type="button" variant="outline" onClick={() => setNote(null)}>
               Keep watching
             </Button>
           </form>

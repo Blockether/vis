@@ -32,7 +32,7 @@ export const Toast = forwardRef<HTMLDivElement, ToastProps>(function Toast({
 }, ref) {
   const isPaged = page !== undefined && page.total > 1;
   const isHeaded = Boolean(title || source);
-  const close = <CloseButton label="Dismiss" onClick={onDismiss} />;
+  const close = <CloseButton aria-label="Dismiss" onClick={onDismiss} />;
   const turn = 'grid size-6 shrink-0 place-items-center text-muted hover:text-dialog-foreground';
 
   return (

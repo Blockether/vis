@@ -5,8 +5,8 @@ import type { SettingDecidedIn, SettingValue, SettingsResponse, SettingsTarget, 
 import { OpenMachineSettings, OpenScopedSettings } from '../../lib/open-settings';
 import { filterSettings, flattenSettings, settingWriteMessage } from '../../lib/setting-tree';
 import { Alert } from '@/components/ui/alert';
-import { CloseButton, MetaButton } from '@/components/ui/button';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
+import { CloseButton, Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Text } from '@/components/ui/text';
 import { McpServersPanel, SettingRow, settingTree } from './MachineSettings';
@@ -156,7 +156,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
               type="search"
               icon={<SearchIcon className="size-4" />}
               action={search && (
-                <CloseButton label="Clear settings search" onClick={clearSearch} />
+                <CloseButton aria-label="Clear settings search" onClick={clearSearch} />
               )}
               aria-label="Search settings"
               placeholder="Search settings"
@@ -179,7 +179,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
           {error && (
             <div className="space-y-3 p-3">
               <Alert variant="destructive">{error}</Alert>
-              {!data && <MetaButton isPicker onClick={() => void retry()}>Retry</MetaButton>}
+              {!data && <Button variant="meta-picker" onClick={() => void retry()}>Retry</Button>}
             </div>
           )}
           {/* Until the first catalog arrives, nothing below it stands half built. */}
@@ -189,7 +189,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
               <Text as="p" role="status" variant="description" className="[overflow-wrap:anywhere]">
                 No settings match “{search.trim()}”
               </Text>
-              <MetaButton isPicker onClick={clearSearch}>Clear search</MetaButton>
+              <Button variant="meta-picker" onClick={clearSearch}>Clear search</Button>
             </div>
           )}
           {data && (groups.length > 0 || !needle) && (

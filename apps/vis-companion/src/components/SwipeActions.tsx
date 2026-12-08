@@ -12,8 +12,8 @@ import {
 import { flushSync } from 'react-dom';
 import { ICON_END, LIST_EDGE_END } from './SessionNavigator';
 import { DotsIcon } from './icons';
-import { IconButton } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
+import { Button } from '@/components/ui/button';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import {
   menuPosition,
@@ -199,16 +199,17 @@ function RowActionMenu({
 
   return (
     <>
-      <IconButton
+      <Button
+        size="icon"
         ref={triggerRef}
-        label={label ? `Actions for ${label}` : 'Row actions'}
-        variant="quiet"
+        aria-label={label ? `Actions for ${label}` : 'Row actions'}
+        variant="ghost"
         aria-haspopup="dialog"
         aria-expanded={at !== null}
         onClick={(event) => openFrom(event.currentTarget.getBoundingClientRect())}
       >
         <DotsIcon className="size-3.5" />
-      </IconButton>
+      </Button>
       {at && (
         <DropdownMenu open onOpenChange={dismiss}><DropdownMenuContent label={label ? `${label} actions` : 'Row actions'} at={at}>
           <div

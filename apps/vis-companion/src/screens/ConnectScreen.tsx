@@ -93,7 +93,7 @@ export function ConnectScreen({
       {conns.length > 0 && (
         <section>
           <PageHeading title="Machines">
-            {onClose && <CloseButton label="Close machines" isStandalone onClick={onClose} />}
+            {onClose && <CloseButton aria-label="Close machines" size="sm" onClick={onClose} />}
           </PageHeading>
           <div className="border border-edge-strong bg-panel">
             <MachineRows

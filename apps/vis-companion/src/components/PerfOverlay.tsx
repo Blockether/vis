@@ -246,8 +246,8 @@ export function PerfOverlay({
         {/* Keep the same button mounted so one tap cannot collapse and reopen it. */}
         <Button
           type="button"
-          variant="quiet"
-          density="compact"
+          variant="ghost"
+          size="sm"
           className={`inline-flex max-w-full items-center justify-center mouse:order-last ${
             // A closed dot still needs a 44px touch target; a pointer keeps the small face.
             open ? '' : 'min-w-11 mouse:min-w-0'
@@ -269,13 +269,13 @@ export function PerfOverlay({
         </Button>
         {open ? (
           <div className="flex w-full flex-wrap gap-3 mouse:w-auto mouse:gap-2">
-            <Button type="button" variant="quiet" density="compact" onClick={() => setMetric(metric === 'bytes' ? 'entries' : 'bytes')}>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setMetric(metric === 'bytes' ? 'entries' : 'bytes')}>
               {metric === 'bytes' ? 'Show items' : 'Show bytes'}
             </Button>
             <Button
               type="button"
-              variant="quiet"
-              density="compact"
+              variant="ghost"
+              size="sm"
               onClick={() =>
                 setBaseline({
                   heap,
@@ -289,8 +289,8 @@ export function PerfOverlay({
             </Button>
             <Button
               type="button"
-              variant="quiet"
-              density="compact"
+              variant="ghost"
+              size="sm"
               onClick={() => {
                 void navigator.clipboard?.writeText(JSON.stringify(read(), null, 2)).then(() => setCopied(true));
               }}
@@ -298,7 +298,7 @@ export function PerfOverlay({
               {copied ? 'Copied' : 'Copy report'}
             </Button>
             {turnOff ? (
-              <Button type="button" variant="quiet" density="compact" onClick={() => setTurnOffFailed(!turnOff())}>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setTurnOffFailed(!turnOff())}>
                 Turn off
               </Button>
             ) : null}

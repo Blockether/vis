@@ -440,8 +440,8 @@ export function ProjectFolderSheet({
               offers a copy. */}
           {isCreatable && (
             <Button
-              density="inline"
-              variant={isEnterCreate ? 'primary' : 'secondary'}
+              size="inline"
+              variant={isEnterCreate ? 'default' : 'outline'}
               className="ml-1 shrink-0 gap-1"
               aria-label={`${words.create} ${createdPath}`}
               title={`${words.create} ${createdPath}`}
@@ -472,7 +472,7 @@ export function ProjectFolderSheet({
           <Text as="p" variant="description" ink="inherit" className={`py-3 text-err ${SHEET_EDGE}`}>{error}</Text>
         ) : busy && !listing ? (
           <DropdownMenuNote>
-            <Spinner tone="accent" />
+            <Spinner variant="accent" />
             Reading folders...
           </DropdownMenuNote>
         ) : (

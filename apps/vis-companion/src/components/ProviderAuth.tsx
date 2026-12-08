@@ -14,8 +14,8 @@ import { clientAuthFlow, watchAuth, type AuthWatch } from '../lib/oauth';
 import { openExternalUrl } from '../lib/desktop';
 import { useClock } from '../lib/clock';
 import { Alert } from '@/components/ui/alert';
-import { Button, IconButton, MetaButton } from '@/components/ui/button';
 import { CollapsibleContent } from '@/components/ui/collapsible';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ItemConfirm, Item } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
@@ -1018,14 +1018,14 @@ function ProviderFlowPanel({ auth }: { auth: ProviderAuth }) {
       {(flow.url || (flow.kind === 'pkce' && !showManual)) && (
         <div className="flex flex-wrap gap-x-3 gap-y-2">
           {flow.url && (
-            <MetaButton isPicker onClick={auth.openSignInPage}>
+            <Button variant="meta-picker" onClick={auth.openSignInPage}>
               Open sign-in page
-            </MetaButton>
+            </Button>
           )}
           {flow.kind === 'pkce' && !showManual && (
-            <MetaButton isPicker onClick={() => setManual(true)}>
+            <Button variant="meta-picker" onClick={() => setManual(true)}>
               Enter redirect URL
-            </MetaButton>
+            </Button>
           )}
         </div>
       )}
@@ -1084,7 +1084,7 @@ function ProviderFlowPanel({ auth }: { auth: ProviderAuth }) {
             {busy ? 'Saving…' : 'Save key'}
           </Button>
         )}
-        <Button variant="secondary" className="flex-1" onClick={() => void auth.cancelFlow()}>
+        <Button variant="outline" className="flex-1" onClick={() => void auth.cancelFlow()}>
           Cancel
         </Button>
       </div>
@@ -1185,16 +1185,17 @@ export function AddProviderButton({
 
   return (
     /* The + and − share the disclosure rail of the provider rows below. */
-    <IconButton
-      variant="quiet"
+    <Button
+      size="icon"
+      variant="ghost"
       align="trailing"
-      label={isOpen ? 'Hide the providers this machine can add' : 'Add a provider'}
+      aria-label={isOpen ? 'Hide the providers this machine can add' : 'Add a provider'}
       title={isOpen ? 'Hide the providers this machine can add' : 'Add a provider to this machine'}
       aria-expanded={isOpen}
       onClick={onToggle}
     >
       {isOpen ? <MinusIcon className="size-4" /> : <PlusIcon className="size-4" />}
-    </IconButton>
+    </Button>
   );
 }
 
@@ -1262,7 +1263,7 @@ export function AddProviderPicker({ auth, onClose }: { auth: ProviderAuth; onClo
               {busy ? 'Adding…' : `Add ${chosen.label}`}
             </Button>
             <Button
-              variant="secondary"
+              variant="outline"
               className="flex-1"
               disabled={busy}
               onClick={() => setChosen(null)}
@@ -1635,13 +1636,14 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
               trailing={
                 !authed && (
                   <span className="flex items-center pe-3 sm:pe-4">
-                    <MetaButton
-                      density="compact"
+                    <Button
+                      variant="meta"
+                      size="sm"
                       aria-label={`${rejected ? 'Connect' : 'Sign in to'} ${provider.label}`}
                       onClick={() => void auth.signIn(provider)}
                     >
                       {rejected ? 'Connect' : 'Sign in'}
-                    </MetaButton>
+                    </Button>
                   </span>
                 )
               }

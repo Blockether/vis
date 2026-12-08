@@ -1,5 +1,5 @@
 import { useContext, useId, useState } from 'react';
-import { Button, IconButton } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ItemConfirm } from '@/components/ui/item';
 import { Select } from '@/components/ui/select';
@@ -120,15 +120,17 @@ export function PresetsField({
 
   const previewButton = (key: string, slot: string, label: string, text: string) =>
     canPreview && text && (
-      <IconButton
+      <Button
+        size="icon"
+        variant="outline"
         type="button"
-        label={`Preview ${label}`}
+        aria-label={`Preview ${label}`}
         disabled={disabled || preview?.key === key && preview.note === undefined}
         aria-busy={preview?.key === key && preview.note === undefined}
         onClick={() => void play(key, slot, text)}
       >
         <PlayIcon />
-      </IconButton>
+      </Button>
     );
 
   async function submit() {
@@ -178,37 +180,41 @@ export function PresetsField({
           }}
         />
         <div role="group" aria-label={`Actions for ${toggle.label}`} className="flex items-center gap-2 mouse:gap-1">
-          <IconButton
+          <Button
+            size="icon"
             type="button"
-            variant="quiet"
-            label="New preset"
+            variant="ghost"
+            aria-label="New preset"
             title="New preset"
             disabled={locked || isFull || draft !== null || isDeleteAsked}
             onClick={() => setDraft({ name: freeName(value, options), slots: presetSlots(value, options) })}
           >
             <PlusIcon className="size-4" />
-          </IconButton>
+          </Button>
           {custom && (
             <>
-              <IconButton
+              <Button
+                size="icon"
+                variant="outline"
                 type="button"
-                label={`Edit ${custom.name}`}
+                aria-label={`Edit ${custom.name}`}
                 title="Edit"
                 disabled={locked || draft !== null || isDeleteAsked}
                 onClick={() => setDraft({ editing: custom.name, name: custom.name, slots: presetSlots(value, options) })}
               >
                 <PencilIcon />
-              </IconButton>
-              <IconButton
+              </Button>
+              <Button
+                size="icon"
                 type="button"
                 variant="remove"
-                label={`Delete ${custom.name}`}
+                aria-label={`Delete ${custom.name}`}
                 title="Delete"
                 disabled={locked || draft !== null || isDeleteAsked}
                 onClick={() => setDeleteAsked(true)}
               >
                 <TrashIcon className="size-3.5" />
-              </IconButton>
+              </Button>
             </>
           )}
         </div>
@@ -290,10 +296,10 @@ export function PresetsField({
             );
           })}
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="submit" density="panel" disabled={locked || problem !== null} aria-busy={busy}>
+            <Button type="submit" size="panel" disabled={locked || problem !== null} aria-busy={busy}>
               {busy ? 'Saving…' : 'Save preset'}
             </Button>
-            <Button type="button" variant="secondary" density="panel" disabled={busy} onClick={() => setDraft(null)}>
+            <Button type="button" variant="outline" size="panel" disabled={busy} onClick={() => setDraft(null)}>
               Cancel
             </Button>
           </div>

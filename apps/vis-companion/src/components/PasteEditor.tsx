@@ -75,7 +75,7 @@ export function PasteEditor({
           className="flex shrink-0 items-center justify-end gap-2 border-t border-edge-strong bg-panel-2 px-3 py-2 pb-[max(0.5rem,var(--safe-bottom,env(safe-area-inset-bottom)))] font-mono text-meta text-dialog-hint sm:px-4"
         >
           <span className="mr-auto hidden truncate sm:block">Esc cancels · ⌘↵ saves</span>
-          <Button variant="secondary" onMouseDown={keepKeyboard} onClick={onDismiss}>
+          <Button variant="outline" onMouseDown={keepKeyboard} onClick={onDismiss}>
             Cancel
           </Button>
           <Button onMouseDown={keepKeyboard} onClick={save}>

@@ -627,7 +627,7 @@ export function TranscriptOutline({
           >
             {rows === null ? (
               <p className="flex items-center gap-2 px-3 py-2 text-body text-dialog-hint">
-                <Spinner tone="accent" />
+                <Spinner variant="accent" />
                 Reading the conversation…
               </p>
             ) : (

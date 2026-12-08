@@ -605,7 +605,7 @@ export const NOTE_MARKDOWN = [
   '- `stop` ends the running turn, `send` starts the next one',
   '',
   '```ts',
-  '<ComposerButton label="Send message" tone="send" />',
+  '<Button variant="composer-send" aria-label="Send message" />',
   '```',
 ].join('\n');
 

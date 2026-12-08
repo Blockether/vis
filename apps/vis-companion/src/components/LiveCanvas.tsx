@@ -29,7 +29,7 @@ import type { AppNodeActions } from './AppNodes';
 import { CanvasItem, type CanvasTalkState, type CanvasToneMark } from './CanvasItem';
 import { CanvasThreads } from './CanvasThreads';
 import { AppIcon, MinusIcon, PlusIcon } from './icons';
-import { Button, IconButton } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 
 /** The tallest frame. The style sheet also holds the frame under 70% of the screen. */
 const MAX_HEIGHT = 640;
@@ -740,8 +740,8 @@ export function LiveCanvas({
               className="pointer-events-auto flex max-w-full flex-wrap items-center border border-dialog-edge bg-ink shadow-float"
             >
               <Button
-                variant="quiet"
-                density="compact"
+                variant="ghost"
+                size="sm"
                 pressEffect="none"
                 className="inline-flex min-w-11 items-center justify-center gap-1.5 tabular-nums"
                 aria-label={`Comments, ${node.threads.length} ${node.threads.length === 1 ? 'thread' : 'threads'}`}
@@ -761,8 +761,8 @@ export function LiveCanvas({
               </Button>
               {canComment && (
                 <Button
-                  variant="quiet"
-                  density="compact"
+                  variant="ghost"
+                  size="sm"
                   pressEffect="none"
                   className="inline-flex min-w-11 items-center justify-center gap-1.5"
                   aria-label="Comment on items"
@@ -782,12 +782,12 @@ export function LiveCanvas({
               aria-label="Canvas camera"
               className="pointer-events-auto ml-auto flex max-w-full flex-wrap items-center border border-dialog-edge bg-ink shadow-float"
             >
-              <IconButton label="Zoom out" title="Zoom out" onClick={() => zoomBy(1 / ZOOM_STEP)}>
+              <Button size="icon" variant="outline" aria-label="Zoom out" title="Zoom out" onClick={() => zoomBy(1 / ZOOM_STEP)}>
                 <MinusIcon className="size-3" />
-              </IconButton>
+              </Button>
               <Button
-                variant="quiet"
-                density="compact"
+                variant="ghost"
+                size="sm"
                 pressEffect="none"
                 className="min-w-11 tabular-nums"
                 style={{ color: 'var(--fg)' }}
@@ -797,12 +797,12 @@ export function LiveCanvas({
               >
                 <span ref={label}>100%</span>
               </Button>
-              <IconButton label="Zoom in" title="Zoom in" onClick={() => zoomBy(ZOOM_STEP)}>
+              <Button size="icon" variant="outline" aria-label="Zoom in" title="Zoom in" onClick={() => zoomBy(ZOOM_STEP)}>
                 <PlusIcon className="size-3" />
-              </IconButton>
+              </Button>
               <Button
-                variant="quiet"
-                density="compact"
+                variant="ghost"
+                size="sm"
                 pressEffect="none"
                 className="min-w-11"
                 style={{ color: 'var(--fg)' }}

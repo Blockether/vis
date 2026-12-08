@@ -20,10 +20,10 @@ import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { ChevronIcon, FullScreenIcon, LogIcon, MoreIcon } from './icons';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
-import { BandButton } from '@/components/ui/button';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Toggle } from '@/components/ui/toggle';
+import { Button } from '@/components/ui/button';
 
 /** The ink of each level: errors and warnings stand out, debug steps back. */
 const LEVEL_INK: Record<LiveLogLevel, string> = {
@@ -69,12 +69,14 @@ export function AppBandMenu({
   };
   return (
     <>
-      <BandButton
-        label={name}
+      <Button
+        variant="band"
+        size="icon"
+        title={name}
+        aria-label={name}
         aria-haspopup="dialog"
         aria-expanded={menu !== null}
         onClick={(event) => setMenu(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH))}
-        className={isLogOpen ? 'text-accent-ink' : ''}
         data-app-log-button
       >
         <span className="relative grid place-items-center">
@@ -89,7 +91,7 @@ export function AppBandMenu({
             </span>
           )}
         </span>
-      </BandButton>
+      </Button>
       {menu && (
         <DropdownMenu open onOpenChange={() => setMenu(null)}><DropdownMenuContent label={`${title} actions`} at={menu}>
           {hasLog && (

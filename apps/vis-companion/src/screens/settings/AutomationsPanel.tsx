@@ -1,5 +1,5 @@
 import { lazy, Suspense, useContext, useEffect, useState } from 'react';
-import { IconButton } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { MinusIcon, PlusIcon } from '../../components/icons';
 import type { AutomationsClient, AutomationsForm } from '../AutomationsScreen';
 import { SettingsBandsOpen, SettingsPanel } from './SettingsLayout';
@@ -53,16 +53,17 @@ export function AutomationsPanel({
         label: `${isOpen ? 'Hide' : 'Show'} automations`,
       }}
       action={
-        <IconButton
-          variant="quiet"
+        <Button
+          size="icon"
+          variant="ghost"
           align="trailing"
-          label={createLabel}
+          aria-label={createLabel}
           title={createLabel}
           aria-expanded={isCreating}
           onClick={() => setForm(isCreating ? null : { id: null })}
         >
           {isCreating ? <MinusIcon className="size-4" /> : <PlusIcon className="size-4" />}
-        </IconButton>
+        </Button>
       }
     >
       <Suspense fallback={null}>

@@ -13,7 +13,7 @@ import viewSchema from '../../../../contract/schema/view.json';
 import type { LiveCanvasCard, LiveCanvasNode, LiveMessage, LiveThread } from '../lib/live-view';
 import { ActionStatus, DraftEditor, type AppNodeActions } from './AppNodes';
 import { AppIcon, CheckIcon, PencilIcon, PlusIcon, TrashIcon } from './icons';
-import { Button, CloseButton, IconButton } from '@/components/ui/button';
+import { Button, CloseButton } from '@/components/ui/button';
 
 const draftLimit = viewSchema.$defs.component.oneOf
   .find((branch) => branch.properties.type?.const === 'canvas')
@@ -197,8 +197,10 @@ function Thread({
             </>
           ) : (
             <div className="flex items-center gap-1">
-              <IconButton
-                label={hasDraft ? 'Edit' : 'Reply'}
+              <Button
+                size="icon"
+                variant="outline"
+                aria-label={hasDraft ? 'Edit' : 'Reply'}
                 title={hasDraft ? 'Edit' : 'Reply'}
                 onClick={() => {
                   setConflictSeq(null);
@@ -206,17 +208,18 @@ function Thread({
                 }}
               >
                 <PencilIcon />
-              </IconButton>
+              </Button>
               {hasDraft && (
-                <IconButton
+                <Button
+                  size="icon"
                   variant="remove"
-                  label="Remove"
+                  aria-label="Remove"
                   title="Remove"
                   disabled={status === 'saving'}
                   onClick={() => void remove()}
                 >
                   <TrashIcon />
-                </IconButton>
+                </Button>
               )}
               <ActionStatus status={status} />
             </div>
@@ -265,13 +268,15 @@ function ItemThreads({
             onClose={() => onCompose(false)}
           />
         ) : (
-          <IconButton
-            label={threads.length > 0 ? 'New thread' : 'Comment'}
+          <Button
+            size="icon"
+            variant="outline"
+            aria-label={threads.length > 0 ? 'New thread' : 'Comment'}
             title={threads.length > 0 ? 'New thread' : 'Comment'}
             onClick={() => onCompose(true)}
           >
             <PlusIcon />
-          </IconButton>
+          </Button>
         ))}
     </div>
   );
@@ -372,11 +377,11 @@ export function CanvasThreads({
         <AppIcon name="chat" className="size-3.5 shrink-0 text-dialog-hint" />
         <h3 className="min-w-0 flex-1 truncate font-mono text-ui font-bold text-dialog-foreground">{title}</h3>
         {item && node.threads.length > (byItem.get(item.id)?.length ?? 0) && (
-          <Button variant="quiet" density="compact" onClick={() => onOpen(null)}>
+          <Button variant="ghost" size="sm" onClick={() => onOpen(null)}>
             All
           </Button>
         )}
-        <CloseButton label="Close comments" isStandalone onClick={onClose} />
+        <CloseButton aria-label="Close comments" size="sm" onClick={onClose} />
       </header>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 py-2.5">
         {item ? (
@@ -393,7 +398,7 @@ export function CanvasThreads({
         ) : (
           talked.map((card) => (
             <div key={card.id} className="min-w-0 space-y-1.5">
-              <Button variant="quiet" density="compact" className="max-w-full" onClick={() => onOpen(card.id)}>
+              <Button variant="ghost" size="sm" className="max-w-full" onClick={() => onOpen(card.id)}>
                 <span className="truncate">{card.title}</span>
               </Button>
               {(byItem.get(card.id) ?? []).map((thread) => (

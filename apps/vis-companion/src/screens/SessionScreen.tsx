@@ -67,7 +67,7 @@ import { holdWidthWhileResizing } from '../lib/settled-width';
 import { dropOverlayHandovers } from '../lib/sticky-overlay';
 import { BrandLogo } from '../components/BrandLogo';
 import { Alert } from '@/components/ui/alert';
-import { ComposerButton, IconButton, LoadMore, TextButton } from '@/components/ui/button';
+import { Button, LoadMore } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { MicIcon, SendIcon, StopIcon, ZenIcon } from '../components/icons';
 import { ZenPictures } from '../components/ZenPictures';
@@ -6235,9 +6235,9 @@ export function SessionScreen({
 
   const renderVoiceControl = () =>
     voiceSupported ? (
-      <ComposerButton
-        tone={voicePhase === 'recording' ? 'recording' : 'quiet'}
-        isHolding={voiceModeHolding}
+      <Button
+        variant={voicePhase === 'recording' ? 'composer-recording' : 'composer'}
+        holding={voiceModeHolding}
         onMouseDown={keepKeyboard}
         onPointerDown={beginVoiceModeHold}
         onPointerUp={cancelVoiceModeHold}
@@ -6273,7 +6273,7 @@ export function SessionScreen({
           voicePhase === 'transcribing' ||
           voiceModel?.status === 'downloading'
         }
-        label={
+        aria-label={
           voiceStarting
             ? 'Starting microphone — hold for hands-free voice'
             : voicePhase === 'recording'
@@ -6283,7 +6283,7 @@ export function SessionScreen({
         title="Dictate message — hold for hands-free voice"
       >
         <MicIcon />
-      </ComposerButton>
+      </Button>
     ) : null;
 
   // A subagent session takes no input. Its header names its path from the leader.
@@ -6381,9 +6381,9 @@ export function SessionScreen({
           {zen ? (
             // The only chrome in Zen mode: one quiet mark at the corner, which leaves it.
             <div className="absolute right-[max(0.5rem,env(safe-area-inset-right))] top-[max(0.5rem,env(safe-area-inset-top))] z-20 opacity-50 transition-opacity duration-300 focus-within:opacity-100 hover:opacity-100 motion-reduce:transition-none">
-              <IconButton label="Leave Zen mode" title="Leave Zen mode" variant="quiet" onClick={() => setZenMode(false)}>
+              <Button size="icon" aria-label="Leave Zen mode" title="Leave Zen mode" variant="ghost" onClick={() => setZenMode(false)}>
                 <ZenIcon className="size-3.5" />
-              </IconButton>
+              </Button>
             </div>
           ) : (
             <SessionHeader
@@ -6518,8 +6518,8 @@ export function SessionScreen({
                     <div ref={earlierMarkRef} className="mb-5" data-anchor="skip" data-earlier-turns="">
                       {earlierFailed ? (
                         <LoadMore
-                          label="Try loading earlier turns again"
-                          tone="error"
+                          aria-label="Try loading earlier turns again"
+                          variant="destructive"
                           onClick={() => {
                             setEarlierFailed(false);
                             setError(null);
@@ -6529,7 +6529,7 @@ export function SessionScreen({
                         </LoadMore>
                       ) : (
                         // A rule, not a button: scrolling to it loads what it counts.
-                        <LoadMore label={`${earlierTotal} earlier turns`}>
+                        <LoadMore aria-label={`${earlierTotal} earlier turns`}>
                           {loadingEarlier && visibleStart === 0
                             ? 'Loading earlier…'
                             : `${earlierTotal} earlier`}
@@ -6676,9 +6676,9 @@ export function SessionScreen({
                 {isArchived ? (
                   <div className="absolute bottom-full left-0 mb-3 flex max-w-full items-center gap-1.5 whitespace-pre-line border border-dialog-edge bg-panel px-2 py-1 font-mono text-chip text-dialog-hint shadow-float transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none">
                     {composerNotice ?? 'Archived · unarchive it to keep working'}
-                    <TextButton isCaption disabled={isUnarchiving} onClick={() => void unarchive()}>
+                    <Button variant="link" size="caption" disabled={isUnarchiving} onClick={() => void unarchive()}>
                       Unarchive
-                    </TextButton>
+                    </Button>
                   </div>
                 ) : (composerNotice ||
                   voiceStarting ||
@@ -6977,18 +6977,18 @@ export function SessionScreen({
                     cancel. */}
                   <div className="grid size-8 shrink-0 place-items-center mouse:size-7">
                     {activeWork && !runningTurn?.cancelling && (
-                      <ComposerButton
-                        tone="stop"
+                      <Button
+                        variant="composer-stop"
                         onMouseDown={keepKeyboard}
                         onClick={cancel}
-                        label="Stop response"
+                        aria-label="Stop response"
                       >
                         <StopIcon className="size-3 text-err" />
-                      </ComposerButton>
+                      </Button>
                     )}
                   </div>
-                  <ComposerButton
-                    tone="send"
+                  <Button
+                    variant="composer-send"
                     onMouseDown={keepKeyboard}
                     onClick={() => {
                       // The composer stays focused, so iOS keeps one stable keyboard and
@@ -6999,11 +6999,11 @@ export function SessionScreen({
                     // empty React snapshot must not block the press that reads the
                     // live textarea; send() already rejects genuinely empty input.
                     disabled={voicePhase !== 'idle' || isArchived}
-                    label={running ? 'Queue message' : 'Send message'}
+                    aria-label={running ? 'Queue message' : 'Send message'}
                     title={running ? 'Queue behind the running turn' : 'Send'}
                   >
                     <SendIcon className="size-3.5" />
-                  </ComposerButton>
+                  </Button>
                 </div>
               </div>
 

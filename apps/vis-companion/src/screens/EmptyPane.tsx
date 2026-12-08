@@ -20,7 +20,7 @@ export function EmptyPane({ sidebar }: { sidebar?: { isShown: boolean; onToggle:
     >
       {sidebar && (
         <div className={`${PANE_BAR} mouse:pt-0`}>
-          <SidebarToggle isShown={sidebar.isShown} onClick={sidebar.onToggle} />
+          <SidebarToggle open={sidebar.isShown} onOpenChange={sidebar.onToggle} />
         </div>
       )}
       <div className="grid min-h-0 flex-1 place-items-center px-4 py-6 text-center">

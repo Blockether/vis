@@ -154,7 +154,7 @@ function SearchField({
       action={
         value ? (
           <CloseButton
-            label="Clear search"
+            aria-label="Clear search"
             onClick={() => {
               onValue('');
               inputRef.current?.focus();

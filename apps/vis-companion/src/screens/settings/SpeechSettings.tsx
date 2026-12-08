@@ -539,8 +539,8 @@ export function VoicesPanel({
             {isTesting ? (
               <Button
                 type="button"
-                variant="secondary"
-                density="panel"
+                variant="outline"
+                size="panel"
                 onClick={() => cancelAudition()}
               >
                 <span className="flex items-center gap-2">
@@ -552,8 +552,8 @@ export function VoicesPanel({
               <Button
                 type="button"
                 onClick={() => void playSample()}
-                variant="secondary"
-                density="panel"
+                variant="outline"
+                size="panel"
                 disabled={!canTest}
               >
                 <span className="flex items-center gap-2">
@@ -597,8 +597,8 @@ export function VoicesPanel({
                   </Text>
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-5">
                     <Button
-                      variant="secondary"
-                      density="panel"
+                      variant="outline"
+                      size="panel"
                       disabled={recording !== 'recording'}
                       onClick={() => void stopRecording()}
                     >
@@ -607,20 +607,20 @@ export function VoicesPanel({
                         Stop recording
                       </span>
                     </Button>
-                    <Button variant="quiet" density="panel" onClick={() => cancelRecording()}>
+                    <Button variant="ghost" size="panel" onClick={() => cancelRecording()}>
                       Cancel recording
                     </Button>
                   </div>
                 </>
               ) : (
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-5">
-                  <Button variant="secondary" density="panel" onClick={() => void recordClip()}>
+                  <Button variant="outline" size="panel" onClick={() => void recordClip()}>
                     <span className="flex items-center gap-2">
                       <MicIcon className="size-3" />
                       Record your voice
                     </span>
                   </Button>
-                  <Button variant="quiet" density="panel" onClick={() => fileRef.current?.click()}>
+                  <Button variant="ghost" size="panel" onClick={() => fileRef.current?.click()}>
                     Import voice
                   </Button>
                 </div>
@@ -662,16 +662,16 @@ export function VoicesPanel({
               </FormLabel>
               <div className="flex flex-wrap gap-x-2 gap-y-5">
                 <Button
-                  variant="primary"
-                  density="panel"
+                  variant="default"
+                  size="panel"
                   disabled={!voiceName.trim() || pending === 'import'}
                   onClick={() => void importClip()}
                 >
                   {pending === 'import' ? 'Saving voice…' : 'Save voice'}
                 </Button>
                 <Button
-                  variant="quiet"
-                  density="panel"
+                  variant="ghost"
+                  size="panel"
                   disabled={pending === 'import'}
                   onClick={() => {
                     chooseClip(null);
@@ -795,7 +795,7 @@ function EngineProblem({
       {reading?.error && <Alert variant="destructive">{reading.error}</Alert>}
       {canPrepare && (
         <Button
-          variant="primary"
+          variant="default"
           disabled={isBusy}
           aria-label={`${isDownload ? 'Download' : 'Retry'} ${engineName} model`}
           onClick={onPrepare}

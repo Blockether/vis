@@ -1,5 +1,5 @@
-import { IconButton } from '@/components/ui/button';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
@@ -154,9 +154,9 @@ function ListHeader({
           </Text>
         )}
       </span>
-      <IconButton variant="quiet" label={label} title={label} onClick={(event) => onAdd(event.currentTarget)}>
+      <Button size="icon" variant="ghost" aria-label={label} title={label} onClick={(event) => onAdd(event.currentTarget)}>
         <PlusIcon className="size-4" />
-      </IconButton>
+      </Button>
     </legend>
   );
 }
@@ -304,13 +304,14 @@ function StringList({
               )
             }
           />
-          <IconButton
-            label={`Remove ${name} ${index + 1}`}
+          <Button
+            size="icon"
+            aria-label={`Remove ${name} ${index + 1}`}
             variant="remove"
             onClick={() => onChange(rows.filter((_, i) => i !== index))}
           >
             <TrashIcon className="size-3.5" />
-          </IconButton>
+          </Button>
         </div>
       ))}
     </fieldset>
@@ -355,9 +356,9 @@ function CardField({
     <div className="flex min-w-0 items-end gap-2">
       <div className="min-w-0 flex-1">{field}</div>
       <span className="flex shrink-0">
-        <IconButton label={removeLabel ?? 'Remove'} variant="remove" onClick={onRemove}>
+        <Button size="icon" aria-label={removeLabel ?? 'Remove'} variant="remove" onClick={onRemove}>
           <TrashIcon className="size-3.5" />
-        </IconButton>
+        </Button>
       </span>
     </div>
   );
@@ -492,13 +493,15 @@ function RootsEditor({ setting, value, disabled, onChange }: FieldProps) {
                   onChange={(event) => setPath(index, event.target.value)}
                 />
                 {machine && (
-                  <IconButton
-                    label={`Choose folder for root ${index + 1}`}
+                  <Button
+                    size="icon"
+                    variant="outline"
+                    aria-label={`Choose folder for root ${index + 1}`}
                     title="Choose folder"
                     onClick={(event) => pick(index, event.currentTarget)}
                   >
                     <ProjectsIcon className="size-4" />
-                  </IconButton>
+                  </Button>
                 )}
               </span>
             </CardField>
@@ -617,13 +620,14 @@ function RequestRules({
               value={String(row.path ?? '')}
               onChange={(event) => update(index, 'path', event.target.value)}
             />
-            <IconButton
-              label={`Remove rule ${rule} request ${index + 1}`}
+            <Button
+              size="icon"
+              aria-label={`Remove rule ${rule} request ${index + 1}`}
               variant="remove"
               onClick={() => onChange(rows.filter((_, i) => i !== index))}
             >
               <TrashIcon className="size-3.5" />
-            </IconButton>
+            </Button>
           </div>
         );
       })}

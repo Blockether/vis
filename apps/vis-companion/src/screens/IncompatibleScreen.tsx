@@ -89,7 +89,7 @@ export function IncompatibleScreen({ compat, conn }: Props) {
 
       {appStale && (
         <footer>
-          <Button type="button" variant="primary" onClick={() => window.location.reload()}>
+          <Button type="button" variant="default" onClick={() => window.location.reload()}>
             Reload app
           </Button>
         </footer>

@@ -849,7 +849,7 @@ function ScannerOpening({ onCancel }: { onCancel: () => void }) {
         </div>
       </div>
       <div className="border-t border-edge-strong bg-panel px-[max(0.75rem,env(safe-area-inset-left))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-3">
-        <Button variant="secondary" className="w-full" onClick={onCancel}>
+        <Button variant="outline" className="w-full" onClick={onCancel}>
           Cancel
         </Button>
       </div>
@@ -1040,7 +1040,7 @@ function PairingProgress({
     >
       <header className="flex items-center gap-2 border-b border-edge-strong bg-panel-2 px-3 py-2.5">
         <span className={PROBE_MARK}>
-          <Spinner tone="accent" />
+          <Spinner variant="accent" />
         </span>
         <span className="min-w-0 flex-1">
           <Text variant="label" className="block truncate">
@@ -1051,7 +1051,7 @@ function PairingProgress({
             · up to {secondsLeft}s left
           </Text>
         </span>
-        <Button variant="secondary" onClick={onStop}>
+        <Button variant="outline" onClick={onStop}>
           Stop
         </Button>
       </header>
@@ -1343,7 +1343,7 @@ export function AddMachine({
         )}
       </div>
       <Button
-        variant={canScan ? 'secondary' : 'primary'}
+        variant={canScan ? 'outline' : 'default'}
         className="shrink-0"
         onClick={add}
         disabled={busy || !payload}
@@ -1386,7 +1386,7 @@ export function AddMachine({
               shows it in the terminal.
             </Text>
             <Button
-              variant="primary"
+              variant="default"
               className="w-full"
               onClick={() => setScanning(true)}
               disabled={busy}

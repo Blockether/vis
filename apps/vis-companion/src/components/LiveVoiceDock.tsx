@@ -25,13 +25,13 @@ export function LiveVoiceDock({ voice, onOpen }: { voice: LiveVoiceOwner; onOpen
         {TITLES[status.state]} <span className="text-muted">· {voice.title}</span>
       </p>
       {onOpen && (
-        <Button variant="secondary" density="inline" onClick={onOpen}>
+        <Button variant="outline" size="inline" onClick={onOpen}>
           Open session
         </Button>
       )}
       <Button
-        variant="danger"
-        density="inline"
+        variant="destructive"
+        size="inline"
         aria-label="End voice mode"
         onClick={() => void voice.session.stop()}
       >

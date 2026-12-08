@@ -419,7 +419,7 @@ export const DataTable = memo(function DataTable({
         <span className="shrink-0 text-dialog-hint" aria-live="polite">
           {selected.size > 0 ? `${selected.size} selected` : ''}
         </span>
-        <Button variant="secondary" density="inline" onClick={copy}>
+        <Button variant="outline" size="inline" onClick={copy}>
           {copied ? 'Copied' : chosen.length > 0 ? `Copy ${chosen.length} rows` : 'Copy CSV'}
         </Button>
       </div>
@@ -433,8 +433,8 @@ export const DataTable = memo(function DataTable({
             {focused === '' ? 'NULL' : focused}
           </pre>
           <Button
-            variant="secondary"
-            density="inline"
+            variant="outline"
+            size="inline"
             onClick={() => void navigator.clipboard?.writeText(focused ?? '')}
           >
             Copy value
@@ -464,8 +464,8 @@ export const DataTable = memo(function DataTable({
           </span>
           <span className="hidden shrink-0 text-chip text-muted sm:inline">PgUp/PgDn</span>
           <Button
-            variant="secondary"
-            density="compact"
+            variant="outline"
+            size="sm"
             onClick={() => goPage(current - 1)}
             disabled={current === 0}
             aria-label="Previous page"
@@ -474,8 +474,8 @@ export const DataTable = memo(function DataTable({
           </Button>
           <span className="shrink-0 text-ui tabular-nums text-code-foreground">{`Page ${current + 1}/${pages}`}</span>
           <Button
-            variant="secondary"
-            density="compact"
+            variant="outline"
+            size="sm"
             onClick={() => goPage(current + 1)}
             disabled={current >= pages - 1}
             aria-label="Next page"

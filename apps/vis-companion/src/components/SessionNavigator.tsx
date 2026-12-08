@@ -19,7 +19,7 @@ import { useClock } from '../lib/clock';
 import { shortAge } from '../lib/fleet';
 import type { PullPhase } from '../lib/pull-to-search';
 import { ChevronIcon, LoadingIcon, PlusIcon, ProjectsIcon, SearchIcon } from './icons';
-import { IconButton } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { overlayLayer } from '@/components/ui/layers';
 
 const HEADER_TYPE = 'text-title';
@@ -420,15 +420,15 @@ export function Pager({
   if (disabled && draft !== null) setDraft(null);
   if (pageCount <= 1) return null;
   const step = (target: number, isBack: boolean) => (
-    <IconButton
-      variant="quiet"
-      density="band"
-      label={isBack ? 'Previous page' : 'Next page'}
+    <Button
+      variant="ghost"
+      size="icon-band"
+      aria-label={isBack ? 'Previous page' : 'Next page'}
       onClick={() => onPage(target)}
       disabled={disabled || target < 1 || target > pageCount}
     >
       <ChevronIcon back={isBack} className="mx-auto size-3.5" />
-    </IconButton>
+    </Button>
   );
   return (
     <nav
@@ -538,16 +538,17 @@ export const RowDisclosure = forwardRef<
   }
 >(function RowDisclosure({ label, isOpen, className = '', ...props }, ref) {
   return (
-    <IconButton
+    <Button
+      size="icon"
       ref={ref}
-      label={label}
-      variant="quiet"
+      aria-label={label}
+      variant="ghost"
       aria-expanded={isOpen}
       className={className}
       {...props}
     >
       <ChevronIcon open={isOpen} className="size-3.5" />
-    </IconButton>
+    </Button>
   );
 });
 
@@ -816,16 +817,18 @@ export function NewSessionButton({
       ? `New session on ${machine}, in ${where}`
       : label;
   return (
-    <IconButton
+    <Button
+      size="icon"
+      variant="outline"
       disabled={disabled || isBusy}
       aria-busy={isBusy || undefined}
       aria-live="polite"
-      label={label}
+      aria-label={label}
       title={title}
       onClick={(event) => onPress(event.currentTarget)}
     >
       {isBusy ? <LoadingIcon className="size-4" /> : <PlusIcon className="size-4" />}
-    </IconButton>
+    </Button>
   );
 }
 
@@ -850,12 +853,14 @@ export function MachineProjectsButton({
   const label = `New project on ${machine}`;
   const title = `New project on ${machine} — choose its folder`;
   return (
-    <IconButton
-      label={label}
+    <Button
+      size="icon"
+      variant="outline"
+      aria-label={label}
       title={title}
       onClick={(event) => onPress(event.currentTarget)}
     >
       <ProjectsIcon className="size-4" />
-    </IconButton>
+    </Button>
   );
 }

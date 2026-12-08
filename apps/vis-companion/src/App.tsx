@@ -83,7 +83,7 @@ import { discardSharedFiles } from './lib/share-files';
 import { connectWebLaunch, type WebLaunch } from './lib/web-launch';
 import { paintThemePref } from './lib/theme';
 import { getThemePref } from './lib/storage';
-import { IconButton, IconLink } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { BrandLogo } from './components/BrandLogo';
 import { useBrand, VIS_NAME } from './lib/brand';
 import { appIconName } from './lib/view';
@@ -1866,47 +1866,54 @@ export function Header({ onSearch, onAppSettings, globalApps }: HeaderProps) {
           {brand.links && brand.links.length > 0 && (
             <div className="hidden items-center gap-2 sm:flex">
               {brand.links.map((link) => (
-                <IconLink key={`${link.label} ${link.href}`} label={link.label} href={link.href}>
-                  <AppIcon name={appIconName(link.icon)} className="size-4" />
-                </IconLink>
+                <Button key={`${link.label} ${link.href}`} asChild variant="external-link">
+                  <a href={link.href} target="_blank" rel="noopener noreferrer" aria-label={link.label} title={link.label}>
+                    <AppIcon name={appIconName(link.icon)} className="size-4" />
+                  </a>
+                </Button>
               ))}
             </div>
           )}
           {onSearch && (
-            <IconButton
+            <Button
+              size="icon"
+              variant="outline"
               type="button"
-              label="Search sessions"
+              aria-label="Search sessions"
               title="Search sessions (/ or C-x s s)"
               aria-keyshortcuts="/"
               onClick={onSearch}
             >
               <SearchIcon className="size-4" />
-            </IconButton>
+            </Button>
           )}
           {/* Each global app has its own icon here, so it opens with one tap. */}
           {globalApps?.apps.map((view) => (
-            <IconButton
+            <Button
+              size="icon"
               key={view.id}
               type="button"
-              label={`Open ${view.title}`}
+              aria-label={`Open ${view.title}`}
               title={view.title}
-              variant={globalApps.openId === view.id ? 'primary' : 'quiet'}
+              variant={globalApps.openId === view.id ? 'default' : 'ghost'}
               aria-haspopup="dialog"
               aria-expanded={globalApps.openId === view.id}
               disabled={!canOpenApp(view)}
               onClick={() => globalApps.onOpen(view)}
             >
               <AppIcon name={view.icon} className="size-4" />
-            </IconButton>
+            </Button>
           ))}
-          <IconButton
+          <Button
+            size="icon"
+            variant="outline"
             type="button"
-            label="Open preferences"
+            aria-label="Open preferences"
             title="Preferences"
             onClick={onAppSettings}
           >
             <SettingsIcon className="size-4" />
-          </IconButton>
+          </Button>
         </div>
       </div>
     </header>

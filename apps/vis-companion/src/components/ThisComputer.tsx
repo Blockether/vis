@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { hasEngineUpdate, type EngineTask, type LocalEngine } from '../lib/local-engine';
-import { Button, MetaButton } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { Text } from '@/components/ui/text';
 import { CircleXIcon } from './icons';
@@ -87,7 +87,7 @@ export function ThisComputer({
   if (engine.kind === 'absent') {
     return (
       <Row title="Vis is not installed">
-        <Button variant="primary" onClick={onInstall}>
+        <Button variant="default" onClick={onInstall}>
           Install
         </Button>
       </Row>
@@ -98,11 +98,11 @@ export function ThisComputer({
     return (
       <div role="status" aria-live="polite">
         <Row
-          mark={<Spinner tone="accent" />}
+          mark={<Spinner variant="accent" />}
           title={DOING[engine.task]}
           note={engine.log.at(-1)}
         >
-          <Button variant="secondary" onClick={onStop}>
+          <Button variant="outline" onClick={onStop}>
             Stop
           </Button>
         </Row>
@@ -121,7 +121,7 @@ export function ThisComputer({
           title={STOPPED[engine.task]}
           note={engine.reason}
         >
-          <Button variant="primary" onClick={retry}>
+          <Button variant="default" onClick={retry}>
             Try again
           </Button>
         </Row>
@@ -164,27 +164,27 @@ export function ThisComputer({
   return (
     <Row title="Version" note={version}>
       {!isRunning && (
-        <Button variant="primary" onClick={onStart}>
+        <Button variant="default" onClick={onStart}>
           Start
         </Button>
       )}
       {isRunning && onConnect && (
-        <Button variant="primary" onClick={onConnect}>
+        <Button variant="default" onClick={onConnect}>
           Connect
         </Button>
       )}
       {isUpdateShown &&
         (hasUpdate ? (
           <Button
-            variant={isRunning && hasUpdate && !onConnect ? 'primary' : 'secondary'}
+            variant={isRunning && hasUpdate && !onConnect ? 'default' : 'outline'}
             onClick={onUpdate}
           >
             Update
           </Button>
         ) : (
-          <MetaButton isPicker onClick={onCheck} disabled={isChecking}>
+          <Button variant="meta-picker" onClick={onCheck} disabled={isChecking}>
             {isChecking ? 'Checking…' : 'Check for updates'}
-          </MetaButton>
+          </Button>
         ))}
     </Row>
   );

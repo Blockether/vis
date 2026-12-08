@@ -42,10 +42,10 @@ import { LiveViewPanel, RunDialog } from './LiveView';
 import { AppBandMenu, AppLogPanel } from './AppLog';
 import { AppIcon, ChevronIcon } from './icons';
 import { BandSlotContext } from '@/components/ui/band-slot';
-import { BandButton, ExecutionAction } from '@/components/ui/button';
 import { DialogContent, DialogHeader, Dialog, DialogPaneHeader } from '@/components/ui/dialog';
 import { Item } from '@/components/ui/item';
-import { KeyCap } from '@/components/ui/kbd';
+import { Button } from '@/components/ui/button';
+import { Kbd } from '@/components/ui/kbd';
 import { closeWith } from '@/components/ui/layers';
 import { Text } from '@/components/ui/text';
 
@@ -338,7 +338,7 @@ function KeyLegend({
             }`}
             onClick={() => onPress(shortcut)}
           >
-            <KeyCap keyName={shortcut.key} isLit={lit === shortcut.key} />
+            <Kbd keyName={shortcut.key} lit={lit === shortcut.key} />
             <span>{label}</span>
           </button>
         );
@@ -688,9 +688,9 @@ export function AppSurface({
   );
   const logPanel = appLog.isOpen && log ? <AppLogPanel log={log} title={title} isPane={!isFramed} /> : null;
   const backButton = backLabel ? (
-    <BandButton label={backLabel} onClick={onClose}>
+    <Button variant="band" size="icon" title={backLabel} aria-label={backLabel} onClick={onClose}>
       <ChevronIcon back className="size-4" />
-    </BandButton>
+    </Button>
   ) : undefined;
   if (isFramed) {
     return (
@@ -821,11 +821,11 @@ export const AppAttachmentRow = memo(function AppAttachmentRow({
   const onView = useCallback((view: LiveViewModel) => setReadInline(appSurfaces(view).inline), [setReadInline]);
   if (!viewId) return null;
   const row = embedded ? (
-    <ExecutionAction onClick={open} disabled={!isOpenable} aria-label={`Open app ${name}`}>
+    <Button variant="execution" onClick={open} disabled={!isOpenable} aria-label={`Open app ${name}`}>
       <AppIcon name={known?.icon} className="size-4 shrink-0" />
       <span className="min-w-0 flex-1 truncate">{name}</span>
       {word && <span className="shrink-0 text-meta text-footer-muted">{word}</span>}
-    </ExecutionAction>
+    </Button>
   ) : (
     <Item onClick={open} disabled={!isOpenable} title={name} aria-label={`Open app ${name}`} className={APP_ROW_FOCUS}>
       <AppIcon name={known?.icon} className="size-4 shrink-0 text-accent-ink" />

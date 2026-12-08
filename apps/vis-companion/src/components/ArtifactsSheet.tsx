@@ -57,7 +57,7 @@ import { readArtifactText, TextFrame } from './TextArtifact';
 import { AlertIcon, DotsIcon, MicIcon, PlayIcon } from './icons';
 import { ZipArchive } from './ZipArchive';
 import { ReferenceAttachment } from './ReferenceAttachment';
-import { IconButton, LoadMore } from '@/components/ui/button';
+import { Button, LoadMore } from '@/components/ui/button';
 import { DialogHeader } from '@/components/ui/dialog';
 import { Item } from '@/components/ui/item';
 import { overlayLayer } from '@/components/ui/layers';
@@ -635,15 +635,15 @@ function Tile({
   // can send the control back into grid flow below the tile.
   const dots = versions.length > 1 && (
     <span className="absolute top-1 right-1 block">
-      <IconButton
-        label={`Show ${versions.length} versions of ${artifact.name}`}
+      <Button
+        aria-label={`Show ${versions.length} versions of ${artifact.name}`}
         variant="overlay"
-        density="default"
+        size="icon-roomy"
         aria-haspopup="menu"
         onClick={() => onVersions(artifact)}
       >
         <DotsIcon className="size-3" />
-      </IconButton>
+      </Button>
     </span>
   );
   return (
@@ -1248,7 +1248,7 @@ export function ArtifactsSheet({
             </div>
             {page.rest.length > 0 && (
               <LoadMore
-                label={`Load ${page.restLabel} of artifacts`}
+                aria-label={`Load ${page.restLabel} of artifacts`}
                 onClick={() => setPages((current) => current + 1)}
               >
                 Load {page.restLabel}

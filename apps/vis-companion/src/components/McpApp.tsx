@@ -13,8 +13,8 @@ import {
 import type { IterationAttachment } from '../lib/types';
 import { OverlayScreen } from './DocArtifact';
 import { FullScreenIcon } from './icons';
-import { TextButton } from '@/components/ui/button';
 import { Item } from '@/components/ui/item';
+import { Button } from '@/components/ui/button';
 
 /** The tallest that an inline view can make itself. */
 const INLINE_MAX_HEIGHT = 720;
@@ -131,8 +131,8 @@ export function McpAppFrame({
           <span className="min-w-0 flex-1 truncate font-mono text-ui text-muted" title={consent.text}>
             Send “{consent.text}”?
           </span>
-          <TextButton onClick={() => consent.decide(true)}>Send</TextButton>
-          <TextButton onClick={() => consent.decide(false)}>Deny</TextButton>
+          <Button variant="link" onClick={() => consent.decide(true)}>Send</Button>
+          <Button variant="link" onClick={() => consent.decide(false)}>Deny</Button>
         </div>
       )}
     </div>
@@ -211,9 +211,9 @@ export const McpAppAttachment = memo(function McpAppAttachment({
             <span className="min-w-0 flex-1 truncate font-mono text-meta text-footer-muted">
               {name} · {subtitle}
             </span>
-            <TextButton aria-label={`Open ${name} full screen`} onClick={() => setMode('fullscreen')}>
+            <Button variant="link" aria-label={`Open ${name} full screen`} onClick={() => setMode('fullscreen')}>
               <FullScreenIcon className="size-3.5" />
-            </TextButton>
+            </Button>
           </div>
           <McpAppFrame client={client} sid={sid} attachment={attachment} envelope={envelope} mode="inline" onMode={setMode} />
         </div>

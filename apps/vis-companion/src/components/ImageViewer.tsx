@@ -23,7 +23,7 @@ import {
   TrimIcon,
 } from './icons';
 import { useFileActions } from './Media';
-import { Button, IconButton } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { DialogHeader } from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/spinner';
 import { useGalleryStep, type GalleryPicture } from '../lib/gallery';
@@ -392,15 +392,16 @@ export function ImageViewer({
 
       {editable && drawing && (
         <div className="absolute right-[max(0.75rem,env(safe-area-inset-right))] top-1/2 z-20 flex -translate-y-1/2 items-center gap-1 sm:right-4">
-          <IconButton
+          <Button
+            size="icon"
             variant="overlay"
-            label={drawingToolsOpen ? 'Hide drawing tools' : 'Show drawing tools'}
+            aria-label={drawingToolsOpen ? 'Hide drawing tools' : 'Show drawing tools'}
             title={drawingToolsOpen ? 'Hide drawing tools' : 'Show drawing tools'}
             aria-expanded={drawingToolsOpen}
             onClick={() => setDrawingToolsOpen((open) => !open)}
           >
             <ChevronIcon back={!drawingToolsOpen} />
-          </IconButton>
+          </Button>
           {drawingToolsOpen && (
             <PenToolbar
               color={penColor}
@@ -483,30 +484,32 @@ export function ImageViewer({
             role="group"
             aria-label="Zoom controls"
           >
-            <IconButton
-              variant="secondary"
+            <Button
+              size="icon"
+              variant="outline"
               onClick={() => zoomBy(1 / 1.35)}
-              label="Zoom out"
+              aria-label="Zoom out"
               title="Zoom out"
             >
               <MinusIcon className="size-3" />
-            </IconButton>
+            </Button>
             <Button
-              variant="secondary"
+              variant="outline"
               className="min-w-14"
               onClick={reset}
               aria-label="Reset zoom"
             >
               <span ref={labelRef}>100%</span>
             </Button>
-            <IconButton
-              variant="secondary"
+            <Button
+              size="icon"
+              variant="outline"
               onClick={() => zoomBy(1.35)}
-              label="Zoom in"
+              aria-label="Zoom in"
               title="Zoom in"
             >
               <PlusIcon className="size-3" />
-            </IconButton>
+            </Button>
           </div>
 
           {gallery && (
@@ -516,9 +519,10 @@ export function ImageViewer({
           )}
 
           {editable ? (
-            <IconButton
-              variant={hasEdits ? 'primary' : 'secondary'}
-              label={
+            <Button
+              size="icon"
+              variant={hasEdits ? 'default' : 'outline'}
+              aria-label={
                 drawing || hasEdits
                   ? applyLabel === 'Save'
                     ? busy === 'apply'
@@ -553,24 +557,25 @@ export function ImageViewer({
               ) : (
                 <DrawIcon />
               )}
-            </IconButton>
+            </Button>
           ) : null}
 
           {editable ? (
-            <IconButton
-              variant="secondary"
-              label="Trim to view"
+            <Button
+              size="icon"
+              variant="outline"
+              aria-label="Trim to view"
               title="Trim to view"
               onClick={trimToView}
               disabled={drawing || busy !== null}
             >
               <TrimIcon />
-            </IconButton>
+            </Button>
           ) : null}
 
           {trimmed && (
             <Button
-              variant="secondary"
+              variant="outline"
               onClick={() => {
                 annotationRef.current?.clear();
                 dropTrim();
@@ -586,9 +591,10 @@ export function ImageViewer({
           )}
 
           <div className="ml-auto flex shrink-0 items-center gap-5 mouse:gap-2">
-            <IconButton
-              variant="secondary"
-              label="Copy image"
+            <Button
+              size="icon"
+              variant="outline"
+              aria-label="Copy image"
               title="Copy image"
               onClick={() =>
                 run('copy', 'Could not copy image', (blob) => copyImage(blob, shown.name))
@@ -596,7 +602,7 @@ export function ImageViewer({
               disabled={busy !== null}
             >
               <CopyIcon />
-            </IconButton>
+            </Button>
           </div>
         </div>
       </div>

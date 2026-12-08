@@ -195,7 +195,7 @@ export function ProviderRouterDialog({
               autoCapitalize="none"
               spellCheck={false}
               icon={<SearchIcon className="size-4" />}
-              action={query && <CloseButton label="Clear model search" onClick={() => setQuery('')} />}
+              action={query && <CloseButton aria-label="Clear model search" onClick={() => setQuery('')} />}
               aria-label="Search models"
               placeholder="Search models"
               value={query}

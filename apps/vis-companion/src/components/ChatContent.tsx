@@ -92,10 +92,7 @@ import { ReferenceAttachment } from './ReferenceAttachment';
 import { captionsFor, parseSubtitles, subtitleSegments } from '../lib/subtitles';
 import {
   Button,
-  IconButton,
   LoadMore,
-  MetaButton,
-  TextButton,
 } from '@/components/ui/button';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { CopyButton } from '@/components/ui/copy-button';
@@ -2734,7 +2731,7 @@ export const AttachmentRail = memo(function AttachmentRail({
       ))}
       {page.rest.length > 0 && (
         <LoadMore
-          label={`Load ${page.restLabel} of attachments`}
+          aria-label={`Load ${page.restLabel} of attachments`}
           onClick={() => setPages((current) => current + 1)}
         >
           Load {page.restLabel}
@@ -2771,14 +2768,14 @@ export const AttachmentRail = memo(function AttachmentRail({
                     className="flex min-w-0 items-center gap-2 font-mono text-chip text-footer-muted"
                   >
                     {opensArchive ? (
-                      <TextButton
-                        isToken
+                      <Button
+                        variant="link-token"
                         aria-label={`Open ${file.name}`}
                         className="flex-1"
                         onClick={() => artifactLinks.open(attachmentId)}
                       >
                         {label}
-                      </TextButton>
+                      </Button>
                     ) : (
                       <span className="min-w-0 flex-1 truncate">{label}</span>
                     )}
@@ -3174,8 +3171,8 @@ function DigestLiveControl({
       {/* A flex item drops a plain leading space, so the separator uses no-break spaces. */}
       <Text variant="tally">
         {'\u00a0·\u00a0'}
-        <TextButton
-          isTally
+        <Button
+          variant="link-tally"
           aria-label={
             view
               ? `Open running live view: ${view.title}`
@@ -3184,7 +3181,7 @@ function DigestLiveControl({
           onClick={() => setOpened(true)}
         >
           {count > 1 ? `${count} live` : 'live'}
-        </TextButton>
+        </Button>
       </Text>
       {opened && view && <LiveView views={[view]} client={client} sid={sid} onClose={close} />}
       {opened && !view && record && (
@@ -3929,13 +3926,14 @@ export function SpeechBlock({ text }: { text: string }) {
           data-speech-header
           className="flex min-h-12 items-center gap-2 pl-1 pr-2.5 mouse:min-h-9"
         >
-          <IconButton
-            label={speaking ? 'Pause' : 'Play'}
-            variant="quiet"
+          <Button
+            size="icon"
+            aria-label={speaking ? 'Pause' : 'Play'}
+            variant="ghost"
             onClick={() => (speaking ? stop() : play())}
           >
             {speaking ? <PauseIcon /> : <PlayIcon />}
-          </IconButton>
+          </Button>
           <AudioWaveform
             className="flex-1"
             peaks={track?.peaks ?? []}
@@ -4039,7 +4037,7 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
 
       {block.kind === 'auth' && manageProviders && (
         <div className="px-3 pb-3">
-          <Button variant="primary" density="compact" onClick={() => manageProviders(provider)}>
+          <Button variant="default" size="sm" onClick={() => manageProviders(provider)}>
             Sign in
           </Button>
         </div>
@@ -4625,8 +4623,8 @@ function cachedHistory(turn: TranscriptTurn, client?: GatewayClient, sid?: strin
 
 function EarlierStepsButton({ failed, onClick }: { failed: boolean; onClick: () => void }) {
   return (
-    <LoadMore label={failed ? 'Try loading earlier steps again' : 'Load earlier steps'}
-      tone={failed ? 'error' : undefined} onClick={onClick}>
+    <LoadMore aria-label={failed ? 'Try loading earlier steps again' : 'Load earlier steps'}
+      variant={failed ? 'destructive' : undefined} onClick={onClick}>
       {failed ? 'Try again' : 'Load earlier steps'}
     </LoadMore>
   );
@@ -4818,15 +4816,16 @@ export const AssistantMessage = memo(function AssistantMessage({
                 Number.isFinite(new Date(turn.created_at ?? startedAt ?? NaN).getTime())) && (
                 <span className="font-normal text-dialog-hint">{' / '}</span>
               )}
-              <MetaButton
-                isFlush
+              <Button
+                variant="meta"
+                size="inline"
                 onClick={onFork}
                 disabled={isForking}
                 aria-label="Fork from this turn"
               >
                 <ForkIcon className="size-3" aria-hidden />
                 {isForking ? 'Forking...' : 'Fork from this turn'}
-              </MetaButton>
+              </Button>
             </span>
           )}
         </div>
@@ -5085,9 +5084,9 @@ function StoredBytesCue({
   }
   return (
     <div className="flex min-h-11 w-full items-center px-2">
-      <TextButton onClick={() => void stored.load(attachment).catch(() => {})}>
+      <Button variant="link" onClick={() => void stored.load(attachment).catch(() => {})}>
         {state === 'failed' ? `Could not load the ${noun}. Try again` : `Load ${noun}`}
-      </TextButton>
+      </Button>
     </div>
   );
 }

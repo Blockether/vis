@@ -15,8 +15,8 @@ import {
 import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import { useEdgeBack } from '../../lib/edge-back';
-import { CloseButton } from './button';
 import { dialogHeaderVariants, dialogVariants } from './dialog-variants';
+import { CloseButton } from '@/components/ui/button';
 import { closeWith, overlayLayer, sessionLayer } from './layers';
 import { LIST_EDGE } from './text';
 import { CompactText } from './text-context';
@@ -149,7 +149,7 @@ export const DialogPaneHeader = forwardRef<HTMLElement, DialogPaneHeaderProps>(f
       )}
       <span className="flex-1" />
       {actions}
-      {onClose && closeLabel && <CloseButton label={closeLabel} onClick={onClose} />}
+      {onClose && closeLabel && <CloseButton aria-label={closeLabel} onClick={onClose} />}
     </header>
   );
 });
@@ -205,7 +205,7 @@ export const DialogHeader = forwardRef<HTMLElement, DialogHeaderProps>(function 
   ...props
 }, ref) {
   const close = onClose && closeLabel
-    ? <CloseButton isBand isLeading={isCloseLeading} label={closeLabel} onClick={onClose} />
+    ? <CloseButton size={isCloseLeading ? 'band-leading' : 'band'} aria-label={closeLabel} onClick={onClose} />
     : null;
   return (
     <header

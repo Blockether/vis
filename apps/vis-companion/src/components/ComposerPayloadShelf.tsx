@@ -7,7 +7,7 @@ import type { ComposerPaste } from '../lib/paste';
 import { MicIcon } from './icons';
 import { ExpandableImage } from './ImageViewer';
 import { ClipVideo } from './Media';
-import { CloseButton, TextButton } from '@/components/ui/button';
+import { CloseButton, Button } from '@/components/ui/button';
 
 export type ComposerPayloadCommands = {
   editPaste: (id: number) => void;
@@ -48,7 +48,7 @@ export function ComposerPayloadShelf({
                 <span className="min-w-0 flex-1 truncate text-dialog-hint">{comment.detail}</span>
               )}
               <CloseButton
-                label={`Remove comment on ${comment.label}`}
+                aria-label={`Remove comment on ${comment.label}`}
                 onMouseDown={keepKeyboard}
                 onClick={() => commands.removeComment?.(comment)}
               />
@@ -64,8 +64,8 @@ export function ComposerPayloadShelf({
               key={paste.id}
               className="inline-flex min-h-7 shrink-0 items-center overflow-hidden rounded-none bg-code font-mono text-chip"
             >
-              <TextButton
-                isToken
+              <Button
+                variant="link-token"
                 className="max-w-56 shrink"
                 onMouseDown={keepKeyboard}
                 onClick={() => commands.editPaste(paste.id)}
@@ -73,9 +73,9 @@ export function ComposerPayloadShelf({
                 title="Edit this paste"
               >
                 {paste.token}
-              </TextButton>
+              </Button>
               <CloseButton
-                label={`Remove pasted block ${paste.id}`}
+                aria-label={`Remove pasted block ${paste.id}`}
                 onMouseDown={keepKeyboard}
                 onClick={() => commands.removePaste(paste.id)}
               />
@@ -138,7 +138,7 @@ export function ComposerPayloadShelf({
                 </ExpandableImage>
               )}
               <CloseButton
-                label={`Remove ${attachment.filename}`}
+                aria-label={`Remove ${attachment.filename}`}
                 onMouseDown={keepKeyboard}
                 onClick={() => commands.removeAttachment(attachment.id)}
               />

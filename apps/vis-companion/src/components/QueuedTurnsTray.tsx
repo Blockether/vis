@@ -6,7 +6,7 @@ import { useCommands } from '../lib/commands';
 import type { QueuedTurn, QueuePausedInfo } from '../lib/types';
 import { MOTION_KEY, useListMotion } from '../lib/list-motion';
 import { ChevronIcon, PencilIcon, SendIcon, TrashIcon } from './icons';
-import { Button, IconButton, MetaButton } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 
 type QueuedTurnsTrayProps = {
   client: GatewayClient;
@@ -89,8 +89,8 @@ export function QueuedTurnsTray({
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
             {paused.held} held · {paused.reason.replace(/_/g, ' ')}
           </span>
-          <MetaButton
-            isPicker
+          <Button
+            variant="meta-picker"
             disabled={resuming}
             className="shrink-0 disabled:opacity-50"
             onClick={() => {
@@ -102,7 +102,7 @@ export function QueuedTurnsTray({
             }}
           >
             {resuming ? 'Continuing…' : 'Continue queue'}
-          </MetaButton>
+          </Button>
         </div>
       )}
 
@@ -115,8 +115,8 @@ export function QueuedTurnsTray({
             {/* User decision: one markable row has its own button, so this one starts at two. */}
             {markable.length > 1 && (
               <Button
-                variant="primary"
-                density="inline"
+                variant="default"
+                size="inline"
                 aria-label="Send all queued messages now"
                 title="Deliver every queued message into the running turn at its next step"
                 disabled={sendingAll || unmarked.length === 0}
@@ -150,26 +150,28 @@ export function QueuedTurnsTray({
                     {/* One narrow column at the row start: up above down. */}
                     {canMove && (
                       <div className="flex shrink-0 flex-col">
-                        <IconButton
-                          label={`Move up queued message ${index + 1}`}
+                        <Button
+                          size="icon"
+                          aria-label={`Move up queued message ${index + 1}`}
                           title="Move up"
-                          variant="quiet"
+                          variant="ghost"
                           className="h-5! w-7! after:content-none disabled:opacity-25"
                           disabled={moving || busyIds.size > 0 || index === 0}
                           onClick={() => onMove(item, index)}
                         >
                           <ChevronIcon open className="size-4 rotate-180" />
-                        </IconButton>
-                        <IconButton
-                          label={`Move down queued message ${index + 1}`}
+                        </Button>
+                        <Button
+                          size="icon"
+                          aria-label={`Move down queued message ${index + 1}`}
                           title="Move down"
-                          variant="quiet"
+                          variant="ghost"
                           className="h-5! w-7! after:content-none disabled:opacity-25"
                           disabled={moving || busyIds.size > 0 || index === queued.length - 1}
                           onClick={() => onMove(item, index + 2)}
                         >
                           <ChevronIcon open className="size-4" />
-                        </IconButton>
+                        </Button>
                       </div>
                     )}
                     {/* No row number: a person can move the rows, so the place is the order. */}
@@ -185,8 +187,9 @@ export function QueuedTurnsTray({
                     </div>
                     <div className="ml-auto flex shrink-0 items-center gap-2">
                       {/* The trash leads, far from Send: a slip must not remove a message. */}
-                      <IconButton
-                        label={`Remove queued message ${index + 1}`}
+                      <Button
+                        size="icon"
+                        aria-label={`Remove queued message ${index + 1}`}
                         title="Remove from the queue"
                         variant="remove"
                         disabled={actionsDisabled}
@@ -199,12 +202,13 @@ export function QueuedTurnsTray({
                         }}
                       >
                         <TrashIcon className="size-3.5" />
-                      </IconButton>
+                      </Button>
                       {/* User decision: edit in the composer, where a picture can join the text. */}
-                      <IconButton
-                        label={`Edit queued message ${index + 1}`}
+                      <Button
+                        size="icon"
+                        aria-label={`Edit queued message ${index + 1}`}
                         title="Edit in the composer"
-                        variant="quiet"
+                        variant="ghost"
                         disabled={actionsDisabled}
                         onClick={() => {
                           markBusy(item.turnId, true);
@@ -214,18 +218,19 @@ export function QueuedTurnsTray({
                         }}
                       >
                         <PencilIcon className="size-3.5" />
-                      </IconButton>
+                      </Button>
                       {/* Send sits at the row end, as in the composer, and far from the trash.
                           A command row keeps the empty place, so the columns do not move. */}
                       {sendNow ? (
-                        <IconButton
-                          label={
+                        <Button
+                          size="icon"
+                          aria-label={
                             isMarked
                               ? `Unsend queued message ${index + 1}`
                               : `Send queued message ${index + 1} now`
                           }
                           title={isMarked ? 'Keep for the turn end' : 'Send at the next step'}
-                          variant={isMarked ? 'primary' : 'secondary'}
+                          variant={isMarked ? 'default' : 'outline'}
                           className="-mr-1.5"
                           disabled={actionsDisabled}
                           onClick={() => {
@@ -238,7 +243,7 @@ export function QueuedTurnsTray({
                           }}
                         >
                           <SendIcon className="size-3.5" />
-                        </IconButton>
+                        </Button>
                       ) : (
                         running && <span aria-hidden="true" className="-mr-1.5 size-8 shrink-0 mouse:size-7" />
                       )}

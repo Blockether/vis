@@ -285,12 +285,12 @@ export function DraftEditor({
       )}
       <div className="diff-draft-actions flex flex-wrap items-center gap-2">
         <span className="diff-submit-hint">⌘/Ctrl Enter to save</span>
-        <Button type="button" variant="secondary" onClick={close}>
+        <Button type="button" variant="outline" onClick={close}>
           Cancel
         </Button>
         <Button
           type="submit"
-          variant="primary"
+          variant="default"
           disabled={isBusy || isWaiting || isTooLong || (submitLabel === 'Comment' && isBlank)}
         >
           {isConflict ? 'Retry save' : isRetryable(status) ? 'Retry' : submitLabel}
@@ -359,13 +359,13 @@ function ThreadBlock({ thread, nodeId, actions, title }: ThreadBlockProps) {
       ) : (
         canEdit && (
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="secondary" density="compact" onClick={() => setEditing(true)}>
+            <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
               {!isAdded ? 'Add to message' : isFinding ? 'Edit note' : 'Edit'}
             </Button>
             {isAdded && (
               <Button
-                variant="secondary"
-                density="compact"
+                variant="outline"
+                size="sm"
                 disabled={status === 'saving'}
                 onClick={() => void remove()}
               >

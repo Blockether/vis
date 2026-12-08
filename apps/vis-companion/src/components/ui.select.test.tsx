@@ -21,7 +21,7 @@ function BackendChoice() {
   return (
     <>
       <Select aria-label="Sample mode" value={value} onValueChange={setValue} options={choices} />
-      <Button variant="secondary">Continue</Button>
+      <Button variant="outline">Continue</Button>
     </>
   );
 }
@@ -313,7 +313,7 @@ function GroupFilter() {
         noneLabel="All groups"
         options={groupChoices}
       />
-      <Button variant="secondary">Continue</Button>
+      <Button variant="outline">Continue</Button>
     </>
   );
 }

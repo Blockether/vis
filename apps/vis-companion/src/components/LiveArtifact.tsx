@@ -24,9 +24,9 @@ import { liveRecordFromText, type LiveRecord } from '../lib/live-view';
 import { useStickyOverlay } from '../lib/sticky-overlay';
 import type { IterationAttachment } from '../lib/types';
 import { LiveViewPanel, RunDialog } from './LiveView';
-import { ExecutionAction } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import { Item } from '@/components/ui/item';
+import { Button } from '@/components/ui/button';
 
 /** Under this, the whole record is folded patch by patch — the honest replay. */
 export const LIVE_RECORD_FOLD_LIMIT = 1_000_000;
@@ -290,11 +290,11 @@ export const LiveRunRow = memo(function LiveRunRow({
   return (
     <>
       {embedded ? (
-        <ExecutionAction onClick={open} aria-label={`Open run ${name}`}>
+        <Button variant="execution" onClick={open} aria-label={`Open run ${name}`}>
           <Text variant="band-label">RUN</Text>
           <span className="min-w-0 flex-1 truncate">{name}</span>
           {sizeLabel && <span className="shrink-0 text-dialog-hint">{sizeLabel}</span>}
-        </ExecutionAction>
+        </Button>
       ) : (
         <Item onClick={open} title={name} aria-label={`Open run ${name}`}>
           <span className="shrink-0 border border-edge-strong px-1.5 text-chip text-accent-ink">

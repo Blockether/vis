@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { DateTimeField } from '../components/Calendar';
 import { Alert } from '@/components/ui/alert';
-import { Button, CloseButton, IconButton } from '@/components/ui/button';
+import { Button, CloseButton } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { ItemChoiceCell, ItemConfirm } from '@/components/ui/item';
@@ -131,14 +131,15 @@ function TriggerFields({
           )}
           {onRemove && (
             <span className="ml-auto grid w-9 shrink-0 place-items-center border-l border-edge mouse:w-8">
-              <IconButton
-                label={`Remove ${label.toLowerCase()}`}
+              <Button
+                size="icon"
+                aria-label={`Remove ${label.toLowerCase()}`}
                 variant="remove"
                 disabled={busy}
                 onClick={onRemove}
               >
                 <TrashIcon className="size-3.5" />
-              </IconButton>
+              </Button>
             </span>
           )}
         </div>
@@ -275,8 +276,9 @@ function TriggerFields({
                       onChange={(event) => update({ value: event.target.value })}
                     />
                   </span>
-                  <IconButton
-                    label={`Remove ${name.toLowerCase()}`}
+                  <Button
+                    size="icon"
+                    aria-label={`Remove ${name.toLowerCase()}`}
                     variant="remove"
                     disabled={busy}
                     onClick={() =>
@@ -284,14 +286,14 @@ function TriggerFields({
                     }
                   >
                     <TrashIcon className="size-3.5" />
-                  </IconButton>
+                  </Button>
                 </div>
               );
             })}
             {trigger.filters.length < FILTERS_MAX && (
               <Button
                 type="button"
-                variant="secondary"
+                variant="outline"
                 disabled={busy}
                 onClick={() => onChange({ filters: [...trigger.filters, NEW_FILTER] })}
               >
@@ -330,8 +332,8 @@ function ReviewRow({
       </div>
       <Button
         type="button"
-        variant="secondary"
-        density="inline"
+        variant="outline"
+        size="inline"
         aria-label={`Change ${label.toLowerCase()}`}
         disabled={busy}
         onClick={onChange}
@@ -429,7 +431,7 @@ export function AutomationForm({
     >
       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-edge-strong px-3 py-2">
         <h2 className="min-w-0 break-words font-mono text-body font-semibold text-white">{title}</h2>
-        <CloseButton label="Cancel" disabled={busy} onClick={cancel} />
+        <CloseButton aria-label="Cancel" disabled={busy} onClick={cancel} />
       </div>
       <ol
         aria-label="Steps"
@@ -510,7 +512,7 @@ export function AutomationForm({
             {draft.triggers.length < TRIGGERS_MAX && (
               <Button
                 type="button"
-                variant="secondary"
+                variant="outline"
                 disabled={busy}
                 onClick={() =>
                   change({
@@ -686,7 +688,7 @@ export function AutomationForm({
           ) : (
             <Button
               type="button"
-              variant="danger"
+              variant="destructive"
               className="w-full"
               disabled={busy}
               onClick={() => setIsDeleteAsked(true)}
@@ -711,7 +713,7 @@ export function AutomationForm({
             className="flex shrink-0 items-center gap-3 border-t border-edge-strong p-3"
           >
             {at > 0 && (
-              <Button type="button" variant="secondary" disabled={busy} onClick={() => go(at - 1)}>
+              <Button type="button" variant="outline" disabled={busy} onClick={() => go(at - 1)}>
                 Back
               </Button>
             )}

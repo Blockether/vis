@@ -17,7 +17,7 @@ import {
   type Stroke,
 } from '../lib/annotate';
 import { ClearIcon, UndoIcon } from './icons';
-import { IconButton } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 
 /**
  * A transparent sheet you can draw on, and the tools that drive it.
@@ -286,26 +286,28 @@ export function PenToolbar({
           />
         </button>
       ))}
-      <IconButton
-        variant="secondary"
-        label="Undo"
+      <Button
+        size="icon"
+        variant="outline"
+        aria-label="Undo"
         title="Undo"
         onClick={onUndo}
         disabled={!strokeCount}
         className="my-1.5 mouse:my-0"
       >
         <UndoIcon />
-      </IconButton>
-      <IconButton
-        variant="secondary"
-        label="Clear"
+      </Button>
+      <Button
+        size="icon"
+        variant="outline"
+        aria-label="Clear"
         title="Clear"
         onClick={onClear}
         disabled={!strokeCount}
         className="my-1.5 mouse:my-0"
       >
         <ClearIcon />
-      </IconButton>
+      </Button>
     </div>
   );
 }

@@ -22,7 +22,7 @@ import { PdfReader } from './PdfArtifact';
 import { TextFrame } from './TextArtifact';
 import { ChevronIcon } from './icons';
 import { useFileActions } from './Media';
-import { BandButton } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { DialogHeader } from '@/components/ui/dialog';
 import { Item } from '@/components/ui/item';
 import { overlayLayer } from '@/components/ui/layers';
@@ -555,14 +555,15 @@ export const DocOverlay = memo(function DocOverlay({
   const shownLabel = shown ? attachmentBytes(shown.size) : sizeLabel;
   const versionCell =
     cuts.length > 1 ? (
-      <BandButton
+      <Button
+        variant="band"
         onClick={() => setHistory((open) => !open)}
         aria-expanded={isHistory}
         aria-label={`Versions of ${name}`}
         title={`Versions of ${name}`}
       >
         v{shown?.version ?? 1} of {cuts.length}
-      </BandButton>
+      </Button>
     ) : null;
   // The shown cut's original bytes, so a document read in the session leaves the
   // app exactly as one opened from the artifacts sheet does.

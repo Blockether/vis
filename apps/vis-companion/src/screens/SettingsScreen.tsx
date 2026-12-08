@@ -24,8 +24,8 @@ import { MinusIcon, PlusIcon, SearchIcon } from '../components/icons';
 import { ZenPictureChoice } from '../components/ZenPictures';
 import { AUTO_THEME_PREF, THEMES } from '../lib/themes.generated';
 import { Alert } from '@/components/ui/alert';
-import { CloseButton, IconButton } from '@/components/ui/button';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
+import { CloseButton, Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ItemChoiceCell } from '@/components/ui/item';
 import { Switch } from '@/components/ui/switch';
@@ -376,7 +376,7 @@ export function SettingsDialog({
             ref={searchInput}
             type="search"
             icon={<SearchIcon className="size-4" />}
-            action={search && <CloseButton label="Clear settings search" onClick={clearSearch} />}
+            action={search && <CloseButton aria-label="Clear settings search" onClick={clearSearch} />}
             aria-label="Search settings"
             placeholder="Search settings"
             value={search}
@@ -404,15 +404,16 @@ export function SettingsDialog({
             context={openMachine}
             action={
               /* Like Providers, the band uses one +/− toggle on the disclosure rail. */
-              <IconButton
-                variant="quiet"
+              <Button
+                size="icon"
+                variant="ghost"
                 align="trailing"
-                label={isAdding ? 'Cancel adding a machine' : 'Add a machine'}
+                aria-label={isAdding ? 'Cancel adding a machine' : 'Add a machine'}
                 aria-expanded={isAdding}
                 onClick={() => setIsAdding((open) => !open)}
               >
                 {isAdding ? <MinusIcon className="size-4" /> : <PlusIcon className="size-4" />}
-              </IconButton>
+              </Button>
             }
           >
             {/* THE COG'S FIRST ANSWER IS THE FLEET. Reported over the machines screen:

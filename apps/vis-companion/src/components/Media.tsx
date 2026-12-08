@@ -49,8 +49,8 @@ import {
   PlayIcon,
   ShareIcon,
 } from './icons';
-import { BandButton, IconButton } from '@/components/ui/button';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
+import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { PROSE } from '@/components/ui/text';
 
@@ -208,16 +208,17 @@ export function MediaShareButton({
       </span>
       {/* The glyph sits on the name's inset, and its touch reach stays off the
           clip's own controls above the caption. */}
-      <IconButton
-        variant="quiet"
-        label={`${verb} ${name}`}
+      <Button
+        size="icon"
+        variant="ghost"
+        aria-label={`${verb} ${name}`}
         title={`${verb} ${name}`}
         disabled={busy}
         className="-my-1 -mr-2 after:top-0"
         onClick={() => void share()}
       >
         {verb === 'Share' ? <ShareIcon /> : verb.startsWith('Show in') ? <ArrowOutIcon /> : <DownloadIcon />}
-      </IconButton>
+      </Button>
     </>
   );
 }
@@ -331,19 +332,19 @@ export function useFileActions(source: ArtifactShareSource | null): {
           : `${verb.replace(/…$/u, '')}…`
         : verb;
     return (
-      <BandButton
+      <Button
         key={verb}
-        isPrimary={isPrimary && !isFailed}
+        variant={isPrimary && !isFailed ? 'band-primary' : 'band'}
         disabled={isBusy}
         aria-busy={isPressed && isBusy}
-        className={`${isPrimary ? 'sm:min-w-32' : ''} ${isFailed ? 'bg-warn-surface text-answer-foreground' : ''}`}
+        className={`${isPrimary ? 'sm:min-w-32' : ''} ${isFailed ? 'bg-warn-surface' : ''}`}
         onClick={() => run(verb)}
       >
         <span className="flex items-center gap-2">
           {isFailed ? <CircleXIcon /> : verbIcon(verb)}
           <span className="max-sm:sr-only">{text}</span>
         </span>
-      </BandButton>
+      </Button>
     );
   });
   const notice = (
@@ -595,15 +596,16 @@ function RecordingPlayButton({
   isPlaying: boolean;
 }) {
   return (
-    <IconButton
+    <Button
+      size="icon"
       onClick={onClick}
-      variant="primary"
+      variant="default"
       disabled={isLoading || isDisabled}
       aria-busy={isLoading}
-      label={isLoading ? 'Loading recording' : hasError ? 'Retry playback' : isPlaying ? 'Pause' : 'Play'}
+      aria-label={isLoading ? 'Loading recording' : hasError ? 'Retry playback' : isPlaying ? 'Pause' : 'Play'}
     >
-      {isLoading ? <Spinner tone="accent" /> : isPlaying ? <PauseIcon className="size-3.5" /> : <PlayIcon className="size-3.5" />}
-    </IconButton>
+      {isLoading ? <Spinner variant="accent" /> : isPlaying ? <PauseIcon className="size-3.5" /> : <PlayIcon className="size-3.5" />}
+    </Button>
   );
 }
 

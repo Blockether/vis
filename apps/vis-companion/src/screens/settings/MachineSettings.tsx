@@ -38,8 +38,8 @@ import {
   TrashIcon,
 } from '../../components/icons';
 import { Alert } from '@/components/ui/alert';
-import { Button, IconButton, MetaButton } from '@/components/ui/button';
 import { CollapsibleContent } from '@/components/ui/collapsible';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ItemConfirm, Item } from '@/components/ui/item';
 import { Select } from '@/components/ui/select';
@@ -115,7 +115,7 @@ export function StringSetting({
     <div className={`flex min-w-0 flex-wrap items-center gap-2 ${multiline ? '' : 'col-span-2 justify-end'}`}>
       <Button
         type="submit"
-        density="panel"
+        size="panel"
         disabled={busy || !canSave}
         aria-busy={busy}
       >
@@ -124,8 +124,8 @@ export function StringSetting({
       {changed && (
         <Button
           type="button"
-          variant="secondary"
-          density="panel"
+          variant="outline"
+          size="panel"
           disabled={busy}
           onClick={() => setDraft(saved)}
         >
@@ -263,8 +263,8 @@ export function SecretSetting({
           <Button
             ref={action}
             type="button"
-            variant="secondary"
-            density="panel"
+            variant="outline"
+            size="panel"
             disabled={busy || disabled}
             onClick={() => setIsEditing(true)}
           >
@@ -275,8 +275,8 @@ export function SecretSetting({
           <Button
             ref={remove}
             type="button"
-            variant="secondary"
-            density="panel"
+            variant="outline"
+            size="panel"
             disabled={busy || disabled}
             onClick={() => setIsRemoveAsked(true)}
           >
@@ -321,10 +321,10 @@ export function SecretSetting({
             />
           </div>
           <div className="flex items-center gap-2">
-            <Button type="submit" density="panel" disabled={busy || disabled || !draft.trim()} aria-busy={busy}>
+            <Button type="submit" size="panel" disabled={busy || disabled || !draft.trim()} aria-busy={busy}>
               {busy ? 'Saving…' : 'Save'}
             </Button>
-            <Button type="button" variant="secondary" density="panel" disabled={busy} onClick={close}>
+            <Button type="button" variant="outline" size="panel" disabled={busy} onClick={close}>
               Cancel
             </Button>
           </div>
@@ -441,14 +441,14 @@ export function ValueSetting({
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Button
             type="submit"
-            density="panel"
+            size="panel"
             disabled={busy || error !== undefined}
             aria-busy={busy}
           >
             {busy ? 'Saving…' : 'Save'}
           </Button>
           {changed && (
-            <Button type="button" variant="secondary" density="panel" disabled={busy} onClick={cancel}>
+            <Button type="button" variant="outline" size="panel" disabled={busy} onClick={cancel}>
               Cancel
             </Button>
           )}
@@ -573,7 +573,7 @@ export function SettingRow({ toggle, busy, head, error, onToggle, onPick, onInhe
         )}
         {toggle.decided_in && onOpenSettings && (
           <div className="flex justify-end px-3 pb-2 sm:px-4">
-            <Button variant="secondary" density="panel" onClick={() => onOpenSettings(toggle.decided_in!)}>
+            <Button variant="outline" size="panel" onClick={() => onOpenSettings(toggle.decided_in!)}>
               Open {scopeTitle(toggle.decided_in.scope)} settings
             </Button>
           </div>
@@ -582,7 +582,7 @@ export function SettingRow({ toggle, busy, head, error, onToggle, onPick, onInhe
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2 sm:px-4">
             <Text variant="description">Set here</Text>
             {/* A secret row removes its own value with a confirmed Remove instead. */}
-            {!isSecret && <Button variant="secondary" density="panel" disabled={busy || (lock !== null && toggle.inheritance !== 'restrict')} onClick={onInherit}>Use inherited value</Button>}
+            {!isSecret && <Button variant="outline" size="panel" disabled={busy || (lock !== null && toggle.inheritance !== 'restrict')} onClick={onInherit}>Use inherited value</Button>}
           </div>
         )}
       </div>
@@ -890,9 +890,9 @@ export function MachineSettings({
         <SettingsPanel title="Settings">
           <div className="flex flex-col items-center gap-2 px-4 py-4 text-center">
             <Text as="p" variant="description">Machine unreachable</Text>
-            <MetaButton isPicker onClick={() => void load()}>
+            <Button variant="meta-picker" onClick={() => void load()}>
               Retry
-            </MetaButton>
+            </Button>
           </div>
         </SettingsPanel>
       ) : failure === 'unauthorized' ? (
@@ -902,9 +902,9 @@ export function MachineSettings({
             <Text as="p" variant="description" className="max-w-sm">
               Run <code className="text-accent-ink">vis-agent gateway pair</code> on this machine. Paste the new link.
             </Text>
-            <MetaButton isPicker onClick={() => void load()}>
+            <Button variant="meta-picker" onClick={() => void load()}>
               Retry
-            </MetaButton>
+            </Button>
           </div>
         </SettingsPanel>
       ) : groups === null ? (
@@ -1523,7 +1523,7 @@ export function McpServersPanel({
         </Alert>
       )}
       <div className="flex flex-wrap justify-end gap-2 border-t border-edge-strong pt-2">
-        <Button variant="secondary" disabled={busy !== null} onClick={() => closeForm()}>
+        <Button variant="outline" disabled={busy !== null} onClick={() => closeForm()}>
           Cancel
         </Button>
         <Button disabled={busy !== null} onClick={() => void validateAndSave()}>
@@ -1540,15 +1540,16 @@ export function McpServersPanel({
       headingLevel={isScoped ? 3 : 4}
       action={
         showForm ? null : (
-          <IconButton
-            variant="quiet"
+          <Button
+            size="icon"
+            variant="ghost"
             align="trailing"
-            label="Add an MCP server"
+            aria-label="Add an MCP server"
             title="Add an MCP server"
             onClick={() => openForm(null)}
           >
             <PlusIcon className="size-4" />
-          </IconButton>
+          </Button>
         )
       }
     >
@@ -1680,14 +1681,15 @@ export function McpServersPanel({
                 trailing={
                   needsSignIn && (
                     <span className="flex items-center pe-3 sm:pe-4">
-                      <MetaButton
-                        density="compact"
+                      <Button
+                        variant="meta"
+                        size="sm"
                         aria-label={`Sign in to ${server.name}`}
                         disabled={!idle}
                         onClick={() => void rowActions.authorize(server)}
                       >
                         Sign in
-                      </MetaButton>
+                      </Button>
                     </span>
                   )
                 }

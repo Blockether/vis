@@ -316,12 +316,12 @@ export function QrScannerView({
           </p>
         )}
         <div className="flex gap-2">
-          <Button variant="secondary" className="flex-1" onClick={onCancel}>
+          <Button variant="outline" className="flex-1" onClick={onCancel}>
             Cancel
           </Button>
           {canTakePhoto && (
             <Button
-              variant="secondary"
+              variant="outline"
               className="flex-1"
               onClick={onPhoto}
               disabled={phase === 'busy'}

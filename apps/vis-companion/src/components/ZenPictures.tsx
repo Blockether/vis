@@ -6,7 +6,7 @@ import {
   type ZenSide,
 } from '../lib/transcript-display';
 import { ImageIcon, TrashIcon } from './icons';
-import { Button, IconButton } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 
 /**
@@ -55,12 +55,13 @@ function ZenPictureSide({
           <ImageIcon className="size-4 text-dialog-hint" />
         )}
       </div>
-      <Button variant="secondary" density="compact" onClick={() => input.current?.click()}>
+      <Button variant="outline" size="sm" onClick={() => input.current?.click()}>
         {picture ? `Change ${side}` : `Choose ${side}`}
       </Button>
       {picture && (
-        <IconButton
-          label={`Remove the ${side} Zen picture`}
+        <Button
+          size="icon"
+          aria-label={`Remove the ${side} Zen picture`}
           variant="remove"
           onClick={() => {
             setZenPicture(side, null);
@@ -68,7 +69,7 @@ function ZenPictureSide({
           }}
         >
           <TrashIcon className="size-3.5" />
-        </IconButton>
+        </Button>
       )}
       <input
         ref={input}

@@ -2513,10 +2513,10 @@ function SearchPageEnd({ isPaging, hasFailed, onReach }: {
   return (
     <div className="px-3 pb-3 sm:px-4">
       <div ref={markRef} aria-hidden="true" className="h-px" />
-      {isPaging && <LoadMore label="Loading more results">Loading more results…</LoadMore>}
+      {isPaging && <LoadMore aria-label="Loading more results">Loading more results…</LoadMore>}
       {hasFailed && (
         <>
-          <LoadMore label="Try loading more results again" tone="error" onClick={onReach}>
+          <LoadMore aria-label="Try loading more results again" variant="destructive" onClick={onReach}>
             Try again
           </LoadMore>
           <Text as="p" variant="description" ink="inherit" role="status" className="mt-1 text-center text-err">

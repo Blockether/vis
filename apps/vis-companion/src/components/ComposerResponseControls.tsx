@@ -6,7 +6,7 @@ import { useCommands } from '../lib/commands';
 import { keepKeyboard } from '../lib/keyboard';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
-import { MetaButton } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 
 type CycleControl = {
   label: string;
@@ -76,9 +76,9 @@ function ReasoningChoice({ control }: { control: ChoiceControl }) {
 
   return (
     <>
-      <MetaButton
-        isPicker
-        density="compact"
+      <Button
+        variant="meta-picker"
+        size="sm"
         className="shrink-0"
         data-command-anchor={anchor}
         onMouseDown={keepKeyboard}
@@ -100,7 +100,7 @@ function ReasoningChoice({ control }: { control: ChoiceControl }) {
         >
           {control.value}
         </span>
-      </MetaButton>
+      </Button>
       {menu && (
         <DropdownMenu open onOpenChange={close}><DropdownMenuContent label={control.label} at={menu}>
           {control.choices.map((choice) => (
@@ -124,8 +124,9 @@ function ReasoningChoice({ control }: { control: ChoiceControl }) {
 function ReasoningCycle({ control }: { control: CycleControl }) {
   useCommands({ 'pick-reasoning': !control.busy && control.cycle });
   return (
-    <MetaButton
-      density="compact"
+    <Button
+      variant="meta"
+      size="sm"
       className="shrink-0"
       onMouseDown={keepKeyboard}
       onClick={() => void control.cycle()}
@@ -142,7 +143,7 @@ function ReasoningCycle({ control }: { control: CycleControl }) {
       >
         {control.value}
       </span>
-    </MetaButton>
+    </Button>
   );
 }
 
@@ -163,16 +164,16 @@ export function ComposerResponseControls({
   });
   return (
     <div data-composer-controls className="flex w-full items-center gap-2 pt-1 mouse:gap-3 mouse:pt-0.5">
-      <MetaButton
-        isPicker
-        density="compact"
+      <Button
+        variant="meta-picker"
+        size="sm"
         className="min-w-0 shrink"
         onClick={controls.model.choose}
         aria-label="Change provider and model"
         title={controls.model.title}
       >
         <span className="truncate">{controls.model.value}</span>
-      </MetaButton>
+      </Button>
 
       {controls.reasoning && (
         <>
@@ -186,8 +187,9 @@ export function ComposerResponseControls({
 
       {controls.verbosity && (
         <>
-          <MetaButton
-            density="compact"
+          <Button
+            variant="meta"
+            size="sm"
             className="shrink-0"
             onMouseDown={keepKeyboard}
             onClick={() => void controls.verbosity?.cycle()}
@@ -199,14 +201,15 @@ export function ComposerResponseControls({
           >
             <VerbosityIcon className="size-3" />
             {controls.verbosity.value}
-          </MetaButton>
+          </Button>
         </>
       )}
 
       {controls.thinking && (
         <>
-          <MetaButton
-            density="compact"
+          <Button
+            variant="meta"
+            size="sm"
             className="shrink-0"
             onMouseDown={keepKeyboard}
             onClick={() => void controls.thinking?.toggle()}
@@ -218,14 +221,15 @@ export function ComposerResponseControls({
           >
             <ThinkingIcon className="size-3" />
             {controls.thinking.enabled ? 'summarized' : 'omitted'}
-          </MetaButton>
+          </Button>
         </>
       )}
 
       {controls.speed && (
         <>
-          <MetaButton
-            density="compact"
+          <Button
+            variant="meta"
+            size="sm"
             className="shrink-0"
             onMouseDown={keepKeyboard}
             onClick={() => void controls.speed?.cycle()}
@@ -237,7 +241,7 @@ export function ComposerResponseControls({
           >
             <FastIcon className="size-3" />
             {controls.speed.value}
-          </MetaButton>
+          </Button>
         </>
       )}
 

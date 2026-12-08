@@ -1,14 +1,18 @@
-import viewSchema from '../../../../../contract/schema/view.json';
+import type { VariantProps } from 'class-variance-authority';
+import { forwardRef, type HTMLAttributes } from 'react';
 
-/** Shared frame vocabulary; the app and terminal use the same cadence. */
+import type { LiveSpinnerVariant } from '@/lib/live-view';
+import { cn } from '@/lib/utils';
+import viewSchema from '../../../../../contract/schema/view.json';
+import { spinnerVariants } from './spinner-variants';
+
+// Use the same frames and cadence as the terminal client.
 const SPINNER_FRAMES: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
   viewSchema.$defs.spinner_variant.oneOf.map((variant) => [variant.const, variant['x-vis-frames']]),
 );
 
-// One LITERAL class per frame: Tailwind scans source text, so a computed
-// `[animation-delay:-${i}00ms]` would never be emitted. The delay is negative
-// so every frame is already mid-cycle on the first paint — a positive delay
-// would show all ten glyphs stacked until their turn came round.
+// Tailwind needs a literal class for each delay. Negative delays start each
+// frame mid-cycle so the first paint shows one glyph.
 const SPINNER_DELAYS = [
   '[animation-delay:-1000ms]',
   '[animation-delay:-900ms]',
@@ -22,37 +26,21 @@ const SPINNER_DELAYS = [
   '[animation-delay:-100ms]',
 ];
 
-/**
- * The waiting spinner: ten frames stacked in one grid cell, cross-faded by the
- * `spinner-frame` keyframe (see `index.css`).
- *
- * It carries NO timer. The JS version this replaces re-rendered ten times a
- * second and, through the `absolute inset-0` shell, forced a whole-document
- * relayout on every frame — about a fifth of the WebKit main thread on an
- * otherwise idle iOS screen. Here the box is fixed and only `opacity` moves.
- */
-export function Spinner({
-  tone = 'inherit',
-  variant = 'braille',
-  className = '',
-}: {
-  /**
-   * `accent` is the app's waiting ink: a spinner that reports work in the amber
-   * the rest of the screen uses for it. `inherit` takes the ink of the line it
-   * rides, which is what a spinner inside a sentence wants.
-   */
-  tone?: 'inherit' | 'accent';
-  variant?: 'braille' | 'dots' | 'line' | 'pulse';
-  /** Placement only; the frames' own face is fixed. */
-  className?: string;
-}) {
-  const ink = tone === 'accent' ? 'text-accent-ink' : '';
+type SpinnerProps = HTMLAttributes<HTMLSpanElement> & VariantProps<typeof spinnerVariants> & {
+  pattern?: LiveSpinnerVariant;
+};
+
+/** Stack the frames in a fixed cell. CSS changes opacity without a timer or layout updates. */
+export const Spinner = forwardRef<HTMLSpanElement, SpinnerProps>(function Spinner(
+  { variant, pattern = 'braille', className, ...props },
+  ref,
+) {
   return (
-    <span aria-hidden="true" className={`inline-grid ${ink} ${className}`}>
-      {SPINNER_FRAMES[variant].map((frame, index) => (
+    <span ref={ref} data-slot="spinner" aria-hidden="true" className={cn(spinnerVariants({ variant }), className)} {...props}>
+      {SPINNER_FRAMES[pattern].map((frame, index) => (
         <span
           key={index}
-          className={`col-start-1 row-start-1 animate-spinner-frame opacity-0 motion-reduce:hidden ${SPINNER_DELAYS[index]}`}
+          className={cn('col-start-1 row-start-1 animate-spinner-frame opacity-0 motion-reduce:hidden', SPINNER_DELAYS[index])}
         >
           {frame}
         </span>
@@ -60,4 +48,5 @@ export function Spinner({
       <span className="col-start-1 row-start-1 hidden motion-reduce:block">●</span>
     </span>
   );
-}
+});
+Spinner.displayName = 'Spinner';

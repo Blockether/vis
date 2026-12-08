@@ -105,8 +105,8 @@ export function ProviderLimitReset({
             aria-haspopup="dialog"
             aria-expanded={!!confirmAccount}
             className="shrink-0"
-            density="compact"
-            variant="secondary"
+            size="sm"
+            variant="outline"
             disabled={!canReset || isChecking || busy}
             onClick={() => {
               setNotice(null);
@@ -145,8 +145,8 @@ export function ProviderLimitReset({
               <div className="flex flex-wrap justify-end gap-2">
                 <Button
                   ref={dismissButton}
-                  density="compact"
-                  variant="secondary"
+                  size="sm"
+                  variant="outline"
                   autoFocus
                   disabled={busy}
                   onClick={dismiss}
@@ -155,7 +155,7 @@ export function ProviderLimitReset({
                 </Button>
                 {!notice && (
                   <Button
-                    density="compact"
+                    size="sm"
                     disabled={busy || isChecking || !canReset || accountChanged}
                     onClick={() => void consume()}
                   >

@@ -23,7 +23,7 @@ import {
   SettingsIcon,
   ZenIcon,
 } from './icons';
-import { IconButton, SidebarToggle } from '@/components/ui/button';
+import { Button, SidebarToggle } from '@/components/ui/button';
 import { BAND_EDGE_CLASS } from '@/components/ui/classes';
 
 const GOAL_STATUS = Object.fromEntries(
@@ -270,7 +270,7 @@ export function SessionHeader({
       {/* A subagent session has one way back, to its parent, so a phone shows no way to the list.
           On a desk the edge column holds the list toggle, and the parent mark follows it. */}
       {!isDesk && !backToParent && <BackButton label="Back to sessions" onClick={commands.back} />}
-      {isDesk && sidebar && <SidebarToggle isShown={sidebar.isShown} onClick={sidebar.onToggle} />}
+      {isDesk && sidebar && <SidebarToggle open={sidebar.isShown} onOpenChange={sidebar.onToggle} />}
       {backToParent && <ParentMark onClick={backToParent} />}
       <div className={`min-w-0 flex-1 self-center ${backToParent ? '' : 'pl-4'} pr-4 py-1.5 mouse:py-1`}>
         {/* The title is the sentence the screen is about. It stays one step above
@@ -316,21 +316,23 @@ export function SessionHeader({
       </div>
       <div className="flex min-w-0 shrink items-center gap-2 self-center pl-1 pr-[max(1rem,env(safe-area-inset-right))]">
         {panel && (
-          <IconButton
-            label={panel.isOpen ? 'Hide live views' : 'Show live views'}
-            variant={panel.isOpen ? 'primary' : 'quiet'}
+          <Button
+            size="icon"
+            aria-label={panel.isOpen ? 'Hide live views' : 'Show live views'}
+            variant={panel.isOpen ? 'default' : 'ghost'}
             aria-pressed={panel.isOpen}
             onClick={panel.onToggle}
           >
             <LivePanelIcon className="size-3.5" />
-          </IconButton>
+          </Button>
         )}
         {/* The kebab takes back its empty face as the app bar's last mark does, so
             both trailing glyphs stand in one column on the same inset. */}
-        <IconButton
+        <Button
+          size="icon"
           ref={kebab}
-          label={menuLabel}
-          variant="quiet"
+          aria-label={menuLabel}
+          variant="ghost"
           className="-mr-2 mouse:-mr-1.5"
           aria-haspopup="dialog"
           aria-expanded={menu !== null}
@@ -339,7 +341,7 @@ export function SessionHeader({
           }
         >
           <DotsIcon className="size-3.5" />
-        </IconButton>
+        </Button>
       </div>
       {menu && (
         <DropdownMenu open onOpenChange={closeMenu}><DropdownMenuContent label="Session actions" at={menu}>

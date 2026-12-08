@@ -5,7 +5,7 @@ import { useCommands } from '../lib/commands';
 import { keepKeyboard } from '../lib/keyboard';
 import { CameraIcon, ClipIcon, ImageIcon, PlusIcon } from './icons';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
-import { ComposerButton } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 
 export type ComposerAttachmentSource = 'camera' | 'media' | 'files';
 
@@ -103,7 +103,8 @@ export function ComposerAttachmentPicker({
           </>
         )}
 
-        <ComposerButton
+        <Button
+          variant="composer"
           onMouseDown={keepKeyboard}
           onClick={() => {
             if (isNative) {
@@ -115,13 +116,13 @@ export function ComposerAttachmentPicker({
           disabled={disabled}
           aria-haspopup={isNative ? 'menu' : undefined}
           aria-expanded={isNative ? menuOpen : undefined}
-          label={label}
+          aria-label={label}
           title={label}
         >
           <PlusIcon
             className={`size-3.5 transition-transform duration-150 motion-reduce:transition-none ${menuOpen ? 'rotate-45' : ''}`}
           />
-        </ComposerButton>
+        </Button>
       </div>
     </>
   );

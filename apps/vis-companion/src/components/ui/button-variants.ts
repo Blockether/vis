@@ -1,0 +1,191 @@
+import { cva, type VariantProps } from 'class-variance-authority';
+
+import { BAND_EDGE_CLASS, iconControlClass } from './classes';
+
+const textFaces = ['default', 'outline', 'ghost', 'destructive', 'remove', 'overlay'] as const;
+const textSizes = ['default', 'sm', 'panel', 'inline'] as const;
+const iconSizes = ['icon', 'icon-roomy', 'icon-band'] as const;
+const composerVariants = ['composer', 'composer-recording', 'composer-send', 'composer-stop'] as const;
+
+const dimmed = 'disabled:border-edge disabled:bg-panel-2 disabled:text-muted';
+// Extend the box inside the 1px border to a 44px touch target.
+const textReach =
+  'relative after:absolute after:inset-x-0 after:-top-[7px] after:-bottom-[7px] after:content-[""] mouse:after:content-none';
+const textBox =
+  'rounded-none border py-0.5 font-bold transition-[background-color,border-color,color,opacity,transform,translate,scale,rotate] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-100 motion-reduce:transition-none';
+const colorTransition = 'transition-colors duration-150 motion-reduce:transition-none';
+const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60';
+const iconBox =
+  'grid size-8 shrink-0 place-items-center self-center after:absolute after:-inset-1.5 after:content-[""] mouse:after:content-none';
+const metaBox =
+  'relative inline-flex min-h-8 min-w-11 items-center gap-1 py-1 text-left font-mono text-meta font-semibold uppercase tracking-normal after:absolute after:inset-x-0 after:-top-1.5 after:-bottom-1.5 after:content-[""] enabled:hover:text-accent-ink focus-visible:text-accent-ink focus-visible:outline-none mouse:min-h-7 mouse:min-w-7 mouse:after:content-none';
+const linkBox = 'min-w-0 text-left font-mono focus-visible:outline-none disabled:cursor-not-allowed';
+const proseLink = 'px-1 text-dialog-foreground enabled:hover:text-accent-ink focus-visible:bg-hover';
+const inlineLink =
+  'relative select-none whitespace-nowrap after:absolute after:inset-x-0 after:-inset-y-3.5 after:content-[""] enabled:hover:underline focus-visible:underline mouse:after:content-none';
+const bandBox =
+  'grid shrink-0 place-items-center self-stretch whitespace-nowrap font-mono text-meta font-bold focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60 sm:text-ui mouse:text-meta';
+
+// Button and IconButton: primary → default, secondary → outline, quiet → ghost,
+// danger → destructive. Remove and overlay keep their names.
+// TextButton → link (token, band and tally have their own variants).
+// MetaButton → meta or meta-picker. ComposerButton tones → composer and composer-*.
+// SurfaceButton → surface. BandButton → band or band-primary. IconLink → external-link.
+// ExecutionAction → execution. CloseButton, SidebarToggle and LoadMore use their own faces.
+// Text and meta compact → sm. Icon compact → icon, default → icon-roomy, band → icon-band.
+export const buttonVariants = cva('', {
+  variants: {
+    variant: {
+      default: '',
+      outline: '',
+      ghost: '',
+      destructive: '',
+      remove: '',
+      overlay: '',
+      meta: 'text-dialog-hint',
+      'meta-picker':
+        'text-dialog-hint-key underline decoration-dialog-edge decoration-1 underline-offset-4 enabled:hover:decoration-accent',
+      link: proseLink,
+      'link-token': [proseLink, 'truncate underline decoration-dotted underline-offset-2'],
+      // Band and tally links take the ink of their row. Reach keeps the row at its own height.
+      'link-band': [inlineLink, 'font-bold uppercase tracking-[0.06em] text-current disabled:opacity-60'],
+      'link-tally': inlineLink,
+      composer: 'text-dialog-hint enabled:hover:text-dialog-hint-key disabled:text-muted',
+      'composer-recording': 'animate-pulse text-err-ink disabled:text-muted motion-reduce:animate-none',
+      'composer-send': 'text-accent-ink enabled:hover:text-white disabled:scale-100 disabled:text-muted',
+      'composer-stop': 'text-err-ink starting:scale-90 starting:opacity-0',
+      // Keep other card actions beside the surface action.
+      surface: 'absolute inset-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
+      band: bandBox,
+      'band-primary': bandBox,
+      'external-link': [iconControlClass, iconBox, colorTransition, 'bg-transparent text-white hover:bg-white/5 mouse:size-7'],
+      // The execution action opens a screen. The content stays in place.
+      execution: [
+        'relative flex min-h-9 w-full min-w-0 items-center gap-1.5 text-left font-mono text-ui text-code-result enabled:hover:text-accent-ink after:absolute after:inset-x-0 after:-inset-y-1 after:-z-10 after:content-[""] mouse:min-h-7 mouse:after:inset-y-0',
+        colorTransition,
+        focusRing,
+      ],
+      close: [iconControlClass, colorTransition, 'grid shrink-0 items-center bg-transparent text-current disabled:cursor-not-allowed disabled:opacity-40'],
+      sidebar: BAND_EDGE_CLASS,
+      'load-more': 'text-dialog-hint',
+      'load-more-error': 'text-err-ink',
+    },
+    size: {
+      default: '',
+      sm: '',
+      panel: '',
+      inline: '',
+      icon: '',
+      'icon-roomy': '',
+      'icon-band': '',
+      caption: '',
+      band: '',
+      'band-leading': '',
+      passive: '',
+    },
+    align: { center: '', trailing: '' },
+    // An anchor or a segmented control must keep its measured box during a press.
+    pressEffect: { scale: '', none: '' },
+  },
+  compoundVariants: [
+    { variant: [...textFaces], size: 'default', class: [textBox, textReach, 'min-h-8 px-2.5 text-ui sm:px-3 mouse:min-h-7'] },
+    { variant: [...textFaces], size: 'sm', class: [textBox, textReach, 'h-8 min-h-8 px-2.5 self-center text-ui sm:px-3 mouse:h-7 mouse:min-h-7 mouse:text-meta'] },
+    { variant: [...textFaces], size: 'panel', class: [textBox, textReach, 'min-h-8 px-3 font-mono text-ui mouse:min-h-7'] },
+    {
+      variant: [...textFaces], size: 'inline',
+      class: [textBox, 'relative inline-flex h-6 min-h-6 self-center items-center justify-center px-2 text-meta after:absolute after:inset-x-0 after:-top-2.5 after:-bottom-2.5 after:content-[""] mouse:h-5 mouse:min-h-5 mouse:after:content-none'],
+    },
+    {
+      variant: [...textFaces], size: [...textSizes], pressEffect: 'scale',
+      class: 'active:scale-[0.98] disabled:active:scale-100',
+    },
+    // Keep the rest ink when a pointer stops on a button after a click. Ghost
+    // brightens, and remove turns red. Destructive keeps a wash behind the ink.
+    { variant: 'default', size: [...textSizes], class: ['border-accent bg-accent text-accent-foreground', dimmed] },
+    { variant: 'outline', size: [...textSizes], class: ['border-field-edge bg-transparent text-white enabled:hover:bg-white/5', dimmed] },
+    {
+      variant: 'ghost', size: [...textSizes],
+      class: 'border-transparent bg-transparent text-dialog-hint enabled:hover:text-white disabled:border-transparent disabled:bg-transparent disabled:text-muted',
+    },
+    { variant: 'destructive', size: [...textSizes], class: ['border-err/40 bg-err/10 text-err enabled:hover:text-err-ink', dimmed] },
+    // A remove action shares the close action's ink. Keep it legible at rest.
+    {
+      variant: 'remove', size: [...textSizes],
+      class: 'border-transparent bg-transparent text-white enabled:hover:text-err-ink disabled:border-transparent disabled:bg-transparent disabled:text-muted',
+    },
+    // An overlay carries its own fill and ink so the content under it cannot hide it.
+    {
+      variant: 'overlay', size: [...textSizes],
+      class: 'border-transparent bg-dialog-title text-dialog-title-foreground disabled:border-transparent disabled:bg-panel-2 disabled:text-muted',
+    },
+    {
+      variant: [...textFaces], size: [...iconSizes],
+      class: [iconControlClass, iconBox, colorTransition, 'items-center text-ui font-bold disabled:cursor-not-allowed disabled:text-muted'],
+    },
+    // Align a header glyph with row chevrons. Keep its extra reach inside the edge.
+    {
+      variant: [...textFaces], size: [...iconSizes], align: 'trailing',
+      class: 'translate-x-2.5 mouse:translate-x-2 after:-left-3 after:-right-0.5',
+    },
+    { variant: [...textFaces], size: ['icon', 'icon-roomy'], class: 'mouse:size-7' },
+    { variant: [...textFaces], size: 'icon-band', class: 'mouse:size-6' },
+    { variant: [...textFaces], size: ['icon', 'icon-band'], class: 'mouse:text-meta' },
+    { variant: 'default', size: [...iconSizes], class: 'bg-transparent text-accent-ink enabled:hover:bg-white/5' },
+    { variant: 'outline', size: [...iconSizes], class: 'bg-transparent text-white enabled:hover:bg-white/5' },
+    { variant: 'ghost', size: [...iconSizes], class: 'bg-transparent text-dialog-hint enabled:hover:text-white' },
+    { variant: 'destructive', size: [...iconSizes], class: 'bg-transparent text-err-ink' },
+    { variant: 'remove', size: [...iconSizes], class: 'bg-transparent text-white enabled:hover:text-err-ink' },
+    { variant: 'overlay', size: [...iconSizes], class: 'bg-dialog-title text-dialog-title-foreground' },
+    { variant: ['meta', 'meta-picker'], class: [metaBox, colorTransition] },
+    { variant: ['meta', 'meta-picker'], size: 'default', class: 'px-1 mouse:tracking-[0.08em]' },
+    { variant: ['meta', 'meta-picker'], size: 'sm', class: 'px-1 mouse:tracking-normal mouse:[&>svg]:size-2.5' },
+    // The inline action sits next to the preceding words.
+    { variant: ['meta', 'meta-picker'], size: 'inline', class: 'pr-1 pl-0 mouse:tracking-[0.08em]' },
+    { variant: ['link', 'link-token', 'link-band', 'link-tally'], class: [linkBox, colorTransition] },
+    { variant: ['link', 'link-token', 'link-band'], size: 'default', class: 'text-ui' },
+    { variant: ['link', 'link-token'], size: 'caption', class: 'text-ui mouse:text-chip' },
+    {
+      variant: [...composerVariants],
+      // A 44px-tall target fits the strip. Its width reaches halfway into each gap.
+      class: [
+        iconControlClass,
+        'grid size-8 shrink-0 place-items-center bg-transparent transition-[background-color,color,opacity,transform,translate,scale,rotate] duration-150 active:scale-[0.94] motion-reduce:transition-none after:absolute after:left-1/2 after:top-1/2 after:h-11 after:w-9 after:-translate-x-1/2 after:-translate-y-1/2 after:content-[""] mouse:size-7 mouse:after:content-none',
+      ],
+    },
+    { variant: 'band', size: 'icon', class: [iconControlClass, 'group w-12 bg-transparent px-0 text-current mouse:w-9'] },
+    { variant: ['band', 'band-primary'], size: 'default', class: [colorTransition, 'px-3 text-current sm:px-4 mouse:px-3'] },
+    { variant: 'band', size: 'default', class: 'focus-visible:bg-current/10' },
+    { variant: 'band-primary', size: 'default', class: 'bg-accent bg-clip-padding focus-visible:bg-accent-2' },
+    {
+      variant: 'close', size: ['icon', 'sm'],
+      class: 'size-8 justify-items-center self-center after:absolute after:left-1/2 after:top-1/2 after:size-11 after:-translate-x-1/2 after:-translate-y-1/2 after:content-[""] mouse:size-7 mouse:after:content-none',
+    },
+    // Keep the close mark on the same rail as the section and row chevrons.
+    { variant: 'close', size: 'band', class: 'w-12 justify-items-end self-stretch pr-3 sm:pr-4 mouse:w-9' },
+    { variant: 'close', size: 'band-leading', class: 'w-12 justify-items-start self-stretch pl-3 mouse:w-9' },
+    { variant: ['load-more', 'load-more-error'], class: 'mt-1.5 flex w-full min-w-0 items-center gap-2 font-mono text-meta' },
+    {
+      variant: ['load-more', 'load-more-error'], size: 'default',
+      class: [colorTransition, focusRing, 'min-h-11 enabled:hover:text-white mouse:min-h-7'],
+    },
+    { variant: ['load-more', 'load-more-error'], size: 'passive', class: 'min-h-6' },
+  ],
+  defaultVariants: {
+    variant: 'default',
+    size: 'default',
+    align: 'center',
+    pressEffect: 'scale',
+  },
+});
+
+type ButtonStyle = VariantProps<typeof buttonVariants>;
+
+export function getButtonBehavior(variant: ButtonStyle['variant'], size: ButtonStyle['size']) {
+  if (textFaces.some((face) => face === variant)) {
+    // The text face inherits the native submit default. Icon actions use type=button.
+    return iconSizes.some((iconSize) => iconSize === size) ? 'tap' : 'form';
+  }
+  if (variant === 'meta' || variant === 'meta-picker') return 'tap';
+  if (composerVariants.some((face) => face === variant)) return 'composer';
+  return 'native';
+}

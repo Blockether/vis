@@ -1,5 +1,5 @@
 import { useContext, useState } from 'react';
-import { IconButton } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import { PlusIcon, StarIcon, TrashIcon } from '../../components/icons';
 import type { ModelPref, SettingValue, Toggle } from '../../lib/types';
@@ -54,17 +54,18 @@ export function ModelsField({
             <Text as="p" variant="description" className="mt-0.5 break-words">{toggle.description}</Text>
           )}
         </div>
-        <IconButton
-          variant="quiet"
+        <Button
+          size="icon"
+          variant="ghost"
           className="self-center"
-          label={`Add a model to ${toggle.label}`}
+          aria-label={`Add a model to ${toggle.label}`}
           title={`Add a model to ${toggle.label}`}
           aria-busy={busy}
           disabled={isLocked}
           onClick={() => setOpen(true)}
         >
           <PlusIcon className="size-4" />
-        </IconButton>
+        </Button>
       </div>
       {models.length > 0 && (
         <ul className="mt-2 grid gap-1" aria-label={`${toggle.label} value`}>
@@ -76,25 +77,27 @@ export function ModelsField({
                   {name}{index === 0 && ' (default)'}
                 </Text>
                 {index > 0 && (
-                  <IconButton
-                    variant="quiet"
-                    label={`Make ${name} the default`}
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label={`Make ${name} the default`}
                     title="Make default"
                     disabled={isLocked}
                     onClick={() => void save([entry, ...models.filter((_, at) => at !== index)])}
                   >
                     <StarIcon className="size-3.5" />
-                  </IconButton>
+                  </Button>
                 )}
-                <IconButton
+                <Button
+                  size="icon"
                   variant="remove"
-                  label={`Remove ${name}`}
+                  aria-label={`Remove ${name}`}
                   title="Remove"
                   disabled={isLocked}
                   onClick={() => void save(models.filter((_, at) => at !== index))}
                 >
                   <TrashIcon className="size-3.5" />
-                </IconButton>
+                </Button>
               </li>
             );
           })}

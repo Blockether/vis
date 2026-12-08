@@ -104,8 +104,8 @@ export function DiagnosticsPanel({
           {exported && <Alert variant="success">{exported}</Alert>}
           {exportError && <Alert variant="destructive">{exportError}</Alert>}
           <Button
-            variant="secondary"
-            density="panel"
+            variant="outline"
+            size="panel"
             className="w-full"
             disabled={isExporting}
             aria-busy={isExporting}
@@ -121,8 +121,8 @@ export function DiagnosticsPanel({
               </Text>
               {overlayError && <Alert variant="destructive">{overlayError}</Alert>}
               <Button
-                variant="secondary"
-                density="panel"
+                variant="outline"
+                size="panel"
                 className="w-full"
                 onClick={switchOverlay}
               >

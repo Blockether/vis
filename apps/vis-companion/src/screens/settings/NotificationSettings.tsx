@@ -542,8 +542,8 @@ export function NativeNotificationsPanel({
       {blocked && canOpenSystemNotificationSettings() && (
         <div className="px-3 pb-3">
           <Button
-            variant="secondary"
-            density="panel"
+            variant="outline"
+            size="panel"
             className="w-full"
             onClick={() => openSystemNotificationSettings()}
           >

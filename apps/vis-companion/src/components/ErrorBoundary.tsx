@@ -13,7 +13,7 @@ export function ErrorFallback({ message, onReload }: { message: string; onReload
       <Text as="p" variant="description" className="max-w-sm">
         Reload to continue. Sessions stay on the gateway. Drafts stay on this device.
       </Text>
-      <Button variant="secondary" onClick={onReload}>
+      <Button variant="outline" onClick={onReload}>
         Reload Vis
       </Button>
     </div>

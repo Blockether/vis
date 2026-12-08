@@ -324,7 +324,7 @@ export function HumanInputSheet({
             <div className="flex gap-2 sm:justify-end">
               {request.is_cancellable && (
                 <Button
-                  variant="secondary"
+                  variant="outline"
                   className="flex-1 sm:flex-none"
                   disabled={busy}
                   onClick={onCancel}
@@ -1139,7 +1139,7 @@ function OtpBoxes({
             className="absolute z-10 w-max -translate-x-1/2 -translate-y-full pb-1.5"
             style={{ left: pasteAt.left, top: pasteAt.top }}
           >
-            <Button variant="overlay" density="inline" pressEffect="none" onClick={pasteClipboard}>
+            <Button variant="overlay" size="inline" pressEffect="none" onClick={pasteClipboard}>
               Paste
             </Button>
           </div>

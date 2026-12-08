@@ -26,7 +26,7 @@ import {
 import { SearchIcon } from './icons';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { KeyCap } from '@/components/ui/kbd';
+import { Kbd } from '@/components/ui/kbd';
 
 /** Every command of the palette: the C-x verbs, then the commands without a key. */
 const PALETTE_VERBS: readonly KeymapVerb[] = [...KEYMAP_VERBS, ...PALETTE_ONLY_VERBS];
@@ -140,7 +140,7 @@ export function CommandSurface() {
 function BandRow({ keyName, title, description }: { keyName: string; title: string; description: string }) {
   return (
     <li className="flex min-w-0 items-baseline gap-2.5">
-      <KeyCap keyName={keyName} size="text" />
+      <Kbd keyName={keyName} size="text" />
       <span className="shrink-0 text-ui italic text-dialog-foreground mouse:text-title">{title}</span>
       <span aria-hidden="true" className="shrink-0 text-dialog-hint">
         —
@@ -190,14 +190,14 @@ export function ChordBand({ registry, group }: { registry: CommandRegistry; grou
         <div className="-mx-4 mb-3 flex min-w-0 items-center gap-2.5 border-b border-edge-strong px-4 pb-3 text-ui mouse:text-title">
           <span className="flex shrink-0 gap-1">
             {pressed.map((key) => (
-              <KeyCap key={key} keyName={key} size="text" />
+              <Kbd key={key} keyName={key} size="text" />
             ))}
           </span>
           <span className="min-w-0 truncate font-bold text-dialog-foreground">
             {heading ? heading.title : 'Press a key'}
           </span>
           <span className="ml-auto flex shrink-0 items-center gap-1.5 text-meta text-dialog-hint mouse:text-ui">
-            <KeyCap keyName="Escape" size="text" />
+            <Kbd keyName="Escape" size="text" />
             cancels
           </span>
         </div>
@@ -341,7 +341,7 @@ export function CommandPalette({
                   </span>
                   <span className="flex shrink-0 gap-1 self-center text-meta mouse:text-ui">
                     {chordKeys(verb).map((key, place) => (
-                      <KeyCap key={place} keyName={key} size="text" />
+                      <Kbd key={place} keyName={key} size="text" />
                     ))}
                   </span>
                 </div>

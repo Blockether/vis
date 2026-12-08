@@ -9,7 +9,7 @@ import {
 import type { LiveBoardNode } from '../lib/live-view';
 import { Markdown } from './ChatContent';
 import { Alert } from '@/components/ui/alert';
-import { Button, IconButton, MetaButton, SurfaceButton } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
@@ -71,7 +71,7 @@ function IssueCard({ issue, person, epic, today, open, move, canDrag, isDragged 
   return (
     <article className={`relative min-w-0 border border-edge-strong bg-panel motion-safe:transition-colors hover:border-field-edge focus-within:border-field-edge ${issue.is_flagged ? 'border-s-warn bg-warn-surface' : ''} ${isDragged ? 'opacity-45' : ''}`} data-board-issue={issue.id}
       data-mouse-drag={canDrag || undefined}>
-      {open && <SurfaceButton className="z-10"
+      {open && <Button variant="surface" className="z-10"
         aria-label={[issue.key, issue.title].filter(Boolean).join(' ')} aria-describedby={metadata} onClick={open} />}
       <div id={metadata} className="pointer-events-none flex flex-col gap-2 p-3">
         <div className={`flex min-w-0 items-center gap-2 text-meta text-dialog-hint ${move ? 'pr-10' : ''}`}>
@@ -98,9 +98,9 @@ function IssueCard({ issue, person, epic, today, open, move, canDrag, isDragged 
         </div>}
       </div>
       {move && <div className="absolute right-1.5 top-1.5 z-20">
-        <IconButton variant="quiet" className="touch-none" label={`Move ${issue.key ?? issue.title}`} data-board-grip onClick={move}>
+        <Button size="icon" variant="ghost" className="touch-none" aria-label={`Move ${issue.key ?? issue.title}`} data-board-grip onClick={move}>
           <GripVertical size={16} aria-hidden="true" />
-        </IconButton>
+        </Button>
       </div>}
     </article>
   );
@@ -126,7 +126,7 @@ function MovePicker({ issue, issues, columns, onMove, close }: {
       options={columns.filter((column) => column.id !== issue.column).map((column) => ({ value: column.id, label: column.title }))}
       onValueChange={(column) => choose(boardPlace(issues, issue.id, column))} />
     <div className="flex flex-wrap gap-2" role="group" aria-label="Order in column">
-      {buttons.map(({ label, Icon, index, disabled }) => <Button key={label} type="button" variant="secondary" className="inline-flex items-center gap-1.5" disabled={disabled}
+      {buttons.map(({ label, Icon, index, disabled }) => <Button key={label} type="button" variant="outline" className="inline-flex items-center gap-1.5" disabled={disabled}
         onClick={() => choose({ column: issue.column, index })}><Icon size={14} aria-hidden="true" />{label}</Button>)}
     </div>
   </div>;
@@ -138,14 +138,14 @@ function Description({ text, edit }: { text: string; edit?: (text: string) => vo
   return <section className="grid min-w-0 gap-3" aria-label="Description">
     <div className="flex items-center justify-between gap-2">
       <h4 className="text-body font-semibold">Description</h4>
-      {edit && !isEditing && <MetaButton isPicker onClick={() => { setDraft(text); setIsEditing(true); }}>Edit description</MetaButton>}
+      {edit && !isEditing && <Button variant="meta-picker" onClick={() => { setDraft(text); setIsEditing(true); }}>Edit description</Button>}
     </div>
     {isEditing && edit ? <>
       <Textarea aria-label="Description" value={draft} rows={8} maxLength={ISSUE_LIMITS.text.maxLength}
         onChange={(event) => setDraft(event.target.value)} />
       <div className="flex flex-wrap gap-2">
         <Button type="button" onClick={() => { if (draft !== text) edit(draft); setIsEditing(false); }}>Save description</Button>
-        <Button type="button" variant="quiet" onClick={() => setIsEditing(false)}>Cancel</Button>
+        <Button type="button" variant="ghost" onClick={() => setIsEditing(false)}>Cancel</Button>
       </div>
       {draft && <div className="border-t border-edge pt-3"><p className="mb-2 text-meta text-dialog-hint">Preview</p><Markdown>{draft}</Markdown></div>}
     </> : text ? <Markdown>{text}</Markdown> : <p className="text-ui text-dialog-hint">No description</p>}
@@ -235,12 +235,12 @@ function IssueDetail({ issue, node, issues, close, edit, remove, move, error }: 
         {remove && <div className="flex flex-wrap items-center gap-2 border-t border-edge pt-4 sm:col-span-full">
           {confirmation ? <>
             <p className="w-full text-ui" role="status">Delete this issue? You cannot undo this change.</p>
-            <Button type="button" variant="danger" disabled={removing} onClick={() => {
+            <Button type="button" variant="destructive" disabled={removing} onClick={() => {
               setRemoving(true);
               void remove().then((ok) => { setRemoving(false); if (ok) close(); });
             }}>Confirm delete</Button>
-            <Button type="button" variant="quiet" disabled={removing} onClick={() => setConfirmation(false)}>Cancel</Button>
-          </> : <Button type="button" variant="danger" onClick={() => setConfirmation(true)}>Delete issue</Button>}
+            <Button type="button" variant="ghost" disabled={removing} onClick={() => setConfirmation(false)}>Cancel</Button>
+          </> : <Button type="button" variant="destructive" onClick={() => setConfirmation(true)}>Delete issue</Button>}
         </div>}
       </div>
     </DialogContent>
@@ -284,8 +284,8 @@ function InlineCreate({ column, create }: { column: BoardColumn; create: (values
           if (!saving) close(true);
         }
       }} />
-    <Button type="submit" variant="primary" className="self-center" disabled={saving || !title.trim()}>Add</Button>
-  </form> : <Button ref={opener} type="button" variant="quiet" className="flex w-full items-center gap-1.5 text-left" aria-label={`Create in ${column.title}`} onClick={() => setOpen(true)}>
+    <Button type="submit" variant="default" className="self-center" disabled={saving || !title.trim()}>Add</Button>
+  </form> : <Button ref={opener} type="button" variant="ghost" className="flex w-full items-center gap-1.5 text-left" aria-label={`Create in ${column.title}`} onClick={() => setOpen(true)}>
     <Plus size={16} aria-hidden="true" /> Create
   </Button>;
 }
@@ -519,10 +519,10 @@ export function LiveBoard({ node, seq, onSelect, onAction }: {
               </div>
               {column.limit !== undefined && <span className={`shrink-0 whitespace-nowrap font-mono text-meta ${over ? 'font-bold text-err-ink' : 'text-dialog-hint'}`}
                 title={over ? 'Work in progress is over the limit' : 'Work in progress'} aria-label={`${total} of ${column.limit} work in progress${over ? ', over limit' : ''}`}>{total} / {column.limit}</span>}</>}
-              <IconButton variant="quiet" aria-expanded={!closed}
-                label={`${closed ? 'Expand' : 'Collapse'} ${column.title}`} onClick={() => { stop(); setClosedColumns(toggle(closedColumns, column.id)); }}>
+              <Button size="icon" variant="ghost" aria-expanded={!closed}
+                aria-label={`${closed ? 'Expand' : 'Collapse'} ${column.title}`} onClick={() => { stop(); setClosedColumns(toggle(closedColumns, column.id)); }}>
                 <Collapse size={16} aria-hidden="true" />
-              </IconButton>
+              </Button>
             </div>;
           })}
           {lanes.length === 0 && <p className="col-span-full border-b border-edge bg-panel-2 p-3 text-ui text-dialog-hint">No issues</p>}
@@ -531,7 +531,7 @@ export function LiveBoard({ node, seq, onSelect, onAction }: {
             const laneClosed = group !== 'none' && closedLaneIds.has(laneKey);
             return <div className="contents" key={laneKey}>
               {group !== 'none' && <div className="col-span-full border-b border-edge bg-panel-2">
-                <div className="sticky left-0 inline-flex"><Button type="button" variant="quiet" className="inline-flex items-center gap-1.5" aria-expanded={!laneClosed}
+                <div className="sticky left-0 inline-flex"><Button type="button" variant="ghost" className="inline-flex items-center gap-1.5" aria-expanded={!laneClosed}
                   aria-label={`${lane.title}, ${lane.count} ${lane.count === 1 ? 'issue' : 'issues'}`}
                   onClick={() => { stop(); setClosedLanes(toggle(closedLanes, laneKey)); }}>
                   {laneClosed ? <ChevronRight size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}

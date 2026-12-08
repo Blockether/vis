@@ -11,7 +11,7 @@ import { ArtifactsSheet } from './components/ArtifactsSheet';
 import { OverlayScreen } from './components/DocArtifact';
 import { ImageViewer } from './components/ImageViewer';
 import { DownloadIcon } from './components/icons';
-import { BandButton } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import { STORY_PICTURES } from './dev/story-data';
 import type { GatewayClient } from './lib/gateway';
@@ -45,7 +45,7 @@ function Preview() {
         <p>Document preview</p>
       </OverlayScreen>
     ) : (
-      <OverlayScreen title={name} subtitle="12 rows · 2 columns" actions={<BandButton label="Download"><DownloadIcon /></BandButton>} onClose={onClose}>
+      <OverlayScreen title={name} subtitle="12 rows · 2 columns" actions={<Button variant="band" size="icon" aria-label="Download" title="Download"><DownloadIcon /></Button>} onClose={onClose}>
         <p>Document preview</p>
       </OverlayScreen>
     )}

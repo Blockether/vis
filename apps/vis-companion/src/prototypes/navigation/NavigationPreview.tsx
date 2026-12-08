@@ -4,8 +4,8 @@ import {
   AppsIcon, AutomationsIcon, ChevronIcon, FastIcon, PencilIcon, PlusIcon, ProjectsIcon,
   SearchIcon, SendIcon, SettingsIcon, StarIcon, TimelineIcon,
 } from '../../components/icons';
-import { Button, IconButton } from '@/components/ui/button';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Item } from '@/components/ui/item';
 import { Toggle } from '@/components/ui/toggle';
@@ -45,10 +45,10 @@ export function DestinationButton({ id, onClick, current, label }: {
   const name = label ?? destinations[id].label;
   const detail = destinations[id].badgeLabel;
   return (
-    <IconButton label={name} title={detail ? `${name} · ${detail}` : name} aria-description={detail || undefined} aria-current={current ? 'page' : undefined} onClick={onClick} variant={current ? 'primary' : 'secondary'} className={current ? 'border-l border-accent' : ''}>
+    <Button size="icon" aria-label={name} title={detail ? `${name} · ${detail}` : name} aria-description={detail || undefined} aria-current={current ? 'page' : undefined} onClick={onClick} variant={current ? 'default' : 'outline'} className={current ? 'border-l border-accent' : ''}>
       <DestinationIcon id={id} />
       <Badge id={id} overlay />
-    </IconButton>
+    </Button>
   );
 }
 
@@ -72,7 +72,7 @@ export function SessionList({ active, onSelect }: { active: Session; onSelect: (
       <header className="border-b border-edge px-3 pb-3 pt-2">
         <div className="mb-2 flex items-center justify-between">
           <h2 className="text-ui font-bold">Sessions</h2>
-          <IconButton label="New session" disabled><PlusIcon className="size-4" /></IconButton>
+          <Button size="icon" variant="outline" aria-label="New session" disabled><PlusIcon className="size-4" /></Button>
         </div>
         <div aria-label="Machine filter" role="group" className="flex gap-1.5 overflow-x-auto py-1">
           <Toggle pressed={filter === 'all'} onClick={() => setFilter('all')}>All machines</Toggle>
@@ -157,7 +157,7 @@ function Transcript({ session }: { session: Session }) {
       <div className="border-t border-edge bg-panel px-3 py-3 sm:px-5">
         <div className="mx-auto flex max-w-3xl items-center gap-2">
           <Input aria-label="Message preview" placeholder="Write a message…" className="min-w-0 flex-1" />
-          <IconButton label="Send message" disabled><SendIcon className="size-4" /></IconButton>
+          <Button size="icon" variant="outline" aria-label="Send message" disabled><SendIcon className="size-4" /></Button>
         </div>
       </div>
     </>
@@ -236,7 +236,7 @@ export function SettingsOverlay({ onClose }: { onClose: () => void }) {
 }
 
 export function BackButton({ onClick }: { onClick: () => void }) {
-  return <Button variant="quiet" onClick={onClick}><span className="flex items-center gap-2"><ChevronIcon back className="size-3" />Back</span></Button>;
+  return <Button variant="ghost" onClick={onClick}><span className="flex items-center gap-2"><ChevronIcon back className="size-3" />Back</span></Button>;
 }
 
 export function PinnedIcon() {

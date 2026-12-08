@@ -267,7 +267,7 @@ function DropdownMenuWithItems({
         ref={trigger}
         data-slot="dropdown-menu-trigger"
         data-node-id={nodeId}
-        variant="secondary"
+        variant="outline"
         pressEffect="none"
         className="inline-flex min-w-0 max-w-full items-center gap-2 align-middle"
         aria-haspopup="menu"
@@ -344,7 +344,7 @@ export const DropdownMenuLabel = forwardRef<HTMLElement, DropdownMenuLabelProps>
           <p className={cn(dropdownMenuLabelText, 'min-w-0 flex-1 self-center truncate')}>{children}</p>
         )}
         {cells}
-        <CloseButton isBand label={closeLabel} onClick={onClose} />
+        <CloseButton size="band" aria-label={closeLabel} onClick={onClose} />
       </header>
     );
   },

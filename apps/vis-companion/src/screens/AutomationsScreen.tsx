@@ -19,9 +19,9 @@ import {
   type AutomationSecretKind,
 } from '../lib/automations';
 import { Alert } from '@/components/ui/alert';
-import { Button, IconButton, MetaButton } from '@/components/ui/button';
 import { CopyButton } from '@/components/ui/copy-button';
 import { ItemConfirm, Item } from '@/components/ui/item';
+import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import {
   AutomationsIcon,
@@ -227,22 +227,24 @@ export function AutomationsWorkspace({
               </Item>
               {/* The extension owns the definition, so the row has no Edit. */}
               {!automation.owner && (
-                <IconButton
-                  label={`Edit ${automation.name}`}
+                <Button
+                  size="icon"
+                  variant="outline"
+                  aria-label={`Edit ${automation.name}`}
                   title="Edit"
                   disabled={busy}
                   onClick={() => edit(automation.id)}
                 >
                   <PencilIcon />
-                </IconButton>
+                </Button>
               )}
             </div>
           ))}
           {!list && error && (
             <div className="p-3">
-              <MetaButton isPicker disabled={busy} onClick={refresh}>
+              <Button variant="meta-picker" disabled={busy} onClick={refresh}>
                 Retry
-              </MetaButton>
+              </Button>
             </div>
           )}
         </div>
@@ -351,9 +353,9 @@ function AutomationDetail({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
         <div className="flex items-start gap-2">
-          <IconButton label="Back to automations" variant="secondary" disabled={busy} onClick={onBack}>
+          <Button size="icon" aria-label="Back to automations" variant="outline" disabled={busy} onClick={onBack}>
             <ChevronIcon back className="size-3.5" />
-          </IconButton>
+          </Button>
           <div className="min-w-0 flex-1 space-y-1 pt-1.5 mouse:pt-1">
             <p className="font-mono text-ui text-dialog-hint">
               {automation.enabled ? 'On' : 'Paused'} · {automation.id}
@@ -363,9 +365,10 @@ function AutomationDetail({
             </h2>
           </div>
           <div role="group" aria-label="Automation actions" className="flex shrink-0 items-center gap-2 mouse:gap-1">
-            <IconButton
-              label="Run now"
-              variant="primary"
+            <Button
+              size="icon"
+              aria-label="Run now"
+              variant="default"
               disabled={busy}
               onClick={() =>
                 void run(async () => {
@@ -376,14 +379,16 @@ function AutomationDetail({
               }
             >
               <FastIcon />
-            </IconButton>
+            </Button>
             {!owner && (
-              <IconButton label="Edit" disabled={busy} onClick={onEdit}>
+              <Button size="icon" variant="outline" aria-label="Edit" disabled={busy} onClick={onEdit}>
                 <PencilIcon />
-              </IconButton>
+              </Button>
             )}
-            <IconButton
-              label={automation.enabled ? 'Pause' : 'Resume'}
+            <Button
+              size="icon"
+              variant="outline"
+              aria-label={automation.enabled ? 'Pause' : 'Resume'}
               disabled={busy}
               onClick={() =>
                 void run(async () => {
@@ -394,7 +399,7 @@ function AutomationDetail({
               }
             >
               {automation.enabled ? <PauseIcon /> : <PlayIcon />}
-            </IconButton>
+            </Button>
           </div>
         </div>
         {replacing && (
@@ -403,10 +408,10 @@ function AutomationDetail({
               {`The current ${replacing} secret stops working at once. Update every ${replacing === 'webhook' ? 'sender' : 'receiver'} that uses it.`}
             </Alert>
             <div className="flex flex-wrap gap-3">
-              <Button variant="danger" disabled={busy} onClick={() => createSecret(replacing)}>
+              <Button variant="destructive" disabled={busy} onClick={() => createSecret(replacing)}>
                 Replace {replacing} secret now
               </Button>
-              <Button variant="secondary" disabled={busy} onClick={() => setReplacing(null)}>
+              <Button variant="outline" disabled={busy} onClick={() => setReplacing(null)}>
                 Keep current secret
               </Button>
             </div>
@@ -423,7 +428,7 @@ function AutomationDetail({
               </code>
               <CopyButton value={secret.secret} label={`Copy ${secret.kind} secret`} />
             </div>
-            <Button variant="secondary" onClick={() => setSecret(null)}>
+            <Button variant="outline" onClick={() => setSecret(null)}>
               Hide secret
             </Button>
           </div>
@@ -464,7 +469,7 @@ function AutomationDetail({
             {secretKinds.map((kind) => (
               <Button
                 key={kind}
-                variant="secondary"
+                variant="outline"
                 disabled={busy}
                 onClick={() => (automation.secrets[kind] ? setReplacing(kind) : createSecret(kind))}
               >
@@ -531,7 +536,7 @@ function AutomationDetail({
           ) : (
             <Button
               type="button"
-              variant="danger"
+              variant="destructive"
               className="w-full"
               disabled={busy}
               onClick={() => setIsDeleteAsked(true)}

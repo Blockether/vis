@@ -52,8 +52,8 @@ import {
   TrashIcon,
   UploadIcon,
 } from '../../components/icons';
-import { Button, IconButton, LoadMore, TextButton } from '@/components/ui/button';
 import { CollapsibleContent } from '@/components/ui/collapsible';
+import { Button, LoadMore } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { menuPosition, pointerAnchor, type AnchorBox, type MenuPosition } from '../../lib/anchored-menu';
 import {
@@ -270,9 +270,9 @@ function NameForm({
         if (value.trim() !== '') onCommit();
       }}
     >
-      <IconButton label={backLabel} variant="secondary" onClick={onBack}>
+      <Button size="icon" aria-label={backLabel} variant="outline" onClick={onBack}>
         <ChevronIcon back className="size-3.5" />
-      </IconButton>
+      </Button>
       <Input
         autoFocus
         aria-label={label}
@@ -281,7 +281,7 @@ function NameForm({
         className="flex-1"
         onChange={(event) => onChange(event.target.value)}
       />
-      <Button type="submit" variant="primary" disabled={isBusy || value.trim() === ''}>
+      <Button type="submit" variant="default" disabled={isBusy || value.trim() === ''}>
         {commit}
       </Button>
     </form>
@@ -643,14 +643,15 @@ function GroupBand({
       </button>
       {isRenaming && <NameField name={name} onRename={onRename} onCancel={onCancelRename} />}
       <HeaderActions align="center">
-        <IconButton
-          label={`Actions for ${name}`}
-          variant="quiet"
+        <Button
+          size="icon"
+          aria-label={`Actions for ${name}`}
+          variant="ghost"
           aria-haspopup="dialog"
           onClick={(event) => onActions(event.currentTarget)}
         >
           <DotsIcon className="size-3.5" />
-        </IconButton>
+        </Button>
       </HeaderActions>
     </div>
   );
@@ -2388,8 +2389,8 @@ export const ProjectGroup = memo(function ProjectGroup({
           unread={tally.unread}
           isAfterTotal
           renderLive={(label) => (
-            <TextButton
-              isTally
+            <Button
+              variant="link-tally"
               className="pointer-events-auto relative shrink-0 whitespace-nowrap"
               aria-label={
                 running === 1
@@ -2401,7 +2402,7 @@ export const ProjectGroup = memo(function ProjectGroup({
               onClick={() => void openLive()}
             >
               {label}
-            </TextButton>
+            </Button>
           )}
         />
       )}
@@ -2474,15 +2475,16 @@ export const ProjectGroup = memo(function ProjectGroup({
             />
           )}
           <HeaderActions align="center">
-            <IconButton
-              label={`Actions for ${project}`}
-              variant="quiet"
+            <Button
+              size="icon"
+              aria-label={`Actions for ${project}`}
+              variant="ghost"
               aria-haspopup="dialog"
               aria-expanded={menu?.step.kind === 'project' || fromProjectMenu(menu?.step)}
               onClick={(event) => openMenu(event.currentTarget, { kind: 'project' })}
             >
               <DotsIcon className="size-3.5" />
-            </IconButton>
+            </Button>
           </HeaderActions>
         </SectionHeader>
         {liveFailure && !isGroupRevealing && !isSessionRevealing && (
@@ -2511,15 +2513,16 @@ export const ProjectGroup = memo(function ProjectGroup({
                   isArchived={isGroupRevealing}
                   navigation={groupPager}
                   action={
-                    <IconButton
-                      label={`Actions for groups in ${root}`}
-                      variant="quiet"
+                    <Button
+                      size="icon"
+                      aria-label={`Actions for groups in ${root}`}
+                      variant="ghost"
                       aria-haspopup="dialog"
                       aria-expanded={menu?.step.kind === 'root'}
                       onClick={(event) => openMenu(event.currentTarget, { kind: 'root' })}
                     >
                       <DotsIcon className="size-3.5" />
-                    </IconButton>
+                    </Button>
                   }
                 />
                 {emptyGroups && (
@@ -2563,7 +2566,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                       {shelf.shown.map(nestedRow)}
                       {hidden > 0 && (
                         <LoadMore
-                          label={`Show ${Math.min(hidden, SHELF_ROWS)} more sessions in ${band.name}`}
+                          aria-label={`Show ${Math.min(hidden, SHELF_ROWS)} more sessions in ${band.name}`}
                           onClick={() =>
                             setShelfLimits((limits) => ({
                               ...limits,
@@ -2599,15 +2602,16 @@ export const ProjectGroup = memo(function ProjectGroup({
                 isArchived={isSessionRevealing}
                 navigation={pager}
                 action={
-                  <IconButton
-                    label={`Actions for sessions in ${root}`}
-                    variant="quiet"
+                  <Button
+                    size="icon"
+                    aria-label={`Actions for sessions in ${root}`}
+                    variant="ghost"
                     aria-haspopup="dialog"
                     aria-expanded={menu?.step.kind === 'sessions'}
                     onClick={(event) => openMenu(event.currentTarget, { kind: 'sessions' })}
                   >
                     <DotsIcon className="size-3.5" />
-                  </IconButton>
+                  </Button>
                 }
               />
               {nestAgentSessions(listed).map(nestedRow)}
