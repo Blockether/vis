@@ -471,10 +471,8 @@ impl<'a> Row<'a> {
             let worked = agent.worked_ms.unwrap_or(0);
             let total = if agent.busy_since.is_some() {
                 Some(worked.saturating_add(elapsed_since(agent.busy_since, now)))
-            } else if worked > 0 {
-                Some(worked)
-            } else if agent.worked_ms.is_some() {
-                None
+            } else if let Some(recorded) = agent.worked_ms {
+                Some(recorded)
             } else if agent.status == "running" {
                 self.start.map(|start| now.saturating_sub(start).max(0))
             } else {

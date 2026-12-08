@@ -111,6 +111,15 @@ impl Team {
         rows.push(Row::new());
         rows.push(header);
         if open {
+            if team.iter().any(|child| child.session_to_open().is_some()) {
+                let mut hint = Row::new();
+                hint.push(
+                    0,
+                    ellipsize("Click an agent to open its session", cols),
+                    ink(PAPER, "dialog-hint"),
+                );
+                rows.push(hint);
+            }
             for child in team {
                 let mut row = Row::new();
                 let time = child.time(self.now_ms, false);

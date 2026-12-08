@@ -973,7 +973,7 @@ fn failed_turn_keeps_its_progress_notes_and_team() {
         "team_clock":{"worked_ms":233000},
         "agents":[{"session_id":"a","team_id":"t","status":"cancelled","role":"implement","title":"Python peer",
             "worked_ms":233000,"note":"Recovered the first patch."},
-            {"session_id":"b","team_id":"t","status":"cancelled","title":"Protocol mux"}]});
+            {"session_id":"b","team_id":"t","status":"cancelled","title":"Protocol mux","worked_ms":0}]});
     let bubbles = Bubble::from_turn(&turn, "leader");
     let assistant = bubbles.last().unwrap();
     let mut folds = Disclosure::default();
@@ -990,6 +990,14 @@ fn failed_turn_keeps_its_progress_notes_and_team() {
         .iter()
         .find(|r| r.text().contains("Python peer"))
         .unwrap();
+    assert!(
+        open.iter()
+            .any(|r| r.text().contains("Protocol mux") && r.text().contains("CANCELLED  0s"))
+    );
+    assert!(
+        open.iter()
+            .any(|r| r.text().contains("Click an agent to open its session"))
+    );
     assert!(child.text().contains("CANCELLED  3m 53s"));
     assert!(
         child
