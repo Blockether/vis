@@ -123,7 +123,12 @@ fn wine_refuses_to_launch_without_the_lpac_profile() {
     );
 }
 
-const PROBE: &str = "windows::copy_in::tests::native_child_probe";
+/// The libtest name of the probe test. It follows the module, so a moved module keeps it.
+fn probe() -> String {
+    let module = module_path!();
+    let path = module.split_once("::").map_or(module, |(_, path)| path);
+    format!("{path}::native_child_probe")
+}
 
 #[test]
 fn native_child_probe() {
@@ -149,7 +154,7 @@ fn native_child_probe() {
             // terminates the child when the parent exits.
             #[allow(clippy::zombie_processes)]
             let child = Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", PROBE])
+                .args(["--exact", &probe()])
                 .env("VIS_WINDOWS_JAIL_CHILD", "sleep")
                 .spawn()
                 .unwrap();
@@ -171,7 +176,7 @@ fn native_windows_copy_in_pipes_conpty_and_job_cleanup() {
         .unwrap();
     let mut command = Command::new(exe);
     command
-        .args(["--exact", PROBE, "--nocapture"])
+        .args(["--exact", &probe(), "--nocapture"])
         .env("VIS_WINDOWS_JAIL_CHILD", "pipe")
         .env("JAIL_INPUT", "explicit")
         .env("TEMP", "not-the-private-temp");

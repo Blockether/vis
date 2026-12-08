@@ -19,7 +19,12 @@ unsafe extern "system" {
     fn TerminateJobObject(job: *mut c_void, exit_code: u32) -> i32;
 }
 
-const PROBE: &str = "windows::job_test::job_probe";
+/// The libtest name of the probe test. It follows the module, so a moved module keeps it.
+fn probe() -> String {
+    let module = module_path!();
+    let path = module.split_once("::").map_or(module, |(_, path)| path);
+    format!("{path}::job_probe")
+}
 const MODE: &str = "VIS_TEST_WINDOWS_JOB_MODE";
 const EXIT: u32 = 42;
 const DEADLINE: Duration = Duration::from_secs(10);
@@ -46,7 +51,7 @@ fn job_probe() {
                 return;
             }
             let mut child = Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", PROBE])
+                .args(["--exact", &probe()])
                 .env(MODE, "descendant")
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -67,7 +72,7 @@ fn job_object_terminates_parent_and_descendant() {
     let handle = unsafe { CreateJobObjectW(ptr::null(), ptr::null()) };
     let job = Job(NonNull::new(handle).expect("Could not create the test job"));
     let mut child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", PROBE, "--nocapture"])
+        .args(["--exact", &probe(), "--nocapture"])
         .env(MODE, "parent")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
