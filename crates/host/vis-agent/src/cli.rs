@@ -292,20 +292,13 @@ pub(crate) fn parse(command: &str, args: &[String], spec: Spec) -> Result<Parsed
 }
 
 pub(crate) const INSTALL: Spec = Spec {
-    values: &[
-        "install-dir",
-        "track",
-        "version",
-        "edition",
-        "components",
-        "runtimes",
-    ],
+    values: &["install-dir", "track", "version", "components", "runtimes"],
     flags: &["keep-gateway", "no-modify-path", "apparmor", "no-apparmor"],
     positional: 0,
 };
 
 pub(crate) const UPDATE: Spec = Spec {
-    values: &["track", "edition", "components", "runtimes"],
+    values: &["track", "components", "runtimes"],
     flags: &["keep-gateway"],
     positional: 1,
 };

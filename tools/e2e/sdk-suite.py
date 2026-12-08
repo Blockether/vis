@@ -73,10 +73,9 @@ def binaries(quick):
     else:
         if quick:
             raise SystemExit(f"Set {var} to the binary to test.")
-        features = ["--features", "full"]
         env = dict(os.environ, VIS_RELEASE_STD="stable", CARGO_TARGET_DIR=str(ROOT / "target"))
         subprocess.run([
-            ROOT / "bin/build", "--release", "-p", "vis-gateway", "--bin", name, *features,
+            ROOT / "bin/build", "--release", "-p", "vis-gateway", "--bin", name,
         ], cwd=ROOT, env=env, check=True)
         yield name, ROOT / "target/release" / name
 

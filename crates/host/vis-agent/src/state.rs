@@ -195,7 +195,7 @@ mod tests {
         ] {
             let record = Record {
                 command: dir.join("bin/vis-agent"),
-                edition: "vis-micro".to_owned(),
+                edition: "vis".to_owned(),
                 path_entry,
             };
             record.write(&layout).unwrap();

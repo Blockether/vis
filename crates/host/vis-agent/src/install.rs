@@ -965,7 +965,7 @@ mod tests {
                 &dir.join("b"),
                 &out.files,
                 target,
-                "vis-micro",
+                "other",
                 &asset,
                 ".tar.gz"
             )

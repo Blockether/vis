@@ -4,11 +4,11 @@ Measure request-to-answer overhead with fixed SSE responses from a local provide
 
 ## Run
 
-On macOS, install `uv`, Node, Codex and Pi. Build the two editions separately so `--features full` applies only to `vis`.
+On macOS, install `uv`, Node, Codex and Pi.
 
 ```sh
 export VIS_BUILD_JOBS=2
-bin/build --release -p vis-gateway --features full --bin vis
+bin/build --release -p vis-gateway --bin vis
 bin/test-env stage
 bin/test-env stage --paths
 ```

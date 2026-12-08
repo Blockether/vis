@@ -180,10 +180,7 @@ pub(super) async fn account(
 pub(super) fn project(policy: &TurnPolicy, request: &mut driver::CallRequest) {
     let live = policy.goal.borrow();
     let goal_rules = goal::prompt(policy.interactive, live.current.as_ref().map(|g| g.status));
-    #[cfg(feature = "inference")]
     let voice_rules = policy.voice.then_some(super::voice::PROMPT);
-    #[cfg(not(feature = "inference"))]
-    let voice_rules: Option<&str> = None;
     let combined;
     let rules = match (voice_rules, goal_rules) {
         (Some(voice), Some(goal)) => {

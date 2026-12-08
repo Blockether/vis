@@ -625,7 +625,7 @@ def check_restart(host, lease):
         pass
     print("Live voice: restart kept receipts without restoring the lease or ticket.", flush=True)
 
-def check_tui(host, project_dir, wav, expected, binary, *, unavailable=False):
+def check_tui(host, project_dir, wav, expected, binary):
     """Use the unchanged TUI, with a WAV in place of its microphone."""
     import fcntl
     import pty
@@ -673,8 +673,7 @@ exec /bin/sleep 45
         until("fixture recorder is running", lambda: terminal.drain() or started.is_file())
         time.sleep(0.9)
         terminal.send(b"\x18vv")
-        label = "TUI shows edition refusal" if unavailable else "TUI inserted the transcript"
-        until(label, lambda: terminal.drain()
+        until("TUI inserted the transcript", lambda: terminal.drain()
               or expected.lower().encode() in terminal.log.lower())
     except BaseException:
         print(repr(terminal.log.replace(token.encode(), b"[token]")), file=sys.stderr)
@@ -692,8 +691,7 @@ exec /bin/sleep 45
                 os.waitpid(pid, 0)
                 break
             time.sleep(0.04)
-    detail = "showed the edition refusal" if unavailable else "inserted the fixture transcript"
-    print(f"TUI dictation: unchanged client {detail}.", flush=True)
+    print("TUI dictation inserted the fixture transcript.", flush=True)
 
 
 def main():

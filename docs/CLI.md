@@ -102,7 +102,7 @@ These offline cases use the pinned runtime.
 
 ## Local inference
 
-Build `vis` with `--features full`. Stage and install sidecars as in [Inference](subsystems/inference.md#release-files). A test build can set `VIS_INFERENCE_LIB_DIR`. If libraries fail to open, the gateway starts without an inference port.
+Stage and install sidecars as in [Inference](subsystems/inference.md#release-files). A test build can set `VIS_INFERENCE_LIB_DIR`. If libraries fail to open, the gateway starts without an inference port.
 
 | Task | Example |
 | --- | --- |

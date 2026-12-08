@@ -34,7 +34,6 @@ pub(crate) async fn serve(options: Options) -> io::Result<()> {
         store,
         Rc::new(server::NativeClock(Instant::now())),
         true,
-        #[cfg(feature = "inference")]
         None,
     )
     .await?;

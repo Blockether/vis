@@ -268,7 +268,7 @@ jobs:
           cargo test --locked -j2 -p vis-guest --features native --test real_jail -- --nocapture
       - name: Build Vis
         run: |
-          bin/build --release -p vis-gateway --no-default-features --features full --bin vis
+          bin/build --release -p vis-gateway --bin vis
           wc -c target/release/vis
       - name: Install the SDK that the runtime pin selects
         run: |
@@ -409,7 +409,7 @@ jobs:
       - name: Build vis
         id: windows-build
         shell: bash
-        run: bin/build --release -p vis-gateway --no-default-features --bin vis --target "$TARGET"
+        run: bin/build --release -p vis-gateway --bin vis --target "$TARGET"
       - name: Run a loopback text turn without a jail
         shell: bash
         run: python tools/e2e/live-providers.py --text-only --style chat --binary "target/$TARGET/release/vis.exe"

@@ -2,7 +2,7 @@
 
 The gateway runs a single-threaded core through host ports.
 
-## One core, two editions
+## Gateway crates
 
 ```mermaid
 flowchart LR
@@ -15,7 +15,7 @@ flowchart LR
   port[vis-store] --> gw
   sqlite[vis-store-sqlite] --> port
   guest[vis-guest] --> gw
-  native_inference[vis-inference] -. feature full .-> gw
+  native_inference[vis-inference] --> gw
 ```
 
 | Crate | Owns |
@@ -27,7 +27,7 @@ flowchart LR
 | `vis-store`, `vis-store-sqlite` | The sole durable state port, `Store`, and its native SQLite backend. |
 | `vis-guest` | Worker frames. With `native`: installed descriptors and `vis-runtime/1` workers. |
 | `vis-inference`, `vis-inference-ffi` | Local speech and decisions in `vis`. |
-| `vis-gateway` | Native sockets, timers, files and CLI. Builds `vis` with `full`. |
+| `vis-gateway` | Native sockets, timers, files and CLI. Builds `vis`. |
 
 ## The core is single-threaded
 
@@ -57,7 +57,7 @@ Hosts implement traits from `vis-core::ports`. The core makes decisions from the
 
 ## Inference
 
-Both editions share handlers. Full loads engines on demand and advertises them once the assets and backend can run. The contract distinguishes backend absence from missing model files.
+Vis loads engines on demand and advertises them once the assets and backend can run. The contract distinguishes backend absence from missing model files.
 
 | Layer | Owns |
 | --- | --- |

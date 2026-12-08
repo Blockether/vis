@@ -115,7 +115,6 @@ pub fn kind_of(path: &[&str], name: &str) -> Option<&'static str> {
         (_, "provider") => "providers",
         (_, "runtime" | "runtimes") | (["set", "runtime"], "id") => "runtimes",
         (_, "track") => "tracks",
-        (_, "edition") => "editions",
         (_, "components") => "components",
         (_, "channel") => "channels",
         (_, "scope") => "scopes",
@@ -145,7 +144,6 @@ pub fn static_values(kind: &str) -> Option<&'static [(&'static str, &'static str
             ("beta", "Newest published beta."),
             ("dev", "Newest main source, built here with Cargo."),
         ],
-        "editions" => &[("vis", "Local inference.")],
         "components" => &[
             ("tui,web", "The default."),
             ("all", "tui, web and desktop."),

@@ -42,7 +42,7 @@ done
 cargo clippy -j"$JOBS" --workspace --all-targets -- -D warnings
 cargo test -j"$JOBS" --workspace
 # Check the production dependency closure, including dynamically loaded backends.
-full_graph=$(cargo tree -e normal,features -p vis-gateway --no-default-features --features full)
+full_graph=$(cargo tree -e normal,features -p vis-gateway --no-default-features)
 printf '%s\n' "$full_graph" | grep -q 'ort feature "load-dynamic"'
 if printf '%s\n' "$full_graph" | grep -Eq 'ort(-sys)? feature "(download-binaries|copy-dylibs)"'; then
     echo "The vis release must load the staged inference library" >&2
@@ -60,7 +60,7 @@ build_native() {
     if [ -n "$host_target" ]; then set -- --target "$host_target" "$@"; fi
     VIS_BUILD_JOBS="$JOBS" bin/build --release "$@"
 }
-build_native -p vis-gateway --bin vis --features full
+build_native -p vis-gateway --bin vis
 # SDK inputs require downloads. This gate runs offline when they are staged.
 sdk_mode=--quick
 if [ "${VIS_CHECK_SDK:-0}" = 1 ]; then

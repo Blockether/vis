@@ -19,7 +19,7 @@ Hooks verify the raw-body signature before claiming a run. `Services.turns` star
 
 ## Devices
 
-The gateway keeps `devices.json` and masks tokens and grants in replies. The relay has no registry. Both editions send relay alerts through the shared HTTP client. Relay order is device URL, `VIS_PUSH_RELAY_URL`, `relay.json`, then default.
+The gateway keeps `devices.json` and masks tokens and grants in replies. The relay has no registry. Vis sends relay alerts through the shared HTTP client. Relay order is device URL, `VIS_PUSH_RELAY_URL`, `relay.json`, then default.
 
 Web devices without a usable grant use direct Web Push. The gateway creates a stable P-256 VAPID key at first use, exposes its public key and creates the Unix private file with mode `0600`. Set `VIS_WEB_PUSH_SUBJECT` to a `mailto:` or `https://` contact URI. The sender signs a short-lived origin token, encrypts with RFC 8291 and drops subscriptions on 404 or 410.
 

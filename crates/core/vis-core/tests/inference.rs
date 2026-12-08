@@ -193,13 +193,13 @@ fn no_engine_answers_before_reading_the_body() {
         assert_eq!(cap["selected"], Value::Null);
         assert_eq!(
             cap["model"],
-            json!({"status":"unavailable","reason":"not-in-this-edition"})
+            json!({"status":"unavailable","reason":"inference-unavailable"})
         );
         let model_path = format!("/v1/{name}/model");
         let state = check(&g, request("POST", &model_path), 200, "voice_model");
         assert_eq!(state["status"], "failed");
-        assert_eq!(state["reason"], "not-in-this-edition");
-        assert_eq!(state["error"], "Speech is not in this edition of Vis.");
+        assert_eq!(state["reason"], "inference-unavailable");
+        assert_eq!(state["error"], "Local speech inference is unavailable.");
         refusal(
             &g,
             request("POST", &format!("{model_path}?engine=bad")),

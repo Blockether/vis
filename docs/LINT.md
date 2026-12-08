@@ -14,7 +14,7 @@ cargo run -p xtask -- lint-ratchet --lower   # writes the lower counts for this 
 | Ratchet | Details |
 | --- | --- |
 | Baseline | `tools/lint-ratchet.json` keeps non-test counts by lint, crate and OS. |
-| Scope | Workspace and `vis-gateway --features full`, in `target/lint-ratchet`. |
+| Scope | Workspace, in `target/lint-ratchet`. |
 | Counted lints | `LINTS` in `crates/xtask/src/lint_ratchet.rs` lists `unwrap_used`, `expect_used`, `panic`, `unreachable`, `indexing_slicing`, `string_slice`, `arithmetic_side_effects`, `as_conversions`, `cast_*`, `print_stdout`, `print_stderr`, `exit`, unsafe documentation lints, `unreachable_pub`, `unused_qualifications` and the generated code lints below. |
 | Lower counts | Use `--lower` in the same commit when prompted. At zero on every OS, move the lint to `deny` in `Cargo.toml` and remove it from `LINTS`. |
 | OS | `cfg(target_os)` gives `macos`, `linux` and `windows` separate counts. CI checks Linux. `bin/check` checks Windows via `x86_64-pc-windows-gnullvm`. From macOS, use `--target <triple>` and a cross C compiler such as `zig cc` via `CC_x86_64_unknown_linux_gnu`. |

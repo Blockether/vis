@@ -28,10 +28,10 @@ impl Failure {
 
     fn unavailable() -> HostResult {
         HostResult::Error {
-            error: "Speech is not in this edition of Vis.".into(),
+            error: "Local speech inference is unavailable.".into(),
             error_data: Some(Map::from_iter([(
                 "reason".into(),
-                json!("not-in-this-edition"),
+                json!("inference-unavailable"),
             )])),
             cancelled: None,
         }
@@ -503,10 +503,10 @@ mod tests {
         else {
             panic!("expected a refusal")
         };
-        assert_eq!(error, "Speech is not in this edition of Vis.");
+        assert_eq!(error, "Local speech inference is unavailable.");
         assert_eq!(
             error_data.unwrap().get("reason"),
-            Some(&json!("not-in-this-edition"))
+            Some(&json!("inference-unavailable"))
         );
         assert_eq!(cancelled, None);
     }

@@ -9,7 +9,7 @@ use crate::{
     source::Source,
     state::{self, PathEntry, Record},
     track::{self, Switch, Track, Wanted},
-    ui::{self, Ctx, fail, fail1},
+    ui::{self, Ctx, fail},
     uninstall,
 };
 use std::{
@@ -132,14 +132,7 @@ fn parse(
     Ok(Some(parsed))
 }
 
-fn edition(parsed: &Parsed) -> io::Result<String> {
-    match parsed.value("edition") {
-        None | Some("vis" | "vis-micro") => Ok("vis".to_owned()),
-        Some(name) => Err(fail1(format!("unknown edition '{name}'"))),
-    }
-}
-
-fn choice(ctx: &Ctx, parsed: &Parsed, plan: track::Plan, edition: String) -> io::Result<Choice> {
+fn choice(ctx: &Ctx, parsed: &Parsed, plan: track::Plan) -> io::Result<Choice> {
     let components = match parsed.value("components") {
         Some(list) => track::components(list).ok_or_else(|| {
             fail(&[
@@ -167,7 +160,7 @@ fn choice(ctx: &Ctx, parsed: &Parsed, plan: track::Plan, edition: String) -> io:
     Ok(Choice {
         track: plan.track,
         wanted: plan.wanted,
-        edition,
+        edition: "vis".to_owned(),
         components,
         runtimes,
         keep_gateway: parsed.flag("keep-gateway"),
@@ -199,14 +192,16 @@ fn update(
     track_name: Option<&str>,
 ) -> io::Result<()> {
     let record = Record::read(&ctx.layout)?;
-    let edition = edition(parsed)?;
     let plan =
         track::plan(target, track_name, state::track(&ctx.layout)).map_err(|lines| fail(&lines))?;
-    let choice = choice(ctx, parsed, plan, edition.clone())?;
+    let choice = choice(ctx, parsed, plan)?;
     run_choice(ctx, &choice)?;
     match record {
-        Some(record) if record.edition != edition => {
-            let record = Record { edition, ..record };
+        Some(record) if record.edition != "vis" => {
+            let record = Record {
+                edition: "vis".to_owned(),
+                ..record
+            };
             record.write(&ctx.layout)?;
             completions::install(ctx, true);
         }
@@ -293,19 +288,18 @@ fn next_steps(ctx: &Ctx, choice: &Choice, pinned: bool) {
 
 fn install(ctx: &Ctx, parsed: &Parsed) -> io::Result<()> {
     let previous = Record::read(&ctx.layout)?;
-    let edition = edition(parsed)?;
     let (dir, command) = command_path(ctx, parsed)?;
     let plan = track::plan(parsed.value("version"), parsed.value("track"), None)
         .map_err(|lines| fail(&lines))?;
     let pinned = matches!(plan.wanted, Wanted::Tag(_));
-    let choice = choice(ctx, parsed, plan, edition.clone())?;
+    let choice = choice(ctx, parsed, plan)?;
     let kept_entry = previous
         .as_ref()
         .filter(|record| record.command == command)
         .and_then(|record| record.path_entry.clone());
     let mut record = Record {
         command: command.clone(),
-        edition,
+        edition: "vis".to_owned(),
         path_entry: kept_entry,
     };
     // The record names the command, so the installation writes it.

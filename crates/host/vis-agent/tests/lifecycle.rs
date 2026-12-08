@@ -340,11 +340,11 @@ fn install_update_switch_rollback_uninstall() {
     assert!(text.contains("installed vis 0.1.0"), "{text}");
     assert!(text.contains("v0.1.0  (installed)"), "{text}");
 
-    // A new launcher upgrades the edition saved by an older Micro installation.
+    // A new launcher upgrades the edition saved by an older installation.
     let record_path = world.vis_home().join("install/install.json");
     let mut record: serde_json::Value =
         serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
-    record["edition"] = "vis-micro".into();
+    record["edition"] = "legacy".into();
     fs::write(&record_path, serde_json::to_vec(&record).unwrap()).unwrap();
 
     world.publish(v020.join().unwrap());

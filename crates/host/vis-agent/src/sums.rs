@@ -38,7 +38,7 @@ impl Sums {
     }
 
     /// The archive of an edition and target: `<edition>-<version>-<target><ext>`.
-    /// The version starts with a digit, so `vis-` does not match `vis-micro-`.
+    /// The version starts with a digit, so `vis-` does not match `vis-agent-`.
     pub(crate) fn archive(&self, edition: &str, target: &str, extension: &str) -> Option<String> {
         let prefix = format!("{edition}-");
         let suffix = format!("-{target}{extension}");
@@ -109,7 +109,7 @@ mod tests {
     #[test]
     fn parse_both_forms_and_find_the_archive() {
         let sums = Sums::parse(&format!(
-            "{A}  vis-micro-0.2.0-aarch64-apple-darwin.tar.gz\n{B} *vis-0.2.0-aarch64-apple-darwin.tar.gz\nbad line\n{A}  vis-agent-aarch64-apple-darwin\n"
+            "{A}  vis-0.2.0-x86_64-unknown-linux-gnu.tar.gz\n{B} *vis-0.2.0-aarch64-apple-darwin.tar.gz\nbad line\n{A}  vis-agent-aarch64-apple-darwin\n"
         ));
         assert_eq!(
             sums.get("vis-0.2.0-aarch64-apple-darwin.tar.gz"),
@@ -121,10 +121,11 @@ mod tests {
             Some("vis-0.2.0-aarch64-apple-darwin.tar.gz")
         );
         assert_eq!(
-            sums.archive("vis-micro", target, ".tar.gz").as_deref(),
-            Some("vis-micro-0.2.0-aarch64-apple-darwin.tar.gz")
+            sums.archive("vis", "x86_64-unknown-linux-gnu", ".tar.gz")
+                .as_deref(),
+            Some("vis-0.2.0-x86_64-unknown-linux-gnu.tar.gz")
         );
-        assert_eq!(sums.archive("vis-micro", target, ".zip"), None);
+        assert_eq!(sums.archive("vis", target, ".zip"), None);
     }
 
     #[test]

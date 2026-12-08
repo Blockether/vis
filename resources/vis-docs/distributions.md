@@ -37,8 +37,6 @@ curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh
 | `--no-modify-path` | Skip adding the command directory to `PATH`. |
 | `--keep-gateway` | Keep a running managed gateway on its build. |
 
-To upgrade an old Micro installation, run the installer again. It keeps your sessions and settings.
-
 Set `VIS_AGENT_TAG` to choose the launcher release, or download `vis-agent-<target>` and run
 `vis-agent install`.
 

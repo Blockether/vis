@@ -35,7 +35,6 @@ pub(crate) mod restart;
 mod snapshots;
 mod transcript;
 mod turns;
-#[cfg(feature = "inference")]
 mod voice;
 
 pub(crate) const LEGACY_STATE_SUFFIXES: &[&str] = &["py.snapshot", "py", "spill", "turns"];

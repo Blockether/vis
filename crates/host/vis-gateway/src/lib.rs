@@ -43,8 +43,6 @@ struct Options {
     token_file: PathBuf,
     force_token: bool,
     managed: bool,
-    #[cfg(feature = "inference")]
-    inference: bool,
     pair: bool,
     advertise: Option<String>,
 }
@@ -116,8 +114,6 @@ impl Options {
             home,
             token_file,
             force_token: args.flag("require-token") || pair,
-            #[cfg(feature = "inference")]
-            inference: false,
             managed: env::var("VIS_GATEWAY_MANAGED").as_deref() == Ok("1"),
             pair,
             advertise,
@@ -161,10 +157,6 @@ pub fn main() -> io::Result<()> {
 
 /// Run Vis with these arguments. The program name is not one of them.
 pub fn main_with(args: Vec<String>) -> io::Result<()> {
-    run(args, cfg!(feature = "inference"))
-}
-
-fn run(args: Vec<String>, inference: bool) -> io::Result<()> {
     #[cfg(vis_small_std)]
     std::panic::set_hook(Box::new(panic_log::write));
     let temp = match runtime_dir::prepare() {
@@ -178,7 +170,7 @@ fn run(args: Vec<String>, inference: bool) -> io::Result<()> {
         args,
         release_version(),
         &mut client::Client { temp },
-        &mut NativeLocal { inference },
+        &mut NativeLocal,
     )?;
     if code != 0 {
         std::process::exit(i32::from(code));
@@ -186,15 +178,9 @@ fn run(args: Vec<String>, inference: bool) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "inference")]
 mod model_cli;
 
-/// Vis without its inference libraries has no local model files.
-const NO_LOCAL_MODELS: &str = "Local model files need the vis edition and its inference libraries. This process has no local inference.";
-
-struct NativeLocal {
-    inference: bool,
-}
+struct NativeLocal;
 
 pub use vis_cli;
 
@@ -277,18 +263,11 @@ impl vis_cli::Local for NativeLocal {
                 &mut completion_values,
             ));
         }
-        #[cfg(feature = "inference")]
-        if self.inference
-            && let vis_cli::LocalCommand::Domain(path) = command
+
+        if let vis_cli::LocalCommand::Domain(path) = command
             && let Some(output) = model_cli::execute(path, globals, &args)
         {
             return output;
-        }
-        if let vis_cli::LocalCommand::Domain(
-            ["speech", "models", "licenses"] | ["decisions", "models", "download"],
-        ) = command
-        {
-            return vis_cli::Output::user_error(NO_LOCAL_MODELS);
         }
         if let vis_cli::LocalCommand::Domain(path) = command
             && let Some(output) = client::history_command(globals, path, &args)
@@ -383,13 +362,6 @@ impl vis_cli::Local for NativeLocal {
             Ok(options) => options,
             Err(err) => return vis_cli::Output::user_error(err),
         };
-        #[cfg(feature = "inference")]
-        let options = Options {
-            inference: self.inference,
-            ..options
-        };
-        #[cfg(not(feature = "inference"))]
-        let _ = self.inference;
         match (|| {
             let rt = gateway_runtime()?;
             tokio::task::LocalSet::new().block_on(&rt, async {

@@ -12,7 +12,7 @@ bin/release
 
 | Setting | Behavior |
 | --- | --- |
-| Target | Defaults to the host Rust target. Uses the Cargo lockfile and a stripped build of `vis-agent` for `vis` (`full`). |
+| Target | Defaults to the host Rust target. Uses the Cargo lockfile and a stripped build of `vis-agent` for `vis`. |
 | `--output` | Defaults to `target/release-artifacts/<target>/` for the archive, the bootstrap `vis-agent-<target>` (`.exe` on Windows) and `SHA256SUMS`. |
 | `--version` | Numeric version. Defaults to the workspace version locally. The executable, health response and build stamp agree. |
 | Verification | Archives are checked before publication. A matching host also runs a loopback text turn from each extracted archive. Cross-builds check files only. |

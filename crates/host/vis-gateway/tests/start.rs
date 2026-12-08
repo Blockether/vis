@@ -139,23 +139,6 @@ fn exercise_speech_cli(home: &std::path::Path, port: u16) {
             .unwrap()
             .contains(": not installed\n")
     );
-    for args in [
-        &["speech", "models", "licenses"][..],
-        &[
-            "decisions",
-            "models",
-            "download",
-            "--model",
-            "laya-typed-decisions",
-        ],
-    ] {
-        let output = run(args);
-        assert_eq!(output.status.code(), Some(2), "{args:?}");
-        assert_eq!(
-            String::from_utf8(output.stderr).unwrap(),
-            "vis-agent: Local model files need the vis edition and its inference libraries. This process has no local inference.\n"
-        );
-    }
 }
 
 fn exercise_mcp_cli(home: &std::path::Path, port: u16) {
@@ -487,9 +470,7 @@ fn vis_starts_on_its_assigned_port_and_cleans_up_on_term() {
     check_settings(port, &test.root);
     exercise_automation_cli(&test.root, port);
     exercise_mcp_cli(&test.root, port);
-    if !cfg!(feature = "inference") {
-        exercise_speech_cli(&test.root, port);
-    }
+    exercise_speech_cli(&test.root, port);
     for (body, expected) in [("{}", 200), (r#"{"timeout_ms":-1}"#, 400)] {
         let wire = exchange(port, format!("POST /v1/admin/drain HTTP/1.1\r\nHost: localhost\r\nX-Vis-Protocol: 24\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
         assert!(wire.starts_with(&format!("HTTP/1.1 {expected} ")), "{wire}");

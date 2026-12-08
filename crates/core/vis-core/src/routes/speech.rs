@@ -45,7 +45,7 @@ mod absent;
 
 const INLINE_LIMIT: usize = 280;
 const TEXT_LIMIT: usize = 20_000;
-const EDITION_REASON: &str = "not-in-this-edition";
+const INFERENCE_UNAVAILABLE: &str = "inference-unavailable";
 
 fn direction(req: &Request) -> Direction {
     if req
@@ -98,7 +98,7 @@ pub(super) async fn caps(g: &Gateway, dir: Direction) -> Value {
     let mut chosen = None;
     let mut model = json!({"status": "unavailable"});
     if g.services().inference.is_none() {
-        model["reason"] = json!(EDITION_REASON);
+        model["reason"] = json!(INFERENCE_UNAVAILABLE);
     }
     if let Some(port) = g.services().inference.as_deref()
         && let Ok(cat) = port.speech_catalog(dir).await
@@ -263,7 +263,7 @@ pub(super) fn model<'a>(
                 return Ok(Response::json(
                     200,
                     &json!({"engine":engine.id,"status":"failed",
-                    "reason":EDITION_REASON,"error":"Speech is not in this edition of Vis."}),
+                    "reason":INFERENCE_UNAVAILABLE,"error":"Local speech inference is unavailable."}),
                 ));
             }
         }

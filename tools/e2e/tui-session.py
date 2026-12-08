@@ -1,7 +1,6 @@
 """Run a scripted session in the installed TUI without changing the client."""
 
 import argparse
-import io
 import json
 import os
 from pathlib import Path
@@ -12,7 +11,6 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import time
-import wave
 
 MANAGED = runpy.run_path(str(Path(__file__).with_name("tui-managed.py")))
 Case = MANAGED["Case"]
@@ -90,24 +88,6 @@ def check_voice(case, args):
     host = SimpleNamespace(home=case.state, url=f"http://127.0.0.1:{case.port}", env=case.env)
     wav = (args.asr_models / "voice-samples/kristin.wav").read_bytes()
     voice["check_tui"](host, case.path / "work", wav, "at an ordinary pace", args.tui)
-
-
-def check_micro_voice(case, args):
-    """The unchanged client must stop preparation and show the failure."""
-    voice = runpy.run_path(str(Path(__file__).with_name("voice.py")))
-    host = SimpleNamespace(home=case.state, url=f"http://127.0.0.1:{case.port}", env=case.env)
-    audio = io.BytesIO()
-    with wave.open(audio, "wb") as wav:
-        wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
-        wav.writeframes(bytes(32000))
-    with case.tui() as terminal:
-        case.await_value(terminal, "/readyz", lambda row: row.get("pid"))
-        features = case.gateway.send("/v1/capabilities")["features"]
-        assert features["voice"]["enabled"] is False and features["speech"]["is_enabled"] is False
-        assert features["voice"]["model"]["reason"] == "not-in-this-edition"
-        voice["check_tui"](host, case.path / "work", audio.getvalue(),
-                           "Speech is not in this edition of Vis.", args.tui, unavailable=True)
-    case.stop()
 
 
 def exercise(case, *, create_through_tui, expect_fold_gap, receipt, args):
@@ -248,24 +228,19 @@ def main():
     MANAGED["add_client_args"](parser)
     parser.add_argument("--expect-fold-gap", action="store_true", help="Expect no guest fold operation in this release.")
     parser.add_argument("--api-session", action="store_true", help="Create the session over HTTP to isolate startup.")
-    parser.add_argument("--asr-models", type=Path, help="Use staged local ASR models with the full binary on macOS.")
-    parser.add_argument("--micro-voice-only", action="store_true", help="Check the edition refusal on macOS.")
+    parser.add_argument("--asr-models", type=Path, help="Use staged local ASR models with Vis on macOS.")
     args = parser.parse_args()
     MANAGED["check_client_args"](parser, args)
-    if args.micro_voice_only or args.asr_models:
+    if args.asr_models:
         if sys.platform != "darwin":
             parser.error("The ASR fixture needs the macOS microphone guard.")
-        if args.asr_models:
-            args.asr_models = args.asr_models.resolve(strict=True)
+        args.asr_models = args.asr_models.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="vg-tui-session-", dir="/tmp") as work, MANAGED["provider"](chat=chat) as port:
         assert port != 7890
         case = Case(args, port, Path(work).resolve())
         config = case.state / "config.yml"
         config.write_text(f"default_provider: script\ndefault_model: {MANAGED['MODEL']}\n" + config.read_text())
         try:
-            if args.micro_voice_only:
-                check_micro_voice(case, args)
-                return
             receipt = attachment_opener(case)
             if args.asr_models:
                 case.env["VIS_SPEECH_MODELS_DIR"] = str(args.asr_models)

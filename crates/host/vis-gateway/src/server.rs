@@ -96,7 +96,6 @@ pub(crate) async fn stop_detached() {
     tasks.shutdown().await;
 }
 
-#[cfg(feature = "inference")]
 pub(crate) mod voice;
 mod working_tree;
 pub(crate) use working_tree::vc_files;
@@ -593,7 +592,6 @@ impl PidCache {
     }
 }
 
-#[cfg(feature = "inference")]
 fn inference_port(home: &std::path::Path) -> Option<Rc<vis_inference::NativeInference>> {
     let exe = std::env::current_exe().ok()?;
     let dir = vis_inference::sidecar_dir(&exe);
@@ -608,7 +606,6 @@ fn inference_port(home: &std::path::Path) -> Option<Rc<vis_inference::NativeInfe
 
 /// Apply the voice model settings from `config.yml` and `state.yml` while the
 /// inference port lives. A changed setting applies within the period.
-#[cfg(feature = "inference")]
 async fn speech_settings(
     port: std::rc::Weak<vis_inference::NativeInference>,
     files: Rc<dyn vis_config::ConfigFiles>,
@@ -640,7 +637,7 @@ pub(crate) async fn build_gateway(
     store: NativeStore,
     clock: Rc<NativeClock>,
     owned_stdio: bool,
-    #[cfg(feature = "inference")] voice: Option<Rc<voice::Registry>>,
+    voice: Option<Rc<voice::Registry>>,
 ) -> io::Result<(Rc<Gateway>, Rc<NativeEvents>, Rc<NativeStore>)> {
     let home = &options.home;
     let store = Rc::new(store);
@@ -677,12 +674,7 @@ pub(crate) async fn build_gateway(
         } else {
             (services, turns)
         };
-    #[cfg(feature = "inference")]
-    let inference = options
-        .inference
-        .then(|| inference_port(&options.home))
-        .flatten();
-    #[cfg(feature = "inference")]
+    let inference = inference_port(&options.home);
     if let Some(port) = &inference {
         spawn_local(Box::pin(speech_settings(
             Rc::downgrade(port),
@@ -690,11 +682,9 @@ pub(crate) async fn build_gateway(
             services.configuration.paths.clone(),
         )));
     }
-    #[cfg(feature = "inference")]
     let decision_registry = inference.as_ref().map(|port| {
         Rc::new(port.decision_registry(home)) as Rc<dyn vis_core::services::DecisionRegistry>
     });
-    #[cfg(feature = "inference")]
     let voice_media = voice.map(|voice| {
         voice.bind_store(store.clone());
         if let Some(inference) = &inference {
@@ -711,11 +701,8 @@ pub(crate) async fn build_gateway(
         },
         Readiness::Starting,
         Services {
-            #[cfg(feature = "inference")]
             voice_media,
-            #[cfg(feature = "inference")]
             decision_registry,
-            #[cfg(feature = "inference")]
             inference: inference.map(|port| port as Rc<dyn vis_core::ports::Inference>),
             site: Some(Rc::new(crate::site::NativeSite::new(home))),
             snapshots: Some(store.clone()),
@@ -786,18 +773,9 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
         machine_name: None,
         addresses,
     };
-    #[cfg(feature = "inference")]
     let voice = Rc::new(voice::Registry::default());
-    let (gateway, events, startup_store) = build_gateway(
-        config,
-        &options,
-        store,
-        clock,
-        false,
-        #[cfg(feature = "inference")]
-        Some(voice.clone()),
-    )
-    .await?;
+    let (gateway, events, startup_store) =
+        build_gateway(config, &options, store, clock, false, Some(voice.clone())).await?;
     #[cfg(unix)]
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     #[cfg(unix)]
@@ -936,7 +914,6 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
             _ = tasks.join_next(), if !tasks.is_empty() => (),
             accepted = accept(&listeners) => match accepted {
                 Ok((socket, peer)) => { tasks.spawn_local(connection(socket, peer, gateway.clone(), registry.clone(), stop.subscribe(), requested.clone(), web.clone(),
-                    #[cfg(feature = "inference")]
                     voice.clone(),
                 )); }
                 Err(error) if matches!(error.kind(), io::ErrorKind::Interrupted | io::ErrorKind::ConnectionAborted | io::ErrorKind::ConnectionReset) => (),
@@ -951,7 +928,6 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     })
     .await;
     tasks.shutdown().await;
-    #[cfg(feature = "inference")]
     {
         voice.stop().await;
         // The voice host holds a store sender through its turn handle.
@@ -981,7 +957,7 @@ async fn accept(
     }
 }
 
-#[cfg_attr(feature = "inference", allow(clippy::too_many_arguments))]
+#[allow(clippy::too_many_arguments)]
 async fn connection(
     socket: TcpStream,
     peer: SocketAddr,
@@ -990,7 +966,7 @@ async fn connection(
     mut stop: watch::Receiver<bool>,
     requested: watch::Sender<bool>,
     web: Option<Rc<std::path::PathBuf>>,
-    #[cfg(feature = "inference")] voice: Rc<voice::Registry>,
+    voice: Rc<voice::Registry>,
 ) {
     // stand-in: native jail lookup supplies jailed and denies a jailed socket before HTTP.
     let peer = Peer {
@@ -1007,12 +983,10 @@ async fn connection(
                 registry.clone(),
                 requested.clone(),
                 web.clone(),
-                #[cfg(feature = "inference")]
                 voice.clone(),
             )
         }),
     );
-    #[cfg(feature = "inference")]
     let server = server.with_upgrades();
     tokio::pin!(server);
     tokio::select! {
@@ -1028,7 +1002,7 @@ async fn answer(
     registry: Option<Rc<Registry>>,
     requested: watch::Sender<bool>,
     web: Option<Rc<std::path::PathBuf>>,
-    #[cfg(feature = "inference")] voice: Rc<voice::Registry>,
+    voice: Rc<voice::Registry>,
 ) -> Result<HttpResponse<WireBody>, hyper::Error> {
     if let Some(root) = web
         && matches!(*raw.method(), hyper::Method::GET | hyper::Method::HEAD)
@@ -1038,7 +1012,6 @@ async fn answer(
     {
         return Ok(into_http(response));
     }
-    #[cfg(feature = "inference")]
     let (raw, upgrade) = {
         let mut raw = raw;
         let upgrade = if gateway.services().voice_media.is_some() {
@@ -1110,7 +1083,6 @@ async fn answer(
     {
         let _ = registry.repair();
     }
-    #[cfg(feature = "inference")]
     if response.status == 101
         && let Some(upgrade) = upgrade
     {

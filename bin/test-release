@@ -190,17 +190,22 @@ class ReleaseTest(unittest.TestCase):
                                  [revision for _, _, revision in pins if revision in missing])
                 self.assertTrue(all(tag in entry["reason"] for entry in unavailable))
 
-    def test_inference_manifest_checks_libraries_licenses_and_digest(self):
-        target = "aarch64-apple-darwin"
+    def inference_fixture(self, folder, target):
         names = ["libonnxruntime.dylib", "libsherpa-onnx-c-api.dylib", "onnxruntime-LICENSE",
                  "onnxruntime-ThirdPartyNotices.txt", "sherpa-onnx-LICENSE"]
-        (self.work / "manifest.json").write_text("{}")
+        (folder / "manifest.json").write_text("{}")
         entries = []
         for name in names:
-            path = self.work / name
+            path = folder / name
             path.write_bytes(b"fixture")
             entries.append({"file": name, "bytes": 7, "sha256": RELEASE["sha256"](path)})
         manifest = {"target": target, "files": entries}
+        (folder / "manifest.json").write_text(json.dumps(manifest))
+        return names, entries, manifest
+
+    def test_inference_manifest_checks_libraries_licenses_and_digest(self):
+        target = "aarch64-apple-darwin"
+        names, entries, manifest = self.inference_fixture(self.work, target)
         RELEASE["check_inference"](target, self.work, manifest)
         library = self.work / names[0]
         library.write_bytes(b"invalid")
@@ -211,11 +216,11 @@ class ReleaseTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Stage ONNX Runtime"):
             RELEASE["check_inference"](target, self.work, manifest)
 
-    def test_smoke_both_archives_before_publishing(self):
+    def test_smoke_archive_before_publishing(self):
         work, out = self.work / "stage", self.work / "output"
         work.mkdir()
         out.mkdir()
-        assets = [work / name for name in ("vis-micro.tar.gz", "vis.tar.gz")]
+        assets = [work / name for name in ("vis.tar.gz",)]
         for asset in assets:
             asset.write_bytes(asset.name.encode())
         previous = out / assets[0].name
@@ -229,8 +234,7 @@ class ReleaseTest(unittest.TestCase):
             self.assertIn(asset.name, (work / "SHA256SUMS").read_text())
             self.assertEqual(previous.read_bytes(), b"previous release")
             tested.append(asset)
-            if asset == assets[1]:
-                raise subprocess.CalledProcessError(1, command)
+            raise subprocess.CalledProcessError(1, command)
 
         finish = RELEASE["finish_release"]
         with patch.dict(finish.__globals__, {"run": smoke}):
@@ -242,12 +246,14 @@ class ReleaseTest(unittest.TestCase):
     def test_verify_bundle_checks_all_files(self):
         root = self.work / "bundle"
         root.mkdir()
+        (root / "inference").mkdir()
+        self.inference_fixture(root / "inference", "aarch64-apple-darwin")
         license_file = root / "LICENSE"
         license_file.write_text("original")
         for name in ("index.html", "assets/guides.json", "SOURCE"):
             (root / "vis-docs" / name).parent.mkdir(parents=True, exist_ok=True)
             (root / "vis-docs" / name).write_text("manual")
-        archive = self.work / "vis-micro.tar.gz"
+        archive = self.work / "vis.tar.gz"
         runtimes = []
         for index, (_, url, sha) in enumerate(RELEASE["runtime_pins"]()):
             descriptor = {"id": f"fixture-{index}", "version": "0.0.1"}
@@ -255,7 +261,7 @@ class ReleaseTest(unittest.TestCase):
             runtime.mkdir(parents=True)
             (runtime / "vis-runtime.json").write_text(json.dumps(descriptor))
             runtimes.append(dict(descriptor, repository=url, revision=sha))
-        RELEASE["write_manifest"](root, "aarch64-apple-darwin", "vis-micro", "0.0.1", "abc", runtimes, [], False)
+        RELEASE["write_manifest"](root, "aarch64-apple-darwin", "vis", "0.0.1", "abc", runtimes, [], False)
         for valid in (True, False):
             if not valid:
                 license_file.write_text("modified")
@@ -272,9 +278,9 @@ class ReleaseTest(unittest.TestCase):
     def test_verify_requires_available_runtimes(self):
         root = self.work / "bundle"
         root.mkdir()
-        archive = self.work / "vis-micro.tar.gz"
+        archive = self.work / "vis.tar.gz"
         absent = [{"repository": url, "revision": sha} for _, url, sha in RELEASE["runtime_pins"]()]
-        RELEASE["write_manifest"](root, "aarch64-apple-darwin", "vis-micro", "0.0.1", "abc", [], absent, False)
+        RELEASE["write_manifest"](root, "aarch64-apple-darwin", "vis", "0.0.1", "abc", [], absent, False)
         RELEASE["pack"](root, archive, 1_700_000_000)
         archive.with_name("SHA256SUMS").write_text(f"{RELEASE['sha256'](archive)}  {archive.name}\n")
         out = self.work / "unpack"
@@ -539,12 +545,10 @@ def verify(archive, root):
     # The gateway serves the manual, and apropos and doc read its guides.
     if not all((root / "vis-docs" / name).is_file() for name in ("index.html", "assets/guides.json", "SOURCE")):
         raise ValueError("The archive has no manual.")
-    edition = manifest["edition"]
-    if edition == "vis":
-        folder = root / "inference"
-        RELEASE["check_inference"](manifest["target"], folder, json.loads((folder / "manifest.json").read_text()))
-    elif edition != "vis-micro" or (root / "inference").exists():
-        raise ValueError("Only vis can include inference sidecars.")
+    if manifest["edition"] != "vis":
+        raise ValueError("Expected a Vis archive.")
+    folder = root / "inference"
+    RELEASE["check_inference"](target, folder, json.loads((folder / "manifest.json").read_text()))
     print(f"{archive.name}: checksums, file manifest and runtime pins passed", flush=True)
     return manifest
 

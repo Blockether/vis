@@ -11,7 +11,6 @@ mod media;
 mod restart;
 mod title;
 pub(crate) mod usage;
-#[cfg(feature = "inference")]
 mod voice;
 use crate::{events::NativeEvents, server::NativeRandom, store::NativeStore};
 use serde_json::{Value, json};
@@ -458,7 +457,6 @@ impl NativeTurns {
             {
                 eprintln!("Council delivery write failed: {error:?}");
             }
-            #[cfg(feature = "inference")]
             let voice = turn.input.turn_features.as_ref().is_some_and(|features| {
                 features.get("voice_projection") == Some(&Value::Bool(true))
                     && features.get("voice_segments") == Some(&Value::Bool(true))
@@ -547,7 +545,6 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 child: child.is_some(),
                 interactive,
                 group,
-                #[cfg(feature = "inference")]
                 voice,
                 budget: Cell::new(None),
                 claimed: Cell::new(false),
@@ -1722,7 +1719,6 @@ struct TurnPolicy {
     child: bool,
     interactive: bool,
     group: Option<String>,
-    #[cfg(feature = "inference")]
     voice: bool,
     budget: Cell<Option<(i64, i64)>>,
     claimed: Cell<bool>,
@@ -1798,7 +1794,6 @@ fn running_children_gate(
 }
 
 impl driver::Policy for TurnPolicy {
-    #[cfg(feature = "inference")]
     async fn presentation(&self, reply: &canonical::FinalResponse) -> Option<Vec<Value>> {
         self.voice.then(|| voice::records(reply))
     }
