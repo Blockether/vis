@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { THEMES } from '../src/lib/themes.generated.ts';
 import { chromium } from 'playwright';
 import { build } from 'vite';
 import { beforeAll, expect, it } from 'vitest';
@@ -52,26 +53,29 @@ it.runIf(process.env.CI)('aligns each user heading and body with one line above 
     });
     await page.goto('http://127.0.0.1/');
     await page.getByText('Next request', { exact: true }).waitFor();
-    const rows = await page.locator('[data-turn-id] > article[data-transcript-message]:first-child').evaluateAll(articles =>
-      articles.map(article => {
-        const [heading, body] = article.children;
-        const row = article.parentElement;
-        const previous = row.previousElementSibling;
-        const top = previous ? previous.getBoundingClientRect().bottom : row.parentElement.getBoundingClientRect().top;
-        const range = document.createRange();
-        range.selectNodeContents(body);
-        return {
-          gap: heading.getBoundingClientRect().top - top,
-          line: parseFloat(getComputedStyle(article).lineHeight),
-          inset: range.getBoundingClientRect().left - heading.getBoundingClientRect().left,
-          borders: [getComputedStyle(body).borderLeftWidth, getComputedStyle(body).borderRightWidth],
-        };
-      }));
-    expect(rows).toHaveLength(2);
-    for (const row of rows) {
-      expect(row.gap).toBeCloseTo(row.line, 1);
-      expect(row.inset).toBe(0);
-      expect(row.borders).toEqual(['0px', '0px']);
+    for (const { id } of THEMES) {
+      await page.evaluate(id => { document.documentElement.dataset.theme = id; }, id);
+      const rows = await page.locator('[data-turn-id] > article[data-transcript-message]:first-child').evaluateAll(articles =>
+        articles.map(article => {
+          const [heading, body] = article.children;
+          const row = article.parentElement;
+          const previous = row.previousElementSibling;
+          const top = previous ? previous.getBoundingClientRect().bottom : row.parentElement.getBoundingClientRect().top;
+          const range = document.createRange();
+          range.selectNodeContents(body);
+          return {
+            gap: heading.getBoundingClientRect().top - top,
+            line: parseFloat(getComputedStyle(article).lineHeight),
+            inset: range.getBoundingClientRect().left - heading.getBoundingClientRect().left,
+            borders: [getComputedStyle(body).borderLeftWidth, getComputedStyle(body).borderRightWidth],
+          };
+        }));
+      expect(rows).toHaveLength(2);
+      for (const row of rows) {
+        expect(row.gap).toBeCloseTo(row.line, 1);
+        expect(row.inset).toBe(0);
+        expect(row.borders).toEqual(['0px', '0px']);
+      }
     }
   } finally {
     await browser.close();
