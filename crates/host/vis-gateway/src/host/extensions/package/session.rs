@@ -432,6 +432,7 @@ fn pick(
                 let key = approval::identity(&root, id, version, digest)?;
                 approval::check_current(&root)?;
                 let catalog = home.join("extension-approvals");
+                rebuild::check(&catalog, &key, (home, user, id), &base);
                 let receipt = approval::review_row(&catalog, &key)
                     .map_err(|error| approval_gap(error, id))?;
                 legacy::check_receipt(&receipt, &catalog, &directory, &name, id)?;

@@ -5,6 +5,7 @@ mod center;
 mod legacy;
 #[cfg(test)]
 mod proof;
+pub(crate) mod rebuild;
 mod remote;
 mod save;
 mod sync;
@@ -635,6 +636,109 @@ fn retire_snapshot(container: &Path, version: &str, suffix: &str) -> io::Result<
     Ok(target)
 }
 
+/// Prepare again each installed package whose approval a runtime update
+/// carried, in the stores of `stores`. The reviewed files must stay the same,
+/// so the approval is kept. Answers one line for each package.
+pub(crate) fn rebuild_carried(
+    home: &Path,
+    user: &Path,
+    id: &str,
+    stores: &[PathBuf],
+) -> io::Result<Vec<String>> {
+    let runtime = vis_guest::native::discover_installed(home)?
+        .into_iter()
+        .find(|p| p.descriptor().id == id && p.descriptor().roles.contains(&Role::Extension))
+        .ok_or_else(|| {
+            io::Error::other(format!("Runtime {id:?} is not available for extensions."))
+        })?;
+    let catalog = home.join("extension-approvals");
+    let bundle = env::current_exe()?
+        .parent()
+        .ok_or_else(|| bad("Cannot find the gateway bundle."))?
+        .to_owned();
+    let resources = bundle_resources(&bundle)?;
+    let digest = runtime.review(&home.join("runtimes"))?;
+    let host = InstallHost {
+        home,
+        user,
+        resources: &resources,
+        catalog: &catalog,
+        runtime,
+        artifact_limit: artifact_limit(&Value::Null)?,
+    };
+    let version = host.runtime.descriptor().version.clone();
+    let mut lines = Vec::new();
+    for store in stores {
+        for (name, installed_version) in installed(store)? {
+            let container = store.join(&name);
+            let snapshot = container.join(&installed_version);
+            let identity = approval::identity(&snapshot, id, &version, &digest)?;
+            let Some(row) = approval::carried(&catalog, &identity) else {
+                continue;
+            };
+            let reviewed = row
+                .get("reviewed_digest")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let result = host.rebuild(store, &container, &name, &installed_version, &reviewed);
+            lines.push(match result {
+                Ok(_) => format!("Prepared {name}@{installed_version} again for {id} {version}."),
+                Err(error) => format!(
+                    "Could not prepare {name}@{installed_version} again for {id} {version}: {error}"
+                ),
+            });
+        }
+    }
+    Ok(lines)
+}
+
+impl InstallHost<'_> {
+    /// Install one package again from the source in its receipt.
+    fn rebuild(
+        &self,
+        store: &Path,
+        container: &Path,
+        name: &str,
+        version: &str,
+        reviewed: &str,
+    ) -> io::Result<String> {
+        let receipt = snapshot_data(container, name, version)?;
+        let options = InstallOptions {
+            expected: Some(Expectation {
+                name,
+                previous: Some(version),
+                release: None,
+            }),
+            kept_review: Some(reviewed),
+            ..InstallOptions::default()
+        };
+        let text = |key| receipt.get(key).and_then(Value::as_str);
+        if let (Some(url), Some(revision)) = (text("repository_url"), text("revision")) {
+            let repository = center::Repository::from_source(
+                url,
+                text("subdirectory").filter(|s| !s.is_empty()),
+            )?
+            .ok_or_else(|| bad("The receipt names no GitHub repository."))?;
+            return self.checkout_install(
+                store,
+                GitOrigin {
+                    repository: &repository,
+                    revision,
+                    approved: None,
+                },
+                options,
+            );
+        }
+        match text("source") {
+            Some(source) if receipt.get("archive_sha256").is_none_or(Value::is_null) => {
+                self.install_with(store, Path::new(source), options)
+            }
+            _ => Err(bad("Install an archive package again with --sha256.")),
+        }
+    }
+}
+
 fn point(container: &Path, txn: &Path, name: &str, target: Option<&str>) -> io::Result<()> {
     let existing = pointer(container, name)?;
     let path = container.join(name);
@@ -947,6 +1051,8 @@ struct InstallOptions<'a> {
     save: Option<&'a save::Save>,
     action: Option<&'static str>,
     legacy: Option<legacy::Cutover<'a>>,
+    /// A rebuild for a new runtime version: the reviewed files must have this digest.
+    kept_review: Option<&'a str>,
 }
 
 impl InstallHost<'_> {
@@ -975,6 +1081,7 @@ impl InstallHost<'_> {
             save,
             action,
             legacy,
+            kept_review,
         } = options;
         let action = action.unwrap_or("Installed");
         let managed = managed || save.is_some();
@@ -1289,6 +1396,11 @@ impl InstallHost<'_> {
             legacy::check_stage(legacy.as_ref(), &stage)?;
             write(&stage.join("receipt.json"), &payload)?;
             let reviewed_digest = tree_digest(&stage)?;
+            if kept_review.is_some_and(|kept| kept != reviewed_digest) {
+                return Err(bad(
+                    "The package files differ from its review. Review them and run `vis-agent extension sync --trust`.",
+                ));
+            }
             let frozen = existing
                 .then(|| approval::retired_row(&catalog, &identity, &snapshot).ok())
                 .flatten()

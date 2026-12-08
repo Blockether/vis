@@ -57,6 +57,14 @@ fn extension_digest(declarations: &[Value]) -> Value {
 }
 
 impl Scopes {
+    fn keep(&self, key: Key, catalog: Rc<Catalog>) {
+        self.rows.borrow_mut().push(ScopeRow {
+            key,
+            catalog,
+            used: Instant::now(),
+        });
+    }
+
     pub(super) fn admitted(
         &self,
         sid: &str,
@@ -225,6 +233,7 @@ impl Installed {
                 },
             )
             .await?;
+            crate::host::extensions::rebuild::start(&self.gateway.borrow());
             let catalog = Rc::new(Catalog {
                 workers: Rc::new(workers),
                 context_digest: extension_digest(&declarations),
@@ -233,11 +242,7 @@ impl Installed {
                 attachments,
                 prompts: RefCell::default(),
             });
-            scopes.rows.borrow_mut().push(ScopeRow {
-                key,
-                catalog: catalog.clone(),
-                used: Instant::now(),
-            });
+            scopes.keep(key, catalog.clone());
             Ok(catalog)
         })
     }

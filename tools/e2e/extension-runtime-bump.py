@@ -34,6 +34,15 @@ def load(host, session_root, runtime_id):
     return host.send("/v1/extensions/reload", {"scope": "session", "target_id": sid}, timeout=60)
 
 
+def rebuilt(state, runtime_id, version):
+    """True when an approval row names the package for `version` of the runtime."""
+    for path in (state / "extension-approvals").glob("*.json"):
+        row = json.loads(path.read_text())
+        if row.get("runtime_id") == runtime_id and row.get("runtime_version") == version:
+            return True
+    return False
+
+
 def versions(state, runtime_id):
     return sorted((state / "runtimes" / runtime_id).iterdir(),
                   key=lambda path: [int(part) for part in path.name.split(".")])
@@ -79,12 +88,10 @@ def main():
         with LIVE["gateway"](args, state, user, reuse=True) as host:
             report = load(host, session_root, runtime_id)
             assert report["loaded"] == 1 and report["failed"] == 0, report
-            # Sync prepares the package again for the new runtime and keeps the approval.
-            sync = subprocess.run([str(args.binary), "--runtime", runtime_id, "extension", "sync",
-                                   "--project", "--trust"], cwd=workspace, env=host.env,
-                                  capture_output=True, text=True, timeout=180)
-            assert sync.returncode == 0, (sync.returncode, sync.stdout, sync.stderr)
-            report = load(host, workspace, runtime_id)
+            # The load prepares the package again in the background and keeps the approval:
+            # an approval row for the new runtime version appears without a sync.
+            host.await_value("/v1/runtimes", lambda _: rebuilt(state, runtime_id, new), timeout=180)
+            report = load(host, session_root, runtime_id)
             assert report["loaded"] == 1 and report["failed"] == 0, report
     print(f"The package loaded after the runtime moved from {old} to {new}.")
 

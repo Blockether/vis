@@ -33,7 +33,7 @@ mod package;
     ),
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
-pub(crate) use package::command;
+pub(crate) use package::{command, rebuild};
 
 #[cfg(any(
     all(
