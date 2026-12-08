@@ -47,6 +47,22 @@ npm run lint       # React Compiler static analysis over every src file (no esli
 npm run perf       # released bundle with the memory overlay at http://127.0.0.1:5274
 ```
 
+## Components
+
+Use the controls in `src/components/ui`. Do not make a control in a screen.
+Add a new control the shadcn/ui way (`components.json`):
+
+- One family in one file: `src/components/ui/<name>.tsx`. Import it as
+  `@/components/ui/<name>`.
+- Give the looks with `cva`, with the props `variant` and `size`. Join classes
+  with `cn()` from `@/lib/utils`.
+- Use `forwardRef`, `asChild` (Radix `Slot`) and the shadcn names for state:
+  `pressed`, `checked`, `open`, `value`, with `on...Change`.
+- Use the color names of `src/index.css`. They come from the themes, so each
+  theme paints the control. Do not write a hex color. Corners are square.
+- Put a hook, a context or a `cva` result in a `.ts` file next to the component,
+  so that Fast Refresh keeps working (`scripts/refresh-lint.mjs`).
+
 ## Testing
 
 ```sh
