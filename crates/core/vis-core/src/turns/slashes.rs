@@ -155,12 +155,12 @@ pub async fn reload(g: &Gateway, root: Option<String>, args: &str) -> Result<Str
     let started = g.ports().clock.wall_ms();
     let (_, report) = crate::extensions::reload(g, root).await?;
     let took = g.ports().clock.wall_ms().saturating_sub(started);
-    Ok(reload_report(report, args == "--all", took))
+    Ok(reload_report(&report, args == "--all", took))
 }
 
 /// One short table: a row for each extension scope, then the configuration and the
 /// prompt inputs that the reload reads again.
-fn reload_report(report: Reload, all: bool, took_ms: u64) -> String {
+fn reload_report(report: &Reload, all: bool, took_ms: u64) -> String {
     use std::fmt::Write as _;
     let plural = if report.loaded == 1 { "" } else { "s" };
     let mut body = format!("**Reloaded {} extension{plural}**", report.loaded);
@@ -211,11 +211,11 @@ mod tests {
             ],
         };
         assert_eq!(
-            reload_report(report, false, 1432),
+            reload_report(&report, false, 1432),
             "**Reloaded 10 extensions** · 1 failed · 1.4 s\n\n| Part | State |\n| --- | --- |\n| Extensions, global | 0 loaded |\n| Extensions, project | 10 loaded, 1 failed |\n| Configuration | read again |\n| Skills and guidance | read again |"
         );
         assert!(
-            reload_report(Reload::default(), true, 80)
+            reload_report(&Reload::default(), true, 80)
                 .starts_with("**Reloaded 0 extensions** · all loaded again · 80 ms\n")
         );
     }
