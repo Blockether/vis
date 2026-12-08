@@ -119,6 +119,8 @@ impl Installed {
         configuration: Configuration,
         store: NativeStore,
     ) -> Self {
+        vis_tools::native::keep_nested_projects_in(home.join("cache").join("nested-projects"));
+        vis_tools::native::on_nested_projects(crate::host::prompt_watch::nested_ready);
         let discover_from = home.clone();
         let (packages, resources) = crate::host::spawn_blocking(move || discover(&discover_from))
             .await

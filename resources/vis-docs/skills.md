@@ -52,7 +52,9 @@ The first skill with a given name wins.
 | Registered extension packages | Qualified `package/skill` names |
 
 Vis also searches parent project locations up to the Git root. It skips projects under
-dependency folders such as `.venv`, `venv`, `site-packages`, and `node_modules`.
+dependency folders such as `.venv`, `venv`, `site-packages`, `node_modules` and `target`.
+Vis finds nested projects in the background, so their skills can come into the prompt a
+few seconds after a new session or a new project folder.
 
 | Change | Effect |
 |---|---|

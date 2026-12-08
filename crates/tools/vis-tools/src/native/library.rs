@@ -1,5 +1,8 @@
 //! Read the manual pages and the skills for `apropos` and `doc`.
 
+mod projects;
+pub use projects::{keep_nested_projects_in, nested_changed, on_nested_projects};
+
 use crate::{Guide, Library};
 use serde_json::Value;
 use std::{
@@ -32,6 +35,7 @@ const DEPENDENCY: &[&str] = &[
     "dist-packages",
     "__pypackages__",
     "node_modules",
+    "target",
     ".tox",
     ".nox",
 ];
@@ -166,6 +170,7 @@ pub fn discover(root: Option<&Path>, home: &Path, view: &SkillView) -> Vec<Skill
     {
         return entry.skills.clone();
     }
+    let generation = projects::generation();
     let skills = scan(root, home, view);
     let mut paths = roots(root, home, view);
     for skill in &skills {
@@ -184,6 +189,9 @@ pub fn discover(root: Option<&Path>, home: &Path, view: &SkillView) -> Vec<Skill
         })
         .collect();
     let mut cache = cache();
+    if generation != projects::generation() {
+        return skills;
+    }
     if cache.len() >= CACHED_ROOTS {
         cache.clear();
     }
@@ -289,27 +297,7 @@ fn user_roots(home: &Path) -> Vec<PathBuf> {
 /// that Git does not ignore is a project candidate. The skill folder itself can
 /// be ignored. A candidate below a dependency folder is never a project.
 fn nested(root: &Path) -> Vec<Skill> {
-    let Some(files) = git_files(root) else {
-        return Vec::new();
-    };
-    // Git gives `/` separators on each platform.
-    let mut owners = std::collections::HashSet::new();
-    for file in &files {
-        let mut rest = file.as_str();
-        while let Some((dir, _)) = rest.rsplit_once('/') {
-            if dir.is_empty() || !owners.insert(dir) {
-                break;
-            }
-            rest = dir;
-        }
-    }
-    let mut owners: Vec<&Path> = owners
-        .into_iter()
-        .filter(|owner| !owner.split('/').any(|part| DEPENDENCY.contains(&part)))
-        .map(Path::new)
-        .collect();
-    owners.sort_unstable();
-    let owners: Vec<PathBuf> = owners.into_iter().map(|owner| root.join(owner)).collect();
+    let owners = projects::owners(root);
     let mut out = Vec::new();
     for rel in PROJECT {
         for owner in &owners {
@@ -317,39 +305,6 @@ fn nested(root: &Path) -> Vec<Skill> {
         }
     }
     out
-}
-
-/// The files of a Git work tree that Git does not ignore, relative to it.
-fn git_files(root: &Path) -> Option<Vec<String>> {
-    let mut command = std::process::Command::new("git");
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("GIT_") {
-            command.env_remove(name);
-        }
-    }
-    let output = command
-        .current_dir(root)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .args([
-            "-c",
-            "core.fsmonitor=false",
-            "--no-optional-locks",
-            "ls-files",
-            "-z",
-        ])
-        .args(["--cached", "--others", "--exclude-standard"])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()?;
-    output.status.success().then(|| {
-        String::from_utf8_lossy(&output.stdout)
-            .split('\0')
-            .filter(|name| !name.is_empty())
-            .map(str::to_owned)
-            .collect()
-    })
 }
 
 /// Each `<folder>/<name>/SKILL.md` skill of one skill folder, in name order.
@@ -595,7 +550,13 @@ mod tests {
             }],
             ..SkillView::default()
         };
-        let found = discover(Some(&repo), &home, &view);
+        // A background walk finds the nested projects. Never wait for it.
+        let mut found = discover(Some(&repo), &home, &view);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while found.len() < 3 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+            found = discover(Some(&repo), &home, &view);
+        }
         let rows: Vec<_> = found
             .iter()
             .map(|s| (s.name.as_str(), s.project.clone(), s.resources.clone()))

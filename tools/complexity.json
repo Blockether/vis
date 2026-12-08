@@ -41,8 +41,8 @@
   },
   "vis-gateway": {
     "files": 157,
-    "loc": 50199,
-    "branches": 9521
+    "loc": 50281,
+    "branches": 9534
   },
   "vis-guest": {
     "files": 43,
@@ -86,12 +86,12 @@
   },
   "vis-store": {
     "files": 23,
-    "loc": 2253,
+    "loc": 2254,
     "branches": 156
   },
   "vis-store-sqlite": {
     "files": 26,
-    "loc": 6297,
+    "loc": 6312,
     "branches": 1701
   },
   "vis-testkit": {
@@ -100,9 +100,9 @@
     "branches": 44
   },
   "vis-tools": {
-    "files": 37,
-    "loc": 11659,
-    "branches": 2214
+    "files": 38,
+    "loc": 11848,
+    "branches": 2243
   },
   "xtask": {
     "files": 18,

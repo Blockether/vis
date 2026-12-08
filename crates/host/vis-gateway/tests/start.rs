@@ -992,14 +992,32 @@ fn version_control_never_blocks_a_session_route() {
             assert!(answer.get("git").is_none());
         }
     }
-    thread::sleep(Duration::from_millis(200));
-    // Create, open and the context start no git status. Only the background
-    // skill discovery of the prompt cache lists the files.
-    let early = fs::read_to_string(&calls).unwrap_or_default();
-    assert!(
-        early.lines().all(|line| line.contains(" ls-files ")),
-        "{early}"
-    );
+    // The fixture omits the tokenizer. Reaching that error still exercises
+    // skill discovery when the prompt is built.
+    for sid in &sids {
+        let prompt = send_json(
+            port,
+            "GET",
+            &format!("/v1/sessions/{sid}/prompt"),
+            Value::Null,
+            503,
+        );
+        assert!(
+            prompt.to_string().contains("tokenizer-unavailable"),
+            "{prompt}"
+        );
+        let turn = send_json(
+            port,
+            "POST",
+            &format!("/v1/sessions/{sid}/turns"),
+            json!({"request":"hello"}),
+            202,
+        );
+        assert!(turn["turn_id"].is_string(), "{turn}");
+    }
+    thread::sleep(Duration::from_millis(500));
+    // Create, open, the context, the prompt and a turn start no git process.
+    assert!(!calls.exists(), "{:?}", fs::read_to_string(&calls));
 
     // A cold cache answers at once, while git still runs. Each read here is a
     // read of a cold cache, because git waits for the gate.

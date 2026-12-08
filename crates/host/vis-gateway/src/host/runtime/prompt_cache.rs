@@ -28,6 +28,8 @@ use vis_tools::native::SkillView;
 
 /// A part that the watcher cannot see is built again after this time.
 const UNWATCHED: Duration = Duration::from_secs(2);
+/// The roots of the most recent sessions that the gateway start builds.
+const STARTED: u32 = 8;
 /// The most skill lists that the cache keeps.
 const ROOTS: usize = 16;
 /// The most sessions whose parts the cache keeps.
@@ -107,6 +109,7 @@ pub(super) struct Rendered {
 #[derive(PartialEq, Eq)]
 pub(super) struct FoundKey {
     generation: u64,
+    packages: u64,
     root: Option<String>,
     sources: ConfigSources,
 }
@@ -115,6 +118,7 @@ impl FoundKey {
     pub(super) fn new(facts: &SessionFacts, sources: ConfigSources) -> Self {
         Self {
             generation: prompt_watch::generation(),
+            packages: prompt_watch::package_generation(),
             root: facts.root.clone(),
             sources,
         }
@@ -160,9 +164,22 @@ impl Cache {
             .map(|(_, found)| found.clone())
     }
 
+    /// Reuse reviewed package skills when only the nested project list changed.
+    pub(super) fn packages(&self, key: &FoundKey) -> Option<Vec<vis_core::skills::PackageDir>> {
+        self.found
+            .borrow()
+            .iter()
+            .find(|(old, _)| {
+                old.packages == key.packages && old.root == key.root && old.sources == key.sources
+            })
+            .map(|(_, (_, view))| view.packages.clone())
+    }
+
     pub(super) fn keep_found(&self, key: FoundKey, found: Found) {
         let mut kept = self.found.borrow_mut();
-        kept.retain(|(old, _)| old.generation == key.generation);
+        kept.retain(|(old, _)| {
+            old.packages == key.packages && (old.root != key.root || old.sources != key.sources)
+        });
         if kept.len() >= ROOTS {
             kept.remove(0);
         }
@@ -387,6 +404,7 @@ impl Installed {
                     crate::host::spawn_blocking(move || tokenizer::cached(&cache, &asset)).await;
             }));
         }
+        crate::server::spawn_local(Box::pin(warm_recent(host.clone())));
         crate::server::spawn_local(Box::pin(rebuild_on_change(host, changed)));
     }
 
@@ -402,7 +420,7 @@ impl Installed {
             .collect();
         recent.sort_by_key(|row| std::cmp::Reverse(row.0));
         for (_, facts) in recent.into_iter().take(REBUILT) {
-            let _ = self.prompt_base(&facts).await;
+            let _ = self.inspect_prompt(facts, Default::default()).await;
         }
     }
 
@@ -429,5 +447,23 @@ async fn rebuild_on_change(host: Weak<Installed>, mut changed: mpsc::UnboundedRe
         while changed.try_recv().is_ok() {}
         let Some(host) = host.upgrade() else { return };
         host.rebuild_recent().await;
+    }
+}
+
+/// At gateway start, build the parts of the most recent sessions, one for each
+/// root, so that their first prompt does not wait.
+async fn warm_recent(host: Weak<Installed>) {
+    let Some(store) = host.upgrade().map(|host| host.store.clone()) else {
+        return;
+    };
+    for id in store
+        .recent_root_sessions(STARTED)
+        .await
+        .unwrap_or_default()
+    {
+        let Some(host) = host.upgrade() else { return };
+        if let Ok(Some(facts)) = store.session_scope(id).await {
+            let _ = host.inspect_prompt(facts, Default::default()).await;
+        }
     }
 }

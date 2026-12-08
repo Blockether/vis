@@ -13,6 +13,11 @@ use std::{
 use tokio::sync::mpsc::UnboundedSender;
 
 static GENERATION: AtomicU64 = AtomicU64::new(1);
+// Finishing a nested project scan changes only the skill list. The runtime
+// and its reviewed extension packages still belong to the same revision.
+static PACKAGE_GENERATION: AtomicU64 = AtomicU64::new(1);
+/// The background task of the prompt cache that builds the recent parts again.
+static LISTENERS: std::sync::Mutex<Vec<UnboundedSender<()>>> = std::sync::Mutex::new(Vec::new());
 
 /// The most paths that one gateway watches for the prompt cache.
 const WATCH_LIMIT: usize = 512;
@@ -48,7 +53,26 @@ const FOLDERS: &[&str] = &["skills", "skill", "extensions", "plugins"];
 
 /// Make each kept prompt part old.
 pub(crate) fn bump() {
+    PACKAGE_GENERATION.fetch_add(1, Ordering::AcqRel);
     GENERATION.fetch_add(1, Ordering::AcqRel);
+}
+
+/// An input changed: make the kept parts old and build them again in the
+/// background.
+pub(crate) fn nested_ready() {
+    GENERATION.fetch_add(1, Ordering::AcqRel);
+    wake();
+}
+
+pub(crate) fn package_generation() -> u64 {
+    PACKAGE_GENERATION.load(Ordering::Acquire)
+}
+
+fn wake() {
+    LISTENERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .retain(|sender| sender.send(()).is_ok());
 }
 
 /// The current generation of the prompt inputs.
@@ -79,19 +103,26 @@ pub(crate) fn counts(path: &Path) -> bool {
 }
 
 /// Whether a watcher event can change a prompt. A lost event can hide a change.
-fn changes(event: notify::Result<notify::Event>) -> bool {
-    event.map_or(true, |event| {
+fn changes(event: &notify::Result<notify::Event>) -> bool {
+    event.as_ref().map_or(true, |event| {
         !matches!(event.kind, notify::EventKind::Access(_))
             && event.paths.iter().any(|path| counts(path))
     })
 }
 
-/// A watcher that increments the generation and sends to `kick` on a change.
-fn watcher(kick: UnboundedSender<()>) -> Option<notify::RecommendedWatcher> {
-    notify::recommended_watcher(move |event| {
-        if changes(event) {
+/// Invalidate prompt inputs and wake their background builder after a change.
+fn watcher() -> Option<notify::RecommendedWatcher> {
+    notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        if changes(&event) {
+            if let Ok(event) = &event {
+                // A new skill parent folder can add a nested project.
+                event
+                    .paths
+                    .iter()
+                    .for_each(|path| vis_tools::native::nested_changed(path));
+            }
             bump();
-            let _ = kick.send(());
+            wake();
         }
     })
     .ok()
@@ -101,16 +132,19 @@ fn watcher(kick: UnboundedSender<()>) -> Option<notify::RecommendedWatcher> {
 pub(crate) struct Watch {
     watcher: RefCell<Option<notify::RecommendedWatcher>>,
     watched: RefCell<BTreeSet<(PathBuf, bool)>>,
-    kick: UnboundedSender<()>,
 }
 
 impl Watch {
     /// A changed input increments the generation and sends to `kick`.
     pub(crate) fn new(kick: UnboundedSender<()>) -> Self {
+        let mut listeners = LISTENERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        listeners.retain(|sender| !sender.is_closed());
+        listeners.push(kick);
         Self {
             watcher: RefCell::default(),
             watched: RefCell::default(),
-            kick,
         }
     }
 
@@ -121,7 +155,7 @@ impl Watch {
         let mut watched = self.watched.borrow_mut();
         let mut slot = self.watcher.borrow_mut();
         if slot.is_none() {
-            let Some(made) = watcher(self.kick.clone()) else {
+            let Some(made) = watcher() else {
                 return false;
             };
             *slot = Some(made);

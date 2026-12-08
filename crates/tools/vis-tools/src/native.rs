@@ -22,7 +22,10 @@ mod session;
 pub use authority::{FileAuthority, Scope};
 pub use file_port::NativeFiles;
 pub use files::{FileGrant, NativeFilesHost};
-pub use library::{NativeLibrary, SkillGate, SkillView, discover as discover_skills, manual_dir};
+pub use library::{
+    NativeLibrary, SkillGate, SkillView, discover as discover_skills, keep_nested_projects_in,
+    manual_dir, nested_changed, on_nested_projects,
+};
 pub use process_log::open_process_log;
 pub use processes::{Launcher, NativeProcesses, OwnedShell, ProcessLog, ShellChild};
 pub use sdk::{ManagedBash, SdkBash, SdkSession};

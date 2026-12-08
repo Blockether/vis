@@ -16,6 +16,25 @@ fn session(store: &SqliteStore, channel: &str, claimed: bool) -> String {
 }
 
 #[test]
+fn recent_roots_include_unclaimed_sessions_and_skip_duplicate_roots() {
+    let store = SqliteStore::memory().unwrap();
+    let first = session(&store, "api", true);
+    let same = session(&store, "api", false);
+    let other = store
+        .session_create(&NewSession {
+            root: "/new".into(),
+            claimed: Some(false),
+            ..Default::default()
+        })
+        .unwrap();
+    let found = store.recent_root_sessions(8).unwrap();
+    assert_eq!(found.len(), 2);
+    assert!(found.contains(&other));
+    assert_ne!(found.contains(&first), found.contains(&same));
+    assert_eq!(store.recent_root_sessions(1).unwrap(), found[..1]);
+}
+
+#[test]
 fn runtime_pin_changes_only_from_the_reviewed_source() {
     let store = SqliteStore::memory().unwrap();
     let id = store

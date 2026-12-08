@@ -249,6 +249,10 @@ impl NativeStore {
         self.call(move |w| w.db.session_compare_runtime_pin(&id, &old, &new))
     }
 
+    pub(crate) fn recent_root_sessions(&self, limit: u32) -> StoreFuture<'_, Vec<String>> {
+        self.call(move |w| w.db.recent_root_sessions(limit))
+    }
+
     pub(crate) fn set_model_pin(&self, id: String, pin: Option<ModelPin>) -> StoreFuture<'_, ()> {
         self.call(move |w| {
             if w.db.session_get(&id)?.is_some() {

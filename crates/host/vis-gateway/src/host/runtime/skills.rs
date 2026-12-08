@@ -17,7 +17,8 @@ impl Installed {
         if let Some(found) = self.prompt_cache.found(&key) {
             return Ok(found);
         }
-        let found = self.read_skills(facts, sources).await?;
+        let packages = self.prompt_cache.packages(&key);
+        let found = self.read_skills(facts, sources, packages).await?;
         if self.watch_inputs(facts, Some(&found.1)) {
             self.prompt_cache.keep_found(key, found.clone());
         }
@@ -28,15 +29,21 @@ impl Installed {
         &self,
         facts: &SessionFacts,
         sources: ConfigSources,
+        reviewed: Option<Vec<vis_core::skills::PackageDir>>,
     ) -> Result<(Vec<Skill>, SkillView), ApiError> {
         let root = facts.root.as_deref().map(PathBuf::from);
-        let packages = crate::host::extensions::package_skills(
-            self.home.clone(),
-            root.clone(),
-            sources,
-            self.packages.clone(),
-        )
-        .await;
+        let packages = match reviewed {
+            Some(known) => known,
+            None => {
+                crate::host::extensions::package_skills(
+                    self.home.clone(),
+                    root.clone(),
+                    sources,
+                    self.packages.clone(),
+                )
+                .await
+            }
+        };
         let view = SkillView {
             global: sources.global,
             project: sources.project,

@@ -138,6 +138,22 @@ impl SqliteStore {
 }
 
 impl SessionStore for SqliteStore {
+    fn recent_root_sessions(&self, limit: u32) -> vis_store::Result<Vec<String>> {
+        self.read(|db| rows(db,
+            "WITH recent AS (
+                SELECT s.id, r.root, COALESCE(t.latest_turn_at, s.created_at) AS active
+                FROM session_soul s
+                JOIN session_state st ON st.id=(SELECT id FROM session_state
+                    WHERE session_soul_id=s.id ORDER BY version DESC LIMIT 1)
+                JOIN session_root r ON r.id=st.root_id
+                LEFT JOIN session_turn_stats t ON t.session_soul_id=s.id
+                WHERE s.archived_at IS NULL AND s.parent_state_id IS NULL
+            ), ranked AS (
+                SELECT *, row_number() OVER (PARTITION BY root ORDER BY active DESC,id) AS position FROM recent
+            ) SELECT id FROM ranked WHERE position=1 ORDER BY active DESC,id LIMIT ?1",
+            [limit], |row| row.get(0)))
+    }
+
     fn next_task_number(&self, sid: &str) -> vis_store::Result<i64> {
         SqliteStore::next_task_number(self, sid)
     }

@@ -28,7 +28,7 @@ def write(path, text):
 def project(session_root):
     """A Git root with its own skill and a nested project with a skill."""
     subprocess.run(["git", "init", "-q"], cwd=session_root, check=True)
-    write(session_root / ".gitignore", "build/\n")
+    write(session_root / ".gitignore", "build/\napps/new/.agents/\n")
     write(session_root / ".agents/skills/root-review/SKILL.md",
           skill("root-review", "Use to review a change at the root."))
     write(session_root / "apps/web/package.json", "{}\n")
@@ -120,6 +120,14 @@ def check_prompt_cache(host, sid, session_root):
                  "the changed skill")
     path.write_text(skill("root-review", "Use to review a change at the root."))
     await_prompt(host, sid, lambda text: "step by step" not in text, "the restored skill")
+    # An ignored skill directory still belongs to a project with an indexed file.
+    nested = session_root / "apps/new"
+    write(nested / "project.txt", "project")
+    added = nested / ".agents/skills/added/SKILL.md"
+    write(added, skill("added", "Found after the first scan."))
+    await_prompt(host, sid, lambda text: "added [apps/new]" in text, "the new nested project")
+    added.unlink()
+    await_prompt(host, sid, lambda text: "added [apps/new]" not in text, "the removed nested skill")
     print(f"A warm prompt build takes {statistics.median(builds):.3f} ms. "
           "The prompt shows a changed skill.")
 
@@ -136,6 +144,8 @@ def check(host, args, root, session_root, bodies):
     sid = host.send("/v1/sessions", {"root": str(session_root), "runtime_id": host.runtime_id})["id"]
 
     # 1. The prompt lists each skill. A nested project skill names its project.
+    # Vis finds nested projects in the background. No request waits for it.
+    await_prompt(host, sid, lambda text: "web-check [apps/web]" in text, "the nested skill")
     _, system, _ = run_turn(host, sid, "Say hello.", bodies)
     assert "Available skills." in system, system
     assert "  root-review — Use to review a change at the root." in system, system
