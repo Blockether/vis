@@ -40,6 +40,20 @@ impl Verified {
         }
     }
 
+    fn matches(&mut self, package: &Package, unchanged: impl FnOnce(&Fingerprint) -> bool) -> bool {
+        if self.stamp.manifest != package.manifest_sha256 {
+            return false;
+        }
+        if self.quiet(package.root()) {
+            return true;
+        }
+        if unchanged(&self.stamp) {
+            self.rearm();
+            return true;
+        }
+        false
+    }
+
     /// True if the watch saw no change and the root path still names the
     /// watched directory. A rename of a parent directory sends no event.
     fn quiet(&self, root: &Path) -> bool {
@@ -89,27 +103,24 @@ impl Cache {
     /// unchanged. Otherwise read it all and keep the digest for the next review.
     pub(super) fn review(&self, package: &Package, store: &Path) -> io::Result<String> {
         let root = package.root();
-        let cached = self
+        // A concurrent session may be reviewing this same installed package.
+        // Keep the lock until the completed digest and its stamp are published.
+        let mut cached = self
             .0
             .lock()
-            .map_err(|_| io::Error::other("Runtime review failed."))?
-            .as_ref()
-            .filter(|verified| verified.stamp.manifest == package.manifest_sha256)
-            .map(|verified| verified.digest.clone());
-        if let Some(digest) = cached
-            && self.verify(package, store, &digest).is_ok()
+            .map_err(|_| io::Error::other("Runtime review failed."))?;
+        if let Some(verified) = cached.as_mut()
+            && verified.matches(package, |old| unchanged(root, old))
         {
-            return Ok(digest);
+            mark(store, &package.marker(store, ".sha256")?, &verified.digest)?;
+            return Ok(verified.digest.clone());
         }
+        *cached = None;
         let before = fingerprint(root).filter(|v| v.manifest == package.manifest_sha256);
         let digest = package.full_review(store)?;
         if let Some(before) = before
             && fingerprint(root).as_ref() == Some(&before)
         {
-            let mut cached = self
-                .0
-                .lock()
-                .map_err(|_| io::Error::other("Runtime review failed."))?;
             *cached = Some(Verified::new(digest.clone(), before));
         }
         Ok(digest)
@@ -140,15 +151,9 @@ impl Cache {
             .map_err(|_| io::Error::other("Runtime review failed."))?;
         if let Some(verified) = cached.as_mut()
             && verified.digest == digest
-            && verified.stamp.manifest == package.manifest_sha256
+            && verified.matches(package, unchanged)
         {
-            if verified.quiet(package.root()) {
-                return mark(store, &package.marker(store, ".sha256")?, digest);
-            }
-            if unchanged(&verified.stamp) {
-                verified.rearm();
-                return mark(store, &package.marker(store, ".sha256")?, digest);
-            }
+            return mark(store, &package.marker(store, ".sha256")?, digest);
         }
         *cached = None;
         let before = stamp().filter(|v| v.manifest == package.manifest_sha256);
@@ -359,6 +364,7 @@ mod tests {
         static HASHES: AtomicUsize = AtomicUsize::new(0);
         fn count(input: PackageDigestInput<'_>) -> io::Result<String> {
             HASHES.fetch_add(1, Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(40));
             portable_sha256(input)
         }
         let home = PrivateDir::make(&std::env::temp_dir()).unwrap();
@@ -375,6 +381,21 @@ mod tests {
         let package = Package::read_at(&root, Target::LinuxArm64)
             .unwrap()
             .with_sha256(count);
+        // Concurrent roots share the initial review of the installed runtime.
+        let start = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            let callers: Vec<_> = (0..4)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        package.review_and_pin(&store).unwrap()
+                    })
+                })
+                .collect();
+            for caller in callers {
+                caller.join().unwrap();
+            }
+        });
         let digest = package.review_and_pin(&store).unwrap();
         assert_eq!(HASHES.load(Ordering::Relaxed), 1);
         for _ in 0..3 {

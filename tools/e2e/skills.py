@@ -215,6 +215,27 @@ def check(host, args, root, session_root, bodies):
     print("doc and apropos give only the skills that are on.")
 
 
+def check_global_skill_review(host, root):
+    """Each root sees only the currently approved global package."""
+    def from_new_root(name):
+        project_dir = root / name
+        project_dir.mkdir()
+        sid = host.send("/v1/sessions", {"root": str(project_dir), "runtime_id": host.runtime_id})["id"]
+        return prompt(host, sid)[0]
+
+    container = host.home / "extensions/.runtimes" / host.runtime_id / "fixture-skills"
+    file = container / "1.0.0/skills/browse/SKILL.md"
+    approved = file.read_bytes()
+    assert "fixture-skills/browse" in from_new_root("approved")
+    file.write_bytes(approved + b"\nChanged after review.\n")
+    assert "fixture-skills/browse" not in from_new_root("edited")
+    file.write_bytes(approved)
+    assert "fixture-skills/browse" in from_new_root("restored")
+    (container / ".disabled").touch()
+    assert "fixture-skills/browse" not in from_new_root("disabled")
+    print("New roots reject edited or disabled global package skills.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=LIVE["ROOT"] / "target/release/vis-micro")
@@ -239,6 +260,7 @@ def main():
         project(session_root)
         with LIVE["gateway"](args, root / "state", root / "user") as host:
             check(host, args, root, session_root, bodies)
+            check_global_skill_review(host, root)
     print("Skills work end to end.")
 
 

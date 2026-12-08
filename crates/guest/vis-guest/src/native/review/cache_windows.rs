@@ -21,26 +21,22 @@ struct Verified {
 impl Cache {
     /// Review the package. Reuse the cached digest while its watch stays quiet.
     pub(super) fn review(&self, package: &Package, store: &Path) -> io::Result<String> {
-        let cached = self
+        let mut cached = self
             .0
             .lock()
-            .map_err(|_| io::Error::other("Runtime review failed."))?
-            .as_ref()
-            .filter(|verified| verified.manifest == package.manifest_sha256)
-            .map(|verified| verified.digest.clone());
-        if let Some(digest) = cached
-            && self.verify(package, store, &digest).is_ok()
+            .map_err(|_| io::Error::other("Runtime review failed."))?;
+        if let Some(verified) = cached.as_ref()
+            && verified.manifest == package.manifest_sha256
+            && verified.watch.quiet(package.root())
         {
-            return Ok(digest);
+            mark(store, &package.marker(store, ".sha256")?, &verified.digest)?;
+            return Ok(verified.digest.clone());
         }
+        *cached = None;
         // A change during the digest is an event of this watch.
         let watch = watch::Watch::arm(package.root());
         let digest = package.full_review(store)?;
         if let Some(watch) = watch.filter(|watch| watch.quiet(package.root())) {
-            let mut cached = self
-                .0
-                .lock()
-                .map_err(|_| io::Error::other("Runtime review failed."))?;
             *cached = Some(Verified {
                 digest: digest.clone(),
                 manifest: package.manifest_sha256.clone(),
