@@ -106,16 +106,7 @@ impl Hub {
     /// A live subscriber gets the notice now instead.
     pub fn hold_notice(&self, sid: &str, notice: Fields) -> Option<Fields> {
         let mut state = self.state.borrow_mut();
-        if Self::has_attach_watcher(&state, sid)
-            || state
-                .subscribers
-                .iter()
-                .filter_map(Weak::upgrade)
-                .any(|queue| {
-                    let queue = queue.borrow();
-                    !queue.closed && queue.sid == sid
-                })
-        {
+        if Self::watched(&state, sid) {
             return Some(notice);
         }
         let held = state.held_notices.entry(sid.into()).or_default();
@@ -134,6 +125,23 @@ impl Hub {
             .held_notices
             .remove(sid)
             .unwrap_or_default()
+    }
+
+    /// A live client has the session open: an attach watch or a session stream.
+    pub fn is_watched(&self, sid: &str) -> bool {
+        Self::watched(&self.state.borrow(), sid)
+    }
+
+    fn watched(state: &State, sid: &str) -> bool {
+        Self::has_attach_watcher(state, sid)
+            || state
+                .subscribers
+                .iter()
+                .filter_map(Weak::upgrade)
+                .any(|queue| {
+                    let queue = queue.borrow();
+                    !queue.closed && queue.sid == sid
+                })
     }
 
     pub fn head(&self, sid: &str) -> Option<u64> {

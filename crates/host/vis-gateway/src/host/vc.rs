@@ -5,7 +5,9 @@
 //! that reads `git status` on a blocking thread, one process at a time. A file
 //! system watcher and each turn end start a new read after a short quiet time.
 //! When the state changes, each session that read the root gets `session.vc`.
-//! A refresher stops when no session used its root for [`IDLE`].
+//! A refresher stops when no session used its root for [`IDLE`] and no client
+//! has one of its sessions open. A client reads the cache only when it opens a
+//! session, so a stopped refresher leaves an open footer on old counts.
 
 use crate::events::NativeEvents;
 use serde_json::{Value, json};
@@ -27,7 +29,7 @@ const QUIET: Duration = Duration::from_millis(300);
 const QUIET_LIMIT: Duration = Duration::from_secs(2);
 /// Age of a result that a root without a watcher reads again.
 const FRESH: Duration = Duration::from_secs(2);
-/// A refresher stops after this time without a read or turn end on its root.
+/// A refresher with no open client stops after this time without a read or turn end.
 const IDLE: Duration = Duration::from_secs(600);
 /// Longest time for one git status.
 const LIMIT: Duration = Duration::from_secs(10);
@@ -205,7 +207,7 @@ async fn refresh(
         let kick = match tokio::time::timeout(Duration::from_secs(60), receive.recv()).await {
             Ok(Some(kick)) => kick,
             Ok(None) => return,
-            Err(_) if idle(&entry) => {
+            Err(_) if stops(&watch, &entry) => {
                 watch.upgrade().inspect(|watch| watch.forget(&top));
                 return;
             }
@@ -242,10 +244,21 @@ async fn refresh(
     }
 }
 
-fn idle(entry: &Weak<Root>) -> bool {
-    entry
-        .upgrade()
-        .is_none_or(|e| e.used.get().elapsed() >= IDLE)
+fn stops(watch: &Weak<VcWatch>, entry: &Weak<Root>) -> bool {
+    let (Some(watch), Some(entry)) = (watch.upgrade(), entry.upgrade()) else {
+        return true;
+    };
+    idle(&entry, watch.events.hub())
+}
+
+/// No read or turn end for [`IDLE`], and no client has a session of the root open.
+fn idle(entry: &Root, hub: &vis_events::Hub) -> bool {
+    entry.used.get().elapsed() >= IDLE
+        && !entry
+            .sessions
+            .borrow()
+            .iter()
+            .any(|sid| hub.is_watched(sid))
 }
 
 /// Wait for [`QUIET`] without a change, at most for [`QUIET_LIMIT`]. False when
@@ -423,6 +436,32 @@ fn facts(repo: &str, status: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_open_session_keeps_its_refresher() {
+        // User report: the footer kept "14 changes" while the work tree had 28.
+        // The refresher stopped after ten quiet minutes, and the open client
+        // never read the cache again.
+        let (kick, _receive) = unbounded_channel();
+        let old = Instant::now()
+            .checked_sub(IDLE + Duration::from_secs(1))
+            .expect("the clock reaches back");
+        let entry = Root {
+            snapshot: RefCell::default(),
+            kick,
+            sessions: RefCell::new(BTreeSet::from(["s1".to_owned()])),
+            used: Cell::new(old),
+            watched: Cell::new(true),
+        };
+        let hub = vis_events::Hub::default();
+        hub.ensure_session("s1", 0);
+        let open = hub.subscribe_raw(("s1".into(), 0), 0, None);
+        assert!(!idle(&entry, &hub));
+        drop(open);
+        assert!(idle(&entry, &hub));
+        entry.used.set(Instant::now());
+        assert!(!idle(&entry, &hub));
+    }
 
     #[test]
     fn counts_staged_and_worktree_changes_without_parsing_paths() {
