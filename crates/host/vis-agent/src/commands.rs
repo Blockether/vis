@@ -40,6 +40,15 @@ pub(crate) fn launcher(ctx: &Ctx, args: &[String]) -> Option<io::Result<ExitCode
     if command == "desktop" {
         return Some(desktop_command(ctx, rest));
     }
+    if command == "switch" {
+        // `switch` only called `update`. Point an old habit to the new form.
+        let target = rest.first().map_or("<track or version>", String::as_str);
+        let target = if target == "list" { "--list" } else { target };
+        return Some(Err(fail(&[
+            "switch is gone: update takes the track or the version".to_owned(),
+            format!("Run: vis-agent update {target}"),
+        ])));
+    }
     let (name, spec, help, run): (&str, cli::Spec, &str, Runner) = match command.as_str() {
         "install" => ("install", cli::INSTALL, cli::INSTALL_HELP, install),
         "update" | "upgrade" => ("update", cli::UPDATE, cli::UPDATE_HELP, update_command),

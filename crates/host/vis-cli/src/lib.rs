@@ -353,7 +353,7 @@ fn parse_command(args: &[String], run: Vec<String>) -> Command {
         );
     }
     if args.len() == 1
-        && let Some(word @ ("update" | "upgrade" | "switch" | "desktop" | "uninstall")) = word
+        && let Some(word @ ("update" | "upgrade" | "desktop" | "uninstall")) = word
     {
         return Command::Display(Output {
             code: 2,

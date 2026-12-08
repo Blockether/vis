@@ -86,6 +86,21 @@ fn argument_errors_follow_vis() {
         "{}",
         text(&out.stderr)
     );
+    // Regression, user report (paraphrased): switch only called update, so it
+    // goes. An old habit gets the new form, not the engine help and exit 0.
+    let out = home.run(&["switch", "dev"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        text(&out.stderr),
+        "vis-agent: switch is gone: update takes the track or the version\n  Run: vis-agent update dev\n"
+    );
+    let out = home.run(&["switch", "list"]);
+    assert!(
+        text(&out.stderr).ends_with("Run: vis-agent update --list\n"),
+        "{}",
+        text(&out.stderr)
+    );
+
     let out = home.run(&["update", "dev", "--only", "web"]);
     assert!(
         text(&out.stderr).starts_with("vis-agent: unknown part 'web'\n"),
