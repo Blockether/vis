@@ -79,6 +79,13 @@ def main():
         with LIVE["gateway"](args, state, user, reuse=True) as host:
             report = load(host, session_root, runtime_id)
             assert report["loaded"] == 1 and report["failed"] == 0, report
+            # Sync prepares the package again for the new runtime and keeps the approval.
+            sync = subprocess.run([str(args.binary), "--runtime", runtime_id, "extension", "sync",
+                                   "--project", "--trust"], cwd=workspace, env=host.env,
+                                  capture_output=True, text=True, timeout=180)
+            assert sync.returncode == 0, (sync.returncode, sync.stdout, sync.stderr)
+            report = load(host, workspace, runtime_id)
+            assert report["loaded"] == 1 and report["failed"] == 0, report
     print(f"The package loaded after the runtime moved from {old} to {new}.")
 
 

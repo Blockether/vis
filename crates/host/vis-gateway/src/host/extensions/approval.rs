@@ -226,6 +226,42 @@ pub(super) fn review_row(dir: &Path, identity: &Value) -> io::Result<Value> {
     }
 }
 
+/// The approval that a runtime update carried to `identity`, when `identity`
+/// has no row of its own. Install and sync prepare such a package again: a
+/// new runtime version can need another package environment (an interpreter
+/// ABI, for example).
+pub(super) fn carried(dir: &Path, identity: &Value) -> Option<Value> {
+    if receipt_path(dir, identity).symlink_metadata().is_ok() {
+        return None;
+    }
+    carried_row(dir, identity).ok().flatten()
+}
+
+/// The hidden-name suffix of an installed snapshot that a new preparation
+/// replaces at the same version. A changed local source, and a rebuild for a
+/// new runtime version with the reviewed files of the carried approval, can
+/// replace it. Other changes need a new version.
+pub(super) fn replaced_snapshot(
+    is_local: bool,
+    carried: Option<&Value>,
+    reviewed_digest: &str,
+) -> io::Result<&'static str> {
+    if is_local {
+        return Ok("old-source");
+    }
+    if carried
+        .and_then(|row| row.get("reviewed_digest"))
+        .and_then(Value::as_str)
+        == Some(reviewed_digest)
+    {
+        return Ok("old-runtime");
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "The installed snapshot differs from the reviewed package. Install an approved new version.",
+    ))
+}
+
 /// An approval of the package at `identity.path` for another runtime version,
 /// with the same snapshot digest.
 fn carried_row(dir: &Path, identity: &Value) -> io::Result<Option<Value>> {
@@ -518,6 +554,52 @@ mod tests {
         fs::remove_dir_all(&base).unwrap();
         assert_eq!(other, io::ErrorKind::NotFound);
         assert_eq!(changed, io::ErrorKind::NotFound);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_runtime_version_rebuilds_the_environment_and_keeps_the_approval() {
+        // A runtime update can change the interpreter ABI. The package
+        // environment is prepared again; the reviewed files did not change.
+        use crate::server::NativeRandom;
+        use vis_core::ports::Random;
+        let base = env::temp_dir()
+            .canonical()
+            .unwrap()
+            .join(format!("vis-rebuild-{}", NativeRandom.uuid().unwrap()));
+        let snapshot = base.join("store/hello/1.0.0");
+        let catalog = base.join("approvals");
+        fs::create_dir_all(snapshot.join("deps")).unwrap();
+        fs::create_dir_all(&catalog).unwrap();
+        fs::write(snapshot.join("deps/native.abi-1"), "old\n").unwrap();
+        let old = identity(&snapshot, "rt-test", "1.0.0", "old").unwrap();
+        let mut row = old.clone();
+        for (key, value) in [
+            ("trust", json!(true)),
+            ("bind_grants", json!("reviewed_code")),
+            ("approved_by", json!("user")),
+            ("reviewed_digest", json!("files")),
+            ("snapshot_digest", json!(tree_digest(&snapshot).unwrap())),
+        ] {
+            row[key] = value;
+        }
+        fs::write(receipt_path(&catalog, &old), row.to_string()).unwrap();
+        let new = identity(&snapshot, "rt-test", "2.0.0", "new").unwrap();
+        let carried = carried(&catalog, &new);
+        // The reviewed files are the same: the rebuilt snapshot keeps the approval.
+        let kept = replaced_snapshot(false, carried.as_ref(), "files").unwrap();
+        // Changed files, or no carried approval, need a new version.
+        let changed = replaced_snapshot(false, carried.as_ref(), "other").is_err();
+        let unapproved = replaced_snapshot(false, None, "files").is_err();
+        // Once the new runtime version has its own row, nothing is carried.
+        fs::write(receipt_path(&catalog, &new), row.to_string()).unwrap();
+        let own = super::carried(&catalog, &new);
+        fs::remove_dir_all(&base).unwrap();
+        assert!(carried.is_some());
+        assert_eq!(kept, "old-runtime");
+        assert!(changed && unapproved);
+        assert!(own.is_none());
+        assert_eq!(replaced_snapshot(true, None, "x").unwrap(), "old-source");
     }
 
     #[test]

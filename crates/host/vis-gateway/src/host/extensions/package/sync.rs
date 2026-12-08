@@ -79,11 +79,11 @@ impl Sync<'_> {
         let root = container.join(version);
         let identity = approval::identity(&root, &runtime.id, &runtime.version, digest)?;
         approval::check_current(&root)?;
-        let row = approval::verify(self.host.catalog, &identity, &root)?;
-        // Keep an approval that a runtime update carried under the new runtime version.
-        let path = approval::receipt_path(self.host.catalog, &identity);
-        if !self.dry && path.symlink_metadata().is_err() {
-            write(&path, &row)?;
+        approval::verify(self.host.catalog, &identity, &root)?;
+        // A runtime update carried the approval. Install the package again: it
+        // rebuilds the environment for the new runtime and keeps the approval.
+        if approval::carried(self.host.catalog, &identity).is_some() {
+            return Err(io::Error::other("The runtime version changed."));
         }
         Ok(())
     }

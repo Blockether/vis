@@ -616,19 +616,21 @@ fn finish(
     fs::remove_dir_all(txn)
 }
 
-/// Move an installed snapshot to `.<version>.old-source`, or `-2` to `-100`. The
-/// files stay: a reinstall of a changed local source never deletes them.
-fn retire_snapshot(container: &Path, version: &str) -> io::Result<PathBuf> {
+/// Move an installed snapshot to `.<version>.<suffix>`, or `-2` to `-100`. The
+/// files stay: a new preparation at the same version never deletes them.
+fn retire_snapshot(container: &Path, version: &str, suffix: &str) -> io::Result<PathBuf> {
     let target = (1..=100)
         .map(|index| {
             container.join(if index == 1 {
-                format!(".{version}.old-source")
+                format!(".{version}.{suffix}")
             } else {
-                format!(".{version}.old-source-{index}")
+                format!(".{version}.{suffix}-{index}")
             })
         })
         .find(|path| path.symlink_metadata().is_err())
-        .ok_or_else(|| bad("Remove old .old-source folders first."))?;
+        .ok_or_else(|| {
+            io::Error::other(format!("Remove old .{version}.{suffix} folders first."))
+        })?;
     fs::rename(container.join(version), &target)?;
     Ok(target)
 }
@@ -1105,9 +1107,11 @@ impl InstallHost<'_> {
         } else {
             owner.as_deref()
         };
-        // A local source can change at the same version, so it is prepared again.
+        // A local source can change at the same version, and a new runtime version
+        // can need another environment. Both are prepared again.
         if previous.as_deref() == Some(version)
             && mode != "source"
+            && approval::carried(self.catalog, &identity).is_none()
             && let Ok(mut receipt) = approval::verify(self.catalog, &identity, &snapshot)
         {
             if document(&snapshot.join("vis-extension.json"), 128 * 1024)? != declaration {
@@ -1142,6 +1146,9 @@ impl InstallHost<'_> {
             );
         }
         let existing = snapshot.symlink_metadata().is_ok();
+        let carried = existing
+            .then(|| approval::carried(self.catalog, &identity))
+            .flatten();
         if existing {
             let frozen = snapshot_data(&container, name, version)?;
             if frozen != payload
@@ -1332,14 +1339,13 @@ impl InstallHost<'_> {
                 write(&prepared_root.join("prepared.json"), &prepared)?;
                 let digest = tree_digest(&prepared_root)?;
                 if existing && tree_digest(&snapshot)? != digest {
-                    if mode != "source" {
-                        return Err(bad(
-                            "The installed snapshot differs from the reviewed package. Install an approved new version.",
-                        ));
-                    }
-                    // The local source changed at the same version. Keep the old
-                    // snapshot under a hidden name and use the new one.
-                    retire_snapshot(&container, version)?;
+                    // Keep the old snapshot under a hidden name and use the new one.
+                    let suffix = approval::replaced_snapshot(
+                        mode == "source",
+                        carried.as_ref(),
+                        &reviewed_digest,
+                    )?;
+                    retire_snapshot(&container, version, suffix)?;
                     fs::rename(&prepared_root, &snapshot)?;
                 }
                 (digest, artifact)
