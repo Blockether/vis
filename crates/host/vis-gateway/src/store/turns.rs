@@ -86,8 +86,10 @@ fn replay_settled_step(
             started_at_ms: None,
             finished_at_ms: 0,
             result: ToolResult {
-                stdout: row["stdout"].as_str().map(str::to_owned),
-                stdout_preview: row["stdout_preview"].as_str().map(str::to_owned),
+                stdout: row["stdout_preview"]
+                    .as_str()
+                    .or_else(|| row["stdout"].as_str())
+                    .map(str::to_owned),
                 model_text: row["model_text"].as_str().map(str::to_owned),
                 error: row["error"].as_str().map(str::to_owned),
                 ..ToolResult::default()
@@ -719,6 +721,7 @@ impl NativeStore {
         self.call(move |w| match record {
             Record::Start(_) => Ok((w.db.turn_run_is_active(&run.turn_id, &run.run_id)?, None)),
             Record::Step(mut step) => {
+                tool_output::save(&w.home, &run.session_id, &mut step);
                 let replay = restart::replay_step(&run, &step)?;
                 let council_publications = w
                     .council_publications

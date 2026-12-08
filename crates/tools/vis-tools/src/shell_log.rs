@@ -183,39 +183,6 @@ fn terminal_window(mode: &mut Mode, raw: &[u8]) -> String {
 
 pub(crate) fn bounded(raw: &[u8]) -> (String, usize) {
     let text = terminal_window(&mut Mode::Plain, raw);
-    let units = text.encode_utf16().count();
-    if units <= 400000 {
-        return (text, 0);
-    }
-    let head = text
-        .char_indices()
-        .scan(0, |n, (i, c)| {
-            *n += c.len_utf16();
-            Some((*n, i))
-        })
-        .find(|(n, _)| *n > 100000)
-        .map_or(text.len(), |(_, i)| i);
-    let tail = text
-        .char_indices()
-        .rev()
-        .scan(0, |n, (i, c)| {
-            *n += c.len_utf16();
-            Some((*n, i))
-        })
-        .take_while(|(n, _)| *n <= 300000)
-        .last()
-        .map_or(text.len(), |(_, i)| i);
-    let omitted = text
-        .get(head..tail)
-        .unwrap_or_default()
-        .encode_utf16()
-        .count();
-    (
-        format!(
-            "{}\n\n…[{omitted} chars omitted]…\n\n{}",
-            text.get(..head).unwrap_or_default(),
-            text.get(tail..).unwrap_or_default()
-        ),
-        omitted,
-    )
+    let (inline, omitted) = vis_core::tool_output::inline(&text);
+    (inline.into_owned(), omitted)
 }

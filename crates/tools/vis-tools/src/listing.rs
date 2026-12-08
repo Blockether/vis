@@ -217,8 +217,12 @@ fn tree_lines(entries: &[Entry], id: &mut Vec<usize>, rows: &Rows<'_>, output: &
     }
 }
 
-fn section(list: &Listing, offset: usize, limit: Option<usize>) -> (String, Option<usize>) {
-    let path = &list.path;
+fn section(
+    path: &str,
+    list: &Listing,
+    offset: usize,
+    limit: Option<usize>,
+) -> (String, Option<usize>) {
     if list.entries.is_empty() {
         return (format!("{path}  empty"), None);
     }
@@ -253,7 +257,7 @@ fn section(list: &Listing, offset: usize, limit: Option<usize>) -> (String, Opti
     let mut text = if next.is_some() || offset != 0 {
         format!("{path}  {dirs}d {files}f  {}-{hi} of {total}", offset + 1)
     } else {
-        path.clone()
+        path.to_owned()
     };
     let page = flat.get(offset..hi).unwrap_or_default();
     let shown = page.iter().map(Vec::as_slice).collect();
@@ -417,7 +421,7 @@ pub(crate) fn ls(
     let (texts, cursors): (Vec<_>, Vec<_>) = listings
         .iter()
         .zip(offsets)
-        .map(|(list, offset)| section(list, offset, window_limit))
+        .map(|(list, offset)| section(&tools.path_label(&list.path), list, offset, window_limit))
         .unzip();
     let mut text = texts.join("\n\n");
     let cursor = if batch {

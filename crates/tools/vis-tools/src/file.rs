@@ -47,8 +47,7 @@ fn path_arg(path: &Value) -> Result<&str, Error> {
 }
 
 pub(crate) fn show(
-    files: &dyn Files,
-    policy: &dyn Policy,
+    tools: &crate::Tools<'_>,
     caller: &Caller,
     replay: &Replay,
 ) -> Result<Window, Error> {
@@ -101,14 +100,15 @@ pub(crate) fn show(
         ));
     }
     let path = spelling(path_arg(replay.arg(0))?);
-    let permit = policy.path(caller, Access::Read, &path)?;
+    let permit = tools.policy.path(caller, Access::Read, &path)?;
     let is_window = options.remove("max_pages").is_some();
     let display = options
         .get("display")
         .and_then(Value::as_str)
         .unwrap_or(&permit.display);
-    let bytes = files.read(caller, &permit, MAX_TEXT_BYTES)?;
-    let text = decode(display, &bytes)?;
+    let display = tools.path_label(display);
+    let bytes = tools.files.read(caller, &permit, MAX_TEXT_BYTES)?;
+    let text = decode(&display, &bytes)?;
     let bound = |s: &str| s.parse::<usize>().unwrap_or(usize::MAX);
     let start = bound(&start);
     let end = end.as_deref().map(bound);

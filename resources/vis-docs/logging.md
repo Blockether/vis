@@ -50,7 +50,7 @@ The report gives the worker PID, reason, and active and last completed calls. Vi
 
 ## Rotation and retention
 
-Each process, Bash command, and session routing log gets its own file under `~/.vis/logs/`.
+Gateway diagnostic logs and session routing logs live under `~/.vis/logs/`.
 The gateway cleans up when the database opens and every 6 hours. It deletes files past
 the age limit, then the oldest files until the tree fits the size limit, then empty folders.
 Files changed in the last 10 minutes stay.
@@ -69,6 +69,22 @@ Set limits before gateway startup. `0` disables a limit.
 | `--days N` | Set the age limit for this run |
 | Delete a session | Delete its Bash and routing logs now |
 | Copy a log out of the tree | Keep it |
+
+## Full tool output
+
+The live turn and saved transcript show the same shortened `stdout`, with no full-output card.
+Ask the agent to read the execution log for more. The gateway stores the full result under
+`~/.vis/tool-output/` if it is at most 64 MiB. Inline `stdout` is at most 64 KiB, including
+its omission marker. There is no separate preview field.
+
+Bash writes to the same execution log tree. Its `out` field is at most 64 KiB; `.logs()` reads
+more from that task's original log. Use `read_session(view="logs")` to page through retained
+Bash and runtime logs.
+
+Full output expires after 30 days. The transcript and its shortened result stay. The gateway
+cleans up at startup and every 6 hours. Set `VIS_OUTPUT_RETENTION_DAYS` before startup to change
+the age limit, or set it to `0` to disable expiry. This does not rewrite output already stored
+inline by older versions.
 
 ## Review before sharing
 

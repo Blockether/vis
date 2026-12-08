@@ -197,6 +197,7 @@ pub struct Tools<'a> {
     policy: &'a dyn Policy,
     random: &'a dyn Random,
     pages: Pages,
+    display_home: Option<&'a std::path::Path>,
     search: Option<&'a dyn Search>,
     clock: Option<&'a dyn Clock>,
     activity: Option<&'a dyn Activity>,
@@ -215,6 +216,7 @@ impl<'a> Tools<'a> {
             policy,
             random,
             pages: Pages::default(),
+            display_home: None,
             search: None,
             clock: None,
             activity: None,
@@ -225,6 +227,15 @@ impl<'a> Tools<'a> {
             library: None,
             cancel: None,
         }
+    }
+
+    pub fn with_display_home(mut self, home: &'a std::path::Path) -> Self {
+        self.display_home = Some(home);
+        self
+    }
+
+    fn path_label<'b>(&self, path: &'b str) -> std::borrow::Cow<'b, str> {
+        home::path_label(path, self.display_home)
     }
 
     pub fn with_search(mut self, search: &'a dyn Search, clock: &'a dyn Clock) -> Self {
@@ -462,7 +473,7 @@ impl<'a> Tools<'a> {
             "grep" => search::grep(self, caller, replay),
             "ls" => listing::ls(self, caller, replay),
             "show" => {
-                let window = file::show(self.files, self.policy, caller, replay)?;
+                let window = file::show(self, caller, replay)?;
                 self.touched(caller, replay, Access::Read);
                 Ok(window)
             }

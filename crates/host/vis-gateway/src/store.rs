@@ -33,6 +33,7 @@ pub(crate) mod folds;
 pub(crate) mod guest_files;
 pub(crate) mod restart;
 mod snapshots;
+mod tool_output;
 mod transcript;
 mod turns;
 mod voice;

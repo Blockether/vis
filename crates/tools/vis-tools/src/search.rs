@@ -256,6 +256,7 @@ impl Scan<'_> {
 
     fn render(
         mut self,
+        tools: &crate::Tools<'_>,
         names: Vec<Candidate>,
         hint: Option<String>,
         query: &[String],
@@ -265,7 +266,7 @@ impl Scan<'_> {
             let count = names.len().min(spec.limit);
             let mut out = format!("grep '' — file listing  {}", format_count(count, "file"));
             for name in names.into_iter().take(count) {
-                let _ = write!(out, "\n~ {}", name.display);
+                let _ = write!(out, "\n~ {}", tools.path_label(&name.display));
             }
             return (out, None);
         }
@@ -342,16 +343,17 @@ impl Scan<'_> {
             });
         }
         for f in self.shown {
+            let path = tools.path_label(&f.display);
             if spec.files_only {
                 let _ = write!(
                     out,
                     "\n{}  {}",
-                    f.display,
+                    path,
                     f.hits.first().copied().unwrap_or_default()
                 );
                 continue;
             }
-            let _ = write!(out, "\n{}  ({})", f.display, f.hits.len());
+            let _ = write!(out, "\n{path}  ({})", f.hits.len());
             let mut last = None;
             for (i, row) in f.context {
                 if last.is_some_and(|last| i > last + 1) {
@@ -362,7 +364,7 @@ impl Scan<'_> {
             }
         }
         for name in names.into_iter().skip(spec.offset).take(spec.limit) {
-            let _ = write!(out, "\n~ {}", name.display);
+            let _ = write!(out, "\n~ {}", tools.path_label(&name.display));
         }
         if let Some(hint) = hint.filter(|h| !h.is_empty()) {
             let _ = write!(out, "\nhint: {hint}");
@@ -515,7 +517,7 @@ fn grep_page(
             .filter(|f| visible(f) && tools.policy.path(caller, Access::Read, &f.path).is_ok())
             .collect()
     };
-    Ok(scan.render(names, candidates.hint, &terms))
+    Ok(scan.render(tools, names, candidates.hint, &terms))
 }
 
 pub(crate) fn grep(

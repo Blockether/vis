@@ -1,6 +1,6 @@
 //! Log maintenance: delete old log files by age and by the total size of the log tree.
 //!
-//! Logs live only under `<home>/logs`. The store database keeps none. The gateway runs a
+//! Diagnostic and execution logs live in separate trees. The gateway runs a
 //! sweep after its store opens and then every six hours. `vis-agent doctor --purge` runs
 //! the same sweep.
 
@@ -15,6 +15,26 @@ const MB: u64 = 1024 * 1024;
 /// Keep files that changed in the last ten minutes. A process can still write them.
 const ACTIVE_MS: u64 = 600_000;
 pub(crate) const DEFAULT_DAYS: u64 = 14;
+pub(crate) const OUTPUT_DAYS: u64 = 30;
+pub(crate) const OUTPUT_DIR: &str = "tool-output";
+
+fn output_policy() -> Policy {
+    Policy {
+        days: number(std::env::var("VIS_OUTPUT_RETENTION_DAYS").ok(), OUTPUT_DAYS),
+        max_bytes: 0,
+    }
+}
+
+pub(crate) fn sweep_output(root: &Path, now: u64) {
+    if fs::symlink_metadata(root).is_ok_and(|info| info.is_dir()) {
+        sweep(root, output_policy(), now, false);
+    }
+}
+
+pub(crate) fn output_expired(modified: SystemTime, now: u64) -> bool {
+    let policy = output_policy();
+    policy.days > 0 && millis(modified) < now.saturating_sub(policy.days.saturating_mul(DAY_MS))
+}
 pub(crate) const DEFAULT_MAX_MB: u64 = 1024;
 /// The time between two sweeps of a running gateway.
 pub(crate) const PERIOD_MS: u64 = 6 * 3_600_000;

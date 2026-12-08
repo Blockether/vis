@@ -1,7 +1,19 @@
 //! Show the user home as `~` in text that the model or the user reads.
 
 use serde_json::Value;
-use std::path::Path;
+use std::{borrow::Cow, path::Path};
+
+/// Shorten a path label, not an arbitrary string or a path used for I/O.
+pub(crate) fn path_label<'a>(path: &'a str, home: Option<&Path>) -> Cow<'a, str> {
+    let Some(home) = home.filter(|home| home.is_absolute() && home.parent().is_some()) else {
+        return path.into();
+    };
+    match Path::new(path).strip_prefix(home) {
+        Ok(tail) if tail.as_os_str().is_empty() => "~".into(),
+        Ok(tail) => format!("~/{}", tail.display()).into(),
+        Err(_) => path.into(),
+    }
+}
 
 /// Replace each whole `home` path in `text` with `~`. A longer name such as
 /// `/Users/ann2` for the home `/Users/ann` stays as it is.
@@ -47,13 +59,24 @@ pub fn tilde_result(result: &mut crate::HostResult, home: &Path) {
 fn tilde_bash(value: &mut Value, home: &Path) {
     match value {
         Value::Object(row) => {
+            // The newer reply already has a separate display. Keep its snapshot exact.
+            if row.contains_key("display") && row.contains_key("snapshot") {
+                return;
+            }
             let bash = row.contains_key("command") && row.get("out").is_some_and(Value::is_string);
+            let preview = bash && row.get("stage").and_then(Value::as_str) != Some("logs");
             for (key, child) in row.iter_mut() {
                 match (key.as_str(), child) {
-                    ("out" | "note" | "error", Value::String(text)) if bash => {
+                    ("out" | "note" | "error", Value::String(text)) if preview => {
                         *text = tilde(text, home);
                     }
-                    ("value" | "snapshot" | "result" | "results", child) => tilde_bash(child, home),
+                    (
+                        "value" | "snapshot" | "result" | "results" | "finished"
+                        | "__vis_shell_task__",
+                        child,
+                    ) => {
+                        tilde_bash(child, home);
+                    }
                     (
                         _,
                         Value::Null
@@ -101,6 +124,24 @@ mod tests {
             value: json!({"state":"done","value":{"command":"ls","out":"/Users/ann/a\n"}}),
         };
         tilde_result(&mut bash, home);
+        let mut task = crate::HostResult::Value {
+            value: json!({"value":{"__vis_shell_task__":{"snapshot":{
+                "stage":"run", "command":"cd /Users/ann", "cwd":"/Users/ann", "out":"/Users/ann/a"
+            }}}, "finished":[
+                {"snapshot":{"stage":"logs", "command":"pwd", "out":"/Users/ann/a"}},
+                {"display":"~", "snapshot":{"stage":"run", "command":"pwd", "out":"/Users/ann/a"}}
+            ]}),
+        };
+        tilde_result(&mut task, home);
+        let crate::HostResult::Value { value } = task else {
+            unreachable!()
+        };
+        let preview = &value["value"]["__vis_shell_task__"]["snapshot"];
+        assert_eq!(preview["out"], "~/a");
+        assert_eq!(preview["cwd"], "/Users/ann");
+        assert_eq!(preview["command"], "cd /Users/ann");
+        assert_eq!(value["finished"][0]["snapshot"]["out"], "/Users/ann/a");
+        assert_eq!(value["finished"][1]["snapshot"]["out"], "/Users/ann/a");
         let mut shown = crate::HostResult::Value {
             value: json!({"out":"/Users/ann/a"}),
         };

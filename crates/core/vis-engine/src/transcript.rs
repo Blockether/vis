@@ -1,11 +1,13 @@
 //! Settled turn items and their model replay.
 
+use crate::stdout::{preview, without_tables};
 use crate::{
     fold::{Intent, Scope, fold_owner},
-    queue::{Status, Turn, blank},
+    queue::{Status, Turn, blank, whitespace},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use vis_core::tool_output::inline;
 use vis_providers::canonical::{
     Content, FinishReason, GeneratedImage, Message, ModelFallback, Part, Role, Route, ToolCall,
     Usage,
@@ -18,9 +20,6 @@ pub fn text_message(role: Role, text: impl Into<String>) -> Message {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ToolResult {
     pub stdout: Option<String>,
-    /// A bounded display projection for an output priced with the host tokenizer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stdout_preview: Option<String>,
     /// A tool error is model input. A fatal error also ends the turn.
     pub error: Option<String>,
     pub fatal: bool,
@@ -59,35 +58,37 @@ impl ToolResult {
         }
     }
 
-    pub(crate) fn display_stdout(&self) -> Option<std::borrow::Cow<'_, str>> {
-        self.stdout_preview
+    /// One bounded stdout for the live wire and the saved transcript.
+    pub fn display_stdout(&self) -> Option<std::borrow::Cow<'_, str>> {
+        self.stdout
             .as_deref()
-            .map(std::borrow::Cow::Borrowed)
-            .or_else(|| {
-                self.stdout
-                    .as_deref()
-                    .map(|raw| crate::stdout::preview(raw, |_| None))
-            })
-            .filter(|text| !crate::queue::blank(text))
+            .map(|raw| raw.trim_end_matches(whitespace))
+            .filter(|text| !blank(text))
+            .map(|text| inline(text).0)
     }
 
-    fn replay_text(&self) -> String {
+    pub fn replay_text(&self) -> String {
         if let Some(text) = &self.model_text {
             return text.clone();
         }
-        let table = self
+        self.replay_stdout(|_| None)
+    }
+
+    pub(crate) fn replay_stdout(&self, count: impl Fn(&str) -> Option<u64>) -> String {
+        let stdout = self
             .stdout
             .as_deref()
-            .and_then(crate::stdout::without_tables);
-        let stdout = if let Some(text) = &table {
-            Some(crate::stdout::preview(text, |_| None))
-        } else {
-            self.display_stdout()
-        };
+            .map(|text| {
+                without_tables(text).map_or_else(
+                    || preview(text, &count).into_owned(),
+                    |text| preview(&text, &count).into_owned(),
+                )
+            })
+            .filter(|text| !blank(text));
         match (stdout, &self.error) {
             (Some(out), Some(err)) => format!("{out}\n{err}"),
             (_, Some(err)) => err.clone(),
-            (Some(out), None) => out.into_owned(),
+            (Some(out), None) => out,
             _ => String::new(),
         }
     }
@@ -110,7 +111,7 @@ impl Form {
                              "tool_name": self.call.name});
         block_display(&mut row, &self.code, self.display_language.as_deref());
         self.result.display_fields(&mut row);
-        if let Some(stdout) = &self.result.stdout {
+        if let Some(stdout) = self.result.display_stdout() {
             row["stdout"] = json!(stdout);
         }
         if let Some(err) = &self.result.error {
@@ -228,7 +229,6 @@ impl Step {
                 let result = &form.result;
                 for (field, value) in [
                     ("stdout", &result.stdout),
-                    ("stdout_preview", &result.stdout_preview),
                     ("model_text", &result.model_text),
                     ("error", &result.error),
                     ("display_code", &result.display_code),

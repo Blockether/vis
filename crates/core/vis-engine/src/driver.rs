@@ -1264,26 +1264,15 @@ impl<P: Policy> Driver<'_, P> {
                 }
                 result
             };
-            if let Some(raw) = &result.stdout {
-                let tokenizer = if raw.len() > crate::stdout::TOKENS {
-                    self.ports.provider.output_tokenizer().await
-                } else {
-                    None
-                };
-                let count = |text: &str| tokenizer.as_ref()?.count("o200k_base", text);
-                if raw.len() > crate::stdout::TOKENS {
-                    result.stdout_preview = Some(crate::stdout::preview(raw, count).into_owned());
-                }
-                if result.model_text.is_none()
-                    && let Some(text) = crate::stdout::without_tables(raw)
-                {
-                    let mut text = crate::stdout::preview(&text, count).into_owned();
-                    if let Some(error) = &result.error {
-                        if !text.is_empty() {
-                            text.push('\n');
-                        }
-                        text.push_str(error);
-                    }
+            if result.model_text.is_none()
+                && result
+                    .stdout
+                    .as_ref()
+                    .is_some_and(|raw| raw.len() > crate::stdout::TOKENS)
+                && let Some(tokenizer) = self.ports.provider.output_tokenizer().await
+            {
+                let text = result.replay_stdout(|text| tokenizer.count("o200k_base", text));
+                if text != result.replay_text() {
                     result.model_text = Some(text);
                 }
             }

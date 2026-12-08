@@ -21,6 +21,7 @@ pub mod skills;
 pub mod snapshot;
 pub mod store;
 pub mod testing;
+pub mod tool_output;
 pub mod trace_run;
 pub mod turns;
 pub mod views;

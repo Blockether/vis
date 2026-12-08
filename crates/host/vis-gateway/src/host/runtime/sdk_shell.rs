@@ -128,7 +128,12 @@ mod native {
             let date = crate::client::utc_date(started_at);
             let session = safe_name(&caller.session);
             let alias = safe_name(alias);
-            let parent = ["logs", date.as_str(), "shell", session.as_str()];
+            let parent = [
+                crate::log_retention::OUTPUT_DIR,
+                date.as_str(),
+                "shell",
+                session.as_str(),
+            ];
             let first = open_process_log(&home, &parent, &format!("{alias}.log"));
             if !first
                 .as_ref()

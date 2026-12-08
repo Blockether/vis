@@ -68,7 +68,10 @@ pub(super) fn load(
             if let Some(a) = attachments.remove(&id) {
                 let visible: Vec<_> = a
                     .into_iter()
-                    .filter(|a| a.info.audience != "model")
+                    .filter(|a| {
+                        a.info.audience != "model"
+                            && !tool_output::is_output(a.info.storage_uri.as_deref())
+                    })
                     .collect();
                 if !visible.is_empty() {
                     fields["attachments"] = json!(visible);
@@ -185,10 +188,7 @@ fn display_iteration(
 ) -> Value {
     if let Some(forms) = &mut it.forms {
         for form in forms {
-            if let Some(fields) = form.as_object_mut() {
-                fields.shift_remove("stdout_preview");
-                fields.shift_remove("model_text");
-            }
+            display_stdout(form);
             if let Some(id) = history_id(form) {
                 if let Some(page) = activity.get(id) {
                     form["activity"] = page.clone();
@@ -235,6 +235,20 @@ fn display_iteration(
     row
 }
 
+fn display_stdout(form: &mut Value) {
+    if let Some(fields) = form.as_object_mut() {
+        let stdout = fields.shift_remove("stdout");
+        let output = fields.shift_remove("stdout_preview").or(stdout);
+        if let Some(output) = output.as_ref().and_then(Value::as_str) {
+            fields.insert(
+                "stdout".into(),
+                json!(vis_core::tool_output::inline(output).0),
+            );
+        }
+        fields.shift_remove("model_text");
+    }
+}
+
 fn descriptor(iteration: &str, index: usize, info: db::AttachmentInfo) -> Value {
     let mut row = json!({"index":index,"iteration_id":iteration,"tool_call_id":info.tool_call_id,
         "kind":info.kind,"media_type":info.media_type,"filename":info.filename,"version":info.version,
@@ -276,10 +290,12 @@ fn nonempty_array(value: &Value) -> bool {
     value.as_array().is_some_and(|rows| !rows.is_empty())
 }
 
-pub(super) fn descriptors(iteration: &str, rows: Vec<db::AttachmentMeta>) -> Vec<Value> {
+fn descriptors(iteration: &str, rows: Vec<db::AttachmentMeta>) -> Vec<Value> {
     rows.into_iter()
         .filter(|row| row.info.audience != "model")
         .enumerate()
+        // Filter after numbering: visible siblings keep the same download URLs.
+        .filter(|(_, row)| !tool_output::is_output(row.info.storage_uri.as_deref()))
         .map(|(index, row)| descriptor(iteration, index, row.info))
         .collect()
 }
@@ -339,7 +355,8 @@ pub(super) fn artifact_meta(
         .into_iter()
         .map(|a| a.info)
         .filter(|a| a.audience != "model")
-        .nth(index))
+        .nth(index)
+        .filter(|row| !tool_output::is_output(row.storage_uri.as_deref())))
 }
 
 pub(super) fn bytes(
@@ -351,6 +368,13 @@ pub(super) fn bytes(
     let Some(found) = artifact_meta(db, sid, iteration, index)? else {
         return Ok(None);
     };
+    attachment_bytes(db, found)
+}
+
+fn attachment_bytes(
+    db: &dyn db::Store,
+    found: db::AttachmentInfo,
+) -> db::Result<Option<ArtifactBytes>> {
     Ok(db.attachment_bytes(&found.id)?.map(|bytes| ArtifactBytes {
         media_type: found.media_type,
         bytes,
@@ -377,7 +401,9 @@ pub(super) fn turn_attachments(
         )?
         .remove(turn)
         .unwrap_or_default();
-    rows.retain(|a| a.info.audience != "model");
+    rows.retain(|a| {
+        a.info.audience != "model" && !tool_output::is_output(a.info.storage_uri.as_deref())
+    });
     Ok((!rows.is_empty()).then_some(rows))
 }
 
@@ -392,10 +418,5 @@ pub(super) fn turn_bytes(
     else {
         return Ok(None);
     };
-    Ok(db
-        .attachment_bytes(&found.info.id)?
-        .map(|bytes| ArtifactBytes {
-            media_type: found.info.media_type,
-            bytes,
-        }))
+    attachment_bytes(db, found.info)
 }

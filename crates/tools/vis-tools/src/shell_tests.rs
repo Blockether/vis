@@ -107,6 +107,20 @@ fn terminal_log_keeps_the_last_frame_and_tracks_escape_state_across_pages() {
 }
 
 #[test]
+fn shell_result_is_bounded_without_limiting_log_reads() {
+    let raw = format!(
+        "head {} tail",
+        "x".repeat(vis_core::tool_output::MAX_INLINE_BYTES)
+    );
+    let (output, omitted) = shell_log::bounded(raw.as_bytes());
+    assert!(output.len() <= vis_core::tool_output::MAX_INLINE_BYTES && omitted > 0);
+    assert!(output.starts_with("head ") && output.ends_with(" tail"));
+    let first = shell_log::chunk(raw.as_bytes(), Some(0), 0, Some(8));
+    assert_eq!(first.text, "head xxx");
+    assert_eq!(first.next, 8);
+}
+
+#[test]
 fn shell_log_fixture() {
     let fixture = load_fixture("shell-handle");
     let line_log = (1..=12)

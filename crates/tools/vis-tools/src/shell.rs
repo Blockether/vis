@@ -980,10 +980,16 @@ fn write_bounded(out: &mut String, text: &str, field: &str, limit: usize) {
     }
 }
 
-fn display_snapshot(snapshot: Value) -> Value {
+fn display_snapshot(snapshot: Value, home: Option<&std::path::Path>) -> Value {
     use std::fmt::Write;
     let id = snapshot["id"].as_str().unwrap_or_default();
     let status = snapshot["status"].as_str().unwrap_or("unknown");
+    let preview = |text| {
+        home.map_or_else(
+            || std::borrow::Cow::Borrowed(text),
+            |home| std::borrow::Cow::Owned(crate::tilde(text, home)),
+        )
+    };
     let mut display = format!("shell {id}: {status}");
     if let Some(exit) = snapshot["exit"].as_i64() {
         let _ = write!(display, "; exit={exit}");
@@ -1004,7 +1010,7 @@ fn display_snapshot(snapshot: Value) -> Value {
     }
     if let Some(out) = snapshot["out"].as_str().filter(|out| !out.is_empty()) {
         display.push('\n');
-        write_bounded(&mut display, out, "out", 4000);
+        write_bounded(&mut display, &preview(out), "out", 4000);
     }
     for key in ["error", "hint", "note", "warning"] {
         if let Some(text) = snapshot
@@ -1013,7 +1019,7 @@ fn display_snapshot(snapshot: Value) -> Value {
             .filter(|text| !text.is_empty())
         {
             let _ = write!(display, "\n{key}: ");
-            write_bounded(&mut display, text, key, 600);
+            write_bounded(&mut display, &preview(text), key, 600);
         }
     }
     if let Some(count) = snapshot["out_omitted_chars"]
@@ -1051,7 +1057,7 @@ fn session_service_call(
                 })?;
             let (task, snapshot) =
                 start(tools, caller, &Replay::new("bash", vec![], options.clone()))?;
-            let mut answer = display_snapshot(snapshot);
+            let mut answer = display_snapshot(snapshot, tools.display_home);
             let handle = descriptor(&task, Value::Null);
             if let Some(answer) = answer.as_object_mut() {
                 for key in ["id", "name", "token"] {
@@ -1065,9 +1071,10 @@ fn session_service_call(
             let options = get("options").as_object().cloned().unwrap_or_default();
             match get("operation").as_str() {
                 Some("logs") => return logs(tools, caller, &task, request, options),
-                Some("snapshot") => display_snapshot(handle_operation(
-                    tools, caller, &task, "snapshot", &options,
-                )?),
+                Some("snapshot") => display_snapshot(
+                    handle_operation(tools, caller, &task, "snapshot", &options)?,
+                    tools.display_home,
+                ),
                 Some(op @ ("cancel" | "send")) => {
                     handle_operation(tools, caller, &task, op, &options)?
                 }
@@ -1091,7 +1098,7 @@ fn session_service_call(
                 ),
             )?;
             for row in settled["finished"].as_array_mut().into_iter().flatten() {
-                *row = display_snapshot(row["snapshot"].take());
+                *row = display_snapshot(row["snapshot"].take(), tools.display_home);
             }
             settled
         }
@@ -1412,8 +1419,13 @@ pub(crate) fn sdk(
         let snapshot = &observe_one(tools, task, wait_ms).map_err(sdk_error)?;
         let mut row = stage(task, snapshot, clock, "run");
         if matches!(snapshot.state, ProcessState::Running) {
-            let log = shell_log::Reader::default().chunk(&snapshot.log, None, 0, Some(262144));
-            row["out"] = json!(log.text);
+            let log = shell_log::Reader::default().chunk(
+                &snapshot.log,
+                None,
+                0,
+                Some(vis_core::tool_output::MAX_INLINE_BYTES),
+            );
+            row["out"] = json!(vis_core::tool_output::inline(&log.text).0);
             row["offset"] = json!(log.offset);
             row["next_offset"] = json!(log.next);
             row["duration_ms"] = row["uptime_ms"].clone();

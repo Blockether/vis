@@ -1,6 +1,7 @@
 //! The log files of one session, for `read_session(view="logs")`. This reads files under
 //! `<home>/logs`, never the store.
 
+use crate::log_retention::{OUTPUT_DIR, now_ms, output_expired};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -43,39 +44,84 @@ fn entry(root: &Path, name: String, kind: &'static str) -> Option<Entry> {
     })
 }
 
-/// The shell output and routing files of the session, newest first.
-fn entries(root: &Path, sid: &str) -> Vec<Entry> {
-    let mut dates: Vec<String> = fs::read_dir(root)
+fn dates(root: &Path) -> Vec<String> {
+    fs::read_dir(root)
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|row| row.file_name().into_string().ok())
         .filter(|name| is_date(name))
-        .collect();
-    dates.sort();
-    let mut out = Vec::new();
-    for date in dates.iter().rev() {
-        let shell = format!("{date}/shell/{sid}");
-        let mut names: Vec<String> = fs::read_dir(root.join(&shell))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|row| row.file_name().into_string().ok())
-            .filter(|name| safe_name(name))
-            .collect();
-        names.sort();
-        out.extend(
-            names
-                .into_iter()
-                .rev()
-                .filter_map(|name| entry(root, format!("{shell}/{name}"), "shell")),
-        );
+        .collect()
+}
+
+fn execution_entries(root: &Path, date: &str, kind: &'static str, sid: &str) -> Vec<Entry> {
+    let folder = format!("{date}/{kind}/{sid}");
+    if [
+        root.to_owned(),
+        root.join(date),
+        root.join(date).join(kind),
+        root.join(&folder),
+    ]
+    .iter()
+    .any(|path| !fs::symlink_metadata(path).is_ok_and(|info| info.is_dir()))
+    {
+        return vec![];
+    }
+    fs::read_dir(root.join(&folder))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|row| row.file_name().into_string().ok())
+        .filter(|name| safe_name(name))
+        .filter_map(|name| entry(root, format!("{folder}/{name}"), kind))
+        .collect()
+}
+
+fn retained_entries(root: &Path, sid: &str) -> Vec<Entry> {
+    let now = now_ms();
+    let mut entries = vec![];
+    for date in dates(root) {
+        entries.extend(execution_entries(root, &date, "shell", sid));
+        entries.extend(execution_entries(root, &date, "runtime", sid));
+    }
+    entries.retain(|entry| {
+        let time =
+            std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_millis(entry.modified));
+        time.is_some_and(|time| !output_expired(time, now))
+    });
+    for entry in &mut entries {
+        entry.name = format!("{OUTPUT_DIR}/{}", entry.name);
+    }
+    entries
+}
+
+/// The execution and routing logs of the session, newest first.
+fn entries(root: &Path, sid: &str) -> Vec<Entry> {
+    let mut out = vec![];
+    for date in dates(root) {
+        out.extend(execution_entries(root, &date, "shell", sid));
         out.extend(entry(
             root,
             format!("{date}/{ROUTING}/{sid}.jsonl"),
             "routing",
         ));
     }
+    if root.file_name().is_some_and(|name| name == "logs") {
+        out.extend(retained_entries(&root.with_file_name(OUTPUT_DIR), sid));
+    }
+    let date = |name: &str| {
+        name.strip_prefix("tool-output/")
+            .unwrap_or(name)
+            .split('/')
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    out.sort_by(|a, b| {
+        date(&b.name)
+            .cmp(&date(&a.name))
+            .then_with(|| b.name.cmp(&a.name))
+    });
     out
 }
 
@@ -86,6 +132,10 @@ pub(crate) fn remove(root: &Path, sid: &str) -> usize {
     }
     let mut removed = 0_usize;
     for entry in entries(root, sid) {
+        // Runtime outputs can still be referenced by a fork. The age sweep removes them.
+        if entry.kind == "runtime" {
+            continue;
+        }
         if fs::remove_file(&entry.path).is_ok() {
             removed = removed.saturating_add(1);
         }
@@ -214,6 +264,32 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         assert_eq!((removed, refused), (3, 0));
         assert_eq!(left, (false, false, false, true, true, true));
+    }
+
+    #[test]
+    fn execution_logs_share_the_session_log_reader() {
+        let home = temp();
+        let diagnostics = home.join("logs");
+        let output = home.join(crate::log_retention::OUTPUT_DIR);
+        for (kind, body) in [("shell", "shell bytes"), ("runtime", "runtime bytes")] {
+            let name = format!("2026-12-07/{kind}/s1/run.log");
+            let path = output.join(&name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, body).unwrap();
+            let listed = read(&diagnostics, "s1", &query(None, None, None)).unwrap();
+            let log = format!("tool-output/{name}");
+            assert!(
+                listed["logs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|row| row["log"] == log)
+            );
+            let page = read(&diagnostics, "s1", &query(Some(&log), None, None)).unwrap();
+            assert_eq!(page["log"]["text"], body);
+            assert!(read(&diagnostics, "other", &query(Some(&log), None, None)).is_err());
+        }
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

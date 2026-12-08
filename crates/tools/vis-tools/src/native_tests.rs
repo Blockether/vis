@@ -112,6 +112,56 @@ fn native_files_detect_edit_races_and_never_follow_links() {
 }
 
 #[test]
+fn file_tools_shorten_home_headers_without_changing_content_or_paths() {
+    let home = Scratch::new();
+    let repo = home.0.join("repo");
+    let sibling = home.0.join("other");
+    for dir in [&repo, &sibling] {
+        fs::create_dir(dir).unwrap();
+    }
+    let file = sibling.join("file.txt");
+    let line = format!("needle {}\n", file.display());
+    fs::write(&file, &line).unwrap();
+    fs::write(repo.join("local.txt"), "needle\n").unwrap();
+    let ids = Ids::default();
+    let clock = Time(Instant::now());
+    let files = NativeFiles::new(&home, &ids);
+    let search = NativeSearch::new(repo.clone(), &home, &files, &clock);
+    let mut tools = Tools::new(&files, &home, &ids)
+        .with_search(&search, &clock)
+        .with_display_home(&home.0);
+    let client = caller("native");
+    let search = call(
+        &mut tools,
+        &client,
+        "grep",
+        json!([{"query":["needle"], "paths":[repo, sibling]}]),
+        Value::Null,
+    );
+    let result = search["__vis_page__"]["text"].as_str().unwrap();
+    assert!(result.contains("\n~/other/file.txt  (1)"), "{result}");
+    assert!(result.contains("\nlocal.txt  (1)"), "{result}");
+    assert!(result.contains(line.trim_end()), "{result}");
+
+    let shown = call(&mut tools, &client, "show", json!([file]), Value::Null);
+    let shown = shown["__vis_page__"]["text"].as_str().unwrap();
+    assert!(shown.starts_with("~/other/file.txt  "), "{shown}");
+    assert!(shown.contains(line.trim_end()), "{shown}");
+
+    let args = json!([sibling]);
+    let listed = call(&mut tools, &client, "ls", args.clone(), Value::Null);
+    assert!(
+        listed["__vis_page__"]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("~/other\n"),
+        "{listed}"
+    );
+    let paths = call(&mut tools, &client, "ls", args, json!({"as_paths":true}));
+    assert_eq!(paths, json!([file]));
+}
+
+#[test]
 fn native_search_uses_local_ignore_rules_and_checked_paths() {
     let root = Scratch::new();
     fs::write(root.0.join("keep.txt"), b"needle\n").unwrap();
@@ -152,7 +202,10 @@ impl Launcher for TestLauncher<'_> {
         // Test literals only. Never use this launcher in the gateway.
         assert!(matches!(
             request.command.as_str(),
-            "printf 'first\\n'; exit 3" | "while :; do /bin/sleep 1; done" | "printf proof"
+            "printf 'first\\n'; exit 3"
+                | "while :; do /bin/sleep 1; done"
+                | "printf proof"
+                | "printf '%s' \"$HOME\""
         ));
         let duplicate = output.try_clone().unwrap();
         Command::new("/bin/bash")
@@ -180,14 +233,16 @@ fn package_shell_wait_and_snapshot_require_the_owned_handle() {
     let launcher = TestLauncher(&root.0);
     let processes = NativeProcesses::new(&launcher, root.0.clone());
     let files = NativeFiles::new(&root, &ids);
-    let mut tools = Tools::new(&files, &root, &ids).with_processes(&processes, &clock);
+    let mut tools = Tools::new(&files, &root, &ids)
+        .with_processes(&processes, &clock)
+        .with_display_home(&root.0);
     let owner = caller("owner");
     let started = call(
         &mut tools,
         &owner,
         "session.bash",
         json!([]),
-        json!({"options":{"command":"printf proof"}}),
+        json!({"options":{"command":r#"printf '%s' "$HOME""#}}),
     );
     let handle = json!({"id":started["id"],"token":started["token"]});
     let snapshot = json!({"handle":handle,"operation":"snapshot","options":{}});
@@ -214,8 +269,18 @@ fn package_shell_wait_and_snapshot_require_the_owned_handle() {
     assert_eq!(waited["pending"], json!([]));
     let finished = &waited["finished"][0];
     assert_schema("shell-result", "shell_result", &finished["snapshot"]);
-    assert_eq!(finished["snapshot"]["out"], "proof");
-    assert!(finished["display"].as_str().unwrap().ends_with("\nproof"));
+    let home = root.0.to_str().unwrap();
+    assert_eq!(finished["snapshot"]["out"], home);
+    assert_eq!(finished["snapshot"]["cwd"], home);
+    assert!(finished["display"].as_str().unwrap().ends_with("\n~"));
+    let raw = call(
+        &mut tools,
+        &owner,
+        "session.shell_operation",
+        json!([]),
+        json!({"handle":handle,"operation":"logs","options":{"max_pages":1}}),
+    );
+    assert_eq!(raw, home);
     let same = call(
         &mut tools,
         &owner,

@@ -297,6 +297,7 @@ fn serve(scope: Scope, ports: ToolPorts, input: mpsc::Receiver<Command>) {
         skills: ports.skills.clone(),
     };
     let mut dispatcher = Tools::new(&files, &authority, random)
+        .with_display_home(&scope.home)
         .with_search(&search, clock)
         .with_activity(&reports)
         .with_library(&library);

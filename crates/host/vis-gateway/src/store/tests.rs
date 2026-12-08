@@ -205,7 +205,7 @@ async fn keeps_a_long_text_history_warm_past_the_fingerprint_limit() {
 }
 
 #[tokio::test]
-async fn oversized_block_output_elides_and_recovers_full_stdout_by_turn_id() {
+async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
     use std::future::poll_fn;
     use vis_codec::sse::{Decoder, Item, MAX_FRAME_BYTES};
     use vis_core::testing::ready;
@@ -215,23 +215,104 @@ async fn oversized_block_output_elides_and_recovers_full_stdout_by_turn_id() {
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
     let raw = format!("head {} tail\n", "0123456789abcdef".repeat(65_536));
-    let stdout = raw.clone();
-    let (sid, old, current) = store.call(move |w| {
-        let sid = w.db.session_create(&db::NewSession { root: "/output-fixture".into(), ..Default::default() })?;
-        let make = |request: &str| w.db.turn_create(&db::NewTurn {
-            session_id: sid.clone(), user_request: Some(request.into()), ..Default::default()
-        });
-        let old = make("First question")?;
-        w.db.iteration_append(&db::NewIteration {
-            turn_id: old.clone(), forms: vec![json!({"src":"read()", "stdout":stdout, "stdout_preview":"bounded excerpt", "tool_name":"execute", "tool_call_id":"live-id"})],
-            ..Default::default()
-        })?;
-        w.db.turn_finish(&old, &db::FinishTurn {
-            status: Some(db::TurnStatus::Done), iteration_count: Some(1), ..Default::default()
-        })?;
-        let current = make("Second question")?;
-        Ok((sid, old, current))
-    }).await.unwrap();
+    use vis_engine::{
+        driver::{Record, Run},
+        transcript::{Form, Step, ToolResult, text_message},
+    };
+    use vis_providers::canonical::{Role, ToolCall};
+    let (sid, old, run_id, current) = store
+        .call(move |w| {
+            let sid = w.db.session_create(&db::NewSession {
+                root: "/output-fixture".into(),
+                ..Default::default()
+            })?;
+            let make = |request: &str| {
+                w.db.turn_create(&db::NewTurn {
+                    session_id: sid.clone(),
+                    user_request: Some(request.into()),
+                    ..Default::default()
+                })
+            };
+            let old = make("First question")?;
+            let run_id = w.db.turn_states(&old)?.pop().unwrap().state_id;
+            let current = make("Second question")?;
+            Ok((sid, old, run_id, current))
+        })
+        .await
+        .unwrap();
+    let form = Form {
+        call: ToolCall {
+            id: "live-id".into(),
+            name: "execute".into(),
+            input: json!({"source":"read()"}),
+        },
+        code: "read()".into(),
+        display_language: None,
+        started_at_ms: None,
+        finished_at_ms: 0,
+        result: ToolResult {
+            stdout: Some(raw.clone()),
+            ..ToolResult::default()
+        },
+    };
+    let step = Step {
+        position: 1,
+        turn_position: Some(1),
+        result_delta: None,
+        duration_ms: None,
+        model_duration_ms: None,
+        no_output_text: None,
+        assistant: text_message(Role::Assistant, ""),
+        generated_images: vec![],
+        assistant_prose: None,
+        forms: vec![form],
+        usage: None,
+        selected_route: None,
+        model_fallback: None,
+        routing_trace: vec![],
+        input: vec![],
+        follow_up: vec![],
+        answer: None,
+        presentation: None,
+        error: None,
+    };
+    let (saved, _) = store
+        .turn_record(
+            Run {
+                session_id: sid.clone(),
+                turn_id: old.clone(),
+                run_id,
+            },
+            Record::Step(Box::new(step)),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(saved);
+    let excerpt = vis_core::tool_output::inline(raw.trim_end()).0.into_owned();
+    let stored_excerpt = excerpt.clone();
+    let settled = old.clone();
+    store
+        .call(move |w| {
+            let stored =
+                w.db.turn_iterations(&settled, db::IterationReadOptions::default())?;
+            let forms = stored[0].forms.as_ref().unwrap();
+            assert_eq!(forms[0]["stdout"], stored_excerpt);
+            assert!(forms[0].get("stdout_preview").is_none());
+            w.db.turn_finish(
+                &settled,
+                &db::FinishTurn {
+                    status: Some(db::TurnStatus::Done),
+                    iteration_count: Some(1),
+                    ..Default::default()
+                },
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     let store = Rc::new(store);
     let hub = Rc::new(vis_events::Hub::default());
     hub.ensure_session(&sid, 0);
@@ -320,14 +401,64 @@ async fn oversized_block_output_elides_and_recovers_full_stdout_by_turn_id() {
     )
     .await;
     let form = &trace["iterations"][0]["forms"][0];
-    assert_eq!(form["stdout"].as_str(), Some(raw.as_str()));
+    assert_eq!(form["stdout"].as_str(), Some(excerpt.as_str()));
     assert!(form.get("stdout_preview").is_none());
+    assert!(trace["iterations"][0].get("attachments").is_none());
+    assert!(
+        store
+            .session_artifacts(sid.clone())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let diagnostics = home.0.join("logs");
+    let query = vis_core::services::LogQuery::default();
+    let listed = crate::session_logs::read(&diagnostics, &sid, &query).unwrap();
+    let log = listed["logs"][0]["log"].as_str().unwrap();
+    assert!(log.contains("/runtime/") && log.contains("step-1-form-1-"));
+    let query = vis_core::services::LogQuery {
+        log: Some(log.into()),
+        limit: Some(12),
+        ..query
+    };
+    let page = crate::session_logs::read(&diagnostics, &sid, &query).unwrap();
+    assert_eq!(page["log"]["text"], &raw[..12]);
+    let root = home.0.join("tool-output");
+    let now = crate::log_retention::now_ms();
+    let policy = crate::log_retention::Policy {
+        days: 30,
+        max_bytes: 0,
+    };
+    let day = 86_400_000;
+    assert!(
+        crate::log_retention::sweep(&root, policy, now + 29 * day, false)
+            .removed
+            .is_empty()
+    );
+    assert_eq!(
+        crate::log_retention::sweep(&root, policy, now + 31 * day, false)
+            .removed
+            .len(),
+        1
+    );
+    assert!(crate::session_logs::read(&diagnostics, &sid, &query).is_err());
+    let after_expiry = call(
+        &g,
+        "GET",
+        &format!("{turn_path}/trace"),
+        Value::Null,
+        200,
+        None,
+    )
+    .await;
+    assert_eq!(after_expiry["iterations"][0]["forms"][0]["stdout"], excerpt);
+    assert!(after_expiry["iterations"][0].get("attachments").is_none());
     let history = store
         .model_history(sid, current, Some("execute".into()), "source".into())
         .await
         .unwrap();
     assert!(history.messages.iter().flat_map(|m| &m.parts).any(|p| {
-        matches!(&p.content, Content::ToolResult {text,..} if text == "# t1/i1\nbounded excerpt")
+        matches!(&p.content, Content::ToolResult {text,..} if text.starts_with("# t1/i1\nhead ") && text.contains("stdout clipped: kept"))
     }));
     drop(stream);
     drop(g);

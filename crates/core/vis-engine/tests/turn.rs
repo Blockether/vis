@@ -1018,7 +1018,7 @@ fn large_tool_stdout_is_stored_whole_and_replayed_as_an_excerpt() {
     );
     assert_eq!(
         trace_wire(std::slice::from_ref(step))["iterations"][0]["blocks"][0]["stdout"].as_str(),
-        Some(raw.as_str())
+        step.forms[0].result.display_stdout().as_deref()
     );
 
     let requests = host.requests.borrow();
@@ -1049,7 +1049,7 @@ fn large_tool_stdout_is_stored_whole_and_replayed_as_an_excerpt() {
         output["stdout"]
             .as_str()
             .unwrap()
-            .contains("stdout clipped: kept")
+            .contains("stdout clipped")
     );
 }
 

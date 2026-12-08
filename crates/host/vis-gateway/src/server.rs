@@ -853,12 +853,16 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                         events.recover().await;
                         // Log maintenance: delete old logs by age and total size.
                         let logs = options.home.join("logs");
+                        let outputs = options.home.join(crate::log_retention::OUTPUT_DIR);
                         event_tasks.spawn_local(async move {
                             let policy = crate::log_retention::Policy::from_env();
                             loop {
                                 let root = logs.clone();
+                                let outputs = outputs.clone();
                                 let _ = tokio::task::spawn_blocking(move || {
-                                    crate::log_retention::sweep(&root, policy, crate::log_retention::now_ms(), false)
+                                    let now = crate::log_retention::now_ms();
+                                    crate::log_retention::sweep(&root, policy, now, false);
+                                    crate::log_retention::sweep_output(&outputs, now);
                                 }).await;
                                 tokio::time::sleep(Duration::from_millis(crate::log_retention::PERIOD_MS)).await;
                             }
