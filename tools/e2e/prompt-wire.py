@@ -58,7 +58,7 @@ def compare(actual, reference, project_dir):
 def main():
     root = LIVE["ROOT"]
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, default=root / "target/release/vis-micro")
+    parser.add_argument("--binary", type=Path, default=root / "target/release/vis")
     args = parser.parse_args()
     args.binary = args.binary.resolve(strict=True)
     args.packages, args.resources = LIVE["staged_paths"]()

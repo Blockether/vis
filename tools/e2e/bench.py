@@ -2,7 +2,6 @@
 """Compare the two Vis editions with the same loopback workload on macOS."""
 
 import argparse
-from contextlib import ExitStack
 import ctypes
 import errno
 from dataclasses import dataclass
@@ -32,7 +31,6 @@ import harness
 INTERVAL = 0.02
 TERMINAL = {"completed", "cancelled", "failed", "suspended"}
 KINDS = ("text", "tool", "cancel")
-ENGINES = ("vis-micro", "vis")
 READ = "/v1/sessions?limit=1"
 DISTRIBUTION = ROOT / "contract/engine/resources/META-INF/vis/distribution.json"
 RUNTIME = json.loads(DISTRIBUTION.read_text())["runtime"]
@@ -403,9 +401,7 @@ def workload(host, child, product, usage, work, turns, reads, start, held, idle_
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("micro", "full"):
-        parser.add_argument(f"--{name}", type=Path, help="An unpacked engine release directory.")
-    parser.add_argument("--engines", nargs="+", choices=ENGINES, default=ENGINES)
+    parser.add_argument("--vis", "--full", type=Path, required=True, help="Unpacked Vis release directory.")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--turns", type=int, default=100)
     parser.add_argument("--reads", type=int, default=1000)
@@ -417,32 +413,22 @@ def main():
         parser.error("Use macOS, at least three turns and positive run and read counts.")
     if args.idle_seconds < 0:
         parser.error("The idle duration cannot be negative.")
-    if len(args.engines) != len(set(args.engines)):
-        parser.error("Select each engine only once.")
-    products = {}
-    for name, folder in [("vis-micro", args.micro), ("vis", args.full)]:
-        if name in args.engines:
-            if folder is None:
-                parser.error(f"Supply the unpacked {name} release directory.")
-            products[name] = packed(name, folder.resolve(strict=True))
+    product = packed("vis", args.vis.resolve(strict=True))
     os.environ["VIS_BUILD_JOBS"] = "2"
-    with ExitStack():
-        measurements = {name: {"revision": products[name].commit, "runs": []} for name in args.engines}
-        report = {"os": platform.platform(), "client_version": sys.version.split()[0],
-                  "runs_per_engine": args.runs, "turns_per_run": args.turns,
-                  "reads_per_run": args.reads, "idle_seconds": args.idle_seconds, "engines": measurements}
-        usage = ProcessUsage()
-        for i in range(args.runs):
-            # Rotate the first engine to reduce a fixed run order effect.
-            offset = i % len(args.engines)
-            for name in args.engines[offset:] + args.engines[:offset]:
-                print(f"Run {i + 1}/{args.runs}: {name}", file=sys.stderr, flush=True)
-                row = benchmark(products[name], usage, args.turns, args.reads, args.idle_seconds)
-                rows = measurements[name]["runs"]
-                rows.append(row)
-                measurements[name]["median"] = {key: statistics.median(r[key] for r in rows) for key in row}
-                with args.output.open("w") as out:
-                    print(json.dumps(report, indent=2), file=out)
+    rows = []
+    measurements = {"revision": product.commit, "runs": rows}
+    report = {"os": platform.platform(), "client_version": sys.version.split()[0],
+              "runs_per_engine": args.runs, "turns_per_run": args.turns,
+              "reads_per_run": args.reads, "idle_seconds": args.idle_seconds,
+              "engines": {"vis": measurements}}
+    usage = ProcessUsage()
+    for i in range(args.runs):
+        print(f"Run {i + 1}/{args.runs}: vis", file=sys.stderr, flush=True)
+        row = benchmark(product, usage, args.turns, args.reads, args.idle_seconds)
+        rows.append(row)
+        measurements["median"] = {key: statistics.median(r[key] for r in rows) for key in row}
+        with args.output.open("w") as out:
+            print(json.dumps(report, indent=2), file=out)
 
 
 def interrupted(sig, _frame):

@@ -1,21 +1,6 @@
 # Runtime distributions
 
-Vis ships a native gateway in two editions for Linux, macOS, and Windows, with the same
-terminal client (`vis-agent tui`) and [desktop apps](#open-the-desktop-app).
-
-## Choose an edition
-
-| What matters | `vis-micro` | `vis` |
-| --- | --- | --- |
-| Best for | Servers, CI, and machines that use hosted models | Machines that run speech and decision models locally |
-| Local inference | No | Yes |
-| Decision models | No | Yes |
-| Speech recognition and text to speech | No | Yes |
-| Extra files | None | ONNX Runtime and Sherpa libraries in `inference/` |
-
-Sessions, tools, and extensions work in both editions. The `vis` executable adds at
-most 3 MiB to `vis-micro`. Switch editions at install time.
-[Decision models](decision-models.md) and [Speech](speech.md).
+Vis ships one native gateway with hosted model support, local [decision models](decision-models.md), and [speech](speech.md).
 
 ## Install Vis
 
@@ -25,7 +10,7 @@ On macOS or Linux, run the shell installer.
 curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh
 ```
 
-On Windows, run the installer in PowerShell.
+On Windows, run the installer in PowerShell. Windows 11 on Arm uses the x64 build.
 
 ```powershell
 irm https://raw.githubusercontent.com/Blockether/vis/main/install.ps1 | iex
@@ -39,12 +24,11 @@ before running the TUI.
 Pass options after `sh -s --`.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh -s -- --edition vis
+curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh -s -- --components tui
 ```
 
 | Option | Meaning |
 | --- | --- |
-| `--edition vis-micro` or `--edition vis` | Edition to install. The default is `vis-micro`. |
 | `--track release`, `beta`, or `dev` | Build line to follow. The default is `release`. |
 | `--version vX.Y.Z` | Exact release to install. |
 | `--components tui,web,desktop`, `all`, or `none` | Optional parts to install. |
@@ -52,6 +36,8 @@ curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh
 | `--install-dir PATH` | Command directory. `VIS_INSTALL_DIR` sets the same value. |
 | `--no-modify-path` | Skip adding the command directory to `PATH`. |
 | `--keep-gateway` | Keep a running managed gateway on its build. |
+
+To upgrade an old Micro installation, run the installer again. It keeps your sessions and settings.
 
 Set `VIS_AGENT_TAG` to choose the launcher release, or download `vis-agent-<target>` and run
 `vis-agent install`.
@@ -222,7 +208,6 @@ is in `%LOCALAPPDATA%\Vis\install`.
 
 ```text
 vis-agent-<target>
-vis-micro-<version>-<target>.tar.gz
 vis-<version>-<target>.tar.gz
 SHA256SUMS
 ```

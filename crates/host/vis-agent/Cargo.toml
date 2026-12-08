@@ -7,8 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-default = []
-# The `vis` edition (local inference). Without it, the binary is the `vis-micro` edition.
+default = ["full"]
 full = ["vis-gateway/full"]
 
 [[bin]]

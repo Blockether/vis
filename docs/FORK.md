@@ -24,7 +24,7 @@ State without turn IDs supports whole-session forks only. Older snapshots can re
 Stage locked packages and jail with `bin/test-env stage` to test a fork after a jailed block:
 
 ```sh
-tools/e2e/fork-state.py target/release/vis-micro
+tools/e2e/fork-state.py target/release/vis
 ```
 
 The test uses disposable gateways and a scripted loopback provider. It compares historical and latest forks with the parent across restart and checks refusal without the pinned package.

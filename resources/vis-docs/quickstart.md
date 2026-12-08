@@ -13,7 +13,7 @@ the terminal, desktop app, or phone.
 
 ### Install Vis where your work runs
 
-Install on the project computer. [Choose `vis-micro` or `vis`](distributions.md).
+Install on the project computer. [Install Vis](distributions.md).
 
 | Platform | Native packages |
 |---|---|

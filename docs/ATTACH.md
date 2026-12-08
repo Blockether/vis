@@ -34,4 +34,4 @@ Measure K1 under load. Run K4 and K5 with protocol 24 clients. The native host j
 
 ## Size limits
 
-`bin/check` caps the increase from `vis-micro` to `vis` at 3 MiB.
+`bin/check` prints the gateway executable size.

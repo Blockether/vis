@@ -20,7 +20,7 @@ recording is necessary.
   in the session root with `Fixture project instructions.` as its only line. The
   capture replaces only the generated Council group ID. It contains no
   headers, credentials, or request for the session title. Run
-  `tools/e2e/prompt-wire.py` with the native runtime stage and `vis-micro`
+  `tools/e2e/prompt-wire.py` with the native runtime stage and `vis`
   to compare a native turn.
 
 These fixtures never enter the executable. Run them with

@@ -127,7 +127,7 @@ def scripted_mcp(messages, source, resume):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, default=LIVE["ROOT"] / "target/release/vis-micro")
+    parser.add_argument("--binary", type=Path, default=LIVE["ROOT"] / "target/release/vis")
     parser.add_argument("--runtime", type=Path)
     parser.add_argument("--resources", type=Path, required=True)
     parser.add_argument("--probe-only", action="store_true", help="Test transport admission without starting a session worker.")

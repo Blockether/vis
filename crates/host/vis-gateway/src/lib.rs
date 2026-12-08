@@ -156,23 +156,12 @@ fn build_id() -> Option<String> {
 }
 
 pub fn main() -> io::Result<()> {
-    run(env::args().skip(1).collect(), false)
+    main_with(env::args().skip(1).collect())
 }
 
-#[cfg(feature = "full")]
-pub fn main_full() -> io::Result<()> {
-    run(env::args().skip(1).collect(), true)
-}
-
-/// Run the `vis-micro` engine with these arguments. The program name is not one of them.
+/// Run Vis with these arguments. The program name is not one of them.
 pub fn main_with(args: Vec<String>) -> io::Result<()> {
-    run(args, false)
-}
-
-/// Run the `vis` engine with these arguments. The program name is not one of them.
-#[cfg(feature = "full")]
-pub fn main_full_with(args: Vec<String>) -> io::Result<()> {
-    run(args, true)
+    run(args, cfg!(feature = "inference"))
 }
 
 fn run(args: Vec<String>, inference: bool) -> io::Result<()> {
@@ -200,7 +189,7 @@ fn run(args: Vec<String>, inference: bool) -> io::Result<()> {
 #[cfg(feature = "inference")]
 mod model_cli;
 
-/// `vis-micro`, or `vis` without its inference libraries, has no local model files.
+/// Vis without its inference libraries has no local model files.
 const NO_LOCAL_MODELS: &str = "Local model files need the vis edition and its inference libraries. This process has no local inference.";
 
 struct NativeLocal {

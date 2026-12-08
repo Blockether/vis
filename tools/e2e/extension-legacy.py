@@ -102,7 +102,7 @@ def check_pin(host, args, project):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, default=LIVE["ROOT"] / "target/release/vis-micro")
+    parser.add_argument("--binary", type=Path, default=LIVE["ROOT"] / "target/release/vis")
     parser.add_argument("--packages", type=Path, help="A runtime store with the session package.")
     parser.add_argument("--resources", type=Path, help="The gateway jail resources.")
     args = parser.parse_args()

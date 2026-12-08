@@ -1,4 +1,4 @@
-//! The public `vis-agent` command: one binary per edition with the engine, the
+//! The public `vis-agent` command: one binary with the engine, the
 //! gateway, the installer, update, switch, rollback and uninstall.
 //!
 //! The same binary has two roles. Installed as the public command (the path in
@@ -38,7 +38,7 @@ use std::{
 /// Run the engine with these arguments.
 pub type Engine = fn(Vec<String>) -> io::Result<()>;
 
-/// The entry point of the binary. `edition` is `vis-micro` or `vis`.
+/// The entry point of the binary. `edition` is `vis`.
 pub fn main(engine: Engine, edition: &'static str) -> ExitCode {
     forward::raise_open_files();
     let env = paths::Env::process();

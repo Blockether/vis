@@ -34,7 +34,7 @@ EOF
 chmod +x "$TMP/cargo" "$TMP/rustc" "$TMP/rustup"
 cd "$ROOT"
 step='stable host release command'
-set -- --release -p vis-gateway --bin vis-micro --no-default-features
+set -- --release -p vis-gateway --bin vis
 bin/build "$@"
 printf '%s\n' cargo build -j2 --locked "$@" > "$TMP/expected"
 diff -u "$TMP/expected" "$TRACE"
@@ -56,19 +56,16 @@ target=aarch64-apple-darwin
 arm_flags=$(printf '%s\037%s\037%s\037%s\037%s\037%s' -Zlocation-detail=file \
     -Cllvm-args=-machine-outliner-reruns=4 -Zunstable-options -Clinker-features=+lld -Clink-self-contained=+linker \
     -Clink-arg=-Wl,--icf=safe)
-for edition in vis-micro vis; do
-    step="$target $edition small std and stable commands"
-    set -- --release --target "$target" -p vis-gateway --bin "$edition" --no-default-features
-    if [ "$edition" = vis ]; then set -- "$@" --features full; fi
-    TRACE_STD=1 bin/build "$@"
-    printf '%s\n' cargo "+$NIGHTLY" build -j2 -Zbuild-std=std,panic_abort \
-        -Zbuild-std-features=optimize_for_size --locked "$@" \
-        1 abort "$arm_flags" > "$TMP/expected"
-    diff -u "$TMP/expected" "$TRACE"
-    : > "$TRACE"
-    TRACE_STD=1 VIS_RELEASE_STD=stable bin/build "$@"
-    printf '%s\n' cargo build -j2 --locked "$@" unset unset unset > "$TMP/expected"
-    diff -u "$TMP/expected" "$TRACE"
-    : > "$TRACE"
-done
+step="$target vis small std and stable commands"
+set -- --release --target "$target" -p vis-gateway --bin vis
+TRACE_STD=1 bin/build "$@"
+printf '%s\n' cargo "+$NIGHTLY" build -j2 -Zbuild-std=std,panic_abort \
+    -Zbuild-std-features=optimize_for_size --locked "$@" \
+    1 abort "$arm_flags" > "$TMP/expected"
+diff -u "$TMP/expected" "$TRACE"
+: > "$TRACE"
+TRACE_STD=1 VIS_RELEASE_STD=stable bin/build "$@"
+printf '%s\n' cargo build -j2 --locked "$@" unset unset unset > "$TMP/expected"
+diff -u "$TMP/expected" "$TRACE"
+: > "$TRACE"
 printf '%s\n' 'Build command check passed.'

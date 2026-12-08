@@ -56,14 +56,6 @@ impl Env {
     }
 }
 
-/// The edition of this binary. It names the release archive: `vis-micro-<version>-<target>`.
-pub(crate) const MICRO: &str = "vis-micro";
-pub(crate) const FULL: &str = "vis";
-
-pub(crate) fn edition_valid(edition: &str) -> bool {
-    matches!(edition, MICRO | FULL)
-}
-
 /// The Rust target of this binary, in the names that the release uses.
 pub(crate) fn host_target() -> Option<&'static str> {
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {

@@ -266,50 +266,47 @@ jobs:
           VIS_TEST_SESSION_PACKAGE="$(find "$VIS_JAIL_TEST_RESOURCES/runtimes" -name vis-runtime.json -exec dirname {} \;)"
           export VIS_TEST_SESSION_PACKAGE
           cargo test --locked -j2 -p vis-guest --features native --test real_jail -- --nocapture
-      - name: Build both editions
+      - name: Build Vis
         run: |
-          bin/build --release -p vis-gateway --no-default-features --bin vis-micro
           bin/build --release -p vis-gateway --no-default-features --features full --bin vis
-          wc -c target/release/vis-micro target/release/vis
+          wc -c target/release/vis
       - name: Install the SDK that the runtime pin selects
         run: |
           # The SDK must use protocol 24. Build it from the pinned runtime and this contract.
           sdk=$(bin/sdk-source)
           pip install "$sdk"
           echo "VIS_SDK_SOURCE=$sdk" >> "$GITHUB_ENV"
-      - name: Run loopback turns and recovery with both editions
+      - name: Run loopback turns and recovery with Vis
         run: |
           jail="$RUNNER_TEMP/vis-linux-jail"
           # Select the default session package by the distribution, not by its name.
           runtime=$(jq -r .runtime contract/engine/resources/META-INF/vis/distribution.json)
           package=$(dirname "$(ls "$jail/runtimes/$runtime"/*/vis-runtime.json)")
           smoke() {
-            bin/test-env e2e live-providers.py --binary "target/release/$edition" \
+            bin/test-env e2e live-providers.py --binary "target/release/vis" \
               --packages "$jail/runtimes" --resources "$jail" "$@"
           }
           # The manual that apropos and doc read, with the runtime manuals.
           cargo run --locked -q -j2 -p xtask -- manual target/e2e-manual --packages "$jail/runtimes"
-          for edition in vis-micro vis; do
-            smoke
-            smoke --restart
-            smoke --graceful
-            smoke --sdk-source "$VIS_SDK_SOURCE"
-            bin/test-env e2e sdk-bash.py --binary "target/release/$edition" --resources "$jail"
-            bin/test-env e2e builtins.py --binary "target/release/$edition" \
-              --packages "$jail/runtimes" --resources "$jail" --manual target/e2e-manual
-            bin/test-env e2e extension-namespace.py --binary "target/release/$edition" \
-              --packages "$jail/runtimes" --resources "$jail"
-            bin/test-env e2e extension-hooks.py --binary "target/release/$edition" \
-              --packages "$jail/runtimes" --resources "$jail"
-            bin/test-env e2e extension-legacy.py --binary "target/release/$edition" \
-              --packages "$jail/runtimes" --resources "$jail"
-            bin/test-env e2e skills.py --binary "target/release/$edition" \
-              --packages "$jail/runtimes" --resources "$jail"
-            bin/test-env e2e bash-latency.py --binary "target/release/$edition" \
-              --packages "$jail/runtimes" --resources "$jail"
-            bin/test-env e2e extensions.py --sdk-bash --binary "target/release/$edition" \
-              --runtime "$package" --resources "$jail"
-          done
+          smoke
+          smoke --restart
+          smoke --graceful
+          smoke --sdk-source "$VIS_SDK_SOURCE"
+          bin/test-env e2e sdk-bash.py --binary "target/release/vis" --resources "$jail"
+          bin/test-env e2e builtins.py --binary "target/release/vis" \
+            --packages "$jail/runtimes" --resources "$jail" --manual target/e2e-manual
+          bin/test-env e2e extension-namespace.py --binary "target/release/vis" \
+            --packages "$jail/runtimes" --resources "$jail"
+          bin/test-env e2e extension-hooks.py --binary "target/release/vis" \
+            --packages "$jail/runtimes" --resources "$jail"
+          bin/test-env e2e extension-legacy.py --binary "target/release/vis" \
+            --packages "$jail/runtimes" --resources "$jail"
+          bin/test-env e2e skills.py --binary "target/release/vis" \
+            --packages "$jail/runtimes" --resources "$jail"
+          bin/test-env e2e bash-latency.py --binary "target/release/vis" \
+            --packages "$jail/runtimes" --resources "$jail"
+          bin/test-env e2e extensions.py --sdk-bash --binary "target/release/vis" \
+            --runtime "$package" --resources "$jail"
       - name: Keep an approval across a runtime version
         run: |
           jail="$RUNNER_TEMP/vis-linux-jail"
@@ -322,15 +319,13 @@ jobs:
           bin/test-env older-lock --repository "$repository" > "$RUNNER_TEMP/older.lock"
           bin/stage-runtime-packages "$older" --lock "$RUNNER_TEMP/older.lock" --repository "$repository"
           previous=$(dirname "$(ls "$older/runtimes/$runtime"/*/vis-runtime.json)")
-          for edition in vis-micro vis; do
-            bin/test-env e2e extension-runtime-bump.py --binary "target/release/$edition" \
-              --packages "$jail/runtimes" --resources "$jail" --older "$previous"
-          done
+          bin/test-env e2e extension-runtime-bump.py --binary "target/release/vis" \
+            --packages "$jail/runtimes" --resources "$jail" --older "$previous"
       - name: Time the gateway against the regression limits
         run: |
           jail="$RUNNER_TEMP/vis-linux-jail"
           cargo run -j2 --locked -p xtask -- bench run --quick --only cold,session,turn,queue,reads \
-            --vis target/release/vis-micro --runtimes "$jail/runtimes" --resources "$jail" \
+            --vis target/release/vis --runtimes "$jail/runtimes" --resources "$jail" \
             --check tools/bench/thresholds.json --json target/bench.json
       - name: Keep the timing report
         if: always()
@@ -374,8 +369,7 @@ jobs:
           export VIS_JAIL_TEST_RESOURCES VIS_TEST_SESSION_PACKAGE
           cargo test --locked -j2 -p vis-tools --features native --test turn -- --nocapture
 
-  # The Windows host on x86-64 and natively on Arm. The arm64 bundle is vis-micro
-  # only: no inference library for Windows arm64 is pinned yet.
+  # The Windows host builds on x64 and Arm. Release installation on Arm uses x64.
   windows-portable:
     strategy:
       fail-fast: false
@@ -412,15 +406,15 @@ jobs:
         run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-tools --features native --lib native::windows::tests
       - if: matrix.full
         run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-gateway --lib windows_cli_rejects_host_directory_and_network_grants
-      - name: Build vis-micro
+      - name: Build vis
         id: windows-build
         shell: bash
-        run: bin/build --release -p vis-gateway --no-default-features --bin vis-micro --target "$TARGET"
+        run: bin/build --release -p vis-gateway --no-default-features --bin vis --target "$TARGET"
       - name: Run a loopback text turn without a jail
         shell: bash
-        run: python tools/e2e/live-providers.py --text-only --style chat --binary "target/$TARGET/release/vis-micro.exe"
+        run: python tools/e2e/live-providers.py --text-only --style chat --binary "target/$TARGET/release/vis.exe"
       - name: Report the executable size
         if: ${{ !cancelled() && steps.windows-build.outcome == 'success' }}
         shell: bash
         run: |
-          echo "Windows $TARGET vis-micro: $(wc -c < "target/$TARGET/release/vis-micro.exe") bytes"
+          echo "Windows $TARGET vis: $(wc -c < "target/$TARGET/release/vis.exe") bytes"

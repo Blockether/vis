@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 pub(crate) const INSTALL_HELP: &str = "\
 Usage: vis-agent install [--install-dir DIR] [--track release|beta|dev]
-                         [--version vX.Y.Z|beta-<commit>] [--edition vis-micro|vis]
+                         [--version vX.Y.Z|beta-<commit>]
                          [--components LIST] [--runtimes LIST]
                          [--keep-gateway] [--no-modify-path]
                          [--apparmor|--no-apparmor]
@@ -15,8 +15,6 @@ Install the vis-agent command and the newest complete release of its track.
   --track NAME       release (default), beta, or dev (build main with Cargo).
   --version TAG      exactly that release (vX.Y.Z) or published beta
                      (beta-<commit>). It never falls back to another build.
-  --edition NAME     vis-micro (no local inference) or vis (local inference).
-                     The default is the edition of this binary.
   --components LIST  tui, web and desktop separated by commas, all, or none.
                      The default is tui,web, or the earlier selection.
   --runtimes LIST    all bundled runtime packages (default), none, or IDs.
@@ -31,7 +29,7 @@ State and bundles live in $VIS_HOME/install (default ~/.vis/install,
 
 pub(crate) const UPDATE_HELP: &str = "\
 Usage: vis-agent update|upgrade [vX.Y.Z|beta-<commit>|latest] [--track release|beta|dev]
-                               [--edition vis-micro|vis] [--keep-gateway]
+                               [--keep-gateway]
                                [--components LIST] [--runtimes LIST]
   `upgrade` is an alias of `update`.
   --track NAME  release  newest complete stable release

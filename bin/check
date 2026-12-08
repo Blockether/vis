@@ -40,26 +40,15 @@ for tool in deny shear; do
     fi
 done
 cargo clippy -j"$JOBS" --workspace --all-targets -- -D warnings
-cargo clippy -j"$JOBS" -p vis-gateway --all-targets --features full -- -D warnings
 cargo test -j"$JOBS" --workspace
-cargo test -j"$JOBS" -p vis-gateway --lib --features full
 # Check the production dependency closure, including dynamically loaded backends.
-# Full and micro must use separate builds: Cargo features apply to the package.
-no_local_inference() {
-    graph=$(cargo tree -e normal,features --no-default-features --prefix none --format '{p}' "$@") || return 1
-    if printf '%s\n' "$graph" | grep -Ei '^(vis-inference[^ ]*|ort[^ ]*|onnx[^ ]*|sherpa[^ ]*|tensorflow[^ ]*|tract[^ ]*|candle[^ ]*|tch|torch-sys) '; then
-        echo "Local inference dependency in $*" >&2
-        return 1
-    fi
-}
-no_local_inference -p vis-gateway
 full_graph=$(cargo tree -e normal,features -p vis-gateway --no-default-features --features full)
 printf '%s\n' "$full_graph" | grep -q 'ort feature "load-dynamic"'
 if printf '%s\n' "$full_graph" | grep -Eq 'ort(-sys)? feature "(download-binaries|copy-dylibs)"'; then
     echo "The vis release must load the staged inference library" >&2
     exit 1
 fi
-# build-std needs an explicit target. Keep the two host outputs separate.
+# build-std needs an explicit target.
 host_target=
 native_release=target/release
 if [ "${VIS_RELEASE_STD:-stable}" = small ]; then
@@ -71,7 +60,6 @@ build_native() {
     if [ -n "$host_target" ]; then set -- --target "$host_target" "$@"; fi
     VIS_BUILD_JOBS="$JOBS" bin/build --release "$@"
 }
-build_native -p vis-gateway --bin vis-micro --no-default-features
 build_native -p vis-gateway --bin vis --features full
 # SDK inputs require downloads. This gate runs offline when they are staged.
 sdk_mode=--quick
@@ -80,7 +68,7 @@ if [ "${VIS_CHECK_SDK:-0}" = 1 ]; then
 fi
 sdk_pin=$(awk '$1 ~ /\/vis-python-runtime$/ {print $2}' contract/engine/runtimes.lock)
 if [ -f "target/sdk-suite/$sdk_pin/ready" ]; then
-    VIS_SDK_MICRO="$native_release/vis-micro" VIS_SDK_FULL="$native_release/vis" \
+    VIS_SDK_FULL="$native_release/vis" \
         tools/e2e/sdk-suite.sh "$sdk_mode"
 elif [ "$sdk_mode" = --require-pass ]; then
     echo 'SDK inputs are missing: run tools/e2e/sdk-suite.sh --stage-only first.' >&2
@@ -88,11 +76,8 @@ elif [ "$sdk_mode" = --require-pass ]; then
 else
     echo 'SDK quick check skipped: run tools/e2e/sdk-suite.sh --stage-only first.'
 fi
-echo "native sizes (bytes):"
-wc -c "$native_release/vis-micro" "$native_release/vis"
-full_size=$(wc -c < "$native_release/vis")
-micro_size=$(wc -c < "$native_release/vis-micro")
-[ "$((full_size - micro_size))" -le 3145728 ] || { echo "vis adds more than 3 MiB to vis-micro" >&2; exit 1; }
+echo "gateway size (bytes):"
+wc -c "$native_release/vis"
 if [ "$native_only" = 1 ]; then exit 0; fi
 
 # Check only installed targets. The C dependencies need the matching LLVM-MinGW tools.

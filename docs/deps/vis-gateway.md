@@ -15,7 +15,7 @@
 | `http-body-util` | Collect HTTP request frames | Body helpers only |
 | `getrandom` | Get random bytes for credentials and leases | System random source |
 | `ring` | Sign VAPID, bind live voice tickets, encrypt Web Push, and sign MCP DPoP proofs and client assertions (ES256, RS256) | Shared with TLS. Web Push added 16,688 bytes per edition on macOS arm64 at `f529eb9` |
-| `md5` | Stable UUID v3 voice presentation IDs, for display only | Excluded from `vis-micro`. Included in [inference size](../subsystems/inference.md) |
+| `md5` | Stable UUID v3 voice presentation IDs, for display only | Included in [inference size](../subsystems/inference.md) |
 | `vis-testkit` | Check route answers with the contract | No release cost |
 | `notify` | Refresh the version-control cache by watching roots read via `GET /v1/sessions/:sid/vc`. Make the kept session prompt parts old when a skill, guidance, configuration or extension file changes | FSEvents on macOS, inotify on Linux, ReadDirectoryChanges on Windows. Defaults off except `macos_fsevent`. Unmeasured alone |
 | `qrcode` | Companion pairing QR in the terminal, using the same matrix as ZXing | Defaults off, no dependencies, unmeasured alone |

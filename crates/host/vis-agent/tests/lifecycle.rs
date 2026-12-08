@@ -93,7 +93,7 @@ fn build_release(root: &Path, tag: &str, version: &str, commit: &str, track: &st
         ));
     }
     let manifest = format!(
-        r#"{{"target":"{}","edition":"vis-micro","version":"{version}","commit":"{commit}","inference_stub":false,"runtimes":[],"unavailable_runtimes":[],"files":[{}]}}"#,
+        r#"{{"target":"{}","edition":"vis","version":"{version}","commit":"{commit}","inference_stub":false,"runtimes":[],"unavailable_runtimes":[],"files":[{}]}}"#,
         target(),
         rows.join(",")
     );
@@ -102,7 +102,7 @@ fn build_release(root: &Path, tag: &str, version: &str, commit: &str, track: &st
     let out = root.join("built").join(tag);
     fs::create_dir_all(&out).unwrap();
     let extension = if cfg!(windows) { "zip" } else { "tar.gz" };
-    let asset = format!("vis-micro-{version}-{}.{extension}", target());
+    let asset = format!("vis-{version}-{}.{extension}", target());
     let mut tar = Command::new("tar");
     if cfg!(windows) {
         tar.args(["-a", "-c", "-f"]).arg(out.join(&asset));
@@ -305,7 +305,7 @@ fn install_update_switch_rollback_uninstall() {
         install.push("--no-modify-path");
     }
     let text = world.ok(&bootstrap, &install);
-    assert!(text.contains("verified vis-micro-0.1.0"), "{text}");
+    assert!(text.contains("verified vis-0.1.0"), "{text}");
     assert!(world.command().is_file());
     let bash_completion = world
         .home()
@@ -337,14 +337,23 @@ fn install_update_switch_rollback_uninstall() {
     let text = world.ok(&world.command(), &["tui", "--version"]);
     assert!(text.contains("vis-agent dev"), "{text}");
     let text = world.ok(&world.command(), &["switch", "list"]);
-    assert!(text.contains("installed vis-micro 0.1.0"), "{text}");
+    assert!(text.contains("installed vis 0.1.0"), "{text}");
     assert!(text.contains("v0.1.0  (installed)"), "{text}");
 
-    // A new release: the update replaces the running command too.
+    // A new launcher upgrades the edition saved by an older Micro installation.
+    let record_path = world.vis_home().join("install/install.json");
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
+    record["edition"] = "vis-micro".into();
+    fs::write(&record_path, serde_json::to_vec(&record).unwrap()).unwrap();
+
     world.publish(v020.join().unwrap());
     fs::write(world.releases.join("latest"), "v0.2.0\n").unwrap();
     world.ok(&world.command(), &["update"]);
     assert_eq!(world.command_marker(), "0.2.0");
+    let record: serde_json::Value =
+        serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
+    assert_eq!(record["edition"], "vis");
     let selected = world.selected();
     assert!(
         selected.starts_with(&format!("0.2.0 {COMMIT_B} release")),

@@ -651,7 +651,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path, nargs="?", help="A local release archive.")
     parser.add_argument("--binary", type=Path, help="A stripped release executable.")
-    parser.add_argument("--edition", choices=("vis-micro", "vis"))
+    parser.add_argument("--edition", choices=("vis",))
     parser.add_argument("--commit", help="Full build commit; default: this Git HEAD.")
     parser.add_argument("--resources", type=Path, default=ROOT / "target/soak/resources")
     parser.add_argument("--runtimes", type=Path, default=ROOT / "target/soak/runtimes")
@@ -675,17 +675,17 @@ def main():
             resources = Path(bundle).resolve()
             manifest = runpy.run_path(str(ROOT / "bin/test-release"))["verify"](args.archive.resolve(), resources)
             edition = manifest["edition"]
-            if edition not in {"vis-micro", "vis"} or (args.edition and args.edition != edition):
+            if edition != "vis" or (args.edition and args.edition != edition):
                 parser.error("The archive edition does not match the selected edition.")
             commit, binary = manifest["commit"], resources / "vis-agent-native"
             runtimes = resources / "runtimes"
         else:
-            edition = args.edition or "vis-micro"
+            edition = args.edition or "vis"
             commit = args.commit or bench.checked("git", "rev-parse", "HEAD", cwd=ROOT)
             binary = (args.binary or (ROOT / "target/release" / edition)).resolve(strict=True)
             resources = args.resources.resolve(strict=True)
             runtimes = args.runtimes.resolve(strict=True)
-        default = 20 if args.quick else 1800 if edition == "vis-micro" else 900
+        default = 20 if args.quick else 900
         duration = args.seconds if args.seconds is not None else default
         product = bench.Product(edition, binary, commit, resources, runtimes, 0)
         manifests = list(runtimes.glob(f"{bench.RUNTIME}/*/vis-runtime.json"))

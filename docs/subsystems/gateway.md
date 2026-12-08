@@ -11,7 +11,7 @@ flowchart LR
     codec[vis-codec] --> core
     providers[vis-providers] --> core
   end
-  core --> gw[vis-gateway: vis-micro, vis]
+  core --> gw[vis-gateway: vis]
   port[vis-store] --> gw
   sqlite[vis-store-sqlite] --> port
   guest[vis-guest] --> gw
@@ -27,7 +27,7 @@ flowchart LR
 | `vis-store`, `vis-store-sqlite` | The sole durable state port, `Store`, and its native SQLite backend. |
 | `vis-guest` | Worker frames. With `native`: installed descriptors and `vis-runtime/1` workers. |
 | `vis-inference`, `vis-inference-ffi` | Local speech and decisions in `vis`. |
-| `vis-gateway` | Native sockets, timers, files and CLI. Builds `vis-micro` and `vis` with `full`. |
+| `vis-gateway` | Native sockets, timers, files and CLI. Builds `vis` with `full`. |
 
 ## The core is single-threaded
 

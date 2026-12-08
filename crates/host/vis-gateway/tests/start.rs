@@ -28,7 +28,7 @@ impl Drop for TestHome {
 }
 
 fn cli(home: &std::path::Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_vis-micro"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_vis"));
     cmd.env_clear()
         .env("HOME", home)
         .env("VIS_HOME", home.join("vis-home"));
@@ -361,7 +361,7 @@ fn gateway_keeps_serving_after_the_launcher_closes_its_output() {
 }
 
 #[test]
-fn micro_starts_on_its_assigned_port_and_cleans_up_on_term() {
+fn vis_starts_on_its_assigned_port_and_cleans_up_on_term() {
     let mut test = TestHome {
         root: std::env::temp_dir().join(format!(
             "vis-gateway-{}-{}",
@@ -374,7 +374,7 @@ fn micro_starts_on_its_assigned_port_and_cleans_up_on_term() {
         daemon: None,
     };
     fs::create_dir(&test.root).unwrap();
-    let mut process = Command::new(env!("CARGO_BIN_EXE_vis-micro"))
+    let mut process = Command::new(env!("CARGO_BIN_EXE_vis"))
         .arg(format!("-Duser.home={}", test.root.display()))
         .args(["gateway", "start", "--port", "0"])
         .env_clear()
@@ -502,7 +502,7 @@ fn micro_starts_on_its_assigned_port_and_cleans_up_on_term() {
         }
     }
 
-    let duplicate = Command::new(env!("CARGO_BIN_EXE_vis-micro"))
+    let duplicate = Command::new(env!("CARGO_BIN_EXE_vis"))
         .args(["gateway", "start", "--port", "0"])
         .env_clear()
         .env("HOME", &test.root)
@@ -528,7 +528,7 @@ fn micro_starts_on_its_assigned_port_and_cleans_up_on_term() {
 
 #[test]
 fn engine_help_and_version_have_the_pinned_shape() {
-    let result = Command::new(env!("CARGO_BIN_EXE_vis-micro"))
+    let result = Command::new(env!("CARGO_BIN_EXE_vis"))
         .env_clear()
         .arg("--help")
         .output()
@@ -539,7 +539,7 @@ fn engine_help_and_version_have_the_pinned_shape() {
         result.stdout,
         include_bytes!("../../vis-cli/tests/fixtures/root-help.txt")
     );
-    let result = Command::new(env!("CARGO_BIN_EXE_vis-micro"))
+    let result = Command::new(env!("CARGO_BIN_EXE_vis"))
         .env_clear()
         .arg("--version")
         .output()
@@ -597,7 +597,7 @@ fn doctor_reads_a_running_gateway() {
 
 #[test]
 fn runtime_dir_refusal_precedes_version() {
-    let result = Command::new(env!("CARGO_BIN_EXE_vis-micro"))
+    let result = Command::new(env!("CARGO_BIN_EXE_vis"))
         .env_clear()
         .env("VIS_RUNTIME_DIR", "relative-dir")
         .arg("--version")
@@ -1684,7 +1684,7 @@ fn cli_settings_mcp_files_and_print_checks_follow_vis() {
     assert_eq!(lines[2]["error"]["code"], -32602);
 }
 
-/// Start `vis-micro` for `root` and return it with its port once it is ready.
+/// Start `vis` for `root` and return it with its port once it is ready.
 fn start_ready(root: &std::path::Path, root_dir: &std::path::Path) -> (Child, u16) {
     let mut daemon = cli(root)
         .current_dir(root_dir)

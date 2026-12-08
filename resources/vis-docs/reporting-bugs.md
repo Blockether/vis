@@ -10,7 +10,7 @@ to <security@blockether.com>. Include the affected version.
 
 ## What to include
 
-- `vis-agent --version`, OS, and whether you use `vis-micro` or `vis`.
+- `vis-agent --version` and OS.
 - `vis-agent doctor` output. Vis redacts credentials. Check paths before sharing.
 - Steps, result, and expected result. Reproduce in an empty directory if possible.
 - Relevant [configuration](configuration.md) with secrets replaced by `${ENV_VAR}`.
@@ -43,7 +43,7 @@ or crop them to the bug.
 ## Template
 
 ```markdown
-**Version:** <vis-agent version, vis-micro or vis, OS version, architecture>
+**Version:** <vis-agent version, OS version, architecture>
 
 **What I did:** ran `/reload` after adding a Python extension.
 **What happened:** the tool disappeared from the session.

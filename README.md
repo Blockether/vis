@@ -65,12 +65,7 @@ Run `vis-agent tui` or install Companion for desktop or phone.
 
 [Linux ARM64](https://github.com/Blockether/vis/releases/download/v1.0.1/vis-companion-1.0.0-linux-arm64.AppImage) · [All packages](https://github.com/Blockether/vis/releases/latest) · [Other installation options](resources/vis-docs/distributions.md) · [Pair a phone](resources/vis-docs/quickstart.md#pair-a-phone)
 
-## Editions
-
-| Edition | What it contains |
-| --- | --- |
-| `vis-micro` | `crates/host/vis-gateway` with network model providers and no local inference |
-| `vis` | The same package with Cargo's `full` feature for local decision models, speech recognition (ASR) and speech synthesis (TTS) |
+Vis supports hosted models, local decision models, speech recognition and speech synthesis.
 
 ## Layout
 
@@ -91,9 +86,9 @@ Run `vis-agent tui` or install Companion for desktop or phone.
 ```sh
 cargo check --locked -j2 -p vis-gateway   # quick check
 cargo test --locked -j2 -p vis-tui        # terminal client tests
-bin/check                                 # the final check: format, lints, tests, both editions, sizes
+bin/check                                 # the final check: format, lints, tests and size
 bin/test-env stage                        # stage the locked runtime packages and jail
-bin/release <target>                      # build and pack both editions for one target
+bin/release <target>                      # build and pack Vis for one target
 ```
 
 ## [Documentation](https://vis.blockether.com/)

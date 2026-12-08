@@ -23,7 +23,7 @@ import uuid
 sys.dont_write_bytecode = True
 from bench import Gateway, ProcessUsage, percentile, session, harness
 
-PRODUCTS = ("vis-micro", "vis", "codex", "pi")
+PRODUCTS = ("vis", "codex", "pi")
 MODEL = "harness-local"
 TOKEN = "loopback-fixture"
 TEXT = "Reply with the scripted answer."
@@ -537,9 +537,9 @@ def main():
         binary = getattr(args, name.replace("-", "_"))
         if not binary:
             parser.error(f"Supply --{name}.")
-        prefix = "rust" if name in ("vis-micro", "vis") else name
+        prefix = "rust" if name == "vis" else name
         paths = [getattr(args, f"{prefix}_{key}", None) for key in ("runtimes", "resources")]
-        if name in ("vis-micro", "vis") and not paths[0]:
+        if name == "vis" and not paths[0]:
             parser.error(f"Supply --{prefix}-runtimes with the installed runtime store.")
         products[name] = Product(name, binary.resolve(strict=True),
                                  *(path.resolve(strict=True) if path else None for path in paths))

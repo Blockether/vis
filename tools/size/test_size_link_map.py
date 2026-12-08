@@ -36,7 +36,7 @@ class Ownership(unittest.TestCase):
         module = b"e" * 32
         with tempfile.TemporaryDirectory() as root:
             path = Path(root)
-            image = path / "vis-micro"
+            image = path / "vis"
             image.write_bytes(b"first build")
             archive = path / "libtokio-deadbeef.rlib"
             archive.write_bytes(b"anon." + module + b".0")

@@ -28,8 +28,6 @@ jobs:
           - {target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm, image: 'ubuntu:22.04'}
           - {target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04, image: 'ubuntu:22.04'}
           - {target: x86_64-pc-windows-msvc, runner: windows-2025}
-          # No inference library for Windows arm64 is pinned yet, so only vis-micro.
-          - {target: aarch64-pc-windows-msvc, runner: windows-11-arm, micro_only: true}
     name: Bundle ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.image || null }}
@@ -92,7 +90,6 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
-          MICRO_ONLY: ${{ matrix.micro_only || false }}
           VIS_RELEASE_VERSION: ${{ inputs.version }}
         run: |
           # In the container, root does not own the checkout, and Git refuses it without this.
@@ -103,9 +100,7 @@ jobs:
           run_script=()
           if [ "$RUNNER_OS" = Windows ]; then run_script=(python); fi
           "${run_script[@]}" bin/test-release
-          set --
-          if [ "$MICRO_ONLY" = true ]; then set -- --micro-only; fi
-          "${run_script[@]}" bin/release "$TARGET" "$@"
+          "${run_script[@]}" bin/release "$TARGET"
           case "$RUNNER_OS" in Windows) suffix=zip ;; *) suffix=tar.gz ;; esac
           for archive in target/release-artifacts/"$TARGET"/*."$suffix"; do
             "${run_script[@]}" bin/test-release "$archive" --verify-only
@@ -189,13 +184,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: macos-arm64, runner: [self-hosted, macOS, ARM64, vis-macos-arm64], edition: vis, target: aarch64-apple-darwin, tui: true}
-          - {name: ubuntu-24.04, runner: ubuntu-24.04, edition: vis, target: x86_64-unknown-linux-gnu, tui: true}
-          - {name: ubuntu-24.04-arm, runner: ubuntu-24.04-arm, edition: vis, target: aarch64-unknown-linux-gnu, tui: true}
-          - {name: windows-2025, runner: windows-2025, edition: vis, target: x86_64-pc-windows-msvc, tui: true}
-          # The native arm64 bundle is vis-micro only. install.ps1 selects it on Windows on Arm.
-          # It has its own terminal client, and the tui job has no Windows arm64 leg.
-          - {name: windows-11-arm, runner: windows-11-arm, edition: vis-micro, target: aarch64-pc-windows-msvc, tui: false}
+          - {name: macos-arm64, runner: [self-hosted, macOS, ARM64, vis-macos-arm64], target: aarch64-apple-darwin}
+          - {name: ubuntu-24.04, runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu}
+          - {name: ubuntu-24.04-arm, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu}
+          - {name: windows-2025, runner: windows-2025, target: x86_64-pc-windows-msvc}
+          - {name: windows-11-arm, runner: windows-11-arm, target: x86_64-pc-windows-msvc}
     name: Install and use on ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -206,12 +199,10 @@ jobs:
         uses: actions/github-script@v8
         env:
           TARGET: ${{ matrix.target }}
-          TUI: ${{ matrix.tui }}
         with:
           script: |
             const target = process.env.TARGET;
-            const want = [`Bundle ${target}`];
-            if (process.env.TUI === 'true') want.push(`Terminal client ${target}`);
+            const want = [`Bundle ${target}`, `Terminal client ${target}`];
             const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
               ...context.repo, run_id: context.runId, filter: 'latest', per_page: 100
             });
@@ -239,7 +230,6 @@ jobs:
           name: release-${{ matrix.target }}
           path: artifacts/release-${{ matrix.target }}
       - uses: actions/download-artifact@v4
-        if: matrix.tui
         with:
           name: release-tui-${{ matrix.target }}
           path: artifacts/release-tui-${{ matrix.target }}
@@ -263,27 +253,23 @@ jobs:
       - name: Install with install.sh
         if: runner.os != 'Windows'
         shell: bash
-        env:
-          EDITION: ${{ matrix.edition }}
         run: |
           export HOME="$RUNNER_TEMP/home" VIS_INSTALL_DIR="$RUNNER_TEMP/home/bin"
           mkdir -p "$HOME"
-          sh install.sh --edition "$EDITION" --components tui --no-modify-path
+          sh install.sh --components tui --no-modify-path
           vis="$VIS_INSTALL_DIR/vis-agent"
           test "$("$vis" --version)" = "vis-agent ${VIS_TAG#v}"
           "$vis" switch list
       - name: Install with install.ps1
         if: runner.os == 'Windows'
         shell: pwsh
-        env:
-          EDITION: ${{ matrix.edition }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'local'
           $env:VIS_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'bin'
           $null = New-Item -ItemType Directory -Force $env:LOCALAPPDATA
-          powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 --edition $env:EDITION --components tui --no-modify-path
+          powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 --components tui --no-modify-path
           if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed: $LASTEXITCODE" }
           $vis = Join-Path $env:VIS_INSTALL_DIR 'vis-agent.exe'
           $version = & $vis --version
@@ -340,24 +326,7 @@ jobs:
           & $vis update
           & $vis uninstall --yes
           if (Test-Path (Join-Path $env:LOCALAPPDATA 'Vis')) { throw 'uninstall left the Vis folder' }
-      - name: Install the native arm64 bundle
-        if: matrix.runner == 'windows-11-arm'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $true
-          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'local-arm64'
-          $env:VIS_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'bin-arm64'
-          $null = New-Item -ItemType Directory -Force $env:LOCALAPPDATA
-          $agent = Join-Path $env:VIS_AGENT_RELEASES "$env:VIS_TAG/vis-agent-aarch64-pc-windows-msvc.exe"
-          & $agent install --edition vis-micro --components tui --runtimes none --no-modify-path
-          $vis = Join-Path $env:VIS_INSTALL_DIR 'vis-agent.exe'
-          & $vis --version
-          $tui = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Vis/install/bundles') -Recurse -Filter vis-tui.exe
-          if (-not $tui) { throw 'the arm64 bundle has no vis-tui.exe' }
-          $tui | ForEach-Object { & $_.FullName --version }
-          & $vis uninstall --yes
-          if (Test-Path (Join-Path $env:LOCALAPPDATA 'Vis')) { throw 'uninstall left the Vis folder' }
+
       - name: Show what stayed after a failed Windows install test
         if: failure() && runner.os == 'Windows'
         shell: pwsh

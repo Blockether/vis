@@ -357,13 +357,13 @@ class ReleaseTest(unittest.TestCase):
             case.cleanup()
         stop.assert_called_once_with(100, harness["signal"].SIGKILL)
 
-    def test_micro_only_release_does_not_stage_inference(self):
+    def test_release_packs_vis_and_its_bootstrap(self):
         target = "aarch64-unknown-linux-gnu"
         output = self.work / "assets"
-        binary = self.work / "vis-micro"
+        binary = self.work / "vis"
         binary.write_bytes(b"fixture")
         args = argparse.Namespace(target=target, version="0.0.1", output=output, cross=True,
-                                  manual_dir=None, inference_stub=False, micro_only=True)
+                                  manual_dir=None, inference_stub=False)
         release = RELEASE["release"]
         pinned = RELEASE["ROOT"].joinpath("rust-toolchain.toml").read_text().split('channel = "')[1].split('"')[0]
 
@@ -378,8 +378,7 @@ class ReleaseTest(unittest.TestCase):
                 return "1700000000"
             return "a" * 40
 
-        def build(edition, *_):
-            self.assertEqual(edition, "vis-micro")
+        def build(*_):
             return binary
 
         def runtimes(_, work):
@@ -402,11 +401,17 @@ class ReleaseTest(unittest.TestCase):
             "run": run, "build": build, "bundle_runtimes": runtimes, "build_manual": manual,
             "stage_jail": lambda _, work: (work / "vis-jail").mkdir(),
             "stage_tokenizer": lambda work: (work / "tokenizer").mkdir(),
-            "stage_inference": lambda *_: self.fail("unexpected inference stage"),
+            "stage_inference": lambda _, root, stub: (root / "inference").mkdir(),
         }):
             release(args)
         names = {path.name for path in (output / target).iterdir()}
-        self.assertEqual(names, {"SHA256SUMS", f"vis-micro-0.0.1-{target}.tar.gz", f"vis-agent-{target}"})
+        self.assertEqual(names, {"SHA256SUMS", f"vis-0.0.1-{target}.tar.gz", f"vis-agent-{target}"})
+        archive = output / target / f"vis-0.0.1-{target}.tar.gz"
+        with tarfile.open(archive) as packed:
+            manifest = json.load(packed.extractfile("manifest.json"))
+            self.assertEqual(manifest["edition"], "vis")
+            self.assertEqual(packed.extractfile("vis-agent-native").read(),
+                             (output / target / f"vis-agent-{target}").read_bytes())
         sums = (output / target / "SHA256SUMS").read_text()
         self.assertIn(f"  vis-agent-{target}\n", sums)
 
@@ -414,7 +419,7 @@ class ReleaseTest(unittest.TestCase):
         # Report: the 1.0.1 SHA256SUMS had no desktop installer, so vis-agent found no desktop app.
         folder = self.work / "assets"
         folder.mkdir()
-        for name in ["vis-micro-1.2.3-x86_64-unknown-linux-gnu.tar.gz", "install.sh",
+        for name in ["vis-1.2.3-x86_64-unknown-linux-gnu.tar.gz", "install.sh",
                      *(f"vis-companion-1.2.3-{suffix}" for suffix in RELEASE["DESKTOP_INSTALLERS"])]:
             (folder / name).write_bytes(name.encode())
         RELEASE["write_sums"](folder, "1.2.3")

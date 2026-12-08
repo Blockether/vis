@@ -31,7 +31,7 @@ Text turns leave worker startup and idle age alone. Tool calls can attach a live
 - A named SDK lease opens an Input View. With the daemon and lease active, it survives TUI restart. The session row and list show waiting until the answer reaches the owner receipt.
 - After SIGKILL, a new launch replaces the stale registry and has no pending form from the old owner. Managed stop removes the registry and closes the port.
 
-Pass `--launcher` and `--tui` from the same macOS release, `--binary` for `vis-micro`, `--runtimes` for installed packages and `--resources` for the pinned jail library and digest. Run the loopback test outside a sandbox so the gateway can jail the worker. [Release setup](RELEASE.md)
+Pass `--launcher` and `--tui` from the same macOS release, `--binary` for `vis`, `--runtimes` for installed packages and `--resources` for the pinned jail library and digest. Run the loopback test outside a sandbox so the gateway can jail the worker. [Release setup](RELEASE.md)
 
 `POST /v1/admin/drain` holds new turns and parks active ones. `timeout_ms` and `grace_ms` default to 60,000 and 10,000 ms for clean and forced phases. The response counts `parked`, `forced` and `running`. The replacement resumes eligible turns by ID after the last saved iteration and restores the held queue. Python memory and Input View receipts are process-local. Pending turns honor the recovery age limit.
 

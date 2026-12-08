@@ -9,7 +9,7 @@ use crate::{
     source::Source,
     state::{self, PathEntry, Record},
     track::{self, Switch, Track, Wanted},
-    ui::{self, Ctx, fail},
+    ui::{self, Ctx, fail, fail1},
     uninstall,
 };
 use std::{
@@ -132,19 +132,10 @@ fn parse(
     Ok(Some(parsed))
 }
 
-fn edition(ctx: &Ctx, parsed: &Parsed, record: Option<&Record>) -> io::Result<String> {
-    let edition = parsed
-        .value("edition")
-        .map(str::to_owned)
-        .or_else(|| record.map(|record| record.edition.clone()))
-        .unwrap_or_else(|| ctx.edition.to_owned());
-    if paths::edition_valid(&edition) {
-        Ok(edition)
-    } else {
-        Err(fail(&[
-            format!("unknown edition '{edition}'"),
-            "Editions are vis-micro and vis.".to_owned(),
-        ]))
+fn edition(parsed: &Parsed) -> io::Result<String> {
+    match parsed.value("edition") {
+        None | Some("vis" | "vis-micro") => Ok("vis".to_owned()),
+        Some(name) => Err(fail1(format!("unknown edition '{name}'"))),
     }
 }
 
@@ -208,7 +199,7 @@ fn update(
     track_name: Option<&str>,
 ) -> io::Result<()> {
     let record = Record::read(&ctx.layout)?;
-    let edition = edition(ctx, parsed, record.as_ref())?;
+    let edition = edition(parsed)?;
     let plan =
         track::plan(target, track_name, state::track(&ctx.layout)).map_err(|lines| fail(&lines))?;
     let choice = choice(ctx, parsed, plan, edition.clone())?;
@@ -302,7 +293,7 @@ fn next_steps(ctx: &Ctx, choice: &Choice, pinned: bool) {
 
 fn install(ctx: &Ctx, parsed: &Parsed) -> io::Result<()> {
     let previous = Record::read(&ctx.layout)?;
-    let edition = edition(ctx, parsed, previous.as_ref())?;
+    let edition = edition(parsed)?;
     let (dir, command) = command_path(ctx, parsed)?;
     let plan = track::plan(parsed.value("version"), parsed.value("track"), None)
         .map_err(|lines| fail(&lines))?;

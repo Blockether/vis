@@ -4,7 +4,7 @@ The gateway uses installed runtime packages. A missing package fails without an 
 
 | Area | Windows x64 | Linux arm64 | macOS arm64 |
 | --- | --- | --- | --- |
-| Core and gateway | MSVC target. CI builds `vis-micro`, runs portable tests, and checks a loopback text turn without a jail. | Native GNU target. | Native Darwin target. |
+| Core and gateway | MSVC target. CI builds `vis`, runs portable tests, and checks a loopback text turn without a jail. | Native GNU target. | Native Darwin target. |
 | Path policy | Refuses with `Process denied: use WindowsJail on Windows; JailPolicy is not supported`. | Embedded bubblewrap from the pinned `libvisjail`. Applies read-only, writable, and denied path mounts. | Seatbelt from the pinned `libvisjail`. |
 | File doors | Leave Unix directory-descriptor file doors unmounted. Windows has no adapter. | Native Unix file doors. | Native Unix file doors. |
 | Child and PTY | Pinned copy-in LPAC provider with Windows Job Objects and pipe or ConPTY I/O. Used by the runtime CLI. Native Windows proof is pending. | Confined pipe launch. No PTY adapter here. Stop the whole jail tree; worker-only stop is unsupported. | Confined pipe and PTY launch with a Seatbelt owner mark for descendant stop. |
@@ -45,10 +45,10 @@ VIS_REQUIRE_LINUX_JAIL=1 \
   cargo test --locked -j2 -p vis-guest --features native --test real_jail -- --nocapture
 ```
 
-The separate smoke test uses `bin/build` for both editions, a loopback provider, text and jailed `py3` turns, SIGTERM and SIGKILL recovery, and SDK 0.9.2 stream, queue and cancel:
+The separate smoke test uses `bin/build` for Vis, a loopback provider, text and jailed `py3` turns, SIGTERM and SIGKILL recovery, and SDK 0.9.2 stream, queue and cancel:
 
 ```sh
-python3 tools/e2e/live-providers.py --binary target/release/vis-micro \
+python3 tools/e2e/live-providers.py --binary target/release/vis \
   --packages "$stage/runtimes" --resources "$stage"
 ```
 

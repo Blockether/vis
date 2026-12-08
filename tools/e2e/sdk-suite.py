@@ -66,19 +66,19 @@ def stage_inputs(stage, pin):
 
 
 def binaries(quick):
-    for name in ("vis-micro", "vis"):
-        var = "VIS_SDK_MICRO" if name == "vis-micro" else "VIS_SDK_FULL"
-        if configured := os.environ.get(var):
-            yield name, Path(configured).resolve(strict=True)
-        else:
-            if quick:
-                raise SystemExit(f"Set {var} to the binary to test.")
-            features = ["--features", "full"] if name == "vis" else ["--no-default-features"]
-            env = dict(os.environ, VIS_RELEASE_STD="stable", CARGO_TARGET_DIR=str(ROOT / "target"))
-            subprocess.run([
-                ROOT / "bin/build", "--release", "-p", "vis-gateway", "--bin", name, *features,
-            ], cwd=ROOT, env=env, check=True)
-            yield name, ROOT / "target/release" / name
+    name = "vis"
+    var = "VIS_SDK_FULL"
+    if configured := os.environ.get(var):
+        yield name, Path(configured).resolve(strict=True)
+    else:
+        if quick:
+            raise SystemExit(f"Set {var} to the binary to test.")
+        features = ["--features", "full"]
+        env = dict(os.environ, VIS_RELEASE_STD="stable", CARGO_TARGET_DIR=str(ROOT / "target"))
+        subprocess.run([
+            ROOT / "bin/build", "--release", "-p", "vis-gateway", "--bin", name, *features,
+        ], cwd=ROOT, env=env, check=True)
+        yield name, ROOT / "target/release" / name
 
 
 def runtime_store(stage):

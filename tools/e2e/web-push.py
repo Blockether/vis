@@ -15,7 +15,7 @@ LIVE = runpy.run_path(str(Path(__file__).with_name("live-providers.py")))
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, default=LIVE["ROOT"] / "target/release/vis-micro")
+    parser.add_argument("--binary", type=Path, default=LIVE["ROOT"] / "target/release/vis")
     args = parser.parse_args()
     args.binary = args.binary.resolve(strict=True)
     args.config = "{}\n"

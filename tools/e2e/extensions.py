@@ -257,7 +257,7 @@ def check_git(root, worker_test, env, fixture=FIXTURE):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, default=FIXTURE.parents[3] / "target/release/vis-micro")
+    parser.add_argument("--binary", type=Path, default=FIXTURE.parents[3] / "target/release/vis")
     parser.add_argument("--runtime", type=Path, required=True, help="Unpacked runtime package.")
     parser.add_argument("--resources", type=Path, required=True, help="Gateway jail resources.")
     parser.add_argument("--worker-test", type=Path, help="The vis-gateway library test executable.")

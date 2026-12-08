@@ -1,7 +1,7 @@
-"""Run the released SDK against a vis-micro binary built with turn-fixture.
+"""Run the released SDK against a vis binary built with turn-fixture.
 
 Install vis-agent==0.9.2 in a disposable virtual environment. From the repository
-root run: python tests/sdk_smoke.py [path/to/vis-micro]. The gateway needs a test
+root run: python tests/sdk_smoke.py [path/to/vis]. The gateway needs a test
 provider configuration to create sessions, but this test never contacts it.
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ from importlib.metadata import version
 
 from blockether.vis import Client, Session
 
-BIN = Path(sys.argv[1] if len(sys.argv) > 1 else 'target/debug/vis-micro').resolve()
+BIN = Path(sys.argv[1] if len(sys.argv) > 1 else 'target/debug/vis').resolve()
 assert version('vis-agent') == '0.9.2'
 
 def seed_offline_turn(db: Path, sid: str) -> str:

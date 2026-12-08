@@ -1,6 +1,6 @@
 # Engine CLI
 
-`vis` and `vis-micro` show `vis-agent` in help and print engine help without arguments.
+`vis` shows `vis-agent` in help and prints engine help without arguments.
 
 ## Launch
 
@@ -50,8 +50,8 @@ Unavailable commands exit 2 with `vis-agent: not implemented in this build` and 
 | `sessions` (lists), `sessions list`, `show`, `fork`, `delete`, `search`, `export`, `import` | Native history and gateway operations; the tables of Vis | Sessions and store |
 | `projects` (lists), `projects list`, `delete` | Native history and gateway delete | Projects and store |
 | `automations` (lists), `automations list`, `show`, `create`, `run`, `pause`, `resume`, `delete` | Native client over HTTP; see [Automations](AUTOMATION.md) | Automations |
-| `speech models status`, `download`, `licenses`; `speech voices`, `import`, `forget`, `say`, `transcribe` | Native | Batch on an inference gateway. `licenses` is local to `vis`. In `vis-micro`, the gateway commands show the gateway's typed absence, and `licenses` exits 2 with a local model error. |
-| `decisions models status`, `download` | Native | `status` reads the gateway. `download` installs a pinned bundle locally with `vis`; `vis-micro` exits 2 with a local model error. |
+| `speech models status`, `download`, `licenses`; `speech voices`, `import`, `forget`, `say`, `transcribe` | Native | Batch on an inference gateway. `licenses` is local to `vis`. |
+| `decisions models status`, `download` | Native | `status` reads the gateway. `download` installs a pinned bundle locally with `vis`. |
 | `extension list`, `install`, `remove`, `sync`, `versions`, `update`, `rollback` | Native package store on macOS and Linux | Extension package host |
 | `mcp add`, `add-json`, `get`, `list`, `remove`, `test` | Native. `local` writes `.vis/config.yml` and `project` writes `.mcp.json`, as `claude mcp` does; the other scopes use the gateway | MCP host |
 | `mcp serve` | Native: MCP over stdio with the tool of the selected runtime; each call runs a block in one session (`POST /v1/sessions/:sid/run`) | MCP host |
@@ -102,7 +102,7 @@ These offline cases use the pinned runtime.
 
 ## Local inference
 
-Build `vis` with `--features full`. Stage and install sidecars as in [Inference](subsystems/inference.md#release-files). A test build can set `VIS_INFERENCE_LIB_DIR`. If libraries fail to open, the gateway starts without an inference port. `vis-micro` skips them.
+Build `vis` with `--features full`. Stage and install sidecars as in [Inference](subsystems/inference.md#release-files). A test build can set `VIS_INFERENCE_LIB_DIR`. If libraries fail to open, the gateway starts without an inference port.
 
 | Task | Example |
 | --- | --- |

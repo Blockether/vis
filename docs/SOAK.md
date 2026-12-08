@@ -8,7 +8,7 @@ Use a verified archive with the host's stock session and extension runtime. [Rel
 
 ```sh
 uv run --no-project tools/e2e/test_soak.py
-tools/e2e/soak.py /path/to/vis-micro.tar.gz --quick \
+tools/e2e/soak.py /path/to/vis.tar.gz --quick \
   --output target/soak/quick.json
 ```
 
@@ -16,8 +16,8 @@ The quick check takes about a minute and runs separately from `bin/check`. Keep 
 
 | Input | Settings |
 | --- | --- |
-| Load | Omit `--quick` for 30 minutes on `vis-micro` or 15 on `vis`, plus setup, idle checks and restart. Override with `--seconds` and `--clients`. |
-| Local build | Build each edition separately with `VIS_BUILD_JOBS=2 bin/build --release`. Add `-p vis-gateway --bin vis-micro --no-default-features` or `-p vis-gateway --bin vis --features full`. |
+| Load | Omit `--quick` for 15 minutes, plus setup, idle checks and restart. Override with `--seconds` and `--clients`. |
+| Local build | Build Vis with `VIS_BUILD_JOBS=2 bin/build --release`. Add `-p vis-gateway --bin vis --features full`. |
 | Local paths | Set `--binary`, `--edition`, `--resources` and `--runtimes` as needed. Defaults use `target/release`, `target/soak/resources` and `target/soak/runtimes`. Use `--commit` with the full commit for builds outside HEAD. |
 | Staged files | Use pinned jail files and packages. Copy prepared runtime inputs from `bin/test-env stage` and the SDK suite if available. Put Full libraries in `resources/inference`. |
 

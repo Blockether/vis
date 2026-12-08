@@ -8,7 +8,6 @@ On macOS, install `uv`, Node, Codex and Pi. Build the two editions separately so
 
 ```sh
 export VIS_BUILD_JOBS=2
-bin/build --release -p vis-gateway --no-default-features --bin vis-micro
 bin/build --release -p vis-gateway --features full --bin vis
 bin/test-env stage
 bin/test-env stage --paths
@@ -18,7 +17,7 @@ Use the first printed path for the test home containing `runtimes` and the secon
 
 ```sh
 tools/e2e/harness_bench.py \
-  --vis-micro target/release/vis-micro --vis target/release/vis \
+  --vis target/release/vis \
   --rust-runtimes "$rust_home/runtimes" --rust-resources "$rust_resources" \
   --codex "$(command -v codex)" --pi "$(command -v pi)" \
   --output /tmp/harness-results.json

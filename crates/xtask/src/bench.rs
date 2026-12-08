@@ -80,7 +80,7 @@ pub(crate) fn run(root: &Path, args: &[&str]) -> io::Result<()> {
 
 fn parse(root: &Path, args: &[&str]) -> io::Result<Options> {
     let mut options = Options {
-        vis: root.join("target/release/vis-micro"),
+        vis: root.join("target/release/vis"),
         sessions: 10_000,
         events: vec![1_000, 10_000, 100_000],
         ..Options::default()

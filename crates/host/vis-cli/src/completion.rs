@@ -145,10 +145,7 @@ pub fn static_values(kind: &str) -> Option<&'static [(&'static str, &'static str
             ("beta", "Newest published beta."),
             ("dev", "Newest main source, built here with Cargo."),
         ],
-        "editions" => &[
-            ("vis-micro", "No local inference."),
-            ("vis", "Local inference."),
-        ],
+        "editions" => &[("vis", "Local inference.")],
         "components" => &[
             ("tui,web", "The default."),
             ("all", "tui, web and desktop."),

@@ -196,7 +196,7 @@ def wait_for(calls, kind):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, default=LIVE["ROOT"] / "target/release/vis-micro")
+    parser.add_argument("--binary", type=Path, default=LIVE["ROOT"] / "target/release/vis")
     args = parser.parse_args()
     args.binary = args.binary.resolve(strict=True)
     args.text_only = True

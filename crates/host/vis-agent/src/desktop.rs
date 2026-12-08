@@ -912,7 +912,7 @@ mod tests {
         let ctx = Ctx {
             env: Env::fixed(&[]),
             layout: Layout::at(dir.clone()),
-            edition: paths::MICRO,
+            edition: "vis",
         };
         prune(&ctx, &track, "0.9.2", &LINUX);
         assert!(!track.join("0.9.1").exists());

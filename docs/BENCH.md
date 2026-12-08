@@ -4,12 +4,12 @@ Historical loopback baselines for both gateway editions on a shared macOS arm64 
 
 ## Machine and method
 
-Mac16,6 (M4 Max, 14 cores, 36 GiB), macOS 27.2.1 (26B131), stable Rust 1.100.1. Use a clean checkout and extract the stripped `bin/release` archives into `micro` and `full`. The packer uses the `bin/build` release profile. Full includes inference libraries. The test uses no model packs or live accounts.
+Mac16,6 (M4 Max, 14 cores, 36 GiB), macOS 27.2.1 (26B131), stable Rust 1.100.1. Use a clean checkout and extract the stripped `bin/release` archive into `vis`. The packer uses the `bin/build` release profile. Full includes inference libraries. The test uses no model packs or live accounts.
 
 ```sh
 VIS_RELEASE_STD=stable VIS_BUILD_JOBS=2 bin/release \
   --output "$TMPDIR/vis-bench-archives"
-tools/e2e/bench.py --micro /path/to/micro --full /path/to/full \
+tools/e2e/bench.py --vis /path/to/vis \
   --output /path/to/bench.json
 ```
 

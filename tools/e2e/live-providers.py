@@ -653,7 +653,7 @@ def live_acceptance(args, ids):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    binary = "vis-micro.exe" if os.name == "nt" else "vis-micro"
+    binary = "vis.exe" if os.name == "nt" else "vis"
     parser.add_argument("--binary", type=Path, default=ROOT / "target/release" / binary)
     for name in ("resources", "packages"):
         parser.add_argument("--" + name, type=Path)

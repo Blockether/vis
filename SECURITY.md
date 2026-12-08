@@ -74,7 +74,7 @@ Each asset also has a [GitHub artifact attestation](https://docs.github.com/en/a
 To verify a downloaded asset, run this command with the [GitHub CLI](https://cli.github.com/):
 
 ```bash
-gh attestation verify vis-micro-1.2.3-aarch64-apple-darwin.tar.gz --repo Blockether/vis
+gh attestation verify vis-1.2.3-aarch64-apple-darwin.tar.gz --repo Blockether/vis
 ```
 
 The command fails if the file changed after the release workflow published it.

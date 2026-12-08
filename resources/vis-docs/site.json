@@ -72,7 +72,7 @@
           "group": "Run Vis",
           "pages": [
             {
-              "blurb": "Install or update Vis, choose the vis-micro or vis edition, and verify what you download.",
+              "blurb": "Install or update Vis on Linux, macOS or Windows, verify the download, and roll back to an earlier build.",
               "page": "distributions",
               "title": "Runtime distributions"
             },

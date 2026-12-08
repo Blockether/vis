@@ -165,7 +165,7 @@ def check(host, project_dir, binary, outside):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, default=LIVE["ROOT"] / "target/release/vis-micro")
+    parser.add_argument("--binary", type=Path, default=LIVE["ROOT"] / "target/release/vis")
     parser.add_argument("--resources", type=Path, required=True)
     args = parser.parse_args()
     args.binary = args.binary.resolve(strict=True)

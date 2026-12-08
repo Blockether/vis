@@ -936,7 +936,7 @@ mod tests {
             (engine.as_str(), b"engine"),
             (paths::STAMP, stamp.as_bytes()),
         ];
-        let manifest = manifest(&files, "0.2.0", "vis-micro", target);
+        let manifest = manifest(&files, "0.2.0", "vis", target);
         let mut entries: Vec<Entry<'_>> = files
             .iter()
             .map(|(name, data)| Entry {
@@ -954,34 +954,12 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(&archive_path, gzip(&tar(&entries))).unwrap();
         let out = archive::extract(&archive_path, &dir.join("b")).unwrap();
-        let asset = format!("vis-micro-0.2.0-{target}.tar.gz");
-        let checked = check_bundle(
-            &dir.join("b"),
-            &out.files,
-            target,
-            "vis-micro",
-            &asset,
-            ".tar.gz",
-        )
-        .unwrap();
+        let asset = format!("vis-0.2.0-{target}.tar.gz");
+        let checked =
+            check_bundle(&dir.join("b"), &out.files, target, "vis", &asset, ".tar.gz").unwrap();
         assert_eq!(checked.tag().as_deref(), Some("v0.2.0"));
         check_tag(&checked, "v0.2.0").unwrap();
         assert!(check_tag(&checked, "v0.2.1").is_err());
-        assert!(
-            check_bundle(&dir.join("b"), &out.files, target, "vis", &asset, ".tar.gz").is_err()
-        );
-        assert!(
-            check_bundle(
-                &dir.join("b"),
-                &out.files,
-                "aarch64-apple-darwin",
-                "vis-micro",
-                &asset,
-                ".tar.gz"
-            )
-            .is_err()
-        );
-        fs::write(dir.join("b").join(&engine), b"changed").unwrap();
         assert!(
             check_bundle(
                 &dir.join("b"),
@@ -992,6 +970,21 @@ mod tests {
                 ".tar.gz"
             )
             .is_err()
+        );
+        assert!(
+            check_bundle(
+                &dir.join("b"),
+                &out.files,
+                "aarch64-apple-darwin",
+                "vis",
+                &asset,
+                ".tar.gz"
+            )
+            .is_err()
+        );
+        fs::write(dir.join("b").join(&engine), b"changed").unwrap();
+        assert!(
+            check_bundle(&dir.join("b"), &out.files, target, "vis", &asset, ".tar.gz").is_err()
         );
         fs::remove_dir_all(dir).unwrap();
     }
@@ -1051,7 +1044,7 @@ mod tests {
         let ctx = Ctx {
             env: crate::paths::Env::fixed(&[]),
             layout: layout.clone(),
-            edition: "vis-micro",
+            edition: "vis",
         };
         rollback(&ctx).unwrap();
         let selection = state::selection(&layout).unwrap();

@@ -233,7 +233,7 @@ Use a disposable home and explicit test accounts. Leave the running user gateway
 ```sh
 probe=$(mktemp -d)
 mkdir "$probe/home" "$probe/vis"
-binary="$PWD/target/release/vis-micro"
+binary="$PWD/target/release/vis"
 export HOME="$probe/home" VIS_HOME="$probe/vis"
 export VIS_GATEWAY_RESOURCES="$resources" VIS_NO_AUTO_INSTALL=1
 mkdir "$VIS_HOME/runtimes"

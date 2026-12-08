@@ -1,26 +1,20 @@
 [package]
 name = "vis-gateway"
-description = "Native Vis gateway. Builds two binaries: vis-micro and vis."
+description = "Native Vis gateway."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [features]
-default = []
+default = ["full"]
 turn-fixture = []
-# The `vis` release: local inference (speech, decision models). `vis-micro` has none of it.
 full = ["inference"]
 inference = ["dep:md5", "dep:vis-inference"]
 
 [[bin]]
-name = "vis-micro"
-path = "src/main.rs"
-
-[[bin]]
 name = "vis"
-path = "src/full.rs"
-required-features = ["full"]
+path = "src/main.rs"
 
 [dependencies]
 vis-cli = { path = "../vis-cli" }

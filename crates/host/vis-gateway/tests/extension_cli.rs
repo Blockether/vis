@@ -33,7 +33,7 @@ fn a_missing_runtime_takes_precedence_over_the_trust_check() {
         &["update", "invalid"],
         &["rollback", "invalid"],
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_vis-micro"))
+        let output = Command::new(env!("CARGO_BIN_EXE_vis"))
             .env_clear()
             .env("HOME", &home.0)
             .env("VIS_HOME", home.0.join(".vis"))

@@ -5,8 +5,7 @@ Only what the code does not tell you.
 ## Layout
 - One Cargo workspace. Gateway crates live in `crates/<group>/<crate>`, terminal client crates in
   `apps/vis-tui/crates/`. `xtask check-layout` refuses others. Owners: `docs/subsystems/README.md`.
-- One package, two release binaries: `vis-micro` (no local inference, decision models, ASR or TTS)
-  and `vis` (feature `full`). The gateway serves the Companion web build at `/`.
+- One release with local inference. The gateway serves the Companion web build at `/`.
 - `contract/` owns wire keys, vocabulary, bounds and fixtures. A change there changes the gateway,
   the terminal client, the Companion and the SDK in the same work. Test wire values against it.
 - The terminal client talks to the gateway over HTTP and SSE only. It links no gateway crate.

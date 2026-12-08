@@ -152,10 +152,7 @@ pub(crate) fn install(ctx: &Ctx, choice: &Choice) -> io::Result<Stamp> {
     let source = ctx.layout.file("src");
     let commit = checkout(ctx, &gateway_url, &source)?;
     state_write(ctx, "ref", &commit)?;
-    let mut features: Vec<&str> = vec!["-p", "vis-agent", "--bin", "vis-agent"];
-    if choice.edition == paths::FULL {
-        features.extend(["--features", "full"]);
-    }
+    let features = ["-p", "vis-agent", "--bin", "vis-agent"];
     ctx.say(&format!(
         "building vis-agent ({}) from {commit}; this can take several minutes",
         choice.edition
@@ -442,7 +439,7 @@ echo x >> "$runs"
         let ctx = Ctx {
             env: crate::paths::Env::fixed(&[]),
             layout: crate::paths::Layout::at(dir.join("home")),
-            edition: "vis-micro",
+            edition: "vis",
         };
         stage_runtimes(&ctx, &source, &bundle);
         let versions = || {
@@ -503,7 +500,7 @@ echo x >> "$(dirname "$0")/runs"
         let ctx = Ctx {
             env: crate::paths::Env::fixed(&[]),
             layout: crate::paths::Layout::at(dir.join("home")),
-            edition: "vis-micro",
+            edition: "vis",
         };
         stage_jail(&ctx, &source, &bundle);
         let tag = staged_jail_tag(&bundle.join("vis-jail"));

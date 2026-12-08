@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and pack both editions for a release target."""
+"""Build and pack Vis for a release target."""
 
 import argparse
 import datetime as dt
@@ -33,6 +33,7 @@ TARGET_TAGS = {
     "aarch64-pc-windows-msvc": "windows-arm64",
 }
 TARGETS = {target: (tag, JAIL_PIN["sha256"][tag]) for target, tag in TARGET_TAGS.items()}
+RELEASE_TARGETS = tuple(target for target in TARGETS if target != "aarch64-pc-windows-msvc")
 TOKENIZER_NAME = "o200k_base.tiktoken"
 TOKENIZER_SHA256 = "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d"
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9]+(?:[.-][a-zA-Z0-9]+)*)?")
@@ -252,12 +253,9 @@ def pack(root, output, epoch):
                         archive.addfile(info, data)
 
 
-def build(edition, target, env):
-    # One binary per edition: the engine with the installer, update and uninstall.
+def build(target, env):
     command = [BASH, "bin/build", "--release", "--target", target,
-               "-p", "vis-agent", "--bin", "vis-agent", "--no-default-features"]
-    if edition == "vis":
-        command += ["--features", "full"]
+               "-p", "vis-agent", "--bin", "vis-agent"]
     run(*command, env=env)
     suffix = ".exe" if target.endswith("-msvc") else ""
     return Path(env["CARGO_TARGET_DIR"]) / target / "release" / ("vis-agent" + suffix)
@@ -297,8 +295,7 @@ def release(args):
     target = args.target
     if args.inference_stub and os.getenv("GITHUB_ACTIONS") == "true":
         raise ValueError("GitHub Actions cannot build an inference stub release.")
-    editions = ("vis-micro",) if args.micro_only else ("vis-micro", "vis")
-    if "vis" in editions and not args.inference_stub and not (ROOT / "bin/stage-inference").is_file():
+    if not args.inference_stub and not (ROOT / "bin/stage-inference").is_file():
         raise ValueError("Missing bin/stage-inference. Use --inference-stub only for a local test.")
     version = release_version(args.version, os.environ)
     if not VERSION.fullmatch(version):
@@ -325,8 +322,6 @@ def release(args):
     tui = Path(tui).resolve() if tui else None
     if tui and not tui.is_file():
         raise ValueError(f"No terminal client at {tui}.")
-    if args.micro_only and (out / f"vis-{version}-{target}{extension}").exists():
-        raise ValueError("Use a separate output directory for a micro-only release.")
     out.mkdir(parents=True, exist_ok=True)
     # Use the same volume so the final rename is atomic for each asset.
     with tempfile.TemporaryDirectory(prefix="stage-", dir=out) as temporary:
@@ -337,47 +332,42 @@ def release(args):
         runtimes, unavailable = bundle_runtimes(target, work)
         # The gateway serves the manual, and apropos and doc read its guides.
         manual = args.manual_dir or build_manual(work, env)
-        assets = []
-        for edition in editions:
-            root = work / edition
-            root.mkdir()
-            executable = root / ("vis-agent-native.exe" if windows else "vis-agent-native")
-            shutil.copy2(build(edition, target, env), executable)
-            if "-apple-" in target and native:
-                run("bin/sign-macos-release", executable)
-            size = executable.stat().st_size
-            if edition == "vis-micro":
-                # The installer scripts download this binary alone; it installs the archives.
-                standalone = work / f"vis-agent-{target}{'.exe' if windows else ''}"
-                shutil.copy2(executable, standalone)
-            if tui:
-                shutil.copy2(tui, root / ("vis-tui.exe" if windows else "vis-tui"))
-            (root / "vis-agent-native.build").write_bytes(f"{version} {commit} {stamp} {instant}\n".encode())
-            shutil.copyfile(ROOT / "LICENSE", root / "LICENSE")
-            shutil.copytree(work / "vis-jail", root / "vis-jail")
-            if not windows:
-                shutil.copytree(work / "tokenizer", root / "tokenizer")
-            shutil.copytree(work / "runtimes", root / "runtimes")
-            stage_manual(manual, root, manual_id())
-            if edition == "vis":
-                stage_inference(target, root, args.inference_stub)
-            write_manifest(root, target, edition, version, commit, runtimes, unavailable, args.inference_stub)
-            if "-linux-" in target:
-                check_glibc(root)
-            smoke_home = work / "smoke-home"
-            smoke_home.mkdir(exist_ok=True)
-            smoke_env = dict(env, HOME=str(smoke_home), VIS_HOME=str(smoke_home / ".vis"), VIS_RUNTIME_DIR="")
-            if native:
-                if run(executable, "--version", env=smoke_env, capture_output=True) != f"vis-agent {version}\n":
-                    raise ValueError(f"Incorrect version output from {edition}")
-            else:
-                print(f"{edition}: run bin/test-release on a host that can execute {target}.")
-            asset = work / f"{edition}-{version}-{target}{extension}"
-            pack(root, asset, epoch)
-            print(f"{asset.name}: {asset.stat().st_size} bytes (executable: {size})", flush=True)
-            assets.append(asset)
-        assets.append(standalone)
-        finish_release(assets, out, native=native, stub=args.inference_stub)
+        edition = "vis"
+        root = work / edition
+        root.mkdir()
+        executable = root / ("vis-agent-native.exe" if windows else "vis-agent-native")
+        shutil.copy2(build(target, env), executable)
+        if "-apple-" in target and native:
+            run("bin/sign-macos-release", executable)
+        size = executable.stat().st_size
+        # The installer scripts download this binary alone; it installs the archives.
+        standalone = work / f"vis-agent-{target}{'.exe' if windows else ''}"
+        shutil.copy2(executable, standalone)
+        if tui:
+            shutil.copy2(tui, root / ("vis-tui.exe" if windows else "vis-tui"))
+        (root / "vis-agent-native.build").write_bytes(f"{version} {commit} {stamp} {instant}\n".encode())
+        shutil.copyfile(ROOT / "LICENSE", root / "LICENSE")
+        shutil.copytree(work / "vis-jail", root / "vis-jail")
+        if not windows:
+            shutil.copytree(work / "tokenizer", root / "tokenizer")
+        shutil.copytree(work / "runtimes", root / "runtimes")
+        stage_manual(manual, root, manual_id())
+        stage_inference(target, root, args.inference_stub)
+        write_manifest(root, target, edition, version, commit, runtimes, unavailable, args.inference_stub)
+        if "-linux-" in target:
+            check_glibc(root)
+        smoke_home = work / "smoke-home"
+        smoke_home.mkdir(exist_ok=True)
+        smoke_env = dict(env, HOME=str(smoke_home), VIS_HOME=str(smoke_home / ".vis"), VIS_RUNTIME_DIR="")
+        if native:
+            if run(executable, "--version", env=smoke_env, capture_output=True) != f"vis-agent {version}\n":
+                raise ValueError(f"Incorrect version output from {edition}")
+        else:
+            print(f"{edition}: run bin/test-release on a host that can execute {target}.")
+        asset = work / f"{edition}-{version}-{target}{extension}"
+        pack(root, asset, epoch)
+        print(f"{asset.name}: {asset.stat().st_size} bytes (executable: {size})", flush=True)
+        finish_release([asset, standalone], out, native=native, stub=args.inference_stub)
 
 
 RUNTIME_LOCK = ROOT / "contract/engine/runtimes.lock"
@@ -609,22 +599,20 @@ def main():
             sys.exit(f"release: {err}")
         return
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("target", nargs="?", choices=TARGETS, help="Defaults to the native Rust target.")
+    parser.add_argument("target", nargs="?", choices=RELEASE_TARGETS, help="Defaults to the native Rust target.")
     parser.add_argument("--version", default=os.getenv("VIS_RELEASE_VERSION"))
     parser.add_argument("--output", type=Path, default=ROOT / "target/release-artifacts")
     parser.add_argument("--cross", action="store_true", help="Use an installed cross toolchain; verify the archive on a target host.")
     parser.add_argument("--manual-dir", type=Path, help="staged manual directory with a SOURCE file; by default the release renders it")
     parser.add_argument("--tui", type=Path, default=os.getenv("VIS_RELEASE_TUI") or None,
                         help="vis-tui binary for this target; each native archive includes it")
-    scope = parser.add_mutually_exclusive_group()
-    scope.add_argument("--inference-stub", action="store_true", help="Local test only; omit model libraries.")
-    scope.add_argument("--micro-only", action="store_true", help="Build only vis-micro, without inference.")
+    parser.add_argument("--inference-stub", action="store_true", help="Local test only; omit model libraries.")
     try:
         args = parser.parse_args()
         if args.target is None:
             rust = run("rustc", "-Vv", capture_output=True)
             args.target = next((line[6:] for line in rust.splitlines() if line.startswith("host: ")), None)
-            if args.target not in TARGETS:
+            if args.target not in RELEASE_TARGETS:
                 raise ValueError("No native release target for this host.")
         release(args)
     except (OSError, ValueError, sp.CalledProcessError) as err:
