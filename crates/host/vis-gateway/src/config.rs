@@ -122,13 +122,19 @@ pub(crate) async fn read_config(
         home: home.to_string_lossy().into_owned(),
         root: root.map(|root| root.to_string_lossy().into_owned()),
     };
-    vis_config::Config::read(
-        std::rc::Rc::new(NativeConfigFiles::default()),
-        paths,
-        sources,
-    )
-    .await
-    .ok()
+    let read = || {
+        vis_config::Config::read(
+            std::rc::Rc::new(NativeConfigFiles::default()),
+            paths.clone(),
+            sources,
+        )
+    };
+    let config = read().await.ok()?;
+    // Vis owns state.yml, so it renames older keys there instead of warning.
+    if sources.global && config.migrate_state().await == Ok(true) {
+        return read().await.ok();
+    }
+    Some(config)
 }
 
 /// A Windows session command has no network, inbound ports or keychain.

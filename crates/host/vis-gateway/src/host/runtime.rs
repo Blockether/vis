@@ -2375,6 +2375,27 @@ mod file_gate_tests {
     }
 
     #[test]
+    fn machine_settings_stay_outside_session_file_grants() {
+        let dir = std::env::temp_dir().join(format!("vis-state-file-{}", std::process::id()));
+        let (state, home, work) = (dir.join("state"), dir.join("home"), dir.join("work"));
+        for path in [&state, &home, &work] {
+            fs::create_dir_all(path).unwrap();
+        }
+        fs::write(state.join("state.yml"), "toggles: {}\n").unwrap();
+        let policy = filesystem_policy(&state, &home, &work, &json!({}), &json!({})).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(!policy.read_only.iter().any(|p| p.starts_with(&state)));
+        assert!(!policy.read_write.iter().any(|p| p.starts_with(&state)));
+        assert!(!policy.read_only.contains(&state));
+        assert!(
+            policy
+                .deny_write
+                .iter()
+                .any(|rule| rule.covers(&state.join("state.yml")))
+        );
+    }
+
+    #[test]
     fn session_create_starts_extension_workers_only_for_an_extension_default() {
         // A worker cannot change a built-in default provider.
         for (provider, expected) in [

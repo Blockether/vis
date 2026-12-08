@@ -506,3 +506,29 @@ fn supported_provider_and_model_keys_have_no_notices() {
         assert_eq!(notices, [], "{text}");
     }
 }
+
+#[test]
+fn state_file_gets_the_new_names_of_older_keys() {
+    let (host, paths) = setup(&[(
+        "/home/.vis/state.yml",
+        "providers:\n  - id: local\n    api_key: ${TEST_KEY}\n    models:\n      - {name: m, is_tool_calls_supported: true}\n",
+    )]);
+    let config = now(Config::read(
+        host.clone(),
+        paths.clone(),
+        ConfigSources::default(),
+    ))
+    .unwrap();
+    assert_eq!(now(config.migrate_state()), Ok(true));
+    let text = host.values.borrow().text["/home/.vis/state.yml"].clone();
+    assert!(text.contains("is_tools_supported"), "{text}");
+    assert!(!text.contains("is_tool_calls_supported"), "{text}");
+    assert!(text.contains("${TEST_KEY}"), "{text}");
+    let next = now(Config::read(host, paths, ConfigSources::default())).unwrap();
+    assert!(
+        next.notices()
+            .iter()
+            .all(|n| !n.key.contains("is_tool_calls_supported"))
+    );
+    assert_eq!(now(next.migrate_state()), Ok(false));
+}

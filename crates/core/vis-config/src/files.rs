@@ -508,6 +508,29 @@ impl Config {
                 .await
         })
     }
+
+    /// Rename the older keys in `state.yml`. Vis writes that file, so it moves
+    /// them itself. Other keys stay as written. Returns whether it wrote.
+    pub async fn migrate_state(&self) -> Result<bool, ConfigError> {
+        let path = join(&self.paths.home, "state.yml");
+        let Some(written) = read_as_written(self.host.as_ref(), &self.files, &path) else {
+            return Ok(false);
+        };
+        let mut moved = written.clone();
+        crate::legacy::migrate(&mut moved);
+        if moved == written {
+            return Ok(false);
+        }
+        let text = Some(self.host.format(&moved));
+        self.host
+            .write(
+                self.paths.clone(),
+                self.files.clone(),
+                FileEdit { path, text },
+            )
+            .await?;
+        Ok(true)
+    }
 }
 
 fn expand(value: &mut Value, host: &dyn ConfigFiles, defaults: bool) {
