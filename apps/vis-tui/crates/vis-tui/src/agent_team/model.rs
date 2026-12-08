@@ -339,44 +339,6 @@ fn is_heading(line: &str) -> bool {
 }
 
 impl LeaderTurn {
-    pub fn running(turn: &crate::state::ActiveTurn) -> Self {
-        let steps = turn
-            .trace
-            .entries()
-            .into_iter()
-            .map(|entry| Step {
-                assistant_prose: entry.assistant_prose,
-                forms: entry
-                    .forms
-                    .into_iter()
-                    .filter_map(|form| {
-                        let rows = form
-                            .activity?
-                            .get("rows")?
-                            .as_array()?
-                            .iter()
-                            .filter(|row| row["operation"] == "council.wait")
-                            .map(|row| ActivityRow {
-                                operation: "council.wait".into(),
-                                state: row["state"].as_str().unwrap_or_default().into(),
-                                duration_ms: row["duration_ms"].as_i64(),
-                            })
-                            .collect::<Vec<_>>();
-                        (!rows.is_empty()).then_some(Form {
-                            started_at_ms: form.started_at_ms,
-                            activity: Activity { rows },
-                        })
-                    })
-                    .collect(),
-            })
-            .collect();
-        Self {
-            start: i64::try_from(turn.local_started_ms).ok(),
-            steps,
-            ..Self::default()
-        }
-    }
-
     pub fn row(&self) -> Option<Row<'_>> {
         let start = self.start?;
         let word = if self.end.is_none() {

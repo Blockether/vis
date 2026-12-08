@@ -179,6 +179,45 @@ fn drag_edge_scroll(area: Rect, row: u16) -> Option<TranscriptMsg> {
     }
 }
 
+fn running_leader(turn: &crate::state::ActiveTurn) -> model::LeaderTurn {
+    use model::{Activity, ActivityRow, Form, Step};
+    let steps = turn
+        .trace
+        .entries()
+        .into_iter()
+        .map(|entry| Step {
+            assistant_prose: entry.assistant_prose,
+            forms: entry
+                .forms
+                .into_iter()
+                .filter_map(|form| {
+                    let rows = form
+                        .activity?
+                        .get("rows")?
+                        .as_array()?
+                        .iter()
+                        .filter(|row| row["operation"] == "council.wait")
+                        .map(|row| ActivityRow {
+                            operation: "council.wait".into(),
+                            state: row["state"].as_str().unwrap_or_default().into(),
+                            duration_ms: row["duration_ms"].as_i64(),
+                        })
+                        .collect::<Vec<_>>();
+                    (!rows.is_empty()).then_some(Form {
+                        started_at_ms: form.started_at_ms,
+                        activity: Activity { rows },
+                    })
+                })
+                .collect(),
+        })
+        .collect();
+    model::LeaderTurn {
+        start: i64::try_from(turn.local_started_ms).ok(),
+        steps,
+        ..model::LeaderTurn::default()
+    }
+}
+
 impl Runtime {
     pub(super) fn command_notice(
         &mut self,
@@ -261,7 +300,7 @@ impl Runtime {
                         .as_deref()
                         .is_some_and(|id| self.agents.iter().any(|a| a.current_turn() == Some(id)))
                 })
-                .map(model::LeaderTurn::running);
+                .map(running_leader);
             if !self.agents.is_empty() {
                 self.team.docks.entry(session.id.clone()).or_default();
             }
