@@ -578,6 +578,11 @@ describe('composer response controls', () => {
           } as never),
         );
       }
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Change provider and model' })).toHaveTextContent(
+          `${sessionPref.provider}/${model}`,
+        ),
+      );
       const expected = model === 'gpt-6-astra' ? { text: { verbosity: 'high' } } : undefined;
       await waitFor(() =>
         expect(Boolean(screen.queryByRole('button', { name: /verbosity — high/i }))).toBe(
@@ -759,7 +764,7 @@ describe('composer response controls', () => {
     });
     const chip = await screen.findByRole('button', { name: 'Change provider and model' });
     await waitFor(() => expect(chip).toHaveAttribute('title', 'openai-codex/gpt-6-luna'));
-    expect(chip).toHaveTextContent('gpt-6-luna');
+    expect(chip).toHaveTextContent('openai-codex/gpt-6-luna');
     // A reopened session paints its own default on the first frame.
     expect(gateway.cachedDefaultModel('s1')).toEqual(own);
     // Another session keeps its own default.

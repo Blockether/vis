@@ -5213,12 +5213,11 @@ export function SessionScreen({
   }
 
   const activePastes = Array.from(pastes.values()).filter((paste) => prompt.includes(paste.token));
+  const modelLabel = activeProvider && selectedModel ? `${activeProvider}/${selectedModel}` : selectedModel;
   const responseControls: ComposerResponseControlsModel = {
     model: {
-      value: selectedModel ?? 'model',
-      title: selectedModel
-        ? `${modelPref?.provider ?? defaultPref?.provider ?? ''}/${selectedModel}`
-        : 'Change provider and model',
+      value: modelLabel ?? 'model',
+      title: modelLabel ?? 'Change provider and model',
       choose: () => {
         // iOS keeps a focused textarea's caret above the model sheet even though
         // the sheet covers the composer. Dismiss its keyboard before opening it.
