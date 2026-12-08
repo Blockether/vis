@@ -31,7 +31,7 @@ pub trait SessionStore {
     ) -> Result<Vec<SearchSession>>;
     fn session_create(&self, input: &NewSession) -> Result<String>;
     fn session_get(&self, id: &str) -> Result<Option<Session>>;
-    /// One recent session per root, including sessions before their first turn.
+    /// Recent sessions, taking one from each root before taking another from the same root.
     fn recent_root_sessions(&self, limit: u32) -> Result<Vec<String>>;
     fn session_page_facts(&self, ids: &[String]) -> Result<BTreeMap<String, SessionPageFacts>>;
     fn session_resolve_id(&self, selector: &str) -> Result<Option<String>>;

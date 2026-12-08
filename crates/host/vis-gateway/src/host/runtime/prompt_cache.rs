@@ -28,7 +28,7 @@ use vis_tools::native::SkillView;
 
 /// A part that the watcher cannot see is built again after this time.
 const UNWATCHED: Duration = Duration::from_secs(2);
-/// The roots of the most recent sessions that the gateway start builds.
+/// The most session prompts warmed at gateway start.
 const STARTED: u32 = 8;
 /// The most skill lists that the cache keeps.
 const ROOTS: usize = 16;
@@ -450,8 +450,7 @@ async fn rebuild_on_change(host: Weak<Installed>, mut changed: mpsc::UnboundedRe
     }
 }
 
-/// At gateway start, build the parts of the most recent sessions, one for each
-/// root, so that their first prompt does not wait.
+/// Warm recent sessions at startup. Cover distinct roots first.
 async fn warm_recent(host: Weak<Installed>) {
     let Some(store) = host.upgrade().map(|host| host.store.clone()) else {
         return;

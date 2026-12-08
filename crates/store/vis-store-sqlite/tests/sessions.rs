@@ -16,7 +16,7 @@ fn session(store: &SqliteStore, channel: &str, claimed: bool) -> String {
 }
 
 #[test]
-fn recent_roots_include_unclaimed_sessions_and_skip_duplicate_roots() {
+fn recent_roots_include_unclaimed_sessions_and_cover_distinct_roots_first() {
     let store = SqliteStore::memory().unwrap();
     let first = session(&store, "api", true);
     let same = session(&store, "api", false);
@@ -28,9 +28,11 @@ fn recent_roots_include_unclaimed_sessions_and_skip_duplicate_roots() {
         })
         .unwrap();
     let found = store.recent_root_sessions(8).unwrap();
-    assert_eq!(found.len(), 2);
-    assert!(found.contains(&other));
-    assert_ne!(found.contains(&first), found.contains(&same));
+    assert_eq!(found.len(), 3);
+    let distinct = store.recent_root_sessions(2).unwrap();
+    assert_eq!(distinct, found[..2]);
+    assert!(distinct.contains(&other));
+    assert_ne!(distinct.contains(&first), distinct.contains(&same));
     assert_eq!(store.recent_root_sessions(1).unwrap(), found[..1]);
 }
 

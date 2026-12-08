@@ -150,7 +150,7 @@ impl SessionStore for SqliteStore {
                 WHERE s.archived_at IS NULL AND s.parent_state_id IS NULL
             ), ranked AS (
                 SELECT *, row_number() OVER (PARTITION BY root ORDER BY active DESC,id) AS position FROM recent
-            ) SELECT id FROM ranked WHERE position=1 ORDER BY active DESC,id LIMIT ?1",
+            ) SELECT id FROM ranked ORDER BY position,active DESC,id LIMIT ?1",
             [limit], |row| row.get(0)))
     }
 
