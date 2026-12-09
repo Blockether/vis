@@ -260,7 +260,7 @@ fn child_streams(
         status: None,
         #[cfg(target_os = "macos")]
         preserve: false,
-        stop: Arc::new(AtomicBool::new(false)),
+        stop: Stop::new()?,
         pumps: Vec::new(),
     };
     // SAFETY: the PID is held by the child until it is reaped.
@@ -517,7 +517,7 @@ struct Child {
     status: Option<ExitStatus>,
     #[cfg(target_os = "macos")]
     preserve: bool,
-    stop: Arc<AtomicBool>,
+    stop: Arc<Stop>,
     pumps: Vec<JoinHandle<io::Result<()>>>,
 }
 
@@ -538,7 +538,7 @@ impl Child {
             };
             if waited == self.pid {
                 self.status = Some(ExitStatus::from_raw(status));
-                self.stop.store(true, Ordering::Release);
+                self.stop.set();
                 return Ok(self.status);
             }
             if waited == 0 {
@@ -551,7 +551,7 @@ impl Child {
             if error.raw_os_error() == Some(libc::ECHILD) {
                 // Never signal a PID when the OS says the child slot is gone.
                 self.status = Some(ExitStatus::from_raw(1 << 8));
-                self.stop.store(true, Ordering::Release);
+                self.stop.set();
             }
             return Err(error);
         }
@@ -658,7 +658,7 @@ impl Drop for Child {
         let tree = true;
         let _ = self.group_or_root_signal(libc::SIGKILL, tree);
         let _ = self.wait();
-        self.stop.store(true, Ordering::Release);
+        self.stop.set();
         let _ = self.finish_pumps();
         #[cfg(target_os = "macos")]
         if let Some((owned, owner)) = &self.owner
@@ -757,7 +757,7 @@ fn nonblocking(file: &File) -> io::Result<()> {
 fn pump(
     mut source: File,
     mut sink: Option<File>,
-    stop: Arc<AtomicBool>,
+    stop: Arc<Stop>,
 ) -> io::Result<JoinHandle<io::Result<()>>> {
     nonblocking(&source)?;
     let fd = source.as_raw_fd();
@@ -767,7 +767,7 @@ fn pump(
             let mut buffer = [0; 8192];
             let mut final_reads = 0;
             loop {
-                if stop.load(Ordering::Acquire) {
+                if stop.is_set() {
                     final_reads += 1;
                     if final_reads > 16 {
                         return Ok(());
@@ -781,10 +781,10 @@ fn pump(
                         }
                     }
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                        if stop.load(Ordering::Acquire) {
+                        if stop.is_set() {
                             return Ok(());
                         }
-                        wait_io(fd, libc::POLLIN);
+                        wait_io(fd, libc::POLLIN, &stop);
                     }
                     Err(error) if error.raw_os_error() == Some(libc::EIO) => return Ok(()),
                     Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
@@ -794,28 +794,122 @@ fn pump(
         })
 }
 
-fn wait_io(fd: libc::c_int, events: libc::c_short) -> bool {
-    let mut entry = libc::pollfd {
-        fd,
-        events,
-        revents: 0,
-    };
-    // SAFETY: the caller holds the descriptor and entry is writable for this call.
-    (unsafe { libc::poll(&mut entry, 1, 25) }) > 0
+/// The end of a child's output. Setting it wakes each pump at once, so a pump
+/// can sleep in `poll` until data, end of file or this mark.
+#[derive(Debug)]
+struct Stop {
+    flag: AtomicBool,
+    read: File,
+    write: File,
+}
+
+impl Stop {
+    fn new() -> io::Result<Arc<Self>> {
+        let mut fds = [0; 2];
+        // SAFETY: fds is writable for two descriptors.
+        if unsafe { libc::pipe(fds.as_mut_ptr()) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: the pipe just returned this descriptor, and nothing else owns it.
+        let read = unsafe { <File as std::os::fd::FromRawFd>::from_raw_fd(fds[0]) };
+        // SAFETY: the pipe just returned this descriptor, and nothing else owns it.
+        let write = unsafe { <File as std::os::fd::FromRawFd>::from_raw_fd(fds[1]) };
+        for file in [&read, &write] {
+            // SAFETY: file owns the descriptor for this call.
+            if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        nonblocking(&write)?;
+        Ok(Arc::new(Self {
+            flag: AtomicBool::new(false),
+            read,
+            write,
+        }))
+    }
+
+    fn set(&self) {
+        if !self.flag.swap(true, Ordering::AcqRel) {
+            // Nobody reads the byte, so the pipe stays readable for every pump.
+            let _ = (&self.write).write(&[1]);
+        }
+    }
+
+    fn is_set(&self) -> bool {
+        self.flag.load(Ordering::Acquire)
+    }
+}
+
+#[cfg(test)]
+mod stop_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn an_idle_pump_sleeps_until_data_or_stop() {
+        let (mut read, mut write) = {
+            let mut fds = [0; 2];
+            // SAFETY: fds is writable for two descriptors.
+            assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+            use std::os::fd::FromRawFd;
+            // SAFETY: the pipe just returned this descriptor.
+            let read = unsafe { File::from_raw_fd(fds[0]) };
+            // SAFETY: the pipe just returned this descriptor.
+            (read, unsafe { File::from_raw_fd(fds[1]) })
+        };
+        let stop = Stop::new().unwrap();
+        // Data wakes the pump.
+        write.write_all(b"x").unwrap();
+        assert!(wait_io(read.as_raw_fd(), libc::POLLIN, &stop));
+        let mut byte = [0];
+        read.read_exact(&mut byte).unwrap();
+        // With no data, the pump sleeps until stop, not for a short tick.
+        let setter = Arc::clone(&stop);
+        let started = Instant::now();
+        let thread = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            setter.set();
+        });
+        assert!(!wait_io(read.as_raw_fd(), libc::POLLIN, &stop));
+        assert!(started.elapsed() >= Duration::from_millis(150));
+        thread.join().unwrap();
+        // A set stop stays ready for every later wait.
+        assert!(!wait_io(read.as_raw_fd(), libc::POLLIN, &stop));
+        assert!(stop.is_set());
+    }
+}
+
+/// Wait until `fd` is ready or `stop` is set. True when `fd` is ready.
+fn wait_io(fd: libc::c_int, events: libc::c_short, stop: &Stop) -> bool {
+    let mut entries = [
+        libc::pollfd {
+            fd,
+            events,
+            revents: 0,
+        },
+        libc::pollfd {
+            fd: stop.read.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        },
+    ];
+    // SAFETY: the caller holds both descriptors and entries is writable for this call.
+    let ready = unsafe { libc::poll(entries.as_mut_ptr(), 2, -1) };
+    ready > 0 && entries[0].revents != 0
 }
 
 fn pump_input(
     mut source: File,
     mut sink: File,
-    stop: Arc<AtomicBool>,
+    stop: Arc<Stop>,
 ) -> io::Result<JoinHandle<io::Result<()>>> {
     nonblocking(&sink)?;
     thread::Builder::new()
         .name("vis-jail-input".into())
         .spawn(move || {
             let mut buffer = [0; 4096];
-            while !stop.load(Ordering::Acquire) {
-                if !wait_io(source.as_raw_fd(), libc::POLLIN) {
+            while !stop.is_set() {
+                if !wait_io(source.as_raw_fd(), libc::POLLIN, &stop) {
                     continue;
                 }
                 let count = match source.read(&mut buffer) {
@@ -832,12 +926,12 @@ fn pump_input(
                     Err(error) => return Err(error),
                 };
                 let mut input = &buffer[..count];
-                while !input.is_empty() && !stop.load(Ordering::Acquire) {
+                while !input.is_empty() && !stop.is_set() {
                     match sink.write(input) {
                         Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
                         Ok(wrote) => input = &input[wrote..],
                         Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                            wait_io(sink.as_raw_fd(), libc::POLLOUT);
+                            wait_io(sink.as_raw_fd(), libc::POLLOUT, &stop);
                         }
                         Err(error) if error.kind() == io::ErrorKind::Interrupted => (),
                         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
