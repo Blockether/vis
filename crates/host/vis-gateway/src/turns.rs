@@ -20,6 +20,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::{Rc, Weak},
+    time::Duration,
 };
 use tokio::{
     sync::{Mutex, Notify, oneshot},
@@ -116,6 +117,27 @@ pub(crate) struct Execution {
     pub limits: vis_engine::limits::TurnLimits,
 }
 
+const SESSION_IDLE_MS: u64 = 5 * 60 * 1000;
+
+struct SessionSlot {
+    state: Rc<Mutex<Session>>,
+    used: u64,
+    released: bool,
+}
+
+impl SessionSlot {
+    fn idle(&self, releasing: bool) -> bool {
+        Rc::strong_count(&self.state) == 1
+            && self.state.try_lock().is_ok_and(|session| {
+                session.live.is_none()
+                    && session.goal.is_none()
+                    && session.settling.is_none()
+                    && session.queue.running().is_none()
+                    && (releasing || session.queue.queued().next().is_none())
+            })
+    }
+}
+
 struct Session {
     loaded: bool,
     queue: SessionQueue,
@@ -149,6 +171,12 @@ impl Session {
             slot = state.lock().await;
         }
         slot
+    }
+
+    fn keep_committed_receipts(&mut self) {
+        self.queue.keep_committed_receipts();
+        self.observations
+            .retain(|id, _| self.queue.get(id).is_some());
     }
 
     fn finish_settlement(&mut self) {
@@ -201,7 +229,7 @@ struct Inner {
     events: Rc<NativeEvents>,
     clock: Rc<dyn WallClock>,
     factories: Rc<dyn Factories>,
-    sessions: RefCell<HashMap<String, Rc<Mutex<Session>>>>,
+    sessions: RefCell<HashMap<String, SessionSlot>>,
     warmers: RefCell<HashMap<String, CacheWarmer>>,
     /// The run of each live step, per session. The saved trace uses the same rule.
     runs: RefCell<HashMap<String, vis_core::trace_run::Live>>,
@@ -266,13 +294,78 @@ impl NativeTurns {
         self.0.gateway.borrow().upgrade()
     }
     fn session(&self, id: &str) -> Rc<Mutex<Session>> {
-        self.0
-            .sessions
-            .borrow_mut()
-            .entry(id.into())
-            .or_insert_with(|| Rc::new(Mutex::new(Session::new(id))))
-            .clone()
+        let now = self.0.clock.monotonic_ms();
+        let mut sessions = self.0.sessions.borrow_mut();
+        let slot = sessions.entry(id.into()).or_insert_with(|| SessionSlot {
+            state: Rc::new(Mutex::new(Session::new(id))),
+            used: now,
+            released: false,
+        });
+        slot.used = now;
+        slot.state.clone()
     }
+
+    pub(crate) async fn release_session(&self, sid: &str) {
+        self.release_cache_warmer(sid);
+        let idle = {
+            let mut sessions = self.0.sessions.borrow_mut();
+            sessions.get_mut(sid).is_none_or(|slot| {
+                slot.released = true;
+                slot.idle(true)
+            })
+        };
+        // A root change can release host resources during a turn. Only a deleted
+        // session may discard a queue slot that is still in use.
+        let deleted = !idle && matches!(self.0.store.session_scope(sid.into()).await, Ok(None));
+        if deleted && let Some(run) = self.0.active.borrow().get(sid) {
+            run.cancel.stop();
+        }
+        if idle || deleted {
+            self.0.sessions.borrow_mut().remove(sid);
+            self.0.runs.borrow_mut().remove(sid);
+            self.0.suspended.borrow_mut().remove(sid);
+        }
+        self.0.events.release_session(sid, idle || deleted);
+    }
+
+    fn sweep_idle(&self) {
+        let now = self.0.clock.monotonic_ms();
+        let idle: Vec<_> = self
+            .0
+            .sessions
+            .borrow()
+            .iter()
+            .filter(|(sid, slot)| {
+                (slot.released
+                    || (now.saturating_sub(slot.used) >= SESSION_IDLE_MS
+                        && !self.0.suspended.borrow().contains_key(*sid)))
+                    && slot.idle(slot.released)
+            })
+            .map(|(sid, slot)| (sid.clone(), slot.released))
+            .collect();
+        for (sid, released) in idle {
+            self.0.sessions.borrow_mut().remove(&sid);
+            self.0.runs.borrow_mut().remove(&sid);
+            if released {
+                self.0.suspended.borrow_mut().remove(&sid);
+            }
+            self.0.events.clear_resumed(&sid);
+            self.release_cache_warmer(&sid);
+        }
+    }
+
+    pub(crate) fn start_retention(&self) {
+        let inner = Rc::downgrade(&self.0);
+        crate::server::spawn_local(Box::pin(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                let Some(inner) = inner.upgrade() else { break };
+                Self(inner).sweep_idle();
+                let _ = tokio::task::spawn_blocking(vis_tools::native::index::sweep_idle).await;
+            }
+        }));
+    }
+
     pub(crate) fn warmer(&self, sid: &str) -> CacheWarmer {
         self.0
             .warmers
@@ -309,6 +402,9 @@ impl NativeTurns {
     }
     /// Write the run of the event's step into the event. A client groups live steps by it.
     fn stamp_run(&self, sid: &str, event: &mut Event) {
+        if !vis_core::trace_run::STEP_EVENTS.contains(&event.kind) {
+            return;
+        }
         let mut runs = self.0.runs.borrow_mut();
         let live = runs.entry(sid.into()).or_default();
         if let Some(run) = live.observe(event.kind, &event.payload)
@@ -649,6 +745,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             drop(execution.tools);
             drop(permit);
             this.0.events.clear_running_turn(&sid);
+            this.0.runs.borrow_mut().remove(&sid);
             this.0.contexts.borrow_mut().remove(&sid);
             let mut slot = state.lock().await;
             slot.live = None;
@@ -701,6 +798,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                     (Landing::Failed, 0, vec![])
                 }
             };
+            this.0.events.clear_resumed(&sid);
             if landing != Landing::Suspended {
                 this.0.suspended.borrow_mut().remove(&sid);
                 let _ = this
@@ -818,7 +916,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             }
         }
         slot.queue = queue;
-        slot.queue.keep_committed_receipts();
+        slot.keep_committed_receipts();
         if let Err(error) = self.effects(sid, effects.events).await {
             eprintln!("Queue {sid} publication failed: {error:?}");
         }
@@ -2258,7 +2356,7 @@ impl driver::Policy for TurnPolicy {
             return input;
         }
         state.queue = queue;
-        state.queue.keep_committed_receipts();
+        state.keep_committed_receipts();
         let _ = self.host.effects(&run.session_id, events).await;
         input.extend(
             delivery
@@ -2325,7 +2423,23 @@ mod tests {
             store.clone(),
             clock.clone(),
         ));
-        let turns = NativeTurns::with_factories(store, events, clock, Rc::new(NoExecution));
+        let turns = NativeTurns::with_factories(store, events, clock.clone(), Rc::new(NoExecution));
+        drop(turns.session("idle"));
+        drop(turns.session("released"));
+        turns.stamp_run(
+            "idle",
+            &mut Event::new("turn.progress", json!({"turn_id":"t","iteration":1})),
+        );
+        turns.release_session("released").await;
+        assert!(!turns.0.sessions.borrow().contains_key("released"));
+        let held = turns.session("deleted");
+        turns.release_session("deleted").await;
+        assert!(!turns.0.sessions.borrow().contains_key("deleted"));
+        drop(held);
+        clock.advance(SESSION_IDLE_MS);
+        turns.sweep_idle();
+        assert!(turns.0.sessions.borrow().is_empty());
+        assert!(turns.0.runs.borrow().is_empty());
         let run = Run {
             session_id: sid.clone(),
             turn_id: "turn".into(),
@@ -2362,6 +2476,36 @@ mod tests {
         assert_eq!(counts, (0, 1));
         assert!(pending, "A new submission must wait for the landing queue.");
         assert!(resumed, "A new submission must resume after queue cleanup.");
+    }
+
+    #[test]
+    fn idle_session_does_not_evict_a_held_queue_slot_or_pending_turn() {
+        let slot = SessionSlot {
+            state: Rc::new(Mutex::new(Session::new("session"))),
+            used: 0,
+            released: false,
+        };
+        assert!(slot.idle(false));
+        let state = slot.state.clone();
+        assert!(!slot.idle(false));
+        state
+            .try_lock()
+            .unwrap()
+            .queue
+            .submit(Admission {
+                turn_id: "turn".into(),
+                now: 0,
+                pick: Default::default(),
+                previews: Default::default(),
+                input: Submission {
+                    request: "question".into(),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        drop(state);
+        assert!(!slot.idle(false));
+        assert!(!slot.idle(true));
     }
 
     #[test]

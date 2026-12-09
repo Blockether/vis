@@ -347,7 +347,7 @@ async fn metrics_count_finished_turns_and_their_persisted_usage() {
 }
 
 #[tokio::test]
-async fn usage_keeps_one_row_per_deleted_session() {
+async fn deletion_reclaims_session_usage_and_keeps_fleet_totals() {
     use vis_store::FinishTurn;
     let (native, _, _home) = setup().await;
     let finish = FinishTurn::default();
@@ -357,15 +357,29 @@ async fn usage_keeps_one_row_per_deleted_session() {
         for _ in 0..4 {
             native.record_turn(&sid, &finish);
         }
+        native.resuming(&sid, "turn");
         native.deleted(std::slice::from_ref(&sid)).await;
     }
     let metrics = native.metrics();
     let rows = metrics["per_session"].as_object().unwrap();
     assert_eq!(metrics["turns_total"], 164);
     assert_eq!(metrics["sessions_tracked"], 0);
-    assert_eq!(rows.len(), 41);
-    assert_eq!(rows.keys().map(String::len).sum::<usize>(), 41 * 36);
-    assert!(rows.values().all(|row| row["turns"] == 4));
+    assert!(rows.is_empty());
+    assert!(native.resumed.borrow().is_empty());
+}
+
+#[tokio::test]
+async fn session_release_drops_usage_but_keeps_live_recovery_state() {
+    let (native, facts, _home) = setup().await;
+    let sid = &facts.session.id;
+    native.record_turn(sid, &vis_store::FinishTurn::default());
+    native.resuming(sid, "turn");
+    native.release_session(sid, false);
+    assert!(native.metrics()["per_session"][sid].is_null());
+    assert_eq!(native.metrics()["turns_total"], 1);
+    assert!(native.resumed.borrow().contains_key(sid));
+    native.release_session(sid, true);
+    assert!(!native.resumed.borrow().contains_key(sid));
 }
 
 #[tokio::test]

@@ -207,7 +207,7 @@ impl SessionHost for NativeSessionHost {
     fn release_session(&self, id: String) -> LocalBoxFuture<'_, ()> {
         Box::pin(async move {
             if let Some(turns) = &self.turns {
-                turns.release_cache_warmer(&id);
+                turns.release_session(&id).await;
             }
             #[cfg(any(
                 all(
@@ -725,6 +725,7 @@ pub(crate) async fn build_gateway(
     ));
     events.attach_push(&gateway);
     turns.attach(&gateway);
+    turns.start_retention();
     drop(turns);
     Ok((gateway, events, store))
 }

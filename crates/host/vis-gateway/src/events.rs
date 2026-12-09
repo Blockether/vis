@@ -193,6 +193,17 @@ impl NativeEvents {
         metrics.duration_ms_total += finish.duration_ms.unwrap_or_default();
     }
 
+    pub(crate) fn clear_resumed(&self, sid: &str) {
+        self.resumed.borrow_mut().remove(sid);
+    }
+
+    pub(crate) fn release_session(&self, sid: &str, idle: bool) {
+        self.metrics.borrow_mut().per_session.remove(sid);
+        if idle {
+            self.clear_resumed(sid);
+        }
+    }
+
     pub(crate) fn resuming(&self, sid: &str, tid: &str) {
         self.resumed
             .borrow_mut()
@@ -475,7 +486,13 @@ impl NativeEvents {
 
     pub(crate) async fn tails_loop(&self) {
         let mut quiet = 0u8;
+        let mut last_sweep = std::time::Instant::now();
         loop {
+            let now = std::time::Instant::now();
+            if now.saturating_duration_since(last_sweep) >= Duration::from_secs(60) {
+                self.hub.expire_replay(now, Duration::from_secs(5 * 60));
+                last_sweep = now;
+            }
             let mut work = false;
             for sid in self.hub.tracked_sessions() {
                 work |= self.tail(&sid).await.unwrap_or_default();
@@ -853,6 +870,7 @@ impl Events for NativeEvents {
                 self.hub.forget(sid);
                 self.queues.borrow_mut().remove(sid);
                 self.clear_running_turn(sid);
+                self.release_session(sid, true);
                 self.tails.borrow_mut().remove(sid);
                 let _ = self.journal.forget(sid).await;
             }
