@@ -13,7 +13,11 @@ import { nextActiveFile, withOpenFile, type OpenFile } from "../lib/open-files";
 import type { FileComment } from "../lib/file-comments";
 import { FilePanel } from "./FilePanel";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  vi.unstubAllGlobals();
+});
 
 const APP = "/Users/ana/vis/src/app.ts";
 const NOTES = "/Users/ana/vis/NOTES.md";
@@ -35,6 +39,10 @@ function gateway(): GatewayClient {
       }),
     ),
     openPath: vi.fn().mockResolvedValue({ path: APP, is_open: true }),
+    fileOpeners: vi.fn().mockResolvedValue([
+      { id: "finder", label: "Finder" },
+      { id: "vscode", label: "VS Code" },
+    ]),
   } as unknown as GatewayClient;
 }
 
@@ -96,14 +104,38 @@ describe("FilePanel", () => {
     expect(onSelect).toHaveBeenCalledWith(NOTES);
     fireEvent.click(screen.getByRole("button", { name: "Close NOTES.md" }));
     expect(onCloseFile).toHaveBeenCalledWith(NOTES);
-    fireEvent.click(
-      within(screen.getByRole("tabpanel")).getByRole("button", {
-        name: "Open in editor",
+    const panel = within(screen.getByRole("tabpanel"));
+    fireEvent.click(await panel.findByRole("button", { name: "Open in Finder" }));
+    await waitFor(() =>
+      expect(client.openPath).toHaveBeenCalledWith("s1", APP, {
+        editor: "finder",
+        line: undefined,
       }),
     );
+  });
+
+  it("opens the file in the app picked from the menu, and keeps that choice", async () => {
+    const client = gateway();
+    show(client, [{ path: APP, line: 2 }], APP);
+    const panel = within(screen.getByRole("tabpanel"));
+    fireEvent.click(await panel.findByRole("button", { name: "Open in" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "VS Code" }));
     await waitFor(() =>
-      expect(client.openPath).toHaveBeenCalledWith("s1", APP),
+      expect(client.openPath).toHaveBeenCalledWith("s1", APP, {
+        editor: "vscode",
+        line: 2,
+      }),
     );
+    expect(panel.getByRole("button", { name: "Open in VS Code" })).toBeVisible();
+    expect(localStorage.getItem("vis.fileOpener")).toBe("vscode");
+  });
+
+  it("has no open control on a phone", async () => {
+    vi.stubGlobal("navigator", { ...navigator, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0)" });
+    const client = gateway();
+    show(client, [{ path: APP }], APP);
+    await waitFor(() => expect(document.querySelector('[data-line="1"]')).not.toBeNull());
+    expect(screen.queryByRole("button", { name: /^Open in/ })).toBeNull();
   });
 });
 

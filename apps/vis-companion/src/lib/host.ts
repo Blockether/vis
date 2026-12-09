@@ -41,6 +41,18 @@ export async function loadHost(): Promise<void> {
 }
 
 /**
+ * Can the reader sit at the gateway host? A phone or a tablet never can, so it gets
+ * no "open in" control: the app would open on a machine that nobody watches. An iPad
+ * build in a Mac window can, and so can a desktop browser.
+ */
+export function canOpenOnHost(): boolean {
+  const platform = Capacitor.getPlatform();
+  if (platform === 'android') return false;
+  if (platform === 'ios') return isMac;
+  return !/iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+}
+
+/**
  * The window that holds this bundle: the Pake `desktop` app, a Capacitor `native` app, or a
  * browser tab on the `web`. Only the desktop app is a window of its own, so window-like
  * styling (a frame, rounded corners) uses the `desktop:` variant and never reaches a tab.

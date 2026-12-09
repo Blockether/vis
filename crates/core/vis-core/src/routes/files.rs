@@ -14,6 +14,7 @@ pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/sessions/:sid/fs/file", preview),
     (Method::Get, tickets::FILE, content),
     (Method::Post, "/v1/sessions/:sid/fs/actions/open", open),
+    (Method::Get, "/v1/sessions/:sid/fs/openers", openers),
     (Method::Get, "/v1/sessions/:sid/suggest", suggest),
     (Method::Post, "/v1/sessions/:sid/fs/actions/read", read),
     (
@@ -122,12 +123,51 @@ fn open<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
         let path = path(&body, "path")
             .filter(|p| !p.trim().is_empty())
             .ok_or_else(|| invalid("path must be a non-blank string"))?;
+        let editor = match &body["editor"] {
+            Value::Null => None,
+            Value::String(id) if is_opener_id(id) => Some(id.clone()),
+            _ => return Err(invalid("editor must be an opener id")),
+        };
+        let line = match &body["line"] {
+            Value::Null => None,
+            value => Some(
+                value
+                    .as_u64()
+                    .filter(|n| *n > 0)
+                    .ok_or_else(|| invalid("line must be a positive whole number"))?,
+            ),
+        };
         root_required(facts.root.is_some())?;
+        let call = FileCall::Open { path, editor, line };
         answer(
             200,
             g.services()
                 .files
-                .files(req, Some(facts.session.id), FileCall::Open { path })
+                .files(req, Some(facts.session.id), call)
+                .await?,
+        )
+    })
+}
+
+/// An id of the opener table: lower-case letters, digits and dashes.
+fn is_opener_id(id: &str) -> bool {
+    (1..=32).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn openers<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let raw = path_id(p, "sid");
+        let facts = sessions::lookup(g, &raw)
+            .await?
+            .ok_or_else(|| not_found("session", &raw))?;
+        answer(
+            200,
+            g.services()
+                .files
+                .files(req, Some(facts.session.id), FileCall::Openers)
                 .await?,
         )
     })

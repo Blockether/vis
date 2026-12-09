@@ -344,7 +344,7 @@ export function FileBody({
       <FileLines file={file} path={path} line={line} notes={notes} />
       {file.is_truncated ? (
         <Text as="p" variant="description" className="px-3 py-2">
-          Partial preview. Open the file in the editor to read the rest.
+          Partial preview of a long file. Open it on its machine to read the rest.
         </Text>
       ) : null}
     </>

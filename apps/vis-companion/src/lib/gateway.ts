@@ -108,6 +108,7 @@ import type {
   ExtensionReload,
   SettingPreviewResult,
   SessionFile,
+  FileOpener,
 } from './types';
 import { PROTOCOL_HEADERS } from './compat';
 import { inputViewsFromWire, type HumanInputRequest } from './human-input';
@@ -877,6 +878,8 @@ function withEngine(path: string, engine?: string | null): string {
 }
 
 /** Router rows per gateway base URL, shared by every screen and client instance. */
+/** The openers of each gateway host, by gateway address. */
+const openersCache = new Map<string, FileOpener[]>();
 const routerCache = new Map<string, { at: number; rows: RouterProvider[]; live: boolean }>();
 
 /** The router reads in flight that ask every provider live. */
@@ -4053,17 +4056,37 @@ export class GatewayClient {
   // editor ON THE MACHINE THAT RUNS THE SESSION. A path in a transcript names a
   // file on that machine, so the press travels back instead of looking for a
   // tree this device does not have.
+  // `editor` names an opener from `fileOpeners`; without it the gateway uses
+  // VIS_FILE_EDITOR. `line` is where an opener that takes a line stands.
   async openPath(
     sid: string,
     path: string,
+    at: { editor?: string; line?: number } = {},
     signal?: AbortSignal,
   ): Promise<{ path: string; is_open: boolean }> {
     return await this.request<{ path: string; is_open: boolean }>(
       'POST',
       `/v1/sessions/${encodeURIComponent(sid)}/fs/actions/open`,
-      { path },
+      { path, ...at },
       signal,
     );
+  }
+
+  // GET /v1/sessions/:sid/fs/openers — the file manager, editors and terminals
+  // installed on the gateway host. They do not change while the app runs, so one
+  // answer serves each gateway.
+  async fileOpeners(sid: string, signal?: AbortSignal): Promise<FileOpener[]> {
+    const held = openersCache.get(this.base);
+    if (held) return held;
+    const answer = await this.request<{ openers: FileOpener[] }>(
+      'GET',
+      `/v1/sessions/${encodeURIComponent(sid)}/fs/openers`,
+      undefined,
+      signal,
+    );
+    const openers = answer.openers ?? [];
+    openersCache.set(this.base, openers);
+    return openers;
   }
 
   // GET /v1/sessions/:sid/fs/file — the preview of one file, around the

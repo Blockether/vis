@@ -5534,7 +5534,7 @@
           "request_schema": "file_open",
           "tag": "mutation",
           "summary": "Open a session file in the host editor",
-          "description": "Open a session-readable file in the editor on the gateway host. The session’s file access rules apply. The call returns 400 if the editor cannot open the file.",
+          "description": "Open a session-readable file on the gateway host, in the named opener or in VIS_FILE_EDITOR. The session’s file access rules apply. The call returns 400 if the opener is not installed or cannot open the file.",
           "section": "Files",
           "statuses": {
             "200": {
@@ -5544,6 +5544,26 @@
         }
       },
       "path": "/v1/sessions/:sid/fs/actions/open"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "file_openers",
+          "tag": "observation",
+          "summary": "List the openers of the gateway host",
+          "description": "List the file manager, editors and terminals installed on the gateway host. Pass an id as editor to POST /v1/sessions/:sid/fs/actions/open.",
+          "section": "Files",
+          "statuses": {
+            "200": {
+              "description": "The openers, file manager first."
+            }
+          }
+        }
+      },
+      "path": "/v1/sessions/:sid/fs/openers"
     },
     {
       "audience": "sdk",
@@ -5574,7 +5594,7 @@
           ],
           "tag": "observation",
           "summary": "Read a session file preview",
-          "description": "Preview a session-readable file as a text window, a base64 image, an audio or video link, or metadata for another binary file. A text window shows up to 400 lines; the call returns 413 for an image larger than 8 MiB.",
+          "description": "Preview a session-readable file as a text window, a base64 image, an audio or video link, or metadata for another binary file. A text window shows up to 10000 lines around the named line; the call returns 413 for an image larger than 8 MiB.",
           "section": "Files",
           "statuses": {
             "200": {
@@ -10507,11 +10527,54 @@
       "properties": {
         "path": {
           "type": "string"
+        },
+        "editor": {
+          "$ref": "#/$defs/file_opener_id",
+          "description": "The opener to use, from GET /v1/sessions/:sid/fs/openers. Without it, the gateway uses VIS_FILE_EDITOR."
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The one-based line to open at, for an opener that takes a line."
         }
       },
       "required": [
         "path"
       ]
+    },
+    "file_opener_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]{1,32}$"
+    },
+    "file_openers": {
+      "description": "The apps of the gateway host that can open a file, file manager first.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "openers"
+      ],
+      "properties": {
+        "openers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "label"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/file_opener_id"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
     },
     "agent_note_write": {
       "type": "object",
@@ -14732,7 +14795,7 @@
             },
             "is_truncated": {
               "type": "boolean",
-              "description": "True when the byte cap stopped the read before the window ended."
+              "description": "True when lines of the file lie outside the window."
             },
             "size_bytes": {
               "type": "integer",

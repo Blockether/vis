@@ -3839,6 +3839,7 @@
       "GET /v1/sessions/:sid/forks",
       "GET /v1/sessions/:sid/fs/file",
       "GET /v1/sessions/:sid/fs/file/content",
+      "GET /v1/sessions/:sid/fs/openers",
       "GET /v1/sessions/:sid/iterations/:iid/attachments/:idx/link",
       "GET /v1/sessions/:sid/prompt",
       "GET /v1/sessions/:sid/resources",

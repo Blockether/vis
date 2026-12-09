@@ -31,6 +31,8 @@ use vis_guest::jail::files::{Authority, Identity};
 use vis_policy::Access;
 
 const MAX_READ: u64 = 16 * 1024 * 1024;
+/// The most lines that one text preview sends, centered on the named line.
+const PREVIEW_LINES: u64 = 10_000;
 const NO_LINK: OFlags = OFlags::NOFOLLOW
     .union(OFlags::CLOEXEC)
     .union(OFlags::NONBLOCK);
@@ -48,6 +50,7 @@ pub struct FileGrant {
 #[expect(missing_debug_implementations, reason = "dyn fields")]
 pub struct NativeFilesHost<F>(pub F);
 mod content;
+mod openers;
 mod picker;
 
 impl<F> FileHost for NativeFilesHost<F>
@@ -148,7 +151,10 @@ impl FileGrant {
     pub async fn read_action(self, call: FileCall) -> FileResult {
         background(move || match call {
             FileCall::Preview { path, line } => self.preview(&path, line),
-            FileCall::Open { path } => self.open_editor(&path),
+            FileCall::Open { path, editor, line } => {
+                self.open_editor(&path, editor.as_deref(), line)
+            }
+            FileCall::Openers => Ok(openers::list()),
             FileCall::Suggest {
                 query,
                 limit,
@@ -322,7 +328,10 @@ impl FileGrant {
             }
             FileCall::CreateFolder { path, name } => self.create_folder(&path, &name),
             FileCall::Preview { path, line } => self.preview(&path, line),
-            FileCall::Open { path } => self.open_editor(&path),
+            FileCall::Open { path, editor, line } => {
+                self.open_editor(&path, editor.as_deref(), line)
+            }
+            FileCall::Openers => Ok(openers::list()),
             FileCall::Suggest {
                 query,
                 limit,
@@ -540,7 +549,7 @@ impl FileGrant {
         let mut data = Vec::new();
         file.take(limit).read_to_end(&mut data).map_err(io_error)?;
         let size = stat.st_size.max(0) as u64;
-        let first = line.saturating_sub(200).max(1);
+        let first = line.saturating_sub(PREVIEW_LINES / 2).max(1);
         if let Some(media_type) = file_image(&data) {
             let cap = 5 * 1024 * 1024;
             if size > cap {
@@ -572,14 +581,17 @@ impl FileGrant {
         let text = String::from_utf8_lossy(&data);
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let skip = usize::try_from(first - 1).unwrap_or(usize::MAX);
-        let lines: Vec<String> = text
-            .lines()
-            .skip(skip)
-            .take(400)
+        let take = PREVIEW_LINES as usize;
+        let mut rows = text.lines().skip(skip);
+        let lines: Vec<String> = rows
+            .by_ref()
+            .take(take)
             .map(|row| row.chars().take(2000).collect())
             .collect();
+        // Cut when lines lie before or after the window, or the byte cap stopped the read.
+        let is_truncated = first > 1 || rows.next().is_some() || size > limit;
         Ok(
-            json!({"path":path,"kind":"text","line":line,"first_line":first,"lines":lines,"is_truncated": size>limit && lines.len()<400, "size_bytes":size}),
+            json!({"path":path,"kind":"text","line":line,"first_line":first,"lines":lines,"is_truncated":is_truncated,"size_bytes":size}),
         )
     }
 }
@@ -771,4 +783,65 @@ fn failed() -> ApiError {
 }
 fn invalid() -> ApiError {
     ApiError::new(400, "invalid-request", "Check the SDK request arguments.")
+}
+
+#[cfg(all(test, unix))]
+mod preview_tests {
+    use super::*;
+    use vis_policy::Policy;
+
+    struct Open;
+    impl Authority for Open {
+        fn policy(&self) -> Policy {
+            Policy::default()
+        }
+        fn held(&self, _: &Path, _: Option<Identity>) -> bool {
+            false
+        }
+        fn gate(&self, _: Access, _: &Path) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    fn numbered(count: u64) -> String {
+        (1..=count).map(|n| format!("line {n}\n")).collect()
+    }
+
+    // Regression: the preview sent 400 lines and said nothing about the rest.
+    #[test]
+    fn a_preview_holds_the_whole_file_and_marks_a_cut_window() {
+        let temp = std::env::temp_dir().join(format!("vis-preview-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        std::fs::create_dir_all(&temp).unwrap();
+        let temp = temp.canonicalize().unwrap();
+        std::fs::write(temp.join("short.rs"), numbered(1_000)).unwrap();
+        std::fs::write(temp.join("long.rs"), numbered(PREVIEW_LINES + 10)).unwrap();
+        let grant = FileGrant {
+            scope: Scope {
+                session: "s".into(),
+                namespace: vis_guest::Namespace("s".into()),
+                root: temp.clone(),
+                scratch: None,
+                home: temp.clone(),
+            },
+            live: Arc::new(Open),
+        };
+        let path = |name: &str| temp.join(name).to_string_lossy().into_owned();
+
+        let short = grant.preview(&path("short.rs"), 1).unwrap();
+        assert_eq!(short["lines"].as_array().unwrap().len(), 1_000);
+        assert_eq!(short["is_truncated"], false);
+
+        let long = grant.preview(&path("long.rs"), 1).unwrap();
+        assert_eq!(
+            long["lines"].as_array().unwrap().len() as u64,
+            PREVIEW_LINES
+        );
+        assert_eq!(long["is_truncated"], true);
+
+        let end = grant.preview(&path("long.rs"), PREVIEW_LINES + 10).unwrap();
+        assert_eq!(end["first_line"], PREVIEW_LINES / 2 + 10);
+        assert_eq!(end["is_truncated"], true);
+        std::fs::remove_dir_all(&temp).unwrap();
+    }
 }

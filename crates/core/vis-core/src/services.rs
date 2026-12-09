@@ -450,9 +450,14 @@ pub enum FileCall {
         line: u64,
     },
     Content,
+    /// Open a file in an opener of the gateway host. `None` uses `VIS_FILE_EDITOR`.
     Open {
         path: String,
+        editor: Option<String>,
+        line: Option<u64>,
     },
+    /// The openers installed on the gateway host.
+    Openers,
     Suggest {
         query: String,
         limit: usize,

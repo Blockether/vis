@@ -191,6 +191,8 @@ function DropdownSub({ level, ...props }: Omit<Parameters<typeof DropdownPanel>[
 type DropdownMenuWithItemsProps = {
   label: string;
   icon?: ReactNode;
+  /** The look of the trigger, such as `band` on a title band. */
+  variant?: 'outline' | 'band';
   items: readonly DropdownMenuEntry[];
   disabled?: boolean;
   onSelect: (id: string) => void;
@@ -211,7 +213,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
 
 /** A command menu with nested levels and keyboard focus. */
 function DropdownMenuWithItems({
-  label, icon, items, disabled, onSelect, nodeId,
+  label, icon, items, disabled, onSelect, nodeId, variant = 'outline',
 }: DropdownMenuWithItemsProps) {
   const menuId = useId();
   const [open, setOpen] = useState(false);
@@ -267,7 +269,8 @@ function DropdownMenuWithItems({
         ref={trigger}
         data-slot="dropdown-menu-trigger"
         data-node-id={nodeId}
-        variant="outline"
+        variant={variant}
+        size={variant === 'band' ? 'icon' : undefined}
         pressEffect="none"
         className="inline-flex min-w-0 max-w-full items-center gap-2 align-middle"
         aria-haspopup="menu"

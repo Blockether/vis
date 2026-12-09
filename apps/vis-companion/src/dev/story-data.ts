@@ -1489,6 +1489,7 @@ export function storyPreviewClient(answer: FileWindow | FileMedia | Error) {
       return answer;
     },
     openPath: async () => undefined,
+    fileOpeners: async () => [{ id: 'finder', label: 'Finder' }, { id: 'vscode', label: 'VS Code' }],
     gatewayUrl: (path: string) => `http://127.0.0.1:7777${path}`,
   } as unknown as GatewayClient;
 }

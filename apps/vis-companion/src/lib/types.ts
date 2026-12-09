@@ -468,7 +468,7 @@ export interface FileWindow extends SessionFileBase {
   /** The file line `lines[0]` is, 1-based. */
   first_line: number;
   lines: string[];
-  /** The read stopped at the gateway's byte cap before the window ended. */
+  /** Lines of the file lie outside the window. */
   is_truncated: boolean;
 }
 
@@ -498,6 +498,12 @@ export interface FileWithoutPreview extends SessionFileBase {
 }
 
 export type SessionFile = FileWindow | FilePicture | FileMedia | FileWithoutPreview;
+
+/** An app of the gateway host that can open a file, from GET /v1/sessions/:sid/fs/openers. */
+export interface FileOpener {
+  id: string;
+  label: string;
+}
 
 export interface Project {
   id: string;

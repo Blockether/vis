@@ -1,13 +1,10 @@
-import { useState } from 'react';
-
 import type { GatewayClient } from '../lib/gateway';
 import { homeifyPath } from '../lib/path';
 import { fileName, useSessionFile } from '../lib/session-file';
 import { FileBody } from './FileView';
-import { ArrowOutIcon } from './icons';
 import { ImageViewer } from './ImageViewer';
+import { OpenInMenu } from './OpenInMenu';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
 
 /**
  * THE FILE A PRESS NAMED, READ WHERE THE SESSION IS READ.
@@ -41,17 +38,7 @@ export function FilePreview({
   onClose: () => void;
 }) {
   const read = useSessionFile(client, sid, path, line);
-  const [isOpening, setIsOpening] = useState(false);
   const name = fileName(path);
-
-  const openThere = () => {
-    setIsOpening(true);
-    read.setFailure(null);
-    void client
-      .openPath(sid, path)
-      .catch((cause: unknown) => read.setFailure((cause as Error).message))
-      .finally(() => setIsOpening(false));
-  };
 
   if (read.picture && !read.failure) return <ImageViewer src={read.picture} name={name} onClose={onClose} />;
 
@@ -63,11 +50,7 @@ export function FilePreview({
         isTitleHidden
         closeLabel={`Close ${name}`}
         onClose={onClose}
-        actions={
-          <Button variant="band" size="icon" title="Open in editor" aria-label="Open in editor" disabled={isOpening} onClick={openThere}>
-            <ArrowOutIcon />
-          </Button>
-        }
+        actions={<OpenInMenu client={client} sid={sid} path={path} line={line} onFailure={read.setFailure} />}
       >
         <div className="min-h-0 flex-1 overflow-auto py-1 font-mono text-chip">
           <FileBody client={client} path={path} line={line} read={read} />

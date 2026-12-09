@@ -66,6 +66,13 @@ const client = {
       size_bytes: 400,
     }),
   openPath: () => Promise.resolve({ path: "", is_open: true }),
+  fileOpeners: () =>
+    Promise.resolve([
+      { id: "finder", label: "Finder" },
+      { id: "vscode", label: "VS Code" },
+      { id: "zed", label: "Zed" },
+      { id: "terminal", label: "Terminal" },
+    ]),
 } as unknown as GatewayClient;
 
 /** The side panel of open files, and links in an answer. States: code, links. */

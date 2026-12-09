@@ -2,7 +2,13 @@ use super::*;
 use crate::native::index;
 
 impl FileGrant {
-    pub(super) fn open_editor(&self, path: &str) -> FileResult {
+    /// Open `path` in the opener `editor` of this host, or in `VIS_FILE_EDITOR`.
+    pub(super) fn open_editor(
+        &self,
+        path: &str,
+        editor: Option<&str>,
+        line: Option<u64>,
+    ) -> FileResult {
         let path = self.path(path, Access::Read, false)?;
         let (_file, expected) = self.read(&path)?;
         index::accessed(&path);
@@ -10,19 +16,26 @@ impl FileGrant {
             ApiError::new(400, "open-failed", "that file could not be opened")
                 .extra("path", json!(path))
         };
-        // Do not invoke a shell or select an editor supplied by a caller.
-        let editor = std::env::var_os("VIS_FILE_EDITOR")
-            .map(PathBuf::from)
-            .filter(|editor| editor.is_absolute())
-            .ok_or_else(failure)?;
+        // Do not invoke a shell or run a program supplied by a caller.
+        let mut command = match editor {
+            Some(id) => super::openers::command(id, &path, line).ok_or_else(failure)?,
+            None => std::process::Command::new(
+                std::env::var_os("VIS_FILE_EDITOR")
+                    .map(PathBuf::from)
+                    .filter(|editor| editor.is_absolute())
+                    .ok_or_else(failure)?,
+            ),
+        };
+        if editor.is_none() {
+            command.arg(&path);
+        }
         if !self
             .stat(&path, Access::Read)?
             .is_some_and(|stat| same(&stat, &expected))
         {
             return Err(failure());
         }
-        let mut child = std::process::Command::new(editor)
-            .arg(&path)
+        let mut child = command
             .current_dir("/")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())

@@ -6,7 +6,7 @@
  * between the files. A press on an open file moves its tab to the new line.
  */
 
-import { useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import type { GatewayClient } from "../lib/gateway";
 import { fileCommentsPrompt, type FileComment } from "../lib/file-comments";
@@ -14,7 +14,8 @@ import type { OpenFile } from "../lib/open-files";
 import { homeifyPath } from "../lib/path";
 import { fileName, useSessionFile } from "../lib/session-file";
 import { FileBody, type LineComments } from "./FileView";
-import { ArrowOutIcon, FileTypeIcon } from "./icons";
+import { FileTypeIcon } from "./icons";
+import { OpenInMenu } from "./OpenInMenu";
 import { Button, CloseButton } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { cn } from "@/lib/utils";
@@ -39,17 +40,8 @@ function OpenFileView({
   notes: LineComments;
 }) {
   const read = useSessionFile(client, sid, file.path, file.line);
-  const [isOpening, setIsOpening] = useState(false);
   // The home folder shows as `~`, as in the TUI. Copy keeps the full path.
   const [folder, name] = splitPath(homeifyPath(file.path));
-  const openThere = () => {
-    setIsOpening(true);
-    read.setFailure(null);
-    void client
-      .openPath(sid, file.path)
-      .catch((cause: unknown) => read.setFailure((cause as Error).message))
-      .finally(() => setIsOpening(false));
-  };
   return (
     <>
       <div className="flex min-h-8 shrink-0 items-center gap-2 border-b border-edge pl-3 font-mono text-chip mouse:min-h-7">
@@ -69,16 +61,13 @@ function OpenFileView({
           )}
         </p>
         <CopyButton value={file.path} label="Copy path" />
-        <Button
-          variant="band"
-          size="icon"
-          title="Open in editor"
-          aria-label="Open in editor"
-          disabled={isOpening}
-          onClick={openThere}
-        >
-          <ArrowOutIcon />
-        </Button>
+        <OpenInMenu
+          client={client}
+          sid={sid}
+          path={file.path}
+          line={file.line}
+          onFailure={read.setFailure}
+        />
       </div>
       <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-code py-1 font-mono text-chip">
         <FileBody

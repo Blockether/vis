@@ -20,6 +20,7 @@ function gateway(overrides: Record<string, unknown> = {}): GatewayClient {
       size_bytes: 40,
     }),
     openPath: vi.fn().mockResolvedValue({ path: PATH, is_open: true }),
+    fileOpeners: vi.fn().mockResolvedValue([{ id: 'finder', label: 'Finder' }]),
     ...overrides,
   } as unknown as GatewayClient;
 }
@@ -89,7 +90,7 @@ it('offers the editor for a binary file that is not a picture', async () => {
   render(<FilePreview client={client} sid="session-1" path="/tmp/app.zip" onClose={vi.fn()} />);
 
   await waitFor(() => expect(screen.getByText(/No preview for this file type/)).toBeVisible());
-  expect(screen.getByRole('button', { name: 'Open in editor' })).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'Open in Finder' })).toBeVisible();
 });
 
 // Review of #432: a kind from a newer gateway kept an older Companion on "Reading…" forever.
