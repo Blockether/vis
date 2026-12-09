@@ -44,11 +44,9 @@ fn inner(layout: Layout) -> Rect {
 /// navigator's query row as its origin and keeps both boundary columns.
 pub fn browser_modal(state: &BrowserState, area: Rect) -> Modal {
     let mut modal = Modal::new(BROWSER_ID, state.title(), dialogs::Dialog::Custom);
-    let (width, height) = state.host_size(area.width);
     modal.host = HostOptions {
-        content_width: Some(width),
-        content_height: Some(height),
-        extra_rows: browser::HOST_EXTRA_ROWS,
+        content_width: Some(usize::from(area.width.saturating_sub(4))),
+        fill_height: true,
         ..HostOptions::default()
     };
     modal

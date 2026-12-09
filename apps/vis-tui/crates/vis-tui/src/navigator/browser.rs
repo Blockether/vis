@@ -22,7 +22,6 @@ use super::{
     paint::{Paint, draw_field, field_cursor, legible, plain, status_ink},
 };
 
-pub const HOST_EXTRA_ROWS: u16 = 4;
 pub const PAGE_SIZE: usize = 50;
 const SEARCH_PAGE_SIZE: usize = 60;
 
@@ -394,13 +393,6 @@ impl BrowserState {
 
     pub fn selection(&self) -> Option<String> {
         self.rows(true).get(self.index).map(|r| r.id.clone())
-    }
-
-    pub fn host_size(&self, terminal_width: u16) -> (usize, usize) {
-        (
-            usize::from(terminal_width.saturating_sub(4)),
-            (self.rows(false).len() + 3).max(24),
-        )
     }
 
     pub fn title(&self) -> &'static str {

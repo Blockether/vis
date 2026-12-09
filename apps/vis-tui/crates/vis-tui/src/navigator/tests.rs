@@ -288,6 +288,18 @@ fn dialog_buffer(
 }
 
 #[test]
+fn sessions_browser_keeps_one_row_above_and_below_on_resize() {
+    let area = Rect::new(0, 0, 120, 40);
+    let modal = modal::browser_modal(&browser::BrowserState::default(), area);
+    for height in [16, 40, 80] {
+        let area = Rect { height, ..area };
+        let layout = crate::dialogs::measure_dialog(area, modal.host, Default::default());
+        assert_eq!(layout.footprint.y, 1);
+        assert_eq!(layout.footprint.bottom(), height - 1);
+    }
+}
+
+#[test]
 fn browser_and_metrics_dialogs_keep_results_visible() {
     let root = fixture_root();
     for (case, cols, size, expected) in [

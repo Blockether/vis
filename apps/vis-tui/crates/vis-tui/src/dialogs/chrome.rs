@@ -83,7 +83,7 @@ pub struct HostOptions {
     pub chrome: Chrome,
     pub content_width: Option<usize>,
     pub content_height: Option<usize>,
-    pub extra_rows: u16,
+    pub fill_height: bool,
     /// A pane-local band. The anchor row is in physical terminal coordinates.
     pub region: Option<Region>,
     pub close_hover: bool,
@@ -172,7 +172,7 @@ pub fn measure_dialog(area: Rect, opts: HostOptions, metrics: Metrics) -> Layout
             h,
         )
     } else {
-        let (w, h) = golden_size(cols, rows.saturating_add(opts.extra_rows), cw, ch);
+        let (w, h) = golden_size(cols, rows, cw, ch);
         let pos_h = h.min(rows.saturating_sub(11).max(3));
         if opts.chrome == Chrome::Flat {
             (cols.saturating_sub(w) / 2, rows.saturating_sub(h) / 2, w, h)
@@ -184,6 +184,13 @@ pub fn measure_dialog(area: Rect, opts: HostOptions, metrics: Metrics) -> Layout
                 h,
             )
         }
+    };
+    let (top, h) = if opts.fill_height {
+        let margin = u16::from(rows >= 4);
+        let shadow = u16::from(opts.chrome == Chrome::Boxed && rows > 1);
+        (margin, rows.saturating_sub(2 * margin + shadow))
+    } else {
+        (top, h)
     };
     let left = area.x.saturating_add(left);
     let top = area.y.saturating_add(top);
