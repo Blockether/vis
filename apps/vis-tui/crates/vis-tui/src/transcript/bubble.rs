@@ -695,7 +695,17 @@ fn iteration(
         .filter_map(|(_, s)| nonblank(text(s, "thinking")))
         .collect::<Vec<_>>()
         .join("\n\n");
-    if forms.is_empty() && thinking.is_empty() && errors.is_empty() {
+    if forms.is_empty() && errors.is_empty() {
+        // Thinking without code is its own THINKING band, with no digest row above it that
+        // would repeat the label. Mirrors the Companion (`TraceSegment`).
+        if !thinking.is_empty() {
+            rows.extend(super::thinking::rows(
+                &thinking,
+                cols,
+                folds,
+                &format!("{}:{}:thinking", bubble.id, head + 1),
+            ));
+        }
         for &(index, step) in run {
             artifact::recorded_rows(rows, step, cols);
             artifact::files(rows, bubble, step, index, cols, folds);

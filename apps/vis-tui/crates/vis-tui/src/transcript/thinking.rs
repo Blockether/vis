@@ -50,6 +50,12 @@ pub(super) fn rows(text: &str, cols: usize, folds: &Disclosure, node: &str) -> V
                 last.hit(2, cols.saturating_sub(4), Target::Toggle(node.into()));
             }
         }
+    } else {
+        // A short band keeps its label without a disclosure, like the Companion's band.
+        let mut header = Row::band(cols, PAPER);
+        header.push(2, "THINKING", bold(INK));
+        rows.push(header);
+        rows.push(Row::band(cols, PAPER));
     }
     rows.extend(body);
     rows.push(Row::band(cols, PAPER));

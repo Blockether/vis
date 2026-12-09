@@ -15,9 +15,9 @@ wait-text "Send (C-x q 1)" 60000
 tick 654
 keys C-x b z
 tick 1
-# The transcript label follows its two-column gutter; the queue stays in its own row.
-snap queue-labels 11 3 "A THINKING" 32 103 "SSend (C-x q 1)"
+# Thinking without code has no digest row, so the first label goes to the queue control.
+snap queue-labels 12 5 "THINKING" 32 103 "ASend (C-x q 1)"
 keys C-g
-wait-text "▸ THINKING"
+wait-text "THINKING"
 tick 1
 snap queue-labels-cancelled
