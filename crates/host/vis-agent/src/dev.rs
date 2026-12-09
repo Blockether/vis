@@ -229,7 +229,7 @@ fn assemble(ctx: &Ctx, choice: &Choice, build: &Build, commit: &str) -> io::Resu
     // A kept gateway keeps the jail, the runtime packages and the manual of its bundle.
     if let Some(source) = &build.source {
         stage_jail(ctx, source, &bundle);
-        stage_runtimes(ctx, source, &bundle);
+        stage_runtimes(ctx, source, &bundle)?;
         render_manual(ctx, source, &bundle);
     }
     install::replace_executable(&build.engine, &bundle.join(paths::engine_file()))?;
@@ -397,20 +397,20 @@ const RUNTIME_PINS: &str = "runtimes.lock";
 /// Build the runtime packages that the source locks. The bundle copied its
 /// runtimes from the previous bundle, and they can be older than the lock.
 /// When the previous bundle has the same lock, keep its packages. On a
-/// failure the bundle keeps the copied packages.
-fn stage_runtimes(ctx: &Ctx, source: &Path, bundle: &Path) {
+/// failure the update stops before selecting the new bundle.
+fn stage_runtimes(ctx: &Ctx, source: &Path, bundle: &Path) -> io::Result<()> {
     let lock = source.join("contract/engine/runtimes.lock");
     let script = source.join("bin/release");
     let (Ok(pins), true) = (fs::read_to_string(&lock), script.is_file()) else {
-        return;
+        return Ok(());
     };
     let runtimes = bundle.join("runtimes");
     if fs::read_to_string(runtimes.join(RUNTIME_PINS)).is_ok_and(|old| old == pins) {
-        return;
+        return Ok(());
     }
     if cfg!(windows) {
         ctx.warn("the dev build keeps the runtime packages of the previous bundle on Windows");
-        return;
+        return Ok(());
     }
     ctx.say("building the locked runtime packages");
     let home = bundle.join("runtimes.new");
@@ -429,11 +429,7 @@ fn stage_runtimes(ctx: &Ctx, source: &Path, bundle: &Path) {
         fs::rename(&staged, &runtimes)
     });
     let _ = fs::remove_dir_all(&home);
-    if let Err(error) = done {
-        ctx.warn(&format!(
-            "the dev build keeps the runtime packages of the previous bundle: {error}"
-        ));
-    }
+    done
 }
 
 /// Render the manual of this source with the runtime manuals of the bundle.
@@ -596,7 +592,7 @@ echo x >> "$runs"
             layout: crate::paths::Layout::at(dir.join("home")),
             edition: "vis",
         };
-        stage_runtimes(&ctx, &source, &bundle);
+        stage_runtimes(&ctx, &source, &bundle).unwrap();
         let versions = || {
             let mut names: Vec<_> = fs::read_dir(bundle.join("runtimes/demo"))
                 .unwrap()
@@ -611,8 +607,37 @@ echo x >> "$runs"
             "pins 2.0.0\n"
         );
         // The same lock again keeps the packages and builds nothing.
-        stage_runtimes(&ctx, &source, &bundle);
+        stage_runtimes(&ctx, &source, &bundle).unwrap();
         assert_eq!(fs::read_to_string(source.join("bin/runs")).unwrap(), "x\n");
+        assert!(!bundle.join("runtimes.new").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_runtime_build_stops_the_update() {
+        let dir =
+            std::env::temp_dir().join(format!("vis-dev-runtime-failure-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (source, bundle) = (dir.join("source"), dir.join("bundle"));
+        fs::create_dir_all(source.join("contract/engine")).unwrap();
+        fs::create_dir_all(source.join("bin")).unwrap();
+        fs::write(source.join("contract/engine/runtimes.lock"), "new pins\n").unwrap();
+        let release = source.join("bin/release");
+        fs::write(&release, format!("{RELEASE}\nexit 1\n")).unwrap();
+        fs::set_permissions(&release, fs::Permissions::from_mode(0o755)).unwrap();
+        let runtimes = bundle.join("runtimes");
+        fs::create_dir_all(&runtimes).unwrap();
+        fs::write(runtimes.join(RUNTIME_PINS), "old pins\n").unwrap();
+        let ctx = Ctx {
+            env: crate::paths::Env::fixed(&[]),
+            layout: crate::paths::Layout::at(dir.join("home")),
+            edition: "vis",
+        };
+        assert!(stage_runtimes(&ctx, &source, &bundle).is_err());
+        assert_eq!(
+            fs::read_to_string(runtimes.join(RUNTIME_PINS)).unwrap(),
+            "old pins\n"
+        );
         assert!(!bundle.join("runtimes.new").exists());
         let _ = fs::remove_dir_all(&dir);
     }
