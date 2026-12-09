@@ -1016,12 +1016,9 @@ export function SessionStatsPanel({
           <h3 className="border-t border-edge-strong pt-4 text-title font-bold text-white">
             Session totals
           </h3>
-          <p className="mt-1 text-ui text-dialog-hint">
-            Across all calls, including repeated context.
-          </p>
           <dl className="mt-3 grid grid-cols-4 gap-x-3 gap-y-3">
-            <Stat label="Total input" value={compactCount(usage.input_tokens)} />
-            <Stat label="Total output" value={compactCount(usage.output_tokens)} />
+            <Stat label="Input" value={compactCount(usage.input_tokens)} />
+            <Stat label="Output" value={compactCount(usage.output_tokens)} />
             <Stat
               label={usage.subagents || usage.extensions ? 'Session cost' : 'Cost'}
               value={formatUsd(usage.cost_usd)}
@@ -1030,7 +1027,7 @@ export function SessionStatsPanel({
             <Stat label="Turns" value={compactCount(usage.turn_count)} />
             <Stat label="Calls" value={compactCount(usage.iteration_count)} />
             <Stat label="Tools" value={compactCount(usage.tool_call_count)} />
-            <Stat label="Tool failures" value={compactCount(usage.tool_failure_count)} />
+            <Stat label="Failures" value={compactCount(usage.tool_failure_count)} />
           </dl>
           {usage.subagents && (
             <section aria-label="Subagents" className="mt-4 border-t border-edge-strong pt-4">
@@ -1077,7 +1074,7 @@ export function SessionStatsPanel({
             <CacheStat
               label="Cached input"
               value={typeof cacheReadShare === 'number' ? `${cacheReadShare}%` : '—'}
-              explanation="Share of all input served from provider cache"
+              explanation="Input read from cache"
             />
             <CacheStat
               label="Reuse coverage"
@@ -1088,8 +1085,8 @@ export function SessionStatsPanel({
               }
               explanation={
                 typeof reuseSamples === 'number'
-                  ? `${reuseIsEstimated ? 'Estimated share' : 'Share'} of reusable prior input recovered from cache · ${compactCount(reuseSamples)} of ${compactCount(usage.iteration_count)} calls`
-                  : `${reuseIsEstimated ? 'Estimated share' : 'Share'} of reusable prior input recovered from cache`
+                  ? `${reuseIsEstimated ? 'Estimated reuse' : 'Reused'} prior input · ${compactCount(reuseSamples)} of ${compactCount(usage.iteration_count)} calls`
+                  : `${reuseIsEstimated ? 'Estimated reuse' : 'Reused'} prior input`
               }
             />
           </dl>

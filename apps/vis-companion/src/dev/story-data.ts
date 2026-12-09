@@ -743,9 +743,9 @@ export const STORY_SESSION_HEALTH: import('../lib/types').SessionHealthData = {
   budget_used_percent: 69,
   budget_used_ratio: 0.6901,
   budget_remaining_tokens: 61_980,
-  estimated_input_tokens: 138_020,
-  estimate_difference_tokens: 0,
-  estimate_difference_percent: 0,
+  estimated_input_tokens: 132_480,
+  estimate_difference_tokens: -5_540,
+  estimate_difference_percent: -4,
   root_count: 3,
   estimated_root_count: 1,
   call: 23,
@@ -754,7 +754,7 @@ export const STORY_SESSION_HEALTH: import('../lib/types').SessionHealthData = {
     { label: 'Main AGENTS.md', tokens: 3_100, path: '~/vis/AGENTS.md' },
     { label: 'Linked AGENTS.md', tokens: 1_900, path: '~/library/AGENTS.md' },
     { label: 'Tools and skills', tokens: 7_600 },
-    { label: 'Conversation and tool results', tokens: 116_020 },
+    { label: 'Conversation and tool results', tokens: 110_480 },
   ],
   roots: [
     {
