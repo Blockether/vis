@@ -1398,7 +1398,12 @@ async fn run(gw: &Gateway, parent: &SessionFacts, args: Value) -> Result<Value, 
     let tasks = args["tasks"]
         .as_array()
         .filter(|tasks| !tasks.is_empty())
-        .ok_or_else(|| invalid("Invalid subagent run arguments: tasks. No subagent started."))?;
+        .ok_or_else(|| {
+            invalid(
+                "Invalid subagent run arguments: tasks. Give a non-empty list of strings or \
+                 {\"task\": ..., \"role\": \"research|implement|verify\"}. No subagent started.",
+            )
+        })?;
     let owner = &parent.session.id;
     let mut specs = Vec::with_capacity(tasks.len());
     let mut reused = BTreeSet::new();

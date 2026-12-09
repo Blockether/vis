@@ -21,30 +21,90 @@ use vis_guest::{HostArguments, HostResult};
 const TASK: &str = "council:";
 const GOAL: &str = "update_goal";
 const PACKAGE_FOLD: &str = "session.fold_session";
-const CALLS: &[(&str, &[&str])] = &[
-    ("council.run", &["tasks"]),
-    ("council.changed", &[]),
-    ("council.ask", &["question"]),
-    ("council.ask_budget", &["iterations", "reason"]),
-    ("council.ask_files", &["files", "reason"]),
-    ("council.answer", &["session_id", "text"]),
-    ("council.extend", &["session_id", "iterations"]),
-    ("council.grant", &["session_id", "files"]),
-    ("council.deny", &["session_id", "reason"]),
-    ("council.result", &["text", "outcome"]),
-    ("council.record", &["session_id"]),
-    ("council.publish", &["content"]),
-    ("council.read", &[]),
-    ("council.threads", &[]),
-    ("council.get", &["entry_id"]),
-    ("council.members", &[]),
+const CALLS: &[(&str, &[&str], &str)] = &[
+    (
+        "council.run",
+        &["tasks"],
+        "Start child tasks. tasks: a list of strings or {\"task\": ..., \"role\": \"research|implement|verify\", \"title\": ...}. Returns one Task per child; await it for the answer.",
+    ),
+    (
+        "council.changed",
+        &[],
+        "Watch for child questions and requests. Returns a Task; pass the batch cursor as after.",
+    ),
+    (
+        "council.ask",
+        &["question"],
+        "Ask the leader a question and wait for the answer.",
+    ),
+    (
+        "council.ask_budget",
+        &["iterations", "reason"],
+        "Ask the leader for more iterations.",
+    ),
+    (
+        "council.ask_files",
+        &["files", "reason"],
+        "Ask the leader for access to files.",
+    ),
+    (
+        "council.answer",
+        &["session_id", "text"],
+        "Answer the open question of a child.",
+    ),
+    (
+        "council.extend",
+        &["session_id", "iterations"],
+        "Add iterations to the budget of a child.",
+    ),
+    (
+        "council.grant",
+        &["session_id", "files"],
+        "Grant a child access to files.",
+    ),
+    (
+        "council.deny",
+        &["session_id", "reason"],
+        "Refuse the open request of a child.",
+    ),
+    (
+        "council.result",
+        &["text", "outcome"],
+        "Report the result of this child: one line, outcome passed or failed.",
+    ),
+    (
+        "council.record",
+        &["session_id"],
+        "Read the record of a child: status, result and answer.",
+    ),
+    (
+        "council.publish",
+        &["content"],
+        "Publish a message or reply in a Council thread.",
+    ),
+    (
+        "council.read",
+        &[],
+        "Read the messages of the group, or of one thread.",
+    ),
+    ("council.threads", &[], "List the threads of the group."),
+    (
+        "council.get",
+        &["entry_id"],
+        "Read one message with its replies.",
+    ),
+    (
+        "council.members",
+        &[],
+        "List the active sessions of the group.",
+    ),
 ];
 
 fn council_call(name: &str, council: bool, subagents: bool) -> bool {
     match name {
         "council.publish" | "council.read" | "council.threads" | "council.get"
         | "council.members" => council,
-        _ => subagents && CALLS.iter().any(|(call, _)| *call == name),
+        _ => subagents && CALLS.iter().any(|(call, _, _)| *call == name),
     }
 }
 
@@ -88,7 +148,7 @@ pub(super) fn reserved(name: &str) -> bool {
         vis_guest::native::SESSION_ASK_FORM,
     ]
     .iter()
-    .chain(CALLS.iter().map(|(call, _)| call))
+    .chain(CALLS.iter().map(|(call, _, _)| call))
     .any(|call| same_binding(name, call))
         || name.starts_with("session.")
         || name.starts_with("session/")
@@ -169,8 +229,8 @@ impl Bindings {
     pub fn declarations(&self) -> Vec<ToolBinding> {
         CALLS
             .iter()
-            .filter(|(name, _)| council_call(name, self.council, self.subagents))
-            .map(|(name, fields)| (*name, *fields, "Council session service."))
+            .filter(|(name, _, _)| council_call(name, self.council, self.subagents))
+            .map(|(name, fields, summary)| (*name, *fields, *summary))
             .chain(self.subagents.then_some((
                 tasks::DOOR,
                 &["operation", "requests"][..],
@@ -399,8 +459,8 @@ fn task_mode(options: &Value) -> agents::GuestTask {
 fn arguments(name: &str, args: HostArguments) -> Result<Value, ApiError> {
     let positions = CALLS
         .iter()
-        .find(|(call, _)| *call == name)
-        .map_or(&[][..], |(_, keys)| *keys);
+        .find(|(call, _, _)| *call == name)
+        .map_or(&[][..], |(_, keys, _)| *keys);
     let invalid = || ApiError::new(400, "invalid-request", "Invalid Council arguments.");
     if args.args.len() > positions.len() {
         return Err(invalid());
@@ -671,6 +731,18 @@ mod tests {
             ..Default::default()
         };
         let package = bindings.declarations();
+        let run = package
+            .iter()
+            .find(|row| row.tool == "council.run")
+            .unwrap();
+        assert!(
+            run.summary.contains("\"task\"") && run.summary.contains("research|implement|verify")
+        );
+        assert!(
+            package
+                .iter()
+                .all(|row| row.summary != "Council session service.")
+        );
         assert!(
             requested
                 .iter()
