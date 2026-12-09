@@ -225,6 +225,7 @@ fn supervise(
     mut bridge: Option<(Bridge, Input)>,
 ) {
     let started = Instant::now();
+    let mut wait = FIRST_WAIT;
     loop {
         {
             let Ok(mut current) = state.lock() else {
@@ -271,7 +272,21 @@ fn supervise(
         {
             bridge.tick(input.as_mut());
         }
-        thread::sleep(Duration::from_millis(10));
+        thread::sleep(wait);
+        wait = next_wait(wait, bridge.is_some());
+    }
+}
+
+const FIRST_WAIT: Duration = Duration::from_millis(10);
+const LONGEST_WAIT: Duration = Duration::from_millis(250);
+
+/// A terminal bridge moves typed input, so it keeps the short wait. A
+/// process without one is checked less often the longer it runs.
+fn next_wait(wait: Duration, bridged: bool) -> Duration {
+    if bridged {
+        FIRST_WAIT
+    } else {
+        wait.saturating_mul(2).min(LONGEST_WAIT)
     }
 }
 
@@ -534,5 +549,20 @@ impl Drop for NativeProcesses<'_> {
         for entry in std::mem::take(active).into_values() {
             retire(entry);
         }
+    }
+}
+
+#[cfg(test)]
+mod wait_tests {
+    use super::*;
+
+    #[test]
+    fn a_quiet_process_is_checked_less_often() {
+        let mut wait = FIRST_WAIT;
+        for _ in 0..10 {
+            wait = next_wait(wait, false);
+        }
+        assert_eq!(wait, LONGEST_WAIT);
+        assert_eq!(next_wait(wait, true), FIRST_WAIT);
     }
 }
