@@ -103,7 +103,7 @@ describe('session health in metrics', () => {
   it('opens recorded prompt parts and distinguishes filesystem access from loaded guidance', async () => {
     paint();
     expect(screen.getByText('69%')).toBeInTheDocument();
-    expect(screen.getByText('Last measured call · #23')).toBeInTheDocument();
+    expect(screen.queryByText(/Last measured call/)).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /Context breakdown/ }));
     expect(screen.getByText('Main AGENTS.md')).toBeInTheDocument();
     expect(screen.getByText('≈3.1k')).toBeInTheDocument();

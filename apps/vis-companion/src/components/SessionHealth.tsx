@@ -47,14 +47,16 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
   const ink = overBudget ? 'text-err' : reminded ? 'text-warn' : 'text-white';
 
   return (
-    <section aria-label="Session health" className="mb-4 font-mono">
+    <section aria-label="Session health" className="font-mono">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <Text as="h3" variant="section">Session health</Text>
         <span className={`text-ui font-bold ${ink}`}>{state}</span>
       </div>
-      <Text as="p" variant="meta" className="mt-1">
-        {snapshot.stale ? 'Earlier measurement' : 'Last measured call'} · #{snapshot.call}
-      </Text>
+      {snapshot.stale && (
+        <Text as="p" variant="meta" className="mt-1">
+          Earlier measurement · #{snapshot.call}
+        </Text>
+      )}
       <div className="mt-4 flex flex-wrap items-end justify-between gap-2">
         <div>
           <Text as="p" variant="meta">Context / working budget</Text>
@@ -98,7 +100,7 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
         </span>
       </div>
 
-      <div className="mt-4 border-t border-edge-strong py-2.5">
+      <div className="mt-4 border-t border-edge-strong py-1.5">
         {estimatedInput !== undefined ? (
           <>
             <CollapsibleTrigger
