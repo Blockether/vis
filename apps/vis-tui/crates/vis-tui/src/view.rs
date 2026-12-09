@@ -601,7 +601,8 @@ pub fn draw(
         .zip(provider.as_deref())
         .and_then(|(session, provider)| session.provider_limits.get(provider))
         .or_else(|| model_row.and_then(|row| row.get("limits")))
-        .cloned();
+        .cloned()
+        .or_else(|| runtime.last_limits.report(provider.as_deref(), now_ms));
     let supports = |control: &str, fallback| {
         model_row
             .and_then(|row| row["controls"][control].as_bool())
