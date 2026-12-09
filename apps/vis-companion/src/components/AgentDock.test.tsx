@@ -45,7 +45,7 @@ describe('AgentDock', () => {
     expect(line).toHaveAccessibleName(/^team( \d+[hms][\d ms]*)?$/);
     fireEvent.click(line);
     expect(rows()).toHaveLength(1);
-    expect(rows()[0]).toHaveTextContent(/^research#1Read the logsrunning$/);
+    expect(rows()[0]).toHaveTextContent(/^researchA1Read the logsrunning$/);
   });
 });
 
@@ -60,14 +60,14 @@ describe('agentPath', () => {
 
   it('names a child of the leader with its role and its #N', () => {
     expect(agentPath('a2', lead, [base, asking], 'title')).toEqual({ parentId: 'lead', parent: { role: { text: 'leader', ink: 'text-role-leader' } },
-      self: { role: { text: 'implement', ink: 'text-role-implement' }, label: '#2' } });
+      self: { role: { text: 'implement', ink: 'text-role-implement' }, label: 'A2' } });
   });
 
   it('names the parent of a grandchild by its role and name', () => {
     const grandchild: Subagent = { ...base, session_id: 'g1', parent_id: 'a1', team_id: 'a1-turn', title: 'Grep logs' };
     expect(agentPath('g1', { parent_id: 'a1', leader_id: 'lead' }, [base, grandchild], 'title')).toEqual({
       parentId: 'a1',
-      parent: { role: { text: 'research', ink: 'text-role-research' }, label: '#1' },
+      parent: { role: { text: 'research', ink: 'text-role-research' }, label: 'A1' },
       self: { role: { text: 'research', ink: 'text-role-research' }, label: 'Grep logs' },
     });
   });

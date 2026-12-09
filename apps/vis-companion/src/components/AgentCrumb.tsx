@@ -36,7 +36,7 @@ export function PathStep({ step }: { step: AgentStep }) {
  * The header path of subagent session `sid`, like the TUI breadcrumb. A parent that is a known
  * child shows its own role and name; the leader shows as `LEADER`. Before the team rows arrive,
  * the session title names the agent, so the way back is there at once. The team rows of a child
- * session include the child itself, so an untitled child gets its `#N` from its team.
+ * session include the child itself, so an untitled child gets its `AN` from its team.
  */
 export function agentPath(
   sid: string,

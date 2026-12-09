@@ -192,11 +192,38 @@ fn get<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Res
             .ok_or_else(|| not_found("session", &id))?;
         let include = req.query_raw("include");
         let mut payload = soul(g, &s, include.as_deref());
+        agent_context(g, &mut payload).await?;
         if include.as_deref() == Some("resume") {
             payload["resume"]["root"] = json!(s.root);
         }
         Ok(Response::json(200, &payload))
     })
+}
+
+/// A child session names its parent, leader and team, so its header leads back.
+async fn agent_context(g: &Gateway, payload: &mut Value) -> Result<(), ApiError> {
+    let Some(sid) = payload["id"].as_str().map(str::to_owned) else {
+        return Ok(());
+    };
+    let Some(child) = g.services().store.agent_get(sid).await? else {
+        return Ok(());
+    };
+    let agent = &mut payload["agent"];
+    agent["role"] = json!("subagent");
+    for key in [
+        "parent_id",
+        "leader_id",
+        "team_id",
+        "task",
+        "iteration_budget",
+        "iterations_used",
+        "status",
+    ] {
+        if let Some(value) = child.get(key).filter(|v| !v.is_null()) {
+            agent[key] = value.clone();
+        }
+    }
+    Ok(())
 }
 
 fn list_of(value: &Value, message: &'static str) -> Result<Option<Vec<String>>, ApiError> {
@@ -1404,6 +1431,57 @@ fn health_metrics(health: &mut Value) {
 #[cfg(test)]
 mod usage_tests {
     use super::*;
+
+    struct Child;
+    impl crate::store::Store for Child {
+        fn agent_get(&self, id: String) -> crate::store::StoreFuture<'_, Option<Value>> {
+            let row = (id == "child").then(|| {
+                json!({"session_id":"child","parent_id":"lead","leader_id":"lead",
+                       "team_id":"t1","status":"completed","iteration_budget":8,"files":null})
+            });
+            Box::pin(async move { Ok(row) })
+        }
+    }
+
+    fn gateway() -> Gateway {
+        use crate::{
+            Config, Ports,
+            ports::Readiness,
+            services::Services,
+            testing::{CountedIds, InlineSpawner, ManualClock},
+        };
+        use std::rc::Rc;
+        Gateway::with_services(
+            Config::default(),
+            Ports {
+                clock: Rc::new(ManualClock::default()),
+                random: Rc::new(CountedIds::default()),
+                spawner: Rc::new(InlineSpawner),
+            },
+            Readiness::Ready,
+            Services {
+                store: Rc::new(Child),
+                ..Services::default()
+            },
+        )
+    }
+
+    #[test]
+    fn a_child_session_names_its_parent() {
+        let g = gateway();
+        let mut child = json!({"id":"child","agent":{"role":"leader","session_id":"child","leader_id":"child"}});
+        crate::testing::ready(agent_context(&g, &mut child)).unwrap();
+        assert_eq!(child["agent"]["role"], "subagent");
+        assert_eq!(child["agent"]["parent_id"], "lead");
+        assert_eq!(child["agent"]["leader_id"], "lead");
+        assert_eq!(child["agent"]["team_id"], "t1");
+        assert!(child["agent"].get("files").is_none());
+        let mut leader =
+            json!({"id":"lead","agent":{"role":"leader","session_id":"lead","leader_id":"lead"}});
+        crate::testing::ready(agent_context(&g, &mut leader)).unwrap();
+        assert_eq!(leader["agent"]["role"], "leader");
+        assert!(leader["agent"].get("parent_id").is_none());
+    }
 
     #[test]
     fn usage_health_has_roots_and_no_cache_status() {

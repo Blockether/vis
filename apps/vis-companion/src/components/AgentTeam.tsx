@@ -76,11 +76,11 @@ export function spawnOrder(agents: readonly Subagent[]): Subagent[] {
     .map(({ agent }) => agent);
 }
 
-/** The name of an agent for people: its title, else `#N`, its place in the spawn order of its team. */
+/** The name of an agent for people: its title, else `AN`, its place in the spawn order of its team. */
 export function agentLabel(agent: Subagent, agents: readonly Subagent[]): string {
   if (agent.title?.trim()) return agent.title.trim();
   const team = spawnOrder(agents.filter((other) => other.team_id === agent.team_id));
-  return `#${team.findIndex((other) => other.session_id === agent.session_id) + 1}`;
+  return `A${team.findIndex((other) => other.session_id === agent.session_id) + 1}`;
 }
 
 /**
