@@ -4,6 +4,12 @@
 //! The browser sign-in gives an OAuth token. `/v1/exchange` turns that token into a
 //! temporary STS key, and the STS key signs `GenerateCLIAccessToken`. The sign-in
 //! only reads the quota: the API key still runs the models.
+//!
+//! Vis does not need `bailian-cli` installed. It reuses the public OAuth client of
+//! `bailian-cli` 2.21.0: the client ids, endpoints, scope and callback below.
+//! Alibaba can change them without notice. When the sign-in breaks, compare these
+//! constants with a new `bailian-cli` from npm (packages `bailian-cli-core` and
+//! `bailian-cli-commands`). Do the same for the console calls in `alibaba_console.rs`.
 use super::{AccessKey, Site};
 use crate::{
     auth::{Pkce, form, post_form},
