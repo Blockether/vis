@@ -196,6 +196,34 @@ fn capabilities_match_pinned_feature_negotiation() {
 }
 
 #[test]
+fn sdk_exchanges_use_only_catalog_routes() {
+    // A runtime replays these exchanges and refuses a route that the SDK catalog does not name.
+    let read = |path: &str| -> Value {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../contract");
+        serde_json::from_str(&fs::read_to_string(root.join(path)).unwrap()).unwrap()
+    };
+    let catalog = &read("schema/sdk.json")["x-vis-sdk"];
+    let mut routes: Vec<&str> = vec!["GET /healthz"];
+    for operation in catalog["operations"].as_array().unwrap() {
+        for key in ["route", "script_session_route"] {
+            routes.extend(operation[key].as_str());
+        }
+        let related = operation["related_routes"].as_array().into_iter().flatten();
+        routes.extend(related.filter_map(Value::as_str));
+    }
+    let low = catalog["low_level_routes"].as_array().unwrap();
+    routes.extend(low.iter().filter_map(Value::as_str));
+    let exchanges = read("fixtures/sdk-exchanges.json");
+    let missing: Vec<_> = exchanges["exchanges"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .filter(|route| !routes.contains(&route.as_str()))
+        .collect();
+    assert!(missing.is_empty(), "not in the SDK catalog: {missing:?}");
+}
+
+#[test]
 fn openapi_operations_and_validator() {
     let (gateway, _) = open();
     let first = ready(gateway.handle(Request::new("GET", "/openapi.json")));
