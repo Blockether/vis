@@ -599,7 +599,7 @@ fn pending_agent_has_reason_but_no_open_action_and_clock_never_runs_backward() {
     );
     assert_eq!(
         model::breadcrumb("s3", &agents).unwrap().text,
-        "LEADER > VERIFY · #3"
+        "LEADER > VERIFY · A3"
     );
     assert_eq!(
         model::observation_label(false, true, true, &agents),

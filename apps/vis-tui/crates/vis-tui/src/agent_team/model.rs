@@ -152,7 +152,7 @@ impl Agent {
             .as_deref()
             .map(one_line)
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| format!("#{n}"))
+            .unwrap_or_else(|| format!("A{n}"))
     }
     pub fn status_word(&self) -> String {
         status_word(&self.status, self.outcome.as_deref())
