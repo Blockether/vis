@@ -43,10 +43,17 @@ fn cases_frame(name: &str, theme: &Theme) -> Result<Terminal<TestBackend>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let input: Value = read_json(&root.join("fixtures/gallery/inputs/run-cases.json"))?;
     let live = name.ends_with("-live");
-    let steps = input[if live { "live" } else { "settled" }]
+    // The fixture keeps the wire's one-based `position`; the TUI projection counts from zero
+    // (`state/iteration.rs`), as the live app paints it.
+    let mut steps = input[if live { "live" } else { "settled" }]
         .as_array()
         .context("steps")?
         .clone();
+    for step in &mut steps {
+        if let Some(position) = step["position"].as_u64() {
+            step["position"] = position.saturating_sub(1).into();
+        }
+    }
     let mut bubble = Bubble::assistant("cases", if live { "" } else { "Gotowe." });
     if live {
         bubble.status = "running".into();
