@@ -62,6 +62,23 @@ fn recency(session: &Value) -> i64 {
         .unwrap_or_default()
 }
 
+/// The sort key of a row under the gateway's `session_order`, smallest first.
+fn order_key(session: &Value, order: &str) -> (i64, String) {
+    match order {
+        "created" => (
+            millis(&session["created_at"])
+                .unwrap_or_default()
+                .wrapping_neg(),
+            String::new(),
+        ),
+        "name" => {
+            let title = text(session, "title").trim();
+            (i64::from(title.is_empty()), title.to_lowercase())
+        }
+        _ => (recency(session).wrapping_neg(), String::new()),
+    }
+}
+
 fn untitled(session: &Value) -> bool {
     let title = text(session, "title");
     title.trim().is_empty() || title == "Untitled session"
@@ -239,6 +256,8 @@ pub struct BrowserState {
     pub loading: bool,
     pub error: Option<String>,
     pub previews: BTreeMap<String, Result<Value, String>>,
+    /// The `session_order` setting the last page was sorted by.
+    pub order: String,
     preferred_selection: Option<String>,
     generation: u64,
     preview_generation: u64,
@@ -346,8 +365,8 @@ impl BrowserState {
             })
             .collect();
         sessions.sort_by(|a, b| {
-            recency(b)
-                .cmp(&recency(a))
+            order_key(a, &self.order)
+                .cmp(&order_key(b, &self.order))
                 .then_with(|| text(a, "id").cmp(text(b, "id")))
         });
         sessions
@@ -787,6 +806,9 @@ pub fn update(state: &mut BrowserState, msg: BrowserMsg) -> Vec<Effect> {
                 .or_else(|| state.selection());
             match result {
                 Ok(v) => {
+                    if let Some(order) = v["order"].as_str() {
+                        state.order = order.to_owned();
+                    }
                     let mut sessions = v["sessions"].as_array().cloned().unwrap_or_default();
                     // A search started before a move must not undo the accepted placement.
                     for row in &mut sessions {

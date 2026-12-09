@@ -261,6 +261,50 @@ describe('a session list carried by the fleet stream', () => {
     expect(listReads(view.requests)).toBe(read + 2);
   });
 
+  // A phone shows a session over the hidden list. When its run ends, the list reads its
+  // new order then, so it does not move when the person goes back to it.
+  it('reorders a hidden list when a run ends', async () => {
+    const fleet = fleetHub();
+    const recent = listSession({
+      id: 'recent', title: 'Recent', modified_at: new Date(6000).toISOString(),
+    });
+    const older = listSession({
+      id: 'older', title: 'Older', modified_at: new Date(1000).toISOString(),
+    });
+    const rowOrder = () => Array.from(
+      document.querySelectorAll<HTMLElement>('[data-session-id]'),
+      (row) => row.dataset.sessionId,
+    );
+    const view = renderSessionsScreen({
+      machines: [{ sessions: [recent, older] }],
+      subscriptions: fleet.hub as never,
+    });
+    restore = view.restore;
+    fleet.hub.gatewayUrl = view.conns[0]!.url;
+    await settle(200);
+    view.setVisible(false);
+    await settle(200);
+    const read = listReads(view.requests);
+
+    // A live status on a hidden list changes nothing yet.
+    await fleet.emit({
+      type: 'session.status', session_id: 'older', is_live: true, current_turn_id: 't1',
+    });
+    await settle(200);
+    expect(listReads(view.requests)).toBe(read);
+
+    view.setRows(0, [{ ...older, modified_at: new Date(9000).toISOString() }, recent]);
+    await fleet.emit({ type: 'session.status', session_id: 'older', is_live: false });
+    await settle(200);
+    expect(listReads(view.requests)).toBe(read + 1);
+    expect(rowOrder()).toEqual(['older', 'recent']);
+
+    // A changed order setting reads the list too.
+    await fleet.emit({ type: 'settings.changed' });
+    await settle(200);
+    expect(listReads(view.requests)).toBeGreaterThan(read + 1);
+  });
+
   it('updates the input count of an idle leader without a window read', async () => {
     const fleet = fleetHub();
     const view = oneRow(fleet);

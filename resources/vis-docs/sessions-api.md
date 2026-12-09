@@ -593,7 +593,7 @@ def print_events(session, seconds=30):
 
 Call `recent_session_ids()` inside the client context. Pass a saved `Session` to `print_events()`. With `AsyncClient`, call `await aio.Session.list(limit=20, include_empty=True)`.
 
-Pages follow the app's active-session order. `total`, `next_cursor`, and `has_more` use the same filters.
+Pages follow the global `session_order` setting, and each page names it in `order`. `recent` (the default) puts starred sessions first, then drafts and running sessions, then the newest activity. `created` sorts by creation time and `name` by title without case, untitled last; both keep starred sessions first and do not move a row when its session gets a message. `total`, `next_cursor`, and `has_more` use the same filters.
 
 | Parameter | Effect |
 |---|---|

@@ -1138,11 +1138,26 @@ export function SessionsScreen({
     [load],
   );
 
+  // A NEW SESSION ORDER MOVES EVERY ROW: read the window and each project page again.
+  const rereadOrder = useCallback(
+    async (gateway: string) => {
+      const machine = machinesRef.current.find((held) => clientFor(held.conn).base === gateway);
+      if (!machine) return;
+      await loadMachine(machine.conn);
+      const key = machineKey(machine.conn);
+      for (const project of clientFor(machine.conn).projectsOverview()?.projects ?? [])
+        if (project.root) nudgeProject(key, project.root);
+    },
+    [loadMachine, nudgeProject],
+  );
+
   useEffect(() => {
-    // Same rule as the poll above: a lifecycle event cannot move a list nobody is
-    // looking at, and the load on becoming visible answers with the gateway's
-    // canonical order anyway.
-    if (!subscriptions || !isVisible) return;
+    // Same rule as the poll above: a lifecycle event does not repaint a list nobody is
+    // looking at. Two kinds still read the order behind an open session, once each: a
+    // turn that ends moves its row out of the running band, and a setting can change the
+    // order. A phone then shows the new order before the list, so a tap cannot land on a
+    // row that moves under it.
+    if (!subscriptions) return;
     let refreshTimer: number | null = null;
     const readWindow = () => {
       if (refreshTimer !== null) window.clearTimeout(refreshTimer);
@@ -1153,6 +1168,14 @@ export function SessionsScreen({
       fleetStreamingRef.current = streaming;
     });
     const unsubscribe = subscriptions.subscribeFleet((event) => {
+      if (event.type === 'settings.changed') {
+        void rereadOrder(subscriptions.gatewayUrl);
+        return;
+      }
+      if (!isVisible) {
+        if (event.type === 'session.status' && event.is_live === false) readWindow();
+        return;
+      }
       // Ready is sent after the server registered this subscriber. An HTTP open
       // alone can precede registration, and reconnects carry no replay.
       if (event.type === 'stream.ready' || event.type === 'event.elided') {
@@ -1200,7 +1223,16 @@ export function SessionsScreen({
       fleetStreamingRef.current = false;
       if (refreshTimer !== null) window.clearTimeout(refreshTimer);
     };
-  }, [applyFleetFrame, forgetSessions, isVisible, loadMachine, nudgeProject, refreshGateway, subscriptions]);
+  }, [
+    applyFleetFrame,
+    forgetSessions,
+    isVisible,
+    loadMachine,
+    nudgeProject,
+    refreshGateway,
+    rereadOrder,
+    subscriptions,
+  ]);
 
   // A SENT MESSAGE MOVES ITS ROW AT ONCE, also behind the open session. The gateway
   // ranks a session by its newest message as soon as it accepts it, so read the window

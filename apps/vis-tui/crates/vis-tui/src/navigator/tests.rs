@@ -611,6 +611,39 @@ fn recency_ignores_stars_and_last_opened_and_uses_ids_to_break_ties() {
 }
 
 #[test]
+fn browser_sorts_by_the_order_the_gateway_reports() {
+    let sessions = vec![
+        serde_json::json!({"id":"a","title":"zeta","created_at":1000,"modified_at":9000}),
+        serde_json::json!({"id":"b","title":"Alpha","created_at":3000,"modified_at":2000}),
+        serde_json::json!({"id":"c","title":"","turn_count":1,"created_at":2000,"modified_at":5000}),
+    ];
+    for (order, ids) in [
+        ("recent", ["a", "c", "b"]),
+        ("created", ["b", "c", "a"]),
+        ("name", ["b", "a", "c"]),
+    ] {
+        let mut state = browser::BrowserState::seed(sessions.clone(), Vec::new(), BTreeMap::new());
+        let mut effects = browser::update(&mut state, browser::BrowserMsg::Open { active: None });
+        while let Some(effect) = effects.pop() {
+            if let Effect::Query {
+                reply: Reply::BrowserPage { generation },
+                ..
+            } = effect
+            {
+                effects.extend(browser::update(
+                    &mut state,
+                    browser::BrowserMsg::Page {
+                        generation,
+                        result: Ok(serde_json::json!({"sessions": sessions, "order": order})),
+                    },
+                ));
+            }
+        }
+        assert_eq!(state.ids(), ids, "{order}");
+    }
+}
+
+#[test]
 fn export_filename_and_atomic_replace() {
     use transfer::{file_name, import_file, write_export};
     let id = "0f3f2a1e-1111-4222-8333-444455556666";

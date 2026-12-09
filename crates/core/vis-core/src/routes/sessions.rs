@@ -9,6 +9,7 @@ use crate::{
     services::{ApiFuture, PromptOptions},
     store::{
         Archive, ModelPin, NewSession, SessionCreation, SessionFacts, SessionLookup, SessionPatch,
+        SettingOwner,
     },
 };
 use serde_json::{Value, json};
@@ -661,19 +662,79 @@ pub(super) fn ids(req: &Request, name: &str) -> BTreeSet<String> {
         .collect()
 }
 
-fn cursor(input: &str) -> Option<(i64, i64, &str)> {
-    let mut parts = input.splitn(3, ':');
-    Some((
-        parts.next()?.parse().ok()?,
-        parts.next()?.parse().ok()?,
-        parts.next().filter(|s| !s.is_empty())?,
-    ))
+/// The list position of a session: band, key, name, id.
+type Rank<'a> = (i64, i64, String, &'a str);
+
+/// How the `session_order` setting sorts lists. Only `Recent` moves rows when work happens.
+#[derive(Clone, Copy, PartialEq)]
+enum Order {
+    Recent,
+    Created,
+    Name,
 }
 
-fn rank<'a>(g: &Gateway, s: &'a SessionFacts, dirty: &BTreeSet<String>) -> (i64, i64, &'a str) {
+impl Order {
+    /// The setting value, sent with each list so clients sort a cached page the same way.
+    fn name(self) -> &'static str {
+        match self {
+            Order::Recent => "recent",
+            Order::Created => "created",
+            Order::Name => "name",
+        }
+    }
+}
+
+async fn order(g: &Gateway) -> Order {
+    let settings = g.services().store.settings_read(SettingOwner::Global).await;
+    match settings
+        .as_ref()
+        .ok()
+        .and_then(|row| row.get("session_order"))
+        .and_then(Value::as_str)
+    {
+        Some("created") => Order::Created,
+        Some("name") => Order::Name,
+        _ => Order::Recent,
+    }
+}
+
+/// `<band>:<key>:<id>`, and `:<name>` after it when the list sorts by name.
+fn cursor(input: &str) -> Option<Rank<'_>> {
+    let mut parts = input.splitn(4, ':');
+    let band = parts.next()?.parse().ok()?;
+    let key = parts.next()?.parse().ok()?;
+    let id = parts.next().filter(|s| !s.is_empty())?;
+    Some((band, key, parts.next().unwrap_or_default().to_owned(), id))
+}
+
+fn cursor_text((band, key, name, id): &Rank<'_>) -> String {
+    if name.is_empty() {
+        format!("{band}:{key}:{id}")
+    } else {
+        format!("{band}:{key}:{id}:{name}")
+    }
+}
+
+/// Key and name of a session that is not starred.
+fn sort_key(s: &SessionFacts, order: Order) -> (i64, String) {
+    match order {
+        Order::Recent => (s.last_activity_ms.wrapping_neg(), String::new()),
+        Order::Created => (s.session.created_at.wrapping_neg(), String::new()),
+        Order::Name => {
+            let title = s.session.title.as_deref().unwrap_or_default().trim();
+            (i64::from(title.is_empty()), title.to_lowercase())
+        }
+    }
+}
+
+fn rank<'a>(g: &Gateway, s: &'a SessionFacts, dirty: &BTreeSet<String>, order: Order) -> Rank<'a> {
     let id = s.session.id.as_str();
-    let band = if s.session.favorite_rank.is_some() {
-        0
+    if let Some(at) = s.session.favorite_rank {
+        return (0, at, String::new(), id);
+    }
+    // Drafts and running sessions come first only in recency order. Elsewhere they would jump.
+    let band = if order != Order::Recent {
+        3
     } else if dirty.contains(id) {
         1
     } else if g.services().events.working(id) {
@@ -681,13 +742,8 @@ fn rank<'a>(g: &Gateway, s: &'a SessionFacts, dirty: &BTreeSet<String>) -> (i64,
     } else {
         3
     };
-    (
-        band,
-        s.session
-            .favorite_rank
-            .unwrap_or_else(|| s.last_activity_ms.wrapping_neg()),
-        id,
-    )
+    let (key, name) = sort_key(s, order);
+    (band, key, name, id)
 }
 
 fn rows(g: &Gateway, facts: &[&SessionFacts], marks: &BTreeMap<String, i64>) -> Vec<Value> {
@@ -868,7 +924,8 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
                     }
             })
             .collect();
-        candidates.sort_unstable_by_key(|s| rank(g, s, &dirty));
+        let order = order(g).await;
+        candidates.sort_unstable_by_key(|s| rank(g, s, &dirty, order));
         let awaiting: Vec<_> = candidates
             .iter()
             .copied()
@@ -902,17 +959,16 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
         }
         let total = candidates.len();
         if let Some(at) = at {
-            candidates.retain(|s| rank(g, s, &dirty) > at);
+            candidates.retain(|s| rank(g, s, &dirty, order) > at);
         }
         let more = limit.is_some_and(|n| candidates.len() > n as usize);
         if let Some(n) = limit {
             candidates.truncate(n as usize);
         }
         let next = if more {
-            candidates.last().map(|s| {
-                let (band, key, id) = rank(g, s, &dirty);
-                format!("{band}:{key}:{id}")
-            })
+            candidates
+                .last()
+                .map(|s| cursor_text(&rank(g, s, &dirty, order)))
         } else {
             None
         };
@@ -921,7 +977,7 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             .store
             .session_read_marks("local".into())
             .await?;
-        let mut payload = json!({"sessions":rows(g,&candidates,&marks),"awaiting":rows(g,&awaiting,&marks),"root":root,"total":total,"limit":limit,"after":after,"next_cursor":next,"has_more":more});
+        let mut payload = json!({"sessions":rows(g,&candidates,&marks),"awaiting":rows(g,&awaiting,&marks),"root":root,"total":total,"limit":limit,"after":after,"next_cursor":next,"has_more":more,"order":order.name()});
         if aside && after.is_none() {
             payload["grouped"] = json!(rows(g, &shelved, &marks));
             if !unshelved.is_empty() {
@@ -1048,8 +1104,9 @@ fn is_archived(s: &SessionFacts, groups: &BTreeSet<String>) -> bool {
             .is_some_and(|id| groups.contains(id))
 }
 
-fn recent(s: &SessionFacts) -> (i64, i64, &str) {
-    (0, s.last_activity_ms.wrapping_neg(), &s.session.id)
+fn recent(s: &SessionFacts, order: Order) -> Rank<'_> {
+    let (key, name) = sort_key(s, order);
+    (0, key, name, &s.session.id)
 }
 
 fn search<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
@@ -1131,16 +1188,17 @@ fn search<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
                     .is_none_or(|hits| hits.contains_key(&s.session.id))
         });
         let total = candidates.len();
-        if let Some(at) = at {
-            candidates.retain(|s| recent(s) > at);
+        let order = order(g).await;
+        if let Some(at) = &at {
+            candidates.retain(|s| recent(s, order) > *at);
         }
-        candidates.sort_unstable_by_key(|s| recent(s));
+        candidates.sort_unstable_by_key(|s| recent(s, order));
         let more = candidates.len() > limit;
         candidates.truncate(limit);
-        let next = candidates.last().filter(|_| more).map(|s| {
-            let (band, key, id) = recent(s);
-            format!("{band}:{key}:{id}")
-        });
+        let next = candidates
+            .last()
+            .filter(|_| more)
+            .map(|s| cursor_text(&recent(s, order)));
         let marks = g
             .services()
             .store
@@ -1156,7 +1214,7 @@ fn search<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         answer(
             200,
             json!({"query":query,"sessions":listed,
-            "total":total,"limit":limit,"next_cursor":next,"has_more":more}),
+            "total":total,"limit":limit,"next_cursor":next,"has_more":more,"order":order.name()}),
         )
     })
 }
@@ -1200,7 +1258,7 @@ fn bulk_archive<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFutur
                     && ids.as_ref().is_none_or(|ids| ids.contains(&s.session.id))
             })
             .collect();
-        active.sort_unstable_by_key(|s| rank(g, s, &dirty));
+        active.sort_unstable_by_key(|s| rank(g, s, &dirty, Order::Recent));
         let mut working = Vec::new();
         let mut archived = Vec::new();
         for s in active {

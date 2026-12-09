@@ -308,6 +308,22 @@
     "is_settings": false
   },
   {
+    "id": "session_order",
+    "label": "Session order",
+    "description": "How session lists sort. Recent puts the newest message first, so rows move. Created and name keep rows in place.",
+    "group": "session",
+    "scopes": [
+      "global"
+    ],
+    "type": "enum",
+    "default": "recent",
+    "choices": [
+      "recent",
+      "created",
+      "name"
+    ]
+  },
+  {
     "id": "turn_resume_limit",
     "label": "Turn resume limit",
     "description": "Continue a turn in a new gateway until the turn is older than this. An older turn ends as interrupted.",

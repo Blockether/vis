@@ -12232,6 +12232,15 @@
     "session_list": {
       "type": "object",
       "properties": {
+        "order": {
+          "description": "The `session_order` setting that sorted this list.",
+          "type": "string",
+          "enum": [
+            "recent",
+            "created",
+            "name"
+          ]
+        },
         "sessions": {
           "type": "array",
           "items": {
@@ -16316,6 +16325,15 @@
     "session_search": {
       "type": "object",
       "properties": {
+        "order": {
+          "description": "The `session_order` setting that sorted this list.",
+          "type": "string",
+          "enum": [
+            "recent",
+            "created",
+            "name"
+          ]
+        },
         "query": {
           "type": "string"
         },
