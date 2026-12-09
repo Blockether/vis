@@ -333,13 +333,11 @@ describe('deleting a Shift-selected batch of sessions', () => {
     expect(screen.queryByText('Three')).toBeNull();
   });
 
-  it("a selected row's own Delete action deletes the whole selection", async () => {
+  it("the section menu's Delete deletes the whole selection", async () => {
     const view = await selectAll();
-    fireEvent.click(
-      screen
-        .getByRole('group', { name: 'Two actions' })
-        .querySelector("button[aria-label='Delete']")!,
-    );
+    // A selection hides the row verbs; its section menu acts on every selected row.
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for sessions in /Users/dev/project' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
     fireEvent.click(await screen.findByText('Yes, delete'));
     await waitFor(() =>
       expect(deletes(view)).toEqual(['/v1/sessions/b1', '/v1/sessions/b2', '/v1/sessions/b3']),
@@ -359,7 +357,7 @@ describe('deleting a Shift-selected batch of sessions', () => {
 
 // User request: Shift-select several sessions, then the regular Archive archives all of them.
 describe('archiving a Shift-selected batch of sessions', () => {
-  it("a selected row's own Archive action archives the whole selection", async () => {
+  it("the section menu's Archive archives the whole selection", async () => {
     const matchMedia = window.matchMedia;
     vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
       ...matchMedia(query),
@@ -389,8 +387,8 @@ describe('archiving a Shift-selected batch of sessions', () => {
     fireEvent.click(surface('c3'), { shiftKey: true });
     view.requests.length = 0;
 
-    const actions = screen.getByRole('group', { name: 'Two actions' });
-    await userEvent.click(within(actions).getByRole('button', { name: 'Archive' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for sessions in /Users/dev/project' }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Archive' }));
 
     await waitFor(() =>
       expect(

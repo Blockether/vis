@@ -54,6 +54,7 @@ import {
   Pilcrow,
   Rows3,
   SquareChevronRight,
+  SquareDashedMousePointer,
   SquareDot,
   SquareMinus,
   SquarePlus,
@@ -653,6 +654,11 @@ export function CopyIcon({ className }: { className?: string }) {
 /** Hand a picture to the platform share sheet. */
 export function ShareIcon({ className }: { className?: string }) {
   return <Mark icon={Share2} className={className} />;
+}
+
+/** Picking several rows: a dashed selection frame and a pointer, not the tick that accepts. */
+export function SelectIcon({ className }: { className?: string }) {
+  return <Mark icon={SquareDashedMousePointer} className={className} />;
 }
 
 /** DONE. The tick that answers a press — the copy chip's second face. */

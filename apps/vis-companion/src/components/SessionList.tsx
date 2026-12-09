@@ -12,6 +12,7 @@ import {
 import { Alert } from '@/components/ui/alert';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { ItemConfirm } from '@/components/ui/item';
 import { LIST_EDGE } from '@/components/ui/text';
 import { SessionHealth } from './SessionHealth';
@@ -19,6 +20,7 @@ import {
   EditableNameField,
   HeaderActions,
   HeaderTitle,
+  ICON_END,
   LIST_EDGE_END,
   RowDisclosure,
   SectionHeader,
@@ -365,6 +367,7 @@ export const SessionRow = memo(function SessionRow({
   isPreviewed = false,
   seenAnswers,
   isSelected = false,
+  onPick,
   onSelectionClick,
   dragIds,
   isDraggable,
@@ -403,6 +406,8 @@ export const SessionRow = memo(function SessionRow({
   seenAnswers?: number;
   /** Only project lists support Shift-click selection; other rows still open normally. */
   isSelected?: boolean;
+  /** Section select mode replaces the row's actions with a checkbox. */
+  onPick?: (id: string) => void;
   /** Takes the row's id, so one handler serves every row and memoized rows keep it. */
   onSelectionClick?: (id: string, event: MouseEvent<HTMLButtonElement>) => boolean;
   /** The current project's selected rows, in their displayed order. */
@@ -629,6 +634,13 @@ export const SessionRow = memo(function SessionRow({
   // A phone raises no drag events either, so a finger that RESTS on the row picks it
   // up instead (`lib/session-drag`); the row stays behind, dimmed, while it is out.
   const isCarried = useSessionLift(session.id, rowRef, Boolean(isDraggable));
+  const disclosure = (
+    <RowDisclosure
+      isOpen={statsOpen}
+      label={`${statsOpen ? 'Hide' : 'Show'} details for ${title}`}
+      onClick={toggleStats}
+    />
+  );
 
   return (
     <div
@@ -669,7 +681,7 @@ export const SessionRow = memo(function SessionRow({
           label={title}
           isCurrent={isOpen || isPreviewed}
           isSelected={isSelected}
-          actions={[
+          actions={onPick ? [] : [
               {
                 key: 'favorite',
                 label: isStarred ? 'Unstar' : 'Star',
@@ -723,13 +735,17 @@ export const SessionRow = memo(function SessionRow({
               },
           ]}
           trailing={
-            <HeaderActions>
-              <RowDisclosure
-                isOpen={statsOpen}
-                label={`${statsOpen ? 'Hide' : 'Show'} details for ${title}`}
-                onClick={toggleStats}
-              />
-            </HeaderActions>
+            onPick ? (
+              <span className={`flex shrink-0 items-center gap-2 mouse:gap-0.5 ${ICON_END}`}>
+                {disclosure}
+                <Checkbox
+                  variant="icon"
+                  aria-label={`Select ${title}`}
+                  checked={isSelected}
+                  onCheckedChange={() => onPick(session.id)}
+                />
+              </span>
+            ) : <HeaderActions>{disclosure}</HeaderActions>
           }
         >
           {/* Hover changes the title ink; status marks retain their own meaning. */}
@@ -754,7 +770,16 @@ export const SessionRow = memo(function SessionRow({
                 isOpen || !commands.warm ? undefined : () => commands.warm?.(conn, session)
               }
               onSelectionClick={
-                onSelectionClick ? (event) => onSelectionClick(session.id, event) : undefined
+                onPick ? (event) => {
+                    // Modifier clicks keep their meaning: Shift extends a range, Command or
+                    // Control toggles, and Mac Control stays the context-menu gesture.
+                    if ((event.shiftKey || event.metaKey || event.ctrlKey) && onSelectionClick) {
+                      return onSelectionClick(session.id, event);
+                    }
+                    onPick(session.id);
+                    return true;
+                  }
+                  : onSelectionClick ? (event) => onSelectionClick(session.id, event) : undefined
               }
             >
               {/* Narrow lists stack metadata under the title. The container, not the

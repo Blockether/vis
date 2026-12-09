@@ -7,6 +7,7 @@ export const checkboxVariants = cva(
     variants: {
       variant: {
         row: 'w-full px-2.5 py-1',
+        icon: 'w-8 shrink-0 justify-center self-center border-transparent mouse:w-7',
         bare: '-ml-px w-fit max-w-full border-transparent py-1 text-white enabled:hover:text-accent-ink',
       },
       checked: { true: '', false: '' },

@@ -35,6 +35,7 @@ import {
   SectionHeader,
   sessionStatusTone,
 } from '../../components/SessionNavigator';
+import { Checkbox } from '@/components/ui/checkbox';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuNote } from '@/components/ui/dropdown-menu';
 import { MENU_WIDTH, PANEL_SIZES } from '@/components/ui/menu-sizes';
 import { ScopedSettingsDialog } from '../settings/ScopedSettingsDialog';
@@ -44,9 +45,11 @@ import {
   ChevronIcon,
   CopyIcon,
   DotsIcon,
+  FolderPlusIcon,
   NewSessionIcon,
   PaletteIcon,
   PencilIcon,
+  SelectIcon,
   ProjectsIcon,
   SettingsIcon,
   TrashIcon,
@@ -109,10 +112,15 @@ import { cn } from '@/lib/utils';
 const GROUP_DISCLOSURE_CLASS =
   'flex min-w-0 items-center gap-0 py-1.5 pl-3 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white';
 
+// null names the loose Sessions set; group ids name their own bands.
+type SelectionSection = string | null;
+
 /** Where inside the group sheet the reader is standing (`ProjectGroup`). */
 type MenuStep =
   | { kind: 'root' }
   | { kind: 'sessions' }
+  | { kind: 'bulk'; section: SelectionSection }
+  | { kind: 'bulk-move'; section: SelectionSection }
   | { kind: 'new'; from?: 'project' }
   | { kind: 'group'; id: string }
   | { kind: 'delete'; id: string }
@@ -380,6 +388,7 @@ function SetHeader({
   label,
   navigation,
   action,
+  selection,
   isArchived = false,
 }: {
   label: 'Groups' | 'Sessions';
@@ -392,6 +401,7 @@ function SetHeader({
   navigation?: ReactNode;
   /** The menu owned by this set, after its page controls. */
   action?: ReactNode;
+  selection?: SectionSelection;
   /** Whether this set shows its archived entries instead of active ones. */
   isArchived?: boolean;
 }) {
@@ -417,7 +427,10 @@ function SetHeader({
       ref={headerRef}
       className={`sticky top-[var(--project-header-height,3.5rem)] z-5 flex min-h-11 flex-wrap items-center gap-x-2 gap-y-0 border-b border-edge-strong last:border-b-0 pl-4 mouse:static mouse:min-h-8 ${label === 'Groups' ? 'bg-set-groups' : 'border-t bg-set-sessions'}`}
     >
-      <span className="font-mono text-ui font-medium text-white">{label}</span>
+      <span className="flex items-center font-mono text-ui font-medium text-white">
+        {label}
+        {selection && <SelectedCount count={selection.count} />}
+      </span>
       {isArchived && <span className="font-mono text-ui text-white">Archived</span>}
       {/* The set menu follows its own page controls on the trailing edge. The pointer pager
           uses a 24px step beside the menu's 28px button; a 4px gap lines its chevron
@@ -426,9 +439,32 @@ function SetHeader({
         <span className={`ml-auto flex shrink-0 items-center gap-2 self-stretch mouse:gap-1 ${ICON_END}`}>
           {navigation}
           {action}
+          {selection && <SelectAll name={label} selection={selection} />}
         </span>
       )}
     </div>
+  );
+}
+
+type SectionSelection = {
+  count: number;
+  total: number;
+  toggleAll: () => void;
+};
+
+function SelectedCount({ count }: { count: number }) {
+  return <span className="ml-2 shrink-0 whitespace-nowrap font-mono text-chip font-normal text-dialog-hint">{count} selected</span>;
+}
+
+function SelectAll({ name, selection }: { name: string; selection: SectionSelection }) {
+  return (
+    <Checkbox
+      variant="icon"
+      aria-label={`Select all in ${name}`}
+      checked={selection.count === 0 ? false : selection.count === selection.total ? true : 'indeterminate'}
+      disabled={selection.total === 0}
+      onCheckedChange={selection.toggleAll}
+    />
   );
 }
 
@@ -556,6 +592,7 @@ function GroupBand({
   isFirst,
   hasVisibleRows,
   isRenaming,
+  selection,
   onToggle,
   onActions,
   onRename,
@@ -568,6 +605,7 @@ function GroupBand({
   isFirst: boolean;
   hasVisibleRows: boolean;
   isRenaming: boolean;
+  selection?: SectionSelection;
   onToggle: () => void;
   onActions: (anchor: HTMLElement, point?: { x: number; y: number }) => void;
   onRename: (name: string) => Promise<void>;
@@ -627,8 +665,9 @@ function GroupBand({
         </span>
         {!isRenaming && (
           <span className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="min-w-0 flex-1 truncate font-mono text-body font-medium text-white" title={name}>
-              {name}
+            <span className="flex min-w-0 flex-1 items-center">
+              <span className="min-w-0 truncate font-mono text-body font-medium text-white" title={name}>{name}</span>
+              {selection && <SelectedCount count={selection.count} />}
             </span>
             {statuses.length > 0 && (
               <span className={HEADER_COUNTS}>
@@ -659,6 +698,8 @@ function GroupBand({
         >
           <DotsIcon className="size-3.5" />
         </Button>
+        {/* Select all stands in the column of the row checkboxes, after the menu. */}
+        {selection && <SelectAll name={name} selection={selection} />}
       </HeaderActions>
     </div>
   );
@@ -1613,6 +1654,7 @@ export const ProjectGroup = memo(function ProjectGroup({
       const hidden = new Set((filed.byGroup.get(gid) ?? NO_ROWS).map((row) => row.id));
       setSelection((held) => {
         if (!held || held.scope !== selectionScope) return held;
+        if (held.section !== undefined) return held.section === gid ? null : held;
         const remaining = held.ids.filter((id) => !hidden.has(id));
         if (remaining.length === held.ids.length) return held;
         return remaining.length > 0 ? { ...held, ids: remaining } : null;
@@ -1625,6 +1667,8 @@ export const ProjectGroup = memo(function ProjectGroup({
   // A range belongs to what this project actually paints, not to rows on another page
   // or a folded shelf. Keep its anchor even though the first plain click opens a session.
   const listed = searching ? painted : filed.loose;
+  const groupShelf = (id: string) =>
+    shelfRows(nestAgentSessions(filed.byGroup.get(id) ?? NO_ROWS), shelfLimits[id] ?? SHELF_ROWS);
   // Subagent sessions stand under the session that started them, in shift-selection order too.
   const visibleIds = searching
     ? nestAgentSessions(listed).map(({ session }) => session.id)
@@ -1641,10 +1685,21 @@ export const ProjectGroup = memo(function ProjectGroup({
   ]);
   const anchor = useRef<{ id: string; scope: string } | null>(null);
   const clearAnchor = () => { anchor.current = null; };
-  const [selection, setSelection] = useState<{ scope: string; ids: string[] } | null>(null);
+  const [selection, setSelection] = useState<{
+    scope: string;
+    ids: string[];
+    section?: SelectionSection;
+  } | null>(null);
+  const section = selection?.section;
+  const sectionRows = section === null ? nestAgentSessions(listed)
+    : section !== undefined && !searching && bands.some((band) => band.id === section) && isGroupOpen(section)
+      ? groupShelf(section).shown : [];
+  const sectionIds = sectionRows.map(({ session }) => session.id);
   const selectedIds = selection?.scope === selectionScope
-    ? visibleIds.filter((id) => selection.ids.includes(id))
+    ? (section === undefined ? visibleIds : sectionIds).filter((id) => selection.ids.includes(id))
     : [];
+  const selecting = selection?.scope === selectionScope && sectionIds.length > 0 &&
+    (selection.ids.length === 0 || selectedIds.length > 0) ? section : undefined;
   const selectedSet = new Set(selectedIds);
   const latestDeleteSelection = useRef<() => boolean>(() => false);
   // A project selection and a session selection never stand together, so one Delete key
@@ -1653,6 +1708,29 @@ export const ProjectGroup = memo(function ProjectGroup({
   const hasPicks = pickedRoots.length > 0;
   const clearPicks = () => {
     if (picking && picking.roots.length > 0) picking.setRoots([]);
+  };
+
+  const exitSelectMode = () => {
+    setSelection(null);
+    clearAnchor();
+  };
+  const togglePick = (id: string) => {
+    if (selecting === undefined || !sectionIds.includes(id)) return;
+    anchor.current = { id, scope: selectionScope };
+    setSelection((held) => {
+      if (!held || held.scope !== selectionScope || held.section !== selecting) return held;
+      const had = new Set(held.ids);
+      const ids = sectionIds.filter((sid) => sid === id ? !had.has(sid) : had.has(sid));
+      return ids.length > 0 ? { ...held, ids } : null;
+    });
+  };
+  const sectionSelection: SectionSelection | undefined = selecting === undefined ? undefined : {
+    count: selectedIds.length,
+    total: sectionIds.length,
+    toggleAll: () => {
+      if (selectedIds.length > 0) exitSelectMode();
+      else setSelection({ scope: selectionScope, section: selecting, ids: sectionIds });
+    },
   };
 
   // A SEARCH PREVIEWS BEFORE IT OPENS. The pane beside the list shows one row's matching
@@ -1664,51 +1742,57 @@ export const ProjectGroup = memo(function ProjectGroup({
     preview(id);
     return true;
   };
+  // Rows of one selectable section, in the order a range runs.
+  const sectionIdsOf = (target: SelectionSection): string[] =>
+    (target === null ? nestAgentSessions(listed) : groupShelf(target).shown).map(({ session }) => session.id);
+  const sectionOf = (id: string): SelectionSection | undefined => {
+    if (new Set(sectionIdsOf(null)).has(id)) return null;
+    if (searching) return undefined;
+    return bands.find((band) => isGroupOpen(band.id) && new Set(sectionIdsOf(band.id)).has(id))?.id;
+  };
+  // Command (Control off Apple) or Shift on a row starts the same select mode as the
+  // menu, in that row's own group or in the loose sessions.
   const onSelectionClick = (id: string, event: MouseEvent<HTMLButtonElement>): boolean => {
-    if (!hasHardwarePointer()) {
-      anchor.current = { id, scope: selectionScope };
-      setSelection(null);
-      return previews(id);
-    }
     // On Apple hardware Command selects; Control is the row's context-menu gesture.
     const isApple = isIosAppOnMac() || /Mac|iP(ad|hone|od)/.test(navigator.platform || navigator.userAgent);
-    if (isApple && event.ctrlKey) return true;
-    if ((isApple ? event.metaKey : event.ctrlKey) || event.shiftKey) clearPicks();
-    if ((isApple ? event.metaKey : event.ctrlKey) && !event.shiftKey) {
-      event.preventDefault();
+    const isPointer = hasHardwarePointer();
+    if (isPointer && isApple && event.ctrlKey) return true;
+    if (!isPointer || !((isApple ? event.metaKey : event.ctrlKey) || event.shiftKey)) {
       anchor.current = { id, scope: selectionScope };
-      setSelection((held) => {
-        const next = new Set(held?.scope === selectionScope ? held.ids : []);
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
-        const ids = visibleIds.filter((sid) => next.has(sid));
-        return ids.length ? { scope: selectionScope, ids } : null;
-      });
-      return true;
-    }
-    if (!event.shiftKey) {
-      anchor.current = { id, scope: selectionScope };
-      // A pointer click on a selected row can precede a drag. Keep the whole batch
-      // instead of opening the row; keyboard activation and double-click still open it.
-      if (selectedIds.length > 1 && selectedSet.has(id) && event.detail === 1) return true;
-      setSelection(null);
+      if (selecting === undefined) setSelection(null);
       return previews(id);
     }
     event.preventDefault();
-    const start = anchor.current?.scope === selectionScope
-      ? visibleIds.indexOf(anchor.current.id)
-      : -1;
-    const end = visibleIds.indexOf(id);
-    if (end < 0) return true;
-    const from = start < 0 ? end : start;
-    if (start < 0) anchor.current = { id, scope: selectionScope };
-    setSelection({ scope: selectionScope, ids: visibleIds.slice(Math.min(from, end), Math.max(from, end) + 1) });
+    clearPicks();
+    const target = sectionOf(id);
+    if (target === undefined) return true;
+    const ids = sectionIdsOf(target);
+    const inSection = new Set(ids);
+    const held = selection?.scope === selectionScope && selection.section === target
+      ? selection.ids.filter((sid) => inSection.has(sid))
+      : [];
+    let next: string[];
+    if (event.shiftKey) {
+      const start = anchor.current?.scope === selectionScope ? ids.indexOf(anchor.current.id) : -1;
+      const end = ids.indexOf(id);
+      const from = start < 0 ? end : start;
+      if (start < 0) anchor.current = { id, scope: selectionScope };
+      next = ids.slice(Math.min(from, end), Math.max(from, end) + 1);
+    } else {
+      anchor.current = { id, scope: selectionScope };
+      next = held.includes(id) ? held.filter((sid) => sid !== id) : [...held, id];
+    }
+    const picked = new Set(next);
+    setSelection(next.length > 0
+      ? { scope: selectionScope, section: target, ids: ids.filter((sid) => picked.has(sid)) }
+      : null);
     return true;
   };
   // `SessionRow` is memoized, and a closure made per row per render re-rendered every row
   // whenever this list rendered. Rows share one handler for the life of the list, which
   // runs this render's selection through a ref.
   const latestSelectionClick = useRef(onSelectionClick);
+  const latestPick = useRef(togglePick);
   const latestSelectedIds = useRef(selectedIds);
   const latestPainted = useRef(painted);
   const latestBatchDelete = useRef<(ids: string[], target: GatewayConn) => boolean>(() => false);
@@ -1726,10 +1810,14 @@ export const ProjectGroup = memo(function ProjectGroup({
     rowActions.commands.requestDelete(first, target, ids, heights);
     return true;
   };
-  const deleteSelection = (): boolean =>
-    selectedIds.length > 0 && requestBatchDelete(selectedIds, conn);
+  const deleteSelection = (): boolean => {
+    if (selectedIds.length === 0 || !requestBatchDelete(selectedIds, conn)) return false;
+    if (selecting !== undefined) exitSelectMode();
+    return true;
+  };
   useLayoutEffect(() => {
     latestSelectionClick.current = onSelectionClick;
+    latestPick.current = togglePick;
     latestSelectedIds.current = selectedIds;
     latestPainted.current = painted;
     latestDeleteSelection.current = deleteSelection;
@@ -1741,7 +1829,7 @@ export const ProjectGroup = memo(function ProjectGroup({
     clearAnchor();
   }, [hasPicks]);
   useEffect(() => {
-    if (selectedIds.length === 0) return;
+    if (selecting === undefined && selectedIds.length === 0) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -1758,7 +1846,8 @@ export const ProjectGroup = memo(function ProjectGroup({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selectedIds.length]);
+  }, [selecting, selectedIds.length]);
+  const [onRowPick] = useState(() => (id: string) => latestPick.current(id));
   const [onRowSelectionClick] = useState(
     () => (id: string, event: MouseEvent<HTMLButtonElement>) => latestSelectionClick.current(id, event),
   );
@@ -1771,6 +1860,25 @@ export const ProjectGroup = memo(function ProjectGroup({
     point?: { x: number; y: number };
     step: MenuStep;
   } | null>(null);
+  const bulkMenu = menu?.step.kind === 'bulk' || menu?.step.kind === 'bulk-move' ? menu.step : null;
+  const isBulkMenu = bulkMenu !== null;
+  // A section whose rows left (a fold, a page, a search) ends its select mode and its menu.
+  // Both settle in this render, so the stale section never paints.
+  if (section !== undefined && selecting === undefined) setSelection(null);
+  if (bulkMenu && bulkMenu.section !== selecting) setMenu(null);
+  const startSelectMode = (target: SelectionSection) => {
+    clearPicks();
+    clearAnchor();
+    if (target !== null && !isGroupOpen(target)) foldGroup(target, true);
+    setSelection({ scope: selectionScope, section: target, ids: [] });
+    setMenu(null);
+  };
+  const runBulk = (act: (ids: string[]) => void) => {
+    if (selecting === undefined || selectedIds.length === 0) return;
+    exitSelectMode();
+    setMenu(null);
+    act(selectedIds);
+  };
   const [typed, setTyped] = useState('');
   const [failure, setFailure] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
@@ -1787,7 +1895,7 @@ export const ProjectGroup = memo(function ProjectGroup({
     setMenu((held) => (held ? { ...held, step } : held));
   };
   // ESCAPE BELONGS TO THE OPEN MENU. The key closes the menu before a listener under it
-  // reads it, such as the one that clears the selected rows. A running action keeps its menu.
+  // reads it. A bulk menu and its select mode close together.
   const isMenuOpen = menu !== null;
   useEffect(() => {
     if (!isMenuOpen || isBusy) return;
@@ -1796,10 +1904,11 @@ export const ProjectGroup = memo(function ProjectGroup({
       event.preventDefault();
       event.stopPropagation();
       setMenu(null);
+      if (isBulkMenu) setSelection(null);
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [isMenuOpen, isBusy]);
+  }, [isMenuOpen, isBusy, isBulkMenu]);
   // A refused action stays in its sheet. A name collision and a busy member are
   // different 409s: archiving the whole shelf must explain why it stayed put.
   const attempt = async (act: () => Promise<unknown>, next: MenuStep | 'close') => {
@@ -1995,12 +2104,12 @@ export const ProjectGroup = memo(function ProjectGroup({
   // A row's own Archive inside a held selection puts every selected session away. The
   // other rows go first; a refusal keeps the clicked row, its note and the refused rows.
   const putAway = rowActions.commands.archive;
-  const archiveSelected = putAway ? async (session: Session, rowConn: GatewayConn, away: boolean) => {
-    const one = async (session: Session, rowConn: GatewayConn, away: boolean) => {
-      const moved = await putAway(session, rowConn, away);
-      setRefiled((held) => new Map(held).set(moved.id, moved));
-      return moved;
-    };
+  const putAwaySession = putAway ? async (session: Session, rowConn: GatewayConn, away: boolean) => {
+    const moved = await putAway(session, rowConn, away);
+    setRefiled((held) => new Map(held).set(moved.id, moved));
+    return moved;
+  } : undefined;
+  const archiveSelected = putAwaySession ? async (session: Session, rowConn: GatewayConn, away: boolean) => {
     const held = latestSelectedIds.current;
     const others = held.length > 1 && held.includes(session.id)
       ? latestPainted.current.filter(
@@ -2013,7 +2122,7 @@ export const ProjectGroup = memo(function ProjectGroup({
       let failed = 0;
       for (const row of others) {
         try {
-          await one(row, rowConn, away);
+          await putAwaySession(row, rowConn, away);
         } catch {
           failed += 1;
         }
@@ -2022,7 +2131,7 @@ export const ProjectGroup = memo(function ProjectGroup({
         const verb = away ? 'archived' : 'unarchived';
         throw new Error(`${failed} of ${others.length + 1} sessions could not be ${verb}.`);
       }
-      return await one(session, rowConn, away);
+      return await putAwaySession(session, rowConn, away);
     })().finally(() => {
       setGroupsRead((read) => read + 1);
     });
@@ -2057,6 +2166,16 @@ export const ProjectGroup = memo(function ProjectGroup({
   // same filing verb as the row's `Move to...` action.
   const [dropFailure, setDropFailure] = useState<string | null>(null);
   const dropping = useRef(false);
+  const archiveBulk = async (ids: string[]) => {
+    if (!putAwaySession) return;
+    const chosen = new Set(ids);
+    const rows = painted.filter((row) => chosen.has(row.id) && !sessionIsArchived(row));
+    setDropFailure(null);
+    const results = await Promise.allSettled(rows.map((row) => putAwaySession(row, conn, true)));
+    const failed = results.filter((result) => result.status === 'rejected').length;
+    if (rows.length > 0) setGroupsRead((read) => read + 1);
+    if (failed > 0) setDropFailure(`${failed} of ${rows.length} sessions could not be archived. Try again.`);
+  };
   const dropSessions = async (ids: string[], gid: string | null) => {
     if (dropping.current) return;
     const known = new Map(painted.map((session) => [session.id, session]));
@@ -2083,6 +2202,12 @@ export const ProjectGroup = memo(function ProjectGroup({
       // Keep a successful visible move selected. A partial failure keeps only the
       // failed rows for retry; a closed destination cannot display moved rows.
       const targetOpen = gid === null || isGroupOpen(gid);
+      // A whole move keeps its rows selected in the section they moved to.
+      if (completed.size > 0 && failed === 0 && targetOpen) {
+        setSelection((held) =>
+          held && held.scope === selectionScope && held.section !== undefined ? { ...held, section: gid } : held,
+        );
+      }
       if (completed.size > 0 && (failed > 0 || !targetOpen)) {
         setSelection((held) => {
           if (!held || held.scope !== selectionScope) return held;
@@ -2207,6 +2332,7 @@ export const ProjectGroup = memo(function ProjectGroup({
         }
       : null;
     const isMoving = moveMenu?.id === session.id;
+    const isPicking = selecting !== undefined && sectionIds.includes(session.id);
     return (
       <Fragment key={session.id}>
         <SessionRow
@@ -2222,9 +2348,10 @@ export const ProjectGroup = memo(function ProjectGroup({
           isOpen={openRow !== null && openRow === sessionRowKey(conn, session.id)}
           seenAnswers={readFloors?.get(sessionRowKey(conn, session.id))}
           isSelected={selectedSet.has(session.id)}
+          onPick={isPicking ? onRowPick : undefined}
           onSelectionClick={onRowSelectionClick}
           dragIds={selectedSet.has(session.id) ? selectedIds : undefined}
-          isDraggable={!isMoving && (session.group_id ? !isGroupRevealing : !isSessionRevealing)}
+          isDraggable={(!isPicking || hasHardwarePointer()) && !isMoving && (session.group_id ? !isGroupRevealing : !isSessionRevealing)}
         />
         {isMoving && moveMenu && (
           <DropdownMenu open onOpenChange={() => {
@@ -2554,8 +2681,11 @@ export const ProjectGroup = memo(function ProjectGroup({
                         isFirst={index === 0}
                         hasVisibleRows={isBandOpen && held.length > 0}
                         isRenaming={renamingGroupId === band.id}
+                        selection={selecting === band.id ? sectionSelection : undefined}
                         onToggle={() => foldGroup(band.id, !isBandOpen)}
-                        onActions={(anchor, point) => openMenu(anchor, { kind: 'group', id: band.id }, point)}
+                        onActions={(anchor, point) => openMenu(anchor, selecting === band.id
+                          ? { kind: 'bulk', section: band.id }
+                          : { kind: 'group', id: band.id }, point)}
                         onRename={async (name) => {
                           const changed = await getClient(conn).updateSessionGroup(band.id, { name });
                           setGroups((current) =>
@@ -2566,7 +2696,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                         onCancelRename={() => setRenamingGroupId(null)}
                       />
                       <CollapsibleContent open={isBandOpen}>{() => {
-                        const shelf = shelfRows(nestAgentSessions(held), shelfLimits[band.id] ?? SHELF_ROWS);
+                        const shelf = groupShelf(band.id);
                         // The rows the gateway kept back are hidden as well.
                         const hidden = shelf.hidden + (filed.rest.get(band.id)?.sessions ?? 0);
                         return (<>
@@ -2606,6 +2736,7 @@ export const ProjectGroup = memo(function ProjectGroup({
               {/* A band files into itself; this area takes a session back out. */}
               <SetHeader
                 label="Sessions"
+                selection={selecting === null ? sectionSelection : undefined}
                 isArchived={isSessionRevealing}
                 navigation={pager}
                 action={
@@ -2614,8 +2745,10 @@ export const ProjectGroup = memo(function ProjectGroup({
                     aria-label={`Actions for sessions in ${root}`}
                     variant="ghost"
                     aria-haspopup="dialog"
-                    aria-expanded={menu?.step.kind === 'sessions'}
-                    onClick={(event) => openMenu(event.currentTarget, { kind: 'sessions' })}
+                    aria-expanded={menu?.step.kind === 'sessions' || bulkMenu?.section === null}
+                    onClick={(event) => openMenu(event.currentTarget, selecting === null
+                      ? { kind: 'bulk', section: null }
+                      : { kind: 'sessions' })}
                   >
                     <DotsIcon className="size-3.5" />
                   </Button>
@@ -2636,7 +2769,8 @@ export const ProjectGroup = memo(function ProjectGroup({
         <DropdownMenu open onOpenChange={() => setMenu(null)}>
         <DropdownMenuContent
           label={
-            menu.step.kind === 'project' || menu.step.kind === 'drop-project'
+            bulkMenu ? (bulkMenu.section === null ? 'Sessions' : bands.find((band) => band.id === bulkMenu.section)?.name ?? 'Group')
+            : menu.step.kind === 'project' || menu.step.kind === 'drop-project'
               ? project
               : `${
                   menu.step.kind === 'sessions' ||
@@ -2650,6 +2784,57 @@ export const ProjectGroup = memo(function ProjectGroup({
         >
           {(() => {
             const step = menu.step;
+            if (step.kind === 'bulk' || step.kind === 'bulk-move') {
+              if (step.section !== selecting) return null;
+              const choices = bands.filter((band) => band.id !== step.section);
+              const hasSelection = selectedIds.length > 0;
+              if (step.kind === 'bulk-move') return (
+                <>
+                  <DropdownMenuItem title="Back" variant="back" onSelect={() => goTo({ kind: 'bulk', section: step.section })} />
+                  {choices.map((band) => (
+                    <DropdownMenuItem
+                      key={band.id}
+                      title={band.name}
+                      icon={<Swatch color={band.color} />}
+                      disabled={!hasSelection}
+                      onSelect={() => runBulk((ids) => void dropSessions(ids, band.id))}
+                    />
+                  ))}
+                </>
+              );
+              return (
+                <>
+                  <DropdownMenuItem
+                    title="Move to group…"
+                    icon={<FolderPlusIcon className="size-3.5" />}
+                    isNavigation
+                    disabled={!hasSelection || choices.length === 0}
+                    onSelect={() => goTo({ kind: 'bulk-move', section: step.section })}
+                  />
+                  {step.section !== null && (
+                    <DropdownMenuItem
+                      title="Ungroup"
+                      icon={<ProjectsIcon className="size-3.5" />}
+                      disabled={!hasSelection}
+                      onSelect={() => runBulk((ids) => void dropSessions(ids, null))}
+                    />
+                  )}
+                  <DropdownMenuItem
+                    title="Archive"
+                    icon={<ArchiveIcon className="size-3.5" />}
+                    disabled={!hasSelection || !putAwaySession || !painted.some((row) => selectedSet.has(row.id) && !sessionIsArchived(row))}
+                    onSelect={() => runBulk((ids) => void archiveBulk(ids))}
+                  />
+                  <DropdownMenuItem
+                    title="Delete"
+                    icon={<TrashIcon className="size-3.5" />}
+                    variant="destructive"
+                    disabled={!hasSelection}
+                    onSelect={() => runBulk((ids) => requestBatchDelete(ids, conn))}
+                  />
+                </>
+              );
+            }
             // Each set opens its own actions; group rows keep their own verbs.
             if (step.kind === 'root')
               return (
@@ -2684,6 +2869,12 @@ export const ProjectGroup = memo(function ProjectGroup({
                       setMenu(null);
                       void onNewSession(conn, root);
                     }}
+                  />
+                  <DropdownMenuItem
+                    title="Select sessions"
+                    icon={<SelectIcon className="size-3.5" />}
+                    disabled={listed.length === 0}
+                    onSelect={() => startSelectMode(null)}
                   />
                   <DropdownMenuItem
                     title="Import snapshot"
@@ -2960,6 +3151,12 @@ export const ProjectGroup = memo(function ProjectGroup({
                     }}
                   />
                 )}
+                <DropdownMenuItem
+                  title="Select sessions"
+                  icon={<SelectIcon className="size-3.5" />}
+                  disabled={!filed.byGroup.get(band.id)?.length}
+                  onSelect={() => startSelectMode(band.id)}
+                />
                 {!bandArchived && (
                   <DropdownMenuItem
                     title="Import snapshot"

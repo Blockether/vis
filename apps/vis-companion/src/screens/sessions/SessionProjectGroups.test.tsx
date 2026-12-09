@@ -135,9 +135,11 @@ function mount(
   needle = '',
   rows: Session[] = ROWS,
   actions?: ProjectActions,
+  archive?: (session: Session) => Promise<Session>,
 ) {
   const started: ProjectCreation = creation ?? { state: null, start: vi.fn(async () => {}), importSnapshot: vi.fn() };
   const open = vi.fn();
+  const requestDelete = vi.fn();
   // The rows this MACHINE is holding — its own window of the fleet. A poll that lands
   // hands the project a new one (`hold`), which is how a row arrives carrying an answer
   // it did not have a moment ago.
@@ -162,7 +164,8 @@ function mount(
           commands: {
             open,
             rename: vi.fn(async () => {}),
-            requestDelete: vi.fn(),
+            requestDelete,
+            archive,
             toggleStar: vi.fn(),
           },
           deletion: {
@@ -188,6 +191,7 @@ function mount(
     client,
     creation: started,
     open,
+    requestDelete,
     user: userEvent.setup(),
     /** The next poll landed: this machine now holds these rows. */
     hold: (held: Session[]) => view.rerender(project(held)),
@@ -1034,56 +1038,172 @@ describe('ProjectGroup groups', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
-  it('selects a visible range across groups on Shift-click without opening another session', async () => {
+  describe('section select mode', () => {
+    const groupActions = 'Actions for Wallet work';
+    const sessionsActions = `Actions for sessions in ${ROOT}`;
+    const checkbox = (row: Session) => screen.getByRole('checkbox', { name: `Select ${row.title}` });
+    const selectAll = (name = 'Wallet work') => screen.getByRole('checkbox', { name: `Select all in ${name}` });
+    const openActions = async (label: string) => {
+      fireEvent.click(await screen.findByRole('button', { name: label }));
+      return within(await screen.findByRole('dialog'));
+    };
+    const enter = async (label = groupActions) => {
+      const menu = await openActions(label);
+      fireEvent.click(menu.getByRole('button', { name: 'Select sessions' }));
+    };
+
+    it('lets touch pick only the group rows, preserving the details button', async () => {
+      const { open } = mount();
+      await enter();
+      expect(await screen.findByText('0 selected')).toBeVisible();
+      expect(screen.getAllByRole('checkbox')).toHaveLength(3);
+      const row = surface(ROWS[0].id).closest('[data-session-row]')!;
+      expect(row.querySelector('[data-swipe-track]')).toBeNull();
+      expect(within(row as HTMLElement).queryByRole('button', { name: /actions/i })).toBeNull();
+      expect(surface(LOOSE.id).closest('[data-swipe-track]')).not.toBeNull();
+
+      const details = screen.getByRole('button', { name: `Show details for ${ROWS[0].title}` });
+      fireEvent.click(details);
+      expect(details).toHaveAttribute('aria-expanded', 'true');
+      expect(checkbox(ROWS[0])).not.toBeChecked();
+      fireEvent.click(surface(ROWS[0].id));
+      expect(checkbox(ROWS[0])).toBeChecked();
+      expect(row).toHaveClass('bg-accent/15');
+      expect(selectAll()).toHaveAttribute('aria-checked', 'mixed');
+      expect(open).not.toHaveBeenCalled();
+      fireEvent.click(surface(LOOSE.id));
+      expect(open).toHaveBeenCalledExactlyOnceWith(conn, LOOSE.id);
+      fireEvent.click(checkbox(ROWS[0]));
+      expect(screen.queryByRole('checkbox')).toBeNull();
+    });
+
+    it('selects all, clears either a full or partial selection, and exits', async () => {
+      mount();
+      await enter();
+      const header = selectAll();
+      expect(header).not.toBeChecked();
+      // Select all stands after the menu, in the column of the row checkboxes.
+      expect(header.compareDocumentPosition(screen.getByRole('button', { name: groupActions })))
+        .toBe(Node.DOCUMENT_POSITION_PRECEDING);
+      fireEvent.click(header);
+      expect(header).toBeChecked();
+      for (const row of ROWS.slice(0, 2)) expect(checkbox(row)).toBeChecked();
+      expect(screen.getByText('2 selected')).toBeVisible();
+      fireEvent.click(header);
+      expect(screen.queryByRole('checkbox')).toBeNull();
+
+      await enter();
+      fireEvent.click(checkbox(ROWS[1]));
+      expect(selectAll()).toBePartiallyChecked();
+      fireEvent.click(selectAll());
+      expect(screen.queryByRole('checkbox')).toBeNull();
+    });
+
+    it('disables empty bulk actions and exits on Escape or fold', async () => {
+      mount();
+      await enter();
+      const menu = await openActions(groupActions);
+      for (const name of ['Move to group…', 'Ungroup', 'Archive', 'Delete']) {
+        expect(menu.getByRole('button', { name })).toBeDisabled();
+      }
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.queryByRole('checkbox')).toBeNull();
+
+      await enter();
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(screen.queryByRole('checkbox')).toBeNull();
+      await enter();
+      fireEvent.click(checkbox(ROWS[0]));
+      fireEvent.click(screen.getByRole('button', { name: 'Collapse Wallet work' }));
+      await band('Wallet work');
+      expect(screen.queryByRole('checkbox')).toBeNull();
+    });
+
+    it('switches modes to the Sessions set and moves only its selected rows', async () => {
+      const { client } = mount();
+      await enter();
+      fireEvent.click(checkbox(ROWS[0]));
+      await enter(sessionsActions);
+      expect(screen.queryByRole('checkbox', { name: `Select ${ROWS[0].title}` })).toBeNull();
+      expect(selectAll('Sessions')).not.toBeChecked();
+      fireEvent.click(selectAll('Sessions'));
+      const menu = await openActions(sessionsActions);
+      expect(menu.queryByRole('button', { name: 'Ungroup' })).toBeNull();
+      fireEvent.click(menu.getByRole('button', { name: 'Move to group…' }));
+      fireEvent.click(menu.getByRole('button', { name: 'Wallet work' }));
+      await waitFor(() => expect(client.assignSessionGroup).toHaveBeenCalledTimes(ROWS.length - 2));
+      for (const row of ROWS.slice(2)) expect(client.assignSessionGroup).toHaveBeenCalledWith(row.id, WALLET);
+      expect(screen.queryByRole('checkbox')).toBeNull();
+    });
+
+    it('ungroups the selected rows', async () => {
+      const { client } = mount();
+      await enter();
+      fireEvent.click(selectAll());
+      const menu = await openActions(groupActions);
+      fireEvent.click(menu.getByRole('button', { name: 'Ungroup' }));
+      await waitFor(() => expect(client.assignSessionGroup).toHaveBeenCalledTimes(2));
+      for (const row of ROWS.slice(0, 2)) expect(client.assignSessionGroup).toHaveBeenCalledWith(row.id, null);
+      expect(screen.queryByRole('checkbox')).toBeNull();
+    });
+
+    it('archives the selected rows', async () => {
+      const archive = vi.fn(async (row: Session) => ({ ...row, archived_at: PUT_AWAY }));
+      mount(undefined, undefined, '', ROWS, undefined, archive);
+      await enter();
+      fireEvent.click(checkbox(ROWS[0]));
+      const menu = await openActions(groupActions);
+      fireEvent.click(menu.getByRole('button', { name: 'Archive' }));
+      expect(archive).toHaveBeenCalledExactlyOnceWith(ROWS[0], conn, true);
+      expect(screen.queryByRole('checkbox')).toBeNull();
+      await waitFor(() => expect(surface(ROWS[0].id)).toBeNull());
+    });
+
+    it('requests one batch delete confirmation and exits', async () => {
+      const { requestDelete } = mount();
+      await enter();
+      fireEvent.click(selectAll());
+      const menu = await openActions(groupActions);
+      fireEvent.click(menu.getByRole('button', { name: 'Delete' }));
+      expect(requestDelete).toHaveBeenCalledExactlyOnceWith(ROWS[0], conn,
+        [ROWS[0].id, ROWS[1].id], { [ROWS[0].id]: 0, [ROWS[1].id]: 0 });
+      expect(screen.queryByRole('checkbox')).toBeNull();
+    });
+  });
+
+  it('starts select mode in the row\'s own section on Shift-click', async () => {
     finePointer();
     const { open } = mount();
     await band('Wallet work');
-    fireEvent.click(surface(ROWS[0].id));
-    expect(open).toHaveBeenCalledTimes(1);
-    fireEvent.click(surface(ROWS[3].id), { shiftKey: true });
-    expect(open).toHaveBeenCalledTimes(1);
-    for (const session of ROWS) {
-      expect(surface(session.id)).toHaveAttribute('aria-pressed', 'true');
-    }
-    fireEvent.click(surface(ROWS[1].id), { shiftKey: true });
-    expect(surface(ROWS[0].id)).toHaveAttribute('aria-pressed', 'true');
-    expect(surface(ROWS[1].id)).toHaveAttribute('aria-pressed', 'true');
-    expect(surface(ROWS[2].id)).toHaveAttribute('aria-pressed', 'false');
+    const pressed = () => ROWS.map((row) => surface(row.id).getAttribute('aria-pressed'));
     fireEvent.click(surface(ROWS[2].id));
-    expect(open).toHaveBeenCalledTimes(2);
-    for (const session of ROWS) expect(surface(session.id)).toHaveAttribute('aria-pressed', 'false');
+    expect(open).toHaveBeenCalledTimes(1);
     fireEvent.click(surface(ROWS[3].id), { shiftKey: true });
-    expect(surface(ROWS[2].id)).toHaveAttribute('aria-pressed', 'true');
-    expect(surface(ROWS[3].id)).toHaveAttribute('aria-pressed', 'true');
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(pressed()).toEqual(['false', 'false', 'true', 'true']);
+    expect(screen.getByText('2 selected')).toBeVisible();
+    expect(screen.getByRole('checkbox', { name: `Select ${ROWS[2].title}` })).toBeChecked();
+    expect(screen.queryByRole('checkbox', { name: `Select ${ROWS[0].title}` })).toBeNull();
+    // A range never leaves its section: Shift in another group starts there.
+    fireEvent.click(surface(ROWS[0].id), { shiftKey: true });
+    expect(pressed()).toEqual(['true', 'false', 'false', 'false']);
+    expect(open).toHaveBeenCalledTimes(1);
     fireEvent.keyDown(window, { key: 'Escape' });
-    for (const session of ROWS) expect(surface(session.id)).not.toHaveAttribute('aria-pressed', 'true');
+    expect(pressed()).toEqual(['false', 'false', 'false', 'false']);
+    expect(screen.queryByRole('checkbox')).toBeNull();
   });
 
-  it('keeps the batch selected when pressing a selected row to begin dragging', async () => {
+  it('drags the whole selection from any selected row', async () => {
     finePointer();
-    const { open, user } = mount();
+    const { open } = mount();
     await band('Wallet work');
-    fireEvent.click(surface(ROWS[0].id));
+    fireEvent.click(surface(ROWS[2].id));
     fireEvent.click(surface(ROWS[3].id), { shiftKey: true });
-    const picked = surface(ROWS[2].id);
-    fireEvent.pointerDown(picked, { button: 0, pointerType: 'mouse' });
-    for (const row of ROWS) expect(surface(row.id)).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(picked, { detail: 1 });
-    for (const row of ROWS) expect(surface(row.id)).toHaveAttribute('aria-pressed', 'true');
-    expect(open).toHaveBeenCalledTimes(1);
     const carrier = dragCarrier();
     fireEvent.dragStart(strip(document.body, ROWS[2].id), { dataTransfer: carrier });
-    expect(carrier.getData('application/vnd.vis.sessions+json')).toBe(JSON.stringify(ROWS.map((row) => row.id)));
-    fireEvent.click(picked, { detail: 2 });
-    expect(open).toHaveBeenCalledTimes(2);
-    for (const row of ROWS) expect(surface(row.id)).toHaveAttribute('aria-pressed', 'false');
-
-    fireEvent.click(surface(ROWS[0].id));
-    fireEvent.click(surface(ROWS[3].id), { shiftKey: true });
-    picked.focus();
-    await user.keyboard('{Enter}');
-    expect(open).toHaveBeenCalledTimes(4);
-    for (const row of ROWS) expect(surface(row.id)).toHaveAttribute('aria-pressed', 'false');
+    expect(carrier.getData('application/vnd.vis.sessions+json')).toBe(JSON.stringify([ROWS[2].id, ROWS[3].id]));
+    expect(open).toHaveBeenCalledTimes(1);
   });
 
   it('keeps a touch-style Shift-click as a normal open, not a multi-selection', async () => {
@@ -1100,24 +1220,21 @@ describe('ProjectGroup groups', () => {
     vi.spyOn(window.navigator, 'platform', 'get').mockReturnValue('MacIntel');
     const { open } = mount();
     await band('Wallet work');
-    fireEvent.click(surface(ROWS[0].id));
-    fireEvent.click(surface(ROWS[3].id), { shiftKey: true });
-    fireEvent.click(surface(ROWS[1].id), { metaKey: true });
-    expect(ROWS.map((row) => surface(row.id).getAttribute('aria-pressed'))).toEqual([
-      'true', 'false', 'true', 'true',
-    ]);
-    fireEvent.click(surface(ROWS[1].id), { metaKey: true });
+    const pressed = () => ROWS.map((row) => surface(row.id).getAttribute('aria-pressed'));
     fireEvent.click(surface(ROWS[3].id), { metaKey: true });
-    expect(ROWS.map((row) => surface(row.id).getAttribute('aria-pressed'))).toEqual([
-      'true', 'true', 'true', 'false',
-    ]);
-    fireEvent.click(surface(ROWS[1].id), { shiftKey: true });
-    expect(ROWS.map((row) => surface(row.id).getAttribute('aria-pressed'))).toEqual([
-      'false', 'true', 'true', 'true',
-    ]);
-    expect(open).toHaveBeenCalledTimes(1);
+    expect(pressed()).toEqual(['false', 'false', 'false', 'true']);
+    expect(screen.getByText('1 selected')).toBeVisible();
+    fireEvent.click(surface(ROWS[2].id), { metaKey: true });
+    fireEvent.click(surface(ROWS[3].id), { metaKey: true });
+    expect(pressed()).toEqual(['false', 'false', 'true', 'false']);
+    // The last toggled row anchors the range.
+    fireEvent.click(surface(ROWS[2].id), { shiftKey: true });
+    expect(pressed()).toEqual(['false', 'false', 'true', 'true']);
+    fireEvent.click(surface(ROWS[0].id), { metaKey: true });
+    expect(pressed()).toEqual(['true', 'false', 'false', 'false']);
+    expect(open).not.toHaveBeenCalled();
     fireEvent.keyDown(window, { key: 'Escape' });
-    for (const row of ROWS) expect(surface(row.id)).toHaveAttribute('aria-pressed', 'false');
+    expect(pressed()).toEqual(['false', 'false', 'false', 'false']);
   });
 
   it('keeps Mac Control-click for the row context menu without opening or changing selection', async () => {
@@ -1126,39 +1243,36 @@ describe('ProjectGroup groups', () => {
     const { open } = mount();
     await band('Wallet work');
     fireEvent.click(surface(ROWS[0].id), { metaKey: true });
-    fireEvent.click(surface(ROWS[1].id), { ctrlKey: true });
+    fireEvent.click(surface(ROWS[2].id), { ctrlKey: true });
     expect(open).not.toHaveBeenCalled();
     expect(surface(ROWS[0].id)).toHaveAttribute('aria-pressed', 'true');
-    expect(surface(ROWS[1].id)).toHaveAttribute('aria-pressed', 'false');
-    fireEvent.contextMenu(surface(ROWS[1].id), { ctrlKey: true, clientX: 50, clientY: 50 });
-    expect(await screen.findByRole('dialog', { name: `${ROWS[1].title} actions` })).toBeInTheDocument();
+    expect(surface(ROWS[2].id)).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.contextMenu(surface(ROWS[2].id), { ctrlKey: true, clientX: 50, clientY: 50 });
+    expect(await screen.findByRole('dialog', { name: `${ROWS[2].title} actions` })).toBeInTheDocument();
   });
 
   it.each(['Win32', 'Linux x86_64'])(
-    'toggles with Control on %s, including a disconnected drag set, but not Command',
+    'toggles with Control on %s and drags the toggled set, but not Command',
     async (platform) => {
       finePointer();
       vi.spyOn(window.navigator, 'platform', 'get').mockReturnValue(platform);
       const { client, open } = mount();
       const wallet = await band('Wallet work');
-      fireEvent.click(surface(ROWS[0].id), { ctrlKey: true });
-      fireEvent.click(surface(ROWS[2].id), { ctrlKey: true });
       fireEvent.click(surface(ROWS[3].id), { ctrlKey: true });
       fireEvent.click(surface(ROWS[2].id), { ctrlKey: true });
       const carrier = dragCarrier();
       fireEvent.dragStart(strip(document.body, ROWS[3].id), { dataTransfer: carrier });
       expect(carrier.getData('application/vnd.vis.sessions+json')).toBe(
-        JSON.stringify([ROWS[0].id, ROWS[3].id]),
+        JSON.stringify([ROWS[2].id, ROWS[3].id]),
       );
       const picture = carrier.setDragImage.mock.calls[0][0] as HTMLElement;
       expect(picture).toHaveTextContent('2 sessions');
-      expect(picture).toHaveTextContent(ROWS[0].title!);
-      expect(picture).toHaveTextContent(ROWS[3].title!);
-      expect(picture).not.toHaveTextContent(ROWS[2].title!);
       fireEvent.drop(wallet, { dataTransfer: carrier });
-      await waitFor(() => expect(client.assignSessionGroup).toHaveBeenCalledTimes(1));
-      expect(client.assignSessionGroup).toHaveBeenCalledWith(ROWS[3].id, WALLET);
+      await waitFor(() => expect(client.assignSessionGroup).toHaveBeenCalledTimes(2));
+      expect(client.assignSessionGroup).toHaveBeenNthCalledWith(1, ROWS[2].id, WALLET);
+      expect(client.assignSessionGroup).toHaveBeenNthCalledWith(2, ROWS[3].id, WALLET);
       expect(open).not.toHaveBeenCalled();
+      fireEvent.keyDown(window, { key: 'Escape' });
       fireEvent.click(surface(ROWS[1].id), { metaKey: true });
       expect(open).toHaveBeenCalledTimes(1);
       for (const row of ROWS) expect(surface(row.id)).toHaveAttribute('aria-pressed', 'false');
@@ -1200,24 +1314,19 @@ describe('ProjectGroup groups', () => {
     for (const row of ROWS) expect(surface(row.id)).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('keeps visible selection when a group folds, without restoring hidden rows', async () => {
+  it('drops a group selection when the group folds', async () => {
     finePointer();
     const { user } = mount();
     const wallet = await band('Wallet work');
     fireEvent.click(surface(ROWS[0].id));
-    fireEvent.click(surface(ROWS[3].id), { shiftKey: true });
+    fireEvent.click(surface(ROWS[1].id), { shiftKey: true });
+    expect(surface(ROWS[1].id)).toHaveAttribute('aria-pressed', 'true');
     await user.click(within(wallet).getByRole('button', { name: 'Collapse Wallet work' }));
     expect(surface(ROWS[0].id)).toBeNull();
-    expect(surface(ROWS[2].id)).toHaveAttribute('aria-pressed', 'true');
-    expect(surface(ROWS[3].id)).toHaveAttribute('aria-pressed', 'true');
     await user.click(within(wallet).getByRole('button', { name: 'Expand Wallet work' }));
     expect(surface(ROWS[0].id)).toHaveAttribute('aria-pressed', 'false');
     expect(surface(ROWS[1].id)).toHaveAttribute('aria-pressed', 'false');
-    expect(surface(ROWS[2].id)).toHaveAttribute('aria-pressed', 'true');
-    expect(surface(ROWS[3].id)).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(surface(ROWS[3].id), { shiftKey: true });
-    expect(surface(ROWS[2].id)).toHaveAttribute('aria-pressed', 'false');
-    expect(surface(ROWS[3].id)).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('checkbox')).toBeNull();
   });
 
   it('keeps a loose selection while clicking an unrelated group header', async () => {
@@ -1234,31 +1343,27 @@ describe('ProjectGroup groups', () => {
     expect(open).toHaveBeenCalledTimes(1);
   });
 
-  it('drags a selected range with every row visible and files only rows outside the target group', async () => {
+  it('drags a selected range into a group and keeps it selected there', async () => {
     finePointer();
     const { client } = mount();
     const wallet = await band('Wallet work');
-    fireEvent.click(surface(ROWS[0].id));
+    fireEvent.click(surface(ROWS[2].id));
     fireEvent.click(surface(ROWS[3].id), { shiftKey: true });
     const carrier = dragCarrier();
     fireEvent.dragStart(strip(document.body, ROWS[3].id), { dataTransfer: carrier });
     expect(carrier.setData).toHaveBeenCalledWith(
-      'application/vnd.vis.sessions+json', JSON.stringify(ROWS.map((row) => row.id)),
+      'application/vnd.vis.sessions+json', JSON.stringify([ROWS[2].id, ROWS[3].id]),
     );
     expect(carrier.getData('text/plain')).toBe(ROWS[3].id);
     const picture = carrier.setDragImage.mock.calls[0][0] as HTMLElement;
-    expect(picture).toHaveTextContent('4 sessions');
-    expect(picture.querySelectorAll('[data-row-surface]')).toHaveLength(ROWS.length);
-    for (const item of ROWS) expect(picture).toHaveTextContent(item.title!);
+    expect(picture).toHaveTextContent('2 sessions');
     fireEvent.drop(wallet, { dataTransfer: carrier });
     await waitFor(() => expect(client.assignSessionGroup).toHaveBeenCalledTimes(2));
     expect(client.assignSessionGroup).toHaveBeenNthCalledWith(1, ROWS[2].id, WALLET);
     expect(client.assignSessionGroup).toHaveBeenNthCalledWith(2, ROWS[3].id, WALLET);
     await waitFor(() => expect(wallet.querySelectorAll('[data-session-row]')).toHaveLength(4));
-    for (const item of ROWS) expect(surface(item.id)).toHaveAttribute('aria-pressed', 'true');
-    const next = dragCarrier();
-    fireEvent.dragStart(strip(document.body, ROWS[0].id), { dataTransfer: next });
-    expect(next.getData('application/vnd.vis.sessions+json')).toBe(JSON.stringify(ROWS.map((row) => row.id)));
+    expect(ROWS.map((row) => surface(row.id).getAttribute('aria-pressed'))).toEqual(['false', 'false', 'true', 'true']);
+    expect(screen.getByText('2 selected')).toBeVisible();
   });
 
   it('ungroups a selected batch but drags an unselected row alone', async () => {

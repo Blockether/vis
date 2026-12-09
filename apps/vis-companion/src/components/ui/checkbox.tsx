@@ -3,11 +3,11 @@ import { Slottable } from '@radix-ui/react-slot';
 import type { VariantProps } from 'class-variance-authority';
 import { forwardRef, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
-import { CheckIcon } from '../icons';
+import { CheckIcon, MinusIcon } from '../icons';
 import { checkboxVariants } from './checkbox-variants';
 
 type CheckboxProps = Omit<ComponentPropsWithoutRef<typeof CheckboxPrimitive.Root>, 'checked' | 'defaultChecked' | 'onCheckedChange'> & {
-  checked: boolean;
+  checked: boolean | 'indeterminate';
   onCheckedChange?: (checked: boolean) => void;
   variant?: NonNullable<VariantProps<typeof checkboxVariants>['variant']>;
 };
@@ -27,10 +27,12 @@ export const Checkbox = forwardRef<HTMLButtonElement, CheckboxProps>(function Ch
             checked ? 'border-accent bg-accent text-accent-foreground' : 'border-field-edge bg-transparent text-transparent',
           )}
         >
-          <CheckIcon className={cn('size-3 transition-transform duration-150 motion-reduce:transition-none', checked ? 'scale-100' : 'scale-75')} />
+          {checked === 'indeterminate' ? <MinusIcon className="size-3" /> : (
+            <CheckIcon className={cn('size-3 transition-transform duration-150 motion-reduce:transition-none', checked ? 'scale-100' : 'scale-75')} />
+          )}
         </CheckboxPrimitive.Indicator>
       </span>
-      <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{label}</span>
+      {label != null && <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{label}</span>}
     </span>
   );
 
@@ -40,7 +42,7 @@ export const Checkbox = forwardRef<HTMLButtonElement, CheckboxProps>(function Ch
       asChild={asChild}
       data-slot="checkbox"
       checked={checked}
-      className={cn(checkboxVariants({ variant, checked }), className)}
+      className={cn(checkboxVariants({ variant, checked: checked !== false }), className)}
       {...props}
       onKeyDown={(event) => {
         onKeyDown?.(event);
