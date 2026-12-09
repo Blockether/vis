@@ -50,7 +50,8 @@ pub(crate) fn listing(listings: &[Listing]) -> Value {
 #[cfg_attr(not(feature = "native"), allow(dead_code))]
 pub(crate) fn shell(snapshot: &Value) -> Value {
     let command = snapshot["command"].as_str().unwrap_or_default().trim();
-    let head = command.lines().next().unwrap_or("bash");
+    let verb = crate::shell::powershell::VERB;
+    let head = command.lines().next().unwrap_or(verb);
     let exit = snapshot["exit"].as_i64();
     let out = snapshot["out"].as_str().unwrap_or_default();
     let mut lines: Vec<Value> = out
@@ -69,14 +70,14 @@ pub(crate) fn shell(snapshot: &Value) -> Value {
         .and_then(Value::as_array)
         .is_none_or(Vec::is_empty)
     {
-        put(&mut terminal, "command", json!(["bash"]));
+        put(&mut terminal, "command", json!([verb]));
     }
     if omitted > 0 {
         put(&mut terminal, "omitted_lines", json!(omitted));
     }
     let mut presentation = json!({"headline": clean(head), "summary": "", "content": [terminal]});
-    let mut row = quiet("bash", "external", "Ran", command);
-    put(&mut row, "presenter", json!("bash"));
+    let mut row = quiet(verb, "external", "Ran", command);
+    put(&mut row, "presenter", json!("shell"));
     if let Some(exit) = exit {
         if let Some(terminal) = presentation
             .get_mut("content")
@@ -85,17 +86,10 @@ pub(crate) fn shell(snapshot: &Value) -> Value {
         {
             put(terminal, "exit", json!(exit));
         }
-        put(
-            &mut presentation,
-            "verdict",
-            json!(if exit == 0 { "passed" } else { "failed" }),
-        );
-        if exit != 0 {
-            // A failed command is a failed call: the digest counts it with the others.
-            put(&mut row, "state", json!("failed"));
-            if let Some(last) = out.lines().rev().find(|l| !l.trim().is_empty()) {
-                put(&mut presentation, "outcome", json!(clean(last)));
-            }
+        // A nonzero exit is not a failed call: `rg` with no match or `test -f` exit 1 on
+        // purpose. The terminal shows the code; the row gets no failure mark.
+        if exit == 0 {
+            put(&mut presentation, "verdict", json!("passed"));
         }
     }
     if let Some(ms) = snapshot["duration_ms"].as_u64() {
@@ -230,15 +224,15 @@ mod tests {
         assert_eq!(row["fallback"]["object"], "Raw execution | raw_execution");
     }
 
-    // User report: a failed `git push` did not count as failed in the digest.
+    // User report: `rg` with no match (exit 1) showed a failed mark and "1 failed".
     #[test]
-    fn a_command_that_exits_nonzero_is_a_failed_row() {
-        let row = shell(
-            &json!({"command": "git push", "exit": 1, "out": "error: rejected\n", "id": "job-1"}),
-        );
-        assert_eq!(row["state"], "failed");
-        assert_eq!(row["presentation"]["verdict"], "failed");
-        assert_eq!(row["presentation"]["outcome"], "error: rejected");
+    fn a_command_that_exits_nonzero_is_no_failed_row() {
+        let row = shell(&json!({"command": "rg -n nope src", "exit": 1, "out": "", "id": "job-1"}));
+        assert_eq!(row["state"], "succeeded");
+        assert!(row["presentation"].get("verdict").is_none());
+        assert!(row["presentation"].get("outcome").is_none());
+        assert_eq!(row["presentation"]["content"][0]["exit"], 1);
+        assert_eq!(projection(vec![row]).unwrap()["counts"]["failed"], 0);
         let passed = shell(&json!({"command": "git status", "exit": 0, "out": ""}));
         assert_eq!(
             (
