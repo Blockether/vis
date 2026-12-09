@@ -23,6 +23,17 @@ pub(in super::super) struct WorkerLaunch {
     pub session: String,
     pub namespace: Namespace,
     pub services: Arc<dyn HostCalls>,
+    /// The shared process of the session, when the jail is off.
+    pub shared: Option<Shared>,
+}
+
+/// A loose extension that binds as a lane of the session's shared process.
+/// Each restart takes a new lane name: a process does not reuse one.
+pub(in super::super) struct Shared {
+    pub pool: Rc<pool::Pool>,
+    pub resources: PathBuf,
+    pub owner: String,
+    pub lanes: Cell<u32>,
 }
 
 struct Live {
@@ -136,6 +147,33 @@ impl WorkerLaunch {
             _proxy: proxy.clone(),
             shells,
         });
+        #[cfg(unix)]
+        if let Some(shared) = &self.shared
+            && let Some((wire, hello)) = self
+                .lane(shared, &access, proxy.as_deref(), services.clone())
+                .await?
+        {
+            // An older runtime refuses a loose lane: give it its own worker.
+            match wire.bind(self.bind.clone()).await {
+                Err(error) if error.code == "unsupported" => wire.abort(),
+                bound => {
+                    let bound = bound.map_err(fault_io)?;
+                    check_bind(&Value::Object(self.bind.declaration.clone()), &bound)?;
+                    if let Some(proxy) = proxy {
+                        proxy.bind();
+                    }
+                    return Ok((
+                        Live {
+                            wire: Rc::new(wire),
+                            approval_id: access.approval_id.clone(),
+                            _files: files,
+                        },
+                        hello,
+                        bound,
+                    ));
+                }
+            }
+        }
         let launcher = Arc::new(Launch {
             jail,
             access: Some(access.clone()),
@@ -177,6 +215,51 @@ impl WorkerLaunch {
             hello,
             bound,
         ))
+    }
+}
+
+#[cfg(unix)]
+impl WorkerLaunch {
+    /// Reserve a new lane in the shared process. The lane gets what the
+    /// launch of its own worker would set: scratch, approved environment,
+    /// reviewed programs and proxy.
+    async fn lane(
+        &self,
+        shared: &Shared,
+        access: &Access,
+        proxy: Option<&Proxy>,
+        services: Arc<Services>,
+    ) -> io::Result<Option<(vis_guest::native::SharedPackage, Capabilities)>> {
+        let run = text(&self.run)?.to_owned();
+        let mut environment = access.environment().clone();
+        environment.insert("TMPDIR".into(), run.clone());
+        environment.insert("VIS_HOME".into(), run);
+        environment.insert(
+            "VIS_EXTENSION_EXECUTABLES".into(),
+            json!(access.approved_programs()).to_string(),
+        );
+        if let Some(proxy) = proxy {
+            environment.extend(proxy.environment());
+        }
+        let lane = shared.lanes.get();
+        shared.lanes.set(lane.saturating_add(1));
+        let owner = pool::Owner {
+            runtime: self.runtime.clone(),
+            resources: &shared.resources,
+            user: &self.user,
+            home: Some(&self.home),
+            hello_limits: &self.hello_limits,
+        };
+        shared
+            .pool
+            .lane(
+                owner,
+                format!("{}#{lane}", shared.owner),
+                services,
+                self.namespace.clone(),
+                environment,
+            )
+            .await
     }
 }
 

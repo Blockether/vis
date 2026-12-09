@@ -155,7 +155,7 @@ impl RuntimeWorker for SharedPackage {
             reason = "a shared package accepts only its own bind, call, cancel and stop"
         )]
         match &mut op {
-            Operation::Bind(bind) if bind.origin.is_none() => {
+            Operation::Bind(bind) => {
                 bind.package = Some(self.name.clone());
                 bind.environment = Some(self.environment.clone());
             }

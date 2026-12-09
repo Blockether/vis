@@ -1397,6 +1397,25 @@ fn start_pooled<'a>(
     Box::pin(async move {
         let mut prepared = prepare(&runtime, user, snapshot, host, options)?;
         let (peer, hello, bound) = if let Some((home, identity)) = prepared.loose_review.take() {
+            #[cfg(unix)]
+            let shared = match pool {
+                Some(pool)
+                    if matches!(
+                        jail_mode(&home, prepared.relay_root.as_deref(), prepared.sources).await,
+                        JailMode::Off
+                    ) =>
+                {
+                    Some(loose::managed::Shared {
+                        pool,
+                        resources: resources.to_owned(),
+                        owner: prepared.owner.clone(),
+                        lanes: std::cell::Cell::new(1),
+                    })
+                }
+                _ => None,
+            };
+            #[cfg(not(unix))]
+            let shared = None;
             let (peer, hello, bound) = loose::managed::WorkerLaunch {
                 runtime,
                 home,
@@ -1413,6 +1432,7 @@ fn start_pooled<'a>(
                 session: host.session.clone(),
                 namespace: prepared.namespace.clone(),
                 services: prepared.services.clone(),
+                shared,
             }
             .start()
             .await?;
@@ -1438,7 +1458,7 @@ async fn installed_worker(
         None => JailMode::Bare,
     };
     #[cfg(unix)]
-    if let Some(pool) = pool.filter(|_| matches!(mode, JailMode::Off) && !prepared.discovered)
+    if let Some(pool) = pool.filter(|_| matches!(mode, JailMode::Off))
         && let Some(worker) = pool.package(runtime.clone(), resources, prepared).await?
     {
         return Ok(worker);

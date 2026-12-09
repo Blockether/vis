@@ -51,10 +51,10 @@ def proof():
     }
 }
 
-async fn inspect(worker: &Extensions, owner: &str) -> Value {
+async fn inspect(worker: &Extensions, tool: &str) -> Value {
     worker
         .call(
-            &format!("{owner}/proof"),
+            tool,
             HostArguments {
                 session: None,
                 args: vec![],
@@ -88,6 +88,47 @@ async fn installed_packages_keep_their_own_state_in_shared_and_dedicated_workers
     prove(runtime, &resources, true, false).await;
 }
 
+/// A loose file of the project, as `gamma`.
+async fn loose(home: &Path, runtime: &Arc<Package>, resources: &Path) -> Snapshot {
+    let staged = PathBuf::from(env::var_os("VIS_UPSYNC_RUNTIME_HOME").unwrap());
+    if !home.join("runtimes").exists() {
+        std::os::unix::fs::symlink(staged.join("runtimes"), home.join("runtimes")).unwrap();
+    }
+    let root = home.join("work");
+    let directory = root.join(".vis/extensions");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(
+        directory.join("gamma.py"),
+        r#"import os
+from blockether.vis import Extension
+ext = Extension("gamma", description="Inspect this worker.")
+
+def proof() -> list:
+    """Inspect this worker."""
+    return [
+        os.getpid(),
+        os.environ["VIS_HOME"],
+        os.environ["TMPDIR"],
+        os.environ.get("VIS_EXTENSION_EXECUTABLES"),
+    ]
+
+ext.expose(proof, name="proof")
+"#,
+    )
+    .unwrap();
+    let (_, user) = crate::host::runtime::host_roots(home).unwrap();
+    let (mut rows, failed) = loose::pick(home, &user, Some(&root), SOURCES, runtime, resources)
+        .await
+        .unwrap();
+    assert_eq!((rows.len(), failed.len()), (1, 0), "{failed:?}");
+    rows.pop().unwrap()
+}
+
+const SOURCES: ConfigSources = ConfigSources {
+    global: true,
+    project: true,
+};
+
 async fn prove(runtime: Arc<Package>, resources: &Path, jailed: bool, shared: bool) {
     let home = Scratch(
         env::temp_dir()
@@ -114,6 +155,7 @@ async fn prove(runtime: Arc<Package>, resources: &Path, jailed: bool, shared: bo
     let snapshots = vec![
         snapshot(&home.0, "alpha", id, tool.clone()),
         snapshot(&home.0, "beta", id, BTreeMap::new()),
+        loose(&home.0, &runtime, resources).await,
     ];
     let pool = Rc::new(pool::Pool::new(&snapshots));
     let starts = snapshots
@@ -127,7 +169,7 @@ async fn prove(runtime: Arc<Package>, resources: &Path, jailed: bool, shared: bo
                 &host,
                 StartOptions {
                     specs: vec![],
-                    sources: ConfigSources::default(),
+                    sources: SOURCES,
                     nested: None,
                     automation_input: None,
                     activity: None,
@@ -143,8 +185,19 @@ async fn prove(runtime: Arc<Package>, resources: &Path, jailed: bool, shared: bo
     });
     let first = workers.next().unwrap();
     let second = workers.next().unwrap();
-    let (alpha, beta) = tokio::join!(inspect(&first, "alpha"), inspect(&second, "beta"));
+    let third = workers.next().unwrap();
+    let (alpha, beta, gamma) = tokio::join!(
+        inspect(&first, "alpha/proof"),
+        inspect(&second, "beta/proof"),
+        inspect(&third, "proof")
+    );
     assert_eq!(alpha[0] == beta[0], shared, "{alpha}, {beta}");
+    // A loose file joins the same process when the jail is off.
+    assert_eq!(alpha[0] == gamma[0], shared, "{alpha}, {gamma}");
+    // The loose lane keeps its own scratch and an empty set of reviewed programs.
+    assert_eq!(gamma[1], gamma[2], "{gamma}");
+    assert_ne!(gamma[2], alpha[2], "{gamma}");
+    assert_eq!(gamma[3], json!("{}"), "{gamma}");
     for (name, value) in [("alpha", &alpha), ("beta", &beta)] {
         assert!(Path::new(value[1].as_str().unwrap()).ends_with(name));
         assert_eq!(Path::new(value[2].as_str().unwrap()), home.0.join(name));
@@ -152,5 +205,5 @@ async fn prove(runtime: Arc<Package>, resources: &Path, jailed: bool, shared: bo
     assert_eq!(alpha[3], json!(json!(tool).to_string()), "{alpha}");
     assert_eq!(beta[3], Value::Null, "{beta}");
     drop(first);
-    assert_eq!(inspect(&second, "beta").await, beta);
+    assert_eq!(inspect(&second, "beta/proof").await, beta);
 }

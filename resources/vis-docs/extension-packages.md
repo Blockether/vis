@@ -97,7 +97,7 @@ Each session gets its project's tools, providers, environment, and toggles, wher
 Python uses the package environment or declared uv project. PEP 723 wheels and shared sync use
 `~/.vis/python/packages` across projects on that gateway.
 
-On Unix, with the jail off, the installed extensions of one session share one runtime process. They must use the same runtime, and the runtime must support package sharing. Their grants can differ: with the jail off they do not change the process. Each package keeps its own state, temporary directory and `VIS_EXTENSION_EXECUTABLES`. Jailed extensions and reviewed loose files run in separate processes.
+On Unix, with the jail off, the extensions of one session share one runtime process: installed packages and loose files. They must use the same runtime, and the runtime must support package sharing. Their grants can differ: with the jail off they do not change the process. Each extension keeps its own state, temporary directory and `VIS_EXTENSION_EXECUTABLES`. A loose file keeps its access review, its approved environment and its proxy. An older runtime that cannot share a loose file gives it its own process. With the jail on, each extension runs in its own process.
 
 After source or config edits, run `/reload` in the project session. It reloads that project and shared
 global extensions. Other projects keep their local catalogs.

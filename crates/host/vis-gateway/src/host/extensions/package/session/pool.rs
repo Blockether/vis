@@ -11,13 +11,15 @@ impl Pool {
 }
 
 #[cfg(unix)]
-pub(super) use unix::Pool;
+pub(super) use unix::{Owner, Pool};
 
 #[cfg(unix)]
 mod unix {
     use super::super::*;
     use tokio::sync::OnceCell;
-    use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest, SharedExtension};
+    use vis_guest::native::{
+        CallbackCancel, HostCalls, HostFailure, HostRequest, SharedExtension, SharedPackage,
+    };
     use vis_guest::runtime::{Capabilities, Fault};
 
     type Process = Rc<OnceCell<Option<SharedExtension>>>;
@@ -49,14 +51,14 @@ mod unix {
     }
 
     impl Pool {
+        /// Count the packages that can share: installed packages and loose files.
         pub(in super::super) fn new(snapshots: &[Snapshot]) -> Self {
             Self {
                 packages: snapshots
                     .iter()
                     .filter(|item| {
-                        item.vis_home.is_some()
-                            && item.loose_review.is_none()
-                            && item.source_dir.is_none()
+                        item.loose_review.is_some()
+                            || item.vis_home.is_some() && item.source_dir.is_none()
                     })
                     .count(),
                 process: Process::default(),
@@ -73,15 +75,6 @@ mod unix {
             resources: &Path,
             prepared: &Prepared,
         ) -> io::Result<Option<(Box<dyn RuntimeWorker>, Capabilities)>> {
-            let Some(cell) = self.process() else {
-                return Ok(None);
-            };
-            let Some(process) = cell
-                .get_or_try_init(|| start(runtime, resources, prepared))
-                .await?
-            else {
-                return Ok(None);
-            };
             let mut environment =
                 BTreeMap::from([("TMPDIR".into(), text(&prepared.run)?.to_owned())]);
             if let Some(directory) = &prepared.state_directory {
@@ -93,26 +86,69 @@ mod unix {
                     json!(prepared.programs).to_string(),
                 );
             }
-            let package = process
-                .package(
+            let owner = Owner {
+                runtime,
+                resources,
+                user: &prepared.user,
+                home: prepared.vis_home.as_deref(),
+                hello_limits: &prepared.hello_limits,
+            };
+            let lane = self
+                .lane(
+                    owner,
                     prepared.owner.clone(),
                     prepared.services.clone(),
                     prepared.namespace.clone(),
                     environment,
                 )
+                .await?;
+            Ok(lane.map(|(package, hello)| {
+                let worker: Box<dyn RuntimeWorker> = Box::new(package);
+                (worker, hello)
+            }))
+        }
+
+        /// Reserve the lane `name` in the shared process, starting it once.
+        /// `None` when this session does not share, or the runtime cannot.
+        pub(in super::super) async fn lane(
+            &self,
+            owner: Owner<'_>,
+            name: String,
+            host: Arc<dyn HostCalls>,
+            namespace: Namespace,
+            environment: BTreeMap<String, String>,
+        ) -> io::Result<Option<(SharedPackage, Capabilities)>> {
+            let Some(cell) = self.process() else {
+                return Ok(None);
+            };
+            let Some(process) = cell.get_or_try_init(|| start(owner)).await? else {
+                return Ok(None);
+            };
+            let package = process
+                .package(name, host, namespace, environment)
                 .map_err(failure)?;
-            Ok(Some((
-                Box::new(package),
-                process.capabilities().map_err(failure)?,
-            )))
+            Ok(Some((package, process.capabilities().map_err(failure)?)))
         }
     }
 
-    async fn start(
-        runtime: Arc<Package>,
-        resources: &Path,
-        prepared: &Prepared,
-    ) -> io::Result<Option<SharedExtension>> {
+    /// What the shared process needs from the package that starts it.
+    pub(in super::super) struct Owner<'a> {
+        pub runtime: Arc<Package>,
+        pub resources: &'a Path,
+        pub user: &'a Path,
+        /// The Vis home. Without it the process cannot run without the jail.
+        pub home: Option<&'a Path>,
+        pub hello_limits: &'a Object,
+    }
+
+    async fn start(owner: Owner<'_>) -> io::Result<Option<SharedExtension>> {
+        let Owner {
+            runtime,
+            resources,
+            user,
+            home,
+            hello_limits,
+        } = owner;
         let id = crate::server::NativeRandom
             .uuid()
             .ok_or_else(|| bad("Cannot generate a worker directory ID."))?;
@@ -125,13 +161,13 @@ mod unix {
         let launch = installed_launch(InstalledLaunch {
             resources,
             run: &run,
-            user: prepared.user.clone(),
+            user: user.to_owned(),
             boot: Vec::new(),
             policy: Policy::default(),
             state_directory: None,
             programs: BTreeMap::new(),
             mode: JailMode::Off,
-            home: prepared.vis_home.clone(),
+            home: home.map(Path::to_owned),
         })
         .await?;
         let mut peer = PackageRuntime::new(
@@ -142,17 +178,13 @@ mod unix {
             host,
             Namespace(id),
         );
-        if let Some(logs) = prepared
-            .vis_home
-            .as_deref()
-            .and_then(crate::host::runtime::worker_log_dir)
-        {
+        if let Some(logs) = home.and_then(crate::host::runtime::worker_log_dir) {
             peer = peer.with_logs(logs);
         }
         let hello = Hello {
             protocol_version: PROTOCOL_VERSION,
             role: Role::Extension,
-            limits: prepared.hello_limits.clone(),
+            limits: hello_limits.clone(),
         };
         match SharedExtension::start(peer, hello).await {
             Ok(process) => Ok(Some(process)),

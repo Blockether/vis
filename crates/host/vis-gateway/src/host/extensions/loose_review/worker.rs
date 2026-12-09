@@ -216,6 +216,11 @@ impl Access {
     pub(in crate::host::extensions) fn approved_programs(&self) -> &BTreeMap<String, PathBuf> {
         &self.programs
     }
+
+    /// The approved values of the declared environment names.
+    pub(in crate::host::extensions) fn environment(&self) -> &BTreeMap<String, String> {
+        &self.environment
+    }
 }
 
 /// A `bin` directory in `scratch` with a link to each reviewed program.
@@ -303,20 +308,7 @@ impl Launch {
             command.env("VIS_EXTENSION_EXECUTABLES", json!(programs).to_string());
         }
         if let Some(proxy) = proxy {
-            for key in [
-                "http_proxy",
-                "https_proxy",
-                "all_proxy",
-                "HTTP_PROXY",
-                "HTTPS_PROXY",
-                "ALL_PROXY",
-            ] {
-                command.env(key, &proxy.url);
-            }
-            command
-                .env("no_proxy", "")
-                .env("NO_PROXY", "")
-                .env("NODE_USE_ENV_PROXY", "1");
+            command.envs(proxy.environment());
         }
     }
 }

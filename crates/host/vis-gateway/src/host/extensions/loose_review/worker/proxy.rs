@@ -128,6 +128,31 @@ impl Drop for Proxy {
 }
 
 impl Proxy {
+    /// The variables that send a worker's HTTP clients through this proxy.
+    pub(in crate::host::extensions) fn environment(
+        &self,
+    ) -> std::collections::BTreeMap<String, String> {
+        let mut environment: std::collections::BTreeMap<String, String> = [
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+        ]
+        .into_iter()
+        .map(|key| (key.to_owned(), self.url.clone()))
+        .collect();
+        for (key, value) in [
+            ("no_proxy", ""),
+            ("NO_PROXY", ""),
+            ("NODE_USE_ENV_PROXY", "1"),
+        ] {
+            environment.insert(key.to_owned(), value.to_owned());
+        }
+        environment
+    }
+
     pub(in crate::host::extensions) async fn start(access: Arc<Access>) -> io::Result<Self> {
         let bound = Arc::new(AtomicBool::new(false));
         let gate = Arc::new(Review {
