@@ -20,7 +20,6 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::{Rc, Weak},
-    time::Duration,
 };
 use tokio::{
     sync::{Mutex, Notify, oneshot},
@@ -360,7 +359,7 @@ impl NativeTurns {
 
     async fn retention_loop(inner: Weak<Inner>) {
         loop {
-            tokio::time::sleep(Duration::from_secs(60)).await;
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
             let Some(inner) = inner.upgrade() else { break };
             Self(inner).sweep_idle();
             let _ = tokio::task::spawn_blocking(vis_tools::native::index::sweep_idle).await;
