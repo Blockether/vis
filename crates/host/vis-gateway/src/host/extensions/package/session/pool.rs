@@ -1,4 +1,4 @@
-//! Share an unconfined runtime within one session and one set of reviewed grants.
+//! Share one unconfined runtime process among the installed packages of one session.
 
 #[cfg(not(unix))]
 #[derive(Default)]
@@ -20,38 +20,16 @@ mod unix {
     use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest, SharedExtension};
     use vis_guest::runtime::{Capabilities, Fault};
 
-    #[derive(PartialEq, Eq)]
-    struct Authority {
-        policy: Policy,
-        programs: BTreeMap<String, PathBuf>,
-        environment: BTreeSet<String>,
-    }
-
-    impl Authority {
-        fn from(
-            policy: &Policy,
-            programs: &BTreeMap<String, PathBuf>,
-            declaration: &Value,
-        ) -> Self {
-            Self {
-                policy: policy.clone(),
-                programs: programs.clone(),
-                environment: declaration
-                    .get("env")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect(),
-            }
-        }
-    }
-
     type Process = Rc<OnceCell<Option<SharedExtension>>>;
 
+    /// The unconfined worker of the session, shared when two or more packages
+    /// can use it. With the jail off, the grants do not change the process:
+    /// it runs as the user. Each package gets its programs in its own lane.
     #[derive(Default)]
-    pub(in super::super) struct Pool(Vec<(Authority, usize, Process)>);
+    pub(in super::super) struct Pool {
+        packages: usize,
+        process: Process,
+    }
 
     struct ProcessHost {
         scratch: Scratch,
@@ -72,32 +50,21 @@ mod unix {
 
     impl Pool {
         pub(in super::super) fn new(snapshots: &[Snapshot]) -> Self {
-            let mut pool = Self::default();
-            for snapshot in snapshots.iter().filter(|item| {
-                item.vis_home.is_some() && item.loose_review.is_none() && item.source_dir.is_none()
-            }) {
-                pool.count(Authority::from(
-                    &snapshot.policy,
-                    &snapshot.programs,
-                    &snapshot.declaration,
-                ));
-            }
-            pool
-        }
-
-        fn count(&mut self, authority: Authority) {
-            if let Some((_, count, _)) = self.0.iter_mut().find(|(key, _, _)| key == &authority) {
-                *count = count.saturating_add(1);
-            } else {
-                self.0.push((authority, 1, Rc::new(OnceCell::new())));
+            Self {
+                packages: snapshots
+                    .iter()
+                    .filter(|item| {
+                        item.vis_home.is_some()
+                            && item.loose_review.is_none()
+                            && item.source_dir.is_none()
+                    })
+                    .count(),
+                process: Process::default(),
             }
         }
 
-        fn process(&self, authority: &Authority) -> Option<&Process> {
-            self.0
-                .iter()
-                .find(|(key, count, _)| key == authority && *count > 1)
-                .map(|(_, _, process)| process)
+        fn process(&self) -> Option<&Process> {
+            (self.packages > 1).then_some(&self.process)
         }
 
         pub(in super::super) async fn package(
@@ -106,9 +73,7 @@ mod unix {
             resources: &Path,
             prepared: &Prepared,
         ) -> io::Result<Option<(Box<dyn RuntimeWorker>, Capabilities)>> {
-            let authority =
-                Authority::from(&prepared.policy, &prepared.programs, &prepared.declaration);
-            let Some(cell) = self.process(&authority) else {
+            let Some(cell) = self.process() else {
                 return Ok(None);
             };
             let Some(process) = cell
@@ -121,6 +86,12 @@ mod unix {
                 BTreeMap::from([("TMPDIR".into(), text(&prepared.run)?.to_owned())]);
             if let Some(directory) = &prepared.state_directory {
                 environment.insert("VIS_HOME".into(), directory.clone());
+            }
+            if !prepared.programs.is_empty() {
+                environment.insert(
+                    "VIS_EXTENSION_EXECUTABLES".into(),
+                    json!(prepared.programs).to_string(),
+                );
             }
             let package = process
                 .package(
@@ -156,9 +127,9 @@ mod unix {
             run: &run,
             user: prepared.user.clone(),
             boot: Vec::new(),
-            policy: prepared.policy.clone(),
+            policy: Policy::default(),
             state_directory: None,
-            programs: prepared.programs.clone(),
+            programs: BTreeMap::new(),
             mode: JailMode::Off,
             home: prepared.vis_home.clone(),
         })
@@ -194,38 +165,26 @@ mod unix {
     mod tests {
         use super::*;
 
-        fn authority() -> Authority {
-            Authority {
-                policy: Default::default(),
-                programs: Default::default(),
-                environment: Default::default(),
-            }
-        }
-
         #[test]
-        fn packages_share_only_within_one_session_and_grant_set() {
-            let mut pool = Pool::default();
-            pool.count(authority());
-            assert!(pool.process(&authority()).is_none());
-            pool.count(authority());
-            let first = pool.process(&authority()).unwrap();
-            assert!(Rc::ptr_eq(first, pool.process(&authority()).unwrap()));
-            let mut another_session = Pool::default();
-            another_session.count(authority());
-            another_session.count(authority());
+        fn one_session_shares_one_process_whatever_the_grants() {
+            let pool = Pool {
+                packages: 1,
+                process: Process::default(),
+            };
+            assert!(pool.process().is_none());
+            let pool = Pool {
+                packages: 3,
+                process: Process::default(),
+            };
+            assert!(Rc::ptr_eq(pool.process().unwrap(), pool.process().unwrap()));
+            let another_session = Pool {
+                packages: 3,
+                process: Process::default(),
+            };
             assert!(!Rc::ptr_eq(
-                first,
-                another_session.process(&authority()).unwrap()
+                pool.process().unwrap(),
+                another_session.process().unwrap()
             ));
-            let mut other = authority();
-            other.policy.read_only.push("/project".into());
-            assert!(pool.process(&other).is_none());
-            let mut other = authority();
-            other.environment.insert("SECRET".into());
-            assert!(pool.process(&other).is_none());
-            let mut other = authority();
-            other.programs.insert("git".into(), "/usr/bin/git".into());
-            assert!(pool.process(&other).is_none());
         }
     }
 }

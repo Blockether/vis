@@ -1,7 +1,12 @@
 use super::super::*;
 use vis_guest::native::discover_installed;
 
-fn snapshot(home: &Path, name: &str, runtime: &str) -> Snapshot {
+fn snapshot(
+    home: &Path,
+    name: &str,
+    runtime: &str,
+    programs: BTreeMap<String, PathBuf>,
+) -> Snapshot {
     let run = home.join(name);
     let frozen = run.join("snapshot");
     fs::create_dir_all(&frozen).unwrap();
@@ -9,7 +14,12 @@ fn snapshot(home: &Path, name: &str, runtime: &str) -> Snapshot {
         frozen.join("proof.py"),
         r#"import os
 def proof():
-    return [os.getpid(), os.environ["VIS_HOME"], os.environ["TMPDIR"]]
+    return [
+        os.getpid(),
+        os.environ["VIS_HOME"],
+        os.environ["TMPDIR"],
+        os.environ.get("VIS_EXTENSION_EXECUTABLES"),
+    ]
 "#,
     )
     .unwrap();
@@ -25,6 +35,8 @@ def proof():
         prepared: Object::new(),
         policy: Policy {
             enabled: true,
+            // Different grants must not split the unconfined worker.
+            read_only: programs.values().cloned().collect(),
             ..Default::default()
         },
         session_root: None,
@@ -35,7 +47,7 @@ def proof():
             state_directory::Directory::for_package(home, runtime, "global", home, name).unwrap(),
         ),
         vis_home: Some(home.to_owned()),
-        programs: BTreeMap::new(),
+        programs,
     }
 }
 
@@ -98,9 +110,10 @@ async fn prove(runtime: Arc<Package>, resources: &Path, jailed: bool, shared: bo
         gateway: Default::default(),
     };
     let id = &runtime.descriptor().id;
+    let tool = BTreeMap::from([("true".to_owned(), PathBuf::from("/usr/bin/true"))]);
     let snapshots = vec![
-        snapshot(&home.0, "alpha", id),
-        snapshot(&home.0, "beta", id),
+        snapshot(&home.0, "alpha", id, tool.clone()),
+        snapshot(&home.0, "beta", id, BTreeMap::new()),
     ];
     let pool = Rc::new(pool::Pool::new(&snapshots));
     let starts = snapshots
@@ -136,6 +149,8 @@ async fn prove(runtime: Arc<Package>, resources: &Path, jailed: bool, shared: bo
         assert!(Path::new(value[1].as_str().unwrap()).ends_with(name));
         assert_eq!(Path::new(value[2].as_str().unwrap()), home.0.join(name));
     }
+    assert_eq!(alpha[3], json!(json!(tool).to_string()), "{alpha}");
+    assert_eq!(beta[3], Value::Null, "{beta}");
     drop(first);
     assert_eq!(inspect(&second, "beta").await, beta);
 }
