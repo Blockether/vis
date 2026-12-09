@@ -2527,6 +2527,23 @@ impl SessionState {
                     && let Ok(data) = result
                 {
                     self.model = present(&data["model"]).or_else(|| present(&data["default"]));
+                    if let Some(route) = &self.model {
+                        self.send(
+                            out,
+                            SessionRequest::ModelDetails {
+                                revision,
+                                route: route.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            SessionRequest::ModelDetails { revision, route } => {
+                if revision == self.model_revision
+                    && self.model.as_ref() == Some(&route)
+                    && let Ok(details) = result
+                {
+                    self.model = Some(details);
                 }
             }
             SessionRequest::Subagents { revision } => {

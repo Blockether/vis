@@ -249,6 +249,10 @@ pub enum SessionRequest {
         provider: String,
         revision: u64,
     },
+    ModelDetails {
+        revision: u64,
+        route: Value,
+    },
     RefreshModel {
         revision: u64,
     },

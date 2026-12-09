@@ -642,6 +642,15 @@ pub fn render(
     fill(buf, area, " ", ink(ctx.palette, "footer-fg"));
     draw_row(buf, row(area, 0), model_row(values, model_only), false, ctx);
     if !model_only {
+        if area.height >= 2
+            && values
+                .limits
+                .as_ref()
+                .and_then(|report| report["dynamic"]["limits"].as_array())
+                .is_some_and(|cells| !cells.is_empty())
+        {
+            crate::diagnostic::limits_painted();
+        }
         draw_row(buf, row(area, 1), limits_row(values, now), false, ctx);
     }
 }

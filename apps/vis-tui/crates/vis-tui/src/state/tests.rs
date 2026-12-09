@@ -2596,7 +2596,7 @@ fn a_route_change_reads_the_session_model_again() {
     let update = app.reduce(Message::RoutesChanged);
     let refresh = request(&update);
     assert!(matches!(refresh, SessionRequest::RefreshModel { .. }));
-    reply(
+    let details = reply(
         &mut app,
         refresh,
         Ok(json!({"model":null,"default":{"provider":"golden","model":"golden-chat"}})),
@@ -2605,6 +2605,15 @@ fn a_route_change_reads_the_session_model_again() {
     let model = session(&app).model.as_ref().unwrap();
     assert_eq!(model["provider"], "golden");
     assert_eq!(model["model"], "golden-chat");
+    let details = request(&details);
+    assert!(matches!(details, SessionRequest::ModelDetails { .. }));
+    let poll = request(&app.reduce(Message::Tick(100)));
+    assert!(
+        matches!(poll, SessionRequest::ProviderLimits { provider, .. } if provider == "golden")
+    );
+    app.reduce(Message::RoutesChanged);
+    reply(&mut app, details, Ok(json!({"provider":"stale"})), 101);
+    assert_eq!(session(&app).model.as_ref().unwrap()["provider"], "golden");
 }
 
 #[test]

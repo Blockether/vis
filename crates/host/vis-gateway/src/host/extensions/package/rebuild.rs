@@ -2,7 +2,7 @@
 //!
 //! A load that finds an approval that a runtime update carried asks for a
 //! rebuild of that store. The package still loads with its old environment.
-//! The rebuild runs once in a thread. When it ends, the gateway tells the user
+//! The rebuild runs once in a thread. When it ends, the gateway reports failures
 //! and reloads the extensions, so the new environment is used.
 
 use super::*;
@@ -89,21 +89,46 @@ async fn finish(gateway: &Weak<vis_core::Gateway>, lines: &[String]) {
     if lines.is_empty() {
         return;
     }
-    let is_failed = lines.iter().any(|line| line.starts_with("Could not"));
     let text = lines.join("\n");
     log(&text);
-    let level = if is_failed { "warn" } else { "success" };
-    let _ = gw
-        .extension_notice(
-            "vis",
-            None,
-            json!({"text": text, "level": level, "scope": "global"}),
-        )
-        .await;
+    if let Some(text) = failure_notice(lines) {
+        let _ = gw
+            .extension_notice(
+                "vis",
+                None,
+                json!({"text": text, "level": "warn", "scope": "global"}),
+            )
+            .await;
+    }
     let _ = vis_core::extensions::reload(&gw, None).await;
 }
 
 #[expect(clippy::print_stderr, reason = "the gateway log is standard error")]
 fn log(text: &str) {
     eprintln!("extension rebuild: {text}");
+}
+
+fn failure_notice(lines: &[String]) -> Option<String> {
+    let failures = lines
+        .iter()
+        .filter(|line| line.starts_with("Could not"))
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    (!failures.is_empty()).then(|| failures.join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_failed_preparations_reach_the_global_notice() {
+        let mut lines = vec!["Prepared graphify again.".to_owned()];
+        assert_eq!(failure_notice(&lines), None);
+        lines.push("Could not prepare music.".to_owned());
+        assert_eq!(
+            failure_notice(&lines).as_deref(),
+            Some("Could not prepare music.")
+        );
+    }
 }

@@ -113,40 +113,30 @@ pub(crate) async fn select_model(
     Ok(route)
 }
 
-pub(crate) async fn refresh_model(client: &Client, sid: &str) -> Result<Value, Error> {
-    let mut answer = client.state_session_model(sid).await?;
-    if effective(&answer).is_some()
-        && let Ok(fleet) = client.settings_router(Some(sid), false).await
-    {
-        for field in ["model", "default"] {
-            if let Some(route) = answer.get_mut(field) {
-                project_route(route, &fleet);
-            }
-        }
-        if pair(&answer["model"])
-            .or_else(|| pair(&answer["default"]))
-            .is_some()
+pub(crate) async fn model_details(
+    client: &Client,
+    sid: &str,
+    mut route: Value,
+) -> Result<Value, Error> {
+    let fleet =
+        crate::diagnostic::timed("router", client.settings_router(Some(sid), false)).await?;
+    project_route(&mut route, &fleet);
+    if route["controls"]["thinking_summary"] == true {
+        let scope = Scope {
+            name: "session",
+            target_id: Some(sid),
+        };
+        if let Ok(row) = crate::diagnostic::timed(
+            "thinking-summary",
+            client.setting(scope, "thinking_summary"),
+        )
+        .await
+            && let Some(enabled) = row["value"].as_bool().or_else(|| row["enabled"].as_bool())
         {
-            let field = if pair(&answer["model"]).is_some() {
-                "model"
-            } else {
-                "default"
-            };
-            if answer[field]["controls"]["thinking_summary"] == true {
-                let scope = Scope {
-                    name: "session",
-                    target_id: Some(sid),
-                };
-                if let Ok(row) = client.setting(scope, "thinking_summary").await
-                    && let Some(enabled) =
-                        row["value"].as_bool().or_else(|| row["enabled"].as_bool())
-                {
-                    answer[field]["thinking_summary"] = json!(enabled);
-                }
-            }
+            route["thinking_summary"] = json!(enabled);
         }
     }
-    Ok(answer)
+    Ok(route)
 }
 
 async fn write(

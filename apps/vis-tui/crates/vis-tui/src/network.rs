@@ -528,7 +528,14 @@ impl Feature {
             }
             Self::CreateSession => {
                 let body = navigator::session::create_request(launch, None, None, create_key());
-                FeatureReply::Created(client.create_session_resuming(&body).await, None)
+                FeatureReply::Created(
+                    crate::diagnostic::timed(
+                        "session-create",
+                        client.create_session_resuming(&body),
+                    )
+                    .await,
+                    None,
+                )
             }
             Self::Activity {
                 sid,
@@ -838,7 +845,7 @@ pub async fn run(
     mut shutdown: oneshot::Receiver<()>,
 ) {
     let client = tokio::select! {
-        result = Client::connect(target, version()) => match result {
+        result = crate::diagnostic::timed("gateway-connect", Client::connect(target, version())) => match result {
             Ok(client) => client,
             Err(error) => { let _ = messages.send(Message::GatewayError(error.to_string())).await; return; }
         },
@@ -879,7 +886,8 @@ async fn open_session(
     id: &str,
     tools: &mut Option<Vec<String>>,
 ) -> Result<Message, Error> {
-    let (session, data) = client.session_detail(id).await?;
+    let (session, data) =
+        crate::diagnostic::timed("session-detail", client.session_detail(id)).await?;
     if let Some(tools) = tools.take()
         && let Err(error) = client.set_saved_session_tools(&session.id, &tools).await
     {
@@ -975,7 +983,12 @@ async fn serve(
         let mut waiting = VecDeque::new();
         while !messages.is_closed() {
             if refresh {
-                let message = match client.state_recent_sessions().await {
+                let message = match crate::diagnostic::timed(
+                    "sessions",
+                    client.state_recent_sessions(),
+                )
+                .await
+                {
                     Ok(page) => Message::Sessions(page.sessions),
                     Err(error) => Message::GatewayError(error.to_string()),
                 };
@@ -1430,10 +1443,17 @@ async fn read_or_write(
             client.state_view(id, view).await
         }
         SessionRequest::ProviderLimits { provider, .. } => {
-            client.state_provider_limits(id, provider).await
+            crate::diagnostic::timed(
+                "provider-limits",
+                client.state_provider_limits(id, provider),
+            )
+            .await
         }
         SessionRequest::RefreshModel { .. } => {
-            crate::shell::model_keys::refresh_model(client, id).await
+            crate::diagnostic::timed("session-model", client.state_session_model(id)).await
+        }
+        SessionRequest::ModelDetails { route, .. } => {
+            crate::shell::model_keys::model_details(client, id, route.clone()).await
         }
         SessionRequest::Subagents { .. } => {
             client

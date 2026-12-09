@@ -2,10 +2,40 @@
 
 use std::{
     fs::{self, OpenOptions},
+    future::Future,
     io::Write,
     path::{Path, PathBuf},
+    sync::{Once, OnceLock},
+    time::Instant,
 };
 use vis_tui_wire::target::vis_home;
+
+static TIMINGS: OnceLock<(PathBuf, Instant)> = OnceLock::new();
+
+pub(crate) async fn timed<T>(stage: &'static str, work: impl Future<Output = T>) -> T {
+    let start = Instant::now();
+    let result = work.await;
+    record(stage, start.elapsed().as_millis());
+    result
+}
+
+pub(crate) fn limits_painted() {
+    static FIRST: Once = Once::new();
+    FIRST.call_once(|| record("first-footer-with-limits", 0));
+}
+
+fn record(stage: &'static str, elapsed_ms: u128) {
+    if let Some((path, launch)) = TIMINGS.get()
+        && let Ok(mut log) = OpenOptions::new().create(true).append(true).open(path)
+    {
+        let _ = writeln!(
+            log,
+            "+{}ms {stage} {}ms",
+            launch.elapsed().as_millis(),
+            elapsed_ms
+        );
+    }
+}
 
 pub struct Log {
     path: Option<PathBuf>,
@@ -24,6 +54,9 @@ impl Log {
         let path = dir.join(format!("tui-{stamp}-pid{}.log", std::process::id()));
         let result = fs::create_dir_all(dir)
             .and_then(|_| OpenOptions::new().create_new(true).write(true).open(&path));
+        if result.is_ok() {
+            let _ = TIMINGS.set((path.clone(), Instant::now()));
+        }
         Self {
             path: result.ok().map(|_| path),
             verbose,
