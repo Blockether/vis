@@ -6,13 +6,13 @@
   },
   "vis-cli": {
     "files": 4,
-    "loc": 3880,
-    "branches": 296
+    "loc": 3870,
+    "branches": 297
   },
   "vis-codec": {
     "files": 8,
-    "loc": 1545,
-    "branches": 462
+    "loc": 1058,
+    "branches": 257
   },
   "vis-config": {
     "files": 9,
@@ -21,33 +21,33 @@
   },
   "vis-contract": {
     "files": 4,
-    "loc": 435,
+    "loc": 436,
     "branches": 28
   },
   "vis-core": {
     "files": 104,
-    "loc": 31939,
-    "branches": 6371
+    "loc": 31988,
+    "branches": 6353
   },
   "vis-engine": {
     "files": 23,
-    "loc": 8203,
-    "branches": 1366
+    "loc": 8228,
+    "branches": 1369
   },
   "vis-events": {
     "files": 15,
-    "loc": 3798,
-    "branches": 565
+    "loc": 3878,
+    "branches": 582
   },
   "vis-gateway": {
-    "files": 162,
-    "loc": 52093,
-    "branches": 9894
+    "files": 161,
+    "loc": 52318,
+    "branches": 9896
   },
   "vis-guest": {
     "files": 44,
-    "loc": 10170,
-    "branches": 1871
+    "loc": 10204,
+    "branches": 1879
   },
   "vis-inference": {
     "files": 20,
@@ -65,9 +65,9 @@
     "branches": 461
   },
   "vis-model": {
-    "files": 27,
-    "loc": 8371,
-    "branches": 1470
+    "files": 28,
+    "loc": 8862,
+    "branches": 1554
   },
   "vis-policy": {
     "files": 4,
@@ -75,9 +75,9 @@
     "branches": 183
   },
   "vis-providers": {
-    "files": 21,
-    "loc": 8343,
-    "branches": 1483
+    "files": 23,
+    "loc": 9115,
+    "branches": 1631
   },
   "vis-schema": {
     "files": 9,
@@ -86,13 +86,13 @@
   },
   "vis-store": {
     "files": 23,
-    "loc": 2256,
-    "branches": 156
+    "loc": 2161,
+    "branches": 105
   },
   "vis-store-sqlite": {
     "files": 26,
-    "loc": 6350,
-    "branches": 1711
+    "loc": 6146,
+    "branches": 1635
   },
   "vis-testkit": {
     "files": 1,
@@ -100,9 +100,9 @@
     "branches": 44
   },
   "vis-tools": {
-    "files": 39,
-    "loc": 12055,
-    "branches": 2281
+    "files": 40,
+    "loc": 13063,
+    "branches": 2417
   },
   "xtask": {
     "files": 19,
