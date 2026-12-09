@@ -43,7 +43,7 @@ export function StoredTurnRow({
 }: Omit<ComponentProps<typeof AssistantMessage>, 'turn'> & {
   turn: TranscriptTurn;
 }) {
-  const request = turn.request ?? '';
+  const request = turn.display_request || turn.request || '';
   // A turn skips its own paint, in `AssistantMessage` (`useMeasuredPaintSkip`), never from
   // this wrapper: the size a skip stands in for has to be the one that turn MEASURED.
   return (

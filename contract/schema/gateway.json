@@ -15596,6 +15596,10 @@
                 "type": "string",
                 "description": "Revision of the recorded steps. Present on a settled turn when a window omits earlier steps."
               },
+              "display_request": {
+                "type": "string",
+                "description": "Paste-folded text to show instead of the request. Absent when it is the same."
+              },
               "council": {
                 "anyOf": [
                   {

@@ -50,6 +50,9 @@ pub struct NewTurn {
     pub id: Option<String>,
     pub session_id: String,
     pub user_request: Option<String>,
+    /// The request with each paste folded, when it differs from `user_request`.
+    #[serde(default)]
+    pub display_request: Option<String>,
     pub status: Option<TurnStatus>,
     #[serde(default)]
     pub request_kind: RequestKind,
@@ -132,6 +135,8 @@ pub struct Turn {
     pub kind: String,
     pub session_state_id: String,
     pub user_request: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_request: Option<String>,
     pub iteration_count: i64,
     pub duration_ms: i64,
     pub input_tokens: i64,

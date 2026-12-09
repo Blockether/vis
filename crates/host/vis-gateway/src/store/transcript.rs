@@ -66,6 +66,7 @@ pub(super) fn load(
             let iter = steps.remove(&id).unwrap_or_default();
             let mut fields = json!(turn);
             fields["request"] = json!(turn_request(&turn));
+            // `display_request` stays when it is set: the request with each paste folded.
             if let Some(a) = attachments.remove(&id) {
                 let visible: Vec<_> = a
                     .into_iter()

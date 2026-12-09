@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
-/// The native store generation. Generation 30 keeps one session_root row per state, not a workspace.
-pub const GENERATION: i64 = 31;
+/// The native store generation. Generation 32 keeps the folded request of a turn.
+pub const GENERATION: i64 = 32;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
 static NEXT_POOL: AtomicU64 = AtomicU64::new(1);
@@ -306,7 +306,7 @@ fn empty(conn: &Connection) -> Result<bool> {
     Ok(conn.query_row(EMPTY, [], |row| row.get(0))?)
 }
 
-/// Install the schema in an empty file. A store of another generation is refused.
+/// Install the schema in an empty file, or upgrade a generation-31 store. Others are refused.
 fn install(conn: &mut Connection) -> Result<()> {
     if empty(conn)? {
         conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
@@ -325,6 +325,14 @@ fn install(conn: &mut Connection) -> Result<()> {
                 .flatten()
                 .unwrap_or(0)
         };
+        if stored == crate::sql::DISPLAY_REQUEST_FROM {
+            tx.execute_batch(crate::sql::DISPLAY_REQUEST_UPGRADE)?;
+            tx.execute(
+                "UPDATE vis_schema SET generation=?1,updated_at=?2 WHERE id=1",
+                (GENERATION, now_ms()),
+            )?;
+            return Ok(());
+        }
         if stored != GENERATION {
             return Err(SchemaError::mismatch(Some(stored)));
         }

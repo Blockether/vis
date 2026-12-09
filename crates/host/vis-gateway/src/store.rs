@@ -562,6 +562,9 @@ pub(crate) fn turn_wire(sid: &str, row: db::Turn) -> Value {
         "cache_created":row.input_cache_write_tokens,"cached":row.input_cache_read_tokens,
         "output":row.output_tokens,"reasoning":row.output_reasoning_tokens},
         "cost":cost,"created_at":row.meta.created_at,"completed_at":completed_at});
+    if let Some(shown) = row.display_request {
+        wire["display_request"] = json!(shown);
+    }
     if let Some(error) = row.error {
         wire["error"] = error.get("message").cloned().unwrap_or(error);
     }

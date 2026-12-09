@@ -50,6 +50,7 @@ fn turn_row(r: &Row<'_>) -> rusqlite::Result<Turn> {
         kind: "turn".into(),
         session_state_id: r.get("session_state_id")?,
         user_request: crate::blob_text(r, "user_request")?,
+        display_request: r.get("display_request")?,
         iteration_count: r.get("iteration_count")?,
         duration_ms: r.get("duration_ms")?,
         input_tokens: r.get("input_tokens")?,
@@ -147,6 +148,10 @@ pub(crate) fn require_idle(db: &Connection, session: &str) -> Result<()> {
 
 pub(crate) fn create_on(db: &Connection, input: &NewTurn, now: i64) -> Result<String> {
     let user_request = input.user_request.clone().unwrap_or_default();
+    let display_request = input
+        .display_request
+        .as_ref()
+        .filter(|shown| !shown.trim().is_empty() && **shown != user_request);
     let id = input.id.clone().map_or_else(|| new_id(db), Ok)?;
     let parent = latest_state(db, &input.session_id)?.ok_or(Error::Invalid("session-not-found"))?;
     let state = new_id(db)?;
@@ -157,9 +162,9 @@ pub(crate) fn create_on(db: &Connection, input: &NewTurn, now: i64) -> Result<St
             params![id, position + 2, entry],
         )?;
     }
-    crate::execute_cached(db, "INSERT INTO session_turn_soul(id,session_state_id,position,user_request,request_kind,council_entry_id,created_at)
-        VALUES (?1,?2,(SELECT coalesce(max(position)+1,1) FROM session_turn_soul WHERE session_state_id=?2),?3,?4,?5,?6)",
-        params![id,parent,user_request,match input.request_kind{ RequestKind::User=>"user",RequestKind::Council=>"council" },input.council_entry_id,now])?;
+    crate::execute_cached(db, "INSERT INTO session_turn_soul(id,session_state_id,position,user_request,request_kind,council_entry_id,created_at,display_request)
+        VALUES (?1,?2,(SELECT coalesce(max(position)+1,1) FROM session_turn_soul WHERE session_state_id=?2),?3,?4,?5,?6,?7)",
+        params![id,parent,user_request,match input.request_kind{ RequestKind::User=>"user",RequestKind::Council=>"council" },input.council_entry_id,now,display_request])?;
     crate::execute_cached(
         db,
         "INSERT INTO session_turn_state(id,session_turn_soul_id,version,status,created_at) VALUES(?1,?2,0,?3,?4)",

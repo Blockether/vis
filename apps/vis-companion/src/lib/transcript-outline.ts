@@ -233,6 +233,7 @@ export function isLeaderCancelNotice(block: ContentBlock): boolean {
 export function outlineEntry(turn: {
   turn_id: string;
   request?: string;
+  display_request?: string;
   request_kind?: RequestKind;
   council?: CouncilRequest;
   attachments?: readonly unknown[];
@@ -247,7 +248,7 @@ export function outlineEntry(turn: {
   const forked = turn.is_forked || turn.content?.some(isForkNotice);
   const isCouncil = turn.request_kind === 'council';
   const note = isCouncil ? turn.council?.note : undefined;
-  const request = (isCouncil ? councilRequestContent(turn.council) : undefined) ?? turn.request;
+  const request = (isCouncil ? councilRequestContent(turn.council) : undefined) ?? (turn.display_request || turn.request);
   return {
     id: turn.turn_id,
     label: note ?? promptLabel(request, turn.attachments?.length ?? 0),

@@ -107,7 +107,10 @@ impl Bubble {
     /// Project a retained turn without reinterpreting output or guessing provider failures.
     pub fn from_turn(turn: &Value, session: &str) -> Vec<Self> {
         let id = text(turn, "turn_id");
-        let request = text(turn, "request");
+        let request = match text(turn, "display_request") {
+            shown if !shown.trim().is_empty() => shown,
+            _ => text(turn, "request"),
+        };
         let content = list(turn, "content");
         let answer = markdown_content(content);
         let mut user = Self::user(format!("{id}:user"), request);

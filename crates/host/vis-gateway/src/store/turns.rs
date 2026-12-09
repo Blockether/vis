@@ -503,6 +503,7 @@ impl NativeStore {
                         id: Some(turn.turn_id),
                         session_id: sid,
                         user_request: Some(turn.presentation.request),
+                        display_request: turn.presentation.display_request,
                         request_kind: if turn.council_entry_id.is_some() {
                             db::RequestKind::Council
                         } else {

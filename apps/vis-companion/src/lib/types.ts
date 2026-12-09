@@ -1705,6 +1705,8 @@ export interface TranscriptTurn {
   turn_id: string;
   position?: number;
   request?: string;
+  /** Paste-collapsed text to paint instead of `request`, when the two differ. */
+  display_request?: string;
   request_kind?: RequestKind;
   council?: CouncilRequest;
   status?: string;

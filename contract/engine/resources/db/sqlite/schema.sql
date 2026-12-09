@@ -369,6 +369,9 @@ CREATE TABLE session_turn_soul (
                          CHECK (request_kind IN ('user', 'council')),
   council_entry_id       INTEGER REFERENCES council_entry(id),
   created_at             INTEGER NOT NULL,
+  -- The request as the person wrote it, with each paste folded. NULL when it is
+  -- the same as user_request. Last, so the upgrade from generation 31 adds it.
+  display_request        TEXT,
 
   CHECK ((request_kind = 'council' AND council_entry_id IS NOT NULL)
       OR (request_kind = 'user' AND council_entry_id IS NULL)),
