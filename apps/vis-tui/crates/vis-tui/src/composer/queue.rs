@@ -177,15 +177,15 @@ pub struct Hit {
 }
 
 pub fn height(tray: Tray<'_>) -> usize {
-    if tray.rows.is_empty() {
-        // A paused queue with no rows still shows its banner, as in Companion.
-        return if tray.pause.is_some() {
-            3 + usize::from(!tray.under_team)
-        } else {
-            0
-        };
+    if tray.rows.is_empty() && tray.pause.is_none() {
+        return 0;
     }
-    tray.rows.len() + 2 + usize::from(!tray.under_team) + usize::from(tray.pause.is_some())
+    // Header, two rules and a blank row before the prompt.
+    tray.rows.len()
+        + 4
+        + usize::from(!tray.under_team)
+        + usize::from(tray.pause.is_some())
+        + usize::from(tray.focus.is_some())
 }
 
 fn path_preview(line: &str) -> &str {
@@ -271,62 +271,25 @@ impl TrayPaint<'_, '_> {
     fn stroke(&self) -> Style {
         self.p.style("dialog-border", "terminal-bg")
     }
-    fn sides(&mut self, y: usize) {
-        let stroke = self.stroke();
-        self.p.put(1, y, "│", stroke);
-        self.p.put(self.inner + 4, y, "│", stroke);
+    fn rule(&mut self, y: usize) {
+        self.p.put(1, y, &"─".repeat(self.inner + 4), self.stroke());
     }
-    /// A rounded frame line: `left label ─── right corner`, with clickable parts on the right.
-    fn frame(&mut self, y: usize, corners: (&str, &str), left: &str, right: &[(String, Control)]) {
-        let stroke = self.stroke();
-        let last = self.inner + 4;
-        self.p.put(
-            1,
-            y,
-            &format!("{}{}{}", corners.0, "─".repeat(last - 2), corners.1),
-            stroke,
-        );
-        let mut x = 2;
-        if !left.is_empty() {
-            let room = last.saturating_sub(4);
-            let label = ellipsize(left, room).into_owned();
-            let title = self
-                .p
-                .style("code-block-fg", "terminal-bg")
-                .add_modifier(Modifier::BOLD);
-            self.p.put(x, y, " ", stroke);
-            self.p.put(x + 1, y, &label, title);
-            self.p.put(x + 1 + width(&label), y, " ", stroke);
-            x += width(&label) + 3;
-        }
-        // Drop parts from the front until the rest fits after the title.
-        let hint = self.p.style("dialog-hint", "terminal-bg");
-        let mut parts = right;
-        let text = |parts: &[(String, Control)]| {
-            parts
-                .iter()
-                .map(|(t, _)| t.as_str())
-                .collect::<Vec<_>>()
-                .join(" · ")
-        };
-        while !parts.is_empty() && x + width(&text(parts)) + 3 > last {
-            parts = &parts[1..];
-        }
-        if parts.is_empty() {
-            return;
-        }
-        let mut px = last - 1 - width(&text(parts));
-        self.p.put(px - 1, y, " ", stroke);
-        for (n, (label, action)) in parts.iter().enumerate() {
-            if n > 0 {
-                self.p.put(px, y, " · ", hint);
-                px += 3;
+    fn band(&mut self, y: usize, left: &str, right: &[(String, Control)]) {
+        let style = self.p.style("dialog-title-fg", "dialog-title-bg");
+        self.p.fill(1, y, self.inner + 4, style);
+        let label = ellipsize(left, self.inner);
+        self.p.put(3, y, &label, style.add_modifier(Modifier::BOLD));
+        let mut end = self.inner + 3;
+        for (text, action) in right.iter().rev() {
+            let len = width(text);
+            if end < 3 + width(&label) + 2 + len {
+                break;
             }
-            self.p.put(px, y, label, hint);
-            self.hit(px, y, label, action.clone());
-            px += width(label);
+            let x = end - len;
+            self.p.put(x, y, text, style);
+            self.hit(x, y, text, action.clone());
+            end = x.saturating_sub(3);
         }
-        self.p.put(px, y, " ", stroke);
     }
     fn top(&mut self, y: usize) {
         let suffix = if self.tray.pause.is_some() {
@@ -334,7 +297,7 @@ impl TrayPaint<'_, '_> {
         } else {
             ""
         };
-        let title = format!("Queued · {}{suffix}", self.tray.rows.len());
+        let title = format!("QUEUED · {}{suffix}", self.tray.rows.len());
         let mut right = Vec::new();
         if self.send_all
             && let Some(chord) = self.keymap.chord("queue-send-all-now")
@@ -352,31 +315,16 @@ impl TrayPaint<'_, '_> {
         {
             right.push((format!("{chord} edit"), Control::Edit));
         }
-        self.frame(y, ("╭", "╮"), &title, &right);
+        self.band(y, &title, &right);
     }
     fn bottom(&mut self, y: usize) {
-        let note = if let Some(focus) = self.tray.focus {
-            format!(
-                "↑↓ select · Shift+↑↓ move · Space mark · Enter edit · s send now · l send later · Del remove{} · Esc back",
+        self.rule(y);
+        if let Some(focus) = self.tray.focus {
+            let note = format!(
+                "Esc back · ↑↓ select · Shift+↑↓ move · Space mark · l send later{}",
                 if focus.undo { " · u undo" } else { "" }
-            )
-        } else if self.buttons
-            && let Some(chord) = self.keymap.row_chord("queue", 1)
-        {
-            format!("{}<n> send now", chord.trim_end_matches('1'))
-        } else {
-            String::new()
-        };
-        let stroke = self.stroke();
-        let last = self.inner + 4;
-        self.p
-            .put(1, y, &format!("╰{}╯", "─".repeat(last - 2)), stroke);
-        if !note.is_empty() {
-            let label = ellipsize(&note, last.saturating_sub(5)).into_owned();
-            self.p.put(2, y, " ", stroke);
-            self.p
-                .put(3, y, &label, self.p.style("dialog-hint", "terminal-bg"));
-            self.p.put(3 + width(&label), y, " ", stroke);
+            );
+            self.note(y + 1, &note);
         }
     }
     fn row(&mut self, y: usize, i: usize, row: &Row) {
@@ -388,7 +336,6 @@ impl TrayPaint<'_, '_> {
         let bg = if selected { "dialog-fg" } else { "terminal-bg" };
         let pane = self.p.style("code-block-fg", bg);
         self.p.fill(2, y, self.inner + 2, pane);
-        self.sides(y);
         let marked = row.deliver == Delivery::NextIteration && row.markable();
         let sendable = self.buttons && row.markable();
         // The row number is its key (C-x q N). A row sent into the running turn shows
@@ -401,7 +348,14 @@ impl TrayPaint<'_, '_> {
                     .add_modifier(Modifier::BOLD),
             )
         } else {
-            let style = self.p.style("dialog-hint", bg);
+            let style = self.p.style(
+                if selected {
+                    "terminal-bg"
+                } else {
+                    "dialog-hint"
+                },
+                bg,
+            );
             (
                 (i + 1).to_string(),
                 if sendable {
@@ -413,23 +367,6 @@ impl TrayPaint<'_, '_> {
         };
         self.p.put(3, y, &prefix, prefix_style);
         let session_id = self.session();
-        if let Some(id) = row.turn_id.as_ref().filter(|_| sendable) {
-            let deliver = if marked {
-                Delivery::TurnEnd
-            } else {
-                Delivery::NextIteration
-            };
-            self.hit(
-                3,
-                y,
-                &prefix,
-                Control::Send {
-                    session_id: session_id.clone(),
-                    turn_id: id.clone(),
-                    deliver,
-                },
-            );
-        }
         let text_x = 3 + self.prefix.max(width(&prefix)) + 2;
         let end = self.inner + 3;
         // Send, edit and remove show only on the focused row of a focused queue.
@@ -437,7 +374,12 @@ impl TrayPaint<'_, '_> {
         if selected {
             if let Some(id) = row.turn_id.as_ref().filter(|_| sendable) {
                 controls.push((
-                    if marked { " Unsend " } else { " Send " }.to_owned(),
+                    if marked {
+                        " l send later "
+                    } else {
+                        " s send now "
+                    }
+                    .to_owned(),
                     Control::Send {
                         session_id: session_id.clone(),
                         turn_id: id.clone(),
@@ -451,14 +393,14 @@ impl TrayPaint<'_, '_> {
             }
             if let Some(key) = row.identity().filter(|_| !row.unsent) {
                 controls.push((
-                    " ✎ ".into(),
+                    " Enter edit ".into(),
                     Control::EditRow {
                         session_id: session_id.clone(),
                         key: key.to_owned(),
                     },
                 ));
                 controls.push((
-                    " ✕ ".into(),
+                    " Del remove ".into(),
                     Control::Remove {
                         session_id: session_id.clone(),
                         key: key.to_owned(),
@@ -466,11 +408,47 @@ impl TrayPaint<'_, '_> {
                 ));
             }
         }
+        if !selected
+            && let Some(id) = row.turn_id.as_ref().filter(|_| sendable)
+            && let Some(chord) = self.keymap.row_chord("queue", i + 1)
+        {
+            controls.push((
+                format!("{chord} {}", if marked { "send later" } else { "send now" }),
+                Control::Send {
+                    session_id: session_id.clone(),
+                    turn_id: id.clone(),
+                    deliver: if marked {
+                        Delivery::TurnEnd
+                    } else {
+                        Delivery::NextIteration
+                    },
+                },
+            ));
+        }
         let controls_w: usize = controls.iter().map(|(c, _)| width(c)).sum();
         if end < text_x + controls_w + 4 {
             controls.clear();
         }
         let controls_w: usize = controls.iter().map(|(c, _)| width(c)).sum();
+        // A narrow terminal keeps the number as the send button.
+        if controls.is_empty()
+            && let Some(id) = row.turn_id.as_ref().filter(|_| sendable)
+        {
+            self.hit(
+                3,
+                y,
+                &prefix,
+                Control::Send {
+                    session_id: session_id.clone(),
+                    turn_id: id.clone(),
+                    deliver: if marked {
+                        Delivery::TurnEnd
+                    } else {
+                        Delivery::NextIteration
+                    },
+                },
+            );
+        }
         let text_w = end
             .saturating_sub(text_x)
             .saturating_sub(controls_w + usize::from(controls_w > 0));
@@ -497,16 +475,20 @@ impl TrayPaint<'_, '_> {
         }
         let mut x = end - controls_w;
         for (label, action) in controls {
-            let style = match action {
-                Control::Send {
-                    deliver: Delivery::TurnEnd,
-                    ..
-                } => self.p.style("terminal-bg", "header-active-tab-accent"),
-                Control::Send { .. } => self
-                    .p
-                    .style("code-block-fg", "terminal-bg")
-                    .bg(self.secondary),
-                _ => self.p.style("dialog-hint", bg),
+            let style = if !selected {
+                self.p.style("dialog-hint", bg)
+            } else {
+                match action {
+                    Control::Send {
+                        deliver: Delivery::TurnEnd,
+                        ..
+                    } => self.p.style("terminal-bg", "header-active-tab-accent"),
+                    Control::Send { .. } => self
+                        .p
+                        .style("code-block-fg", "terminal-bg")
+                        .bg(self.secondary),
+                    _ => self.p.style("terminal-bg", bg),
+                }
             };
             self.p.put(x, y, &label, style.add_modifier(Modifier::BOLD));
             self.hit(x, y, &label, action);
@@ -527,7 +509,6 @@ impl TrayPaint<'_, '_> {
             " Continue queue "
         };
         let room = self.inner.saturating_sub(width(cap) + 1);
-        self.sides(y);
         self.p.put(
             3,
             y,
@@ -553,7 +534,6 @@ impl TrayPaint<'_, '_> {
         }
     }
     fn note(&mut self, y: usize, note: &str) {
-        self.sides(y);
         self.p.put(
             3,
             y,
@@ -618,7 +598,8 @@ pub fn render(
         return ui.hits;
     }
     ui.top(y);
-    y += 1;
+    ui.rule(y + 1);
+    y += 2;
     let shown = if room < tray.rows.len() {
         room.saturating_sub(1).max(1).min(room)
     } else {

@@ -10,13 +10,13 @@ release 1
 wait-text "THINKING" 60000
 keys "Save this for later" Enter
 release 2
-wait-text "Queued · 1" 60000
-wait-text "C-x q <n> send now" 60000
+wait-text "QUEUED · 1" 60000
+wait-text "C-x q 1 send now" 60000
 tick 654
 keys C-x b z
 tick 1
 # The transcript label follows its two-column gutter; the queue stays in its own row.
-snap queue-labels 10 3 "A THINKING" 33 4 "S  Save"
+snap queue-labels 10 3 "A THINKING" 32 102 "S-x q 1 send now"
 keys C-g
 wait-text "▸ THINKING"
 tick 1

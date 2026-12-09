@@ -202,11 +202,11 @@ fn composer_walks_keep_prompt_and_queue_controls_visible() {
                     "files" => &["Files", "src/main.rs"],
                     "files-scroll" => &["Files", "src/file"],
                     "overflow" => &["more", "seven"],
-                    "queue-breaker" | "queue-held" => &["Queued", "paused", "/help"],
+                    "queue-breaker" | "queue-held" => &["QUEUED", "paused", "/help"],
                     "queue-focus" | "queue-marked" | "queue-running" | "queue-single" => {
-                        &["Queued", "/help"]
+                        &["QUEUED", "/help"]
                     }
-                    "queue-preview" => &["Queued", "screenshot"],
+                    "queue-preview" => &["QUEUED", "screenshot"],
                     "rail-second" | "rail-unfocused" | "review" => &["Attachments", "Remove"],
                     "slash" => &["Slash commands", "/reload"],
                     "unicode" => &["á", "中"],
@@ -524,19 +524,18 @@ fn queue_controls_use_only_markable_gateway_rows() {
             .filter_map(|h| match &h.action {
                 queue::Control::Send {
                     turn_id, deliver, ..
-                } => Some((h.bounds.x, turn_id.clone(), *deliver)),
+                } => Some((turn_id.clone(), *deliver)),
                 _ => None,
             })
             .collect::<Vec<_>>()
     };
     let hits = draw(&mut buf, &rows);
-    // The row number is the send-now key and button. A command row and an unsent row
-    // have none. The marked row sends back with its "next ▸" mark.
+    // Only accepted message rows offer send controls. The marked row sends later.
     assert_eq!(
         sends(&hits),
         [
-            (3, "t1".to_owned(), queue::Delivery::NextIteration),
-            (3, "t3".to_owned(), queue::Delivery::TurnEnd),
+            ("t1".to_owned(), queue::Delivery::NextIteration),
+            ("t3".to_owned(), queue::Delivery::TurnEnd),
         ]
     );
     // An unfocused queue has no per-row edit or remove control.
@@ -766,13 +765,13 @@ fn a_short_queue_tray_keeps_the_focused_row_and_counts_the_rest() {
             .collect::<Vec<_>>()
             .join("\n")
     };
-    let short = paint(7, None);
+    let short = paint(9, None);
     assert!(
         short.contains("row 3") && !short.contains("row 4"),
         "{short}"
     );
     assert!(short.contains("… 3 more queued"), "{short}");
-    assert!(short.contains('╰'), "{short}");
+    assert!(short.contains("──"), "{short}");
     let last = queue::Focus {
         index: 5,
         ..Default::default()
@@ -780,7 +779,7 @@ fn a_short_queue_tray_keeps_the_focused_row_and_counts_the_rest() {
     let focused = paint(7, Some(&last));
     assert!(focused.contains("row 6"), "{focused}");
     let tiny = paint(2, None);
-    assert!(tiny.contains("Queued · 6"), "{tiny}");
+    assert!(tiny.contains("QUEUED · 6"), "{tiny}");
 }
 
 fn tray_text(tray: queue::Tray<'_>, cols: u16) -> (String, Vec<queue::Hit>) {
@@ -860,11 +859,9 @@ fn a_paused_queue_with_no_rows_still_offers_continue() {
     );
 }
 
-// User report: the queue tray had a big Send button on every row, an empty
-// "next iter" column, and bars that did not line up. Send, edit and remove now show
-// only on the focused row. A click on a row focuses it, so a mouse can reach them.
+// Row controls expand when focused; the idle queue keeps only its send shortcut.
 #[test]
-fn only_the_focused_row_shows_send_edit_and_remove() {
+fn only_the_focused_row_shows_edit_and_remove() {
     let rows = [
         queue::Row {
             text: "check the logs".into(),
@@ -887,37 +884,30 @@ fn only_the_focused_row_shows_send_edit_and_remove() {
     };
     let (text, hits) = tray_text(tray(None), 100);
     assert!(
-        !text.contains('✎') && !text.contains("Send") && !text.contains("next iter"),
+        !text.contains("Enter edit") && !text.contains("Del remove") && !text.contains("next iter"),
         "{text}"
     );
     // The words of all rows start in one column, after the widest number or mark.
     assert!(text.contains("1       check the logs"), "{text}");
     assert!(text.contains("next ▸  then the README"), "{text}");
-    assert!(text.contains("C-x q <n> send now"), "{text}");
+    assert!(text.contains("C-x q 1 send now"), "{text}");
     let focus_row = hits
         .iter()
         .find(|h| matches!(h.action, queue::Control::Focus { index: 0, .. }))
         .expect("a click on the row focuses it");
     assert!(focus_row.bounds.x > 3);
-    // Every frame line has its right edge in one column.
-    let edges: Vec<_> = text
-        .lines()
-        .filter(|l| l.trim().len() > 1)
-        .map(|l| l.chars().count() - l.chars().rev().position(|c| c != ' ').unwrap())
-        .collect();
-    assert!(edges.windows(2).all(|w| w[0] == w[1]), "{edges:?}\n{text}");
     let focus = queue::Focus::default();
     let (text, hits) = tray_text(tray(Some(&focus)), 100);
     let line = text.lines().find(|l| l.contains("check the logs")).unwrap();
     assert!(
-        line.contains(" Send ") && line.contains('✎') && line.contains('✕'),
+        line.contains("s send now") && line.contains("Enter edit") && line.contains("Del remove"),
         "{line}"
     );
     let other = text
         .lines()
         .find(|l| l.contains("then the README"))
         .unwrap();
-    assert!(!other.contains('✎'), "{other}");
+    assert!(!other.contains("Enter edit"), "{other}");
     let edit = hits
         .iter()
         .find(|h| matches!(&h.action, queue::Control::EditRow { key, .. } if key == "t1"))
@@ -928,4 +918,53 @@ fn only_the_focused_row_shows_send_edit_and_remove() {
         .expect("remove control");
     assert_eq!(edit.bounds.y, remove.bounds.y);
     assert!(edit.bounds.x < remove.bounds.x);
+}
+
+// The queue header stands above its rule; a blank row separates it from the prompt.
+#[test]
+fn queue_band_rules_and_prompt_gap_survive_themes_and_focus() {
+    let rows = [queue::Row {
+        text: "queued message".into(),
+        turn_id: Some("t1".into()),
+        ..Default::default()
+    }];
+    let focus = queue::Focus::default();
+    for palette in Theme::all() {
+        for cols in [26, 90, 130] {
+            for focused in [false, true] {
+                let tray = queue::Tray {
+                    rows: &rows,
+                    focus: focused.then_some(&focus),
+                    running: true,
+                    ..Default::default()
+                };
+                let h = queue::height(tray) as u16;
+                let mut buf = ratatui::buffer::Buffer::empty(Rect::new(0, 0, cols, h + 3));
+                queue::render(
+                    Rect::new(0, 0, cols, h),
+                    &mut buf,
+                    tray,
+                    palette,
+                    &BUILTIN,
+                    palette.color("terminal-bg"),
+                );
+                composer::render(
+                    Rect::new(0, h, cols, 3),
+                    &mut buf,
+                    &ComposerState::default(),
+                    palette,
+                );
+                let text = render_check::rows(&buf);
+                assert!(text[1].contains("QUEUED · 1"));
+                assert_eq!(buf[(3, 1)].bg, palette.color("dialog-title-bg"));
+                assert_eq!(buf[(3, 1)].fg, palette.color("dialog-title-fg"));
+                assert!(text[2].trim().chars().all(|c| c == '─'));
+                assert!(text[3].contains("queued"));
+                assert!(text[4].trim().chars().all(|c| c == '─'));
+                assert!(text[usize::from(h - 1)].trim().is_empty());
+                assert!(text[usize::from(h)].contains("──"));
+                assert!(!text.iter().any(|r| r.contains(['╭', '╮', '╰', '╯', '│'])));
+            }
+        }
+    }
 }
