@@ -28,6 +28,7 @@ Only what the code does not tell you.
   issue or fixture needs a `Drops-Test:` trailer.
 - A failing check or hook gets fixed, never bypassed. Build with 2 jobs at most (`-j2`, `VIS_BUILD_JOBS=2`).
 - Write docs, comments and commits plainly: short words, short sentences, nothing the reader does not need.
+- Answers to the user: terse technical English. Facts, paths, decisions; no filler, no recap.
 
 ## Commands
 - Quick: `cargo check --locked -j2 -p vis-gateway`. Terminal client: `cargo test --locked -j2 -p vis-tui`.
