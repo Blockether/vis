@@ -2,6 +2,8 @@
 # The final word before a push: format, lint, tests, both release binaries, sizes.
 set -eu
 cd "$(dirname "$0")/.."
+# Turn on the commit-msg and pre-push hooks in this checkout.
+[ "$(git config --get core.hooksPath || true)" = .githooks ] || git config core.hooksPath .githooks
 case "$#:${1:-}" in
     0:) native_only=0 ;;
     1:--native-only) native_only=1 ;;
