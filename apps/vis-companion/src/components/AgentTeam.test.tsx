@@ -657,6 +657,36 @@ describe('agent team reader', () => {
     expect(rowTexts()).toEqual([expect.stringMatching(/running$/)]);
   });
 
+  // User report 2026-12-09: on each visit of a session, the team line showed without its time
+  // first, and the time came in only with the detail frame. The clock of the last visit shows at once.
+  it('shows the cached team clock before the detail frame, then the clock of the stream', async () => {
+    vi.useFakeTimers({ now: T0 + 90_000 });
+    const stream = streamHub();
+    hub = stream.hub;
+    const client = fakeClient({
+      cachedAgents: () => [{ ...child, status: 'completed' }],
+      cachedTeamClocks: () => [{ turn_id: 'turn-1', worked_ms: 60_000 }],
+    });
+    render(<SessionEventsContext.Provider value={hub}><ClockView client={client} sid="leader" /></SessionEventsContext.Provider>);
+    const line = () => screen.getByRole('region', { name: 'Subagents' }).querySelector('[data-team-line]');
+    expect(line()).toHaveTextContent(`team${formatAgentTime(60_000)}`);
+    await act(async () => {});
+    stream.detail([{ ...child, status: 'completed' }], { team_clocks: [{ turn_id: 'turn-1', worked_ms: 61_000 }] });
+    expect(line()).toHaveTextContent(`team${formatAgentTime(61_000)}`);
+  });
+
+  it('keeps the clocks of the stream for the next visit', async () => {
+    const rememberTeamClocks = vi.fn();
+    const transport = attachTransport({ rememberAgents: vi.fn(), rememberTeamClocks }, { autoAttach: true });
+    hub = new SessionSubscriptionHub(transport.client);
+    hub.subscribeSession('leader', () => {});
+    await act(async () => {});
+    const attachId = transport.control.mock.calls.at(-1)?.[1].attach[0]?.attach_id;
+    act(() => transport.streams[0].emit({ type: 'session.detail', session_id: 'leader', attach_id: attachId, agents: [child],
+      team_clocks: [{ turn_id: 'turn-1', worked_ms: 5_000 }] } as unknown as SseEvent));
+    expect(rememberTeamClocks).toHaveBeenLastCalledWith('leader', [{ turn_id: 'turn-1', worked_ms: 5_000 }]);
+  });
+
   // Cross-check 2026-11-22: the delete of a child that worked left its row and its running clock
   // in the app until the next connect.
   it('drops the row of a deleted child, also the row that a transcript turn gave', async () => {

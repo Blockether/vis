@@ -611,6 +611,7 @@ export class SessionSubscriptionHub {
   private teamChanged(sid: string, entry: Session, rows: readonly Subagent[]): void {
     this.teams.set(sid, rows);
     this.client.rememberAgents?.(sid, rows);
+    this.client.rememberTeamClocks?.(sid, [...(this.clocks.get(sid)?.values() ?? [])]);
     for (const listener of entry.teamListeners) listener();
   }
 

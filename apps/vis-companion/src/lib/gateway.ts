@@ -1135,6 +1135,8 @@ const SNAPSHOT_KIND_LIMITS = new Map<string, number>([
   ['terminal-turn', SESSION_CACHE_LIMIT * 2],
   // The last team of a session, so a switch back or a cold start shows its dock at once.
   ['agents', SESSION_CACHE_LIMIT],
+  // The team clocks of that team, so its time shows with it.
+  ['team-clocks', SESSION_CACHE_LIMIT],
   // The head list seeds model pins for up to one complete session-list window.
   ['model', 100],
 ]);
@@ -1289,6 +1291,7 @@ const SESSION_SNAPSHOT_KINDS = new Set([
   'model',
   'queued',
   'agents',
+  'team-clocks',
   'running-turn',
   'session',
   'transcript',
@@ -4502,6 +4505,7 @@ export class GatewayClient {
     }
     snapshots.delete(this.snapshotKey('model', sid));
     snapshots.delete(this.snapshotKey('agents', sid));
+    snapshots.delete(this.snapshotKey('team-clocks', sid));
     // A session nothing holds any more has no stream left to resume either.
     for (const key of Array.from(this.sentAttachments.keys())) {
       if (key.startsWith(`${sid}\u0000`)) this.sentAttachments.delete(key);
@@ -5076,6 +5080,19 @@ export class GatewayClient {
     if (this.isSessionDeleted(sid)) return;
     const key = this.snapshotKey('agents', sid);
     if (rows.length) writeSnapshot(key, rows);
+    else if (snapshots.delete(key)) scheduleSnapshotFlush(snapshotStores);
+  }
+
+  /** The last team clocks that this device knew for `sid`, or null when it knows none. */
+  cachedTeamClocks(sid: string): TeamClock[] | null {
+    return this.isSessionDeleted(sid) ? null : readSnapshot<TeamClock[]>(this.snapshotKey('team-clocks', sid));
+  }
+
+  /** Keep the team clocks of `sid` beside its team, so a visit shows the time at once. */
+  rememberTeamClocks(sid: string, clocks: readonly TeamClock[]): void {
+    if (this.isSessionDeleted(sid)) return;
+    const key = this.snapshotKey('team-clocks', sid);
+    if (clocks.length) writeSnapshot(key, clocks);
     else if (snapshots.delete(key)) scheduleSnapshotFlush(snapshotStores);
   }
 

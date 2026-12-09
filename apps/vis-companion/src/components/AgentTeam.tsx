@@ -952,10 +952,19 @@ export function useAgentTeam(
   );
   const streamed = useSyncExternalStore(subscribe, () => hub?.team(sid));
   const streamedClocks = useSyncExternalStore(subscribe, () => hub?.teamClocks(sid));
-  const clocks = useMemo(
-    () => (streamedClocks?.size ? new Map([...storedTimes, ...streamedClocks]) : storedTimes),
-    [storedTimes, streamedClocks],
-  );
+  const clocks = useMemo(() => {
+    if (streamedClocks?.size) return new Map([...storedTimes, ...streamedClocks]);
+    if (streamed) return storedTimes;
+    // Before the first detail frame, the clocks of the last visit stand in, so the time shows
+    // with the team. A transcript clock with as much work is as new, and stays.
+    const cached = client.cachedTeamClocks?.(sid);
+    if (!cached?.length) return storedTimes;
+    const merged = new Map(storedTimes);
+    for (const clock of cached) {
+      if ((merged.get(clock.turn_id)?.worked_ms ?? -1) < clock.worked_ms) merged.set(clock.turn_id, clock);
+    }
+    return merged;
+  }, [client, sid, storedTimes, streamed, streamedClocks]);
   const gone = useSyncExternalStore(subscribe, () => hub?.teamGone(sid));
   const current = useMemo(() => {
     const kept = gone?.size ? stored.filter((row) => !gone.has(row.session_id)) : stored;
