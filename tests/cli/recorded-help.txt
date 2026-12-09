@@ -76,7 +76,6 @@ EXAMPLES
 COMMANDS
   channels        Run a registered channel (TUI, ...).
   set             Read or change Vis settings.
-  stdio           Serve a Python SDK-owned local engine over stdin/stdout without HTTP.
   providers       Inspect, authenticate, and introspect LLM providers.
   sessions        List, show, fork, delete, search, export or import persisted sessions.
   projects        List projects, or delete one (optionally with every session in it).
@@ -121,34 +120,6 @@ DESCRIPTION
 
 ARGUMENTS
   [id]            An installed runtime ID.
-
-@@ stdio
-USAGE
-  vis-agent stdio
-
-DESCRIPTION
-  Serve a Python SDK-owned local engine over stdin/stdout without HTTP.
-
-USE FROM PYTHON
-  Agent() and Client.stdio() start this command for you, select a private
-  session database, and stop the process when their context closes.
-
-  from blockether.vis import Agent
-  with Agent(project=".") as agent:
-      print(agent.run("Summarize this project")["status"])
-
-  Install the Python SDK and a compatible Vis executable separately.
-  A task can incur provider charges and access project files.
-
-DIRECT USE
-  Set VIS_DB_PATH to an isolated, writable SQLite file path first.
-  This command reads NDJSON requests from stdin and writes a protocol
-  handshake and NDJSON replies to stdout. Keep stdout free of other output.
-  It exits on stdin EOF and neither starts nor stops an HTTP gateway.
-  It is not an interactive shell or an MCP stdio server.
-
-DOCUMENTATION
-  https://vis.blockether.com/python-sdk.html#let-your-program-own-a-private-agent
 
 @@ providers
 USAGE

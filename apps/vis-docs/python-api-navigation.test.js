@@ -111,7 +111,7 @@ test('public client factories inherited from a private base keep their documenta
   const dom = page('blockether/vis.html');
   try {
     for (const client of ['Client', 'AsyncClient'])
-      for (const method of ['gateway', 'local', 'stdio']) {
+      for (const method of ['gateway', 'local']) {
         const name = client + '.' + method;
         const member = dom.window.document.getElementById(name);
         expect(member?.querySelector('.docstring'), name).not.toBeNull();
@@ -159,10 +159,10 @@ test('deep links reveal inherited documentation on load and hash changes', () =>
     dom.window.addEventListener('error', (event) => errors.push(event.message));
     const target = document.getElementById('Client.gateway');
     expect(target.closest('.api-inherited').open).toBe(true);
-    expect(document.getElementById('AsyncClient.stdio').closest('.api-inherited').open).toBe(false);
-    dom.window.history.replaceState(null, '', '#AsyncClient.stdio');
+    expect(document.getElementById('AsyncClient.local').closest('.api-inherited').open).toBe(false);
+    dom.window.history.replaceState(null, '', '#AsyncClient.local');
     dom.window.dispatchEvent(new dom.window.HashChangeEvent('hashchange'));
-    expect(document.getElementById('AsyncClient.stdio').closest('.api-inherited').open).toBe(true);
+    expect(document.getElementById('AsyncClient.local').closest('.api-inherited').open).toBe(true);
     for (const hash of ['#missing-member', '#%invalid']) {
       dom.window.history.replaceState(null, '', hash);
       expect(() =>

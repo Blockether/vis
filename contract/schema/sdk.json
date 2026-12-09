@@ -4078,7 +4078,7 @@
       "engine.Sounds": {"to": "sounds"},
       "engine.Speech": {"to": "speech"},
       "engine.SpeechAudio": {"to": "types.SpeechAudio"},
-      "engine.StdioEngineClient": {"to": "Client.stdio"},
+      "engine.StdioEngineClient": {"to": "Client.local"},
       "engine.StructuredOutputError": {"to": "errors.StructuredOutputError"},
       "engine.Transcript": {"to": "types.Transcript"},
       "engine.TransportError": {"to": "errors.TransportError"},

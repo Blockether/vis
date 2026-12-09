@@ -26,7 +26,7 @@ fn open_lock(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-/// HTTP and stdio gateways and the runtime CLI share the store. HTTP gateways
+/// HTTP gateways and the runtime CLI share the store. HTTP gateways
 /// from before this lock was added are covered by the daemon registry below.
 pub(crate) fn hold(home: &Path) -> io::Result<File> {
     fs::create_dir_all(home)?;

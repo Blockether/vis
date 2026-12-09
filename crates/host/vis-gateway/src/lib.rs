@@ -25,7 +25,6 @@ mod server;
 mod session_logs;
 mod site;
 mod sound_settings;
-mod stdio;
 mod store;
 mod view_store;
 
@@ -369,13 +368,7 @@ impl vis_cli::Local for NativeLocal {
         if command == vis_cli::LocalCommand::Domain(&["doctor"]) {
             return client::doctor_command(globals, &args);
         }
-        let pipe = command == vis_cli::LocalCommand::Domain(&["stdio"]);
-        if pipe && nonblank("VIS_DB_PATH").is_none() {
-            return vis_cli::Output::user_error(
-                "stdio requires VIS_DB_PATH; use Agent() or Client.stdio() from the Python SDK",
-            );
-        }
-        if !pipe && command != vis_cli::LocalCommand::Start {
+        if command != vis_cli::LocalCommand::Start {
             return vis_cli::Output::unimplemented();
         }
         let options = match Options::new(globals, &args) {
@@ -384,13 +377,7 @@ impl vis_cli::Local for NativeLocal {
         };
         match (|| {
             let rt = gateway_runtime()?;
-            tokio::task::LocalSet::new().block_on(&rt, async {
-                if pipe {
-                    stdio::serve(options).await
-                } else {
-                    server::serve(options).await
-                }
-            })
+            tokio::task::LocalSet::new().block_on(&rt, server::serve(options))
         })() {
             Ok(()) => vis_cli::Output::default(),
             Err(err) => vis_cli::Output {

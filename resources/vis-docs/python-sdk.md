@@ -1,6 +1,6 @@
 # Python SDK basics
 
-The Python SDK runs a private Vis agent or connects to a gateway. Scripts and extensions share
+The Python SDK runs a local Vis agent or connects to a gateway. Scripts and extensions share
 operation names and result types.
 
 - [Python API reference](https://vis.blockether.com/python-sdk-api/) (classes, methods, signatures,
@@ -22,14 +22,14 @@ python -m pip install --upgrade 'vis-agent>=0.8.0'
 Gateway clients need only the package. Configure a [provider and model](configuration.md) before
 paid model calls and an [access policy](jail.md) before file reads.
 
-### The first start of a private agent
+### The first start of a local agent
 
 | First start | What happens |
 | --- | --- |
 | Missing engine | The SDK downloads the matching release to `~/.vis/sdk` and verifies its checksums. Allow about 420 MB. Set `VIS_NO_AUTO_INSTALL=1` to skip, or [install it in advance](configuration-api.md#install-the-engine-from-python). |
-| Extension setup | The engine prepares Python extensions. The SDK raises `errors.VisTimeout` if startup exceeds `startup_timeout` (default 120 seconds). Increase it on `Client.stdio()`. |
+| Extension setup | The engine prepares Python extensions. The SDK raises `errors.VisTimeout` if startup exceeds `startup_timeout` (default 120 seconds). Increase it on `Client.local()`. |
 
-## Let your program own a private agent
+## Run a local agent
 
 ```python
 # local_task.py
@@ -50,8 +50,8 @@ if __name__ == "__main__":
     main()
 ```
 
-Entering the `Agent()` context starts an engine without an HTTP listener. Exiting stops it and keeps
-file changes.
+Entering the `Agent()` context starts or reuses the shared local gateway (`Client.local()`). Exiting
+stops it when no other program uses it, and keeps file changes.
 
 Use `AsyncAgent` in an event loop.
 
@@ -238,8 +238,7 @@ async def main():
 | --- | --- |
 | `Client.local(name="release-review")` | Starts or reuses a local SDK gateway. The name identifies stored client state and data. |
 | `client.shutdown()` | Stops the shared gateway. Call only once all programs are done. |
-| `Client.stdio(root=".")` | Starts a private engine. |
-| `timeout` on `Client.gateway`, `Client.local`, or `Client.stdio` | Seconds. Default 30. |
+| `timeout` on `Client.gateway` or `Client.local` | Seconds. Default 30. |
 | `Client.gateway(url, name=...)` or `AsyncClient.gateway(url, name=...)` | Sets the SDK owner for calls such as `state.set` when no extension owns them. |
 
 ## List sessions and follow events

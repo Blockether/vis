@@ -195,7 +195,7 @@ fn exercise_mcp_cli(home: &std::path::Path, port: u16) {
     any(target_os = "macos", target_os = "linux"),
     any(target_arch = "aarch64", target_arch = "x86_64")
 ))]
-fn owned_stdio_discovers_declared_runtime_before_handshake() {
+fn gateway_discovers_declared_runtime_before_ready() {
     use serde_json::{Value, json};
     let mut test = TestHome {
         root: std::env::temp_dir().join(format!("vis-owned-catalog-{}", std::process::id())),
@@ -203,8 +203,6 @@ fn owned_stdio_discovers_declared_runtime_before_handshake() {
     };
     fs::create_dir(&test.root).unwrap();
     let home = test.root.join("vis-home");
-    let overlay = test.root.join(".vis");
-    fs::create_dir(&overlay).unwrap();
     let package = home.join("runtimes/toy/1.0.0");
     fs::create_dir_all(package.join("bin")).unwrap();
     fs::write(package.join("bin/toy"), "not started in this test").unwrap();
@@ -212,56 +210,17 @@ fn owned_stdio_discovers_declared_runtime_before_handshake() {
     let descriptor = &fixture["valid"]["Session role only"]["value"];
     fs::write(package.join("vis-runtime.json"), descriptor.to_string()).unwrap();
     fs::write(
-        overlay.join("config.yml"),
+        home.join("config.yml"),
         r#"{"providers":[{"id":"owned-test","base_url":"http://127.0.0.1:1/v1","api_style":"openai","models":["test-model"]}]}"#,
     )
     .unwrap();
-    let mut child = cli(&test.root)
-        .current_dir(&test.root)
-        .env("VIS_DB_PATH", test.root.join("owned.sqlite"))
-        .env("VIS_GATEWAY_RESOURCES", &test.root)
-        .arg("stdio")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut input = child.stdin.take().unwrap();
-    let output = child.stdout.take().unwrap();
-    test.daemon = Some(child);
-    let (send, receive) = mpsc::channel();
-    let reader = thread::spawn(move || {
-        for line in BufReader::new(output).lines() {
-            if send.send(line).is_err() {
-                break;
-            }
-        }
-    });
-    let read = || -> Value {
-        let line = receive
-            .recv_timeout(Duration::from_secs(10))
-            .unwrap()
-            .unwrap();
-        serde_json::from_str(&line).unwrap()
-    };
-    assert_eq!(read()["multiplex"], true);
-    let mut call = |id: &str, method: &str, route: &str, body: Value| -> (Value, Value) {
-        let request = json!({"id": id, "method": method, "route": route, "body": body});
-        writeln!(input, "{request}").unwrap();
-        let reply = read();
-        assert_eq!(reply["id"], id);
-        let decoded =
-            vis_codec::storage::base64_decode(reply["content"].as_str().unwrap()).unwrap();
-        (
-            reply["status"].clone(),
-            serde_json::from_slice(&decoded).unwrap(),
-        )
-    };
+    let (daemon, port) = start_ready(&test.root, &test.root);
+    test.daemon = Some(daemon);
     let mut session = String::new();
-    for (id, runtime, status) in [("known", "toy", 201), ("absent", "not-installed", 400)] {
+    for (runtime, status) in [("toy", 201), ("not-installed", 400)] {
         let create = json!({"title": "Owned runtime", "runtime_id": runtime, "root": test.root});
-        let (code, body) = call(id, "POST", "/v1/sessions", create);
-        assert_eq!(code, status, "{body}");
-        if id == "known" {
+        let body = send_json(port, "POST", "/v1/sessions", create, status);
+        if status == 201 {
             vis_testkit::assert_schema("gateway", "session_created", &body);
             assert_eq!(body["runtime_id"], runtime);
             session = body["id"].as_str().unwrap().to_owned();
@@ -269,8 +228,7 @@ fn owned_stdio_discovers_declared_runtime_before_handshake() {
             assert_eq!(body["error"]["type"], "unknown-runtime");
         }
     }
-    let (code, list) = call("runtimes", "GET", "/v1/runtimes", Value::Null);
-    assert_eq!(code, 200, "{list}");
+    let list = send_json(port, "GET", "/v1/runtimes", Value::Null, 200);
     vis_testkit::assert_schema("gateway", "runtime_list", &list);
     assert!(
         list["runtimes"]
@@ -283,17 +241,8 @@ fn owned_stdio_discovers_declared_runtime_before_handshake() {
     let route = format!("/v1/sessions/{session}/prompt");
     // The prompt reaches the runtime and stops at the token count: this test has no
     // pinned vocabulary. `vis-engine` tests check the success body.
-    let (code, prompt) = call("prompt", "GET", &route, Value::Null);
-    assert_eq!(code, 503, "{prompt}");
+    let prompt = send_json(port, "GET", &route, Value::Null, 503);
     assert_eq!(prompt["error"]["type"], "tokenizer-unavailable");
-    drop(input);
-    // The read timeout also covers shutdown: EOF closes the reply pipe.
-    assert!(matches!(
-        receive.recv_timeout(Duration::from_secs(10)),
-        Err(mpsc::RecvTimeoutError::Disconnected)
-    ));
-    reader.join().unwrap();
-    assert!(test.daemon.as_mut().unwrap().wait().unwrap().success());
 }
 
 #[test]

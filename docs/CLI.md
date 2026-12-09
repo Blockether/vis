@@ -40,7 +40,6 @@ Unavailable commands exit 2 with `vis-agent: not implemented in this build` and 
 | `gateway tui`, `gateway desktop` | Raw argv; discover, start, lease, run child | Host |
 | `gateway pair` and `gateway start --pair` / `--advertise` | Native: pairing link, reachable hosts, router hint and terminal QR; a loopback bind is refused with a restart command | Pairing and web |
 | `web` | Launch an installed web app; no bundle download | Web bundle and browser launcher |
-| `stdio` | Owned SDK transport | Host |
 | `-p`, `--print` | Stream one turn over the gateway, with `--json`, `--code`, `--json-schema`, `--toggles` and `--trajectory`. The trace streams and `--reasoning-effort` are not available | Engine |
 | `set runtime` | Native: reads or writes `runtime` in `state.yml` | Configuration |
 | `doctor` | Host checks and output, with `--purge`, `--dry-run` and `--days` | Host diagnostics |

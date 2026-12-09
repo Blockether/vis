@@ -180,33 +180,9 @@ pub(super) const RUN_HELP: &[&str] = &[
 pub(super) const CONTRIBUTED: &[&[&str]] = &[&["extension", "bash"]];
 
 /// Help sections after the description, in the Vis text.
-pub(super) const EXTRA: &[(&[&str], &str)] = &[
-    (
-        &["stdio"],
-        "USE FROM PYTHON
-  Agent() and Client.stdio() start this command for you, select a private
-  session database, and stop the process when their context closes.
-
-  from blockether.vis import Agent
-  with Agent(project=\".\") as agent:
-      print(agent.run(\"Summarize this project\")[\"status\"])
-
-  Install the Python SDK and a compatible Vis executable separately.
-  A task can incur provider charges and access project files.
-
-DIRECT USE
-  Set VIS_DB_PATH to an isolated, writable SQLite file path first.
-  This command reads NDJSON requests from stdin and writes a protocol
-  handshake and NDJSON replies to stdout. Keep stdout free of other output.
-  It exits on stdin EOF and neither starts nor stops an HTTP gateway.
-  It is not an interactive shell or an MCP stdio server.
-
-DOCUMENTATION
-  https://vis.blockether.com/python-sdk.html#let-your-program-own-a-private-agent",
-    ),
-    (
-        &["providers", "status"],
-        "JSON OUTPUT
+pub(super) const EXTRA: &[(&[&str], &str)] = &[(
+    &["providers", "status"],
+    "JSON OUTPUT
   One object for a named provider, else an array with one object for each provider.
   Keys: provider, label, authenticated, state, and source, account_type and error when known.
   state is verified, rejected, degraded (usable; live check unavailable) or unverified.
@@ -217,8 +193,7 @@ EXIT STATUS
     3  the provider is not authenticated, or it rejected the credential
     4  a credential is saved, but no live check verified it
   Without a provider name, the exit status is 0.",
-    ),
-];
+)];
 
 pub(super) const SPECS: &[Spec] = &[
     Spec {
@@ -253,15 +228,6 @@ pub(super) const SPECS: &[Spec] = &[
             required: false,
             variadic: false,
         }],
-        examples: &[],
-    },
-    Spec {
-        path: &["stdio"],
-        doc: "Serve a Python SDK-owned local engine over stdin/stdout without HTTP.",
-        usage: Some("vis-agent stdio"),
-        raw: false,
-        runnable: true,
-        args: &[],
         examples: &[],
     },
     Spec {

@@ -275,7 +275,7 @@ mkdir -m 700 "$TASK/runtime"
 VIS_RUNTIME_DIR="$TASK/runtime" HOME="$TASK/home" vis-agent -p "Fix the failing test"
 ```
 
-SDK `Client.stdio()` inherits `VIS_RUNTIME_DIR` and other environment variables. Use an existing
+SDK `Client.local()` inherits `VIS_RUNTIME_DIR` and other environment variables. Use an existing
 absolute directory without symlinks, writable only by you. On macOS use `/private/tmp` in place of
 `/tmp`. A failed check stops startup and reports the cause.
 

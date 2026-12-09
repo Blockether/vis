@@ -56,7 +56,7 @@ fn pinned_built_in_commands_render_help_with_the_registered_flags() {
             }
         }
     }
-    assert_eq!(count, 84);
+    assert_eq!(count, 83);
     assert!(
         missing.is_empty(),
         "missing pinned CLI help:\n{}",

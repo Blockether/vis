@@ -148,8 +148,7 @@ and `export` use the local database.
 
 ## Keep it running on Linux
 
-Run the foreground HTTP gateway under systemd. `Client.stdio()` starts a private child
-with temporary session history.
+Run the foreground HTTP gateway under systemd.
 
 Create `visgw`, install Vis, and set up its provider. Prepare `/srv/vis-project` and give
 `visgw` its state directory and only the project permissions it needs. Adjust the paths

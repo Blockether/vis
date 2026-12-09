@@ -31,7 +31,7 @@ council = Council(session=session)
 print(council.group_id)
 ```
 
-The handle binds to the session's default group and run. `Client.stdio()` uses the same handle.
+The handle binds to the session's default group and run. `Client.local()` uses the same handle.
 
 | Case | Rule |
 |---|---|

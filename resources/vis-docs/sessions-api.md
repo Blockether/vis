@@ -320,7 +320,7 @@ if files:
 
 ### Continue a conversation with an Agent
 
-A [private `Agent`](python-sdk.md#let-your-program-own-a-private-agent) uses the engine's default provider and model. Both `run()` and `send()` accept `Session.send()` options, including `provider`, `model`, and `idempotency_key`. Use `send()` for a handle you can follow, wait for, or cancel.
+A [local `Agent`](python-sdk.md#run-a-local-agent) uses the engine's default provider and model. Both `run()` and `send()` accept `Session.send()` options, including `provider`, `model`, and `idempotency_key`. Use `send()` for a handle you can follow, wait for, or cancel.
 
 ```python
 with Agent(project=".") as agent:

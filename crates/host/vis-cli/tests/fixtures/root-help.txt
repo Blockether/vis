@@ -74,7 +74,6 @@ EXAMPLES
 COMMANDS
   channels        Run a registered channel (TUI, ...).
   set             Read or change Vis settings.
-  stdio           Serve a Python SDK-owned local engine over stdin/stdout without HTTP.
   providers       Inspect, authenticate, and introspect LLM providers.
   sessions        List, show, fork, delete, search, export or import persisted sessions.
   projects        List projects, or delete one (optionally with every session in it).

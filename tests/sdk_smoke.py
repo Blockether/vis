@@ -99,4 +99,3 @@ with tempfile.TemporaryDirectory(prefix='vg6-rest-sdk-') as folder:
             proc.wait(timeout=4)
         if proc.returncode not in (0,-15):
             print(proc.stderr.read().decode(errors='replace'))
-    check(Client.stdio(executable=BIN, root=project_dir, name='offline-smoke', startup_timeout=8, timeout=5), project_dir, None, 'stdio')

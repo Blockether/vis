@@ -74,7 +74,7 @@ print(json.dumps({
   const dom = new JSDOM(read(prefix + 'blockether/vis.html'));
   try {
     const document = dom.window.document;
-    expect(methods).toContain('Client.stdio');
+    expect(methods).toContain('Client.local');
     expect(methods).toContain('AsyncClient.shutdown');
     for (const name of [...exports, ...methods])
       expect(document.getElementById(name), name).not.toBeNull();
