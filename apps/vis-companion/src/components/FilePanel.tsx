@@ -54,19 +54,21 @@ export function FilePathBar({
   const [folder, name] = splitPath(homeifyPath(path));
   return (
     <div className="flex min-h-8 shrink-0 items-center gap-2 border-b border-edge pl-3 pr-2 font-mono text-chip mouse:min-h-7">
-      {/* The folder gives way first, so the name stays readable in a narrow panel. */}
-      <p className="flex min-w-0 flex-1 items-baseline" title={homeifyPath(path)}>
-        <span className="min-w-0 truncate text-dialog-hint [direction:rtl]">
-          <bdi>{folder}</bdi>
-        </span>
-        <span className="shrink-0 font-semibold text-white">{name}</span>
-        {line !== undefined && (
-          <span className="ml-2 shrink-0 tabular-nums text-accent-ink">
-            L{line}
+      {/* Copy stands right after the path it copies. The folder gives way first. */}
+      <div className="flex min-w-0 flex-1 items-center gap-1">
+        <p className="flex min-w-0 items-baseline" title={homeifyPath(path)}>
+          <span className="min-w-0 truncate text-dialog-hint [direction:rtl]">
+            <bdi>{folder}</bdi>
           </span>
-        )}
-      </p>
-      <CopyButton value={path} label="Copy path" />
+          <span className="shrink-0 font-semibold text-white">{name}</span>
+          {line !== undefined && (
+            <span className="ml-2 shrink-0 tabular-nums text-accent-ink">
+              L{line}
+            </span>
+          )}
+        </p>
+        <CopyButton value={path} label="Copy path" />
+      </div>
       <OpenInMenu
         client={client}
         sid={sid}
@@ -256,7 +258,9 @@ export function FilePanel({
       {onPrompt && comments.length > 0 && (
         <div className="flex min-h-9 shrink-0 items-center gap-3 border-t border-edge-strong pl-3 pr-[max(0.75rem,env(safe-area-inset-right))] pb-[env(safe-area-inset-bottom)] mouse:min-h-8">
           <p className="min-w-0 flex-1 truncate font-mono text-meta text-dialog-hint">
-            {comments.length === 1 ? "1 comment" : `${comments.length} comments`}
+            {comments.length === 1
+              ? "1 comment"
+              : `${comments.length} comments`}
           </p>
           <Button
             variant="default"
