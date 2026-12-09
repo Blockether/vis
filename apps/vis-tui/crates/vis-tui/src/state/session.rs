@@ -195,6 +195,7 @@ pub struct SessionState {
     pub group_archived: bool,
     pub goal: Option<String>,
     pub model: Option<Value>,
+    pub no_provider: bool,
     pub provider_limits: BTreeMap<String, Value>,
     pub slashes: Value,
     /// The `session_vc` answer or event. Null until the first answer.
@@ -275,6 +276,7 @@ impl SessionState {
             group_archived: false,
             goal: None,
             model: None,
+            no_provider: false,
             provider_limits: BTreeMap::new(),
             slashes: Value::Null,
             vc: Value::Null,
@@ -2515,17 +2517,23 @@ impl SessionState {
                 }
             }
             SessionRequest::ProviderLimits { provider, revision } => {
-                if self.limits_revision.get(&provider) == Some(&revision)
-                    && let Ok(data) = result
-                {
-                    let data = data.get("report").unwrap_or(&data).clone();
-                    self.provider_limits.insert(provider, data);
+                if self.limits_revision.get(&provider) == Some(&revision) {
+                    match result {
+                        Ok(data) => {
+                            let data = data.get("report").unwrap_or(&data).clone();
+                            self.provider_limits.insert(provider, data);
+                        }
+                        Err(_) => {
+                            self.provider_limits.entry(provider).or_insert_with(|| json!({"status":"error","error":{"message":"could not load limits"}}));
+                        }
+                    }
                 }
             }
             SessionRequest::RefreshModel { revision } => {
                 if revision == self.model_revision
                     && let Ok(data) = result
                 {
+                    self.no_provider = data["no_provider"] == true;
                     self.model = present(&data["model"]).or_else(|| present(&data["default"]));
                     if let Some(route) = &self.model {
                         self.send(

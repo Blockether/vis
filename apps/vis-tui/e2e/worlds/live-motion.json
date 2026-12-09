@@ -42,6 +42,29 @@
         "path": "/v1/router",
         "query": [
           [
+            "context_session_id",
+            "a43e2fd6-ecf0-4202-8aca-dbfc0e447496"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"providers\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/router",
+        "query": [
+          [
             "probe",
             "changed"
           ]

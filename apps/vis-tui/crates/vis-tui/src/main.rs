@@ -118,7 +118,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     runtime.last_limits = shell::last_limits::LastLimits::open(&target);
     let full_frame = terminal::force_full_frame();
     runtime.set_launch(opts.launch.clone());
-    if runtime.last_limits.report(None, clock_ms()).is_some() {
+    if runtime.last_limits.report(None).is_some() {
         paint(
             &mut tty,
             &app,

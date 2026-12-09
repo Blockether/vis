@@ -1,6 +1,6 @@
 clock 1796528521958
 wait-text "Scratch pad" 120000
-wait-text "Limits" 120000
+wait-text "No provider configured." 120000
 wait-idle 500
 keys "Wait for a stop" Enter
 release 1

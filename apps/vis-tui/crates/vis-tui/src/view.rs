@@ -597,12 +597,23 @@ pub fn draw(
         Some((provider, model)) => (provider.map(str::to_owned), Some(model.to_owned())),
         None => (model_text("provider"), model_text("model")),
     };
-    let limits = session
+    let live_limits = session
         .zip(provider.as_deref())
-        .and_then(|(session, provider)| session.provider_limits.get(provider))
-        .or_else(|| model_row.and_then(|row| row.get("limits")))
-        .cloned()
-        .or_else(|| runtime.last_limits.report(provider.as_deref(), now_ms));
+        .and_then(|(session, provider)| session.provider_limits.get(provider));
+    let routed_limits = model_row.and_then(|row| row.get("limits"));
+    let cached = || runtime.last_limits.report(provider.as_deref());
+    let limits = match live_limits {
+        Some(report) if report["status"] == "error" => cached().or_else(|| Some(report.clone())),
+        Some(report) => Some(report.clone()),
+        None => routed_limits
+            .filter(|r| {
+                r["dynamic"]["limits"]
+                    .as_array()
+                    .is_some_and(|v| !v.is_empty())
+            })
+            .cloned()
+            .or_else(cached),
+    };
     let supports = |control: &str, fallback| {
         model_row
             .and_then(|row| row["controls"][control].as_bool())
@@ -643,6 +654,20 @@ pub fn draw(
                 .collect(),
         },
         footer: Footer {
+            configure_provider: (provider.is_none()
+                && (session.is_some_and(|s| s.no_provider)
+                    || matches!(
+                        runtime.startup,
+                        settings::startup::Phase::Providers | settings::startup::Phase::Waiting
+                    )))
+            .then(|| {
+                runtime
+                    .prompt
+                    .editor
+                    .keymap()
+                    .chord("providers")
+                    .unwrap_or_default()
+            }),
             provider,
             model: model_name,
             reasoning: supports("reasoning", !previewing).then(|| {
