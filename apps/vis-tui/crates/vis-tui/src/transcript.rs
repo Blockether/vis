@@ -757,14 +757,9 @@ impl TranscriptState {
         let entry = self.messages.iter().find(|msg| msg.id == bubble)?;
         let index = ordinal(iteration)?;
         let form_index = ordinal(form)?;
-        let step = entry.iterations.get(index)?;
-        let head = bubble::run_head(step, index);
-        let run: Vec<_> = entry
-            .iterations
-            .iter()
-            .enumerate()
-            .filter(|(i, s)| bubble::run_head(s, *i) == head)
-            .collect();
+        let run = bubble::runs(&entry.iterations)
+            .into_iter()
+            .find(|run| run.iter().any(|(i, _)| *i == index))?;
         let groups = execution::groups(&run);
         let group = groups
             .iter()

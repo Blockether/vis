@@ -963,6 +963,31 @@ fn steps_between_two_notes_share_one_digest() {
     assert_eq!(second.matches("CODE").count(), 0);
 }
 
+// User report: a page of the transcript held a run without its head step, so two
+// digests sat next to each other with nothing between them. They read as one.
+#[test]
+fn a_run_without_its_head_step_joins_the_digest_before_it() {
+    use serde_json::json;
+    let observe = |n: u64| {
+        json!({"code": format!("read({n})"), "duration_ms": 10,
+               "activity": {"rows": [{"signal": "observation", "state": "succeeded"}]}})
+    };
+    let run = |head: u64| json!({"head": head, "kind": "steps"});
+    let mut bubble = Bubble::assistant("headless", "Done.");
+    bubble.iterations = vec![
+        json!({"assistant_prose": "A note.", "forms": [observe(1)], "run": run(1)}),
+        json!({"forms": [observe(2)], "run": run(3)}),
+        json!({"forms": [observe(3)], "run": run(3)}),
+    ];
+    let digests: Vec<_> = bubble::layout(&bubble, 80, &Disclosure::default(), false, false)
+        .iter()
+        .map(Row::text)
+        .filter(|line| line.trim_start().starts_with('▸'))
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    assert_eq!(digests, ["▸ 3 observations 30ms"]);
+}
+
 #[test]
 fn a_raw_run_has_one_code_and_one_result_in_step_order() {
     use serde_json::json;

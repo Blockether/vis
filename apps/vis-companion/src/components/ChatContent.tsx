@@ -2927,6 +2927,25 @@ function runHead(entry: TraceEntry): string {
   return typeof head === 'number' ? `run:${head}` : `step:${entry.index}`;
 }
 
+function digested(entry: TraceEntry): boolean {
+  return entry.iteration.run?.kind === 'steps' && entry.forms.length > 0;
+}
+
+// A page of the transcript can hold a run without its head step. Two digests with
+// nothing between them read as one: a step that paints nothing above its digest joins
+// the segment before it. Error runs and steps without a gateway run never join.
+function joinsDigest(open: TraceSegmentData, entry: TraceEntry): boolean {
+  return (
+    open.items.every((item) => item.iteration.run?.kind === 'steps') &&
+    open.items.some(digested) &&
+    digested(entry) &&
+    !entry.iteration.partial &&
+    !entry.prose &&
+    !entry.presentation.length &&
+    !entry.userInput.length
+  );
+}
+
 // The gateway puts the steps of a turn into runs (`run` on each step,
 // `contract/fixtures/trace-runs.json`). Adjacent visible steps of one run are one
 // segment with one digest. The client has no grouping rule of its own. With Compact
@@ -2956,7 +2975,7 @@ function buildSegments(
   visible.forEach((entry) => {
     const head = summarize ? runHead(entry) : `step:${entry.index}`;
     const open = segments.at(-1);
-    if (open && head === lastHead) open.items.push(entry);
+    if (open && (head === lastHead || (summarize && joinsDigest(open, entry)))) open.items.push(entry);
     else {
       segments.push({
         key: String(entry.iteration.id ?? entry.iteration.position ?? entry.index),

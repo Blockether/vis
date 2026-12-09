@@ -460,17 +460,8 @@ fn trace_rows(rows: &mut Vec<Row>, bubble: &Bubble, cols: usize, folds: &Disclos
     if !bubble.show_iterations {
         return;
     }
-    let mut steps = bubble.iterations.iter().enumerate().peekable();
-    while let Some((index, step)) = steps.next() {
-        let head = run_head(step, index);
-        let mut run = vec![(index, step)];
-        while let Some(&(next, step)) = steps.peek() {
-            if run_head(step, next) != head {
-                break;
-            }
-            run.push((next, step));
-            steps.next();
-        }
+    for run in runs(&bubble.iterations) {
+        let step = run[0].1;
         let error = Some(&step["run"]["error"])
             .filter(|error| error.is_object())
             .or_else(|| step_error(step));
@@ -479,6 +470,41 @@ fn trace_rows(rows: &mut Vec<Row>, bubble: &Bubble, cols: usize, folds: &Disclos
             _ => iteration(rows, bubble, &run, cols, folds),
         }
     }
+}
+
+/// The runs of `steps`, as shown: adjacent steps with the same head, and a run whose first
+/// step paints nothing above its digest joins the run before it. The head step of a run can
+/// be missing from a page of the transcript; two digests with nothing between them read as
+/// one. Error runs and steps without a gateway run never join.
+pub(super) fn runs(steps: &[Value]) -> Vec<Vec<(usize, &Value)>> {
+    let mut runs: Vec<Vec<(usize, &Value)>> = Vec::new();
+    for (index, step) in steps.iter().enumerate() {
+        let head = run_head(step, index);
+        let joins = runs.last().is_some_and(|run| {
+            let (last, prev) = run[run.len() - 1];
+            run_head(prev, last) == head
+                || (digested(run) && digested(&[(index, step)]) && !opens_view(step))
+        });
+        match runs.last_mut() {
+            Some(run) if joins => run.push((index, step)),
+            _ => runs.push(vec![(index, step)]),
+        }
+    }
+    runs
+}
+
+/// Whether a run shows a digest row: a gateway run of steps with code or errors.
+fn digested(run: &[(usize, &Value)]) -> bool {
+    run.iter()
+        .all(|(_, s)| s["run"]["kind"].as_str() == Some("steps"))
+        && run
+            .iter()
+            .any(|(_, s)| !list(s, "forms").is_empty() || !list(s, "errors").is_empty())
+}
+
+/// Whether a step paints something above its digest: prose or delivered user input.
+fn opens_view(step: &Value) -> bool {
+    !text(step, "assistant_prose").trim().is_empty() || !list(step, "user_input").is_empty()
 }
 
 /// The position of the step that opens the run of `step`. A step without `run` is alone.

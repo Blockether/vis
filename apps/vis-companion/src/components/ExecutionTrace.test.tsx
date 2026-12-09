@@ -103,6 +103,25 @@ describe('execution grouping', () => {
     expect(code).toHaveTextContent(duration);
   });
 
+  // User report: a page of the transcript held a run without its head step, so two
+  // digests sat next to each other with nothing between them. They read as one.
+  it('joins a run without its head step to the digest before it', () => {
+    const step = (position: number, head: number, prose?: string): TranscriptIteration => ({
+      id: `s${position}`,
+      position,
+      assistant_prose: prose,
+      run: { head, kind: 'steps' },
+      forms: [
+        { source: `read(${position})`, duration_ms: 10, activity: activity('succeeded', 'Read') },
+      ],
+    });
+    const view = renderOpenSteps(
+      <IterationTrace whole iterations={[step(1, 1, 'A note.'), step(3, 3), step(4, 3)]} />,
+    );
+    expect(view.getAllByRole('button', { name: /Collapse steps:/ })).toHaveLength(1);
+    expect(view.getByRole('button', { name: /Collapse steps:.*3 observations/ })).toBeVisible();
+  });
+
   it('does not label a partially timed group as a measured total', () => {
     // #224: a missing measurement is not a zero-duration execution.
     const view = renderOpenSteps(
