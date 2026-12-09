@@ -26,13 +26,13 @@
   },
   "vis-core": {
     "files": 104,
-    "loc": 31988,
-    "branches": 6353
+    "loc": 32036,
+    "branches": 6361
   },
   "vis-engine": {
     "files": 23,
-    "loc": 8228,
-    "branches": 1369
+    "loc": 8265,
+    "branches": 1372
   },
   "vis-events": {
     "files": 15,
@@ -41,13 +41,13 @@
   },
   "vis-gateway": {
     "files": 162,
-    "loc": 52378,
-    "branches": 9907
+    "loc": 52469,
+    "branches": 9914
   },
   "vis-guest": {
     "files": 44,
-    "loc": 10240,
-    "branches": 1885
+    "loc": 10244,
+    "branches": 1887
   },
   "vis-inference": {
     "files": 20,
@@ -101,8 +101,8 @@
   },
   "vis-tools": {
     "files": 40,
-    "loc": 13072,
-    "branches": 2418
+    "loc": 13466,
+    "branches": 2460
   },
   "xtask": {
     "files": 19,
