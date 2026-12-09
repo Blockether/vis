@@ -465,7 +465,9 @@ fn start(
                 "cwd" | "id" | "command" => value.is_string(),
                 "env" => value.is_object(),
                 // The old modes are refused, so an old caller does not send them as data.
-                "stdin" => !matches!(value.as_str(), Some("tty" | "null")) && stdin_bytes(value).is_some(),
+                "stdin" => {
+                    !matches!(value.as_str(), Some("tty" | "null")) && stdin_bytes(value).is_some()
+                }
                 "is_tty" => value.is_boolean(),
                 "args" => value
                     .as_array()

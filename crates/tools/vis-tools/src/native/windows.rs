@@ -350,7 +350,10 @@ fn staged(
 }
 
 /// One package tool operation. The tool reads one JSON request line and writes one JSON reply.
-#[expect(missing_debug_implementations, reason = "trait object fields have no Debug")]
+#[expect(
+    missing_debug_implementations,
+    reason = "trait object fields have no Debug"
+)]
 pub struct PackageTool<'a> {
     pub package: &'a Package,
     pub operation: PackageOperation,
@@ -447,7 +450,10 @@ pub fn run_package_tool(jail: &Jail, tool: PackageTool<'_>) -> io::Result<serde_
 }
 
 /// A jailed process with separate pipes. The host discards its error stream.
-#[expect(missing_debug_implementations, reason = "trait object fields have no Debug")]
+#[expect(
+    missing_debug_implementations,
+    reason = "trait object fields have no Debug"
+)]
 pub struct JailedPipe {
     pub stdin: Box<dyn Write + Send>,
     pub stdout: Box<dyn Read + Send>,
@@ -950,7 +956,12 @@ mod conpty {
             return Err(io::Error::last_os_error());
         }
         // SAFETY: CreatePipe returned two new handles that nothing else owns.
-        Ok(unsafe { (OwnedHandle::from_raw_handle(read), OwnedHandle::from_raw_handle(write)) })
+        Ok(unsafe {
+            (
+                OwnedHandle::from_raw_handle(read),
+                OwnedHandle::from_raw_handle(write),
+            )
+        })
     }
 
     fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
@@ -973,7 +984,11 @@ mod conpty {
                 slashes += 1;
                 continue;
             }
-            let count = if mark == '"' { slashes * 2 + 1 } else { slashes };
+            let count = if mark == '"' {
+                slashes * 2 + 1
+            } else {
+                slashes
+            };
             line.extend(std::iter::repeat_n('\\', count));
             line.push(mark);
             slashes = 0;
@@ -1091,14 +1106,17 @@ mod conpty {
         }
         // SAFETY: an all-zero STARTUPINFOEXW is valid before its fields are set.
         let mut startup: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
-        startup.StartupInfo.cb = u32::try_from(size_of::<STARTUPINFOEXW>()).map_err(io::Error::other)?;
+        startup.StartupInfo.cb =
+            u32::try_from(size_of::<STARTUPINFOEXW>()).map_err(io::Error::other)?;
         // Do not let the child take the gateway's own standard handles.
         startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
         startup.StartupInfo.hStdInput = INVALID_HANDLE_VALUE;
         startup.StartupInfo.hStdOutput = INVALID_HANDLE_VALUE;
         startup.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
         startup.lpAttributeList = attributes;
-        let program = wide(std::ffi::OsStr::new(argv.first().map_or("", String::as_str)));
+        let program = wide(std::ffi::OsStr::new(
+            argv.first().map_or("", String::as_str),
+        ));
         let mut line = String::new();
         for argument in argv {
             quoted(argument, &mut line);
@@ -1106,7 +1124,11 @@ mod conpty {
         let mut line = wide(std::ffi::OsStr::new(&line));
         let mut block: Vec<u16> = env
             .iter()
-            .flat_map(|(key, value)| format!("{key}={value}\0").encode_utf16().collect::<Vec<_>>())
+            .flat_map(|(key, value)| {
+                format!("{key}={value}\0")
+                    .encode_utf16()
+                    .collect::<Vec<_>>()
+            })
             .collect();
         block.extend([0, 0]);
         let cwd = wide(cwd.as_os_str());
@@ -1166,7 +1188,10 @@ mod conpty {
 
 /// Run each model command in PowerShell 7 in a new jail context. The host
 /// grants the session root and the session scratch directory.
-#[expect(missing_debug_implementations, reason = "trait object fields have no Debug")]
+#[expect(
+    missing_debug_implementations,
+    reason = "trait object fields have no Debug"
+)]
 pub struct JailedShell {
     pub resources: PathBuf,
     pub scope: Scope,

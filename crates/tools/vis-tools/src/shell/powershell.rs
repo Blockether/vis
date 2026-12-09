@@ -56,7 +56,11 @@ pub fn argv(executable: &str, command: &str) -> Vec<String> {
 /// The argv for a shell request. Each word follows the command as a literal
 /// PowerShell string. On a terminal, PowerShell may prompt.
 pub fn request_argv(executable: &str, request: &crate::ShellRequest) -> Vec<String> {
-    encoded(executable, &with_args(&request.command, &request.args), request.tty)
+    encoded(
+        executable,
+        &with_args(&request.command, &request.args),
+        request.tty,
+    )
 }
 
 /// The command followed by each word in single quotes. Each quote mark is
@@ -65,7 +69,10 @@ pub fn with_args(command: &str, args: &[String]) -> String {
     args.iter().fold(command.to_owned(), |mut line, word| {
         line.push_str(" '");
         for mark in word.chars() {
-            if matches!(mark, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            if matches!(
+                mark,
+                '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}'
+            ) {
                 line.push(mark);
             }
             line.push(mark);
@@ -81,7 +88,13 @@ fn encoded(executable: &str, command: &str, interactive: bool) -> Vec<String> {
         .flat_map(u16::to_le_bytes)
         .collect();
     let flags: &[&str] = if interactive {
-        &["-NoLogo", "-NoProfile", "-OutputFormat", "Text", "-EncodedCommand"]
+        &[
+            "-NoLogo",
+            "-NoProfile",
+            "-OutputFormat",
+            "Text",
+            "-EncodedCommand",
+        ]
     } else {
         &[
             "-NoLogo",

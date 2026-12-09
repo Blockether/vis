@@ -751,7 +751,10 @@ mod fake {
 }
 
 fn alibaba_fixture() -> Value {
-    serde_json::from_str(include_str!("../../../../contract/fixtures/alibaba-console.json")).unwrap()
+    serde_json::from_str(include_str!(
+        "../../../../contract/fixtures/alibaba-console.json"
+    ))
+    .unwrap()
 }
 
 #[tokio::test]
@@ -958,7 +961,11 @@ async fn alibaba_cloud_sign_in_reads_the_plan_quota_without_an_access_key() {
 
     let status = call(ProviderOp::Status, Value::Null).await.unwrap();
     assert_eq!(status["status"]["console"], "available");
-    assert!(call(ProviderOp::AuthStart, json!({"purpose":"other"})).await.is_err());
+    assert!(
+        call(ProviderOp::AuthStart, json!({"purpose":"other"}))
+            .await
+            .is_err()
+    );
     let start = call(ProviderOp::AuthStart, json!({"purpose":"console"}))
         .await
         .unwrap();
@@ -966,7 +973,10 @@ async fn alibaba_cloud_sign_in_reads_the_plan_quota_without_an_access_key() {
     assert_eq!(start["kind"], "pkce");
     assert_eq!(start["purpose"], "console");
     assert_eq!(start["callback_mode"], "manual");
-    assert_eq!(start["redirect_uri"], "http://127.0.0.1:12345/oauth/callback");
+    assert_eq!(
+        start["redirect_uri"],
+        "http://127.0.0.1:12345/oauth/callback"
+    );
     let url = start["url"].as_str().unwrap();
     assert!(url.starts_with("https://signin.alibabacloud.com/oauth2/v1/auth?"));
     let state = url
@@ -975,14 +985,20 @@ async fn alibaba_cloud_sign_in_reads_the_plan_quota_without_an_access_key() {
         .unwrap();
     let wrong = format!("http://127.0.0.1:12345/oauth/callback?code=c-1&state={state}x");
     assert!(
-        call(ProviderOp::AuthComplete, json!({"flow_id":start["flow_id"],"input":wrong}))
-            .await
-            .is_err()
+        call(
+            ProviderOp::AuthComplete,
+            json!({"flow_id":start["flow_id"],"input":wrong})
+        )
+        .await
+        .is_err()
     );
     let back = format!("http://127.0.0.1:12345/oauth/callback?code=c-1&state={state}");
-    call(ProviderOp::AuthComplete, json!({"flow_id":start["flow_id"],"input":back}))
-        .await
-        .unwrap();
+    call(
+        ProviderOp::AuthComplete,
+        json!({"flow_id":start["flow_id"],"input":back}),
+    )
+    .await
+    .unwrap();
     assert!(home.path().join("alibaba-cloud-intl-auth.json").exists());
     let status = call(ProviderOp::Status, Value::Null).await.unwrap();
     assert_eq!(status["status"]["console"], "linked");
@@ -991,7 +1007,10 @@ async fn alibaba_cloud_sign_in_reads_the_plan_quota_without_an_access_key() {
     assert_schema("gateway", "provider_limits", &limits);
     assert_eq!(limits["report"]["status"], "ok");
     assert_eq!(
-        limits["report"]["dynamic"]["limits"].as_array().unwrap().len(),
+        limits["report"]["dynamic"]["limits"]
+            .as_array()
+            .unwrap()
+            .len(),
         3
     );
     {
@@ -1009,7 +1028,9 @@ async fn alibaba_cloud_sign_in_reads_the_plan_quota_without_an_access_key() {
             .iter()
             .find(|r| r.url.contains("/generateAccessToken"))
             .unwrap();
-        assert!(token.headers["authorization"].starts_with("ACS3-HMAC-SHA256 Credential=STS.test-id,"));
+        assert!(
+            token.headers["authorization"].starts_with("ACS3-HMAC-SHA256 Credential=STS.test-id,")
+        );
         assert_eq!(token.headers["x-acs-security-token"], "sts-token-0001");
     }
 
@@ -1018,11 +1039,9 @@ async fn alibaba_cloud_sign_in_reads_the_plan_quota_without_an_access_key() {
         .unwrap();
     assert_eq!(out["status"], "logged-out");
     assert!(!home.path().join("alibaba-cloud-intl-auth.json").exists());
-    let revoke = http
-        .seen
-        .borrow()
-        .iter()
-        .any(|r| r.url.ends_with("/v1/revoke") && String::from_utf8_lossy(&r.body).contains("token=rt-1"));
+    let revoke = http.seen.borrow().iter().any(|r| {
+        r.url.ends_with("/v1/revoke") && String::from_utf8_lossy(&r.body).contains("token=rt-1")
+    });
     assert!(revoke);
     let status = call(ProviderOp::Status, Value::Null).await.unwrap();
     assert_eq!(status["status"]["console"], "available");
@@ -1061,7 +1080,13 @@ async fn a_revoked_alibaba_cloud_sign_in_asks_to_connect_again() {
             .starts_with("Connect the Alibaba Cloud account again")
     );
     assert!(!file.exists());
-    assert!(!http.seen.borrow().iter().any(|r| r.url.ends_with("/v1/exchange")));
+    assert!(
+        !http
+            .seen
+            .borrow()
+            .iter()
+            .any(|r| r.url.ends_with("/v1/exchange"))
+    );
 }
 
 #[tokio::test]

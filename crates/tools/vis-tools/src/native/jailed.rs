@@ -69,7 +69,10 @@ use vis_guest::native::{StopScope, WorkerProcess};
 
 /// The host supplies the exact Unix endpoints approved for this session.
 /// A request cannot add a write root or grant access to an arbitrary socket.
-#[expect(missing_debug_implementations, reason = "trait object fields have no Debug")]
+#[expect(
+    missing_debug_implementations,
+    reason = "trait object fields have no Debug"
+)]
 pub struct JailedShell {
     pub jail: Jail,
     pub scope: Scope,

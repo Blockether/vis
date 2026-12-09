@@ -298,7 +298,10 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
     let file = TestFile(RefCell::new(Vec::new()), None);
     let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&process, &clock);
     let refused = |tools: &mut Tools<'_>, opts: Value| {
-        format!("{:?}", tools.call(&owner, "bash", args(json!(["cat"]), opts)))
+        format!(
+            "{:?}",
+            tools.call(&owner, "bash", args(json!(["cat"]), opts))
+        )
     };
     for old in ["tty", "null"] {
         assert!(refused(&mut tools, json!({"stdin": old})).contains("is_tty=True"));

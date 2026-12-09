@@ -198,7 +198,10 @@ fn both_key_kinds_sign_like_the_official_cli() {
             case["name"]
         );
         assert_eq!(
-            request.headers.get("x-acs-security-token").map(String::as_str),
+            request
+                .headers
+                .get("x-acs-security-token")
+                .map(String::as_str),
             case["security_token"].as_str(),
             "{}",
             case["name"]
@@ -240,7 +243,11 @@ fn sign_in_replies_become_sessions() {
 fn the_exchange_gives_a_temporary_key() {
     for case in fixture()["oauth"]["exchanges"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
-        let sts = oauth::parse_sts(status(case), &case["reply"], case["now_ms"].as_i64().unwrap());
+        let sts = oauth::parse_sts(
+            status(case),
+            &case["reply"],
+            case["now_ms"].as_i64().unwrap(),
+        );
         if let Some(refused) = case["refused"].as_u64() {
             assert_eq!(sts, Err(u16::try_from(refused).unwrap()), "{name}");
             continue;
@@ -271,23 +278,39 @@ fn the_sign_in_uses_the_cli_client_of_each_site() {
         url.starts_with("https://signin.alibabacloud.com/oauth2/v1/auth?response_type=code&client_id=4102369295402391842&"),
         "{url}"
     );
-    assert!(url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A12345%2Foauth%2Fcallback"), "{url}");
+    assert!(
+        url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A12345%2Foauth%2Fcallback"),
+        "{url}"
+    );
     assert!(url.contains("code_challenge_method=S256"), "{url}");
-    assert!(oauth::authorize_url(china, &pkce).starts_with("https://signin.aliyun.com/oauth2/v1/auth?"));
+    assert!(
+        oauth::authorize_url(china, &pkce).starts_with("https://signin.aliyun.com/oauth2/v1/auth?")
+    );
     assert_ne!(oauth::file(intl), oauth::file(china));
 
     let request = oauth::code_request(intl, &pkce, "code-1", Some(pkce.state()), false).unwrap();
     assert_eq!(request.url, "https://oauth.alibabacloud.com/v1/token");
     let body = String::from_utf8(request.body).unwrap();
-    assert!(body.starts_with("grant_type=authorization_code&client_id=4102369295402391842&code=code-1&"), "{body}");
+    assert!(
+        body.starts_with(
+            "grant_type=authorization_code&client_id=4102369295402391842&code=code-1&"
+        ),
+        "{body}"
+    );
     assert!(body.contains("code_verifier="), "{body}");
     // A callback with another state, or none, is refused.
     assert!(oauth::code_request(intl, &pkce, "code-1", Some("other"), false).is_none());
     assert!(oauth::code_request(intl, &pkce, "code-1", None, false).is_none());
     assert!(oauth::code_request(intl, &pkce, "code-1", None, true).is_some());
 
-    assert_eq!(oauth::refresh_request(china, "rt").url, "https://oauth.aliyun.com/v1/token");
-    assert_eq!(oauth::revoke_request(china, "rt").url, "https://oauth.aliyun.com/v1/revoke");
+    assert_eq!(
+        oauth::refresh_request(china, "rt").url,
+        "https://oauth.aliyun.com/v1/token"
+    );
+    assert_eq!(
+        oauth::revoke_request(china, "rt").url,
+        "https://oauth.aliyun.com/v1/revoke"
+    );
     let exchange = oauth::exchange_request(intl, "at");
     assert_eq!(exchange.url, "https://oauth.alibabacloud.com/v1/exchange");
     assert_eq!(exchange.headers["authorization"], "Bearer at");
@@ -297,7 +320,10 @@ fn the_sign_in_uses_the_cli_client_of_each_site() {
         refresh_token: "rt".into(),
         expires_at_ms: 100_000,
     };
-    assert_eq!(Session::from_file(&session.file_bytes()), Some(session.clone()));
+    assert_eq!(
+        Session::from_file(&session.file_bytes()),
+        Some(session.clone())
+    );
     assert!(!session.is_stale(39_999));
     assert!(session.is_stale(40_000));
 }

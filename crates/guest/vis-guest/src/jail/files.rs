@@ -315,7 +315,10 @@ fn open_at(dir: &File, name: &OsStr, flags: i32) -> io::Result<File> {
 }
 
 // `st_dev` is `i32` on macOS and `u64` on Linux: the conversion is needed on one of them.
-#[allow(clippy::useless_conversion, reason = "st_dev is i32 on macOS and u64 on Linux")]
+#[allow(
+    clippy::useless_conversion,
+    reason = "st_dev is i32 on macOS and u64 on Linux"
+)]
 #[cfg(unix)]
 fn stat_at(dir: RawFd, name: &OsStr) -> io::Result<Identity> {
     let name = c_name(name)?;
