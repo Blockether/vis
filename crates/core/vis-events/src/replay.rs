@@ -172,11 +172,11 @@ impl Session {
         self.ring.len()
     }
 
-    pub fn ring_bytes(&self) -> usize {
+    pub(crate) fn ring_bytes(&self) -> usize {
         self.bytes
     }
 
-    pub fn discard_replay(&mut self, needed: usize) -> usize {
+    pub(crate) fn discard_replay(&mut self, needed: usize) -> usize {
         let before = self.bytes;
         let target = before.saturating_sub(needed);
         while self.bytes > target {
