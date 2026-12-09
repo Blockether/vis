@@ -150,10 +150,13 @@ mod tests {
         let gap = frame.area(super::super::layout::Slot::HeaderGap);
         assert_eq!(gap.height, 1);
         let start = usize::from(gap.y);
-        assert_eq!(&lines[start..start + 3], ["", "  You", "  First request"]);
         assert_eq!(
-            &lines[second - 3..=second],
-            ["  First answer", "", "  You", "  Second request"]
+            &lines[start..start + 4],
+            ["", "  You", "", "  First request"]
+        );
+        assert_eq!(
+            &lines[second - 4..=second],
+            ["  First answer", "", "  You", "", "  Second request"]
         );
 
         let short = Rect::new(0, 0, 80, 5);

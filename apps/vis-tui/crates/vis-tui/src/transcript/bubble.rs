@@ -216,6 +216,9 @@ fn user_body(
             prose::rows_with_images(&bubble.text, cols, 0, LayoutKind::User, native)
         })
     };
+    if !body.is_empty() {
+        rows.push(Row::new());
+    }
     rows.extend(body);
 }
 
