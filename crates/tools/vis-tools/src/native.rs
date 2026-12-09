@@ -32,7 +32,7 @@ pub use sdk::{ManagedShell, SdkSession, SdkShell};
 pub use search::NativeSearch;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub use session::ShellActor;
-pub use session::{ActivityRecord, RuntimeFactory, Session, ToolPorts};
+pub use session::{ActivityRecord, RuntimeFactory, Session, ShellContext, ToolPorts};
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod jailed;

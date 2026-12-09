@@ -217,7 +217,7 @@ impl SessionHost for NativeSessionHost {
                 all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
             ))]
             if let Some(runtime) = &self.runtime {
-                runtime.release_session(&id);
+                runtime.release_session(&id).await;
                 runtime.release_extension_session(&id).await;
             }
         })

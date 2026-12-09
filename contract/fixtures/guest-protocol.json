@@ -517,6 +517,7 @@
             "status": "running",
             "uptime_ms": null,
             "shell": "bash",
+            "idle_s": 0,
             "waiting_for_input": false
           },
           "token": "generation-1"

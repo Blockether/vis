@@ -16,6 +16,7 @@
         "exit",
         "finished_at",
         "id",
+        "idle_s",
         "is_eof",
         "keys",
         "log_path",
@@ -100,6 +101,11 @@
             "string",
             "null"
           ]
+        },
+        "idle_s": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds since the last output, or since start if there has been none."
         },
         "is_eof": {
           "type": "boolean"

@@ -2,6 +2,7 @@ use crate::{Access, Caller, Error, Page, PathGrant, Replay, Window, page_count, 
 use serde_json::{Map, Value, json};
 use std::{cell::RefCell, collections::BTreeMap};
 
+pub(crate) mod context;
 pub mod powershell;
 pub(crate) mod work;
 
@@ -66,6 +67,16 @@ pub struct ProcessSnapshot {
     pub cpu_percent: Option<f64>,
     pub rss_bytes: Option<u64>,
     pub waiting_for_input: bool,
+    pub last_output_at: Option<u64>,
+}
+
+/// Light process state for the iteration boundary.
+#[derive(Debug)]
+pub struct ContextSnapshot {
+    pub state: ProcessState,
+    pub bytes: u64,
+    pub last_output_at: Option<u64>,
+    pub tail: String,
 }
 
 /// Only a native launcher with the right jail and environment may admit a
@@ -74,6 +85,20 @@ pub struct ProcessSnapshot {
 pub trait Processes {
     fn start(&self, caller: &Caller, request: &ShellRequest) -> Result<Started, Error>;
     fn snapshot(&self, process: &str) -> Result<ProcessSnapshot, Error>;
+    fn context_snapshot(&self, process: &str) -> Result<ContextSnapshot, Error> {
+        let snap = self.snapshot(process)?;
+        let tail = if matches!(snap.state, ProcessState::Running) {
+            String::new()
+        } else {
+            context::tail(&snap.log)
+        };
+        Ok(ContextSnapshot {
+            state: snap.state,
+            bytes: snap.log.len() as u64,
+            last_output_at: snap.last_output_at,
+            tail,
+        })
+    }
     fn cancel(&self, process: &str) -> Result<bool, Error>;
     fn send(&self, process: &str, data: &[u8]) -> Result<(), Error>;
     fn pause(&self, millis: u64);
@@ -98,6 +123,8 @@ struct Task {
     request: ShellRequest,
     started: Started,
     observed: bool,
+    context_done: bool,
+    read_offset: u64,
     /// Who asked to cancel the process, once someone did.
     cancel: Option<Canceller>,
     resource_stopped: bool,
@@ -273,6 +300,12 @@ fn stage(
     let duration = finished.map(|at| at.saturating_sub(task.started.started_at));
     let uptime =
         duration.unwrap_or_else(|| clock.wall_ms().saturating_sub(task.started.started_at));
+    let idle = finished.unwrap_or_else(|| clock.wall_ms()).saturating_sub(
+        snapshot
+            .last_output_at
+            .unwrap_or(task.started.started_at)
+            .max(task.started.started_at),
+    );
     let live = state == "running";
     let (out, omitted) = if live || operation != "run" {
         (String::new(), 0)
@@ -284,7 +317,7 @@ fn stage(
         "status":state,"pid":task.started.pid,"exit":exit,"duration_ms":duration,"uptime_ms":uptime,
         "started_at":task.started.started_at,"finished_at":finished,"log_path":task.started.log_path,
         "cpu_ms":snapshot.cpu_ms,"cpu_percent":snapshot.cpu_percent,"rss_bytes":snapshot.rss_bytes,
-        "waiting_for_input":snapshot.waiting_for_input,"out":out,"out_omitted_chars":omitted,
+        "waiting_for_input":snapshot.waiting_for_input,"idle_s":idle / 1000,"out":out,"out_omitted_chars":omitted,
         "offset":0,"next_offset":if live { 0 } else { snapshot.log.len() },"is_eof":!live,
         "attach":(live && task.started.has_bridge).then(|| format!("vis-agent extension bash attach {}", task.alias)),"already_running":false,"keys":null,"note":note
     });
@@ -370,6 +403,14 @@ fn observe_one(
         .into_iter()
         .next()
         .ok_or_else(|| Error::tool("The shell task has no snapshot."))
+}
+
+fn mark_read(tools: &crate::Tools<'_>, task: &Task, result: &Value) {
+    if let Some(next) = result["next_offset"].as_u64()
+        && let Some(entry) = tools.tasks.0.borrow_mut().get_mut(&task.key)
+    {
+        entry.read_offset = entry.read_offset.max(next);
+    }
 }
 
 fn report(tools: &crate::Tools<'_>, caller: &Caller, task: &Task, result: &Value) {
@@ -633,6 +674,8 @@ fn start(
                 request,
                 started,
                 observed: false,
+                context_done: false,
+                read_offset: 0,
                 cancel: None,
                 resource_stopped: false,
                 ack: false,
@@ -654,12 +697,19 @@ fn start(
             cpu_percent: None,
             rss_bytes: None,
             waiting_for_input: false,
+            last_output_at: None,
         }
     } else {
         observe(tools, std::slice::from_ref(&task), wait)?.remove(0)
     };
     let mut snapshot = stage(&task, &snapshot, clock, "run");
     snapshot["already_running"] = json!(existing);
+    if !existing
+        && state(&snapshot) != "running"
+        && let Some(entry) = tools.tasks.0.borrow_mut().get_mut(&task.key)
+    {
+        entry.context_done = true;
+    }
     if state(&snapshot) == "running" {
         snapshot["duration_ms"] = json!(if wait > 0 {
             snapshot["uptime_ms"].as_u64().unwrap_or_default()
@@ -676,6 +726,7 @@ fn start(
             )
         });
     }
+    mark_read(tools, &task, &snapshot);
     report(tools, caller, &task, &snapshot);
     Ok((task, snapshot))
 }
@@ -758,6 +809,7 @@ fn logs(
     };
     let mut reader = shell_log::Reader::default();
     let mut result = log_page(task, &snap, clock, &opts, &mut reader)?;
+    mark_read(tools, task, &result);
     let text = result["out"].as_str().unwrap_or_default().to_owned();
     let cursor = move_to(&result, &opts);
     if window {
@@ -767,6 +819,7 @@ fn logs(
         while let Some(at) = cursor.filter(|_| count.is_none_or(|n| pages < n)) {
             opts.insert("offset".into(), json!(at));
             result = log_page(task, &snap, clock, &opts, &mut reader)?;
+            mark_read(tools, task, &result);
             text.push_str(result["out"].as_str().unwrap_or_default());
             cursor = move_to(&result, &opts);
             pages += 1;
@@ -850,6 +903,9 @@ fn wait_first(tools: &crate::Tools<'_>, caller: &Caller, request: &Replay) -> Re
             done.push(i);
             let result = stage(task, &snapshot, clock, "run");
             report(tools, caller, task, &result);
+            if shim {
+                mark_read(tools, task, &result);
+            }
             finished.push(json!({"snapshot":result}));
         }
     }
@@ -909,6 +965,9 @@ fn handle_operation(
         "await" | "result" | "wait" => {
             let millis = opts.get("timeout_ms").and_then(Value::as_u64).unwrap_or(0);
             let snapshot = stage(task, &observe_one(tools, task, millis)?, clock, "run");
+            if op != "result" || state(&snapshot) == "done" {
+                mark_read(tools, task, &snapshot);
+            }
             report(tools, caller, task, &snapshot);
             match op {
                 "result" if state(&snapshot) == "done" => Ok(snapshot),
@@ -923,6 +982,7 @@ fn handle_operation(
                 clock,
                 "run",
             );
+            mark_read(tools, task, &snapshot);
             report(tools, caller, task, &snapshot);
             Ok(snapshot)
         }

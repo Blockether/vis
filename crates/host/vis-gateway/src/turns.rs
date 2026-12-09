@@ -1004,9 +1004,11 @@ fn delegation_history(
             rules.extend(child_context.take());
             message.parts.retain(|part| !scoped(part));
         }
-        message.parts.retain(
-            |p| matches!(&p.content, Content::Text {text} if !text.starts_with("## Council: lead")),
-        );
+        message.parts.retain(|p| {
+            matches!(&p.content, Content::Text { text }
+                if !text.starts_with("## Council: lead")
+                    && !text.starts_with(vis_engine::context::SHELL_UPDATE_HEADER))
+        });
         if message.parts.is_empty() {
             continue;
         }
@@ -2332,6 +2334,39 @@ impl driver::Policy for TurnPolicy {
 
     async fn input(&self, run: &Run, index: u64) -> Vec<Message> {
         let mut input = Vec::new();
+        if let Some(gw) = self.host.gateway()
+            && let Ok(update) = gw
+                .services()
+                .shell
+                .work(
+                    self.sid.clone(),
+                    vis_core::services::WorkCall::SessionShells,
+                )
+                .await
+            && update["shells"].is_object()
+        {
+            if index == 1 || update["shells"] != update["previous"] {
+                let fields = serde_json::Map::from_iter([(
+                    "session_shells".into(),
+                    update["shells"].clone(),
+                )]);
+                if let Err(error) = self
+                    .host
+                    .0
+                    .store
+                    .merge_turn_context(run.clone(), fields)
+                    .await
+                {
+                    store_warning("save session shells", error);
+                }
+            }
+            if let Some(note) = vis_engine::context::shell_update(&update, index == 1) {
+                input.push(text_message(
+                    Role::User,
+                    format!("{}{note}", vis_engine::context::SHELL_UPDATE_HEADER),
+                ));
+            }
+        }
         if let Some(group) = &self.group
             && let Ok(rows) = self
                 .host
@@ -2450,6 +2485,16 @@ pub(crate) async fn council_group(gw: &Gateway, facts: &SessionFacts) -> Option<
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_child_does_not_inherit_the_parents_shell_context() {
+        let private = format!(
+            "{}session[\"shells\"][\"t1\"] = {{}}",
+            vis_engine::context::SHELL_UPDATE_HEADER
+        );
+        let history = delegation_history(vec![text_message(Role::User, private)], vec![]);
+        assert!(history.is_empty());
+    }
+
     #[test]
     fn a_turn_root_must_be_a_folder_below_the_session_root() {
         let root = |value: &str| super::turn_root("/repo", value).map(str::to_owned);

@@ -32,6 +32,7 @@ const SAVED_FIELDS: &[&str] = &[
     "session_council",
     "session_goal_objective",
     "session_apps",
+    "session_shells",
     "session_extension_context",
     "session_utilization",
     "session_omitted_images",

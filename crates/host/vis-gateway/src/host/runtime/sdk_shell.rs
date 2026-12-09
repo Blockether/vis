@@ -37,7 +37,13 @@ fn idle(call: ShellCall) -> Result<Value, ApiError> {
 
 impl ShellHost for Installed {
     fn work<'a>(&'a self, session: String, call: WorkCall) -> ApiFuture<'a, Value> {
-        Box::pin(async move { self.shells.work(&session, call).await })
+        Box::pin(async move {
+            match call {
+                WorkCall::SessionShells => Ok(self.shell_context.refresh(&session).await),
+                WorkCall::OwnerEnded => self.shell_context.owner_ended(&session).await,
+                _ => self.shells.work(&session, call).await,
+            }
+        })
     }
 
     fn shell<'a>(
@@ -123,7 +129,7 @@ mod native {
         name
     }
 
-    fn log_files(home: PathBuf) -> Box<ProcessLog> {
+    pub(crate) fn log_files(home: PathBuf) -> Box<ProcessLog> {
         Box::new(move |caller, alias, started_at| {
             let date = crate::client::utc_date(started_at);
             let session = safe_name(&caller.session);
@@ -233,16 +239,6 @@ mod native {
         }
     }
 
-    async fn stop_owners(entries: Vec<Rc<Entry>>) -> Result<Value, ApiError> {
-        let mut failure = None;
-        for entry in entries {
-            if let Err(error) = entry.actor.work(WorkCall::OwnerEnded).await {
-                failure.get_or_insert(error);
-            }
-        }
-        failure.map_or_else(|| Ok(json!({})), Err)
-    }
-
     impl Shells {
         pub(crate) fn start_retention(host: &Rc<Installed>) {
             crate::server::spawn_local(Box::pin(retention_loop(Rc::downgrade(host))));
@@ -305,7 +301,6 @@ mod native {
         pub(super) async fn work(&self, sid: &str, call: WorkCall) -> Result<Value, ApiError> {
             let entries = self.entries(sid);
             match &call {
-                WorkCall::OwnerEnded => stop_owners(entries).await,
                 WorkCall::Tasks => {
                     let mut tasks = Vec::new();
                     for entry in entries {
@@ -581,6 +576,7 @@ mod native {
                     bridge: Some(vis_tools::native::bridge::directory(&host.home)),
                     shell_logs: Some(log_files(host.home.clone())),
                     task_number: Some(host.store.shell_task_number()),
+                    shell_context: Some(host.shell_context.clone()),
                     attachments: None,
                     other_callbacks: None,
                     skills: None,
@@ -653,7 +649,7 @@ mod native {
     }
 }
 
-pub(crate) use native::Shells;
+pub(crate) use native::{Shells, log_files};
 
 #[cfg(test)]
 mod tests {

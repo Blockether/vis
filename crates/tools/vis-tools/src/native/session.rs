@@ -36,6 +36,9 @@ use vis_guest::{
     },
 };
 
+mod shell_context;
+pub use shell_context::ShellContext;
+
 pub type RuntimeFactory = Box<dyn FnOnce(Arc<dyn HostCalls>) -> Box<dyn Runtime>>;
 
 /// The host supplies live authority and native service adapters. Tool state is
@@ -52,6 +55,7 @@ pub struct ToolPorts {
     pub bridge: Option<std::path::PathBuf>,
     pub shell_logs: Option<Box<ProcessLog>>,
     pub task_number: Option<Box<TaskNumber>>,
+    pub shell_context: Option<ShellContext>,
     pub attachments: Option<Box<dyn Attachments + Send>>,
     /// A separate registry for bootstrap services and non-tool callbacks.
     pub other_callbacks: Option<Arc<dyn HostCalls>>,
@@ -290,7 +294,12 @@ impl Attachments for AttachmentOutput<'_> {
     }
 }
 
-fn serve(scope: Scope, ports: ToolPorts, input: mpsc::Receiver<Command>) {
+fn serve(
+    scope: Scope,
+    ports: ToolPorts,
+    input: mpsc::Receiver<Command>,
+    context: Option<shell_context::Registration>,
+) {
     let authority = FileAuthority {
         scope: &scope,
         live: ports.authority.as_ref(),
@@ -346,7 +355,23 @@ fn serve(scope: Scope, ports: ToolPorts, input: mpsc::Receiver<Command>) {
                             })
                         }
                         ActorCall::Work(call) => {
-                            dispatcher.managed_work(&scope.session, call.clone())
+                            let mut result = dispatcher.managed_work(&scope.session, call.clone());
+                            if let Some(context) = &context {
+                                if matches!(call, WorkCall::OwnerEnded)
+                                    && let Some(processes) = &processes
+                                {
+                                    processes.settle();
+                                    context.keep_finished(&mut crate::shell::context::collect(
+                                        &dispatcher,
+                                        &scope.session,
+                                    ));
+                                } else if matches!(call, WorkCall::SessionShells)
+                                    && let Ok(view) = &mut result
+                                {
+                                    context.keep_finished(view);
+                                }
+                            }
+                            result
                         }
                     };
                     sdk.reply
@@ -386,6 +411,15 @@ fn serve(scope: Scope, ports: ToolPorts, input: mpsc::Receiver<Command>) {
         if !lease.revoked() && !cancel.is_cancelled() {
             let _ = reply.send(result);
         }
+    }
+    if let Some(context) = context
+        && let Some(processes) = &processes
+    {
+        processes.settle();
+        context.keep_finished(&mut crate::shell::context::collect(
+            &dispatcher,
+            &scope.session,
+        ));
     }
     dispatcher.close();
 }
@@ -447,9 +481,13 @@ impl Session {
             other: ports.other_callbacks.clone(),
         });
         let session = scope.session.clone();
+        let context = ports
+            .shell_context
+            .as_ref()
+            .map(|view| view.register(&session, &commands));
         let thread = thread::Builder::new()
             .name("vis-tools-session".into())
-            .spawn(move || serve(scope, ports, input))
+            .spawn(move || serve(scope, ports, input, context))
             .map_err(io_fault)?;
         let dispatcher = Dispatcher {
             commands,
@@ -614,11 +652,15 @@ pub struct ShellActor(Dispatcher);
 impl ShellActor {
     pub fn start(scope: Scope, ports: ToolPorts) -> io::Result<Self> {
         let (commands, input) = mpsc::channel();
+        let context = ports
+            .shell_context
+            .as_ref()
+            .map(|view| view.register(&scope.session, &commands));
         let thread = thread::Builder::new()
             .name("vis-sdk-shell".into())
             .spawn(move || {
                 let scratch = scope.scratch.clone();
-                serve(scope, ports, input);
+                serve(scope, ports, input, context);
                 if let Some(path) = scratch {
                     let _ = std::fs::remove_dir_all(path);
                 }
@@ -640,9 +682,13 @@ impl ShellActor {
 
 impl Dispatcher {
     async fn request(&self, call: ActorCall) -> Result<Value, ApiError> {
+        Self::ask(&self.commands, call).await
+    }
+
+    async fn ask(commands: &mpsc::Sender<Command>, call: ActorCall) -> Result<Value, ApiError> {
         let reply = Arc::new(Mutex::new(Reply::default()));
         let cancelled = CancelOnDrop(Arc::new(AtomicBool::new(false)));
-        self.commands
+        commands
             .send(Command::Sdk(Box::new(Sdk {
                 call,
                 reply: Arc::clone(&reply),

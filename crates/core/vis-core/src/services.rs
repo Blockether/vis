@@ -363,6 +363,8 @@ pub enum WorkCall {
     ResourceLogs(String),
     ResourceStop(String),
     Tasks,
+    /// Internal snapshot at a model iteration boundary.
+    SessionShells,
     Task {
         id: String,
         include_record: bool,
@@ -384,6 +386,7 @@ impl WorkCall {
                 json!({"result":"unknown","id":id,"message":"No such resource in this session."}),
             ),
             Self::Tasks => Ok(json!({"tasks":[]})),
+            Self::SessionShells => Ok(json!({"running":[],"finished":[]})),
             Self::OwnerEnded => Ok(json!({})),
             _ => Err(ApiError::new(404, "task-not-found", "unknown Task")),
         }

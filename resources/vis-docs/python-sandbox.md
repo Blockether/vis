@@ -175,6 +175,12 @@ print(sh in pending, snapshot.status, snapshot.out)
 
 `doc("bash")` lists all controls.
 
+`session["shells"]` lists shells still running after 30 seconds. Vis updates it before each model
+iteration. `uptime_s` and `idle_s` are rounded down to 30-second steps; `new_bytes` counts output
+past the last read offset. A shell snapshot reports `idle_s` in whole seconds. The view keeps the
+16 newest shells and shows older IDs and log paths under `_more`. When a long shell exits, Vis
+removes it and reports its exit code, log path, and up to 20 lines of output (2 KB).
+
 ## What the sandbox may do
 
 The [jail](jail.md) defaults to off. Then code has your account's file and network access, and

@@ -2,14 +2,16 @@ use super::{
     bridge::Bridge,
     process_usage::{self, Sample},
 };
-use crate::{Caller, Error, ProcessSnapshot, ProcessState, Processes, ShellRequest, Started};
+use crate::{
+    Caller, ContextSnapshot, Error, ProcessSnapshot, ProcessState, Processes, ShellRequest, Started,
+};
 #[cfg(unix)]
 use rustix::process::{Pid, Signal, getpgid, kill_process_group};
 use std::{
     collections::BTreeMap,
     fmt,
     fs::File,
-    io::{Read, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     path::PathBuf,
     process::{Child, ExitStatus},
     sync::{
@@ -135,7 +137,7 @@ struct Active {
     usage: Arc<UsageCache>,
     stdin: Option<Input>,
     log: PathBuf,
-    thread: JoinHandle<()>,
+    thread: Option<JoinHandle<()>>,
 }
 
 /// Allocate the output file for a host-owned Bash generation.
@@ -180,8 +182,11 @@ impl<'a> NativeProcesses<'a> {
 }
 
 fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+    epoch_ms(SystemTime::now())
+}
+
+fn epoch_ms(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
 }
@@ -349,7 +354,38 @@ fn write_patiently(input: &mut (dyn Write + Send), mut data: &[u8]) {
 
 fn retire(entry: Active) {
     let _ = request_stop(&entry.state);
-    let _ = entry.thread.join();
+    if let Some(thread) = entry.thread {
+        let _ = thread.join();
+    }
+}
+
+fn open_log(path: &std::path::Path) -> io::Result<File> {
+    #[cfg(unix)]
+    return File::open(path);
+    #[cfg(windows)]
+    return super::file_windows::read_regular(path);
+}
+
+impl NativeProcesses<'_> {
+    /// Keep the final process state and log available until the actor has reported them.
+    pub(super) fn settle(&self) {
+        let threads = self
+            .active
+            .lock()
+            .map(|mut active| {
+                active
+                    .values_mut()
+                    .filter_map(|entry| {
+                        let _ = request_stop(&entry.state);
+                        entry.thread.take()
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        for thread in threads {
+            let _ = thread.join();
+        }
+    }
 }
 
 impl Processes for NativeProcesses<'_> {
@@ -434,7 +470,7 @@ impl Processes for NativeProcesses<'_> {
                 usage: Arc::new(Mutex::new(None)),
                 stdin,
                 log: path,
-                thread,
+                thread: Some(thread),
             },
         );
         Ok(Started {
@@ -479,10 +515,12 @@ impl Processes for NativeProcesses<'_> {
         };
         let waiting_for_input = live && sample.is_some_and(Sample::waiting_for_input);
         let usage = sample.map(|sample| sample.usage);
-        #[cfg(unix)]
-        let file = File::open(log).map_err(log_error)?;
-        #[cfg(windows)]
-        let file = super::file_windows::read_regular(&log).map_err(log_error)?;
+        let file = open_log(&log).map_err(log_error)?;
+        let last_output_at = file
+            .metadata()
+            .ok()
+            .and_then(|meta| meta.modified().ok())
+            .map(epoch_ms);
         let mut log = Vec::new();
         file.take(MAX_SNAPSHOT_BYTES + 1)
             .read_to_end(&mut log)
@@ -494,11 +532,52 @@ impl Processes for NativeProcesses<'_> {
         }
         Ok(ProcessSnapshot {
             state,
+            last_output_at: last_output_at.filter(|_| !log.is_empty()),
             log,
             cpu_ms: usage.map(|s| s.cpu_ms),
             cpu_percent: usage.map(|s| s.cpu_percent),
             rss_bytes: usage.map(|s| s.rss_bytes),
             waiting_for_input,
+        })
+    }
+
+    fn context_snapshot(&self, process: &str) -> Result<ContextSnapshot, Error> {
+        let (log, state) = {
+            let active = self.active.lock().map_err(|_| unavailable())?;
+            let found = active.get(process).ok_or_else(missing)?;
+            let state = match &*found.state.lock().map_err(|_| unavailable())? {
+                Life::Settled(state) => state.clone(),
+                _ => ProcessState::Running,
+            };
+            (found.log.clone(), state)
+        };
+        let mut bytes = 0;
+        let mut last_output_at = None;
+        let mut tail = String::new();
+        // Missing output must not hide a process exit.
+        if let Ok(mut file) = open_log(&log)
+            && let Ok(meta) = file.metadata()
+        {
+            bytes = meta.len();
+            if bytes != 0 {
+                last_output_at = meta.modified().ok().map(epoch_ms);
+            }
+            if !matches!(state, ProcessState::Running) {
+                use crate::shell::context::{TAIL_BYTES, tail as render_tail};
+                let start = bytes.saturating_sub(TAIL_BYTES as u64);
+                let mut raw = Vec::new();
+                if file.seek(SeekFrom::Start(start)).is_ok()
+                    && file.take(TAIL_BYTES as u64).read_to_end(&mut raw).is_ok()
+                {
+                    tail = render_tail(&raw);
+                }
+            }
+        }
+        Ok(ContextSnapshot {
+            state,
+            bytes,
+            last_output_at,
+            tail,
         })
     }
 

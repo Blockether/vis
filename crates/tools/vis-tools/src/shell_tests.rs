@@ -21,6 +21,8 @@ impl Clock for Time {
 struct Fake<'a> {
     clock: &'a Time,
     log: Vec<u8>,
+    exits_at: u64,
+    last_output_at: Cell<Option<u64>>,
     stop: Cell<bool>,
     timeout_ms: Cell<Option<u64>>,
     retires: Cell<usize>,
@@ -49,10 +51,10 @@ impl Processes for Fake<'_> {
                 finished_at: at,
                 timed_out,
             }
-        } else if at >= 1500 {
+        } else if at >= self.exits_at {
             ProcessState::Exited {
                 exit: 7,
-                finished_at: at,
+                finished_at: self.exits_at,
             }
         } else {
             ProcessState::Running
@@ -64,6 +66,7 @@ impl Processes for Fake<'_> {
             cpu_percent: None,
             rss_bytes: None,
             waiting_for_input: false,
+            last_output_at: self.last_output_at.get(),
         })
     }
     fn cancel(&self, _: &str) -> Result<bool, Error> {
@@ -85,6 +88,8 @@ fn rig(clock: &Time, log: Vec<u8>) -> Fake<'_> {
     Fake {
         clock,
         log,
+        exits_at: 1500,
+        last_output_at: Cell::new(None),
         stop: Cell::new(false),
         timeout_ms: Cell::new(None),
         retires: Cell::new(0),
@@ -566,4 +571,109 @@ fn owner_ended_stops_only_its_live_shells_and_keeps_the_task() {
         tools.managed_work(&owner.session, WorkCall::Tasks).unwrap(),
         list
     );
+}
+
+#[test]
+fn shell_context_tracks_a_long_task_without_exposing_inputs() {
+    use super::tests::{TestFile, call};
+    use vis_core::services::WorkCall;
+    let owner = caller("owner");
+    let clock = Time(Cell::new(0));
+    let mut processes = rig(&clock, b"onetwo".to_vec());
+    processes.exits_at = 80_000;
+    processes.last_output_at.set(Some(500));
+    let file = TestFile(RefCell::new(Vec::new()), None);
+    let ids = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
+    let command = "x".repeat(125);
+    let handle = call(
+        &mut tools,
+        &owner,
+        "bash",
+        json!([command]),
+        json!({
+            "stdin":"private input","args":["private arg"],"is_tty":true,
+        }),
+    );
+    let view = |tools: &Tools<'_>, session: &str| {
+        tools
+            .managed_work(session, WorkCall::SessionShells)
+            .unwrap()
+    };
+    clock.0.set(29_999);
+    assert_eq!(view(&tools, "owner")["running"], json!([]));
+    clock.0.set(30_000);
+    assert_eq!(
+        view(&tools, "owner")["running"],
+        json!([{"id":"t1","row":{
+            "command":"x".repeat(120), "shell":if cfg!(windows) { "pwsh" } else { "bash" }, "started_at":0,
+            "uptime_s":30, "idle_s":0, "log_path":null, "next_offset":6, "new_bytes":6, "is_tty":true,
+        }}])
+    );
+    assert_eq!(view(&tools, "other")["running"], json!([]));
+    let snap = call(&mut tools, &owner, "snapshot", json!([handle]), Value::Null);
+    assert_schema("shell-result", "shell_result", &snap);
+    assert_eq!(snap["idle_s"], 29);
+    assert_eq!(snap["waiting_for_input"], false);
+    let page = call(
+        &mut tools,
+        &owner,
+        "logs",
+        json!([handle]),
+        json!({"offset":0,"limit":3}),
+    );
+    assert_eq!(page["__vis_page__"]["data"]["next_offset"], 3);
+    assert_eq!(view(&tools, "owner")["running"][0]["row"]["new_bytes"], 3);
+    clock.0.set(60_500);
+    let row = view(&tools, "owner")["running"][0]["row"].clone();
+    assert_eq!(row["uptime_s"], 60);
+    assert_eq!(row["idle_s"], 60);
+    tools.managed_work("owner", WorkCall::OwnerEnded).unwrap();
+    let closed = view(&tools, "owner");
+    assert_eq!(closed["running"], json!([]));
+    assert_eq!(
+        closed["finished"],
+        json!([{"id":"t1","exit":143,"log_path":null,"tail":"onetwo"}])
+    );
+    assert_eq!(view(&tools, "owner")["finished"], json!([]));
+}
+
+#[test]
+fn shell_context_reports_a_long_exit_even_if_never_listed() {
+    use super::tests::{TestFile, call};
+    use vis_core::services::WorkCall;
+    for (finished_at, expect_notice) in [(29_999, false), (30_000, true)] {
+        let owner = caller("owner");
+        let clock = Time(Cell::new(0));
+        let log = (0..30).map(|i| format!("line {i}\n")).collect::<String>();
+        let mut processes = rig(&clock, log.into_bytes());
+        processes.exits_at = finished_at;
+        let file = TestFile(RefCell::new(Vec::new()), None);
+        let ids = Ids::default();
+        let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
+        call(&mut tools, &owner, "bash", json!(["test"]), Value::Null);
+        clock.0.set(60_000);
+        let answer = tools
+            .managed_work("owner", WorkCall::SessionShells)
+            .unwrap();
+        assert_eq!(answer["running"], json!([]));
+        if expect_notice {
+            let notice = &answer["finished"][0];
+            assert_eq!(notice["exit"], 7);
+            let text = notice["tail"].as_str().unwrap();
+            assert!(text.starts_with("line 10\n"), "{text}");
+            assert_eq!(text.lines().count(), 20);
+        } else {
+            assert_eq!(answer["finished"], json!([]));
+        }
+        assert_eq!(
+            tools
+                .managed_work("owner", WorkCall::SessionShells)
+                .unwrap()["finished"],
+            json!([])
+        );
+    }
+    let text = super::shell::context::tail(&vec![0xff; 3000]);
+    assert!(!text.is_empty());
+    assert!(text.len() <= 2048);
 }

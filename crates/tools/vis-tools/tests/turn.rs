@@ -519,6 +519,7 @@ mod mac {
                 bridge: None,
                 shell_logs: None,
                 task_number: None,
+                shell_context: None,
                 attachments: None,
                 other_callbacks: None,
                 skills: None,

@@ -533,3 +533,29 @@ fn omitted_images_are_session_state_not_repeated_standing_or_delta_notes() {
     assert!(!context::standing_context(&session).contains_key("omitted_images"));
     assert!(!context::delta_context(&session).contains_key("omitted_images"));
 }
+
+#[test]
+fn shell_updates_stay_out_of_standing_context_and_emit_only_changes() {
+    let raw = json!({"session_shells":{"t1":{"idle_s":30}},"session_extension_context":{"shells":"spoof"}});
+    let session = context::session_view(raw.as_object().unwrap());
+    assert_eq!(session["shells"]["t1"]["idle_s"], 30);
+    assert!(!context::standing_context(&session).contains_key("shells"));
+    let mut update = json!({"previous":{},"shells":{"t1":{"idle_s":30}},"finished":[]});
+    assert_eq!(
+        context::shell_update(&update, false).as_deref(),
+        Some("session[\"shells\"][\"t1\"] = {\"idle_s\": 30}")
+    );
+    update["previous"] = update["shells"].clone();
+    assert_eq!(context::shell_update(&update, false), None);
+    update["shells"]["t1"]["idle_s"] = 60.into();
+    assert_eq!(
+        context::shell_update(&update, false).as_deref(),
+        Some("session[\"shells\"][\"t1\"][\"idle_s\"] = 60")
+    );
+    update["shells"] = json!({});
+    update["finished"] = json!([{"id":"t1","exit":4,"log_path":"log","tail":"one\ntwo"}]);
+    let message = context::shell_update(&update, false).unwrap();
+    assert!(message.starts_with("del session[\"shells\"][\"t1\"]\n"));
+    assert_eq!(message.lines().count(), 2);
+    assert!(message.ends_with(r#""tail":"one\ntwo"}"#));
+}

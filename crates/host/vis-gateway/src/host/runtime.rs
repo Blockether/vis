@@ -96,6 +96,7 @@ pub(crate) struct Installed {
     resources_error: Option<String>,
     tokenizer: tokenizer::Cache,
     pub(crate) shells: sdk_shell::Shells,
+    shell_context: vis_tools::native::ShellContext,
     gateway: RefCell<Weak<vis_core::Gateway>>,
     provider_scopes: provider_scope::Scopes,
     retained: retained::Cache,
@@ -142,6 +143,7 @@ impl Installed {
             skill_gates: Default::default(),
             tokenizer: Default::default(),
             shells: Default::default(),
+            shell_context: Default::default(),
             gateway: RefCell::default(),
             provider_scopes: Default::default(),
             retained: Default::default(),
@@ -174,7 +176,8 @@ impl Installed {
         sdk_shell::Shells::start_retention(self);
     }
 
-    pub(crate) fn release_session(&self, id: &str) {
+    pub(crate) async fn release_session(&self, id: &str) {
+        let _ = self.shell_context.owner_ended(id).await;
         self.retained.release(id);
         self.prompt_cache.release(id);
         self.skill_gates.borrow_mut().remove(id);
@@ -732,6 +735,7 @@ impl Installed {
             live_turn: turn.is_some(),
             position: turn.and_then(|turn| turn.position),
             session_context: Default::default(),
+            shell_context: self.shell_context.clone(),
             live: live.clone(),
             folds: Rc::clone(&folds),
             bound_tools: RefCell::default(),
@@ -979,6 +983,7 @@ pub(super) struct LazyWorker {
     live_turn: bool,
     position: Option<u64>,
     session_context: RefCell<Value>,
+    shell_context: vis_tools::native::ShellContext,
     live: Rc<crate::turns::LiveCapabilities>,
     folds: Rc<RefCell<Vec<vis_engine::fold::Intent>>>,
     fold_count: Rc<Cell<u64>>,
@@ -1467,6 +1472,7 @@ impl LazyWorker {
         {
             fields.insert("utilization".into(), measured);
         }
+        fields.insert("shells".into(), self.shell_context.current(sid));
         if let Some(position) = self.position {
             fields.insert("turn".into(), json!(position));
             fields.insert(
@@ -1898,8 +1904,9 @@ impl LazyWorker {
             clock: Box::new(ToolClock(Instant::now())),
             shell,
             bridge: Some(vis_tools::native::bridge::directory(&self.home)),
-            shell_logs: None,
+            shell_logs: Some(sdk_shell::log_files(self.home.clone())),
             task_number: Some(self.store.shell_task_number()),
+            shell_context: Some(self.shell_context.clone()),
             attachments: Some(Box::new(GuestFiles {
                 store: self.store.clone(),
                 active: self.attachment_owner.clone(),
@@ -2688,6 +2695,7 @@ mod repair_tests {
                 bridge: None,
                 shell_logs: None,
                 task_number: None,
+                shell_context: None,
                 attachments: None,
                 other_callbacks: None,
                 skills: None,
@@ -2780,6 +2788,7 @@ mod display_tests {
                 bridge: None,
                 shell_logs: None,
                 task_number: None,
+                shell_context: None,
                 attachments: None,
                 other_callbacks: None,
                 skills: None,
