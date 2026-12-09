@@ -216,13 +216,16 @@ impl Clock for Scripted {
 }
 
 fn plan() -> TurnPlan {
+    plan_for(json!({"request":"Hello"}))
+}
+fn plan_for(body: Value) -> TurnPlan {
     let mut queue = SessionQueue::new("s".into());
     let mut turn = queue
         .submit(Admission {
             turn_id: "t".into(),
             now: 42,
             pick: RoutePick::default(),
-            input: validate_submission(json!({"request":"Hello"}), None).unwrap(),
+            input: validate_submission(body, None).unwrap(),
             previews: Previews::default(),
         })
         .unwrap()
@@ -370,6 +373,19 @@ fn streamed_turn_persists_before_terminal_and_uses_utf16() {
         order.iter().position(|v| *v == "store.end")
             < order.iter().position(|v| *v == "turn.completed")
     );
+}
+
+#[test]
+fn turn_started_shows_the_folded_paste() {
+    // User report: a pasted block showed in full in the Companion while its turn ran.
+    let shown = "Look:\n````vis-paste\n[Pasted #1: 2 lines, 7B]\nab\ncd\n````";
+    let host = Scripted::new(vec![reply("ok")]);
+    let plan = plan_for(json!({"request":"Look:\nab\ncd","display_request":shown}));
+    run_ready(run_turn(host.ports(&Snapshot), plan, &Cancel::default())).unwrap();
+    let events = host.events.borrow();
+    assert_eq!(events[0].kind, "turn.started");
+    assert_eq!(events[0].payload["request"], shown);
+    assert_eq!(events[0].payload["display_request"], shown);
 }
 
 #[test]

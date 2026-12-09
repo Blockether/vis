@@ -580,7 +580,8 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             };
             let mut running = json!({
                 "turn_id": id,
-                "request": turn.presentation.request,
+                // The authored text, with each paste still folded, as `turn.started`.
+                "request": turn.presentation.display_request.as_ref().unwrap_or(&turn.presentation.request),
                 "request_kind": turn.request_kind,
                 "position": turn.position,
                 "created_at": turn.created_at,

@@ -494,7 +494,9 @@ impl<P: Policy> Driver<'_, P> {
 
     async fn start(&self) -> Result<(), RunError> {
         let turn = &self.plan.turn;
-        let mut payload = json!({"turn_id":turn.turn_id, "request":turn.presentation.request,
+        // Clients paint `request`: the authored text, with each paste still folded.
+        let shown = turn.presentation.display_request.as_ref().unwrap_or(&turn.presentation.request);
+        let mut payload = json!({"turn_id":turn.turn_id, "request":shown,
             "request_kind":turn.request_kind, "council":null, "display_request":turn.presentation.display_request,
             "started_at":turn.started_at.unwrap_or_else(||self.ports.clock.wall_ms())});
         if let Some(key) = &turn.presentation.idempotency_key {
