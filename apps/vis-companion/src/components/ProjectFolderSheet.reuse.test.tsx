@@ -333,3 +333,41 @@ describe('creating a folder', () => {
     expect(client.createDirectory).toHaveBeenCalledWith(CODE, 'fresh');
   });
 });
+
+// Regression, user report: every open of the sheet listed the folders again from
+// nothing, and the "New project" band repeated the control that opened it.
+describe('a reopened sheet shows its folders at once', () => {
+  it('draws the remembered rows before the fresh read answers', async () => {
+    const client = machine();
+    const props = {
+      label: 'tower',
+      mode: 'add' as const,
+      at: null,
+      client: client as unknown as GatewayClient,
+      startAt: VIS,
+      knownRoots: new Set([VIS, DEMO]),
+      onCancel: vi.fn(),
+      onChoose: vi.fn(),
+    };
+    const first = render(<ProjectFolderSheet {...props} />);
+    await screen.findByRole('button', { name: /tools/ });
+    first.unmount();
+
+    let answer: (rows: BrowseListing) => void = () => {};
+    client.browse.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    render(<ProjectFolderSheet {...props} />);
+    expect(screen.getByRole('button', { name: /tools/ })).toBeVisible();
+    expect(screen.queryByText('Reading folders...')).toBeNull();
+    // It still asks again, so a new folder shows up.
+    await waitFor(() => expect(client.browse).toHaveBeenCalledTimes(2));
+    answer({ ...listing(CODE), entries: [...TREE[CODE], entry('fresh', CODE)] });
+    expect(await screen.findByRole('button', { name: /fresh/ })).toBeVisible();
+  });
+
+  it('has no title band when it adds a project', async () => {
+    sheet();
+    await screen.findByRole('button', { name: /tools/ });
+    expect(screen.queryByText('New project')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Close new project/ })).toBeNull();
+  });
+});

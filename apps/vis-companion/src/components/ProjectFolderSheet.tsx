@@ -22,7 +22,7 @@
  * `MenuItem`, so it stays the app's anchored dialog on every width, never a sheet
  * that slides up from the bottom.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { Text } from '@/components/ui/text';
@@ -33,7 +33,7 @@ import type { MenuPosition } from '../lib/anchored-menu';
 import { FolderPlusIcon, ProjectsIcon, SearchIcon } from './icons';
 import type { GatewayClient } from '../lib/gateway';
 import { shellHost } from '../lib/host';
-import type { BrowseEntry } from '../lib/types';
+import type { BrowseEntry, BrowseListing } from '../lib/types';
 import { cn } from '@/lib/utils';
 
 // The crumb has extra touch reach inside the path field.
@@ -151,6 +151,75 @@ export function projectPlaces(knownRoots: Set<string>, here: string): [string, n
     .slice(0, PLACES_LIMIT);
 }
 
+/**
+ * The last listing of each folder, per machine, for this app's life. Reopening the
+ * sheet or stepping back into a folder shows its rows at once, and a fresh read
+ * replaces them quietly. Before this, every open waited on `GET /v1/fs` again.
+ */
+const LISTINGS = new WeakMap<GatewayClient, Map<string, BrowseListing>>();
+
+/** The remembered listing for a folder as asked (`~/code`) or as resolved. */
+function cachedListing(client: GatewayClient, path: string): BrowseListing | null {
+  return LISTINGS.get(client)?.get(path.replace(/(.)\/+$/, '$1')) ?? null;
+}
+
+/** Remember a listing under the path that asked for it and under its own path. */
+function rememberListing(client: GatewayClient, asked: string, rows: BrowseListing): void {
+  let byPath = LISTINGS.get(client);
+  if (!byPath) LISTINGS.set(client, (byPath = new Map()));
+  for (const key of [asked, rows.path, homeify(rows.path, rows.home)]) {
+    byPath.set(key.replace(/(.)\/+$/, '$1'), rows);
+  }
+}
+
+/**
+ * The listing of `wanted` on this machine. A remembered listing shows at once and is
+ * read again once per opening. A typed path waits a moment before it asks, unless
+ * its folder is already remembered.
+ */
+function useFolderListing(client: GatewayClient, wanted: string, isTyping: boolean) {
+  const [read, setRead] = useState<BrowseListing | null>(null);
+  // The folder read fresh in THIS opening; a remembered listing still gets one read.
+  const [freshFor, setFreshFor] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const remembered = cachedListing(client, wanted);
+  const listing = remembered ?? read;
+  // `~/vis/` names the very folder already on screen, so the fetch is skipped and the
+  // rows never move.
+  const settled =
+    listing !== null && (wanted === listing.path || wanted === homeify(listing.path, listing.home));
+  const isFresh = settled && freshFor === listing.path;
+  const delay = isTyping && !remembered ? 180 : 0;
+  useEffect(() => {
+    if (isFresh) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setBusy(true);
+      void client
+        .browse(wanted, controller.signal)
+        .then((rows) => {
+          rememberListing(client, wanted, rows);
+          setRead(rows);
+          setFreshFor(rows.path);
+          setError(null);
+        })
+        .catch((cause: unknown) => {
+          if (controller.signal.aborted) return;
+          setError((cause as Error).message);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setBusy(false);
+        });
+    }, delay);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [client, wanted, isFresh, delay]);
+  return { listing, settled, busy, error };
+}
+
 /** What the sheet is for, as its band, its way out and its commit verbs say it. */
 const WORDS = {
   add: { title: 'New project', close: 'new project', use: 'Use project', create: 'Create project' },
@@ -187,15 +256,6 @@ export function ProjectFolderSheet({
 }) {
   const words = WORDS[mode];
   const [dir, setDir] = useState(() => startingDir(startAt) ?? '~');
-  const [listing, setListing] = useState<{
-    path: string;
-    parent: string | null;
-    home: string;
-    is_truncated: boolean;
-    entries: BrowseEntry[];
-  } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   // The one field's text: a filter for the folder on screen, or a path (see `isPathQuery`).
   const [query, setQuery] = useState('');
   const [isGitOnly, setGitOnly] = useState(false);
@@ -207,42 +267,13 @@ export function ProjectFolderSheet({
   // One read path for both kinds of text: the directory being listed is a value, and a
   // typed path just moves it. A filter keystroke must not re-ask the gateway.
   const wanted = typedSplit ? typedSplit.dir : dir;
-  // `~/vis/` names the very folder already on screen, so the fetch is skipped and the
-  // rows never move.
-  const settled =
-    listing !== null && (wanted === listing.path || wanted === homeify(listing.path, listing.home));
-  const isTyping = typedSplit !== null;
-  useEffect(() => {
-    if (settled) return;
-    const controller = new AbortController();
-    const timer = window.setTimeout(
-      () => {
-        setBusy(true);
-        void client
-          .browse(wanted, controller.signal)
-          .then((rows) => {
-            setListing(rows);
-            setError(null);
-          })
-          .catch((cause: unknown) => {
-            if (controller.signal.aborted) return;
-            setError((cause as Error).message);
-          })
-          .finally(() => {
-            if (!controller.signal.aborted) setBusy(false);
-          });
-      },
-      isTyping ? 180 : 0,
-    );
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [client, wanted, settled, isTyping]);
+  const { listing, settled, busy, error: readError } = useFolderListing(client, wanted, typedSplit !== null);
+  const [chooseError, setError] = useState<string | null>(null);
+  const error = chooseError ?? readError;
 
   const home = listing?.home ?? '';
   const here = listing?.path ?? '';
-  const crumbs = useMemo(() => (here ? crumbsOf(here, home) : []), [here, home]);
+  const crumbs = here ? crumbsOf(here, home) : [];
   const shown = crumbs.slice(-CRUMB_TAIL);
 
   // A typed path narrows by the start of the leaf; a filter matches anywhere in the name.
@@ -372,10 +403,11 @@ export function ProjectFolderSheet({
       label={`${words.title} on ${label}`}
       at={at}
     >
-      {/* The band does NOT name the machine: the panel opens FROM that machine's rail.
-          The name stays in the panel's `aria-label` and the way out. A `pick` hangs
-          from the field that it fills, so it needs no title: Escape and the scrim close it. */}
-      {mode !== 'pick' && (
+      {/* Only `move` has a band: it names which project changes folder. `add` opens
+          from the machine's own "New project" control, and a `pick` hangs from the
+          field it fills, so neither repeats a title. Escape and the scrim close them;
+          the machine stays in the panel's `aria-label`. */}
+      {mode === 'move' && (
         <DropdownMenuLabel
           onClose={onCancel}
           closeLabel={`Close ${words.close} on ${label}`}
