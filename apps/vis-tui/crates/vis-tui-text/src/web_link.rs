@@ -114,3 +114,44 @@ pub fn forge_label(href: &str, label: &str) -> Option<String> {
         _ => repo.into(),
     })
 }
+
+/// A URL longer than this shows a short label.
+pub const LONG_URL: usize = 48;
+
+/// The short label of a long http(s) URL, or `None` when it stays whole
+/// (contract `web-link-labels.json`).
+pub fn long_label(url: &str) -> Option<String> {
+    if url.chars().count() <= LONG_URL {
+        return None;
+    }
+    if let Some(label) = forge_label(url, url) {
+        return Some(label);
+    }
+    let (scheme, address) = url.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return None;
+    }
+    let cut = address.find(['?', '#']);
+    let base = cut.map_or(address, |at| &address[..at]);
+    let base = if base
+        .get(..4)
+        .is_some_and(|w| w.eq_ignore_ascii_case("www."))
+    {
+        &base[4..]
+    } else {
+        base
+    };
+    let base = base.trim_end_matches('/');
+    let mark = cut.map_or(String::new(), |at| format!("{}…", &address[at..=at]));
+    let mut shown = format!("{base}{mark}");
+    if shown.chars().count() > LONG_URL {
+        let parts: Vec<&str> = base.split('/').collect();
+        if parts.len() > 2 {
+            shown = format!("{}/…/{}{mark}", parts[0], parts[parts.len() - 1]);
+        }
+    }
+    if shown.chars().count() > LONG_URL {
+        shown = shown.chars().take(LONG_URL - 1).collect::<String>() + "…";
+    }
+    Some(shown)
+}

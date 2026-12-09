@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import fixture from '../../../../contract/fixtures/message-links.json';
 import { OpenPathContext } from '../lib/open-path';
+import { longUrlLabel } from '../lib/web-links';
 import { Markdown, UserMessage } from './ChatContent';
 
 afterEach(cleanup);
@@ -22,9 +23,11 @@ it.each(fixture.cases)('links the bare URLs of a sent message: $name', ({ text, 
     </OpenPathContext.Provider>,
   );
   expect([...new Set(links(view.container))]).toEqual(urls);
-  // The link shows the URL as the user typed it, and a web link opens outside the app.
+  // The link shows the URL as the user typed it, or its short label when it is long
+  // (contract web-link-labels.json), and a web link opens outside the app.
   for (const a of view.container.querySelectorAll('a')) {
-    expect(a.textContent).toBe(a.getAttribute('href'));
+    const href = a.getAttribute('href') ?? '';
+    expect(a.textContent).toBe(longUrlLabel(href) ?? href);
     expect(a.getAttribute('target')).toBe('_blank');
   }
 });

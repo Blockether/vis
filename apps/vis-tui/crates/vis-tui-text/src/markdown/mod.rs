@@ -191,7 +191,7 @@ fn inline(node: &Node, mut style: InlineStyle, href: &Option<Arc<str>>, out: &mu
                     });
                 }
                 out.push(Inline {
-                    text: url.into(),
+                    text: crate::web_link::long_label(url).unwrap_or_else(|| url.into()),
                     style: InlineStyle {
                         link: true,
                         ..style
@@ -246,6 +246,11 @@ fn inline(node: &Node, mut style: InlineStyle, href: &Option<Arc<str>>, out: &mu
             let label = plain_text(node);
             if let Some(text) = crate::file_link::label(url, &label)
                 .or_else(|| crate::web_link::forge_label(url, &label))
+                .or_else(|| {
+                    (label.trim().trim_end_matches('/') == url.trim_end_matches('/'))
+                        .then(|| crate::web_link::long_label(url))
+                        .flatten()
+                })
             {
                 style.code = false;
                 out.push(Inline {

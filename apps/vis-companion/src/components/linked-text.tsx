@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { messageLinkParts } from "../lib/message-links";
 import { fileLocation } from "../lib/file-links";
 import { homeifyPath } from "../lib/path";
-import { forgeLabel, isGitHubUrl, repeatsUrl } from "../lib/web-links";
+import { forgeLabel, isGitHubUrl, longUrlLabel, repeatsUrl } from "../lib/web-links";
 import { FileTypeIcon, GitHubMark, WebLinkIcon } from "./icons";
 
 /** The colour and underline of every link in running text. */
@@ -93,7 +93,8 @@ export function fileUrlLink(
 /**
  * A link that opens outside the app. A link to GitHub carries the GitHub mark. In
  * markdown, a label that only repeats the URL becomes the short name, such as
- * `owner/repo#12`. Plain text keeps every character, so a copy stays the same.
+ * `owner/repo#12`. Plain text keeps a short URL whole; a URL longer than `LONG_URL`
+ * shows a short label everywhere (contract web-link-labels.json).
  */
 export function WebLink({
   href,
@@ -118,12 +119,11 @@ function webAnchor(
   key?: number,
 ) {
   const isGitHub = isGitHubUrl(href);
-  const short =
-    isShortened &&
-    typeof label === "string" &&
-    repeatsUrl(label, href)
-      ? forgeLabel(href)
-      : null;
+  // A long URL always gets a short label; the title keeps the whole URL.
+  const repeats = typeof label === "string" && repeatsUrl(label, href);
+  const short = repeats
+    ? ((isShortened ? forgeLabel(href) : null) ?? longUrlLabel(href))
+    : null;
   return (
     <a
       key={key}

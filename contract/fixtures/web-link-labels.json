@@ -1,0 +1,45 @@
+{
+  "description": "Web links that the TUI and the Companion show with a short label. A URL of at most 48 characters stays whole. A longer one shows its forge name (`org/repo#12`) when it has one; otherwise its host and path without the scheme and `www.`, with `?…` or `#…` for a query or a fragment. When that is still longer than 48 characters, the middle of the path becomes `/…/`, and then the end becomes `…`. Only http(s) links get a short label, and only when the label repeats the URL. The target never changes. `shown` is null when the URL stays whole.",
+  "cases": [
+    {
+      "name": "a long OAuth callback drops its query",
+      "url": "http://localhost:8976/oauth/callback?code=cfoac_qNzi8YXXESqzC5Cflx2zYqecT6nJTzj208hbyPnL6N0&scope=user%3Aread+offline_access&state=G_n4FcJvjq1Ey",
+      "shown": "localhost:8976/oauth/callback?…"
+    },
+    {
+      "name": "a short URL stays whole",
+      "url": "https://example.com/docs",
+      "shown": null
+    },
+    {
+      "name": "a short URL with a query stays whole",
+      "url": "https://example.com/search?q=a&b=2#top",
+      "shown": null
+    },
+    {
+      "name": "a long fragment is dropped",
+      "url": "https://www.example.com/guide/getting-started#installing-on-a-new-machine",
+      "shown": "example.com/guide/getting-started#…"
+    },
+    {
+      "name": "a long path keeps its host and its last part",
+      "url": "https://docs.example.com/en/stable/reference/api/models/fields/relations/many-to-many.html",
+      "shown": "docs.example.com/…/many-to-many.html"
+    },
+    {
+      "name": "a long link to GitHub gets its forge name",
+      "url": "https://github.com/blockether/vis/pull/412/files?diff=split&w=1#diff-abc",
+      "shown": "blockether/vis#412"
+    },
+    {
+      "name": "a host alone that is too long is cut",
+      "url": "https://a-very-long-subdomain-name.another-long-part.example-company.com/",
+      "shown": "a-very-long-subdomain-name.another-long-part.ex…"
+    },
+    {
+      "name": "another scheme stays whole",
+      "url": "mailto:someone.with.a.very.long.address@subdomain.example-company.com",
+      "shown": null
+    }
+  ]
+}

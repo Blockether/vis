@@ -684,10 +684,10 @@ const MarkdownPiece = memo(function MarkdownPiece({
           const location = href && fileLocation(href);
           if (location) return fileUrlLink(location.path, label, openPath, undefined, location.line);
           if (!href || local || /^\/(?!\/)/.test(href)) return <span>{label}</span>;
-          // A link to GitHub shows its mark. A bare URL keeps every character of the
-          // answer; one that the author marked, `<url>` or `[url](url)`, gets its short name.
+          // A link to GitHub shows its mark. A short bare URL stays whole; one that the author
+          // marked, `<url>` or `[url](url)`, gets its short name. A long URL is always short.
           const isMarked = !node?.properties?.dataBare;
-          return <WebLink href={href} label={isMarked && repeatsUrl(text, href) ? text : label} title={title} isShortened={isMarked} />;
+          return <WebLink href={href} label={repeatsUrl(text, href) ? text : label} title={title} isShortened={isMarked} />;
         },
         // A model names the image it attached by the path it wrote, which is on the
         // gateway host. Only a web image loads here; a session artifact opens in the reader.

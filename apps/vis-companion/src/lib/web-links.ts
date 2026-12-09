@@ -96,3 +96,28 @@ export function forgeLabel(href: string): string | null {
   if (section === 'tree' && rest.length) return repo.split('/').at(-1) + '/' + rest.join('/');
   return repo;
 }
+
+/** A URL longer than this shows a short label. */
+export const LONG_URL = 48;
+
+/**
+ * The short label of a long http(s) URL, or `null` when it stays whole: its forge name, or
+ * its host and path with `?…` for a query (contract `web-link-labels.json`).
+ */
+export function longUrlLabel(href: string): string | null {
+  if (Array.from(href).length <= LONG_URL) return null;
+  const forge = forgeLabel(href);
+  if (forge) return forge;
+  const address = href.replace(/^https?:\/\//i, '');
+  if (address === href) return null;
+  const cut = address.search(/[?#]/);
+  const base = (cut < 0 ? address : address.slice(0, cut)).replace(/^www\./i, '').replace(/\/+$/, '');
+  const mark = cut < 0 ? '' : address[cut] + '…';
+  let shown = base + mark;
+  if (Array.from(shown).length > LONG_URL) {
+    const parts = base.split('/');
+    if (parts.length > 2) shown = `${parts[0]}/…/${parts.at(-1)}${mark}`;
+  }
+  const chars = Array.from(shown);
+  return chars.length > LONG_URL ? chars.slice(0, LONG_URL - 1).join('') + '…' : shown;
+}
