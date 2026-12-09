@@ -291,6 +291,12 @@ impl Search for Index {
                 path: "a.txt".into(),
                 display: "a.txt".into(),
             }],
+            names: (0..8)
+                .map(|i| Candidate {
+                    path: format!("n{i}.txt"),
+                    display: format!("n{i}.txt"),
+                })
+                .collect(),
             ..Candidates::default()
         })
     }
@@ -343,22 +349,23 @@ fn grep_keeps_literal_smart_case_and_unicode_regex_classes() {
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_search(&Index, &TestClock);
     let caller = caller("session");
-    for (query, regex, expected) in [
-        ("key", false, vec!["Key", "KEY", "keymap"]),
-        ("Key", false, vec!["Key"]),
-        ("sum,a+b", false, vec!["sum", "a+b"]),
-        (r"^\p{L}{2}$", true, vec!["αβ"]),
-        (r"^\p{Age=1.1}{2}$", true, vec!["αβ"]),
-        (r"^\p{Script_Extensions=Greek}{2}$", true, vec!["αβ"]),
-        (r"^\p{Word_Break=ALetter}{2}$", true, vec!["αβ"]),
-        (r"^\p{Alphabetic}{2}$", true, vec!["αβ"]),
-        (r"(?i)^σ$", true, vec!["Σ", "ς", "σ"]),
+    for (query, literal, expected) in [
+        ("key", true, vec!["Key", "KEY", "keymap"]),
+        ("Key", true, vec!["Key"]),
+        ("a+b", true, vec!["a+b"]),
+        ("a+b", false, Vec::new()),
+        (r"^\p{L}{2}$", false, vec!["αβ"]),
+        (r"^\p{Age=1.1}{2}$", false, vec!["αβ"]),
+        (r"^\p{Script_Extensions=Greek}{2}$", false, vec!["αβ"]),
+        (r"^\p{Word_Break=ALetter}{2}$", false, vec!["αβ"]),
+        (r"^\p{Alphabetic}{2}$", false, vec!["αβ"]),
+        (r"(?i)^σ$", false, vec!["Σ", "ς", "σ"]),
     ] {
         let page = call(
             &mut tools,
             &caller,
             "grep",
-            json!([{"query": query, "is_regex": regex, "context": 0}]),
+            json!([{"query": query, "is_literal": literal, "context": 0}]),
             Value::Null,
         );
         let text = page["__vis_page__"]["text"].as_str().unwrap();
@@ -368,6 +375,43 @@ fn grep_keeps_literal_smart_case_and_unicode_regex_classes() {
             .collect();
         assert_eq!(rows, expected, "{query}: {text}");
     }
+}
+
+#[test]
+fn grep_shows_few_file_names_only_without_line_hits() {
+    let file = TestFile(RefCell::new(b"needle\n".to_vec()), None);
+    let ids = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_search(&Index, &TestClock);
+    let caller = caller("session");
+    let mut text = |query: &str| {
+        let page = call(
+            &mut tools,
+            &caller,
+            "grep",
+            json!([{"query": query}]),
+            Value::Null,
+        );
+        page["__vis_page__"]["text"].as_str().unwrap().to_owned()
+    };
+    let names = |text: &str| text.lines().filter(|row| row.starts_with("~ ")).count();
+    let missing = text("haystack");
+    assert!(missing.contains("No line matches"), "{missing}");
+    assert_eq!(names(&missing), 5, "{missing}");
+    assert_eq!(names(&text("needle")), 0);
+    assert_eq!(names(&text(r"hay\w+")), 0);
+}
+
+#[test]
+fn grep_refuses_is_regex_and_names_is_literal() {
+    let file = TestFile(RefCell::new(Vec::new()), None);
+    let ids = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_search(&Index, &TestClock);
+    let result = tools.call(
+        &caller("session"),
+        "grep",
+        args(json!([{"query": "x", "is_regex": true}]), Value::Null),
+    );
+    assert!(format!("{result:?}").contains("is_literal"), "{result:?}");
 }
 
 #[test]

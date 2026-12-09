@@ -93,7 +93,7 @@ pub fn grep_binding() -> ToolBinding {
             "parameters".into(),
             json!([{"name":"spec","kind":"var_keyword","required":false}]),
         )]),
-        summary: "Search text in the session root.".into(),
+        summary: "Search text in the session root. A query is a regex; \"is_literal\": True matches the exact text.".into(),
         public_contract: None,
     }
 }

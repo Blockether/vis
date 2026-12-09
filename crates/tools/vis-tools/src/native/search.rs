@@ -341,7 +341,7 @@ impl Search for NativeSearch<'_> {
         let mut content = Vec::new();
         let mut ranked: BTreeMap<(usize, String), Candidate> = BTreeMap::new();
         let mut timed_out = false;
-        let names = !opts.regex && !opts.files_only && !opts.terms.is_empty();
+        let names = opts.wants_names() && !opts.terms.is_empty();
         let wanted = opts
             .offset
             .saturating_add(opts.limit)
@@ -392,7 +392,7 @@ impl Search for NativeSearch<'_> {
                     })
                     .filter_map(|file| self.candidate(&source, &file.relative, opts.hidden)),
             );
-            if opts.terms.is_empty() && !opts.regex && !opts.files_only {
+            if opts.terms.is_empty() && !opts.files_only {
                 for file in &files {
                     if let Some(found) = self.candidate(&source, &file.relative, opts.hidden) {
                         ranked.insert((0, found.display.clone()), found);

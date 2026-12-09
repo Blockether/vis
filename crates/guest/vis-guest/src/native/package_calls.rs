@@ -139,7 +139,7 @@ mod tests {
             .find(|b| b.tool == "session.grep")
             .expect("A session binds the file search");
         assert_eq!(grep.contract["parameters"][0]["kind"], "var_keyword");
-        let spec = json!({"query":["fn main"],"paths":["src"],"is_regex":false});
+        let spec = json!({"query":["fn main"],"paths":["src"],"is_literal":true});
         let (door, args, kwargs) =
             arguments("session.grep", spec.as_object().unwrap().clone()).unwrap();
         assert_eq!(door, Some("grep"));

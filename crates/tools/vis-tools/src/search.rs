@@ -9,6 +9,8 @@ const MAX_FILE_BYTES: usize = 256 * 1024 * 1024;
 const MAX_RESULT_BYTES: usize = 50 * 1024;
 const BUDGET_MS: u64 = 20_000;
 const EXTRA_FILES: usize = 5_000;
+/// File names shown when no line matches.
+const NAME_LIMIT: usize = 5;
 
 #[derive(Clone, Debug)]
 pub struct GrepSpec {
@@ -22,6 +24,17 @@ pub struct GrepSpec {
     pub before: usize,
     pub after: usize,
     pub deadline_ms: u64,
+}
+
+impl GrepSpec {
+    /// File names help a listing or a plain word, not a pattern.
+    pub fn wants_names(&self) -> bool {
+        !self.files_only && (!self.regex || self.terms.iter().all(|term| plain(term)))
+    }
+}
+
+fn plain(term: &str) -> bool {
+    !term.chars().any(|c| r"\.^$|?*+()[]{}".contains(c))
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -302,12 +315,11 @@ impl Scan<'_> {
         if spec.offset > 0 {
             let _ = write!(out, "  from offset {}", spec.offset);
         }
-        let names = names
-            .into_iter()
-            .filter(|name| !self.shown.iter().any(|f| f.display == name.display))
-            .collect::<Vec<_>>();
-        let name_next = (names.len().saturating_sub(spec.offset) > spec.limit)
-            .then_some(spec.offset.saturating_add(spec.limit));
+        let names = if self.total_files == 0 && spec.offset == 0 {
+            names
+        } else {
+            Vec::new()
+        };
         let content_next = self
             .cap
             .filter(|_| self.more || !self.exact)
@@ -316,14 +328,8 @@ impl Scan<'_> {
             out.push_str("  stopped at the scan budget — PARTIAL, narrow the scope");
             None
         } else {
-            let next = content_next.into_iter().chain(name_next).min();
-            if let Some(next) = next {
-                if let Some(cap) = self.cap {
-                    let _ = write!(out, "  capped by {cap}");
-                } else {
-                    out.push_str("  file NAME matches capped by limit");
-                }
-                let _ = write!(out, ", next \"offset\": {next}");
+            if let (Some(next), Some(cap)) = (content_next, self.cap) {
+                let _ = write!(out, "  capped by {cap}, next \"offset\": {next}");
                 if !spec.files_only && unseen != 0 {
                     let _ = write!(
                         out,
@@ -332,7 +338,7 @@ impl Scan<'_> {
                     );
                 }
             }
-            next
+            content_next
         };
         if spec.files_only {
             self.shown.sort_by(|a, b| {
@@ -363,7 +369,10 @@ impl Scan<'_> {
                 last = Some(i);
             }
         }
-        for name in names.into_iter().skip(spec.offset).take(spec.limit) {
+        if !names.is_empty() {
+            out.push_str("\nNo line matches. Files with a similar name:");
+        }
+        for name in names.into_iter().take(NAME_LIMIT) {
             let _ = write!(out, "\n~ {}", tools.path_label(&name.display));
         }
         if let Some(hint) = hint.filter(|h| !h.is_empty()) {
@@ -384,29 +393,20 @@ fn grep_page(
     let search = tools
         .search
         .ok_or_else(|| Error::tool("Search is not available on this host."))?;
-    let q = pick(raw, &["query", "any", "all", "pattern"]);
-    let regex = raw.get("is_regex").is_some_and(crate::truthy);
-    let files_only = raw.get("is_files_only").is_some_and(crate::truthy);
-    let mut terms =
-        if q.is_none_or(|v| v.is_null() || v.as_str().is_some_and(|s| s.trim().is_empty())) {
-            Vec::new()
-        } else {
-            string_list(q, false, &[])?
-        };
-    if !regex && !terms.is_empty() {
-        terms = terms
-            .iter()
-            .flat_map(|s| {
-                s.split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-            })
-            .collect();
-        if terms.is_empty() {
-            return Err(Error::tool("grep query has no non-blank terms."));
-        }
+    if raw.contains_key("is_regex") {
+        return Err(Error::tool(
+            "grep: \"is_regex\" is gone. A query is a regex; add \"is_literal\": True to match the exact text.",
+        ));
     }
+    let q = pick(raw, &["query", "any", "all", "pattern"]);
+    let regex = !raw.get("is_literal").is_some_and(crate::truthy);
+    let files_only = raw.get("is_files_only").is_some_and(crate::truthy);
+    let terms = if q.is_none_or(|v| v.is_null() || v.as_str().is_some_and(|s| s.trim().is_empty()))
+    {
+        Vec::new()
+    } else {
+        string_list(q, false, &[])?
+    };
     let tests = LineMatcher::compile(&terms, regex)?;
     let paths = string_list(pick(raw, &["paths", "path"]), false, &["."])?;
     let includes = string_list(pick(raw, &["include", "glob", "globs"]), true, &[])?;
@@ -508,7 +508,7 @@ fn grep_page(
             }
         }
     }
-    let names = if regex || files_only {
+    let names = if !spec.wants_names() {
         Vec::new()
     } else {
         candidates
