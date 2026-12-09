@@ -2,7 +2,11 @@ import { useId, useState } from 'react';
 import { humanizeCount } from '../lib/usage';
 import type { SessionHealthData } from '../lib/types';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
-import { Text } from '@/components/ui/text';
+import { PROSE, Text } from '@/components/ui/text';
+import { textVariants } from '@/components/ui/text-variants';
+import { JustifiedProse } from './JustifiedProse';
+
+const NOTE = `${textVariants({ variant: 'description' })} ${PROSE} mt-3`;
 
 /** Context pressure, prompt provenance and filesystem access in session metrics. */
 export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
@@ -162,12 +166,12 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
                   </div>
                 ))}
               </dl>
-              <Text as="p" variant="description" className="mt-3">
+              <JustifiedProse className={NOTE}>
                 {isPrepared
                   ? 'Estimates cover the full prepared request after provider adaptation. '
                   : 'Estimates cover messages and tools before provider adaptation. '}
                 The context meter uses provider-reported input, including cached input.
-              </Text>
+              </JustifiedProse>
             </CollapsibleContent>
           </>
         ) : (
@@ -207,9 +211,9 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
                   </li>
                 ))}
               </ul>
-              <Text as="p" variant="description" className="mt-3">
+              <JustifiedProse className={NOTE}>
                 Disk estimates do not add to context usage. They do not show which files the agent loaded.
-              </Text>
+              </JustifiedProse>
             </CollapsibleContent>
           </>
         ) : (
