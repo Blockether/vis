@@ -275,7 +275,7 @@
     "apps/vis-companion/src/components/ChatContent.activity.test.tsx": 2,
     "apps/vis-companion/src/components/ChatContent.live.test.tsx": 1,
     "apps/vis-companion/src/components/ChatContent.ramp.test.tsx": 1,
-    "apps/vis-companion/src/components/ChatContent.test.tsx": 22,
+    "apps/vis-companion/src/components/ChatContent.test.tsx": 23,
     "apps/vis-companion/src/components/ChatContent.tsx": 13,
     "apps/vis-companion/src/components/ExecutionTrace.test.tsx": 15,
     "apps/vis-companion/src/components/LivePrimitives.test.tsx": 1,
@@ -374,7 +374,6 @@
     "apps/vis-tui/fixtures/syntax/inputs/clojure/wire.clj": 1,
     "apps/vis-tui/fixtures/syntax/inputs/python/release-checksums.py": 1,
     "apps/vis-tui/fixtures/text/cases.json": 10,
-    "apps/vis-tui/fixtures/text/inputs/syntax.md": 1,
     "apps/vis-tui/fixtures/transcript/inputs/code-python-36.json": 2,
     "apps/vis-tui/fixtures/transcript/inputs/ticker-busy-36.json": 1,
     "apps/vis-tui/fixtures/voice/inputs/speech-text.json": 2,
@@ -401,7 +400,7 @@
     "crates/host/vis-gateway/src/host/mcp/catalogs.rs": 1,
     "crates/host/vis-gateway/src/host/runtime.rs": 5,
     "crates/host/vis-gateway/src/lib.rs": 1,
-    "crates/host/vis-gateway/src/store/tests.rs": 1,
+    "crates/host/vis-gateway/src/store/tests.rs": 2,
     "crates/host/vis-gateway/src/turns/fixture.rs": 1,
     "crates/host/vis-gateway/tests/extension_cli.rs": 1,
     "crates/host/vis-gateway/tests/start.rs": 2,
@@ -500,6 +499,8 @@
     "tools/e2e/tui-managed.py": 2,
     "tools/e2e/voice.py": 1,
     "tools/e2e/web-push.py": 1,
-    "vis.yml": 2
+    "vis.yml": 2,
+    "apps/vis-tui/crates/vis-tui/src/transcript/execution.rs": 1,
+    "tools/e2e/council_folds.py": 2
   }
 }

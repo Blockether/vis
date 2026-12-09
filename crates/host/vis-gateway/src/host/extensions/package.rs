@@ -1630,13 +1630,13 @@ mod replace_tests {
         symlink("0.4.1", container.join(".sync-current")).unwrap();
         let row = |version: &str, file: &str| {
             let path = container.join(version);
-            let row = json!({"path": path.to_str().unwrap(), "runtime_id": "python"});
+            let row = json!({"path": path.to_str().unwrap(), "runtime_id": "test-runtime"});
             fs::write(catalog.join(file), row.to_string()).unwrap();
         };
         row("0.4.0", "old.json");
         row("0.4.0", "old.json.prepared");
         row("0.4.2", "new.json");
-        keep_one(&container, &catalog, "python").unwrap();
+        keep_one(&container, &catalog, "test-runtime").unwrap();
         let mut left: Vec<String> = fs::read_dir(&container)
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
