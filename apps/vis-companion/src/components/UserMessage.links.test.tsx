@@ -111,3 +111,16 @@ it('opens the file preview from a model link that names an absolute path', () =>
   expect(plain.container.querySelector('a, [role="button"]')).toBeNull();
   expect(plain.container.textContent).toContain('Play ton or root now.');
 });
+
+// A model link to a file showed its whole path. It shows `name · L12`, as in the TUI.
+it('shows a model link to a file as its name and line, and opens the same file', () => {
+  const openPath = vi.fn();
+  const view = render(
+    <OpenPathContext.Provider value={openPath}>
+      <Markdown>{'See [`apps/x/host.ts`](/Users/me/vis/apps/x/host.ts#L230) and [the bridge](/Users/me/vis/apps/x/host.ts#L9).'}</Markdown>
+    </OpenPathContext.Provider>,
+  );
+  expect(view.container.textContent).toBe('See host.ts · L230 and the bridge.');
+  fireEvent.click(screen.getByRole('button', { name: 'host.ts · L230' }));
+  expect(openPath).toHaveBeenCalledWith('/Users/me/vis/apps/x/host.ts');
+});

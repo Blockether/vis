@@ -1,0 +1,113 @@
+{
+  "description": "Markdown links to files that the TUI and the Companion show as a short label, `name · L12`, like a file chip. The target is a file URL (`file:///`), an absolute path or a relative path. A line comes from `#L12`, `#L12-L30`, `#L12-30`, `:12` or `:12:5`, in the target or in the label. The short label replaces the label only when the label names the same file: the whole path, its end or the file name, also in a code span. Other labels, web links, other schemes, page anchors and directories stay as written. `shown` is null when the label stays. The target, and so the file that a press opens, never changes.",
+  "cases": [
+    {
+      "name": "a file name and a line anchor",
+      "href": "/Users/me/vis/apps/vis-companion/src/host.ts#L230",
+      "label": "host.ts",
+      "shown": "host.ts · L230"
+    },
+    {
+      "name": "the whole path as the label",
+      "href": "/Users/me/vis/src/mcp.rs#L859",
+      "label": "/Users/me/vis/src/mcp.rs",
+      "shown": "mcp.rs · L859"
+    },
+    {
+      "name": "a relative path as the label of an absolute target",
+      "href": "/Users/me/vis/apps/x/McpApp.tsx#L42",
+      "label": "apps/x/McpApp.tsx",
+      "shown": "McpApp.tsx · L42"
+    },
+    {
+      "name": "a code span label",
+      "href": "/Users/me/vis/src/lib.rs#L7",
+      "label": "`src/lib.rs`",
+      "shown": "lib.rs · L7"
+    },
+    {
+      "name": "a line range with L on both ends",
+      "href": "/repo/a.py#L12-L30",
+      "label": "a.py",
+      "shown": "a.py · L12-30"
+    },
+    {
+      "name": "a line range with L on the start only",
+      "href": "/repo/a.py#L12-30",
+      "label": "a.py",
+      "shown": "a.py · L12-30"
+    },
+    {
+      "name": "a range of one line is one line",
+      "href": "/repo/a.py#L5-L5",
+      "label": "a.py",
+      "shown": "a.py · L5"
+    },
+    {
+      "name": "a colon line and column",
+      "href": "src/main.rs:88:5",
+      "label": "src/main.rs:88:5",
+      "shown": "main.rs · L88"
+    },
+    {
+      "name": "a relative target without a line",
+      "href": "docs/README.md",
+      "label": "docs/README.md",
+      "shown": "README.md"
+    },
+    {
+      "name": "a line in the label only",
+      "href": "/repo/src/host.ts",
+      "label": "host.ts:230",
+      "shown": "host.ts · L230"
+    },
+    {
+      "name": "a file URL with percent encoding",
+      "href": "file:///tmp/my%20show.m4b",
+      "label": "file:///tmp/my%20show.m4b",
+      "shown": "my show.m4b"
+    },
+    {
+      "name": "another heading anchor gives no line",
+      "href": "docs/guide.md#install",
+      "label": "guide.md",
+      "shown": "guide.md"
+    },
+    {
+      "name": "a label in own words stays",
+      "href": "/repo/src/host.ts#L230",
+      "label": "the host bridge",
+      "shown": null
+    },
+    {
+      "name": "a label that names another file stays",
+      "href": "/repo/src/host.ts#L230",
+      "label": "client.ts",
+      "shown": null
+    },
+    {
+      "name": "a web link stays",
+      "href": "https://github.com/a/b/blob/main/host.ts#L230",
+      "label": "host.ts",
+      "shown": null
+    },
+    {
+      "name": "another scheme stays",
+      "href": "mailto:me@example.com",
+      "label": "me@example.com",
+      "shown": null
+    },
+    {
+      "name": "a page anchor stays",
+      "href": "#install",
+      "label": "install",
+      "shown": null
+    },
+    {
+      "name": "a directory stays",
+      "href": "/repo/src/",
+      "label": "/repo/src/",
+      "shown": null
+    }
+  ]
+}

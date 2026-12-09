@@ -208,6 +208,16 @@ fn inline(node: &Node, mut style: InlineStyle, href: &Option<Arc<str>>, out: &mu
         Kind::Link(url) => {
             style.link = true;
             link = Some(Arc::from(url.as_str()));
+            if let Some(text) = crate::file_link::label(url, &plain_text(node)) {
+                style.code = false;
+                out.push(Inline {
+                    text,
+                    style,
+                    href: link,
+                    hard_break: false,
+                });
+                return;
+            }
             None
         }
         _ => None,
@@ -257,6 +267,15 @@ fn inline(node: &Node, mut style: InlineStyle, href: &Option<Arc<str>>, out: &mu
                 });
             }
         }
+    }
+}
+
+/// The text of a node without its Markdown marks.
+fn plain_text(node: &Node) -> String {
+    match &node.kind {
+        Kind::Text(s) | Kind::Literal(s) | Kind::Code(s) => s.clone(),
+        Kind::SoftSpace | Kind::Break => " ".into(),
+        _ => node.children.iter().map(plain_text).collect(),
     }
 }
 

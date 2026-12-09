@@ -105,6 +105,7 @@ import remarkBreaks from 'remark-breaks';
 import { councilMarkdown } from '../lib/council-markdown';
 import { copyWithPastes, parseUserMessage, type UserMessagePart } from '../lib/paste';
 import { filePathOfUrl, remarkBareLinks } from '../lib/message-links';
+import { fileLinkLabel } from '../lib/file-links';
 import { TEXT_LINK as MARKDOWN_LINK, fileUrlLink, linkedText, type OpenPath } from './linked-text';
 import { useOpenPath } from '../lib/open-path';
 import { formatCost, formatTokens, turnUsage } from '../lib/usage';
@@ -524,6 +525,12 @@ function attachmentIdFromHref(href: string): string | null {
   return ATTACHMENT_HREF.exec(href)?.[1] ?? null;
 }
 
+/** The text of a Markdown node without its marks. */
+function hastText(node: HastNode | undefined): string {
+  if (!node) return '';
+  return node.type === 'text' ? (node.value ?? '') : (node.children ?? []).map(hastText).join('');
+}
+
 /**
  * Keep a canonical attachment id and a `file:///` URL beyond react-markdown's safe URL
  * schemes. A file URL never becomes a real link: the `a` renderer opens it in the file
@@ -664,7 +671,9 @@ const MarkdownPiece = memo(function MarkdownPiece({
       remarkPlugins={hardBreaks ? HARD_BREAK_PLUGINS : MARKDOWN_PLUGINS}
       rehypePlugins={IMAGE_PLUGINS}
       components={{
-        a: ({ children: label, href, title }) => {
+        a: ({ children, href, title, node }) => {
+          // A link to a file shows `name · L12`, as the TUI does (contract file-links.json).
+          const label = (href && fileLinkLabel(href, hastText(node))) || children;
           const local = href && isLocalHref(href);
           const attachmentId =
             attachmentIdFromHref(href ?? '') ||

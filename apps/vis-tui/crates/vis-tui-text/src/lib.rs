@@ -2,6 +2,7 @@
 
 pub mod ansi;
 pub mod columns;
+pub mod file_link;
 pub mod format;
 pub mod markdown;
 pub mod table;
