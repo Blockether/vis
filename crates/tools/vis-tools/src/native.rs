@@ -28,7 +28,7 @@ pub use library::{
 };
 pub use process_log::open_process_log;
 pub use processes::{Launcher, NativeProcesses, OwnedShell, ProcessLog, ShellChild};
-pub use sdk::{ManagedBash, SdkBash, SdkSession};
+pub use sdk::{ManagedShell, SdkSession, SdkShell};
 pub use search::NativeSearch;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub use session::ShellActor;

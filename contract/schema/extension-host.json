@@ -1124,7 +1124,7 @@
           "minItems": 2,
           "prefixItems": [
             {"$ref": "common.json#/$defs/non_blank_string"},
-            {"$ref": "gateway.json#/$defs/sdk_bash_input"}
+            {"$ref": "gateway.json#/$defs/sdk_shell_input"}
           ],
           "items": false
         },

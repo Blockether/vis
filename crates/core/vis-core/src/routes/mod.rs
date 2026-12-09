@@ -2,7 +2,6 @@ mod administration;
 mod agents;
 mod apps;
 mod automations;
-mod bash;
 pub(crate) mod common;
 mod decisions;
 mod decisions_catalog;
@@ -26,6 +25,7 @@ mod sessions;
 
 pub(crate) use sessions::session_usage;
 pub(crate) mod settings;
+pub(super) mod shell;
 mod speech;
 mod state;
 mod tasks;
@@ -46,7 +46,6 @@ pub(super) const AREAS: &[Area] = &[
     agents::ROUTES,
     apps::ROUTES,
     automations::ROUTES,
-    bash::ROUTES,
     decisions::ROUTES,
     devices::ROUTES,
     docs::ROUTES,
@@ -66,6 +65,7 @@ pub(super) const AREAS: &[Area] = &[
     routing::ROUTES,
     sessions::ROUTES,
     settings::ROUTES,
+    shell::ROUTES,
     speech::ROUTES,
     tasks::ROUTES,
     state::ROUTES,

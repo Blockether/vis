@@ -463,33 +463,33 @@ before writing or deleting. The engine enforces it.
 | `fs.remove`, `fs.mkdir` | Remove a path or create a directory. |
 | `fs.stat`, `fs.exists` | Read metadata or check for a path. |
 
-`Bash(command, ...)` starts a process. Set `is_jailed=True` for the session jail. The constructor timeout
-limits the process. A `Bash.wait` timeout ends only the wait.
+`Shell(command, ...)` starts a process using Bash on Unix and PowerShell 7 on Windows. Set `is_jailed=True` for the session jail. The constructor timeout
+limits the process. A `Shell.wait` timeout ends only the wait.
 
 | Call | Effect |
 | --- | --- |
-| `Bash.wait(timeout=...)` | Waits for a `types.BashResult`. |
-| `Bash.poll()` | Checks for a result without waiting. |
-| `Bash.logs(offset=...)` | Returns a `types.BashLogPage`. |
-| `Bash.type(text)` | Sends input and returns a `types.BashStatus`. |
-| `Bash.stop()` | Stops the process and returns a `types.BashStatus`. |
-| `Bash.list()` and `Bash.attach(id)` | Find or reuse a handle. |
+| `Shell.wait(timeout=...)` | Waits for a `types.ShellResult`. |
+| `Shell.poll()` | Checks for a result without waiting. |
+| `Shell.logs(offset=...)` | Returns a `types.ShellLogPage`. |
+| `Shell.type(text)` | Sends input and returns a `types.ShellStatus`. |
+| `Shell.stop()` | Stops the process and returns a `types.ShellStatus`. |
+| `Shell.list()` and `Shell.attach(id)` | Find or reuse a handle. |
 
 ```python
-from blockether.vis import Bash
+from blockether.vis import Shell
 
-shell = Bash("git status --short", is_jailed=True)
+shell = Shell("git status --short", is_jailed=True)
 result = shell.wait(timeout=15)
 print(result.out)
 ```
 
-With `AsyncClient`, use `aio.Bash` and await handle operations.
+With `AsyncClient`, use `aio.Shell` and await handle operations.
 
 ```python
 from blockether.vis import aio
 
 async def read_status():
-    shell = aio.Bash("git status --short", is_jailed=True)
+    shell = aio.Shell("git status --short", is_jailed=True)
     result = await shell.wait(timeout=15)
     print(result.out)
 ```

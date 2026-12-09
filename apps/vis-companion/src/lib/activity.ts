@@ -63,7 +63,7 @@ export type OperationGroup = {
 export type ArgumentGroup = Pick<OperationGroup, 'id' | 'rows'>;
 
 function firstInvocationId(row: ActivityRow): string {
-  return (row.children?.length && (row.handle_id !== undefined || row.operation === 'bash')
+  return (row.children?.length && (row.handle_id !== undefined || row.presenter === 'shell' || row.operation === 'bash')
     ? row.children[0]
     : row
   ).id;
@@ -87,9 +87,9 @@ export function argumentGroups(rows: readonly ActivityRow[]): ArgumentGroup[] {
 }
 
 /**
- * Group operations in invocation order, preserving Bash evidence and identity.
- * A read of or an input to a command is a row of that command, so each row of the Bash
- * presenter is in the group of `bash`; other rows group by exact operation.
+ * Group operations in invocation order, preserving Shell evidence and identity.
+ * A read of or an input to a command is a row of that command, so each row of the Shell
+ * presenter is in the group of `shell`; other rows group by exact operation.
  * Canonical labels win; otherwise use the first nonblank presentation headline,
  * falling back to the operation name when no member has one.
  */
@@ -98,7 +98,7 @@ export function operationGroups(rows: readonly ActivityRow[]): OperationGroup[] 
     activitySchema.$defs.row.properties.operation['x-vis-group-labels'];
   const byOperation = new Map<string, ActivityRow[]>();
   for (const row of [...rows].sort((a, b) => a.sequence - b.sequence)) {
-    const operation = row.presenter === 'bash' ? 'bash' : row.operation;
+    const operation = row.presenter === 'shell' ? 'shell' : row.operation;
     const members = byOperation.get(operation);
     if (members) members.push(row);
     else byOperation.set(operation, [row]);
@@ -153,7 +153,7 @@ export const ACTIVITY_TEXT_FORMATS = activitySchema.$defs.text_format
 
 export type ActivityPresenter =
   | 'generic'
-  | 'bash'
+  | 'shell'
   | 'tests'
   | 'patch'
   | 'observation'
@@ -764,7 +764,7 @@ function activityRowFromWire(value: unknown, depth = 0): ActivityRow | null {
   const id = optionalText(raw.id);
   const sequence = activityCount(raw.sequence);
   const operation = optionalText(raw.operation);
-  const presenter = activityEnum(raw.presenter, ACTIVITY_PRESENTERS);
+  const presenter = activityEnum(raw.presenter === 'bash' ? 'shell' : raw.presenter, ACTIVITY_PRESENTERS);
   const signal = activityEnum(raw.signal, ACTIVITY_SIGNALS);
   const state = activityEnum(raw.state, ACTIVITY_STATES);
   const resourcesRaw = Array.isArray(raw.resources) ? raw.resources : null;

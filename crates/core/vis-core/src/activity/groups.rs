@@ -219,7 +219,7 @@ pub(super) fn rows<'a>(rows: impl Iterator<Item = &'a Record>) -> Vec<Value> {
         if let Some(key) = row.handle()
             && let Some(members) = by_handle.get(&key)
             && members.len() > 1
-            && !members.iter().all(|r| r.row["presenter"] == "bash")
+            && !members.iter().all(|r| r.row["presenter"] == "shell")
         {
             if emitted.insert(key) {
                 result.push(grouped(members, false));

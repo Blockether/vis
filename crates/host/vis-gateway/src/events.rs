@@ -792,7 +792,7 @@ impl Events for NativeEvents {
                 Some(gateway) => (
                     gateway
                         .services()
-                        .bash
+                        .shell
                         .work(sid.to_owned(), WorkCall::Tasks)
                         .await?,
                     // The attach detail gives the whole team, so a client that

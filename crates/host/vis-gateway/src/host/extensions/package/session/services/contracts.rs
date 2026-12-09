@@ -286,10 +286,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_sdk_bash_request_is_checked_against_the_gateway_contract() {
+    fn an_sdk_shell_request_is_checked_against_the_gateway_contract() {
         let valid = json!({"command": "true", "id": null, "allow_read_write": ["/tmp/x"]});
-        assert_eq!(problems("gateway", "sdk_bash_request", &valid), Ok(vec![]));
-        let lines = problems("gateway", "sdk_bash_request", &json!({"id": null})).unwrap();
+        assert_eq!(problems("gateway", "sdk_shell_request", &valid), Ok(vec![]));
+        let lines = problems("gateway", "sdk_shell_request", &json!({"id": null})).unwrap();
         assert!(
             lines
                 .iter()
@@ -297,7 +297,7 @@ mod tests {
             "{lines:?}"
         );
         let bad = json!({"command": 1, "id": null, "allow_read_write": []});
-        let lines = problems("gateway", "sdk_bash_request", &bad).unwrap();
+        let lines = problems("gateway", "sdk_shell_request", &bad).unwrap();
         assert!(
             lines
                 .iter()

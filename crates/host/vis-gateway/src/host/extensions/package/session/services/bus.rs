@@ -15,7 +15,7 @@ use vis_codec::base64::base64_decode;
 use vis_core::{
     ApiError, Gateway,
     events::ExtensionSignalOwner,
-    services::{BashCall, ExtensionShell},
+    services::{ExtensionShell, ShellCall},
 };
 use vis_guest::native::{CallbackCancel, HostFailure};
 use vis_guest::{CallId, HostResult};
@@ -163,17 +163,17 @@ impl Bus {
                                         .await
                                         .map(|row| (201, row))
                                 }
-                                Door::SdkRequest if bash_route(&request.payload) => {
+                                Door::SdkRequest if shell_route(&request.payload) => {
                                     let sid = scope.ok_or_else(denied)?;
-                                    let call = bash_call(&request.payload, sid)?;
+                                    let call = shell_call(&request.payload, sid)?;
                                     let caller = shell
                                         .lock()
                                         .unwrap_or_else(PoisonError::into_inner)
                                         .clone();
                                     gateway
                                         .services()
-                                        .bash
-                                        .extension_bash(sid.to_owned(), caller, call)
+                                        .shell
+                                        .extension_shell(sid.to_owned(), caller, call)
                                         .await
                                         .map(|row| (200, row))
                                 }
@@ -254,7 +254,7 @@ impl Bus {
         }
     }
 
-    /// Add the host grants of an approved package to its SDK Bash processes.
+    /// Add the host grants of an approved package to its SDK Shell processes.
     pub(in super::super) fn grant(&self, read: Vec<String>, read_write: Vec<String>) {
         let mut shell = self.shell.lock().unwrap_or_else(PoisonError::into_inner);
         shell.read.extend(read);
@@ -364,17 +364,17 @@ fn service_error(error: ApiError) -> HostResult {
     }
 }
 
-/// A session Bash route: `/v1/sessions/<sid>/bash[/...]`.
-fn bash_route(frame: &Value) -> bool {
+/// A session Shell route: `/v1/sessions/<sid>/shell[/...]`.
+fn shell_route(frame: &Value) -> bool {
     frame["route"]
         .as_str()
         .and_then(|route| route.strip_prefix("/v1/sessions/"))
         .and_then(|tail| tail.split_once('/'))
-        .is_some_and(|(_, tail)| tail == "bash" || tail.starts_with("bash/"))
+        .is_some_and(|(_, tail)| matches!(tail.split('/').next(), Some("shell" | "bash")))
 }
 
-/// Read a Bash route of the extension's bound session as a Bash call.
-fn bash_call(frame: &Value, sid: &str) -> Result<BashCall, ApiError> {
+/// Read a Shell route of the extension's bound session as a Shell call.
+fn shell_call(frame: &Value, sid: &str) -> Result<ShellCall, ApiError> {
     let route = frame["route"].as_str().unwrap_or_default();
     let (session, tail) = route
         .strip_prefix("/v1/sessions/")
@@ -408,7 +408,7 @@ fn bash_call(frame: &Value, sid: &str) -> Result<BashCall, ApiError> {
         .to_ascii_uppercase();
     let parts: Vec<&str> = tail.split('/').collect();
     Ok(match (method.as_str(), parts.as_slice()) {
-        ("POST", ["bash"]) => {
+        ("POST", ["shell" | "bash"]) => {
             let body = body()?;
             let keys = [
                 "command",
@@ -432,17 +432,17 @@ fn bash_call(frame: &Value, sid: &str) -> Result<BashCall, ApiError> {
             {
                 return Err(invalid());
             }
-            BashCall::Start(body)
+            ShellCall::Start(body)
         }
-        ("GET", ["bash"]) => BashCall::List,
-        ("GET", ["bash", id]) => BashCall::Read {
+        ("GET", ["shell" | "bash"]) => ShellCall::List,
+        ("GET", ["shell" | "bash", id]) => ShellCall::Read {
             id: (*id).into(),
             wait_ms: query()
                 .iter()
                 .find_map(|(k, v)| (k == "wait_ms").then(|| v.parse().ok()).flatten())
                 .unwrap_or_default(),
         },
-        ("GET", ["bash", id, "log"]) => BashCall::Logs {
+        ("GET", ["shell" | "bash", id, "log"]) => ShellCall::Logs {
             id: (*id).into(),
             options: query()
                 .into_iter()
@@ -456,13 +456,13 @@ fn bash_call(frame: &Value, sid: &str) -> Result<BashCall, ApiError> {
                 })
                 .collect(),
         },
-        ("POST", ["bash", id, "input"]) => BashCall::Input {
+        ("POST", ["shell" | "bash", id, "input"]) => ShellCall::Input {
             id: (*id).into(),
             text: body()?["text"].as_str().ok_or_else(invalid)?.into(),
         },
-        ("POST", ["bash", id, "stop"]) => BashCall::Stop { id: (*id).into() },
+        ("POST", ["shell" | "bash", id, "stop"]) => ShellCall::Stop { id: (*id).into() },
         _ => {
-            let message = "This Bash operation is not available.";
+            let message = "This Shell operation is not available.";
             return Err(ApiError::new(405, "forbidden-route", message).public(message));
         }
     })
@@ -674,7 +674,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn an_installed_worker_reaches_bash_only_in_its_bound_session() {
+    fn an_installed_worker_reaches_shell_only_in_its_bound_session() {
         let frame = |method: &str, route: &str, extra: Value| {
             let mut row = json!({"method":method,"route":route});
             row.as_object_mut()
@@ -684,54 +684,54 @@ mod tests {
         };
         let start = frame(
             "POST",
-            "/v1/sessions/own/bash",
+            "/v1/sessions/own/shell",
             json!({"body_json":"{\"command\":\"true\",\"is_jailed\":true}"}),
         );
-        assert!(bash_route(&start));
-        assert!(!bash_route(&frame(
+        assert!(shell_route(&start));
+        assert!(!shell_route(&frame(
             "POST",
             "/v1/sessions/own/attachments",
             json!({})
         )));
         assert!(
-            matches!(bash_call(&start, "own"), Ok(BashCall::Start(body)) if body["command"] == "true")
+            matches!(shell_call(&start, "own"), Ok(ShellCall::Start(body)) if body["command"] == "true")
         );
-        let other = bash_call(&start, "theirs").unwrap_err();
+        let other = shell_call(&start, "theirs").unwrap_err();
         assert_eq!(
             (other.status, other.envelope()["error"]["type"].clone()),
             (403, json!("forbidden-session"))
         );
         assert_eq!(
-            bash_call(
+            shell_call(
                 &frame(
                     "GET",
-                    "/v1/sessions/own/bash/b1",
+                    "/v1/sessions/own/shell/b1",
                     json!({"query":"wait_ms=250"})
                 ),
                 "own"
             )
             .unwrap(),
-            BashCall::Read {
+            ShellCall::Read {
                 id: "b1".into(),
                 wait_ms: 250
             }
         );
         assert_eq!(
-            bash_call(
-                &frame("POST", "/v1/sessions/own/bash/b1/stop", json!({})),
+            shell_call(
+                &frame("POST", "/v1/sessions/own/shell/b1/stop", json!({})),
                 "own"
             )
             .unwrap(),
-            BashCall::Stop { id: "b1".into() }
+            ShellCall::Stop { id: "b1".into() }
         );
         let bad = frame(
             "POST",
-            "/v1/sessions/own/bash",
+            "/v1/sessions/own/shell",
             json!({"body":{"command":"true","sudo":true}}),
         );
-        assert_eq!(bash_call(&bad, "own").unwrap_err().status, 400);
-        let route = frame("DELETE", "/v1/sessions/own/bash/b1", json!({}));
-        assert_eq!(bash_call(&route, "own").unwrap_err().status, 405);
+        assert_eq!(shell_call(&bad, "own").unwrap_err().status, 400);
+        let route = frame("DELETE", "/v1/sessions/own/shell/b1", json!({}));
+        assert_eq!(shell_call(&route, "own").unwrap_err().status, 405);
     }
 
     #[test]

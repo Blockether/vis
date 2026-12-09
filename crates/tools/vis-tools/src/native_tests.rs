@@ -240,10 +240,18 @@ fn package_shell_wait_and_snapshot_require_the_owned_handle() {
     let started = call(
         &mut tools,
         &owner,
-        "session.bash",
+        "session.shell",
         json!([]),
         json!({"options":{"command":r#"printf '%s' "$HOME""#}}),
     );
+    let legacy = call(
+        &mut tools,
+        &owner,
+        "session.bash",
+        json!([]),
+        json!({"options":{"command":"printf proof"}}),
+    );
+    assert_eq!(legacy["snapshot"]["shell"], "bash");
     let handle = json!({"id":started["id"],"token":started["token"]});
     let snapshot = json!({"handle":handle,"operation":"snapshot","options":{}});
     let unowned = tools.call(

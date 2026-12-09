@@ -34,7 +34,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 120,
-      "description": "What runs, for display: the bash command on one line, or the qualified tool name."
+      "description": "What runs, for display: the shell command on one line, or the qualified tool name."
     },
     "state": {
       "$ref": "#/$defs/state"
@@ -131,7 +131,7 @@
     "kind": {
       "enum": [
         "tool",
-        "bash",
+        "shell",
         "mcp",
         "subagent"
       ]

@@ -383,7 +383,7 @@ fn shell_sdk_uses_the_admitted_generation_and_different_origin_does_not_attach()
     let logs = call(
         &mut tools,
         &owner,
-        "_bash_logs",
+        "_shell_logs",
         json!(["demo",{"token":descriptor["token"],"start":0,"n":1}]),
         Value::Null,
     );
@@ -391,9 +391,9 @@ fn shell_sdk_uses_the_admitted_generation_and_different_origin_does_not_attach()
 }
 
 #[test]
-fn sdk_bash_missing_cwd_is_public() {
+fn sdk_shell_missing_cwd_is_public() {
     use super::tests::TestFile;
-    use vis_core::services::BashCall;
+    use vis_core::services::ShellCall;
     struct MissingCwd;
     impl Policy for MissingCwd {
         fn tool(&self, _: &Caller, _: &str) -> Result<(), Error> {
@@ -412,9 +412,9 @@ fn sdk_bash_missing_cwd_is_public() {
     let file = TestFile(RefCell::new(Vec::new()), None);
     let mut tools = Tools::new(&file, &MissingCwd, &id).with_processes(&process, &clock);
     let error = tools
-        .sdk_bash(
+        .sdk_shell(
             &caller("owner"),
-            BashCall::Start(json!({"command":"true","cwd":"private/fixture","is_jailed":true})),
+            ShellCall::Start(json!({"command":"true","cwd":"private/fixture","is_jailed":true})),
             || false,
         )
         .unwrap_err();
@@ -423,14 +423,14 @@ fn sdk_bash_missing_cwd_is_public() {
     assert_schema("gateway", "error_response", &body);
     assert_eq!(
         body,
-        json!({"error":{"message":"Bash cwd does not exist.","is_public":true,"type":"bash-cwd-not-found"}})
+        json!({"error":{"message":"Shell cwd does not exist.","is_public":true,"type":"shell-cwd-not-found"}})
     );
 }
 
 #[test]
-fn sdk_bash_start_reports_the_current_snapshot() {
+fn sdk_shell_start_reports_the_current_snapshot() {
     use super::tests::TestFile;
-    use vis_core::services::BashCall;
+    use vis_core::services::ShellCall;
     let id = Ids::default();
     let clock = Time(Cell::new(20));
     let mut process = rig(&clock, b"ready\n".to_vec());
@@ -438,10 +438,10 @@ fn sdk_bash_start_reports_the_current_snapshot() {
     let owner = caller("extension");
     let file = TestFile(RefCell::new(Vec::new()), None);
     let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&process, &clock);
-    let start = |id| BashCall::Start(json!({"id":id,"command":"printf ready","is_jailed":true}));
+    let start = |id| ShellCall::Start(json!({"id":id,"command":"printf ready","is_jailed":true}));
 
-    let live = tools.sdk_bash(&owner, start("live"), || false).unwrap();
-    assert_schema("gateway", "sdk_bash", &live);
+    let live = tools.sdk_shell(&owner, start("live"), || false).unwrap();
+    assert_schema("gateway", "sdk_shell", &live);
     assert_eq!(live["id"], "t1");
     assert_eq!(live["status"], "running");
     assert_eq!(live["out"], "ready\n");
@@ -451,8 +451,8 @@ fn sdk_bash_start_reports_the_current_snapshot() {
     assert_eq!(live["attach"], "vis-agent extension bash attach live");
 
     clock.0.set(1500);
-    let done = tools.sdk_bash(&owner, start("done"), || false).unwrap();
-    assert_schema("gateway", "sdk_bash", &done);
+    let done = tools.sdk_shell(&owner, start("done"), || false).unwrap();
+    assert_schema("gateway", "sdk_shell", &done);
     assert_eq!(done["id"], "t2");
     assert_eq!(done["status"], "exited");
     assert_eq!(done["exit"], 7);

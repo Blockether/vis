@@ -265,7 +265,7 @@ it('shows stop all only for more than one row, also when subagents run', async (
 
 it('shows the output of a Task without a view with Enter, and Escape goes back to the list', async () => {
   const taskLog = vi.fn(async () => ['building', 'done']);
-  await mount([row('t1', 'make', { kind: 'bash' })], { taskLog });
+  await mount([row('t1', 'make', { kind: 'shell' })], { taskLog });
   fireEvent.click(chip());
   await act(async () => key('Enter'));
   expect(taskLog).toHaveBeenCalledWith(sid, 't1');

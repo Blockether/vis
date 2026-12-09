@@ -1,8 +1,8 @@
 {
   "id": "t1",
   "session_id": "child",
-  "kind": "bash",
-  "name": "t1 bash",
+  "kind": "shell",
+  "name": "t1 shell",
   "state": "cancelled",
   "origin": {},
   "started_at": 100,

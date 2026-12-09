@@ -19,7 +19,7 @@ fn work<'a>(g: &'a Gateway, p: Params<'a>, call: WorkCall) -> ApiFuture<'a, Resp
         answer(
             200,
             g.services()
-                .bash
+                .shell
                 .work(id.to_ascii_lowercase(), call)
                 .await?,
         )

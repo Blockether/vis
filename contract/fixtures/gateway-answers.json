@@ -2649,8 +2649,8 @@
         }
       ]
     },
-    "GET /v1/sessions/:sid/bash": {
-      "bash": [
+    "GET /v1/sessions/:sid/shell": {
+      "shell": [
         {
           "already_running": false,
           "attach": null,
@@ -2680,11 +2680,12 @@
           "timed_out": false,
           "timeout_secs": null,
           "uptime_ms": 7,
+          "shell": "bash",
           "waiting_for_input": false
         }
       ]
     },
-    "GET /v1/sessions/:sid/bash/:bash-id": {
+    "GET /v1/sessions/:sid/shell/:shell-id": {
       "already_running": false,
       "attach": null,
       "command": "printf sdk-test",
@@ -2713,9 +2714,10 @@
       "timed_out": false,
       "timeout_secs": null,
       "uptime_ms": 7,
+      "shell": "bash",
       "waiting_for_input": false
     },
-    "GET /v1/sessions/:sid/bash/:bash-id/log": {
+    "GET /v1/sessions/:sid/shell/:shell-id/log": {
       "already_running": false,
       "attach": null,
       "command": "printf sdk-test",
@@ -2742,6 +2744,7 @@
       "timed_out": false,
       "timeout_secs": null,
       "uptime_ms": 7,
+      "shell": "bash",
       "waiting_for_input": false
     },
     "GET /v1/sessions/:sid/views/input/:view-id": {
@@ -2968,7 +2971,7 @@
     "POST /v1/sessions/:sid/fs/actions/write": {
       "value": 3
     },
-    "POST /v1/sessions/:sid/bash": {
+    "POST /v1/sessions/:sid/shell": {
       "already_running": false,
       "attach": null,
       "command": "printf sdk-test",
@@ -2997,9 +3000,10 @@
       "timed_out": false,
       "timeout_secs": null,
       "uptime_ms": 7,
+      "shell": "bash",
       "waiting_for_input": false
     },
-    "POST /v1/sessions/:sid/bash/:bash-id/input": {
+    "POST /v1/sessions/:sid/shell/:shell-id/input": {
       "already_running": false,
       "attach": "vis-agent extension bash attach read",
       "command": "read -r line; sleep 10",
@@ -3026,9 +3030,10 @@
       "timed_out": false,
       "timeout_secs": null,
       "uptime_ms": 15,
+      "shell": "bash",
       "waiting_for_input": false
     },
-    "POST /v1/sessions/:sid/bash/:bash-id/stop": {
+    "POST /v1/sessions/:sid/shell/:shell-id/stop": {
       "already_running": false,
       "attach": "vis-agent extension bash attach read",
       "command": "read -r line; sleep 10",
@@ -3055,6 +3060,7 @@
       "started_at": 1796011137513,
       "status": "running",
       "uptime_ms": 22,
+      "shell": "bash",
       "waiting_for_input": false
     },
     "POST /v1/sessions/:sid/views/input": {

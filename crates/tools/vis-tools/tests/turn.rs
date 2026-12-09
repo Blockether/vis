@@ -48,8 +48,8 @@ mod mac {
     };
     use vis_testkit::assert_schema;
     use vis_tools::native::{
-        ActivityRecord, Environment, FileGrant, JailedShell, NativeFilesHost, Scope, SdkBash,
-        SdkSession, Session, ToolPorts, worker_launcher,
+        ActivityRecord, Environment, FileGrant, JailedShell, NativeFilesHost, Scope, SdkSession,
+        SdkShell, Session, ToolPorts, worker_launcher,
     };
     use vis_tools::{Caller, Error};
 
@@ -293,7 +293,7 @@ mod mac {
             Readiness::Ready,
             Services {
                 store: Rc::new(SessionFixture),
-                bash: Rc::new(SdkBash(move |request: &Request, sid: &str| {
+                shell: Rc::new(SdkShell(move |request: &Request, sid: &str| {
                     assert_eq!(request.headers.get("x-test-lease"), Some("private"));
                     assert_eq!(sid, SID);
                     Ok(SdkSession {
@@ -352,38 +352,48 @@ mod mac {
         lease.replace(Some(client["client_id"].as_str().unwrap().to_owned()));
         let started = call(
             "POST",
-            &format!("/v1/sessions/{SID}/bash"),
+            &format!("/v1/sessions/{SID}/shell"),
             json!({"command":"printf sdk", "is_jailed":true,"id":"sdk"}),
             200,
         );
-        assert_schema("gateway", "sdk_bash", &started);
+        assert_schema("gateway", "sdk_shell", &started);
+        assert_eq!(started["shell"], "bash");
         let id = started["id"].as_str().unwrap();
         let result = call(
             "GET",
-            &format!("/v1/sessions/{SID}/bash/{id}?wait_ms=1000"),
+            &format!("/v1/sessions/{SID}/shell/{id}?wait_ms=1000"),
             Value::Null,
             200,
         );
-        assert_schema("gateway", "sdk_bash", &result);
+        assert_schema("gateway", "sdk_shell", &result);
         assert_eq!(result["out"], "sdk");
-        let listed = call("GET", &format!("/v1/sessions/{SID}/bash"), Value::Null, 200);
-        assert_schema("gateway", "sdk_bash_list", &listed);
-        assert_eq!(listed["bash"].as_array().unwrap().len(), 1);
+        let listed = call(
+            "GET",
+            &format!("/v1/sessions/{SID}/shell"),
+            Value::Null,
+            200,
+        );
+        assert_schema("gateway", "sdk_shell_list", &listed);
+        assert_eq!(listed["shell"].as_array().unwrap().len(), 1);
+        let legacy = call("GET", &format!("/v1/sessions/{SID}/bash"), Value::Null, 200);
+        assert_schema("gateway", "sdk_shell_list", &legacy);
+        assert_eq!(legacy["shell"][0]["id"], id);
+        assert!(legacy.get("bash").is_none());
         let log = call(
             "GET",
-            &format!("/v1/sessions/{SID}/bash/{id}/log?start=0"),
+            &format!("/v1/sessions/{SID}/shell/{id}/log?start=0"),
             Value::Null,
             200,
         );
-        assert_schema("gateway", "bash_log_page", &log);
+        assert_schema("gateway", "shell_log_page", &log);
         assert_eq!(log["out"], "sdk");
         let stopped = call(
             "POST",
-            &format!("/v1/sessions/{SID}/bash/{id}/stop"),
+            &format!("/v1/sessions/{SID}/shell/{id}/stop"),
             json!({}),
             200,
         );
-        assert_schema("gateway", "sdk_bash", &stopped);
+        assert_schema("gateway", "sdk_shell", &stopped);
         let result = call(
             "POST",
             &format!("/v1/sessions/{SID}/fs/actions/read_text"),

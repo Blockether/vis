@@ -224,7 +224,7 @@ pub(crate) async fn join(
             ),
             all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
-        bash: runtime.clone(),
+        shell: runtime.clone(),
         #[cfg(any(
             all(
                 any(target_os = "macos", target_os = "linux"),

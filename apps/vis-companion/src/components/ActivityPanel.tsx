@@ -545,7 +545,7 @@ function activityContentRuns(content: ActivityContent[]): ActivityContent[][] {
 const ACTIVITY_TEXT_INSET = 'px-3';
 
 const TERMINAL_STAGE = /^(&&|\|\||\||;)\s*([\s\S]*)$/;
-/** Output lines that a closed, running Bash step shows under its head. */
+/** Output lines that a closed, running Shell step shows under its head. */
 const ACTIVITY_TERMINAL_TAIL = 3;
 
 type ActivityTerminalBlock = Extract<ActivityContent, { type: 'terminal' }>;
@@ -858,7 +858,7 @@ function stepTone(row: ActivityRow): 'running' | 'error' | 'warn' | 'ok' | 'idle
   if (row.state === 'failed' || verdict === 'failed') return 'error';
   // A command with an exit code ended, whatever the code. One without it was stopped or still runs.
   const ended = row.presentation?.content.some((block) => block.type === 'terminal' && block.exit !== undefined);
-  const settled = row.presenter !== 'bash' || verdict === 'passed' || ended;
+  const settled = row.presenter !== 'shell' || verdict === 'passed' || ended;
   return row.state === 'succeeded' && settled ? 'ok' : 'idle';
 }
 
@@ -934,13 +934,13 @@ function ActivityStep({
   const linkedSummary =
     Boolean(caption) && !captionIsOutcome && presentation?.summary_format === 'markdown';
   // A failed command says why on its own line: the reason is the news, and the head is full.
-  const commandError = row.presenter === 'bash' && tone === 'error' && captionIsOutcome && !rich;
+  const commandError = row.presenter === 'shell' && tone === 'error' && captionIsOutcome && !rich;
   const delta = activityStepDelta(row);
   const duration = formatActivityDuration(row.duration_ms);
-  // One Bash handle is ONE command: its receipt already joins every call on that handle,
+  // One Shell handle is ONE command: its receipt already joins every call on that handle,
   // so listing the calls again showed the same command two or three times.
-  const bashHandle = row.operation === 'bash' && row.handle_id !== undefined;
-  const children = nested || bashHandle ? [] : (row.children ?? []);
+  const shellHandle = row.presenter === 'shell' && row.handle_id !== undefined;
+  const children = nested || shellHandle ? [] : (row.children ?? []);
   const hasChildren = children.length > 0;
   const Headline = nested ? 'p' : 'h4';
   const diffs = row.evidence.filter((item): item is ActivityDiffEvidence => item.kind === 'diff');
@@ -1049,7 +1049,7 @@ function ActivityStep({
     </span>
   );
   // A command row draws no mark in any state: the terminal box shows how it ended.
-  const marked = row.presenter !== 'bash' && (rich || cancelled);
+  const marked = row.presenter !== 'shell' && (rich || cancelled);
   const label = marked ? (
     <span className="flex min-w-0 max-w-full items-center gap-2">
       <StepMark tone={tone} />

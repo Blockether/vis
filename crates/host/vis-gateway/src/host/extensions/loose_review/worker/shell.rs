@@ -14,7 +14,7 @@ use std::{
     sync::Arc,
     time::Instant,
 };
-use vis_core::{ApiError, services::BashCall};
+use vis_core::{ApiError, services::ShellCall};
 #[cfg(unix)]
 use vis_guest::jail::Jail;
 use vis_guest::jail::files::{Authority, Identity};
@@ -266,12 +266,12 @@ impl Shells {
         })
     }
 
-    fn call(&self, call: BashCall, cancel: &CallbackCancel) -> Result<Value, ApiError> {
+    fn call(&self, call: ShellCall, cancel: &CallbackCancel) -> Result<Value, ApiError> {
         self.runtime.block_on(async {
             tokio::select! {
                 biased;
                 () = crate::host::callbacks::cancelled(cancel) => Err(problem(499, "cancelled", "The extension call ended.")),
-                result = self.actor.bash(call) => result,
+                result = self.actor.shell(call) => result,
             }
         })
     }
@@ -289,7 +289,7 @@ impl Shells {
         }
         let mut row = self
             .call(
-                BashCall::Start(json!({
+                ShellCall::Start(json!({
                     "command":command, "is_jailed":true,"id":opts[id], "stdin":opts["stdin"],
                     "is_tty":opts["is_tty"],"timeout":opts["timeout"]
                 })),
@@ -299,10 +299,10 @@ impl Shells {
         if wait > 0 && row["status"] == "running" {
             let id = row["id"]
                 .as_str()
-                .ok_or_else(|| "No Bash task ID.".to_owned())?;
+                .ok_or_else(|| "No Shell task ID.".to_owned())?;
             row = self
                 .call(
-                    BashCall::Read {
+                    ShellCall::Read {
                         id: id.into(),
                         wait_ms: wait,
                     },
@@ -379,13 +379,13 @@ impl Shells {
         let id = if service == "shell-list" {
             ""
         } else if matches!(service, "shell-wait" | "shell-logs" | "shell-send") {
-            payload[0].as_str().ok_or("Use a Bash task ID.")?
+            payload[0].as_str().ok_or("Use a Shell task ID.")?
         } else {
-            payload.as_str().ok_or("Use a Bash task ID.")?
+            payload.as_str().ok_or("Use a Shell task ID.")?
         };
         let resolve = || {
             self.call(
-                BashCall::Read {
+                ShellCall::Read {
                     id: id.into(),
                     wait_ms: 0,
                 },
@@ -396,17 +396,17 @@ impl Shells {
                 value["id"]
                     .as_str()
                     .map(str::to_owned)
-                    .ok_or("No Bash task ID.".into())
+                    .ok_or("No Shell task ID.".into())
             })
         };
         let result = match service {
             "shell-list" => {
                 return self
-                    .call(BashCall::List, cancel)
+                    .call(ShellCall::List, cancel)
                     .map_err(message)
                     .map(|mut row| {
                         Value::Array(
-                            row["bash"]
+                            row["shell"]
                                 .as_array_mut()
                                 .into_iter()
                                 .flatten()
@@ -417,7 +417,7 @@ impl Shells {
             }
             "shell-attach" => self
                 .call(
-                    BashCall::Read {
+                    ShellCall::Read {
                         id: id.into(),
                         wait_ms: 0,
                     },
@@ -431,7 +431,7 @@ impl Shells {
                     }
                 }),
             "shell-wait" => self.call(
-                BashCall::Read {
+                ShellCall::Read {
                     id: id.into(),
                     wait_ms: seconds(&payload[1]),
                 },
@@ -440,7 +440,7 @@ impl Shells {
             "shell-logs" => {
                 return self
                     .call(
-                        BashCall::Logs {
+                        ShellCall::Logs {
                             id: resolve()?,
                             options: payload[1].as_object().cloned().unwrap_or_default(),
                         },
@@ -451,11 +451,11 @@ impl Shells {
             "shell-send" => {
                 return self
                     .call(
-                        BashCall::Input {
+                        ShellCall::Input {
                             id: resolve()?,
                             text: payload[1]["text"]
                                 .as_str()
-                                .ok_or("Give Bash input text.")?
+                                .ok_or("Give Shell input text.")?
                                 .into(),
                         },
                         cancel,
@@ -463,11 +463,11 @@ impl Shells {
                     .map_err(message);
             }
             "shell-cancel" => {
-                return Ok(json!(
-                    resolve().is_ok_and(|id| self.call(BashCall::Stop { id }, cancel).is_ok())
-                ));
+                return Ok(json!(resolve().is_ok_and(|id| {
+                    self.call(ShellCall::Stop { id }, cancel).is_ok()
+                })));
             }
-            _ => return Err("This Bash operation is not available.".into()),
+            _ => return Err("This Shell operation is not available.".into()),
         };
         if service == "shell-attach" && result.as_ref().is_err_and(|error| error.status == 404) {
             return Ok(Value::Null);
@@ -481,11 +481,11 @@ impl Shells {
         payload: &Value,
         cancel: &CallbackCancel,
     ) -> Result<Value, String> {
-        let path = payload["route"].as_str().ok_or("Use a Bash route.")?;
+        let path = payload["route"].as_str().ok_or("Use a Shell route.")?;
         let (session, tail) = path
             .strip_prefix("/v1/sessions/")
             .and_then(|path| path.split_once('/'))
-            .ok_or("Use a Bash route.")?;
+            .ok_or("Use a Shell route.")?;
         if session != self.session || session.is_empty() {
             return Ok(sdk_response(Err(problem(
                 403,
@@ -519,7 +519,7 @@ impl Shells {
             method.as_str(),
             tail.split('/').collect::<Vec<_>>().as_slice(),
         ) {
-            ("POST", ["bash"]) => {
+            ("POST", ["shell" | "bash"]) => {
                 let body = body();
                 let command = self.command(access, &body["command"])?;
                 check_opts(&body, &["cwd", "env"])?;
@@ -530,8 +530,8 @@ impl Shells {
                     .run(command, &body, "id", 0, cancel)
                     .map(|row| sdk_response(Ok((200, row))));
             }
-            ("GET", ["bash"]) => BashCall::List,
-            ("GET", ["bash", id]) => BashCall::Read {
+            ("GET", ["shell" | "bash"]) => ShellCall::List,
+            ("GET", ["shell" | "bash", id]) => ShellCall::Read {
                 id: (*id).into(),
                 wait_ms: opts()
                     .find_map(|(key, value)| {
@@ -539,7 +539,7 @@ impl Shells {
                     })
                     .unwrap_or_default(),
             },
-            ("GET", ["bash", id, "log"]) => BashCall::Logs {
+            ("GET", ["shell" | "bash", id, "log"]) => ShellCall::Logs {
                 id: (*id).into(),
                 options: opts()
                     .filter_map(|(key, value)| {
@@ -552,19 +552,19 @@ impl Shells {
                     })
                     .collect(),
             },
-            ("POST", ["bash", id, "input"]) => BashCall::Input {
+            ("POST", ["shell" | "bash", id, "input"]) => ShellCall::Input {
                 id: (*id).into(),
                 text: body()["text"]
                     .as_str()
-                    .ok_or("Give valid Bash input.")?
+                    .ok_or("Give valid Shell input.")?
                     .into(),
             },
-            ("POST", ["bash", id, "stop"]) => BashCall::Stop { id: (*id).into() },
+            ("POST", ["shell" | "bash", id, "stop"]) => ShellCall::Stop { id: (*id).into() },
             _ => {
                 return Ok(sdk_response(Err(problem(
                     405,
                     "forbidden-route",
-                    "This Bash operation is not available.",
+                    "This Shell operation is not available.",
                 ))));
             }
         };
@@ -585,7 +585,7 @@ impl Shells {
 fn message(error: ApiError) -> String {
     error.envelope()["error"]["message"]
         .as_str()
-        .unwrap_or("The Bash request failed.")
+        .unwrap_or("The Shell request failed.")
         .into()
 }
 

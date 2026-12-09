@@ -32,7 +32,7 @@ it('shows one Bash command as one row with its exit code in the summary', () => 
     id: 'spawn',
     sequence: 1,
     operation: 'bash',
-    presenter: 'bash' as const,
+    presenter: 'shell' as const,
     state: 'succeeded' as const,
     summary: `${command} · exit 0`,
     resources: handle,
@@ -92,7 +92,7 @@ it('paints a Bash terminal block with its outcome, aside and live tail', () => {
     ...activity.rows[0],
     id: 'terminal',
     operation: 'bash',
-    presenter: 'bash' as const,
+    presenter: 'shell' as const,
     state: 'succeeded' as const,
     summary: 'npm test && npm run lint',
     presentation: {
@@ -537,14 +537,14 @@ describe('joined Activity operation groups', () => {
     }));
     const { rerender } = render(<ActivityPanel activity={{ ...activity, rows }} />);
     fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-    fireEvent.click(screen.getByRole('button', { name: /Bash ×2/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Shell ×2/ }));
     const next = {
       ...activity,
       rows: rows.map((row) => ({ ...row, state: 'succeeded' as const })),
     };
     const original = JSON.stringify(next);
     rerender(<ActivityPanel activity={next} />);
-    expect(screen.getByRole('button', { name: /Bash ×2/ }).getAttribute('aria-expanded')).toBe(
+    expect(screen.getByRole('button', { name: /Shell ×2/ }).getAttribute('aria-expanded')).toBe(
       'true',
     );
     expect(document.querySelectorAll('[data-activity-row]')).toHaveLength(2);

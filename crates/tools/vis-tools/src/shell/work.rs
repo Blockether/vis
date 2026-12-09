@@ -15,7 +15,7 @@ fn row(task: &Task, snapshot: &ProcessSnapshot) -> Value {
         ProcessState::Failed { finished_at, .. } => ("failed", Some(*finished_at), true),
     };
     let mut value = json!({
-        "id":task.id, "session_id":task.owner, "kind":"bash", "name":format!("{} bash", task.id),
+        "id":task.id, "session_id":task.owner, "kind":"shell", "name":format!("{} shell", task.id),
         "label":command_label(&task.request.command,120), "state":state,
         "origin":{}, "started_at":task.started.started_at, "view_ids":[], "detached":false,
     });
@@ -82,7 +82,7 @@ pub(crate) fn call(tools: &Tools<'_>, session: &str, request: WorkCall) -> Resul
             for task in rows {
                 if !task.resource_stopped && running(&snapshot(task)?) {
                     resources.insert(&task.alias, json!({
-                        "id":task.alias,"kind":"bash","label":command_label(&task.request.command,48),
+                        "id":task.alias,"kind":"shell","label":command_label(&task.request.command,48),
                         "detail":task.request.command,"pid":task.started.pid,"owner":"foundation-core",
                         "status":"running","can_stop":true,"can_logs":true,"can_health":true,
                         "created_at":task.started.started_at,

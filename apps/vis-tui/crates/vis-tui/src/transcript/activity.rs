@@ -70,8 +70,8 @@ fn plain_object(row: &Value) -> Option<&str> {
         .or_else(|| nonblank(text(row, "summary")).filter(|s| *s != text(row, "operation")))
 }
 
-fn is_bash(row: &Value) -> bool {
-    text(row, "presenter") == "bash"
+fn is_shell(row: &Value) -> bool {
+    text(row, "presenter") == "shell"
 }
 
 /// Whether a command row carries its exit code, so it ended.
@@ -142,8 +142,8 @@ fn groups(rows: &[Value]) -> Vec<Value> {
     let mut ordered: Vec<_> = rows.iter().collect();
     ordered.sort_by_key(|r| r["sequence"].as_u64().unwrap_or_default());
     ordered_groups(ordered, |r| {
-        if is_bash(r) {
-            "bash"
+        if is_shell(r) {
+            "shell"
         } else {
             text(r, "operation")
         }
@@ -154,8 +154,8 @@ fn groups(rows: &[Value]) -> Vec<Value> {
             return members.remove(0);
         }
         let first = &members[0];
-        let operation = if is_bash(first) {
-            "bash"
+        let operation = if is_shell(first) {
+            "shell"
         } else {
             text(first, "operation")
         };
@@ -193,7 +193,7 @@ fn groups(rows: &[Value]) -> Vec<Value> {
         .collect();
         if nested.len() > 1 {
             for (i, r) in nested.iter_mut().enumerate() {
-                if !is_bash(r) && nonblank(text(&r["presentation"], "headline")).is_some() {
+                if !is_shell(r) && nonblank(text(&r["presentation"], "headline")).is_some() {
                     r["presentation"]["headline"] =
                         Value::String(format!("{}: {}", i + 1, headline(r)));
                 }
@@ -227,7 +227,7 @@ impl Tone {
             "succeeded" => match text(&row["presentation"], "verdict") {
                 "failed" => Self::Error,
                 // A command with an exit code ended, whatever the code: no mark.
-                "" if is_bash(row) && !has_exit(row) => Self::Idle,
+                "" if is_shell(row) && !has_exit(row) => Self::Idle,
                 _ => Self::Ok,
             },
             _ => Self::Idle,
@@ -656,7 +656,7 @@ impl Activity<'_> {
             .is_none()
             .then(|| nonblank(text(presentation, "outcome")))
             .flatten();
-        let command_error = (is_bash(r) && tone == Tone::Error)
+        let command_error = (is_shell(r) && tone == Tone::Error)
             .then_some(outcome)
             .flatten();
         let caption = caption.or_else(|| {
@@ -688,7 +688,7 @@ impl Activity<'_> {
             title.into()
         };
         // A command row draws no mark in any state. Elsewhere only a stop draws one.
-        let state_mark = (!is_bash(r) && tone == Tone::Cancelled).then(|| tone.mark());
+        let state_mark = (!is_shell(r) && tone == Tone::Cancelled).then(|| tone.mark());
         let lead = state_mark.map_or("", |(mark, _)| mark);
         let raw = format!(
             "{lead}{title}{mark}{}{}",
@@ -847,7 +847,7 @@ impl Activity<'_> {
                 self.rows.push(row);
             }
         }
-        if !(is_bash(r) && !r["handle_id"].is_null()) {
+        if !(is_shell(r) && !r["handle_id"].is_null()) {
             for child in nested {
                 self.receipt(child, depth + 1);
             }

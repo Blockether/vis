@@ -351,7 +351,7 @@ fn activity_declaration(v: &Value) -> bool {
         &v["presenter"],
         &[
             "generic",
-            "bash",
+            "shell",
             "tests",
             "patch",
             "observation",

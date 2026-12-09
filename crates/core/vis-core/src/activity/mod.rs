@@ -277,7 +277,7 @@ fn fallback(row: &Value) -> Value {
         "ls" => ["Listing", "Listed", "List failed"],
         "cat" => ["Reading", "Read", "Read failed"],
         "patch" => ["Patching", "Patched", "Patch refused"],
-        "bash" | "powershell" => ["Running", "Ran", "Command failed"],
+        "shell" | "bash" | "powershell" => ["Running", "Ran", "Command failed"],
         "change" => ["Changing", "Changed", "Change failed"],
         "mkdir" => ["Creating", "Created", "Create failed"],
         "write" => ["Writing", "Wrote", "Write failed"],
@@ -294,7 +294,9 @@ fn fallback(row: &Value) -> Value {
         _ => verbs[0],
     };
     let summary = row["summary"].as_str().unwrap_or_default().trim();
-    let object = if matches!(lower.as_str(), "bash" | "powershell") || row["presenter"] == "bash" {
+    let object = if matches!(lower.as_str(), "shell" | "bash" | "powershell")
+        || row["presenter"] == "shell"
+    {
         summary.strip_prefix("running: ").unwrap_or(summary)
     } else {
         summary

@@ -280,7 +280,7 @@ fn stage(
         shell_log::bounded(&snapshot.log)
     };
     let mut row = json!({
-        "stage":operation,"id":task.alias,"cwd":task.request.cwd.path,"command":task.request.command,
+        "stage":operation,"shell":powershell::INTERPRETER,"id":task.alias,"cwd":task.request.cwd.path,"command":task.request.command,
         "status":state,"pid":task.started.pid,"exit":exit,"duration_ms":duration,"uptime_ms":uptime,
         "started_at":task.started.started_at,"finished_at":finished,"log_path":task.started.log_path,
         "cpu_ms":snapshot.cpu_ms,"cpu_percent":snapshot.cpu_percent,"rss_bytes":snapshot.rss_bytes,
@@ -300,7 +300,7 @@ fn stage(
 
 fn descriptor(task: &Task, snapshot: Value) -> Value {
     let command = command_label(&task.request.command, 72);
-    json!({"id":task.id,"kind":"bash","name":format!("bash({})",json!(command)),"snapshot":snapshot,"token":task.token,"restore_key":task.token})
+    json!({"id":task.id,"kind":"shell","name":format!("{}({})",powershell::VERB,json!(command)),"snapshot":snapshot,"token":task.token,"restore_key":task.token})
 }
 
 fn state(snapshot: &Value) -> &'static str {
@@ -771,7 +771,7 @@ fn logs(
             cursor = move_to(&result, &opts);
             pages += 1;
         }
-        if request.tool == "_bash_logs" {
+        if request.tool == "_shell_logs" {
             result["out"] = json!(text);
             return Ok(Window::Value(result));
         }
@@ -783,8 +783,8 @@ fn logs(
         opts.insert("offset".into(), json!(next));
         Replay::new("logs", vec![handle], opts)
     });
-    if request.tool == "_bash_logs" {
-        result["op"] = json!("_bash_logs");
+    if request.tool == "_shell_logs" {
+        result["op"] = json!("_shell_logs");
     }
     if !matches!(snap.state, ProcessState::Running) {
         report(tools, caller, task, &stage(task, &snap, clock, "run"));
@@ -976,13 +976,13 @@ fn handle_operation(
             opts,
             &mut shell_log::Reader::default(),
         ),
-        _ => Err(Error::tool("Unknown SDK bash Task operation.")),
+        _ => Err(Error::tool("Unknown SDK Shell Task operation.")),
     }
 }
 
 pub(crate) const SESSION_SERVICES: &[(&str, &[&str], &str)] = &[
     (
-        "session.bash",
+        "session.shell",
         &["options"],
         "Start a confined shell process or attach to a live alias.",
     ),
@@ -999,9 +999,10 @@ pub(crate) const SESSION_SERVICES: &[(&str, &[&str], &str)] = &[
 ];
 
 pub(crate) fn session_service(name: &str) -> bool {
-    SESSION_SERVICES
-        .iter()
-        .any(|(service, _, _)| *service == name)
+    name == "session.bash"
+        || SESSION_SERVICES
+            .iter()
+            .any(|(service, _, _)| *service == name)
 }
 
 fn write_bounded(out: &mut String, text: &str, field: &str, limit: usize) {
@@ -1093,7 +1094,7 @@ fn session_service_call(
 ) -> Result<Window, Error> {
     let get = |key| request.options.get(key).unwrap_or(&Value::Null);
     let value = match request.tool.as_str() {
-        "session.bash" => {
+        "session.shell" | "session.bash" => {
             let options = get("options")
                 .as_object()
                 .filter(|opts| !opts.contains_key("wait"))
@@ -1123,7 +1124,7 @@ fn session_service_call(
                 Some(op @ ("cancel" | "send")) => {
                     handle_operation(tools, caller, &task, op, &options)?
                 }
-                _ => return Err(Error::tool("Unknown bash handle operation.")),
+                _ => return Err(Error::tool("Unknown shell handle operation.")),
             }
         }
         "session.shell_wait" => {
@@ -1131,7 +1132,7 @@ fn session_service_call(
                 .as_array()
                 .is_some_and(|rows| (1..=64).contains(&rows.len()))
             {
-                return Err(Error::tool("Give one to 64 bash handles."));
+                return Err(Error::tool("Give one to 64 shell handles."));
             }
             let mut settled = wait_first(
                 tools,
@@ -1178,12 +1179,12 @@ pub(crate) fn owns(name: &str) -> bool {
                 | "_task_uncancel"
                 | "_task_rename"
                 | "__vis_wait_first__"
-                | "__vis_bash_snapshot__"
+                | "__vis_shell_snapshot__"
                 | "__vis_host_shell__"
                 | "__vis_host_jailed_shell__"
                 | "__vis_host_shell_task__"
-                | "_bash_logs"
-                | "_bash_type"
+                | "_shell_logs"
+                | "_shell_type"
         )
 }
 
@@ -1192,7 +1193,7 @@ pub(crate) fn invoke(
     caller: &Caller,
     request: &Replay,
 ) -> Result<Window, Error> {
-    // The Windows model verb `powershell` runs the `bash` tool contract.
+    // Both model verbs use the same shell implementation.
     let shell_verb;
     let request = if request.tool == powershell::VERB && request.tool != "bash" {
         shell_verb = Replay::new("bash", request.args.clone(), request.options.clone());
@@ -1321,18 +1322,18 @@ pub(crate) fn invoke(
                 )?
             }
         }
-        "__vis_bash_snapshot__" | "_bash_logs" | "_bash_type" => {
+        "__vis_shell_snapshot__" | "_shell_logs" | "_shell_type" => {
             let mut opts = if let Some(map) = request.arg(0).as_object() {
                 map.clone()
             } else {
-                let mut opts = request.options_after(if name == "_bash_type" { 2 } else { 1 });
+                let mut opts = request.options_after(if name == "_shell_type" { 2 } else { 1 });
                 opts.insert("id".into(), request.arg(0).clone());
-                if name == "_bash_type" && !request.arg(1).is_null() {
+                if name == "_shell_type" && !request.arg(1).is_null() {
                     opts.insert("text".into(), request.arg(1).clone());
                 }
                 opts
             };
-            if name == "_bash_logs" {
+            if name == "_shell_logs" {
                 for (key, aliases) in [
                     ("limit", &["bytes"][..]),
                     ("lines", &["n", "tail"][..]),
@@ -1356,14 +1357,14 @@ pub(crate) fn invoke(
                         .is_none_or(|id| id == &json!(t.alias) || id == &json!(t.id))
                 })
                 .ok_or_else(|| Error::tool("This bash handle has no process generation."))?;
-            if name == "_bash_logs" {
+            if name == "_shell_logs" {
                 return logs(tools, caller, &task, request, opts);
             }
             handle_operation(
                 tools,
                 caller,
                 &task,
-                if name == "_bash_type" {
+                if name == "_shell_type" {
                     "send"
                 } else {
                     "snapshot"
@@ -1444,9 +1445,9 @@ fn find_token(tools: &crate::Tools<'_>, caller: &Caller, token: &str) -> Option<
 pub(crate) fn sdk(
     tools: &mut crate::Tools<'_>,
     caller: &Caller,
-    request: vis_core::services::BashCall,
+    request: vis_core::services::ShellCall,
 ) -> Result<Value, vis_core::ApiError> {
-    use vis_core::{ApiError, services::BashCall};
+    use vis_core::{ApiError, services::ShellCall};
     let (clock, processes) = wall_and_processes(tools).map_err(sdk_error)?;
     tools.policy.tool(caller, "bash").map_err(sdk_error)?;
     let owns = |t: &&Task| {
@@ -1499,16 +1500,16 @@ pub(crate) fn sdk(
                 }
             })
             .ok_or_else(|| {
-                let message = "No such Bash process for this caller.";
-                ApiError::new(404, "bash-not-found", message).public(message)
+                let message = "No such Shell process for this caller.";
+                ApiError::new(404, "shell-not-found", message).public(message)
             })
     };
     match request {
-        BashCall::Start(body) => {
+        ShellCall::Start(body) => {
             let mut opts = body
                 .as_object()
                 .cloned()
-                .ok_or_else(|| sdk_error(Error::tool("The Bash request must be an object.")))?;
+                .ok_or_else(|| sdk_error(Error::tool("The Shell request must be an object.")))?;
             let name = if opts.remove("is_jailed") == Some(Value::Bool(true)) {
                 "__vis_host_jailed_shell__"
             } else {
@@ -1521,9 +1522,11 @@ pub(crate) fn sdk(
             )
             .map_err(|error| {
                 let (code, message) = match error.kind {
-                    Some("FileNotFoundError") => ("bash-cwd-not-found", "Bash cwd does not exist."),
+                    Some("FileNotFoundError") => {
+                        ("shell-cwd-not-found", "Shell cwd does not exist.")
+                    }
                     Some("NotADirectoryError") => {
-                        ("bash-cwd-not-directory", "Bash cwd is not a directory.")
+                        ("shell-cwd-not-directory", "Shell cwd is not a directory.")
                     }
                     _ => return sdk_error(error),
                 };
@@ -1531,7 +1534,7 @@ pub(crate) fn sdk(
             })?;
             snapshot(&task, 0)
         }
-        BashCall::List => {
+        ShellCall::List => {
             let tasks: Vec<_> = tools
                 .tasks
                 .0
@@ -1544,13 +1547,13 @@ pub(crate) fn sdk(
                 .iter()
                 .map(|task| snapshot(task, 0))
                 .collect::<Result<Vec<_>, _>>()?;
-            Ok(json!({"bash":rows}))
+            Ok(json!({"shell":rows}))
         }
-        BashCall::Read { id, wait_ms } => {
+        ShellCall::Read { id, wait_ms } => {
             let task = find(&id, true)?;
             snapshot(&task, wait_ms.min(10_000))
         }
-        BashCall::Logs { id, mut options } => {
+        ShellCall::Logs { id, mut options } => {
             let task = find(&id, false)?;
             // HTTP reads one cursor window. A future adapter can collect the
             // page stream when max_pages requests more than one window.
@@ -1569,7 +1572,7 @@ pub(crate) fn sdk(
             result["id"] = json!(id);
             Ok(result)
         }
-        BashCall::Input { id, text } => {
+        ShellCall::Input { id, text } => {
             let task = find(&id, false)?;
             let mut result = handle_operation(
                 tools,
@@ -1582,7 +1585,7 @@ pub(crate) fn sdk(
             result["id"] = json!(id);
             Ok(result)
         }
-        BashCall::Stop { id } => {
+        ShellCall::Stop { id } => {
             let task = find(&id, false)?;
             handle_operation(tools, caller, &task, "cancel", &Map::new()).map_err(sdk_error)?;
             snapshot(&task, 0)

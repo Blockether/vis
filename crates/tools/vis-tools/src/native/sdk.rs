@@ -3,7 +3,7 @@ use serde_json::Value;
 use std::{path::PathBuf, rc::Rc};
 use vis_core::{
     ApiError, Request,
-    services::{ApiFuture, BashCall, BashHost, WorkCall},
+    services::{ApiFuture, ShellCall, ShellHost, WorkCall},
 };
 
 /// The host maps a live SDK lease to its own session actor and grant roots.
@@ -18,23 +18,23 @@ pub struct SdkSession {
     missing_debug_implementations,
     reason = "trait object fields have no Debug"
 )]
-pub struct SdkBash<F>(pub F);
-impl<F> BashHost for SdkBash<F>
+pub struct SdkShell<F>(pub F);
+impl<F> ShellHost for SdkShell<F>
 where
     F: Fn(&Request, &str) -> Result<SdkSession, ApiError>,
 {
-    fn bash<'a>(
+    fn shell<'a>(
         &'a self,
         request: &'a Request,
         session: String,
-        call: BashCall,
+        call: ShellCall,
     ) -> ApiFuture<'a, Value> {
         Box::pin(async move {
             let admitted = (self.0)(request, &session)?;
             if admitted.actor.session_id() != session {
                 return Err(denied());
             }
-            if let BashCall::Start(body) = &call
+            if let ShellCall::Start(body) = &call
                 && let Some(paths) = body["allow_read_write"].as_array()
                 && !paths.is_empty()
             {
@@ -58,7 +58,7 @@ where
                     }
                 }
             }
-            admitted.actor.sdk_bash(call).await
+            admitted.actor.sdk_shell(call).await
         })
     }
 }
@@ -68,23 +68,23 @@ where
     missing_debug_implementations,
     reason = "trait object fields have no Debug"
 )]
-pub struct ManagedBash<B, F> {
+pub struct ManagedShell<B, F> {
     pub sdk: B,
     pub lookup: F,
 }
 
-impl<B, F> BashHost for ManagedBash<B, F>
+impl<B, F> ShellHost for ManagedShell<B, F>
 where
-    B: BashHost,
+    B: ShellHost,
     F: Fn(&str) -> Option<Rc<Session>>,
 {
-    fn bash<'a>(
+    fn shell<'a>(
         &'a self,
         request: &'a Request,
         session: String,
-        call: BashCall,
+        call: ShellCall,
     ) -> ApiFuture<'a, Value> {
-        self.sdk.bash(request, session, call)
+        self.sdk.shell(request, session, call)
     }
 
     fn work<'a>(&'a self, session: String, call: WorkCall) -> ApiFuture<'a, Value> {

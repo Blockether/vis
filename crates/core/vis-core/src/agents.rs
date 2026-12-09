@@ -1725,7 +1725,7 @@ pub async fn finish(
     };
     if terminal(&json!(status)) {
         gw.services()
-            .bash
+            .shell
             .work(sid.into(), crate::services::WorkCall::OwnerEnded)
             .await?;
         release_later(gw, sid);
@@ -2603,19 +2603,19 @@ mod tests {
     }
 
     fn team_gateway(store: Rc<dyn crate::store::Store>) -> Gateway {
-        team_gateway_with_bash(store, crate::services::Services::default().bash)
+        team_gateway_with_shell(store, crate::services::Services::default().shell)
     }
 
-    fn team_gateway_with_bash(
+    fn team_gateway_with_shell(
         store: Rc<dyn crate::store::Store>,
-        bash: Rc<dyn crate::services::BashHost>,
+        shell: Rc<dyn crate::services::ShellHost>,
     ) -> Gateway {
-        team_gateway_with(store, bash, crate::services::Services::default().sessions)
+        team_gateway_with(store, shell, crate::services::Services::default().sessions)
     }
 
     fn team_gateway_with(
         store: Rc<dyn crate::store::Store>,
-        bash: Rc<dyn crate::services::BashHost>,
+        shell: Rc<dyn crate::services::ShellHost>,
         sessions: Rc<dyn crate::services::SessionHost>,
     ) -> Gateway {
         use crate::{
@@ -2634,7 +2634,7 @@ mod tests {
             Readiness::Ready,
             Services {
                 store,
-                bash,
+                shell,
                 sessions,
                 ..Services::default()
             },
@@ -2767,7 +2767,7 @@ mod tests {
     fn finish_stops_shells_for_each_terminal_child_but_not_the_leader() {
         use crate::{
             ports::LocalBoxFuture,
-            services::{ApiFuture, BashHost, SessionHost, WorkCall},
+            services::{ApiFuture, SessionHost, ShellHost, WorkCall},
             testing::ready,
         };
         #[derive(Default)]
@@ -2779,8 +2779,8 @@ mod tests {
             }
         }
         #[derive(Default)]
-        struct Bash(RefCell<Vec<(String, WorkCall)>>);
-        impl BashHost for Bash {
+        struct Shell(RefCell<Vec<(String, WorkCall)>>);
+        impl ShellHost for Shell {
             fn work<'a>(&'a self, session: String, call: WorkCall) -> ApiFuture<'a, Value> {
                 self.0.borrow_mut().push((session, call));
                 Box::pin(async { Ok(json!({})) })
@@ -2796,14 +2796,14 @@ mod tests {
             let store = Rc::new(Rows(RefCell::new(vec![json!({
                 "session_id":"a","leader_id":"leader","status":"running"
             })])));
-            let bash = Rc::new(Bash::default());
+            let shell = Rc::new(Shell::default());
             let released = Rc::new(Released::default());
-            let gw = team_gateway_with(store, bash.clone(), released.clone());
+            let gw = team_gateway_with(store, shell.clone(), released.clone());
             ready(finish(&gw, "leader", &json!({}), "completed")).unwrap();
-            assert!(bash.0.borrow().is_empty());
+            assert!(shell.0.borrow().is_empty());
             assert!(released.0.borrow().is_empty());
             ready(finish(&gw, "a", &json!({}), status)).unwrap();
-            assert_eq!(*bash.0.borrow(), vec![("a".into(), WorkCall::OwnerEnded)]);
+            assert_eq!(*shell.0.borrow(), vec![("a".into(), WorkCall::OwnerEnded)]);
             // The finished child gives back its extension workers too.
             assert_eq!(*released.0.borrow(), vec!["a".to_owned()]);
         }

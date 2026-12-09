@@ -35,8 +35,24 @@ fn work<'a>(g: &'a Gateway, p: Params<'a>, call: WorkCall) -> ApiFuture<'a, Resp
         {
             return answer(200, task);
         }
-        answer(200, g.services().bash.work(session.session.id, call).await?)
+        let mut reply = g.services().shell.work(session.session.id, call).await?;
+        if let Some(task) = reply.get_mut("task") {
+            canonicalize_task(task);
+        }
+        if let Some(tasks) = reply
+            .get_mut("tasks")
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            tasks.iter_mut().for_each(canonicalize_task);
+        }
+        answer(200, reply)
     })
+}
+
+fn canonicalize_task(task: &mut serde_json::Value) {
+    if task["kind"] == "bash" {
+        task["kind"] = serde_json::json!("shell");
+    }
 }
 
 fn list<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {

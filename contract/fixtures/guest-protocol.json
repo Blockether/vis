@@ -489,7 +489,7 @@
       "value": {
         "__vis_shell_task__": {
           "id": "task-3",
-          "kind": "bash",
+          "kind": "shell",
           "name": "Run a command",
           "snapshot": {
             "already_running": false,
@@ -516,6 +516,7 @@
             "started_at": null,
             "status": "running",
             "uptime_ms": null,
+            "shell": "bash",
             "waiting_for_input": false
           },
           "token": "generation-1"

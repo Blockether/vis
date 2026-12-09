@@ -109,7 +109,7 @@
       },
       {
         "id": "call-6",
-        "label": "Bash",
+        "label": "Shell",
         "rows": [
           "call-6",
           "call-7"
@@ -365,7 +365,7 @@
       },
       {
         "id": "call-9",
-        "label": "Bash",
+        "label": "Shell",
         "rows": [
           "call-9",
           "call-10"
@@ -483,7 +483,7 @@
       },
       {
         "id": "call-6",
-        "label": "Bash",
+        "label": "Shell",
         "rows": [
           "call-6",
           "call-7"
@@ -607,7 +607,7 @@
       },
       {
         "id": "call-6",
-        "label": "Bash",
+        "label": "Shell",
         "rows": [
           "call-6",
           "call-7"
@@ -642,7 +642,7 @@
     "groups": [
       {
         "id": "call-1",
-        "label": "Bash",
+        "label": "Shell",
         "rows": [
           "call-1"
         ]
@@ -700,7 +700,7 @@
     "groups": [
       {
         "id": "call-1",
-        "label": "Bash",
+        "label": "Shell",
         "rows": [
           "group-call-1"
         ]
@@ -867,7 +867,7 @@
           "id": "shell-4",
           "sequence": 11,
           "operation": "bash",
-          "presenter": "bash",
+          "presenter": "shell",
           "signal": "verification",
           "state": "failed",
           "summary": "pytest tests/test_extension_loading.py",
@@ -1035,7 +1035,7 @@
           "id": "shell-9",
           "sequence": 23,
           "operation": "bash",
-          "presenter": "bash",
+          "presenter": "shell",
           "signal": "verification",
           "state": "running",
           "summary": "pytest tests/test_extension_loading.py",
@@ -1079,7 +1079,7 @@
       },
       {
         "id": "shell-4",
-        "label": "Bash",
+        "label": "Shell",
         "rows": [
           "shell-4",
           "shell-9"
@@ -1416,7 +1416,7 @@
     ]
   },
   {
-    "name": "each call on a command is in the Bash group",
+    "name": "each call on a command is in the Shell group",
     "projection": {
       "state": "succeeded",
       "counts": {
@@ -1429,8 +1429,8 @@
         {
           "id": "logs-1",
           "sequence": 1,
-          "operation": "_bash-logs",
-          "presenter": "bash",
+          "operation": "_shell_logs",
+          "presenter": "shell",
           "signal": "observation",
           "state": "succeeded",
           "summary": "npx vite --port 5199",
@@ -1452,7 +1452,7 @@
           "id": "run-1",
           "sequence": 3,
           "operation": "bash",
-          "presenter": "bash",
+          "presenter": "shell",
           "signal": "mutation",
           "state": "succeeded",
           "summary": "git status --short",
@@ -1462,8 +1462,8 @@
         {
           "id": "type-1",
           "sequence": 4,
-          "operation": "_bash-type",
-          "presenter": "bash",
+          "operation": "_shell_type",
+          "presenter": "shell",
           "signal": "mutation",
           "state": "succeeded",
           "summary": "npx vite --port 5199",
@@ -1486,7 +1486,7 @@
     "groups": [
       {
         "id": "logs-1",
-        "label": "Bash",
+        "label": "Shell",
         "rows": [
           "logs-1",
           "run-1",

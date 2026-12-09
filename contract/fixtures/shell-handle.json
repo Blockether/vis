@@ -1,5 +1,5 @@
 {
-  "description": "BashTask and BashResult rules. Each case starts a process with `args` and `kwargs`, then runs `steps` as Python. The steps see `sh` (the handle), `view`, and `door` (the call that started the shell) and put the result in `answer`. `expect` is the answer of `vis.shells.start` in the engine. The engine test `shell-handle-contract-test` runs each case in a real extension worker through `vis.shells.start` and `vis.tools.bash`. Both return an SDK Future. The SDK test `test_shell_contract.py` runs each case on the host outside Vis. Where one door answers differently, the case has a `tools` or `outside` object with a `reason` (a key of `exceptions`) and its own `expect`. The Python `runner` also accepts a sandbox BashTask. A handle id in an answer shows as '<id>'.",
+  "description": "ShellTask and ShellResult rules. Each case starts a process with `args` and `kwargs`, then runs `steps` as Python. The steps see `sh` (the handle), `view`, and `door` (the call that started the shell) and put the result in `answer`. `expect` is the answer of `vis.shells.start` in the engine. The engine test `shell-handle-contract-test` runs each case in a real extension worker through `vis.shells.start` and `vis.tools.bash`. Both return an SDK Future. The SDK test `test_shell_contract.py` runs each case on the host outside Vis. Where one door answers differently, the case has a `tools` or `outside` object with a `reason` (a key of `exceptions`) and its own `expect`. The Python `runner` also accepts a sandbox BashTask. A handle id in an answer shows as '<id>'.",
   "exceptions": {
     "sh": "Outside Vis, the command runs with `/bin/sh -c`. The engine runs it with `bash -lc`.",
     "op-key": "The answer of the `shell` tool has the `op` key. The SDK handle does not have it.",
@@ -955,7 +955,7 @@
         "try:\n    result['zzz']\nexcept KeyError as error:\n    head, rest = str(error.args[0]).split(' Shape: ', 1)\n    answer = [head, rest.startswith('{') and 'out: str' in rest]"
       ],
       "expect": [
-        "'zzz' is not a key of 'bash' result.",
+        "'zzz' is not a key of 'shell' result.",
         true
       ],
       "args": [
@@ -968,7 +968,7 @@
         "try:\n    sh['zzz']\nexcept KeyError as error:\n    head, rest = str(error.args[0]).split(' Shape: ', 1)\n    answer = [head, rest.startswith('{') and 'out: str' in rest]"
       ],
       "expect": [
-        "'zzz' is not a key of 'bash' result.",
+        "'zzz' is not a key of 'shell' result.",
         true
       ],
       "args": [
@@ -983,7 +983,7 @@
         "try:\n    p['outp']\nexcept KeyError as error:\n    head, rest = str(error.args[0]).split(' Shape: ', 1)\n    answer = [head, rest.startswith('{') and 'out: str' in rest]"
       ],
       "expect": [
-        "'outp' is not a key of '_bash_logs' result.",
+        "'outp' is not a key of '_shell_logs' result.",
         true
       ],
       "args": [
@@ -1000,7 +1000,7 @@
         "    answer = [str(error).split(' Shape: ')[0], 'out: str' in str(error)]"
       ],
       "expect": [
-        "'bash' result has no attribute 'outp'.",
+        "'shell' result has no attribute 'outp'.",
         true
       ],
       "args": [
@@ -1051,6 +1051,7 @@
         "out_omitted_chars",
         "pid",
         "rss_bytes",
+        "shell",
         "stage",
         "started_at",
         "status",
@@ -1083,6 +1084,7 @@
           "out_omitted_chars",
           "pid",
           "rss_bytes",
+          "shell",
           "stage",
           "started_at",
           "status",

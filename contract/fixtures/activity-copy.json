@@ -215,7 +215,7 @@
           "id": "copy-terminal",
           "sequence": 6,
           "operation": "bash",
-          "presenter": "bash",
+          "presenter": "shell",
           "signal": "generic",
           "state": "failed",
           "summary": "npm test",

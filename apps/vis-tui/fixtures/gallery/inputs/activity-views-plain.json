@@ -154,7 +154,7 @@
       ],
       "headline": "git status --short"
      },
-     "presenter": "bash",
+     "presenter": "shell",
      "duration_ms": 1200,
      "state": "succeeded",
      "evidence": [
@@ -227,7 +227,7 @@
       "outcome": "error: src refspec refs/heads/no-such-branch-xyz does not match any",
       "headline": "git push --dry-run origin refs/heads/no-such-branch-xyz"
      },
-     "presenter": "bash",
+     "presenter": "shell",
      "duration_ms": 1200,
      "state": "succeeded",
      "evidence": [

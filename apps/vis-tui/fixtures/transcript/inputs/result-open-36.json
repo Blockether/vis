@@ -58,7 +58,7 @@
                   "summary": "",
                   "verdict": "passed"
                 },
-                "presenter": "bash",
+                "presenter": "shell",
                 "resources": [
                   {
                     "id": "job-1",

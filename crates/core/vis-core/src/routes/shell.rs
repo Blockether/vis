@@ -1,24 +1,43 @@
 use super::common::{answer, invalid, path_id};
 use crate::{
     Gateway, Method, Params, Request, Response,
-    services::{ApiFuture, BashCall},
+    services::{ApiFuture, ShellCall},
 };
 use serde_json::{Map, Value, json};
 
+/// Accept the old route without adding it to the published contract.
+fn legacy_path(path: &str) -> Option<String> {
+    let rest = path.strip_prefix("/v1/sessions/")?;
+    let (sid, tail) = rest.split_once('/')?;
+    let suffix = tail.strip_prefix("bash")?;
+    if !suffix.is_empty() && !suffix.starts_with('/') {
+        return None;
+    }
+    Some(format!("/v1/sessions/{sid}/shell{suffix}"))
+}
+
+pub(crate) fn canonical_path(path: &str) -> std::borrow::Cow<'_, str> {
+    legacy_path(path).map_or_else(|| path.into(), Into::into)
+}
+
 pub(super) const ROUTES: super::Area = &[
-    (Method::Post, "/v1/sessions/:sid/bash", start),
-    (Method::Get, "/v1/sessions/:sid/bash", list),
-    (Method::Get, "/v1/sessions/:sid/bash/:bash-id", read),
-    (Method::Get, "/v1/sessions/:sid/bash/:bash-id/log", logs),
-    (Method::Post, "/v1/sessions/:sid/bash/:bash-id/input", input),
-    (Method::Post, "/v1/sessions/:sid/bash/:bash-id/stop", stop),
+    (Method::Post, "/v1/sessions/:sid/shell", start),
+    (Method::Get, "/v1/sessions/:sid/shell", list),
+    (Method::Get, "/v1/sessions/:sid/shell/:shell-id", read),
+    (Method::Get, "/v1/sessions/:sid/shell/:shell-id/log", logs),
+    (
+        Method::Post,
+        "/v1/sessions/:sid/shell/:shell-id/input",
+        input,
+    ),
+    (Method::Post, "/v1/sessions/:sid/shell/:shell-id/stop", stop),
 ];
 
 async fn call(
     g: &Gateway,
     req: &Request,
     p: Params<'_>,
-    call: BashCall,
+    call: ShellCall,
 ) -> Result<Response, crate::ApiError> {
     let id = path_id(p, "sid");
     if !g.has_named_lease(req) {
@@ -31,10 +50,10 @@ async fn call(
                 .public("No such session."),
         );
     }
-    answer(200, g.services().bash.bash(req, id, call).await?)
+    answer(200, g.services().shell.shell(req, id, call).await?)
 }
 fn id(p: &Params<'_>) -> String {
-    path_id(p.clone(), "bash-id")
+    path_id(p.clone(), "shell-id")
 }
 
 fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
@@ -42,7 +61,7 @@ fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
         let body = req.body_json().await?;
         let object = body
             .as_object()
-            .ok_or_else(|| invalid("The Bash request must be an object."))?;
+            .ok_or_else(|| invalid("The Shell request must be an object."))?;
         let keys = [
             "command",
             "is_jailed",
@@ -86,7 +105,7 @@ fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
         {
             return Err(invalid("Check the SDK request arguments."));
         }
-        call(g, req, p, BashCall::Start(body)).await
+        call(g, req, p, ShellCall::Start(body)).await
     })
 }
 /// Stdin is absent, text, or `{"base64": text}`. The old modes `tty` and `null` are refused.
@@ -100,7 +119,7 @@ fn stdin_shape(value: &Value) -> bool {
 }
 
 fn list<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    Box::pin(call(g, req, p, BashCall::List))
+    Box::pin(call(g, req, p, ShellCall::List))
 }
 fn read<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     let id = id(&p);
@@ -108,7 +127,7 @@ fn read<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
         g,
         req,
         p,
-        BashCall::Read {
+        ShellCall::Read {
             id,
             wait_ms: req.query("wait_ms").unwrap_or(0),
         },
@@ -146,7 +165,7 @@ fn logs<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
             options.insert("max_pages".into(), count);
         }
         let id = id(&p);
-        call(g, req, p, BashCall::Logs { id, options }).await
+        call(g, req, p, ShellCall::Logs { id, options }).await
     })
 }
 fn input<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
@@ -161,7 +180,7 @@ fn input<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
             g,
             req,
             p,
-            BashCall::Input {
+            ShellCall::Input {
                 id,
                 text: text.into(),
             },
@@ -180,6 +199,6 @@ fn stop<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
             return Err(invalid("Check the SDK request arguments."));
         }
         let id = id(&p);
-        call(g, req, p, BashCall::Stop { id }).await
+        call(g, req, p, ShellCall::Stop { id }).await
     })
 }

@@ -466,7 +466,7 @@ fn shell_tool(payload: &Value) -> bool {
 fn shell_route(payload: &Value) -> bool {
     // SDK requests never use the session's shell authority for a loose worker.
     let path = payload["route"].as_str().unwrap_or_default();
-    path == "/bash" || path.starts_with("/bash/") || path.split('/').any(|part| part == "bash")
+    path.split('/').any(|part| matches!(part, "shell" | "bash"))
 }
 
 #[cfg(test)]

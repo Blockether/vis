@@ -373,10 +373,10 @@ impl<'a> Tools<'a> {
 
     /// Only call this entry point after admitting an SDK principal. The
     /// caller namespace is the principal's namespace, not a request value.
-    pub fn sdk_bash(
+    pub fn sdk_shell(
         &mut self,
         caller: &Caller,
-        request: vis_core::services::BashCall,
+        request: vis_core::services::ShellCall,
         cancel: impl Fn() -> bool + 'static,
     ) -> Result<Value, vis_core::ApiError> {
         self.cancel = Some(Box::new(cancel));

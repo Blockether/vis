@@ -419,7 +419,8 @@ impl Gateway {
     }
 
     async fn route(&self, request: &Request, method: Option<Method>) -> Result<Response, ApiError> {
-        let path = &request.path;
+        let canonical = routes::shell::canonical_path(&request.path);
+        let path = canonical.as_ref();
         if let Some((pattern, params)) = ROUTES
             .iter()
             .find_map(|route| match_path(route.path, path).map(|p| (route.path, p)))

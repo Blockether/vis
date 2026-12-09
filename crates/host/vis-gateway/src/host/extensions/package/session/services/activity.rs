@@ -77,7 +77,7 @@ impl Activity {
             .filter(|name| {
                 [
                     "generic",
-                    "bash",
+                    "shell",
                     "tests",
                     "patch",
                     "observation",

@@ -323,7 +323,7 @@
             {
               "id": "poll-1",
               "sequence": 4,
-              "operation": "_bash_logs",
+              "operation": "_shell_logs",
               "presenter": "generic",
               "signal": "observation",
               "state": "succeeded",
@@ -361,7 +361,7 @@
             {
               "id": "poll-2",
               "sequence": 7,
-              "operation": "_bash_logs",
+              "operation": "_shell_logs",
               "presenter": "generic",
               "signal": "observation",
               "state": "succeeded",

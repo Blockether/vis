@@ -330,7 +330,7 @@ export const ACTIVITY_CHRONOLOGY = projection({
       id: 'call-6',
       sequence: 6,
       operation: 'bash',
-      presenter: 'bash',
+      presenter: 'shell',
       signal: 'generic',
       state: 'running',
       summary: 'running: npm run build',

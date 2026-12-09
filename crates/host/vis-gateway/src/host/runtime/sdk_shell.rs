@@ -4,14 +4,14 @@ use super::Installed;
 use serde_json::{Value, json};
 use vis_core::{
     ApiError, Request,
-    services::{ApiFuture, BashCall, BashHost, ExtensionShell, WorkCall},
+    services::{ApiFuture, ExtensionShell, ShellCall, ShellHost, WorkCall},
 };
 
 fn denied(message: &'static str) -> ApiError {
     ApiError::new(403, "permission-denied", message).public(message)
 }
 
-/// A Bash write path that no grant of the extension covers. The error names it.
+/// A Shell write path that no grant of the extension covers. The error names it.
 fn outside_grants(path: &std::path::Path) -> ApiError {
     let message = format!(
         "The extension has no read_write grant for {}. Declare it with the mode read_write.",
@@ -21,30 +21,30 @@ fn outside_grants(path: &std::path::Path) -> ApiError {
 }
 
 fn unavailable() -> ApiError {
-    ApiError::new(503, "bash-unavailable", "The Bash jail is unavailable.")
+    ApiError::new(503, "shell-unavailable", "The Shell jail is unavailable.")
 }
 
-fn idle(call: BashCall) -> Result<Value, ApiError> {
+fn idle(call: ShellCall) -> Result<Value, ApiError> {
     match call {
-        BashCall::List => Ok(json!({"bash":[]})),
-        BashCall::Start(_) => Err(unavailable()),
+        ShellCall::List => Ok(json!({"shell":[]})),
+        ShellCall::Start(_) => Err(unavailable()),
         _ => {
-            let message = "No such Bash process for this caller.";
-            Err(ApiError::new(404, "bash-not-found", message).public(message))
+            let message = "No such Shell process for this caller.";
+            Err(ApiError::new(404, "shell-not-found", message).public(message))
         }
     }
 }
 
-impl BashHost for Installed {
+impl ShellHost for Installed {
     fn work<'a>(&'a self, session: String, call: WorkCall) -> ApiFuture<'a, Value> {
         Box::pin(async move { self.shells.work(&session, call).await })
     }
 
-    fn bash<'a>(
+    fn shell<'a>(
         &'a self,
         request: &'a Request,
         session: String,
-        call: BashCall,
+        call: ShellCall,
     ) -> ApiFuture<'a, Value> {
         Box::pin(async move {
             let gateway = self
@@ -57,11 +57,11 @@ impl BashHost for Installed {
         })
     }
 
-    fn extension_bash<'a>(
+    fn extension_shell<'a>(
         &'a self,
         session: String,
         caller: ExtensionShell,
-        call: BashCall,
+        call: ShellCall,
     ) -> ApiFuture<'a, Value> {
         Box::pin(async move {
             let gateway = self.gateway.borrow().upgrade().ok_or_else(unavailable)?;
@@ -370,7 +370,7 @@ mod native {
         }
         let fields = body
             .as_object_mut()
-            .ok_or_else(|| denied("This session requires a confined Bash process."))?;
+            .ok_or_else(|| denied("This session requires a confined Shell process."))?;
         // The SDK defaults to false. This port always uses the session jail.
         fields.insert("is_jailed".into(), true.into());
         Ok(body)
@@ -381,20 +381,20 @@ mod native {
         gateway: &Gateway,
         request: &Request,
         session: String,
-        call: BashCall,
+        call: ShellCall,
     ) -> Result<Value, ApiError> {
         let lease = || denied("A live named SDK client lease is required");
         let principal = request.headers.get("x-vis-client-id").ok_or_else(lease)?;
         let key = (principal.to_owned(), session.clone());
-        let BashCall::Start(body) = call else {
+        let ShellCall::Start(body) = call else {
             let saved = host.shells.get(&key);
             return if let Some(entry) = saved {
-                entry.actor.bash(call).await
+                entry.actor.shell(call).await
             } else {
                 idle(call)
             };
         };
-        let call = BashCall::Start(confined(body)?);
+        let call = ShellCall::Start(confined(body)?);
         if !gateway.has_named_lease(request) {
             return Err(lease());
         }
@@ -402,7 +402,7 @@ mod native {
         if !gateway.has_named_lease(request) {
             return Err(lease());
         }
-        entry.actor.bash(call).await
+        entry.actor.shell(call).await
     }
 
     /// Accept `allow_read_write` only for a jailed call and only under the session scratch,
@@ -437,7 +437,7 @@ mod native {
         gateway: &Gateway,
         session: String,
         caller: ExtensionShell,
-        call: BashCall,
+        call: ShellCall,
     ) -> Result<Value, ApiError> {
         let key = (format!("extension:{}", caller.name), session.clone());
         let real = |rows: &[String]| -> Vec<PathBuf> {
@@ -448,10 +448,10 @@ mod native {
         let read = real(&caller.read);
         let mut read_write = real(&caller.read_write);
         let worker_scratch = real(std::slice::from_ref(&caller.scratch));
-        let BashCall::Start(mut body) = call else {
+        let ShellCall::Start(mut body) = call else {
             let saved = host.shells.get(&key);
             return if let Some(entry) = saved {
-                entry.actor.bash(call).await
+                entry.actor.shell(call).await
             } else {
                 idle(call)
             };
@@ -467,9 +467,9 @@ mod native {
         // The worker runs in an OS jail, so its shell does too.
         let fields = body
             .as_object_mut()
-            .ok_or_else(|| denied("The Bash request must be an object."))?;
+            .ok_or_else(|| denied("The Shell request must be an object."))?;
         fields.insert("is_jailed".into(), true.into());
-        entry.actor.bash(BashCall::Start(body)).await
+        entry.actor.shell(ShellCall::Start(body)).await
     }
 
     async fn open(
@@ -479,7 +479,7 @@ mod native {
         session: String,
         extra: Option<(Vec<PathBuf>, Vec<PathBuf>)>,
     ) -> Result<Rc<Entry>, ApiError> {
-        let confinement = || denied("This session requires a confined Bash process.");
+        let confinement = || denied("This session requires a confined Shell process.");
         let mut grant = files::grant(
             &*gateway.services().store,
             &host.configuration,
@@ -664,7 +664,7 @@ mod tests {
     #[test]
     fn an_extension_can_ask_for_write_paths_only_under_its_roots() {
         let base = std::env::temp_dir().canonicalize().unwrap().join(format!(
-            "vis-ext-bash-{}",
+            "vis-ext-shell-{}",
             crate::server::NativeRandom.uuid().unwrap()
         ));
         let [session, worker, grant, other] =
@@ -695,7 +695,7 @@ mod tests {
     }
 
     #[test]
-    fn sdk_bash_defaults_to_the_confined_launcher() {
+    fn sdk_shell_defaults_to_the_confined_launcher() {
         for input in [
             json!({"command":"true","is_jailed":false}),
             json!({"command":"true"}),
@@ -705,7 +705,7 @@ mod tests {
     }
 
     #[test]
-    fn sdk_bash_uses_the_public_permission_refusal_for_ungranted_roots() {
+    fn sdk_shell_uses_the_public_permission_refusal_for_ungranted_roots() {
         let error = native::confined(json!({
             "command":"true", "is_jailed":true, "allow_read_write":["/outside"]
         }))

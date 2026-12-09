@@ -59,7 +59,7 @@
               }],
             "headline": "git status --short"
           },
-          "presenter": "bash",
+          "presenter": "shell",
           "duration_ms": 1200,
           "state": "succeeded",
           "evidence": [
@@ -140,7 +140,7 @@
               }],
             "headline": "git log --oneline -5"
           },
-          "presenter": "bash",
+          "presenter": "shell",
           "duration_ms": 1200,
           "state": "succeeded",
           "evidence": [
@@ -215,7 +215,7 @@
             "outcome": "bad.ts(1,7): error TS2322: Type 'string' is not assignable to type 'number'.",
             "headline": "npx tsc --noEmit --ignoreConfig --strict bad.ts"
           },
-          "presenter": "bash",
+          "presenter": "shell",
           "duration_ms": 1200,
           "state": "succeeded",
           "evidence": [
@@ -277,7 +277,7 @@
             "outcome": "no output",
             "headline": "lsof -nP -iTCP:7999 -sTCP:LISTEN"
           },
-          "presenter": "bash",
+          "presenter": "shell",
           "duration_ms": 1200,
           "state": "succeeded",
           "evidence": [
@@ -358,7 +358,7 @@
               }],
             "headline": "gh run list --limit 5 --json databaseId,conclusion,name --jq '.[]|[.databaseId,.\u2026"
           },
-          "presenter": "bash",
+          "presenter": "shell",
           "duration_ms": 1200,
           "state": "succeeded",
           "evidence": [
@@ -439,7 +439,7 @@
               }],
             "headline": "wc -l crates/core/vis-engine/src/activity/view/*.rs "
           },
-          "presenter": "bash",
+          "presenter": "shell",
           "duration_ms": 1200,
           "state": "succeeded",
           "evidence": [
@@ -512,7 +512,7 @@
               }],
             "headline": "grep -rn 'shell-presentation' src"
           },
-          "presenter": "bash",
+          "presenter": "shell",
           "duration_ms": 1200,
           "state": "succeeded",
           "evidence": [
@@ -582,7 +582,7 @@
             "outcome": "error: src refspec refs/heads/no-such-branch-xyz does not match any",
             "headline": "git push --dry-run origin refs/heads/no-such-branch-xyz"
           },
-          "presenter": "bash",
+          "presenter": "shell",
           "duration_ms": 1200,
           "state": "succeeded",
           "evidence": [
@@ -642,7 +642,7 @@
             "aside": "started",
             "headline": "python3 -m http.server 8123 --bind 127.0.0.1"
           },
-          "presenter": "bash",
+          "presenter": "shell",
           "duration_ms": 1200,
           "state": "succeeded",
           "evidence": [
@@ -670,7 +670,7 @@
   {
     "command": "cd apps/vis-companion && npx vite --port 5199 --strictPort",
     "name": "Log read in a later block",
-    "operation": "_bash-logs",
+    "operation": "_shell_logs",
     "projection": 
     {
       "counts": 
@@ -687,10 +687,10 @@
           "argument_key": "1d28e9a55aaab40dfefbd77f7645ca1f954ea0fa4a77d477f348fc43aba42baa",
           "handle_id": "job-11",
           "id": "shell-log-read-in-a-later-block",
-          "summary": "_bash-logs",
+          "summary": "_shell_logs",
           "signal": "generic",
           "sequence": 1,
-          "operation": "_bash-logs",
+          "operation": "_shell_logs",
           "presentation": 
           {
             "summary": "",
@@ -731,7 +731,7 @@
             "aside": "apps/vis-companion \u00b7 started",
             "headline": "npx vite --port 5199 --strictPort"
           },
-          "presenter": "bash",
+          "presenter": "shell",
           "duration_ms": 1200,
           "state": "succeeded",
           "evidence": [
@@ -788,7 +788,7 @@
               }],
             "headline": "cargo test --locked -p vis-tui --test activity -- presenter::cancelled_rows_cpy"
           },
-          "presenter": "bash",
+          "presenter": "shell",
           "state": "running",
           "evidence": [
             {

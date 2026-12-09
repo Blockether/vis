@@ -20,7 +20,7 @@ use std::{
 };
 use vis_core::{
     ApiError,
-    services::{BashCall, WorkCall},
+    services::{ShellCall, WorkCall},
 };
 use vis_engine::{
     driver::{self, Invocation, Run},
@@ -112,7 +112,7 @@ enum Command {
 }
 
 enum ActorCall {
-    Bash(BashCall),
+    Shell(ShellCall),
     Work(WorkCall),
 }
 
@@ -340,8 +340,8 @@ fn serve(scope: Scope, ports: ToolPorts, input: mpsc::Receiver<Command>) {
                     };
                     let cancelled = Arc::clone(&sdk.cancelled);
                     let result = match &sdk.call {
-                        ActorCall::Bash(call) => {
-                            dispatcher.sdk_bash(&caller, call.clone(), move || {
+                        ActorCall::Shell(call) => {
+                            dispatcher.sdk_shell(&caller, call.clone(), move || {
                                 cancelled.load(Ordering::Acquire)
                             })
                         }
@@ -574,8 +574,8 @@ impl Session {
 
     /// The caller must be a live SDK principal for this exact session actor.
     /// Keep a separate actor per principal; do not share an SDK namespace.
-    pub async fn sdk_bash(&self, call: BashCall) -> Result<Value, ApiError> {
-        self.actor_call(ActorCall::Bash(call)).await
+    pub async fn sdk_shell(&self, call: ShellCall) -> Result<Value, ApiError> {
+        self.actor_call(ActorCall::Shell(call)).await
     }
 
     /// Use the exact session actor from the host registry.
@@ -629,8 +629,8 @@ impl ShellActor {
         }))
     }
 
-    pub async fn bash(&self, call: BashCall) -> Result<Value, ApiError> {
-        self.0.request(ActorCall::Bash(call)).await
+    pub async fn shell(&self, call: ShellCall) -> Result<Value, ApiError> {
+        self.0.request(ActorCall::Shell(call)).await
     }
 
     pub async fn work(&self, call: WorkCall) -> Result<Value, ApiError> {
@@ -796,7 +796,7 @@ impl Drop for CancelOnDrop {
 fn unavailable() -> ApiError {
     ApiError::new(
         503,
-        "bash-unavailable",
+        "shell-unavailable",
         "The Bash session actor is not available.",
     )
 }

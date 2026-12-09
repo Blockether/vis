@@ -1,1 +1,1 @@
-Bash commands are off in this sandbox. `bash` is not bound, and you cannot use a live handle. `subprocess`, `os.system` and `os.popen` raise an error. Nothing here can start a process. Turn on 'Bash commands' in the settings dialog.
+Shell commands are off in this sandbox. `bash` is not bound, and you cannot use a live handle. `subprocess`, `os.system` and `os.popen` raise an error. Nothing here can start a process. Turn on 'Bash commands' in the settings dialog.

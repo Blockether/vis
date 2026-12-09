@@ -26,6 +26,7 @@
         "out_omitted_chars",
         "pid",
         "rss_bytes",
+        "shell",
         "stage",
         "started_at",
         "status",
@@ -145,6 +146,9 @@
             "null"
           ]
         },
+        "shell": {
+          "enum": ["bash", "pwsh"]
+        },
         "stage": {
           "type": "string",
           "enum": [
@@ -184,7 +188,7 @@
           "type": "boolean"
         },
         "op": {
-          "const": "bash"
+          "const": "shell"
         }
       }
     }

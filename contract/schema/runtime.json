@@ -996,7 +996,7 @@
           "description": "Keep the process id, name, snapshot, and token together.",
           "properties": {
             "id": {"type": "string", "minLength": 1},
-            "kind": {"const": "bash"},
+            "kind": {"const": "shell"},
             "name": {"type": "string"},
             "snapshot": {"$ref": "shell-result.json#/$defs/shell_result"},
             "token": {"type": "string", "minLength": 1},

@@ -4,7 +4,7 @@ use vis_core::{
     Body, Config, Gateway, Ports, Request,
     extensions::{Channel, Host, Keybinding, Reload},
     ports::Readiness,
-    services::{ApiFuture, Services},
+    services::{ApiFuture, Services, ShellHost, WorkCall},
     store::{Session, SessionFacts, Store, StoreFuture},
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
@@ -96,6 +96,10 @@ impl Host for Extensions {
 }
 
 fn setup() -> Gateway {
+    setup_with_shell(Services::default().shell)
+}
+
+fn setup_with_shell(shell: Rc<dyn ShellHost>) -> Gateway {
     Gateway::with_services(
         Config {
             token: "test-token".into(),
@@ -110,6 +114,7 @@ fn setup() -> Gateway {
         Services {
             store: Rc::new(Sessions),
             extensions: Rc::new(Extensions),
+            shell,
             ..Services::default()
         },
     )
@@ -251,7 +256,7 @@ fn lease_owns_manifest_and_result_and_disconnect_wakes_pending_call() {
 }
 
 #[test]
-fn invalid_bash_log_options_are_public() {
+fn legacy_bash_routes_use_the_shell_handler() {
     let g = setup();
     let a = lease(&g, "bash-owner");
     let path = format!("/v1/sessions/{SID}/bash/t1/log?start=0&max_pages=0");
@@ -264,6 +269,31 @@ fn invalid_bash_log_options_are_public() {
             "type":"invalid-request"
         }})
     );
+}
+
+#[test]
+fn legacy_shell_tasks_are_read_with_the_new_kind() {
+    struct LegacyTasks;
+    impl ShellHost for LegacyTasks {
+        fn work(&self, _: String, call: WorkCall) -> ApiFuture<'_, Value> {
+            let task = json!({"id":"t1", "kind":"bash"});
+            Box::pin(async move {
+                Ok(match call {
+                    WorkCall::Tasks => json!({"tasks":[task]}),
+                    WorkCall::Task { .. } => json!({"task":task}),
+                    _ => unreachable!(),
+                })
+            })
+        }
+    }
+
+    let g = setup_with_shell(Rc::new(LegacyTasks));
+    let lease = lease(&g, "shell-owner");
+    let path = format!("/v1/sessions/{SID}/tasks");
+    let list = call(&g, "GET", &path, &lease, Value::Null, 200);
+    assert_eq!(list["tasks"][0]["kind"], "shell");
+    let read = call(&g, "GET", &format!("{path}/t1"), &lease, Value::Null, 200);
+    assert_eq!(read["task"]["kind"], "shell");
 }
 
 #[test]

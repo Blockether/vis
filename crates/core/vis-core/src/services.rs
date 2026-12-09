@@ -337,7 +337,7 @@ pub trait SessionHost {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum BashCall {
+pub enum ShellCall {
     Start(Value),
     List,
     Read {
@@ -392,7 +392,7 @@ impl WorkCall {
 
 /// The host verifies the named SDK lease and session before dispatch. A
 /// gateway bearer token alone does not grant use of the SDK shell.
-/// An installed extension that asks for an SDK Bash process in its bound session.
+/// An installed extension that asks for an SDK Shell process in its bound session.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ExtensionShell {
     pub name: String,
@@ -404,17 +404,17 @@ pub struct ExtensionShell {
     pub scratch: String,
 }
 
-pub trait BashHost {
-    /// Run a Bash call for an installed extension under the session jail and its grants.
-    fn extension_bash<'a>(
+pub trait ShellHost {
+    /// Run a Shell call for an installed extension under the session jail and its grants.
+    fn extension_shell<'a>(
         &'a self,
         _session: String,
         _caller: ExtensionShell,
-        _call: BashCall,
+        _call: ShellCall,
     ) -> ApiFuture<'a, Value> {
         Box::pin(async {
-            let message = "The Bash jail is unavailable.";
-            Err(ApiError::new(503, "bash-unavailable", message).public(message))
+            let message = "The Shell jail is unavailable.";
+            Err(ApiError::new(503, "shell-unavailable", message).public(message))
         })
     }
 
@@ -423,11 +423,11 @@ pub trait BashHost {
         Box::pin(async move { call.offline() })
     }
 
-    fn bash<'a>(
+    fn shell<'a>(
         &'a self,
         _request: &'a Request,
         _session: String,
-        _call: BashCall,
+        _call: ShellCall,
     ) -> ApiFuture<'a, Value> {
         Box::pin(async {
             let message = "A live named SDK client lease is required";
@@ -824,7 +824,7 @@ pub struct Services {
     pub providers: Rc<dyn ProviderRoutes>,
     pub events: Rc<dyn Events>,
     pub sessions: Rc<dyn SessionHost>,
-    pub bash: Rc<dyn BashHost>,
+    pub shell: Rc<dyn ShellHost>,
     pub files: Rc<dyn FileHost>,
     pub turns: Rc<dyn crate::turns::Turns>,
     pub inference: Option<Rc<dyn Inference>>,
@@ -848,7 +848,7 @@ impl Default for Services {
         impl Routing for Offline {}
         impl ProviderRoutes for Offline {}
         impl SessionHost for Offline {}
-        impl BashHost for Offline {}
+        impl ShellHost for Offline {}
         impl FileHost for Offline {}
         impl crate::turns::Turns for Offline {}
         Self {
@@ -858,7 +858,7 @@ impl Default for Services {
             providers: Rc::new(Offline),
             events: Rc::new(vis_events::Hub::default()),
             sessions: Rc::new(Offline),
-            bash: Rc::new(Offline),
+            shell: Rc::new(Offline),
             files: Rc::new(Offline),
             turns: Rc::new(Offline),
             inference: None,

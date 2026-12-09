@@ -32,7 +32,7 @@ import json
 import time
 from concurrent.futures import wait
 
-from blockether.vis import Bash, View, ui
+from blockether.vis import Shell, View, ui
 
 TONES = {"": "running", "success": "ok", "skipped": "idle"}  # anything else is an error
 
@@ -40,7 +40,7 @@ TONES = {"": "running", "success": "ok", "skipped": "idle"}  # anything else is 
 def poll(run_id):
     if type(run_id) is not int or run_id <= 0:
         raise ValueError("Choose a positive integer run ID")
-    result = Bash(f"gh run view {run_id} --json jobs,status,conclusion,url", timeout=60).wait()
+    result = Shell(f"gh run view {run_id} --json jobs,status,conclusion,url", timeout=60).wait()
     if result.exit != 0:
         raise RuntimeError("Could not read the GitHub Actions run")
     return json.loads(result.out)

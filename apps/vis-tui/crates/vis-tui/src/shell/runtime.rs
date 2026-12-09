@@ -1614,8 +1614,8 @@ mod tests {
             "type": "session.detail", "session_id": "parent",
             "agents": [{"session_id":"child", "team_id":"turn", "status":"running"}],
             "tasks": [
-                {"id":"t1", "session_id":"parent", "state":"running", "kind":"bash", "detached":true},
-                {"id":"t2", "session_id":"parent", "state":"running", "kind":"bash", "started_at":900}
+                {"id":"t1", "session_id":"parent", "state":"running", "kind":"shell", "detached":true},
+                {"id":"t2", "session_id":"parent", "state":"running", "kind":"shell", "started_at":900}
             ]
         });
         app.reduce(Message::Gateway {
