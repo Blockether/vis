@@ -9,5 +9,4 @@
 - Two or more independent commands or tool calls -> run them at the same time.
 - Same code a second time -> a named helper with a one-line docstring.
 - Print only what you need. Uncertain write -> read back; do not write again.
-- Work in the project checkout, not in a copy or a temporary worktree. Secrets stay out of answers, logs and files.
 - Facts in a fold gist stay known.
