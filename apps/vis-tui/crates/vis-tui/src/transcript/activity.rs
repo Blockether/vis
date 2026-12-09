@@ -687,9 +687,8 @@ impl Activity<'_> {
         } else {
             title.into()
         };
-        // Success needs no mark: only a state that asks for attention draws one.
-        let state_mark =
-            ((is_bash(r) || tone == Tone::Cancelled) && tone != Tone::Ok).then(|| tone.mark());
+        // A command row draws no mark in any state. Elsewhere only a stop draws one.
+        let state_mark = (!is_bash(r) && tone == Tone::Cancelled).then(|| tone.mark());
         let lead = state_mark.map_or("", |(mark, _)| mark);
         let raw = format!(
             "{lead}{title}{mark}{}{}",

@@ -157,10 +157,9 @@ fn a_group_of_plain_reads_keeps_each_path() {
     }
 }
 
-// User report: a check mark beside every passed command was noise. A command that
-// failed, still runs or has no verdict keeps its mark.
+// User report: marks beside commands (passed, failed, running, no exit) were noise.
 #[test]
-fn a_passed_command_draws_no_mark() {
+fn a_command_draws_no_mark() {
     let input = gallery_fixture("activity-shell");
     let mut terminal = Terminal::new(TestBackend::new(100, 95)).unwrap();
     let theme = Theme::by_id("blockether-dark").unwrap();
@@ -179,8 +178,9 @@ fn a_passed_command_draws_no_mark() {
         .unwrap();
     let buffer = terminal.backend().buffer();
     let screen: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
-    assert!(!screen.contains('✓'), "a passed command drew a mark");
-    assert!(screen.contains('✗'), "a failed command lost its mark");
+    for mark in ['✓', '✗', '◌', '◉'] {
+        assert!(!screen.contains(mark), "a command drew {mark}");
+    }
 }
 
 // User report: a finished `rg` with no match (exit 1) still drew a grey mark.

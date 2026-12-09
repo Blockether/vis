@@ -1048,8 +1048,8 @@ function ActivityStep({
       {lead}
     </span>
   );
-  // A command row wears its mark too: its verdict is the exit code, not the row state.
-  const marked = rich || row.presenter === 'bash' || cancelled;
+  // A command row draws no mark in any state: the terminal box shows how it ended.
+  const marked = row.presenter !== 'bash' && (rich || cancelled);
   const label = marked ? (
     <span className="flex min-w-0 max-w-full items-center gap-2">
       <StepMark tone={tone} />
