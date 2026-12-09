@@ -261,7 +261,7 @@ providers:
 
 For Gemini Code Assist, `cloud_project` defaults to the account's project from Google.
 `access_key_id` and `access_key_secret` are an optional Alibaba Cloud AccessKey pair for `alibaba-coding-plan` and `alibaba-token-plan`.
-With both set, Vis reads the plan quota from the Model Studio console. Sign-in can save them.
+With both set, Vis reads the plan quota from the Model Studio console. See [Alibaba plan quota](#alibaba-plan-quota).
 Omit `api_key` for managed sign-in. Set model limits for context checks and output caps.
 
 | Older key | New key |
@@ -420,6 +420,33 @@ Copilot sets prices. Override the `X-Initiator` header in `llm_headers`.
 | First iteration of a turn | `X-Initiator: user` |
 | Tool continuations and internal calls such as titling | `X-Initiator: agent` |
 | Greetings and other trivial messages to Claude | Reasoning parameter omitted |
+
+### Alibaba plan quota
+
+`alibaba-coding-plan` and `alibaba-token-plan` run models with the API key. The key cannot read
+the plan quota. To see the 5-hour, weekly and monthly quota, link the Alibaba Cloud account that
+bought the plan. Without a link, the limits view says the quota is not available.
+
+```bash
+vis-agent providers auth alibaba-coding-plan --console    # browser sign-in
+vis-agent providers logout alibaba-coding-plan --console  # unlink; the API key stays
+```
+
+| Way | Where |
+| --- | --- |
+| Browser sign-in | Companion: **Connect cloud** on the provider. TUI: **Connect Alibaba Cloud Account** (`l`). CLI: `--console` as above. |
+| AccessKey pair | `access_key_id` and `access_key_secret` in the provider entry, or the two optional fields of the API key sign-in. |
+
+- The sign-in uses the `bailian-cli` client. The browser returns to `http://127.0.0.1:12345/oauth/callback`.
+  When port `12345` is busy, paste the last browser URL instead.
+- One sign-in serves both plans of a site. Vis keeps it in `alibaba-cloud-intl-auth.json` or
+  `alibaba-cloud-cn-auth.json` next to the other sign-ins, and uses it before an AccessKey pair.
+- The AccessKey must belong to the account that bought the plan, or to a RAM user that may use
+  Model Studio. A sign-in needs no AccessKey.
+- The site follows `base_url`: `coding-intl.dashscope.aliyuncs.com` and
+  `token-plan.ap-southeast-1.maas.aliyuncs.com` use the international site in `ap-southeast-1`;
+  `dashscope.aliyuncs.com` uses the China site in `cn-beijing`. Another host reads no quota.
+- Vis reads the quota at most once a minute.
 
 ### Evaluation runs
 

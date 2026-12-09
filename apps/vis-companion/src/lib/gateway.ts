@@ -43,6 +43,7 @@ import type {
   RequestKind,
   AttachmentLink,
   AuthFlow,
+  AuthPurpose,
   AuthVerdict,
   BandWindow,
   ModelPref,
@@ -3843,14 +3844,30 @@ export class GatewayClient {
    * Begin OAuth. Device and reachable browser callbacks finish through polling. A
    * `contextSessionId` signs in the provider of that session's project (#410).
    */
-  startProviderAuth(providerId: string, contextSessionId?: string): Promise<AuthFlow> {
+  startProviderAuth(
+    providerId: string,
+    contextSessionId?: string,
+    purpose?: AuthPurpose,
+  ): Promise<AuthFlow> {
     return this.request<AuthFlow>(
       'POST',
       withContextSession(
         `/v1/providers/${encodeURIComponent(providerId)}/auth/start`,
         contextSessionId,
       ),
+      purpose ? { purpose } : undefined,
     );
+  }
+
+  /** End the Alibaba Cloud sign-in that reads this plan's quota. The API key stays. */
+  async disconnectProviderConsole(providerId: string): Promise<AuthVerdict> {
+    const verdict = await this.request<AuthVerdict>(
+      'POST',
+      `/v1/providers/${encodeURIComponent(providerId)}/logout`,
+      { purpose: 'console' },
+    );
+    this.invalidateRouter();
+    return verdict;
   }
 
   async completeProviderAuth(

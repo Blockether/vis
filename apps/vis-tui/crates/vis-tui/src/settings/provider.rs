@@ -260,6 +260,9 @@ pub enum Verb {
     ClearFallback,
     Thinking,
     Authenticate,
+    /// Link or unlink the cloud account that reads the plan quota.
+    ConnectCloud,
+    DisconnectCloud,
     Status,
     ResetLimits,
     Remove,
@@ -312,6 +315,24 @@ pub fn actions(
             "Authenticate"
         };
         add(Authenticate, 'a', account, label);
+    }
+    // The gateway says `console` only for a plan whose quota a cloud sign-in can read.
+    match status["console"].as_str() {
+        Some("available") if authenticated => {
+            add(
+                ConnectCloud,
+                'l',
+                account,
+                "Connect Alibaba Cloud Account...",
+            );
+        }
+        Some("linked") => add(
+            DisconnectCloud,
+            'l',
+            account,
+            "Disconnect Alibaba Cloud Account",
+        ),
+        _ => {}
     }
     add(Status, 's', account, "Show Status + Limits");
     if authenticated && entry["id"] == "openai-codex" {
@@ -533,6 +554,33 @@ mod tests {
                 .map(|a| a.key)
                 .collect::<String>(),
             "dftsx"
+        );
+    }
+
+    #[test]
+    fn an_alibaba_plan_offers_the_cloud_account_only_when_the_gateway_says_so() {
+        let keys = |status: Value| {
+            let p = json!({"id":"alibaba-coding-plan","auth_kind":"api-key","status":status});
+            actions(&p, false, false, None)
+                .iter()
+                .map(|a| a.key)
+                .collect::<String>()
+        };
+        assert_eq!(keys(json!({"is_authenticated":true})), "dftasx");
+        assert_eq!(
+            keys(json!({"is_authenticated":true,"console":"available"})),
+            "dftalsx"
+        );
+        assert_eq!(
+            keys(json!({"is_authenticated":false,"console":"available"})),
+            "dftasx"
+        );
+        let p = json!({"id":"alibaba-coding-plan","auth_kind":"api-key","status":{"is_authenticated":true,"console":"linked"}});
+        let linked = actions(&p, false, false, None);
+        assert!(
+            linked
+                .iter()
+                .any(|a| a.id == Verb::DisconnectCloud && a.key == 'l')
         );
     }
 

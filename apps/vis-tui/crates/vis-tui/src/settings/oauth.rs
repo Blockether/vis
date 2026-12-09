@@ -273,6 +273,92 @@ impl Login<'_> {
     }
 }
 
+/// One more input of an api-key sign-in, such as an optional AccessKey ID.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthField {
+    pub id: String,
+    pub label: String,
+    pub is_secret: bool,
+    pub is_optional: bool,
+}
+
+/// The API key, then each field of the flow, asked one at a time.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeyPrompt {
+    /// The key once given. Until then the prompt asks for it.
+    pub key: Option<String>,
+    /// The fields still to ask, first one next.
+    pub fields: Vec<AuthField>,
+    /// The fields given so far, by id. A skipped optional field is left out.
+    pub values: Vec<(String, String)>,
+}
+
+/// What follows one answer to a [`KeyPrompt`].
+#[derive(Debug, PartialEq, Eq)]
+pub enum KeyStep {
+    Ask(KeyPrompt),
+    Done {
+        key: String,
+        fields: Vec<(String, String)>,
+    },
+    /// An empty key or required field: forget the sign-in.
+    Cancel,
+}
+
+impl KeyPrompt {
+    /// The fields that an api-key flow lists.
+    pub fn from_flow(flow: &Value) -> Self {
+        let fields = flow
+            .get("fields")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|field| {
+                Some(AuthField {
+                    id: field.get("id")?.as_str()?.to_owned(),
+                    label: field.get("label")?.as_str()?.to_owned(),
+                    is_secret: field.get("secret").and_then(Value::as_bool) != Some(false),
+                    is_optional: field.get("optional").and_then(Value::as_bool) == Some(true),
+                })
+            })
+            .collect();
+        Self {
+            key: None,
+            fields,
+            values: Vec::new(),
+        }
+    }
+
+    /// The field asked now: `None` while the prompt asks for the key.
+    pub fn current(&self) -> Option<&AuthField> {
+        self.key.as_ref().and(self.fields.first())
+    }
+
+    pub fn answer(mut self, text: &str) -> KeyStep {
+        let text = text.trim();
+        if self.key.is_none() {
+            if text.is_empty() {
+                return KeyStep::Cancel;
+            }
+            self.key = Some(text.to_owned());
+        } else if !self.fields.is_empty() {
+            let field = self.fields.remove(0);
+            if !text.is_empty() {
+                self.values.push((field.id, text.to_owned()));
+            } else if !field.is_optional {
+                return KeyStep::Cancel;
+            }
+        }
+        match (self.key, self.fields.is_empty()) {
+            (Some(key), true) => KeyStep::Done {
+                key,
+                fields: self.values,
+            },
+            (key, _) => KeyStep::Ask(Self { key, ..self }),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,5 +384,70 @@ mod tests {
                 "Waiting for sign-in. Esc cancels."
             ]
         );
+    }
+
+    #[test]
+    fn key_prompt_asks_the_key_then_each_field_and_skips_empty_optional_ones() {
+        let flow = json!({"kind":"api-key","fields":[
+            {"id":"access_key_id","label":"AccessKey ID","secret":false,"optional":true},
+            {"id":"access_key_secret","label":"AccessKey Secret","secret":true,"optional":true}
+        ]});
+        let prompt = KeyPrompt::from_flow(&flow);
+        assert_eq!(prompt.current(), None);
+        assert_eq!(KeyPrompt::from_flow(&flow).answer(" "), KeyStep::Cancel);
+        let KeyStep::Ask(prompt) = prompt.answer(" sk-1 ") else {
+            panic!("asks the AccessKey ID next");
+        };
+        assert_eq!(
+            prompt.current().map(|f| f.label.as_str()),
+            Some("AccessKey ID")
+        );
+        assert_eq!(prompt.current().map(|f| f.is_secret), Some(false));
+        let KeyStep::Ask(skipped) = prompt.clone().answer("") else {
+            panic!("asks the secret next");
+        };
+        assert_eq!(
+            skipped.answer(""),
+            KeyStep::Done {
+                key: "sk-1".into(),
+                fields: Vec::new()
+            }
+        );
+        let KeyStep::Ask(prompt) = prompt.answer("LTAI1") else {
+            panic!("asks the secret next");
+        };
+        assert_eq!(
+            prompt.answer("s3"),
+            KeyStep::Done {
+                key: "sk-1".into(),
+                fields: vec![
+                    ("access_key_id".into(), "LTAI1".into()),
+                    ("access_key_secret".into(), "s3".into())
+                ]
+            }
+        );
+        assert_eq!(
+            KeyPrompt::from_flow(&json!({"kind":"api-key"})).answer("sk"),
+            KeyStep::Done {
+                key: "sk".into(),
+                fields: Vec::new()
+            }
+        );
+    }
+
+    #[test]
+    fn the_alibaba_cloud_sign_in_listens_on_its_fixed_loopback_callback() {
+        let flow = json!({
+            "kind":"pkce","flow_id":"f","purpose":"console",
+            "url":"https://signin.alibabacloud.com/oauth2/v1/auth?client_id=4102369295402391842&response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A12345%2Foauth%2Fcallback&state=s1",
+            "redirect_uri":"http://127.0.0.1:12345/oauth/callback"
+        });
+        let target = CallbackTarget::from_flow(&flow).expect("loopback callback");
+        assert_eq!(target.port, 12_345);
+        assert_eq!(
+            target.redirect("GET", "127.0.0.1:12345", "/oauth/callback?code=c&state=s1"),
+            Some("http://127.0.0.1:12345/oauth/callback?code=c&state=s1".into())
+        );
+        assert!(!Flow::new(flow).expect("flow").needs_manual_redirect());
     }
 }

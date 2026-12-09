@@ -217,7 +217,7 @@ fn post(url: String, kind: &str, body: Vec<u8>) -> HttpRequest {
     }
 }
 
-fn post_form(url: String, fields: &[(&str, &str)]) -> HttpRequest {
+pub(crate) fn post_form(url: String, fields: &[(&str, &str)]) -> HttpRequest {
     post(
         url,
         "application/x-www-form-urlencoded",
@@ -276,6 +276,22 @@ impl Pkce {
 
     pub fn state(&self) -> &str {
         &self.state
+    }
+
+    pub(crate) fn verifier(&self) -> &str {
+        &self.verifier
+    }
+
+    /// The S256 challenge of the verifier.
+    pub(crate) fn challenge(&self) -> String {
+        URL_SAFE_NO_PAD.encode(Sha256::digest(self.verifier.as_bytes()))
+    }
+
+    /// Whether a returned state fits this flow. A manual code may omit it.
+    pub(crate) fn accepts_state(&self, returned: Option<&str>, manual: bool) -> bool {
+        returned
+            .filter(|s| !s.trim().is_empty())
+            .map_or(manual && !self.app_callback, |state| state == self.state)
     }
 
     /// Only use this for a client registered with the Vis app callback URI.

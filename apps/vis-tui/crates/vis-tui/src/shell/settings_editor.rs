@@ -29,6 +29,7 @@ pub(super) enum Intent {
         owner: Owner,
         flow_id: String,
         redirect: bool,
+        prompt: settings::oauth::KeyPrompt,
     },
     McpForm(Row, Box<settings::mcp::Form>),
     McpField(Row, Box<settings::mcp::Form>, settings::mcp::Field),
@@ -252,15 +253,24 @@ impl Runtime {
                 flow_id,
                 redirect,
                 hint,
+                prompt,
             } => {
-                let label = if redirect { "Redirect URL" } else { "API key" };
-                let mut field = TextInput::new(label, String::new());
-                field.mask = (!redirect).then_some('•');
-                let title = if hint.is_empty() {
-                    label.to_owned()
-                } else {
-                    hint
+                let (label, mask, title) = match prompt.current() {
+                    Some(extra) => (
+                        extra.label.clone(),
+                        extra.is_secret,
+                        if extra.is_optional {
+                            format!("{} (optional, Enter skips)", extra.label)
+                        } else {
+                            extra.label.clone()
+                        },
+                    ),
+                    None if redirect => ("Redirect URL".into(), false, hint),
+                    None => ("API key".into(), true, hint),
                 };
+                let mut field = TextInput::new(&label, String::new());
+                field.mask = mask.then_some('•');
+                let title = if title.is_empty() { label } else { title };
                 (
                     title,
                     Dialog::Input(field),
@@ -268,6 +278,7 @@ impl Runtime {
                         owner,
                         flow_id,
                         redirect,
+                        prompt,
                     }),
                 )
             }
@@ -481,32 +492,61 @@ impl Runtime {
                     owner,
                     flow_id,
                     redirect,
+                    prompt,
                 }),
                 result,
             ) => {
+                use settings::oauth::KeyStep;
                 let target = self.settings.target.clone();
                 let text = match result {
-                    DialogResult::Text(text) if !text.trim().is_empty() => text.trim().to_owned(),
-                    // Tell the gateway to forget a sign-in that the user left.
-                    _ => {
+                    DialogResult::Text(text) => text,
+                    _ => String::new(),
+                };
+                let step = if redirect {
+                    let url = text.trim();
+                    if url.is_empty() {
+                        KeyStep::Cancel
+                    } else {
+                        KeyStep::Done {
+                            key: url.to_owned(),
+                            fields: Vec::new(),
+                        }
+                    }
+                } else {
+                    prompt.answer(&text)
+                };
+                let op = match step {
+                    KeyStep::Ask(prompt) => {
+                        self.settings_editor(Editor::AuthInput {
+                            owner,
+                            flow_id,
+                            redirect,
+                            hint: String::new(),
+                            prompt,
+                        });
                         return Input {
-                            requests: vec![Feature::Settings(
-                                Effect::Auth {
-                                    target,
-                                    owner,
-                                    op: AuthOp::Cancel { flow_id },
-                                },
-                                self.settings.session.clone(),
-                            )],
+                            repaint: true,
                             ..Input::default()
                         };
                     }
+                    // Tell the gateway to forget a sign-in that the user left.
+                    KeyStep::Cancel => AuthOp::Cancel { flow_id },
+                    KeyStep::Done { key, .. } if redirect => AuthOp::Redirect { flow_id, url: key },
+                    KeyStep::Done { key, fields } => AuthOp::Key {
+                        flow_id,
+                        key,
+                        fields,
+                    },
                 };
-                let op = if redirect {
-                    AuthOp::Redirect { flow_id, url: text }
-                } else {
-                    AuthOp::Key { flow_id, key: text }
-                };
+                if let AuthOp::Cancel { .. } = op {
+                    return Input {
+                        requests: vec![Feature::Settings(
+                            Effect::Auth { target, owner, op },
+                            self.settings.session.clone(),
+                        )],
+                        ..Input::default()
+                    };
+                }
                 SettingsMsg::Run(Box::new(Effect::Auth { target, owner, op }))
             }
             (Some(Intent::McpForm(row, form)), DialogResult::Item(item)) => {

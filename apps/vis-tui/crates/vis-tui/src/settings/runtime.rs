@@ -295,13 +295,23 @@ async fn auth(
     let who = auth_owner(&owner);
     let label = owner_label(&owner).to_owned();
     let step = match &op {
-        AuthOp::Start => AuthStep::Start {
+        AuthOp::Start | AuthOp::Console => AuthStep::Start {
             session: session.as_deref(),
+            purpose: (op == AuthOp::Console).then_some("console"),
         },
-        AuthOp::Logout => AuthStep::Logout {
+        AuthOp::Logout | AuthOp::ConsoleLogout => AuthStep::Logout {
             session: session.as_deref(),
+            purpose: (op == AuthOp::ConsoleLogout).then_some("console"),
         },
-        AuthOp::Key { flow_id, key } => AuthStep::ApiKey { flow_id, key },
+        AuthOp::Key {
+            flow_id,
+            key,
+            fields,
+        } => AuthStep::ApiKey {
+            flow_id,
+            key,
+            fields,
+        },
         AuthOp::Redirect { flow_id, url } => AuthStep::Redirect { flow_id, url },
         AuthOp::Cancel { flow_id } => AuthStep::Cancel { flow_id },
     };
@@ -312,6 +322,10 @@ async fn auth(
             inventory: Box::new(load_inventory(client, target, session).await),
             editor: message(label, "Signed out."),
         }),
+        AuthOp::ConsoleLogout => Ok(Reply::Done {
+            inventory: Box::new(load_inventory(client, target, session).await),
+            editor: message(label, "Disconnected the Alibaba Cloud account."),
+        }),
         AuthOp::Key { .. } | AuthOp::Redirect { .. } => {
             if answer["status"] != "ok" {
                 return Ok(Reply::Editor(message(label, refusal(&answer))));
@@ -321,7 +335,7 @@ async fn auth(
                 editor: message(label, "Signed in."),
             })
         }
-        AuthOp::Start => {
+        AuthOp::Start | AuthOp::Console => {
             let Some(flow) = oauth::Flow::new(answer.clone()) else {
                 return Ok(Reply::Editor(message(
                     label,
@@ -340,6 +354,7 @@ async fn auth(
                     flow_id,
                     redirect: false,
                     hint,
+                    prompt: oauth::KeyPrompt::from_flow(&answer),
                 })));
             }
             if flow.needs_manual_redirect() {
@@ -349,6 +364,7 @@ async fn auth(
                     flow_id,
                     redirect: true,
                     hint: format!("Open {url}, sign in, then paste the last URL here."),
+                    prompt: oauth::KeyPrompt::default(),
                 })));
             }
             Ok(Reply::Editor(Box::new(Editor::Login {

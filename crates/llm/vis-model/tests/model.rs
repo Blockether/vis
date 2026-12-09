@@ -696,15 +696,18 @@ async fn native_routes_validate_with_the_same_fleet_and_credential_state() {
     ));
 }
 
-#[tokio::test]
-async fn alibaba_access_key_reads_the_plan_quota_from_the_console() {
+/// A fake HTTP port: `answer` gives each reply, and the requests are kept.
+mod fake {
+    use serde_json::Value;
     use std::{
+        cell::RefCell,
         collections::BTreeMap,
         pin::Pin,
         task::{Context, Poll},
     };
-    use vis_model::native::native_providers_with_http;
-    use vis_providers::ports::{Abort, ByteStream, HttpPort, HttpRequest, HttpResponse, PortError};
+    use vis_providers::ports::{
+        Abort, ByteStream, HttpPort, HttpRequest, HttpResponse, LocalFuture, PortError,
+    };
 
     struct Bytes(Option<Vec<u8>>);
     impl ByteStream for Bytes {
@@ -719,22 +722,22 @@ async fn alibaba_access_key_reads_the_plan_quota_from_the_console() {
     impl Abort for Close {
         fn abort(&self) {}
     }
-    #[derive(Default)]
-    struct Console(RefCell<Vec<HttpRequest>>);
-    impl HttpPort for Console {
+    pub struct Http<F> {
+        pub seen: RefCell<Vec<HttpRequest>>,
+        answer: F,
+    }
+    impl<F: Fn(&HttpRequest) -> (u16, Value)> Http<F> {
+        pub fn new(answer: F) -> Self {
+            Self {
+                seen: RefCell::default(),
+                answer,
+            }
+        }
+    }
+    impl<F: Fn(&HttpRequest) -> (u16, Value)> HttpPort for Http<F> {
         fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
-            let fixture: Value = serde_json::from_str(include_str!(
-                "../../../../contract/fixtures/alibaba-console.json"
-            ))
-            .unwrap();
-            let (status, reply) = if request.url.contains("/generateAccessToken") {
-                (200, json!({"cliAccessToken":"opaque-token"}))
-            } else if request.url.contains("/cli/api.json") {
-                (200, fixture["usage"][0]["reply"].clone())
-            } else {
-                (404, json!({}))
-            };
-            self.0.borrow_mut().push(request);
+            let (status, reply) = (self.answer)(&request);
+            self.seen.borrow_mut().push(request);
             Box::pin(async move {
                 Ok(HttpResponse {
                     status,
@@ -745,11 +748,31 @@ async fn alibaba_access_key_reads_the_plan_quota_from_the_console() {
             })
         }
     }
+}
+
+fn alibaba_fixture() -> Value {
+    serde_json::from_str(include_str!("../../../../contract/fixtures/alibaba-console.json")).unwrap()
+}
+
+#[tokio::test]
+async fn alibaba_access_key_reads_the_plan_quota_from_the_console() {
+    use vis_model::native::native_providers_with_http;
+    let fixture = alibaba_fixture();
+    let usage = fixture["usage"][0]["reply"].clone();
+    let console = move |request: &vis_providers::ports::HttpRequest| {
+        if request.url.contains("/generateAccessToken") {
+            (200, json!({"cliAccessToken":"opaque-token"}))
+        } else if request.url.contains("/cli/api.json") {
+            (200, usage.clone())
+        } else {
+            (404, json!({}))
+        }
+    };
 
     let home = tempfile::tempdir().unwrap();
     let id = "alibaba-coding-plan";
     let changes = Rc::new(Changes::default());
-    let http = Rc::new(Console::default());
+    let http = Rc::new(fake::Http::new(console));
     let mut options = NativeOptions::new(home.path().to_owned());
     options.hooks = changes.clone();
     let hub = native_providers_with_http(
@@ -819,7 +842,7 @@ async fn alibaba_access_key_reads_the_plan_quota_from_the_console() {
         ]
     );
     {
-        let seen = http.0.borrow();
+        let seen = http.seen.borrow();
         let token = seen
             .iter()
             .position(|r| r.url.contains("/generateAccessToken"))
@@ -875,6 +898,170 @@ async fn alibaba_access_key_reads_the_plan_quota_from_the_console() {
             ("access_key_secret", false),
         ]
     );
+}
+
+/// One Alibaba plan, alone in a fleet, over the fake HTTP port `http`.
+fn alibaba_hub<H: vis_providers::ports::HttpPort + 'static>(
+    home: &std::path::Path,
+    id: &str,
+    http: Rc<H>,
+) -> vis_model::native::NativeProviders {
+    let mut options = NativeOptions::new(home.to_owned());
+    // No loopback listener: the person pastes the final browser URL.
+    options.bind_callback = Rc::new(|_| Box::pin(async { None }));
+    vis_model::native::native_providers_with_http(
+        ProviderConfig {
+            providers: vec![ConfiguredProvider {
+                id: id.into(),
+                ..ConfiguredProvider::default()
+            }],
+            suppressed: PRESETS
+                .iter()
+                .filter(|p| p.id != id)
+                .map(|p| p.id.into())
+                .collect(),
+            ..ProviderConfig::default()
+        },
+        options,
+        http,
+    )
+}
+
+#[tokio::test]
+async fn alibaba_cloud_sign_in_reads_the_plan_quota_without_an_access_key() {
+    let fixture = alibaba_fixture();
+    let grant = fixture["oauth"]["tokens"][0]["reply"].clone();
+    let mut sts = fixture["oauth"]["exchanges"][0]["reply"].clone();
+    sts["Expiration"] = json!("2099-01-01T00:00:00Z");
+    let usage = fixture["usage"][0]["reply"].clone();
+    let http = Rc::new(fake::Http::new(move |request| {
+        let url = request.url.as_str();
+        if url == "https://oauth.alibabacloud.com/v1/token" {
+            (200, grant.clone())
+        } else if url == "https://oauth.alibabacloud.com/v1/exchange" {
+            (200, sts.clone())
+        } else if url == "https://oauth.alibabacloud.com/v1/revoke" {
+            (200, json!({}))
+        } else if url.contains("/generateAccessToken") {
+            (200, json!({"cliAccessToken":"opaque-token"}))
+        } else if url.contains("/cli/api.json") {
+            (200, usage.clone())
+        } else {
+            (404, json!({}))
+        }
+    }));
+    let home = tempfile::tempdir().unwrap();
+    let id = "alibaba-coding-plan";
+    let hub = alibaba_hub(home.path(), id, http.clone());
+    let routes = &hub.routes;
+    let call = |op, input: Value| routes.provider(op, Some(id.into()), None, input);
+
+    let status = call(ProviderOp::Status, Value::Null).await.unwrap();
+    assert_eq!(status["status"]["console"], "available");
+    assert!(call(ProviderOp::AuthStart, json!({"purpose":"other"})).await.is_err());
+    let start = call(ProviderOp::AuthStart, json!({"purpose":"console"}))
+        .await
+        .unwrap();
+    assert_schema("gateway", "provider_auth", &start);
+    assert_eq!(start["kind"], "pkce");
+    assert_eq!(start["purpose"], "console");
+    assert_eq!(start["callback_mode"], "manual");
+    assert_eq!(start["redirect_uri"], "http://127.0.0.1:12345/oauth/callback");
+    let url = start["url"].as_str().unwrap();
+    assert!(url.starts_with("https://signin.alibabacloud.com/oauth2/v1/auth?"));
+    let state = url
+        .split(['?', '&'])
+        .find_map(|pair| pair.strip_prefix("state="))
+        .unwrap();
+    let wrong = format!("http://127.0.0.1:12345/oauth/callback?code=c-1&state={state}x");
+    assert!(
+        call(ProviderOp::AuthComplete, json!({"flow_id":start["flow_id"],"input":wrong}))
+            .await
+            .is_err()
+    );
+    let back = format!("http://127.0.0.1:12345/oauth/callback?code=c-1&state={state}");
+    call(ProviderOp::AuthComplete, json!({"flow_id":start["flow_id"],"input":back}))
+        .await
+        .unwrap();
+    assert!(home.path().join("alibaba-cloud-intl-auth.json").exists());
+    let status = call(ProviderOp::Status, Value::Null).await.unwrap();
+    assert_eq!(status["status"]["console"], "linked");
+
+    let limits = call(ProviderOp::Limits, Value::Null).await.unwrap();
+    assert_schema("gateway", "provider_limits", &limits);
+    assert_eq!(limits["report"]["status"], "ok");
+    assert_eq!(
+        limits["report"]["dynamic"]["limits"].as_array().unwrap().len(),
+        3
+    );
+    {
+        let seen = http.seen.borrow();
+        let code = &seen[0];
+        assert_eq!(code.url, "https://oauth.alibabacloud.com/v1/token");
+        let body = String::from_utf8_lossy(&code.body);
+        assert!(body.contains("grant_type=authorization_code") && body.contains("code=c-1"));
+        let exchange = seen
+            .iter()
+            .find(|r| r.url.ends_with("/v1/exchange"))
+            .unwrap();
+        assert_eq!(exchange.headers["authorization"], "Bearer at-1");
+        let token = seen
+            .iter()
+            .find(|r| r.url.contains("/generateAccessToken"))
+            .unwrap();
+        assert!(token.headers["authorization"].starts_with("ACS3-HMAC-SHA256 Credential=STS.test-id,"));
+        assert_eq!(token.headers["x-acs-security-token"], "sts-token-0001");
+    }
+
+    let out = call(ProviderOp::Logout, json!({"purpose":"console"}))
+        .await
+        .unwrap();
+    assert_eq!(out["status"], "logged-out");
+    assert!(!home.path().join("alibaba-cloud-intl-auth.json").exists());
+    let revoke = http
+        .seen
+        .borrow()
+        .iter()
+        .any(|r| r.url.ends_with("/v1/revoke") && String::from_utf8_lossy(&r.body).contains("token=rt-1"));
+    assert!(revoke);
+    let status = call(ProviderOp::Status, Value::Null).await.unwrap();
+    assert_eq!(status["status"]["console"], "available");
+}
+
+#[tokio::test]
+async fn a_revoked_alibaba_cloud_sign_in_asks_to_connect_again() {
+    let refused = alibaba_fixture()["oauth"]["tokens"][3]["reply"].clone();
+    let http = Rc::new(fake::Http::new(move |request| {
+        if request.url.ends_with("/v1/token") {
+            (400, refused.clone())
+        } else {
+            (404, json!({}))
+        }
+    }));
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join("alibaba-cloud-intl-auth.json");
+    // An access token that ended long ago: the read must refresh it first.
+    fs::write(
+        &file,
+        json!({"access_token":"at-old","refresh_token":"rt-1","expires_at_ms":1}).to_string(),
+    )
+    .unwrap();
+    let id = "alibaba-token-plan";
+    let hub = alibaba_hub(home.path(), id, http.clone());
+    let limits = hub
+        .routes
+        .provider(ProviderOp::Limits, Some(id.into()), None, Value::Null)
+        .await
+        .unwrap();
+    assert_eq!(limits["report"]["status"], "unauthenticated");
+    assert!(
+        limits["report"]["dynamic"]["note"]
+            .as_str()
+            .unwrap()
+            .starts_with("Connect the Alibaba Cloud account again")
+    );
+    assert!(!file.exists());
+    assert!(!http.seen.borrow().iter().any(|r| r.url.ends_with("/v1/exchange")));
 }
 
 #[tokio::test]

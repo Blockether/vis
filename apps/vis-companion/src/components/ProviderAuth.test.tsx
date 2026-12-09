@@ -369,6 +369,33 @@ describe('ProviderRows', () => {
     },
   );
 
+  it.each([
+    ['available', 'Connect the Alibaba Cloud account'],
+    ['linked', 'Disconnect the Alibaba Cloud account'],
+  ] as const)('offers the Alibaba Cloud sign-in of a %s console', (cloud, name) => {
+    const row = signedIn({
+      id: 'alibaba-coding-plan',
+      auth_kind: 'api-key',
+      status: { is_authenticated: true, auth_state: 'verified', console: cloud },
+    });
+    const signIn = vi.fn(async () => {});
+    const disconnectConsole = vi.fn(async () => {});
+    render(<ProviderRows auth={state({ providers: [row], signIn, disconnectConsole })} />);
+    fireEvent.click(screen.getByRole('button', { name }));
+    if (cloud === 'linked') {
+      expect(disconnectConsole).toHaveBeenCalledExactlyOnceWith(row);
+      expect(signIn).not.toHaveBeenCalled();
+    } else {
+      expect(signIn).toHaveBeenCalledExactlyOnceWith(row, 'console');
+      expect(disconnectConsole).not.toHaveBeenCalled();
+    }
+  });
+
+  it('offers no Alibaba Cloud sign-in without a console', () => {
+    render(<ProviderRows auth={state({ providers: [signedIn({ auth_kind: 'api-key' })] })} />);
+    expect(screen.queryByRole('button', { name: /Alibaba Cloud/ })).toBeNull();
+  });
+
   it.each(['api-key', 'none', 'command'] as const)(
     'does not offer OAuth reconnection for %s credentials',
     (auth_kind) => {

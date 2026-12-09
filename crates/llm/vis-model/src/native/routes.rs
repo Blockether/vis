@@ -18,7 +18,7 @@ use vis_core::{
     store::{ModelPin, SessionFacts},
 };
 use vis_providers::{
-    alibaba_console::{self, Answer, ConsoleToken},
+    alibaba_console::{self, AccessKey, ConsoleToken},
     catalog::{self, Model},
     limits::{self, empty_report, present_report},
     ports::{ClockPort, HttpPort, HttpRequest},
@@ -26,6 +26,7 @@ use vis_providers::{
     router::{self, Pick},
 };
 
+mod alibaba;
 pub(crate) mod context;
 pub(crate) use context::bound_provider;
 mod flows;
@@ -48,6 +49,10 @@ pub(crate) struct Routes {
     catalog_at: RefCell<BTreeMap<String, u64>>,
     /// Alibaba console tokens by provider, with the AccessKey ID that minted each.
     console: RefCell<BTreeMap<String, (String, ConsoleToken)>>,
+    /// STS keys of the Alibaba Cloud sign-in, by whether the site is international.
+    sts: RefCell<BTreeMap<bool, (AccessKey, i64)>>,
+    /// One sign-in refresh at a time: a refresh token is used once.
+    console_gate: tokio::sync::Mutex<()>,
     openrouter: openrouter::Cache,
 }
 
@@ -101,6 +106,8 @@ impl Routes {
             fetches: RefCell::default(),
             catalog_at: RefCell::default(),
             console: RefCell::default(),
+            sts: RefCell::default(),
+            console_gate: tokio::sync::Mutex::new(()),
             openrouter,
         });
         routes.load_openrouter();
@@ -213,6 +220,7 @@ impl Routes {
             }),
             Err(_) => unknown_status(),
         };
+        let status = self.with_console(def, status);
         self.cache_status(def, status)
     }
     async fn models(&self, def: &Definition, all: bool) -> Value {
@@ -309,9 +317,9 @@ impl Routes {
         };
         let wall = self.time.wall_ms();
         let preset = def.preset_or_custom();
-        let report = if let Some((site, pair)) = self.console_access(def, preset.base_url) {
+        let report = if let Some((site, access)) = self.console_access(def, preset.base_url) {
             ttl = alibaba_console::LIMITS_FRESH_MS;
-            self.console_usage(&def.id, site, pair, budget).await
+            self.console_usage(&def.id, site, &access, budget).await
         } else if let Ok(resolved) = self.credentials.resolve(&def.id, None).await {
             let facts = def.facts(preset.style, &resolved);
             // Fixed vendor quota endpoints must never receive an override's credential.
@@ -355,89 +363,6 @@ impl Routes {
             self.time.monotonic_ms(),
             last_good,
         )
-    }
-    /// The console site and AccessKey pair of an Alibaba plan. The console region
-    /// follows the inference host. Another host gets no AccessKey.
-    fn console_access(
-        &self,
-        def: &Definition,
-        preset_url: &str,
-    ) -> Option<(alibaba_console::Site, (String, String))> {
-        if !matches!(
-            def.id.as_str(),
-            "alibaba-coding-plan" | "alibaba-token-plan"
-        ) {
-            return None;
-        }
-        alibaba_console::site(def.base_url.as_deref().unwrap_or(preset_url))
-            .zip(self.credentials.access_key(&def.id))
-    }
-    /// Read an Alibaba plan quota from the Model Studio console with an AccessKey
-    /// pair. The token is kept until it expires; a signed-out token is minted again once.
-    async fn console_usage(
-        &self,
-        id: &str,
-        site: alibaba_console::Site,
-        (key_id, secret): (String, String),
-        budget: u64,
-    ) -> Value {
-        let wall = self.time.wall_ms();
-        let timeout = alibaba_console::TIMEOUT_MS.min(budget);
-        for _ in 0..2 {
-            let (token, was_cached) = match self
-                .console_token(id, site, (&key_id, &secret), wall, timeout)
-                .await
-            {
-                Ok(minted) => minted,
-                Err(report) => return report,
-            };
-            let Some(request) = alibaba_console::usage_request(id, site, &token) else {
-                return empty_report(id, "unsupported", wall);
-            };
-            let Ok((code, body)) = self.exchange(request, timeout).await else {
-                return empty_report(id, "error", wall);
-            };
-            let answer = alibaba_console::parse_usage(id, code, &body);
-            if answer == Answer::SignedOut {
-                self.console.borrow_mut().remove(id);
-            }
-            if answer == Answer::SignedOut && was_cached {
-                continue;
-            }
-            return limits::console_report(id, answer, wall);
-        }
-        limits::console_report(id, Answer::SignedOut, wall)
-    }
-    /// The cached console token of `id`, or a new one, with whether it was cached.
-    async fn console_token(
-        &self,
-        id: &str,
-        site: alibaba_console::Site,
-        (key_id, secret): (&str, &str),
-        wall: i64,
-        timeout: u64,
-    ) -> Result<(String, bool), Value> {
-        let cached = self
-            .console
-            .borrow()
-            .get(id)
-            .filter(|(minted_by, token)| minted_by == key_id && wall < token.expires_at_ms)
-            .map(|(_, token)| token.token.clone());
-        if let Some(token) = cached {
-            return Ok((token, true));
-        }
-        let nonce = random_tag().map_err(|_| empty_report(id, "error", wall))?;
-        let request = alibaba_console::token_request(site, key_id, secret, wall, &nonce);
-        let (code, body) = self
-            .exchange(request, timeout)
-            .await
-            .map_err(|_| empty_report(id, "error", wall))?;
-        let token = alibaba_console::parse_token(code, &body, wall)
-            .ok_or_else(|| limits::console_report(id, Answer::Rejected(code), wall))?;
-        self.console
-            .borrow_mut()
-            .insert(id.into(), (key_id.into(), token.clone()));
-        Ok((token.token, false))
     }
     /// Forget a provider's usage report and any fetch still in flight for it.
     fn forget_usage(&self, id: &str) {
@@ -781,11 +706,11 @@ impl ProviderRoutes for Routes {
                 }
                 ProviderOp::Add => self.add(&input).await,
                 ProviderOp::Remove => self.remove(id).await,
-                ProviderOp::AuthStart => self.start(id).await,
+                ProviderOp::AuthStart => self.start(id, &input).await,
                 ProviderOp::AuthComplete => self.complete_manual(&input).await,
                 ProviderOp::AuthPoll => self.poll(&input),
                 ProviderOp::AuthCancel => Ok(self.cancel(&input)),
-                ProviderOp::Logout => self.logout(id).await,
+                ProviderOp::Logout => self.logout(id, &input).await,
                 ProviderOp::Limits => {
                     Ok(json!({"report":self.usage(&self.definition(id),30_000).await}))
                 }

@@ -243,6 +243,18 @@ fn fleet_routes_dispatch_and_write_contract_values() {
             json!({"flow_id":"f","api_key":"sample","access_key_id":"id","access_key_secret":"secret"}),
             "provider_auth",
         ),
+        (
+            "POST",
+            "/v1/providers/p/auth/start",
+            json!({"purpose":"console"}),
+            "provider_auth",
+        ),
+        (
+            "POST",
+            "/v1/providers/p/logout",
+            json!({"purpose":"console"}),
+            "provider_auth",
+        ),
     ] {
         success(&g, request(method, path, body), schema);
     }
@@ -270,6 +282,12 @@ fn fleet_routes_dispatch_and_write_contract_values() {
             json!({"flow_id":"f","input":"sample","access_key_id":"id","access_key_secret":"secret"})
         )
     );
+    // Without a purpose the body stays empty; the console sign-in names it.
+    assert_eq!(calls[3], (ProviderOp::AuthStart, Value::Null));
+    assert_eq!(calls[8], (ProviderOp::Logout, Value::Null));
+    for (call, op) in [(15, ProviderOp::AuthStart), (16, ProviderOp::Logout)] {
+        assert_eq!(calls[call], (op, json!({"purpose":"console"})));
+    }
 }
 
 #[test]

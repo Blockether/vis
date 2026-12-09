@@ -83,12 +83,31 @@ pub enum AuthOwner<'a> {
 
 #[derive(Clone, Copy)]
 pub enum AuthStep<'a> {
-    Start { session: Option<&'a str> },
-    Poll { flow_id: &'a str },
-    Redirect { flow_id: &'a str, url: &'a str },
-    ApiKey { flow_id: &'a str, key: &'a str },
-    Cancel { flow_id: &'a str },
-    Logout { session: Option<&'a str> },
+    /// `purpose` picks a second sign-in of the provider, such as `console`.
+    Start {
+        session: Option<&'a str>,
+        purpose: Option<&'a str>,
+    },
+    Poll {
+        flow_id: &'a str,
+    },
+    Redirect {
+        flow_id: &'a str,
+        url: &'a str,
+    },
+    /// `fields` are the extra inputs that the flow listed, by their id.
+    ApiKey {
+        flow_id: &'a str,
+        key: &'a str,
+        fields: &'a [(String, String)],
+    },
+    Cancel {
+        flow_id: &'a str,
+    },
+    Logout {
+        session: Option<&'a str>,
+        purpose: Option<&'a str>,
+    },
 }
 
 pub enum McpChange<'a> {
@@ -481,10 +500,20 @@ impl Client {
             }
         };
         let (suffix, body, session) = match step {
-            AuthStep::Start { session } => {
-                ("auth/start", scope.map(|s| s.body(json!({}))), session)
-            }
-            AuthStep::Logout { session } => ("logout", scope.map(|s| s.body(json!({}))), session),
+            AuthStep::Start { session, purpose } => (
+                "auth/start",
+                scope
+                    .map(|s| s.body(json!({})))
+                    .or_else(|| purpose.map(|p| json!({"purpose":p}))),
+                session,
+            ),
+            AuthStep::Logout { session, purpose } => (
+                "logout",
+                scope
+                    .map(|s| s.body(json!({})))
+                    .or_else(|| purpose.map(|p| json!({"purpose":p}))),
+                session,
+            ),
             AuthStep::Poll { flow_id } => ("auth/poll", Some(json!({"flow_id":flow_id})), None),
             AuthStep::Cancel { flow_id } => ("auth/cancel", Some(json!({"flow_id":flow_id})), None),
             AuthStep::Redirect { flow_id, url } => (
@@ -496,11 +525,19 @@ impl Client {
                 }),
                 None,
             ),
-            AuthStep::ApiKey { flow_id, key } => (
-                "auth/complete",
-                Some(json!({"flow_id":flow_id,"api_key":key})),
-                None,
-            ),
+            AuthStep::ApiKey {
+                flow_id,
+                key,
+                fields,
+            } => {
+                let mut body = serde_json::Map::new();
+                for (id, value) in fields {
+                    body.insert(id.clone(), json!(value));
+                }
+                body.insert("flow_id".into(), json!(flow_id));
+                body.insert("api_key".into(), json!(key));
+                ("auth/complete", Some(Value::Object(body)), None)
+            }
         };
         let suffix = if suffix == "logout" && scope.is_some() {
             "auth/logout"

@@ -258,5 +258,158 @@
       "answer": "failed",
       "code": null
     }
-  ]
+  ],
+  "oauth": {
+    "description": "Alibaba Cloud sign-in replies, as bailian-cli 2.21.0 reads them. now_ms is 2026-12-09T10:20:30.456Z.",
+    "signatures": [
+      {
+        "name": "AccessKey pair",
+        "site": "https://coding-intl.dashscope.aliyuncs.com/v1",
+        "id": "LTAI-test-id",
+        "secret": "test-secret",
+        "security_token": null,
+        "now_ms": 1796811630456,
+        "nonce": "nonce-0001",
+        "authorization": "ACS3-HMAC-SHA256 Credential=LTAI-test-id,SignedHeaders=content-type;host;x-acs-action;x-acs-content-sha256;x-acs-date;x-acs-signature-nonce;x-acs-version,Signature=3c1d580cc26b5c7fd18fa3f4ce8360f99130029e39706b74d7eccdc39db2fc13"
+      },
+      {
+        "name": "STS key from the sign-in",
+        "site": "https://coding-intl.dashscope.aliyuncs.com/v1",
+        "id": "STS.test-id",
+        "secret": "test-secret",
+        "security_token": "sts-token-0001",
+        "now_ms": 1796811630456,
+        "nonce": "nonce-0001",
+        "authorization": "ACS3-HMAC-SHA256 Credential=STS.test-id,SignedHeaders=content-type;host;x-acs-action;x-acs-content-sha256;x-acs-date;x-acs-security-token;x-acs-signature-nonce;x-acs-version,Signature=4e1d3b35d6033d130304e66bbabd639c10467a1e2f228d9c29c18a49718e174d"
+      }
+    ],
+    "tokens": [
+      {
+        "name": "code grant",
+        "status": 200,
+        "previous": null,
+        "now_ms": 1796811630456,
+        "reply": {
+          "access_token": "at-1",
+          "refresh_token": "rt-1",
+          "expires_in": 3600,
+          "token_type": "Bearer",
+          "scope": "openid /internal/bailian/cli"
+        },
+        "grant": "session",
+        "session": {
+          "access_token": "at-1",
+          "refresh_token": "rt-1",
+          "expires_at_ms": 1796815230456
+        }
+      },
+      {
+        "name": "refresh keeps the old refresh token",
+        "status": 200,
+        "previous": "rt-1",
+        "now_ms": 1796811630456,
+        "reply": {
+          "access_token": "at-2",
+          "expires_in": "1800"
+        },
+        "grant": "session",
+        "session": {
+          "access_token": "at-2",
+          "refresh_token": "rt-1",
+          "expires_at_ms": 1796813430456
+        }
+      },
+      {
+        "name": "narrower scope",
+        "status": 200,
+        "previous": null,
+        "now_ms": 1796811630456,
+        "reply": {
+          "access_token": "at-1",
+          "refresh_token": "rt-1",
+          "expires_in": 3600,
+          "scope": "openid"
+        },
+        "grant": "failed"
+      },
+      {
+        "name": "revoked refresh token",
+        "status": 400,
+        "previous": "rt-1",
+        "now_ms": 1796811630456,
+        "reply": {
+          "error": "invalid_grant",
+          "error_description": "refresh token is invalid"
+        },
+        "grant": "rejected"
+      },
+      {
+        "name": "service down",
+        "status": 503,
+        "previous": "rt-1",
+        "now_ms": 1796811630456,
+        "reply": {
+          "error": "temporarily_unavailable"
+        },
+        "grant": "failed"
+      }
+    ],
+    "exchanges": [
+      {
+        "name": "STS triple",
+        "status": 200,
+        "now_ms": 1796811630456,
+        "reply": {
+          "AccessKeyId": "STS.test-id",
+          "AccessKeySecret": "test-secret",
+          "SecurityToken": "sts-token-0001",
+          "Expiration": "2026-12-09T11:20:30Z"
+        },
+        "key": {
+          "id": "STS.test-id",
+          "secret": "test-secret",
+          "security_token": "sts-token-0001"
+        },
+        "ends_at_ms": 1796815230000
+      },
+      {
+        "name": "camel case triple",
+        "status": 200,
+        "now_ms": 1796811630456,
+        "reply": {
+          "accessKeyId": "STS.b",
+          "accessKeySecret": "s",
+          "securityToken": "t",
+          "expiration": "2026-12-09T10:50:30.000Z"
+        },
+        "key": {
+          "id": "STS.b",
+          "secret": "s",
+          "security_token": "t"
+        },
+        "ends_at_ms": 1796813430000
+      },
+      {
+        "name": "expired triple",
+        "status": 200,
+        "now_ms": 1796811630456,
+        "reply": {
+          "AccessKeyId": "STS.c",
+          "AccessKeySecret": "s",
+          "SecurityToken": "t",
+          "Expiration": "2026-12-09T10:00:00Z"
+        },
+        "refused": 502
+      },
+      {
+        "name": "expired access token",
+        "status": 401,
+        "now_ms": 1796811630456,
+        "reply": {
+          "error": "invalid_token"
+        },
+        "refused": 401
+      }
+    ]
+  }
 }

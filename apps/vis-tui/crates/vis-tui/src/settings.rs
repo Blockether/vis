@@ -114,12 +114,13 @@ pub enum Editor {
         no: String,
         effect: Box<Effect>,
     },
-    /// Ask for an API key, or for the redirect URL of a browser sign-in.
+    /// Ask for an API key and its fields, or for the redirect URL of a browser sign-in.
     AuthInput {
         owner: Owner,
         flow_id: String,
         redirect: bool,
         hint: String,
+        prompt: oauth::KeyPrompt,
     },
     /// The fields of an MCP server. Pick one to change it, or save.
     McpForm {
@@ -188,10 +189,13 @@ pub enum McpOp {
 #[derive(Clone, PartialEq)]
 pub enum AuthOp {
     Start,
-    /// A secret. Never print it.
+    /// Sign in to the cloud account that reads the plan quota, such as Alibaba Cloud.
+    Console,
+    /// A secret. Never print it. `fields` are the extra inputs of the flow, by id.
     Key {
         flow_id: String,
         key: String,
+        fields: Vec<(String, String)>,
     },
     Redirect {
         flow_id: String,
@@ -202,6 +206,8 @@ pub enum AuthOp {
         flow_id: String,
     },
     Logout,
+    /// Forget the cloud account sign-in and keep the API key.
+    ConsoleLogout,
 }
 
 #[derive(Clone, PartialEq)]
@@ -1085,6 +1091,15 @@ fn provider_verb(state: &SettingsState, row: &Row, verb: provider::Verb) -> Effe
                 op: AuthOp::Start,
             }
         }
+        Verb::ConnectCloud | Verb::DisconnectCloud => Effect::Auth {
+            target,
+            owner: Owner::Provider(row.id.clone()),
+            op: if verb == Verb::ConnectCloud {
+                AuthOp::Console
+            } else {
+                AuthOp::ConsoleLogout
+            },
+        },
         Verb::Status => Effect::OpenEditor(Box::new(Editor::Provider { row: row.clone() })),
         Verb::ResetLimits => op(ProviderOp::CheckReset),
         Verb::Remove => Effect::OpenEditor(Box::new(Editor::Confirm {

@@ -109,6 +109,15 @@ pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Resu
             continue;
         }
         match op {
+            "logout" if args.flag("console") => {
+                let answer = send(&endpoint, id, "logout", Method::POST, Some(console()))?;
+                let text = if answer.get("status").and_then(Value::as_str) == Some("logged-out") {
+                    "Disconnected the Alibaba Cloud account. The API key stays."
+                } else {
+                    "No Alibaba Cloud account was connected."
+                };
+                let _ = writeln!(out, "  {label}: {text}");
+            }
             "logout" => {
                 send(&endpoint, id, "logout", Method::POST, None)?;
                 let _ = writeln!(
@@ -116,7 +125,7 @@ pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Resu
                     "  Logged out of {label}. Credentials cleared; provider stays configured."
                 );
             }
-            "auth" => return login(&endpoint, id, label),
+            "auth" => return login(&endpoint, id, label, args.flag("console")),
             "limits" => limits(&endpoint, id, label, &mut out),
             "status" | "list" => {
                 let value = send(&endpoint, id, "status", Method::GET, None)?;
@@ -411,8 +420,40 @@ fn limits(endpoint: &Endpoint, id: &str, label: &str, out: &mut String) {
     out.push('\n');
 }
 
-fn login(endpoint: &Endpoint, id: &str, label: &str) -> io::Result<Output> {
-    let flow = send(endpoint, id, "auth/start", Method::POST, None)?;
+/// The body that picks the cloud account sign-in of a provider.
+fn console() -> Value {
+    json!({"purpose":"console"})
+}
+
+/// Poll a sign-in that the gateway finishes itself, such as a browser callback.
+fn poll(
+    call: &dyn Fn(&str, Value) -> io::Result<Value>,
+    key: &str,
+    delay: Duration,
+) -> io::Result<()> {
+    let expires = Instant::now() + Duration::from_secs(900);
+    loop {
+        thread::sleep(delay);
+        if Instant::now() >= expires {
+            return Err(argument("Provider sign-in expired."));
+        }
+        let answer = call("auth/poll", json!({"flow_id":key}))?;
+        match answer.get("status").and_then(Value::as_str) {
+            Some("ok") => return Ok(()),
+            Some("pending") => {}
+            _ => return Err(argument("Provider sign-in failed.")),
+        }
+    }
+}
+
+fn login(endpoint: &Endpoint, id: &str, label: &str, cloud: bool) -> io::Result<Output> {
+    let flow = send(
+        endpoint,
+        id,
+        "auth/start",
+        Method::POST,
+        cloud.then(console),
+    )?;
     let key = flow["flow_id"]
         .as_str()
         .ok_or_else(|| argument("The provider did not return an auth flow."))?;
@@ -433,19 +474,13 @@ fn login(endpoint: &Endpoint, id: &str, label: &str) -> io::Result<Output> {
                     .unwrap_or(5000)
                     .clamp(1000, 60_000),
             );
-            let expires = Instant::now() + Duration::from_secs(900);
-            loop {
-                thread::sleep(delay);
-                if Instant::now() >= expires {
-                    return Err(argument("Provider sign-in expired."));
-                }
-                let answer = call("auth/poll", json!({"flow_id":key}))?;
-                match answer["status"].as_str() {
-                    Some("ok") => return Ok(()),
-                    Some("pending") => {}
-                    _ => return Err(argument("Provider sign-in failed.")),
-                }
-            }
+            return poll(&call, key, delay);
+        }
+        // The gateway receives the Alibaba Cloud callback itself when its port is free.
+        if flow.get("purpose").and_then(Value::as_str) == Some("console")
+            && flow.get("callback_mode").and_then(Value::as_str) == Some("loopback")
+        {
+            return poll(&call, key, Duration::from_secs(1));
         }
         if !matches!(kind, "pkce" | "api-key") {
             return Err(argument("The provider sign-in mode is not supported."));

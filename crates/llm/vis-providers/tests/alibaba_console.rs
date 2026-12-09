@@ -1,7 +1,11 @@
 //! The Alibaba console adapter against `contract/fixtures/alibaba-console.json`.
 use serde_json::{Value, json};
 use vis_providers::{
-    alibaba_console::{self, Answer, Site},
+    alibaba_console::{
+        self, AccessKey, Answer, Site,
+        oauth::{self, Grant, Session},
+    },
+    auth::Pkce,
     limits,
 };
 
@@ -155,10 +159,145 @@ fn the_quota_read_names_the_plan_and_the_region() {
     let body = String::from_utf8(request.body).unwrap();
     assert!(body.ends_with("&region=cn-beijing"), "{body}");
     assert!(body.contains("sfm_codingplan_public_cn"), "{body}");
-    let token = alibaba_console::token_request(china, "id", "secret", 0, "n");
+    let key = AccessKey {
+        id: "id".into(),
+        secret: "secret".into(),
+        security_token: None,
+    };
+    let token = alibaba_console::token_request(china, &key, 0, "n");
     assert_eq!(
         token.url,
         "https://modelstudio.cn-beijing.aliyuncs.com/modelstudio/cli/generateAccessToken"
     );
     assert!(alibaba_console::usage_request("zai", china, "tok").is_none());
+}
+
+fn status(case: &Value) -> u16 {
+    u16::try_from(case["status"].as_u64().unwrap()).unwrap()
+}
+
+/// The vectors come from the signer of `bailian-cli` 2.21.0 with the same inputs.
+#[test]
+fn both_key_kinds_sign_like_the_official_cli() {
+    for case in fixture()["oauth"]["signatures"].as_array().unwrap() {
+        let site = alibaba_console::site(case["site"].as_str().unwrap()).unwrap();
+        let key = AccessKey {
+            id: case["id"].as_str().unwrap().into(),
+            secret: case["secret"].as_str().unwrap().into(),
+            security_token: case["security_token"].as_str().map(str::to_owned),
+        };
+        let request = alibaba_console::token_request(
+            site,
+            &key,
+            case["now_ms"].as_i64().unwrap(),
+            case["nonce"].as_str().unwrap(),
+        );
+        assert_eq!(
+            request.headers["authorization"], case["authorization"],
+            "{}",
+            case["name"]
+        );
+        assert_eq!(
+            request.headers.get("x-acs-security-token").map(String::as_str),
+            case["security_token"].as_str(),
+            "{}",
+            case["name"]
+        );
+    }
+}
+
+#[test]
+fn sign_in_replies_become_sessions() {
+    for case in fixture()["oauth"]["tokens"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let grant = oauth::parse_session(
+            status(case),
+            &case["reply"],
+            case["previous"].as_str(),
+            case["now_ms"].as_i64().unwrap(),
+        );
+        match case["grant"].as_str().unwrap() {
+            "session" => {
+                let want = &case["session"];
+                assert_eq!(
+                    grant,
+                    Grant::Session(Session {
+                        access_token: want["access_token"].as_str().unwrap().into(),
+                        refresh_token: want["refresh_token"].as_str().unwrap().into(),
+                        expires_at_ms: want["expires_at_ms"].as_i64().unwrap(),
+                    }),
+                    "{name}"
+                );
+            }
+            "rejected" => assert_eq!(grant, Grant::Rejected, "{name}"),
+            "failed" => assert_eq!(grant, Grant::Failed(status(case)), "{name}"),
+            other => panic!("{name}: unknown grant {other}"),
+        }
+    }
+}
+
+#[test]
+fn the_exchange_gives_a_temporary_key() {
+    for case in fixture()["oauth"]["exchanges"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let sts = oauth::parse_sts(status(case), &case["reply"], case["now_ms"].as_i64().unwrap());
+        if let Some(refused) = case["refused"].as_u64() {
+            assert_eq!(sts, Err(u16::try_from(refused).unwrap()), "{name}");
+            continue;
+        }
+        let want = &case["key"];
+        assert_eq!(
+            sts,
+            Ok((
+                AccessKey {
+                    id: want["id"].as_str().unwrap().into(),
+                    secret: want["secret"].as_str().unwrap().into(),
+                    security_token: want["security_token"].as_str().map(str::to_owned),
+                },
+                case["ends_at_ms"].as_i64().unwrap(),
+            )),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn the_sign_in_uses_the_cli_client_of_each_site() {
+    let pkce = Pkce::from_bytes([1; 32], [2; 32]);
+    let intl = alibaba_console::site("https://coding-intl.dashscope.aliyuncs.com/v1").unwrap();
+    let china = alibaba_console::site("https://dashscope.aliyuncs.com/compatible-mode/v1").unwrap();
+    let url = oauth::authorize_url(intl, &pkce);
+    assert!(
+        url.starts_with("https://signin.alibabacloud.com/oauth2/v1/auth?response_type=code&client_id=4102369295402391842&"),
+        "{url}"
+    );
+    assert!(url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A12345%2Foauth%2Fcallback"), "{url}");
+    assert!(url.contains("code_challenge_method=S256"), "{url}");
+    assert!(oauth::authorize_url(china, &pkce).starts_with("https://signin.aliyun.com/oauth2/v1/auth?"));
+    assert_ne!(oauth::file(intl), oauth::file(china));
+
+    let request = oauth::code_request(intl, &pkce, "code-1", Some(pkce.state()), false).unwrap();
+    assert_eq!(request.url, "https://oauth.alibabacloud.com/v1/token");
+    let body = String::from_utf8(request.body).unwrap();
+    assert!(body.starts_with("grant_type=authorization_code&client_id=4102369295402391842&code=code-1&"), "{body}");
+    assert!(body.contains("code_verifier="), "{body}");
+    // A callback with another state, or none, is refused.
+    assert!(oauth::code_request(intl, &pkce, "code-1", Some("other"), false).is_none());
+    assert!(oauth::code_request(intl, &pkce, "code-1", None, false).is_none());
+    assert!(oauth::code_request(intl, &pkce, "code-1", None, true).is_some());
+
+    assert_eq!(oauth::refresh_request(china, "rt").url, "https://oauth.aliyun.com/v1/token");
+    assert_eq!(oauth::revoke_request(china, "rt").url, "https://oauth.aliyun.com/v1/revoke");
+    let exchange = oauth::exchange_request(intl, "at");
+    assert_eq!(exchange.url, "https://oauth.alibabacloud.com/v1/exchange");
+    assert_eq!(exchange.headers["authorization"], "Bearer at");
+
+    let session = Session {
+        access_token: "at".into(),
+        refresh_token: "rt".into(),
+        expires_at_ms: 100_000,
+    };
+    assert_eq!(Session::from_file(&session.file_bytes()), Some(session.clone()));
+    assert!(!session.is_stale(39_999));
+    assert!(session.is_stale(40_000));
 }

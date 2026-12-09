@@ -2,6 +2,10 @@ use super::*;
 use std::time::Duration;
 use tokio::{net::TcpListener, task::JoinHandle};
 use vis_providers::{
+    alibaba_console::{
+        Site,
+        oauth::{self, Grant},
+    },
     auth::{self, DeviceCode, DevicePoll, OAuth, OAuthToken, Pkce},
     ports::EntropyPort,
 };
@@ -11,6 +15,8 @@ enum Kind {
     ApiKey,
     Pkce(OAuth, Pkce),
     Device(OAuth, DeviceCode),
+    /// The Alibaba Cloud sign-in that reads the plan quota from the console.
+    Console(Site, Pkce),
     Done,
     Error,
 }
@@ -95,6 +101,22 @@ fn access_key_input(owner: &str, input: &Value) -> Result<Option<[String; 2]>, A
     }
 }
 
+/// Whether a start or logout body asks for the Alibaba Cloud console sign-in.
+fn console_purpose(input: &Value) -> Result<bool, ApiError> {
+    match input.get("purpose") {
+        None | Some(Value::Null) => Ok(false),
+        Some(purpose) if purpose == "console" => Ok(true),
+        Some(_) => Err(sdk_error("invalid-input", "purpose must be \"console\".")),
+    }
+}
+
+fn no_console() -> ApiError {
+    sdk_error(
+        "auth-unsupported",
+        "This provider has no Alibaba Cloud console sign-in.",
+    )
+}
+
 const AUTH_FAILURE: &str = "Could not authorize the provider. Try signing in again.";
 
 fn failed() -> ApiError {
@@ -119,7 +141,8 @@ impl Routes {
             .map(|f| (f.owner.clone(), f.kind.clone()))
             .ok_or_else(flow_error)
     }
-    pub(super) async fn start(&self, id: &str) -> Result<Value, ApiError> {
+    pub(super) async fn start(&self, id: &str, input: &Value) -> Result<Value, ApiError> {
+        let console = console_purpose(input)?;
         let _guard = self.mutation.lock().await;
         self.cancel_owner(id);
         self.flows
@@ -131,6 +154,9 @@ impl Routes {
                 "auth-busy",
                 "There are too many active sign-in flows.",
             ));
+        }
+        if console {
+            return self.start_console(id).await;
         }
         if self
             .current()
@@ -237,9 +263,11 @@ impl Routes {
             (Kind::Device(..), _) => Some(Job(tokio::task::spawn_local(device_loop(
                 weak, job_id, wait,
             )))),
-            (Kind::Pkce(a, _), Some(listener)) => Some(Job(tokio::task::spawn_local(
-                callback_loop(weak, job_id, *a, listener),
-            ))),
+            (Kind::Pkce(a, _), Some(listener)) => redirect_uri(*a).map(|redirect| {
+                Job(tokio::task::spawn_local(callback_loop(
+                    weak, job_id, redirect, listener,
+                )))
+            }),
             _ => None,
         };
         self.flows.borrow_mut().insert(
@@ -252,6 +280,106 @@ impl Routes {
             },
         );
         Ok(result)
+    }
+    /// Start the Alibaba Cloud sign-in of the console site of `id`. Both plans
+    /// of a site share it.
+    async fn start_console(&self, id: &str) -> Result<Value, ApiError> {
+        let site = self.console_site_of(id).ok_or_else(no_console)?;
+        let entropy: &dyn EntropyPort = self.time.as_ref();
+        let challenge = Pkce::new(entropy).map_err(|_| failed())?;
+        let flow_id = random_tag().map_err(|_| failed())?;
+        let listener = (self.bind_callback)(oauth::CALLBACK_PORT).await;
+        let end = self.time.wall_ms().saturating_add(900_000);
+        let result = json!({
+            "flow_id": flow_id,
+            "provider_id": id,
+            "kind": "pkce",
+            "purpose": "console",
+            "url": oauth::authorize_url(site, &challenge),
+            "redirect_uri": oauth::REDIRECT_URI,
+            "callback_mode": if listener.is_some() { "loopback" } else { "manual" },
+            "instructions": [
+                "Sign in to Alibaba Cloud in the browser, then return to Vis.",
+                "If automatic return is unavailable, paste the final browser URL."
+            ],
+            "expires_at": end,
+        });
+        let job = listener.map(|listener| {
+            Job(tokio::task::spawn_local(callback_loop(
+                self.weak.clone(),
+                flow_id.clone(),
+                oauth::REDIRECT_URI,
+                listener,
+            )))
+        });
+        self.flows.borrow_mut().insert(
+            flow_id,
+            Flow {
+                owner: id.into(),
+                end,
+                kind: Kind::Console(site, challenge),
+                job,
+            },
+        );
+        Ok(result)
+    }
+    /// Trade the code of a console sign-in for a session and save it.
+    async fn finish_console(
+        &self,
+        flow: &str,
+        site: Site,
+        challenge: &Pkce,
+        value: &str,
+    ) -> Result<(), ApiError> {
+        let (code, state, manual) = callback(oauth::REDIRECT_URI, value).ok_or_else(|| {
+            sdk_error(
+                "invalid-input",
+                "The authorization redirect or code is invalid.",
+            )
+        })?;
+        let request = oauth::code_request(site, challenge, &code, state.as_deref(), manual)
+            .ok_or_else(|| {
+                sdk_error(
+                    "invalid-input",
+                    "The authorization code does not match the sign-in flow.",
+                )
+            })?;
+        let (status, body) = self.exchange(request, 15_000).await.map_err(|_| failed())?;
+        let Grant::Session(session) =
+            oauth::parse_session(status, &body, None, self.time.wall_ms())
+        else {
+            return Err(failed());
+        };
+        self.flow(flow)?;
+        self.credentials
+            .save_console(site, Some(&session))
+            .await
+            .map_err(|_| failed())?;
+        self.forget_console(site);
+        Ok(())
+    }
+    /// End the Alibaba Cloud sign-in of the console site of `id`. Alibaba is
+    /// asked to revoke it; the local sign-in goes either way.
+    async fn logout_console(&self, id: &str) -> Result<Value, ApiError> {
+        let site = self.console_site_of(id).ok_or_else(no_console)?;
+        let Some(session) = self.credentials.console_session(site) else {
+            return Ok(json!({"status":"not-authenticated"}));
+        };
+        // Best effort: an unreachable Alibaba must not keep the sign-in here.
+        let _ = self
+            .exchange(oauth::revoke_request(site, &session.refresh_token), 5_000)
+            .await;
+        self.credentials
+            .save_console(site, None)
+            .await
+            .map_err(|_| {
+                upstream(
+                    "logout-failed",
+                    "Could not remove the Alibaba Cloud sign-in.",
+                )
+            })?;
+        self.forget_console(site);
+        Ok(json!({"status":"logged-out"}))
     }
     async fn save_key(&self, id: &str, key: Option<String>) -> Result<bool, ApiError> {
         let mut config = self.current();
@@ -345,28 +473,10 @@ impl Routes {
                 }
             }
             Kind::Pkce(a, challenge) => {
-                let expected = challenge.redirect_uri(*a).map_err(|_| failed())?;
-                let (code, state, manual) = callback(expected, value).ok_or_else(|| {
-                    sdk_error(
-                        "invalid-input",
-                        "The authorization redirect or code is invalid.",
-                    )
-                })?;
-                let client = self.credentials.client(&owner).ok_or_else(failed)?;
-                let request = challenge
-                    .exchange(*a, &client, &code, state.as_deref(), manual)
-                    .map_err(|_| {
-                        sdk_error(
-                            "invalid-input",
-                            "The authorization code does not match the sign-in flow.",
-                        )
-                    })?;
-                let token = self.token(*a, request).await?;
-                self.flow(id)?;
-                self.credentials
-                    .save_oauth(*a, &token)
-                    .await
-                    .map_err(|_| failed())?;
+                self.finish_pkce(id, &owner, *a, challenge, value).await?;
+            }
+            Kind::Console(site, challenge) => {
+                self.finish_console(id, *site, challenge, value).await?;
             }
             Kind::Done => return Ok(json!({"status":"ok"})),
             Kind::Error => return Err(failed()),
@@ -379,6 +489,38 @@ impl Routes {
         }
         self.settle(id, &owner);
         Ok(json!({"status":"ok"}))
+    }
+    /// Trade the code of a provider sign-in for a token and save it.
+    async fn finish_pkce(
+        &self,
+        flow: &str,
+        owner: &str,
+        a: OAuth,
+        challenge: &Pkce,
+        value: &str,
+    ) -> Result<(), ApiError> {
+        let expected = challenge.redirect_uri(a).map_err(|_| failed())?;
+        let (code, state, manual) = callback(expected, value).ok_or_else(|| {
+            sdk_error(
+                "invalid-input",
+                "The authorization redirect or code is invalid.",
+            )
+        })?;
+        let client = self.credentials.client(owner).ok_or_else(failed)?;
+        let request = challenge
+            .exchange(a, &client, &code, state.as_deref(), manual)
+            .map_err(|_| {
+                sdk_error(
+                    "invalid-input",
+                    "The authorization code does not match the sign-in flow.",
+                )
+            })?;
+        let token = self.token(a, request).await?;
+        self.flow(flow)?;
+        self.credentials
+            .save_oauth(a, &token)
+            .await
+            .map_err(|_| failed())
     }
     fn settle(&self, id: &str, owner: &str) {
         if let Some(flow) = self.flows.borrow_mut().get_mut(id) {
@@ -467,9 +609,13 @@ impl Routes {
         };
         Ok(Some(device.interval_ms.saturating_add(extra)))
     }
-    pub(super) async fn logout(&self, id: &str) -> Result<Value, ApiError> {
+    pub(super) async fn logout(&self, id: &str, input: &Value) -> Result<Value, ApiError> {
+        let console = console_purpose(input)?;
         let _guard = self.mutation.lock().await;
         self.cancel_owner(id);
+        if console {
+            return self.logout_console(id).await;
+        }
         let cleared = if adapter(id).is_some() {
             self.credentials
                 .logout(id)
@@ -515,10 +661,12 @@ fn callback_port(a: OAuth) -> Option<u16> {
     }
 }
 
-async fn callback_loop(routes: Weak<Routes>, id: String, a: OAuth, listener: TcpListener) {
-    let Some(redirect) = redirect_uri(a) else {
-        return;
-    };
+async fn callback_loop(
+    routes: Weak<Routes>,
+    id: String,
+    redirect: &'static str,
+    listener: TcpListener,
+) {
     crate::native::oauth_loopback::listen(listener, redirect, Duration::from_secs(900), &|input| {
         let routes = routes.clone();
         let id = id.clone();

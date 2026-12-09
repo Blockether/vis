@@ -612,6 +612,11 @@ pub fn console_report(provider: &str, answer: alibaba_console::Answer, now: i64)
             format!("The Alibaba console signed out the {label} AccessKey token."),
             401,
         ),
+        Answer::Unlinked => (
+            "unauthenticated",
+            format!("Connect the Alibaba Cloud account again to read the {label} quota."),
+            401,
+        ),
         Answer::Rejected(status @ (200..=299 | 400 | 401 | 403 | 404)) => (
             "unauthenticated",
             format!("Alibaba rejected the {label} AccessKey pair."),

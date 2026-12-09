@@ -112,6 +112,13 @@ fn dispatch<'a>(
                 json!({"account_id":body["account_id"],"idempotency_key":body["idempotency_key"]})
             }
             ProviderOp::Select => router_patch(req.body_json().await?)?,
+            ProviderOp::AuthStart | ProviderOp::Logout => {
+                let body = req.body_json().await?;
+                match body.get("purpose") {
+                    None | Some(Value::Null) => Value::Null,
+                    Some(purpose) => json!({"purpose": purpose}),
+                }
+            }
             _ => Value::Null,
         };
         let context = req

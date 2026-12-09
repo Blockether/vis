@@ -719,3 +719,71 @@ async fn reads_the_requested_file_window_from_the_session_gateway() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn alibaba_sign_ins_send_the_purpose_and_the_access_key_fields() {
+    use vis_tui_wire::settings::{AuthOwner, AuthStep};
+    let root = "/v1/providers/alibaba-coding-plan";
+    let steps = vec![
+        Exchange::json(
+            &format!("POST {root}/auth/start"),
+            json!({"purpose":"console"}),
+            &json!({"kind":"pkce","flow_id":"f1","purpose":"console"}),
+        ),
+        Exchange::json(
+            &format!("POST {root}/logout"),
+            json!({"purpose":"console"}),
+            &json!({"status":"logged-out"}),
+        ),
+        Exchange::json(
+            &format!("POST {root}/auth/start"),
+            Value::Null,
+            &json!({"kind":"api-key","flow_id":"f2"}),
+        ),
+        Exchange::json(
+            &format!("POST {root}/auth/complete"),
+            json!({"flow_id":"f2","api_key":"sk-1","access_key_id":"LTAI1","access_key_secret":"s3"}),
+            &json!({"status":"ok"}),
+        ),
+    ];
+    mock_calls(steps, async move |client| {
+        let owner = AuthOwner::Provider("alibaba-coding-plan");
+        let start = |purpose| AuthStep::Start {
+            session: None,
+            purpose,
+        };
+        assert_eq!(
+            client
+                .settings_auth(owner, start(Some("console")))
+                .await
+                .unwrap()["flow_id"],
+            "f1"
+        );
+        let logout = AuthStep::Logout {
+            session: None,
+            purpose: Some("console"),
+        };
+        assert_eq!(
+            client.settings_auth(owner, logout).await.unwrap()["status"],
+            "logged-out"
+        );
+        assert_eq!(
+            client.settings_auth(owner, start(None)).await.unwrap()["flow_id"],
+            "f2"
+        );
+        let fields = [
+            ("access_key_id".to_owned(), "LTAI1".to_owned()),
+            ("access_key_secret".to_owned(), "s3".to_owned()),
+        ];
+        let key = AuthStep::ApiKey {
+            flow_id: "f2",
+            key: "sk-1",
+            fields: &fields,
+        };
+        assert_eq!(
+            client.settings_auth(owner, key).await.unwrap()["status"],
+            "ok"
+        );
+    })
+    .await;
+}

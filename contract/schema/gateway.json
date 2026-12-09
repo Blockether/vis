@@ -3866,12 +3866,14 @@
       "audience": "sdk",
       "operations": {
         "post": {
-          "request": "none",
+          "request": "json",
           "response": "json",
           "response_schema": "provider_auth",
+          "request_schema": "provider_auth_purpose",
+          "body_required": false,
           "tag": "mutation",
           "summary": "Start a provider sign-in",
-          "description": "Mints a headless sign-in flow for one provider and returns it: `flow_id`, its kind, the URL that the person opens, and for a device flow the code and the poll interval. The verifier and the device code stay in the gateway. A `pkce` flow finishes at `auth/complete`; a `device` flow through `auth/poll`.",
+          "description": "Mints a headless sign-in flow for one provider and returns it: `flow_id`, its kind, the URL that the person opens, and for a device flow the code and the poll interval. The verifier and the device code stay in the gateway. A `pkce` flow finishes at `auth/complete`; a `device` flow through `auth/poll`. With `purpose` `console`, an Alibaba plan starts the Alibaba Cloud sign-in that reads its quota instead.",
           "section": "Providers",
           "statuses": {
             "200": {
@@ -3944,12 +3946,14 @@
       "audience": "sdk",
       "operations": {
         "post": {
-          "request": "none",
+          "request": "json",
           "response": "json",
           "response_schema": "provider_auth",
+          "request_schema": "provider_auth_purpose",
+          "body_required": false,
           "tag": "mutation",
           "summary": "Sign out of a provider",
-          "description": "Clears the stored credential of one provider through its own logout and invalidates the fleet cache, so the next `GET /v1/router` reports `is_authenticated` false.",
+          "description": "Clears the stored credential of one provider through its own logout and invalidates the fleet cache, so the next `GET /v1/router` reports `is_authenticated` false. With `purpose` `console`, an Alibaba plan ends only the Alibaba Cloud sign-in of its console site.",
           "section": "Providers",
           "statuses": {
             "200": {
@@ -10436,6 +10440,20 @@
           "type": "string"
         }
       }
+    },
+    "provider_auth_purpose": {
+      "type": "object",
+      "description": "What a sign-in or sign-out is for. Without `purpose`, it is the provider credential.",
+      "properties": {
+        "purpose": {
+          "type": "string",
+          "enum": [
+            "console"
+          ],
+          "description": "`console`: the Alibaba Cloud account that reads an Alibaba plan quota from the Model Studio console. Both plans of one site share it."
+        }
+      },
+      "additionalProperties": false
     },
     "provider_flow_complete": {
       "type": "object",
@@ -17822,6 +17840,14 @@
             },
             "is_authenticated": {
               "type": "boolean"
+            },
+            "console": {
+              "type": "string",
+              "enum": [
+                "linked",
+                "available"
+              ],
+              "description": "Only for an Alibaba plan: whether an Alibaba Cloud sign-in reads its quota from the console."
             }
           },
           "required": [
@@ -17882,6 +17908,13 @@
             },
             "callback_mode": {
               "type": "string"
+            },
+            "purpose": {
+              "type": "string",
+              "enum": [
+                "console"
+              ],
+              "description": "Present on the Alibaba Cloud console sign-in."
             },
             "user_code": {
               "type": "string"

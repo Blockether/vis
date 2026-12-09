@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
 
+pub mod oauth;
+
 /// How long a minted token is used when it carries no expiry of its own.
 pub const TOKEN_TTL_MS: i64 = 30 * 60 * 1000;
 /// How long a good console report stays fresh. The console is not a quota API.
@@ -147,14 +149,23 @@ fn acs_date(ms: i64) -> String {
     )
 }
 
+/// An AccessKey pair, or a temporary STS triple from an Alibaba Cloud sign-in.
+#[derive(Clone, Eq, PartialEq)]
+pub struct AccessKey {
+    pub id: String,
+    pub secret: String,
+    pub security_token: Option<String>,
+}
+
+impl std::fmt::Debug for AccessKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AccessKey").finish_non_exhaustive()
+    }
+}
+
 /// The signed `GenerateCLIAccessToken` call (ACS3-HMAC-SHA256, empty body).
-pub fn token_request(
-    site: Site,
-    access_key_id: &str,
-    access_key_secret: &str,
-    now_ms: i64,
-    nonce: &str,
-) -> HttpRequest {
+/// An STS key also signs `x-acs-security-token`.
+pub fn token_request(site: Site, key: &AccessKey, now_ms: i64, nonce: &str) -> HttpRequest {
     let host = site.model_studio_host();
     let body_hash = hex(&Sha256::digest(b""));
     let mut headers = Headers::from([
@@ -166,6 +177,9 @@ pub fn token_request(
         ("x-acs-content-sha256".into(), body_hash.clone()),
         ("content-type".into(), "application/json".into()),
     ]);
+    if let Some(token) = &key.security_token {
+        headers.insert("x-acs-security-token".into(), token.clone());
+    }
     // Headers is a sorted map, so this is the canonical header order.
     let canonical: String = headers.iter().map(|(k, v)| format!("{k}:{v}\n")).collect();
     let signed = headers.keys().cloned().collect::<Vec<_>>().join(";");
@@ -174,14 +188,12 @@ pub fn token_request(
         "ACS3-HMAC-SHA256\n{}",
         hex(&Sha256::digest(request.as_bytes()))
     );
-    let signature = hex(&hmac_sha256(
-        access_key_secret.as_bytes(),
-        to_sign.as_bytes(),
-    ));
+    let signature = hex(&hmac_sha256(key.secret.as_bytes(), to_sign.as_bytes()));
     headers.insert(
         "authorization".into(),
         format!(
-            "ACS3-HMAC-SHA256 Credential={access_key_id},SignedHeaders={signed},Signature={signature}"
+            "ACS3-HMAC-SHA256 Credential={},SignedHeaders={signed},Signature={signature}",
+            key.id
         ),
     );
     headers.insert("accept".into(), "application/json".into());
@@ -274,6 +286,8 @@ pub enum Answer {
     Rejected(u16),
     /// Any other refusal: the HTTP status and the console code when it gave one.
     Failed(u16, Option<String>),
+    /// The Alibaba Cloud sign-in is gone or refused: connect the account again.
+    Unlinked,
 }
 
 /// The payload inside the console envelope, as `unwrapResponse` of the CLI reads it.
@@ -488,13 +502,12 @@ mod tests {
     #[test]
     fn token_request_signs_like_the_official_cli() {
         let site = site("https://coding-intl.dashscope.aliyuncs.com/v1").unwrap();
-        let request = token_request(
-            site,
-            "LTAI-test-id",
-            "test-secret",
-            1_796_811_630_456,
-            "nonce-0001",
-        );
+        let key = AccessKey {
+            id: "LTAI-test-id".into(),
+            secret: "test-secret".into(),
+            security_token: None,
+        };
+        let request = token_request(site, &key, 1_796_811_630_456, "nonce-0001");
         assert_eq!(
             request.url,
             "https://modelstudio.ap-southeast-1.aliyuncs.com/modelstudio/cli/generateAccessToken"

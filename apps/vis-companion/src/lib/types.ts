@@ -786,6 +786,8 @@ export interface ProviderStatus {
   error?: string;
   /** Transient live-check failure; the credential remains usable. */
   warning?: string;
+  /** Alibaba plans only: whether an Alibaba Cloud sign-in reads the quota from the console. */
+  console?: 'linked' | 'available';
 }
 
 /**
@@ -929,7 +931,12 @@ export interface SignInFlow {
   instructions?: string[];
   /** More inputs of an `api-key` flow, such as an optional AccessKey pair. */
   fields?: AuthField[];
+  /** `console`: the Alibaba Cloud sign-in that reads an Alibaba plan quota. */
+  purpose?: AuthPurpose;
 }
+
+/** What a sign-in is for. Without it, the provider credential. */
+export type AuthPurpose = 'console';
 
 /** One more input of an `api-key` flow. `auth/complete` takes it by `id`. */
 export interface AuthField {

@@ -15,6 +15,10 @@ use std::{
     time::Duration,
 };
 use vis_providers::{
+    alibaba_console::{
+        AccessKey, Site,
+        oauth::{self, Session},
+    },
     auth::{self, AuthError, ClientCredentials, CopilotLease, CopilotOAuth, OAuth, OAuthToken},
     codec::cloud_code,
     ports::{ClockPort, HttpPort, LocalFuture},
@@ -635,7 +639,7 @@ impl NativeCredentials {
         })
     }
     /// The Alibaba AccessKey pair of `id`, when both halves are saved.
-    pub(crate) fn access_key(&self, id: &str) -> Option<(String, String)> {
+    pub(crate) fn access_key(&self, id: &str) -> Option<AccessKey> {
         let entry = self.entry(id);
         let field = |key: &str| {
             entry
@@ -645,7 +649,30 @@ impl NativeCredentials {
                 .and_then(clean)
                 .map(str::to_owned)
         };
-        Some((field("access_key_id")?, field("access_key_secret")?))
+        Some(AccessKey {
+            id: field("access_key_id")?,
+            secret: field("access_key_secret")?,
+            security_token: None,
+        })
+    }
+    /// The Alibaba Cloud sign-in of one console site, when one is saved.
+    pub(crate) fn console_session(&self, site: Site) -> Option<Session> {
+        self.read_at(oauth::file(site))
+            .ok()
+            .flatten()
+            .and_then(|bytes| Session::from_file(&bytes))
+    }
+    /// Save or remove the Alibaba Cloud sign-in of one console site.
+    pub(crate) async fn save_console(&self, site: Site, session: Option<&Session>) -> Result<()> {
+        let file = oauth::file(site);
+        let _lock = self.lock_at(file).await?;
+        let path = self.home.join(file);
+        session
+            .map_or_else(
+                || remove(&path).map(|_| ()),
+                |session| write(&path, &session.file_bytes()),
+            )
+            .map_err(unavailable)
     }
     async fn cloud_project(
         &self,

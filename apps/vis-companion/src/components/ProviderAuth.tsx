@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { onRouterRefresh, type GatewayClient } from '../lib/gateway';
 import type {
   AuthFlow,
+  AuthPurpose,
   ProviderAuthState,
   ProviderLimitRow,
   ProviderPreset,
@@ -369,7 +370,10 @@ export interface ProviderAuth extends ProviderFleet {
   /** Values of the flow's extra `fields`, by field id. */
   fieldValues: Record<string, string>;
   setFieldValue: (id: string, value: string) => void;
-  signIn: (provider: RouterProvider) => Promise<void>;
+  /** `purpose` `console` starts the Alibaba Cloud sign-in that reads a plan quota. */
+  signIn: (provider: RouterProvider, purpose?: AuthPurpose) => Promise<void>;
+  /** End the Alibaba Cloud sign-in of an Alibaba plan. Its API key stays. */
+  disconnectConsole: (provider: RouterProvider) => Promise<void>;
   recheck: (providerId: string) => Promise<void>;
   resetLimits: (providerId: string, accountId: string) => Promise<ProviderResetOutcome>;
   hasPendingReset: (providerId: string, accountId: string) => boolean;
@@ -640,7 +644,12 @@ export function useProviderAuth(
           setRedirectUrl('');
           setApiKey('');
           if (verdict.status === 'ok') {
-            setNote(`Signed in to ${started.provider_id}.`, started.provider_id);
+            setNote(
+              started.purpose === 'console'
+                ? 'Connected the Alibaba Cloud account.'
+                : `Signed in to ${started.provider_id}.`,
+              started.provider_id,
+            );
             void reload(undefined, { force: true });
           } else setErr(verdict.message ?? 'Authorization failed.', started.provider_id);
         },
@@ -651,7 +660,7 @@ export function useProviderAuth(
   );
 
   const signIn = useCallback(
-    async (provider: RouterProvider) => {
+    async (provider: RouterProvider, purpose?: AuthPurpose) => {
       const generation = ++startGeneration.current;
       stopPolling();
       setFlow(null);
@@ -662,7 +671,7 @@ export function useProviderAuth(
       setApiKey('');
       await (async () => {
         try {
-          const started = await client.startProviderAuth(provider.id, contextSessionId);
+          const started = await client.startProviderAuth(provider.id, contextSessionId, purpose);
           if (generation !== startGeneration.current) {
             void client.cancelProviderAuth(started.provider_id, started.flow_id).catch(() => {});
             return;
@@ -710,6 +719,23 @@ export function useProviderAuth(
       setPending(null);
     },
     [client, contextSessionId, setErr, setPending, setProviders],
+  );
+
+  const disconnectConsole = useCallback(
+    async (provider: RouterProvider) => {
+      setPending(`auth:${provider.id}`);
+      setErr(null);
+      setNote(null);
+      try {
+        await client.disconnectProviderConsole(provider.id);
+        setNote('Disconnected the Alibaba Cloud account.', provider.id);
+      } catch (e) {
+        setErr((e as Error).message, provider.id);
+      }
+      setPending(null);
+      await recheck(provider.id);
+    },
+    [client, recheck, setErr, setNote, setPending],
   );
 
   const resetLimits = useCallback(
@@ -940,6 +966,7 @@ export function useProviderAuth(
     fieldValues,
     setFieldValue,
     signIn,
+    disconnectConsole,
     recheck,
     resetLimits,
     hasPendingReset,
@@ -1653,6 +1680,23 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
             icon: <AccountKeyIcon className="size-4" />,
             onSelect: () => {
               if (!pending) void auth.signIn(provider);
+            },
+          });
+        // An Alibaba plan reads its quota through an Alibaba Cloud sign-in.
+        const cloud = authed ? provider.status?.console : undefined;
+        if (cloud)
+          actions.push({
+            key: 'console',
+            label: cloud === 'linked' ? 'Disconnect cloud' : 'Connect cloud',
+            name:
+              cloud === 'linked'
+                ? 'Disconnect the Alibaba Cloud account'
+                : 'Connect the Alibaba Cloud account',
+            icon: <AccountKeyIcon className="size-4" />,
+            onSelect: () => {
+              if (pending) return;
+              if (cloud === 'linked') void auth.disconnectConsole(provider);
+              else void auth.signIn(provider, 'console');
             },
           });
         if (provider.models.length > 0 && !provider.is_default)
