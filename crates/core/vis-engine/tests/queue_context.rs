@@ -540,21 +540,37 @@ fn shell_updates_stay_out_of_standing_context_and_emit_only_changes() {
     let session = context::session_view(raw.as_object().unwrap());
     assert_eq!(session["shells"]["t1"]["idle_s"], 30);
     assert!(!context::standing_context(&session).contains_key("shells"));
-    let mut update = json!({"previous":{},"shells":{"t1":{"idle_s":30}},"finished":[]});
+    use vis_core::services::ShellUpdate;
+    assert!(!context::delta_context(&session).contains_key("shells"));
+    let mut update = ShellUpdate {
+        shells: [("t1".into(), json!({"idle_s":30}))].into_iter().collect(),
+        ..ShellUpdate::default()
+    };
+    let delta = |update: &ShellUpdate| {
+        context::shell_update(update, false, false).map(|s| {
+            s.strip_prefix(context::SHELL_UPDATE_HEADER)
+                .unwrap()
+                .to_owned()
+        })
+    };
     assert_eq!(
-        context::shell_update(&update, false).as_deref(),
-        Some("session[\"shells\"][\"t1\"] = {\"idle_s\": 30}")
+        delta(&update).as_deref(),
+        Some(r#"session["shells"]["t1"] = {"idle_s": 30}"#)
     );
-    update["previous"] = update["shells"].clone();
-    assert_eq!(context::shell_update(&update, false), None);
-    update["shells"]["t1"]["idle_s"] = 60.into();
+    update.previous = update.shells.clone();
+    assert_eq!(delta(&update), None);
+    assert!(context::shell_update(&update, true, false).is_some());
+    update.shells.insert("t1".into(), json!({"idle_s":60}));
     assert_eq!(
-        context::shell_update(&update, false).as_deref(),
-        Some("session[\"shells\"][\"t1\"][\"idle_s\"] = 60")
+        delta(&update).as_deref(),
+        Some(r#"session["shells"]["t1"]["idle_s"] = 60"#)
     );
-    update["shells"] = json!({});
-    update["finished"] = json!([{"id":"t1","exit":4,"log_path":"log","tail":"one\ntwo"}]);
-    let message = context::shell_update(&update, false).unwrap();
+    update.shells.clear();
+    update.finished.insert(
+        "t1".into(),
+        json!({"id":"t1","exit":4,"log_path":"log","tail":"one\ntwo"}),
+    );
+    let message = delta(&update).unwrap();
     assert!(message.starts_with("del session[\"shells\"][\"t1\"]\n"));
     assert_eq!(message.lines().count(), 2);
     assert!(message.ends_with(r#""tail":"one\ntwo"}"#));

@@ -292,6 +292,14 @@ impl Step {
         trim_nonblank(&text).map(str::to_owned)
     }
 
+    /// The new host has no shell handles from the old process.
+    pub fn clear_shell_input(&mut self) {
+        self.input.retain(|msg| {
+            !matches!(msg.parts.first().map(|p| &p.content),
+            Some(Content::Text { text }) if text.starts_with(crate::context::SHELL_UPDATE_HEADER))
+        });
+    }
+
     /// Across turns, use stable call IDs and do not replay opaque thinking.
     pub fn replay(&self, target: Option<&Route>, old_turn: Option<u64>) -> Vec<Message> {
         let mut out = self.input.clone();

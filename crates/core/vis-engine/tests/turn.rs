@@ -1602,3 +1602,58 @@ fn a_turn_has_no_limit_of_model_calls() {
     assert_eq!(host.requests.borrow().len(), calls + 1);
     assert_eq!(result.status, Status::Completed);
 }
+
+#[test]
+fn a_terminal_iteration_stages_input_for_the_next_turn() {
+    use vis_providers::canonical::Message;
+    struct Boundary(Cell<bool>);
+    impl Policy for Boundary {
+        async fn iteration_settled(&self, _: &Run) {
+            self.0.set(true);
+        }
+        async fn input(&self, _: &Run, _: u64) -> Vec<Message> {
+            self.0
+                .replace(false)
+                .then(|| text_message(Role::User, "A shell just crossed 30 seconds."))
+                .into_iter()
+                .collect()
+        }
+    }
+    let policy = Boundary(Cell::new(false));
+    let first = Scripted::new(vec![reply("First answer")]);
+    run_ready(run_turn(first.ports(&policy), plan(), &Cancel::default())).unwrap();
+    let next = Scripted::new(vec![reply("Second answer")]);
+    run_ready(run_turn(next.ports(&policy), plan(), &Cancel::default())).unwrap();
+    let expected = text_message(Role::User, "A shell just crossed 30 seconds.");
+    assert!(
+        !first.requests.borrow()[0]
+            .request
+            .messages
+            .contains(&expected)
+    );
+    assert!(
+        next.requests.borrow()[0]
+            .request
+            .messages
+            .contains(&expected)
+    );
+}
+
+#[test]
+fn a_prompt_that_fails_preparation_does_not_acknowledge_boundary_input() {
+    struct Staged(Cell<bool>);
+    impl Policy for Staged {
+        async fn provider_request(&self, _: CallRequest) -> Result<CallRequest, RunError> {
+            Err(RunError::Store("cannot hydrate this prompt".into()))
+        }
+        fn sent(&self, _: &CallRequest) {
+            self.0.set(true);
+        }
+    }
+    let host = Scripted::new(vec![]);
+    let policy = Staged(Cell::new(false));
+    let result = run_ready(run_turn(host.ports(&policy), plan(), &Cancel::default()));
+    assert!(matches!(result, Err(RunError::Store(_))));
+    assert!(!policy.0.get());
+    assert!(host.requests.borrow().is_empty());
+}

@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::fmt::Write;
+use vis_core::services::ShellUpdate;
 
 pub type Fields = Map<String, Value>;
 
@@ -154,13 +155,7 @@ pub enum SnapshotFormat<'a> {
 
 pub fn delta_context(session: &Fields) -> Fields {
     let mut context = standing_context(session);
-    for key in [
-        "goal_status",
-        "goal_objective",
-        "apps",
-        "shells",
-        "utilization",
-    ] {
+    for key in ["goal_status", "goal_objective", "apps", "utilization"] {
         if let Some(mut value) = session.get(key).cloned() {
             if key == "utilization" {
                 coarse_utilization(&mut value);
@@ -212,31 +207,29 @@ pub fn structural_delta(old: &Fields, new: &Fields) -> Option<String> {
 pub const SHELL_UPDATE_HEADER: &str = "Shell context update:\n";
 
 /// Dynamic shell changes and one escaped line per process that ended.
-pub fn shell_update(update: &Value, rebase: bool) -> Option<String> {
-    let previous = update["previous"].as_object()?;
-    let current = update["shells"].as_object()?;
-    let wrap =
-        |value: &Fields| Fields::from_iter([("shells".into(), Value::Object(value.clone()))]);
-    let mut lines = if rebase {
-        // Settled turn history does not replay boundary input. Retain deletions
-        // for prior entries but give live entries in full in the rebuilt prompt.
-        let gone = previous
-            .iter()
-            .filter(|(id, _)| !current.contains_key(*id))
-            .map(|(id, value)| (id.clone(), value.clone()))
-            .collect();
-        structural_delta(&wrap(&gone), &wrap(current)).unwrap_or_default()
-    } else {
-        structural_delta(&wrap(previous), &wrap(current)).unwrap_or_default()
-    };
-    for row in update["finished"].as_array().into_iter().flatten() {
-        if !lines.is_empty() {
-            lines.push('\n');
-        }
-        // JSON keeps output on one line and separates it from model instructions.
-        let _ = write!(lines, "Shell finished (output data): {row}");
+pub fn shell_update(update: &ShellUpdate, rebase: bool, reset: bool) -> Option<String> {
+    let mut previous = update.previous.clone();
+    if rebase || reset {
+        previous.retain(|id, _| !update.shells.contains_key(id));
     }
-    (!lines.is_empty()).then_some(lines)
+    let wrap = |value| Fields::from_iter([("shells".into(), Value::Object(value))]);
+    let mut lines = vec![];
+    if reset {
+        previous.clear();
+        lines.push("session[\"shells\"] = {}".into());
+    }
+    lines.extend(structural_delta(
+        &wrap(previous),
+        &wrap(update.shells.clone()),
+    ));
+    // JSON keeps output on one line and separates it from model instructions.
+    lines.extend(
+        update
+            .finished
+            .values()
+            .map(|row| format!("Shell finished (output data): {row}")),
+    );
+    (!lines.is_empty()).then(|| format!("{SHELL_UPDATE_HEADER}{}", lines.join("\n")))
 }
 
 /// Restate the turn number and compare against the original standing block after a rebuild.

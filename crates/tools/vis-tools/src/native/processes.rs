@@ -2,6 +2,7 @@ use super::{
     bridge::Bridge,
     process_usage::{self, Sample},
 };
+use crate::shell::context::{TAIL_BYTES, tail as render_tail};
 use crate::{
     Caller, ContextSnapshot, Error, ProcessSnapshot, ProcessState, Processes, ShellRequest, Started,
 };
@@ -50,9 +51,9 @@ pub trait Launcher {
 /// The launcher holds enough authority to stop the whole owned process group.
 pub trait OwnedShell: Send {
     fn id(&self) -> u32;
-    fn signal_tree(&mut self, force: bool) -> std::io::Result<()>;
-    fn wait(&mut self) -> std::io::Result<ExitStatus>;
-    fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>>;
+    fn signal_tree(&mut self, force: bool) -> io::Result<()>;
+    fn wait(&mut self) -> io::Result<ExitStatus>;
+    fn try_wait(&mut self) -> io::Result<Option<ExitStatus>>;
 }
 
 #[expect(
@@ -72,14 +73,14 @@ impl OwnedShell for GroupChild {
     fn id(&self) -> u32 {
         self.0.id()
     }
-    fn signal_tree(&mut self, force: bool) -> std::io::Result<()> {
+    fn signal_tree(&mut self, force: bool) -> io::Result<()> {
         kill_process_group(self.1, if force { Signal::KILL } else { Signal::TERM })
             .map_err(Into::into)
     }
-    fn wait(&mut self) -> std::io::Result<ExitStatus> {
+    fn wait(&mut self) -> io::Result<ExitStatus> {
         self.0.wait()
     }
-    fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
+    fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         self.0.try_wait()
     }
 }
@@ -141,7 +142,7 @@ struct Active {
 }
 
 /// Allocate the output file for a host-owned Bash generation.
-pub type ProcessLog = dyn Fn(&Caller, &str, u64) -> std::io::Result<(PathBuf, File)> + Send;
+pub type ProcessLog = dyn Fn(&Caller, &str, u64) -> io::Result<(PathBuf, File)> + Send;
 
 pub struct NativeProcesses<'a> {
     launcher: &'a dyn Launcher,
@@ -186,9 +187,12 @@ fn now() -> u64 {
 }
 
 fn epoch_ms(time: SystemTime) -> u64 {
-    time.duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
+    u64::try_from(
+        time.duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis(),
+    )
+    .unwrap_or(u64::MAX)
 }
 #[cfg(unix)]
 fn exit(status: ExitStatus) -> i32 {
@@ -207,7 +211,7 @@ fn missing() -> Error {
 fn unavailable() -> Error {
     Error::tool("The process registry is not available.")
 }
-fn log_error(e: std::io::Error) -> Error {
+fn log_error(e: io::Error) -> Error {
     Error::tool(format!("Bash log is not available: {e}"))
 }
 
@@ -342,21 +346,28 @@ fn write_patiently(input: &mut (dyn Write + Send), mut data: &[u8]) {
         match input.write(data) {
             Ok(0) => return,
             Ok(n) => data = data.get(n..).unwrap_or_default(),
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(5));
             }
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             Err(_) => return,
         }
     }
     let _ = input.flush();
 }
 
-fn retire(entry: Active) {
-    let _ = request_stop(&entry.state);
-    if let Some(thread) = entry.thread {
-        let _ = thread.join();
+impl Active {
+    fn stop(&mut self) -> Option<JoinHandle<()>> {
+        drop(request_stop(&self.state));
+        self.thread.take()
     }
+}
+
+fn retire(mut entry: Active) {
+    entry
+        .stop()
+        .into_iter()
+        .for_each(|thread| drop(thread.join()));
 }
 
 fn open_log(path: &std::path::Path) -> io::Result<File> {
@@ -375,16 +386,11 @@ impl NativeProcesses<'_> {
             .map(|mut active| {
                 active
                     .values_mut()
-                    .filter_map(|entry| {
-                        let _ = request_stop(&entry.state);
-                        entry.thread.take()
-                    })
+                    .filter_map(Active::stop)
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        for thread in threads {
-            let _ = thread.join();
-        }
+        threads.into_iter().for_each(|thread| drop(thread.join()));
     }
 }
 
@@ -547,32 +553,29 @@ impl Processes for NativeProcesses<'_> {
             let found = active.get(process).ok_or_else(missing)?;
             let state = match &*found.state.lock().map_err(|_| unavailable())? {
                 Life::Settled(state) => state.clone(),
-                _ => ProcessState::Running,
+                Life::Running | Life::StopRequested => ProcessState::Running,
             };
             (found.log.clone(), state)
         };
-        let mut bytes = 0;
-        let mut last_output_at = None;
-        let mut tail = String::new();
         // Missing output must not hide a process exit.
-        if let Ok(mut file) = open_log(&log)
-            && let Ok(meta) = file.metadata()
-        {
-            bytes = meta.len();
-            if bytes != 0 {
-                last_output_at = meta.modified().ok().map(epoch_ms);
-            }
-            if !matches!(state, ProcessState::Running) {
-                use crate::shell::context::{TAIL_BYTES, tail as render_tail};
-                let start = bytes.saturating_sub(TAIL_BYTES as u64);
+        let file = open_log(&log).ok();
+        let meta = file.as_ref().and_then(|file| file.metadata().ok());
+        let bytes = meta.as_ref().map_or(0, std::fs::Metadata::len);
+        let last_output_at = meta
+            .filter(|_| bytes != 0)
+            .and_then(|meta| meta.modified().ok())
+            .map(epoch_ms);
+        let tail = file
+            .filter(|_| !matches!(state, ProcessState::Running))
+            .and_then(|mut file| {
+                let limit = u64::from(TAIL_BYTES);
+                file.seek(SeekFrom::Start(bytes.saturating_sub(limit)))
+                    .ok()?;
                 let mut raw = Vec::new();
-                if file.seek(SeekFrom::Start(start)).is_ok()
-                    && file.take(TAIL_BYTES as u64).read_to_end(&mut raw).is_ok()
-                {
-                    tail = render_tail(&raw);
-                }
-            }
-        }
+                file.take(limit).read_to_end(&mut raw).ok()?;
+                Some(render_tail(&raw))
+            })
+            .unwrap_or_default();
         Ok(ContextSnapshot {
             state,
             bytes,

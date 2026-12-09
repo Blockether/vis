@@ -94,7 +94,7 @@ pub trait Processes {
         };
         Ok(ContextSnapshot {
             state: snap.state,
-            bytes: snap.log.len() as u64,
+            bytes: u64::try_from(snap.log.len()).unwrap_or(u64::MAX),
             last_output_at: snap.last_output_at,
             tail,
         })
@@ -704,12 +704,6 @@ fn start(
     };
     let mut snapshot = stage(&task, &snapshot, clock, "run");
     snapshot["already_running"] = json!(existing);
-    if !existing
-        && state(&snapshot) != "running"
-        && let Some(entry) = tools.tasks.0.borrow_mut().get_mut(&task.key)
-    {
-        entry.context_done = true;
-    }
     if state(&snapshot) == "running" {
         snapshot["duration_ms"] = json!(if wait > 0 {
             snapshot["uptime_ms"].as_u64().unwrap_or_default()
@@ -851,6 +845,25 @@ fn logs(
     })))
 }
 
+fn wait_millis(value: &Value, shim: bool) -> Result<u64, Error> {
+    if value.is_null() {
+        return Err(Error::file(
+            "TypeError",
+            "wait needs a timeout for a shell handle: wait(sh, timeout=seconds)",
+        ));
+    }
+    if shim {
+        return seconds(
+            value,
+            "wait: timeout must be a finite nonnegative number of seconds or None",
+        )
+        .map_err(|e| Error::file("ValueError", e.message));
+    }
+    value
+        .as_u64()
+        .ok_or_else(|| Error::file("ValueError", "Give a time limit in milliseconds or nil."))
+}
+
 fn wait_first(tools: &crate::Tools<'_>, caller: &Caller, request: &Replay) -> Result<Value, Error> {
     let shim = request.tool == "__vis_wait_first__";
     let typed = |kind, msg| Error::file(kind, msg);
@@ -873,24 +886,7 @@ fn wait_first(tools: &crate::Tools<'_>, caller: &Caller, request: &Replay) -> Re
                 .map_err(|_| typed("ValueError", "The Task does not belong to this session."))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    if request.arg(1).is_null() {
-        return Err(typed(
-            "TypeError",
-            "wait needs a timeout for a bash handle: wait(sh, timeout=seconds)",
-        ));
-    }
-    let millis = if shim {
-        seconds(
-            request.arg(1),
-            "wait: timeout must be a finite nonnegative number of seconds or None",
-        )
-        .map_err(|e| Error::file("ValueError", e.message))?
-    } else {
-        request
-            .arg(1)
-            .as_u64()
-            .ok_or_else(|| typed("ValueError", "Give a time limit in milliseconds or nil."))?
-    };
+    let millis = wait_millis(request.arg(1), shim)?;
     let (clock, _) = wall_and_processes(tools)?;
     let observed = observe(tools, &tasks, millis)?;
     let mut done = Vec::new();
@@ -899,21 +895,21 @@ fn wait_first(tools: &crate::Tools<'_>, caller: &Caller, request: &Replay) -> Re
     for (i, (task, snapshot)) in tasks.iter().zip(observed).enumerate() {
         if matches!(snapshot.state, ProcessState::Running) {
             pending.push(i);
-        } else {
-            done.push(i);
-            let result = stage(task, &snapshot, clock, "run");
-            report(tools, caller, task, &result);
-            if shim {
-                mark_read(tools, task, &result);
-            }
+            continue;
+        }
+        done.push(i);
+        let result = stage(task, &snapshot, clock, "run");
+        report(tools, caller, task, &result);
+        if shim {
+            mark_read(tools, task, &result);
             finished.push(json!({"snapshot":result}));
         }
     }
+    let mut result = json!({"done":done,"pending":pending});
     if shim {
-        Ok(json!({"done":done,"pending":pending,"finished":finished}))
-    } else {
-        Ok(json!({"done":done,"pending":pending}))
+        result["finished"] = json!(finished);
     }
+    Ok(result)
 }
 
 fn keys_label(payload: &[u8]) -> Option<String> {

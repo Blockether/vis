@@ -595,22 +595,20 @@ fn shell_context_tracks_a_long_task_without_exposing_inputs() {
             "stdin":"private input","args":["private arg"],"is_tty":true,
         }),
     );
-    let view = |tools: &Tools<'_>, session: &str| {
-        tools
-            .managed_work(session, WorkCall::SessionShells)
-            .unwrap()
-    };
+    let view = super::shell::context::collect;
     clock.0.set(29_999);
-    assert_eq!(view(&tools, "owner")["running"], json!([]));
+    assert_eq!(view(&tools, "owner").running.len(), 0);
     clock.0.set(30_000);
+    let running = view(&tools, "owner").running;
+    assert_eq!(running[0].id, "t1");
     assert_eq!(
-        view(&tools, "owner")["running"],
-        json!([{"id":"t1","row":{
+        running[0].row,
+        json!({
             "command":"x".repeat(120), "shell":if cfg!(windows) { "pwsh" } else { "bash" }, "started_at":0,
             "uptime_s":30, "idle_s":0, "log_path":null, "next_offset":6, "new_bytes":6, "is_tty":true,
-        }}])
+        })
     );
-    assert_eq!(view(&tools, "other")["running"], json!([]));
+    assert_eq!(view(&tools, "other").running.len(), 0);
     let snap = call(&mut tools, &owner, "snapshot", json!([handle]), Value::Null);
     assert_schema("shell-result", "shell_result", &snap);
     assert_eq!(snap["idle_s"], 29);
@@ -623,25 +621,25 @@ fn shell_context_tracks_a_long_task_without_exposing_inputs() {
         json!({"offset":0,"limit":3}),
     );
     assert_eq!(page["__vis_page__"]["data"]["next_offset"], 3);
-    assert_eq!(view(&tools, "owner")["running"][0]["row"]["new_bytes"], 3);
+    assert_eq!(view(&tools, "owner").running[0].row["new_bytes"], 3);
     clock.0.set(60_500);
-    let row = view(&tools, "owner")["running"][0]["row"].clone();
+    let row = view(&tools, "owner").running[0].row.clone();
     assert_eq!(row["uptime_s"], 60);
     assert_eq!(row["idle_s"], 60);
     tools.managed_work("owner", WorkCall::OwnerEnded).unwrap();
     let closed = view(&tools, "owner");
-    assert_eq!(closed["running"], json!([]));
+    assert!(closed.running.is_empty());
     assert_eq!(
-        closed["finished"],
-        json!([{"id":"t1","exit":143,"log_path":null,"tail":"onetwo"}])
+        closed.finished["t1"],
+        json!({"id":"t1","exit":143,"log_path":null,"tail":"onetwo"})
     );
-    assert_eq!(view(&tools, "owner")["finished"], json!([]));
+    assert!(view(&tools, "owner").finished.is_empty());
 }
 
 #[test]
 fn shell_context_reports_a_long_exit_even_if_never_listed() {
+    use super::shell::context::collect;
     use super::tests::{TestFile, call};
-    use vis_core::services::WorkCall;
     for (finished_at, expect_notice) in [(29_999, false), (30_000, true)] {
         let owner = caller("owner");
         let clock = Time(Cell::new(0));
@@ -651,27 +649,26 @@ fn shell_context_reports_a_long_exit_even_if_never_listed() {
         let file = TestFile(RefCell::new(Vec::new()), None);
         let ids = Ids::default();
         let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
-        call(&mut tools, &owner, "bash", json!(["test"]), Value::Null);
-        clock.0.set(60_000);
-        let answer = tools
-            .managed_work("owner", WorkCall::SessionShells)
-            .unwrap();
-        assert_eq!(answer["running"], json!([]));
+        call(
+            &mut tools,
+            &owner,
+            "bash",
+            json!(["test"]),
+            json!({"wait":60}),
+        );
+        assert!(clock.wall_ms() >= finished_at);
+        let answer = collect(&tools, "owner");
+        assert!(answer.running.is_empty());
         if expect_notice {
-            let notice = &answer["finished"][0];
+            let notice = &answer.finished["t1"];
             assert_eq!(notice["exit"], 7);
             let text = notice["tail"].as_str().unwrap();
             assert!(text.starts_with("line 10\n"), "{text}");
             assert_eq!(text.lines().count(), 20);
         } else {
-            assert_eq!(answer["finished"], json!([]));
+            assert!(answer.finished.is_empty());
         }
-        assert_eq!(
-            tools
-                .managed_work("owner", WorkCall::SessionShells)
-                .unwrap()["finished"],
-            json!([])
-        );
+        assert!(collect(&tools, "owner").finished.is_empty());
     }
     let text = super::shell::context::tail(&vec![0xff; 3000]);
     assert!(!text.is_empty());

@@ -1,230 +1,275 @@
 use super::{ActorCall, Command, Dispatcher};
+use crate::shell::context::{Live, Samples};
 use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeMap,
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering},
         mpsc,
     },
 };
-use vis_core::{ApiError, services::WorkCall};
+use vis_core::{
+    ApiError,
+    services::{ShellUpdate, WorkCall},
+};
 
 static OWNERS: AtomicU64 = AtomicU64::new(0);
 const MAX_ENTRIES: usize = 16;
+type Sessions = BTreeMap<String, Session>;
+
+#[derive(Debug)]
+struct Owner(mpsc::Sender<Command>, Vec<Live>);
 
 #[derive(Debug, Default)]
 struct Session {
-    owners: BTreeMap<u64, mpsc::Sender<Command>>,
-    current: Map<String, Value>,
-    finished: Vec<Value>,
+    owners: BTreeMap<u64, Owner>,
+    sent: Map<String, Value>,
+    finished: BTreeMap<String, Value>,
 }
 
 /// The session view outlives individual shell actors, including a reaped worker.
 #[derive(Clone, Debug, Default)]
-pub struct ShellContext(Arc<Mutex<BTreeMap<String, Session>>>);
+pub struct ShellContext(Arc<Mutex<Sessions>>);
 
-pub(super) struct Registration {
-    context: ShellContext,
-    session: String,
-    owner: u64,
-}
+pub(super) struct Registration(ShellContext, String, u64);
 
 impl ShellContext {
+    fn sessions(&self) -> MutexGuard<'_, Sessions> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub(super) fn register(&self, session: &str, sender: &mpsc::Sender<Command>) -> Registration {
-        let owner = OWNERS.fetch_add(1, Ordering::Relaxed);
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        let id = OWNERS.fetch_add(1, Ordering::Relaxed);
+        self.sessions()
             .entry(session.into())
             .or_default()
             .owners
-            .insert(owner, sender.clone());
-        Registration {
-            context: self.clone(),
-            session: session.into(),
-            owner,
-        }
+            .insert(id, Owner(sender.clone(), Vec::new()));
+        Registration(self.clone(), session.into(), id)
     }
 
     fn owners(&self, session: &str) -> Vec<mpsc::Sender<Command>> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.sessions()
             .get(session)
-            .map(|state| state.owners.values().cloned().collect())
-            .unwrap_or_default()
+            .into_iter()
+            .flat_map(|s| s.owners.values())
+            .map(|o| o.0.clone())
+            .collect()
     }
 
     pub async fn owner_ended(&self, session: &str) -> Result<Value, ApiError> {
+        let mut failure = None;
         for owner in self.owners(session) {
-            match Dispatcher::ask(&owner, ActorCall::Work(WorkCall::OwnerEnded)).await {
-                // A closing actor settles its own tasks before it unregisters.
-                Err(error) if error.status != 503 => return Err(error),
-                _ => (),
+            // A closing actor settles its own tasks before it unregisters.
+            if let Err(error) = Dispatcher::ask(&owner, ActorCall::Work(WorkCall::OwnerEnded)).await
+                && error.status != 503
+            {
+                failure.get_or_insert(error);
             }
         }
-        Ok(json!({}))
+        failure.map_or_else(|| Ok(json!({})), Err)
     }
 
-    pub async fn refresh(&self, session: &str) -> Value {
-        let mut running = Vec::new();
+    pub async fn sample(&self, session: &str) {
         for owner in self.owners(session) {
-            if let Ok(mut view) =
-                Dispatcher::ask(&owner, ActorCall::Work(WorkCall::SessionShells)).await
-                && let Some(rows) = view["running"].as_array_mut()
-            {
-                running.append(rows);
+            drop(Dispatcher::ask(&owner, ActorCall::SampleShells).await);
+        }
+    }
+
+    pub fn update(&self, session: &str) -> ShellUpdate {
+        self.sessions()
+            .get(session)
+            .map(|state| ShellUpdate {
+                previous: state.sent.clone(),
+                shells: state.live(),
+                finished: state.finished.clone(),
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn sent(&self, session: &str, update: ShellUpdate) {
+        self.change(session, |state| {
+            state.sent = update.shells;
+            for owner in state.owners.values_mut() {
+                owner.1.retain(|row| !update.finished.contains_key(&row.id));
             }
-        }
-        let current = project(running);
-        let mut sessions = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let result = if let Some(state) = sessions.get_mut(session) {
-            let previous = std::mem::replace(&mut state.current, current.clone());
-            let finished = std::mem::take(&mut state.finished);
-            json!({"shells":current,"previous":previous,"finished":finished})
-        } else {
-            json!({"shells":{},"previous":{},"finished":[]})
-        };
-        if sessions.get(session).is_some_and(Session::empty) {
-            sessions.remove(session);
-        }
-        result
+            state
+                .finished
+                .retain(|id, _| !update.finished.contains_key(id));
+        });
     }
 
     pub fn current(&self, session: &str) -> Value {
-        let sessions = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         Value::Object(
-            sessions
+            self.sessions()
                 .get(session)
-                .map(|state| state.current.clone())
+                .map(Session::live)
                 .unwrap_or_default(),
         )
     }
-}
 
-impl Session {
-    fn empty(&self) -> bool {
-        self.owners.is_empty() && self.current.is_empty() && self.finished.is_empty()
+    fn change(&self, id: &str, f: impl FnOnce(&mut Session)) {
+        let mut sessions = self.sessions();
+        if let Some(state) = sessions.get_mut(id) {
+            f(state);
+            if state.owners.is_empty() && state.sent.is_empty() && state.finished.is_empty() {
+                sessions.remove(id);
+            }
+        }
     }
 }
 
 impl Registration {
-    pub(super) fn keep_finished(&self, view: &mut Value) {
-        if let Some(rows) = view["finished"]
-            .as_array_mut()
-            .filter(|rows| !rows.is_empty())
-            && let Some(session) = self
-                .context
-                .0
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get_mut(&self.session)
-        {
-            session.finished.append(rows);
-        }
+    pub(super) fn record(&self, samples: Samples) {
+        self.0.change(&self.1, |state| {
+            state.finished.extend(samples.finished);
+            if let Some(owner) = state.owners.get_mut(&self.2) {
+                owner.1 = samples.running;
+            }
+        });
     }
 }
 
 impl Drop for Registration {
     fn drop(&mut self) {
-        let mut sessions = self
-            .context
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if let Some(session) = sessions.get_mut(&self.session) {
-            session.owners.remove(&self.owner);
-            if session.empty() {
-                sessions.remove(&self.session);
-            }
-        }
+        self.0.change(&self.1, |state| {
+            state.owners.remove(&self.2);
+        });
     }
 }
 
-fn project(mut running: Vec<Value>) -> Map<String, Value> {
-    running.sort_by_key(|item| {
-        (
-            item["row"]["started_at"].as_u64(),
-            item["id"]
-                .as_str()
-                .and_then(|id| id.strip_prefix('t')?.parse::<u64>().ok()),
-        )
-    });
-    let mut shells = Map::new();
-    let mut more = Vec::new();
-    for (index, mut item) in running.into_iter().rev().enumerate() {
-        if let Some(id) = item["id"].as_str().map(str::to_owned) {
+impl Session {
+    fn live(&self) -> Map<String, Value> {
+        let mut rows: Vec<_> = self
+            .owners
+            .values()
+            .flat_map(|owner| &owner.1)
+            .filter(|row| !self.finished.contains_key(&row.id))
+            .collect();
+        rows.sort_by_key(|row| {
+            std::cmp::Reverse((
+                row.started_at,
+                row.id.trim_start_matches('t').parse::<u64>().ok(),
+            ))
+        });
+        let mut shells = Map::new();
+        let mut more = Vec::new();
+        for (index, row) in rows.into_iter().enumerate() {
             if index < MAX_ENTRIES {
-                shells.insert(id, item["row"].take());
+                shells.insert(row.id.clone(), row.row.clone());
             } else {
-                more.push(json!({"id":id,"log_path":item["row"]["log_path"].take()}));
+                more.push(json!({"id":row.id,"log_path":row.log_path}));
             }
         }
+        if !more.is_empty() {
+            shells.insert("_more".into(), json!({"count":more.len(),"items":more}));
+        }
+        shells
     }
-    if !more.is_empty() {
-        shells.insert("_more".into(), json!({"count":more.len(),"items":more}));
-    }
-    shells
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        future::Future,
+        pin::pin,
+        task::{Context, Poll, Waker},
+    };
+
+    fn live(id: u64) -> Live {
+        Live {
+            id: format!("t{id}"),
+            started_at: 42,
+            log_path: Some("log".into()),
+            row: json!({"command":"test"}),
+        }
+    }
 
     #[test]
-    fn dropped_actor_keeps_one_final_notice_for_its_session() {
-        use std::{
-            future::Future,
-            pin::pin,
-            task::{Context, Poll, Waker},
-        };
+    fn shutdown_wins_over_a_stale_sample_and_delivery_keeps_later_exits() {
         let registry = ShellContext::default();
         let (sender, _) = mpsc::channel();
-        let registration = registry.register("s", &sender);
-        let row = json!({"id":"t1","exit":143,"log_path":"log","tail":"end"});
-        registry
-            .0
-            .lock()
-            .unwrap()
-            .get_mut("s")
-            .unwrap()
-            .current
-            .insert("t1".into(), json!({}));
-        registration.keep_finished(&mut json!({"finished":[row]}));
-        drop(registration);
-        let snapshot = |session: &str| match pin!(registry.refresh(session))
-            .poll(&mut Context::from_waker(Waker::noop()))
-        {
-            Poll::Ready(value) => value,
-            Poll::Pending => panic!("a released actor has no work to wait for"),
+        let running = registry.register("s", &sender);
+        let closing = registry.register("s", &sender);
+        running.record(Samples {
+            running: vec![live(1)],
+            ..Samples::default()
+        });
+        registry.sent("s", registry.update("s"));
+        let finish = |id| Samples {
+            finished: [(format!("t{id}"), json!({"exit": 7}))].into(),
+            ..Samples::default()
         };
-        assert_eq!(snapshot("other")["finished"], json!([]));
-        let result = snapshot("s");
-        assert_eq!(result["shells"], json!({}));
-        assert_eq!(result["previous"], json!({"t1":{}}));
-        assert_eq!(result["finished"], json!([row]));
-        assert_eq!(snapshot("s")["finished"], json!([]));
+        closing.record(finish(1));
+        drop(closing);
+        let draft = registry.update("s");
+        assert!(draft.shells.is_empty());
+        assert!(draft.previous.contains_key("t1"));
+        assert!(draft.finished.contains_key("t1"));
+        assert_eq!(registry.update("s").finished, draft.finished);
+        assert!(registry.update("other").finished.is_empty());
+        running.record(finish(2));
+        registry.sent("s", draft);
+        let next = registry.update("s");
+        assert!(!next.finished.contains_key("t1"));
+        assert!(next.finished.contains_key("t2"));
+        registry.sent("s", next);
+        assert!(registry.update("s").finished.is_empty());
+        assert!(registry.update("s").shells.is_empty());
+    }
+
+    #[test]
+    fn owner_end_calls_every_actor_after_an_error() {
+        let registry = ShellContext::default();
+        let (first, failed) = mpsc::channel();
+        let (second, stopped) = mpsc::channel();
+        let _first = registry.register("s", &first);
+        let _second = registry.register("s", &second);
+        let mut stop = pin!(registry.owner_ended("s"));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(stop.as_mut().poll(&mut cx).is_pending());
+        let Command::Sdk(reply) = failed.try_recv().unwrap() else {
+            panic!("expected a shell call");
+        };
+        assert!(matches!(reply.call, ActorCall::Work(WorkCall::OwnerEnded)));
+        reply.reply.lock().unwrap().answer = Some(Err(ApiError::new(500, "first", "failed")));
+        drop(reply);
+        assert!(stop.as_mut().poll(&mut cx).is_pending());
+        let Command::Sdk(reply) = stopped.try_recv().unwrap() else {
+            panic!("expected a shell call");
+        };
+        assert!(matches!(reply.call, ActorCall::Work(WorkCall::OwnerEnded)));
+        reply.reply.lock().unwrap().answer = Some(Ok(Value::Null));
+        drop(reply);
+        let Poll::Ready(Err(error)) = stop.as_mut().poll(&mut cx) else {
+            panic!("expected the first error");
+        };
+        assert_eq!(error.status, 500);
     }
 
     #[test]
     fn newest_sixteen_survive_and_overflow_is_small() {
-        let rows: Vec<_> = (1..=18).map(|id| {
-            json!({"id":format!("t{id}"),"row":{"started_at":42,"log_path":"log","command":"test"}})
-        }).collect();
-        let view = project(rows.clone());
+        let registry = ShellContext::default();
+        let (sender, _) = mpsc::channel();
+        let owner = registry.register("s", &sender);
+        owner.record(Samples {
+            running: (1..=18).map(live).collect(),
+            ..Samples::default()
+        });
+        let view = registry.update("s").shells;
         assert_eq!(view.len(), MAX_ENTRIES + 1);
         assert!(view.contains_key("t18"));
         assert!(!view.contains_key("t2"));
         assert_eq!(
             view["_more"],
-            json!({"count":2,"items":[
-                {"id":"t2","log_path":"log"},{"id":"t1","log_path":"log"},
-            ]})
+            json!({"count":2,"items":[{"id":"t2","log_path":"log"},{"id":"t1","log_path":"log"}]})
         );
-        // t18 exited. Remove it before choosing the sixteen so t2 can move up.
-        let view = project(rows.into_iter().take(17).collect());
-        assert!(view.contains_key("t2"));
-        assert_eq!(view["_more"]["count"], 1);
+        owner.record(Samples {
+            running: (1..=17).map(live).collect(),
+            ..Samples::default()
+        });
+        assert!(registry.update("s").shells.contains_key("t2"));
     }
 }

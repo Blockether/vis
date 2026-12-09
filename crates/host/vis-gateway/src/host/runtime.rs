@@ -177,7 +177,7 @@ impl Installed {
     }
 
     pub(crate) async fn release_session(&self, id: &str) {
-        let _ = self.shell_context.owner_ended(id).await;
+        drop(self.shell_context.owner_ended(id).await);
         self.retained.release(id);
         self.prompt_cache.release(id);
         self.skill_gates.borrow_mut().remove(id);

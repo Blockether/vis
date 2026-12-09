@@ -201,6 +201,10 @@ pub trait Policy {
     }
     /// Save the exact model input for delegation, including a retry projection.
     fn before_send(&self, _request: &CallRequest) {}
+    /// Acknowledge boundary input in the request handed to the provider.
+    fn sent(&self, _request: &CallRequest) {}
+    /// Refresh facts after every saved step, even when there is no next request.
+    async fn iteration_settled(&self, _run: &Run) {}
     /// Update goal accounting and exact utilization after an accepted reply, before tool work.
     async fn accepted_reply(&self, _request: &CallRequest, _reply: &FinalResponse) {}
     /// Save a confirmed provider prefix after a completed turn claims its terminal slot.
@@ -744,6 +748,7 @@ impl<P: Policy> Driver<'_, P> {
                 .cancel
                 .race(async {
                     let wire = self.ports.policy.provider_request(request.clone()).await?;
+                    self.ports.policy.sent(&wire);
                     Ok(self.ports.provider.request(wire).await)
                 })
                 .await
@@ -1335,6 +1340,7 @@ impl<P: Policy> Driver<'_, P> {
             .write(&self.run, Record::Step(Box::new(step.clone())))
             .await?;
         self.saved_steps += 1;
+        self.ports.policy.iteration_settled(&self.run).await;
         Ok(())
     }
 

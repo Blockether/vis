@@ -363,8 +363,6 @@ pub enum WorkCall {
     ResourceLogs(String),
     ResourceStop(String),
     Tasks,
-    /// Internal snapshot at a model iteration boundary.
-    SessionShells,
     Task {
         id: String,
         include_record: bool,
@@ -386,7 +384,6 @@ impl WorkCall {
                 json!({"result":"unknown","id":id,"message":"No such resource in this session."}),
             ),
             Self::Tasks => Ok(json!({"tasks":[]})),
-            Self::SessionShells => Ok(json!({"running":[],"finished":[]})),
             Self::OwnerEnded => Ok(json!({})),
             _ => Err(ApiError::new(404, "task-not-found", "unknown Task")),
         }
@@ -407,7 +404,25 @@ pub struct ExtensionShell {
     pub scratch: String,
 }
 
+/// A shell boundary that has not yet been sent to the model.
+#[derive(Clone, Debug, Default)]
+pub struct ShellUpdate {
+    pub previous: serde_json::Map<String, Value>,
+    pub shells: serde_json::Map<String, Value>,
+    pub finished: std::collections::BTreeMap<String, Value>,
+}
+
 pub trait ShellHost {
+    fn sample_shells<'a>(&'a self, _session: &'a str) -> LocalBoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+
+    fn shell_update(&self, _session: &str) -> ShellUpdate {
+        ShellUpdate::default()
+    }
+
+    fn shell_sent(&self, _session: &str, _update: ShellUpdate) {}
+
     /// Run a Shell call for an installed extension under the session jail and its grants.
     fn extension_shell<'a>(
         &'a self,

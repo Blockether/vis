@@ -118,6 +118,7 @@ enum Command {
 enum ActorCall {
     Shell(ShellCall),
     Work(WorkCall),
+    SampleShells,
 }
 
 struct Sdk {
@@ -338,49 +339,48 @@ fn serve(
     if let Some(attachment) = &attachment {
         dispatcher = dispatcher.with_attachments(attachment);
     }
+    let sample = |dispatcher: &Tools<'_>, settle: bool| {
+        if let (Some(context), Some(processes)) = (&context, &processes) {
+            if settle {
+                processes.settle();
+            }
+            context.record(crate::shell::context::collect(dispatcher, &scope.session));
+        }
+    };
     while let Ok(command) = input.recv() {
         let command = match command {
-            Command::Sdk(sdk) => {
-                if !sdk.cancelled.load(Ordering::Acquire) {
-                    let caller = Caller {
-                        session: scope.session.clone(),
-                        namespace: scope.namespace.clone(),
-                        call: None,
-                    };
-                    let cancelled = Arc::clone(&sdk.cancelled);
-                    let result = match &sdk.call {
-                        ActorCall::Shell(call) => {
-                            dispatcher.sdk_shell(&caller, call.clone(), move || {
-                                cancelled.load(Ordering::Acquire)
-                            })
+            Command::Sdk(sdk) if !sdk.cancelled.load(Ordering::Acquire) => {
+                let caller = Caller {
+                    session: scope.session.clone(),
+                    namespace: scope.namespace.clone(),
+                    call: None,
+                };
+                let cancelled = Arc::clone(&sdk.cancelled);
+                let result = match &sdk.call {
+                    ActorCall::Shell(call) => {
+                        dispatcher.sdk_shell(&caller, call.clone(), move || {
+                            cancelled.load(Ordering::Acquire)
+                        })
+                    }
+                    ActorCall::SampleShells => {
+                        sample(&dispatcher, false);
+                        Ok(Value::Null)
+                    }
+                    ActorCall::Work(call) => {
+                        let result = dispatcher.managed_work(&scope.session, call.clone());
+                        if matches!(call, WorkCall::OwnerEnded) {
+                            sample(&dispatcher, true);
                         }
-                        ActorCall::Work(call) => {
-                            let mut result = dispatcher.managed_work(&scope.session, call.clone());
-                            if let Some(context) = &context {
-                                if matches!(call, WorkCall::OwnerEnded)
-                                    && let Some(processes) = &processes
-                                {
-                                    processes.settle();
-                                    context.keep_finished(&mut crate::shell::context::collect(
-                                        &dispatcher,
-                                        &scope.session,
-                                    ));
-                                } else if matches!(call, WorkCall::SessionShells)
-                                    && let Ok(view) = &mut result
-                                {
-                                    context.keep_finished(view);
-                                }
-                            }
-                            result
-                        }
-                    };
-                    sdk.reply
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .answer = Some(result);
-                }
+                        result
+                    }
+                };
+                sdk.reply
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .answer = Some(result);
                 continue;
             }
+            Command::Sdk(_) => continue,
             command => command,
         };
         let Command::Call {
@@ -412,15 +412,8 @@ fn serve(
             let _ = reply.send(result);
         }
     }
-    if let Some(context) = context
-        && let Some(processes) = &processes
-    {
-        processes.settle();
-        context.keep_finished(&mut crate::shell::context::collect(
-            &dispatcher,
-            &scope.session,
-        ));
-    }
+    sample(&dispatcher, true);
+    drop(context);
     dispatcher.close();
 }
 

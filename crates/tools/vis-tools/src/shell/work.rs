@@ -42,9 +42,6 @@ fn lines(snapshot: &ProcessSnapshot) -> Value {
 }
 
 pub(crate) fn call(tools: &Tools<'_>, session: &str, request: WorkCall) -> Result<Value, ApiError> {
-    if matches!(request, WorkCall::SessionShells) {
-        return Ok(super::context::collect(tools, session));
-    }
     let Some(processes) = tools.processes else {
         return request.offline();
     };
@@ -57,7 +54,6 @@ pub(crate) fn call(tools: &Tools<'_>, session: &str, request: WorkCall) -> Resul
     let snapshot = |task: &Task| processes.snapshot(&task.started.process).map_err(sdk_error);
     let running = |snap: &ProcessSnapshot| matches!(snap.state, ProcessState::Running);
     match request {
-        WorkCall::SessionShells => request.offline(),
         WorkCall::OwnerEnded => {
             let mut failure = None;
             for task in rows {

@@ -31,7 +31,7 @@ use vis_core::{
     agents::{self, ParentCheckpoint, ParentContext},
     council,
     ports::{Clock as WallClock, Random},
-    services::{ApiFuture, Events as _},
+    services::{ApiFuture, Events as _, ShellUpdate},
     store::{ModelPin, SessionFacts, SettingOwner, Store as _},
     turns::{Call, Drain, Operation, Turns},
 };
@@ -662,6 +662,8 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 cursor: Cell::new(turn.council_entry_id.unwrap_or_default().saturating_sub(1)),
                 trusted_task,
                 unacked: RefCell::default(),
+                shell_draft: RefCell::default(),
+                shell_reset: Cell::new(replay.is_some()),
                 due: RefCell::default(),
                 resumed: replay.is_some(),
                 sections,
@@ -1957,6 +1959,8 @@ struct TurnPolicy {
     cursor: Cell<i64>,
     trusted_task: Option<i64>,
     unacked: RefCell<Vec<i64>>,
+    shell_draft: RefCell<Option<(String, ShellUpdate)>>,
+    shell_reset: Cell<bool>,
     due: RefCell<Vec<i64>>,
     resumed: bool,
     sections: Vec<prompt::Section>,
@@ -1969,6 +1973,33 @@ struct TurnPolicy {
     folds: Option<Rc<RefCell<Vec<vis_engine::fold::Intent>>>>,
     prior: Option<crate::store::folds::Prior>,
 }
+impl TurnPolicy {
+    async fn sample_shells(&self, run: &Run) {
+        let Some(gw) = self.host.gateway() else {
+            return;
+        };
+        let host = &gw.services().shell;
+        host.sample_shells(&self.sid).await;
+        let fields = [(
+            "session_shells".into(),
+            Value::Object(host.shell_update(&self.sid).shells),
+        )]
+        .into_iter()
+        .collect();
+        if let Err(error) = self
+            .host
+            .0
+            .store
+            .merge_turn_context(run.clone(), fields)
+            .await
+        {
+            store_warning("save session shells", error);
+        }
+    }
+}
+
+const BUDGET_NOTICE: &str = "\n\nsession[\"agent\"][\"budget_notice\"] = ";
+
 fn budget_notice(messages: &mut [Message], notice: &str) {
     use vis_providers::canonical::Content;
     if let Some(message) = messages
@@ -1977,9 +2008,16 @@ fn budget_notice(messages: &mut [Message], notice: &str) {
         && let Some(part) = message.parts.last_mut()
         && let Content::Text { text } | Content::ToolResult { text, .. } = &mut part.content
     {
-        text.push_str("\n\nsession[\"agent\"][\"budget_notice\"] = ");
+        text.push_str(BUDGET_NOTICE);
         text.push_str(&json!(notice).to_string());
     }
+}
+
+fn includes_shell_note(messages: &[Message], note: &str) -> bool {
+    messages.iter().flat_map(|msg| msg.parts.iter()).any(|p| {
+        matches!(&p.content, canonical::Content::Text { text }
+            if text.strip_prefix(note).is_some_and(|tail| tail.is_empty() || tail.starts_with(BUDGET_NOTICE)))
+    })
 }
 
 fn reject_answer(message: String) -> AnswerGate {
@@ -2332,40 +2370,36 @@ impl driver::Policy for TurnPolicy {
         NativeRandom.uuid().map(|id| format!("block_{id}"))
     }
 
+    async fn iteration_settled(&self, run: &Run) {
+        self.sample_shells(run).await;
+    }
+
+    fn sent(&self, request: &driver::CallRequest) {
+        let mut draft = self.shell_draft.borrow_mut();
+        if let Some((text, _)) = draft.as_ref()
+            && includes_shell_note(&request.request.messages, text)
+            && let Some((_, update)) = draft.take()
+            && let Some(gw) = self.host.gateway()
+        {
+            gw.services().shell.shell_sent(&self.sid, update);
+            self.shell_reset.set(false);
+        }
+    }
+
     async fn input(&self, run: &Run, index: u64) -> Vec<Message> {
         let mut input = Vec::new();
-        if let Some(gw) = self.host.gateway()
-            && let Ok(update) = gw
-                .services()
-                .shell
-                .work(
-                    self.sid.clone(),
-                    vis_core::services::WorkCall::SessionShells,
-                )
-                .await
-            && update["shells"].is_object()
-        {
-            if index == 1 || update["shells"] != update["previous"] {
-                let fields = serde_json::Map::from_iter([(
-                    "session_shells".into(),
-                    update["shells"].clone(),
-                )]);
-                if let Err(error) = self
-                    .host
-                    .0
-                    .store
-                    .merge_turn_context(run.clone(), fields)
-                    .await
-                {
-                    store_warning("save session shells", error);
-                }
-            }
-            if let Some(note) = vis_engine::context::shell_update(&update, index == 1) {
-                input.push(text_message(
-                    Role::User,
-                    format!("{}{note}", vis_engine::context::SHELL_UPDATE_HEADER),
-                ));
-            }
+        let reset = self.shell_reset.get();
+        let rebase = index == 1;
+        if rebase || reset {
+            self.sample_shells(run).await;
+        }
+        if let Some(gw) = self.host.gateway() {
+            let update = gw.services().shell.shell_update(&self.sid);
+            let draft = vis_engine::context::shell_update(&update, rebase, reset).map(|note| {
+                input.push(text_message(Role::User, note.clone()));
+                (note, update)
+            });
+            self.shell_draft.replace(draft);
         }
         if let Some(group) = &self.group
             && let Ok(rows) = self
@@ -2487,6 +2521,7 @@ pub(crate) async fn council_group(gw: &Gateway, facts: &SessionFacts) -> Option<
 mod tests {
     #[test]
     fn a_child_does_not_inherit_the_parents_shell_context() {
+        use super::{Role, delegation_history, text_message};
         let private = format!(
             "{}session[\"shells\"][\"t1\"] = {{}}",
             vis_engine::context::SHELL_UPDATE_HEADER
@@ -2726,6 +2761,18 @@ mod tests {
             Content::ToolResult { id, text, is_error: false }
                 if id == "call-1" && text.starts_with("Fixture checked.")
                     && text.contains("4 of 8 iterations left.")
+        ));
+    }
+
+    #[test]
+    fn a_shell_notice_with_a_child_budget_is_still_delivered() {
+        let note = "Shell context update:\nShell finished: t1";
+        let mut messages = [text_message(Role::User, note)];
+        budget_notice(&mut messages, "4 of 8 iterations left.");
+        assert!(super::includes_shell_note(&messages, note));
+        assert!(!super::includes_shell_note(
+            &messages,
+            "Shell context update:"
         ));
     }
 

@@ -28,7 +28,10 @@ fn idle(call: ShellCall) -> Result<Value, ApiError> {
     match call {
         ShellCall::List => Ok(json!({"shell":[]})),
         ShellCall::Start(_) => Err(unavailable()),
-        _ => {
+        ShellCall::Read { .. }
+        | ShellCall::Logs { .. }
+        | ShellCall::Input { .. }
+        | ShellCall::Stop { .. } => {
             let message = "No such Shell process for this caller.";
             Err(ApiError::new(404, "shell-not-found", message).public(message))
         }
@@ -36,12 +39,24 @@ fn idle(call: ShellCall) -> Result<Value, ApiError> {
 }
 
 impl ShellHost for Installed {
+    fn sample_shells<'a>(&'a self, session: &'a str) -> vis_core::ports::LocalBoxFuture<'a, ()> {
+        Box::pin(self.shell_context.sample(session))
+    }
+
+    fn shell_update(&self, session: &str) -> vis_core::services::ShellUpdate {
+        self.shell_context.update(session)
+    }
+
+    fn shell_sent(&self, session: &str, update: vis_core::services::ShellUpdate) {
+        self.shell_context.sent(session, update);
+    }
+
     fn work<'a>(&'a self, session: String, call: WorkCall) -> ApiFuture<'a, Value> {
         Box::pin(async move {
-            match call {
-                WorkCall::SessionShells => Ok(self.shell_context.refresh(&session).await),
-                WorkCall::OwnerEnded => self.shell_context.owner_ended(&session).await,
-                _ => self.shells.work(&session, call).await,
+            if call == WorkCall::OwnerEnded {
+                self.shell_context.owner_ended(&session).await
+            } else {
+                self.shells.work(&session, call).await
             }
         })
     }
@@ -621,6 +636,7 @@ mod native {
                 shell: None,
                 bridge: None,
                 shell_logs: None,
+                shell_context: None,
                 task_number: None,
                 attachments: None,
                 other_callbacks: None,

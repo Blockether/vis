@@ -99,6 +99,12 @@ pub(super) fn replay_step(run: &Run, step: &Step) -> db::Result<db::NewAggregate
     })
 }
 
+fn recover_step(body: Value) -> db::Result<Step> {
+    let mut step = serde_json::from_value::<Step>(body)?;
+    step.clear_shell_input();
+    Ok(step)
+}
+
 pub(super) fn replay_filter(sid: &str, state: &str) -> db::AggregateFilter {
     db::AggregateFilter {
         extension_id: Some(OWNER.into()),
@@ -196,7 +202,7 @@ impl NativeStore {
                 let Some(body) = item.content else {
                     return Err(db::Error::Invalid("Missing model replay data."));
                 };
-                steps.push(serde_json::from_value::<Step>(body)?);
+                steps.push(recover_step(body)?);
             }
             steps.sort_unstable_by_key(|step| step.position);
             if steps.len() as i64 != initial.iteration_count {
@@ -213,11 +219,47 @@ impl NativeStore {
             {
                 return Ok(None);
             }
+            w.db.turn_merge_ctx(
+                tid,
+                &initial.state_id,
+                [("session_shells".into(), json!({}))].into_iter().collect(),
+            )?;
             Ok(Some(Recovered {
                 checkpoint,
                 steps,
                 state_id: initial.state_id,
             }))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vis_engine::{
+        context::{SHELL_UPDATE_HEADER, shell_update},
+        transcript::text_message,
+    };
+    use vis_providers::canonical::{Message, Role};
+
+    #[test]
+    fn recovery_drops_old_shell_updates_and_starts_with_an_empty_baseline() {
+        let notice = format!(
+            "{SHELL_UPDATE_HEADER}session[\"shells\"][\"t1\"] = {{}}\nShell finished (output data): old exit"
+        );
+        let normal = text_message(Role::User, "Queued request");
+        let step = recover_step(json!({
+            "position": 1,
+            "assistant": Message::new(Role::Assistant, Vec::new()),
+            "forms": [], "follow_up": [],
+            "input": [text_message(Role::User, notice), normal.clone()],
+        }))
+        .unwrap();
+        assert_eq!(step.replay(None, None).first(), Some(&normal));
+        assert_eq!(step.input, vec![normal]);
+        assert_eq!(
+            shell_update(&Default::default(), false, true).as_deref(),
+            Some("Shell context update:\nsession[\"shells\"] = {}")
+        );
     }
 }
