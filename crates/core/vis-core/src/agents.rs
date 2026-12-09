@@ -1683,6 +1683,21 @@ pub fn role_guide(child: bool) -> &'static str {
     }
 }
 
+/// A finished child keeps no extension workers, MCP clients or sandbox. A
+/// resumed child starts them again. The release can wait for another scope to
+/// load, so it runs on its own.
+fn release_later(gw: &Gateway, sid: &str) {
+    let (mcp, sessions, id) = (
+        gw.services().mcp.clone(),
+        gw.services().sessions.clone(),
+        sid.to_owned(),
+    );
+    gw.ports().spawner.spawn(Box::pin(async move {
+        mcp.release_session(&id).await;
+        sessions.release_session(id).await;
+    }));
+}
+
 /// The turn owner calls this after its final answer is committed.
 pub async fn finish(
     gw: &Gateway,
@@ -1708,6 +1723,7 @@ pub async fn finish(
             .bash
             .work(sid.into(), crate::services::WorkCall::OwnerEnded)
             .await?;
+        release_later(gw, sid);
     }
     // `turn_ids` names leader turns only, never a turn of the child.
     let mut change = json!({"status":status,"finished_at":gw.ports().clock.wall_ms()});
@@ -2589,6 +2605,14 @@ mod tests {
         store: Rc<dyn crate::store::Store>,
         bash: Rc<dyn crate::services::BashHost>,
     ) -> Gateway {
+        team_gateway_with(store, bash, crate::services::Services::default().sessions)
+    }
+
+    fn team_gateway_with(
+        store: Rc<dyn crate::store::Store>,
+        bash: Rc<dyn crate::services::BashHost>,
+        sessions: Rc<dyn crate::services::SessionHost>,
+    ) -> Gateway {
         use crate::{
             Config, Ports,
             ports::Readiness,
@@ -2606,6 +2630,7 @@ mod tests {
             Services {
                 store,
                 bash,
+                sessions,
                 ..Services::default()
             },
         )
@@ -2736,9 +2761,18 @@ mod tests {
     #[test]
     fn finish_stops_shells_for_each_terminal_child_but_not_the_leader() {
         use crate::{
-            services::{ApiFuture, BashHost, WorkCall},
+            ports::LocalBoxFuture,
+            services::{ApiFuture, BashHost, SessionHost, WorkCall},
             testing::ready,
         };
+        #[derive(Default)]
+        struct Released(RefCell<Vec<String>>);
+        impl SessionHost for Released {
+            fn release_session(&self, id: String) -> LocalBoxFuture<'_, ()> {
+                self.0.borrow_mut().push(id);
+                Box::pin(async {})
+            }
+        }
         #[derive(Default)]
         struct Bash(RefCell<Vec<(String, WorkCall)>>);
         impl BashHost for Bash {
@@ -2758,11 +2792,15 @@ mod tests {
                 "session_id":"a","leader_id":"leader","status":"running"
             })])));
             let bash = Rc::new(Bash::default());
-            let gw = team_gateway_with_bash(store, bash.clone());
+            let released = Rc::new(Released::default());
+            let gw = team_gateway_with(store, bash.clone(), released.clone());
             ready(finish(&gw, "leader", &json!({}), "completed")).unwrap();
             assert!(bash.0.borrow().is_empty());
+            assert!(released.0.borrow().is_empty());
             ready(finish(&gw, "a", &json!({}), status)).unwrap();
             assert_eq!(*bash.0.borrow(), vec![("a".into(), WorkCall::OwnerEnded)]);
+            // The finished child gives back its extension workers too.
+            assert_eq!(*released.0.borrow(), vec!["a".to_owned()]);
         }
     }
 

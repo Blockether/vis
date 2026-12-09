@@ -949,6 +949,8 @@ fn metrics_count_registrations_and_negotiate_prometheus() {
     validate("gateway_metrics", &metrics, &schema_registry());
     assert_eq!(metrics["turn_concurrency_limit"], 50);
     assert_eq!(metrics["gateway_client_leases"], 1);
+    assert_eq!(metrics["extension_scopes"], 0);
+    assert_eq!(metrics["extension_workers"], 0);
     assert_eq!(data(&r)["gateway_client_registrations_total"], 1);
     let r = ready(gateway.handle(call("GET", "/metrics")));
     assert_eq!(
@@ -959,6 +961,7 @@ fn metrics_count_registrations_and_negotiate_prometheus() {
         let text = String::from_utf8_lossy(&v);
         text.contains("\nvis_gateway_client_leases 1\n")
             && text.contains("\nvis_turn_concurrency_limit 50\n")
+            && text.contains("\nvis_extension_workers 0\n")
     }));
     let r = ready(gateway.handle(call("GET", "/v1/proxy")));
     let proxy = data(&r);

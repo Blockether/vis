@@ -12946,6 +12946,14 @@
         "env_cache_size": {
           "type": "integer"
         },
+        "extension_scopes": {
+          "type": "integer",
+          "description": "Kept extension scopes: one per session or project that loaded extensions."
+        },
+        "extension_workers": {
+          "type": "integer",
+          "description": "Live extension workers in the kept scopes. Each lane of a shared process counts as one."
+        },
         "heap_used_bytes": {
           "type": "integer"
         },
@@ -13070,6 +13078,8 @@
         "turn_concurrency_limit",
         "replay_events_retained",
         "env_cache_size",
+        "extension_scopes",
+        "extension_workers",
         "heap_used_bytes",
         "process_rss_bytes",
         "heap_committed_bytes",

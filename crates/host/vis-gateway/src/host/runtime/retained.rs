@@ -88,6 +88,16 @@ impl Cache {
         state.idle.remove(id);
     }
 
+    /// Idle sandboxes kept for their next turn.
+    pub(super) fn idle(&self) -> usize {
+        self.0
+            .borrow()
+            .idle
+            .values()
+            .filter(|entry| entry.live())
+            .count()
+    }
+
     pub fn clear(&self) {
         let mut state = self.0.borrow_mut();
         state.current.clear();

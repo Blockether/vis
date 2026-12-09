@@ -23,9 +23,10 @@ change layout only.
 
 ## Sandbox state after a restart
 
-Helpers and variables last across turns. The worker stops after 30 idle minutes
+Helpers and variables last across turns. The worker stops after 30 idle seconds
 (`VIS_ENV_IDLE_TTL_MS` on the gateway), a setting change that needs a fresh worker (such as
-`/reload`), [memory eviction](gateway-service.md#resource-limits), or a gateway restart.
+`/reload`), a turn in another session, or a gateway restart. See
+[resource limits](gateway-service.md#resource-limits).
 
 | Saved after each block | Limit or format |
 | --- | --- |

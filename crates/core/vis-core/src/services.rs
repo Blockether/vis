@@ -326,6 +326,11 @@ pub trait SessionHost {
         Box::pin(async {})
     }
 
+    /// Live session resources for `/metrics`, such as extension workers.
+    fn gauges(&self) -> Vec<(&'static str, usize)> {
+        Vec::new()
+    }
+
     fn release_leases(&self, _ids: Vec<String>) -> LocalBoxFuture<'_, ()> {
         Box::pin(async {})
     }

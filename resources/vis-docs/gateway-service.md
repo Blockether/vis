@@ -214,16 +214,21 @@ the replacement during maintenance. [Update Vis](distributions.md#update-vis).
 
 ### Resource limits
 
-Set these before startup. A value of `0` or less uses the default for the first two
-variables and disables the limit for the last three.
+Set these before startup. For the first two variables, a value of `0` or less uses the
+default. For the others, `0` turns that limit off.
 
 | Variable | Default | Purpose |
 | --- | ---: | --- |
 | `VIS_GATEWAY_MAX_CONCURRENT_TURNS` | `50` | Turns that can run at once across all sessions |
 | `VIS_GATEWAY_EVENT_RING_MAX` | `2000` | Events per session for SSE replay |
-| `VIS_ENV_CACHE_MAX` | `128` | Idle session environments kept in memory |
-| `VIS_ENV_IDLE_TTL_MS` | `1800000` | Idle milliseconds before a session's Python sandbox stops |
-| `VIS_ENV_RSS_BUDGET_MB` | A third of RAM, at least `5120` and at most three quarters of RAM | Memory of the gateway and its sandboxes at which Vis stops idle sandboxes, least recently used first |
+| `VIS_ENV_IDLE_TTL_MS` | `30000` | Idle milliseconds before the last session's Python sandbox stops after a turn |
+| `VIS_EXTENSION_IDLE_TTL_MS` | `1800000` | Idle milliseconds before a session's extension workers stop |
+| `VIS_EXTENSION_CACHE_MAX` | `128` | Sessions that keep extension workers; Vis stops the least recently used first |
+| `VIS_EXTENSION_REAPER_INTERVAL_MS` | `60000` | How often Vis checks for idle extension workers |
+
+`GET /metrics` shows what is live now: `extension_scopes` (sessions and projects with
+extension workers), `extension_workers` (each extension in a shared process counts once) and
+`env_cache_size` (idle Python sandboxes). A subagent gives back its workers when it finishes.
 
 ## Troubleshoot a connection
 

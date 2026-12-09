@@ -35,6 +35,8 @@ const GAUGES: &[&str] = &[
     "replay_events_retained",
     "env_cache_size",
     "env_memory_pressure",
+    "extension_scopes",
+    "extension_workers",
     "heap_used_bytes",
     "process_rss_bytes",
     "heap_committed_bytes",
@@ -61,6 +63,9 @@ pub(super) fn get<'a>(
         }
         for key in ["tokens_input", "tokens_output"] {
             data.entry(key).or_insert(json!(0));
+        }
+        for (key, count) in g.services().sessions.gauges() {
+            data.insert(key.into(), json!(count));
         }
         let leases = g.leases.borrow();
         let (sse, turns) = g.services().events.hub().activity_counts();

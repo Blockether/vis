@@ -411,7 +411,9 @@ def launch(product, root, provider_port, token, segment, report):
     env = {"HOME": str(user), "VIS_HOME": str(state), "TMPDIR": str(temp), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
            "VIS_RUNTIME_DIR": str(runtime_dir), "VIS_DB_PATH": str(db), "VIS_NO_AUTO_INSTALL": "1",
            "OPT_OUT_TRACKING": "true", "ORT_DISABLE_TELEMETRY": "1",
-           "VIS_ENV_IDLE_TTL_MS": str(IDLE_SECONDS * 1000), "VIS_ENV_REAPER_INTERVAL_MS": str(SWEEP_MS)}
+           "VIS_ENV_IDLE_TTL_MS": str(IDLE_SECONDS * 1000), "VIS_ENV_REAPER_INTERVAL_MS": str(SWEEP_MS),
+           "VIS_EXTENSION_IDLE_TTL_MS": str(IDLE_SECONDS * 1000),
+           "VIS_EXTENSION_REAPER_INTERVAL_MS": str(SWEEP_MS)}
     command, extra = product.launch(user)
     env.update(extra)
     inference = product.resources / "inference"

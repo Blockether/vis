@@ -12,7 +12,7 @@ A session pins a runtime version and full package SHA-256. First admission, work
 | Key | Path, size, mode, inode, device, nanosecond change and modification times, manifest digest and reviewed package digest. |
 | Fill and miss | Change times at least one second before scan. Cache only after identical scans before and after the full digest. A changed scan, new process or unsupported filesystem forces a full check. |
 
-Text turns leave worker startup and idle age alone. Tool calls can attach a live worker after pin and authority checks. State migration has its own worker path. The idle worker cap still applies. `VIS_ENV_IDLE_TTL_MS` defaults to 30 minutes and disables age eviction at zero or below. `VIS_ENV_REAPER_INTERVAL_MS` defaults to 60 seconds.
+Text turns leave worker startup and idle age alone. Tool calls can attach a live worker after pin and authority checks. State migration has its own worker path. The idle worker cap still applies. `VIS_ENV_IDLE_TTL_MS` defaults to 30 seconds and disables age eviction at zero or below. `VIS_ENV_REAPER_INTERVAL_MS` defaults to 1 second.
 
 ## Checks
 

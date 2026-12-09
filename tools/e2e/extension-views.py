@@ -115,7 +115,9 @@ providers:
 """
         with gateway(args, state, user, reuse=True, private=True,
                      extra_env={"VIS_GATEWAY_RESOURCES": str(args.resources),
-                                "VIS_ENV_IDLE_TTL_MS": "5000", "VIS_ENV_REAPER_INTERVAL_MS": "200"}) as host:
+                                "VIS_ENV_IDLE_TTL_MS": "5000", "VIS_ENV_REAPER_INTERVAL_MS": "200",
+                                "VIS_EXTENSION_IDLE_TTL_MS": "5000",
+                                "VIS_EXTENSION_REAPER_INTERVAL_MS": "200"}) as host:
             installed = subprocess.run([args.binary, "--runtime", runtime_id, "extension", "install",
                                         str(package), "--trust", "--global"], cwd=project_dir,
                                        env=host.env, capture_output=True, text=True, timeout=100)

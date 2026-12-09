@@ -105,6 +105,14 @@ impl Extensions {
         self.workers.iter().all(|worker| worker.peer.is_active())
     }
 
+    /// Live workers. Each lane of a shared process counts as one.
+    pub(in crate::host) fn live_workers(&self) -> usize {
+        self.workers
+            .iter()
+            .filter(|worker| worker.peer.is_active())
+            .count()
+    }
+
     pub(in crate::host) fn is_busy(&self) -> bool {
         self.workers.iter().any(|worker| worker.peer.is_busy())
     }

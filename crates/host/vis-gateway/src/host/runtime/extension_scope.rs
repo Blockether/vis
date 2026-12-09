@@ -93,6 +93,16 @@ impl Scopes {
             .map(|row| row.catalog.clone())
     }
 
+    /// Kept scopes and their live workers.
+    pub(super) fn counts(&self) -> (usize, usize) {
+        let rows = self.rows.borrow();
+        let workers = rows
+            .iter()
+            .map(|row| row.catalog.workers.live_workers())
+            .sum();
+        (rows.len(), workers)
+    }
+
     fn discard(&self, retain: impl FnMut(&ScopeRow) -> bool) {
         self.rows.borrow_mut().retain(retain);
     }
@@ -175,9 +185,10 @@ impl Installed {
                 .unwrap_or(default)
                 .max(0) as u64
         };
-        let ttl = Duration::from_millis(limit("VIS_ENV_IDLE_TTL_MS", 1_800_000));
-        let max = limit("VIS_ENV_CACHE_MAX", 128) as usize;
-        let period = Duration::from_millis(limit("VIS_ENV_REAPER_INTERVAL_MS", 60_000));
+        // The session sandbox has its own `VIS_ENV_*` limits in `retained`.
+        let ttl = Duration::from_millis(limit("VIS_EXTENSION_IDLE_TTL_MS", 1_800_000));
+        let max = limit("VIS_EXTENSION_CACHE_MAX", 128) as usize;
+        let period = Duration::from_millis(limit("VIS_EXTENSION_REAPER_INTERVAL_MS", 60_000));
         if period.is_zero() || (ttl.is_zero() && max == 0) {
             return;
         }
