@@ -380,14 +380,42 @@ export function ImageViewer({
           a check while the pen is active. */}
       <DialogHeader
         title={shown.name}
+        subtitle={gallery ? `${step + 1} of ${gallery.length}` : undefined}
         isTitleTruncated
-        actions={file.cells}
+        // The arrows step the gallery the position counts, so they sit by it.
+        actions={
+          gallery ? (
+            <div className="flex self-stretch" role="group" aria-label="Pictures">
+              <Button
+                size="icon"
+                variant="band"
+                aria-label="Previous picture"
+                title="Previous picture"
+                onClick={() => stepTo(step - 1)}
+                disabled={drawing || step === 0}
+              >
+                <ChevronIcon back />
+              </Button>
+              <Button
+                size="icon"
+                variant="band"
+                aria-label="Next picture"
+                title="Next picture"
+                onClick={() => stepTo(step + 1)}
+                disabled={drawing || step === gallery.length - 1}
+              >
+                <ChevronIcon />
+              </Button>
+            </div>
+          ) : undefined
+        }
         isCloseLeading
         closeLabel={`Close ${shown.name}`}
         onClose={onClose}
         isUnderNotch
         isWindowTop
-        className="absolute inset-x-0 top-0 z-20"
+        // One surface with the footer: the band takes the panel, not the dark title ink.
+        className="absolute inset-x-0 top-0 z-20 border-b border-edge-strong bg-panel text-white"
       />
       <div className="pointer-events-none absolute inset-x-0 top-[calc(3rem+env(safe-area-inset-top))] z-20 sm:top-12 mouse:top-9 titlebar:top-12">
         {file.notice}
@@ -436,8 +464,8 @@ export function ImageViewer({
           is the safe-area inset TALLER (48px + inset). Both therefore carry the
           same inset the band does, and drop it again at `sm:` exactly where the
           band's `sm:pt-0` does, so picture and title never disagree about where
-          the top of the screen is. The cap is the frame less its own pads (5rem
-          and 6rem): a percentage does not work here, because the box around the
+          the top of the screen is. The cap is the frame less its own pads (4rem
+          and 5rem): a percentage does not work here, because the box around the
           picture has no height of its own, and a tall picture then runs under
           the toolbar at 100%.
 
@@ -451,7 +479,7 @@ export function ImageViewer({
           viewport declares itself unselectable too, not only the sheet over the
           picture. */}
       <div
-        className={`absolute inset-0 grid cursor-grab place-items-center px-4 pb-24 pt-[calc(5rem+env(safe-area-inset-top))] active:cursor-grabbing sm:pt-20 ${ZOOM_FRAME_CLASS}`}
+        className={`absolute inset-0 grid cursor-grab place-items-center px-4 pb-20 pt-[calc(4rem+env(safe-area-inset-top))] active:cursor-grabbing sm:pt-16 ${ZOOM_FRAME_CLASS}`}
         {...handlers}
         ref={viewportRef}
       >
@@ -465,7 +493,7 @@ export function ImageViewer({
             alt={shown.name}
             draggable={false}
             onLoad={fitAnnotations}
-            className="block max-h-[calc(100dvh-11rem-env(safe-area-inset-top))] max-w-[calc(100vw-2rem)] select-none object-contain sm:max-h-[calc(100dvh-11rem)]"
+            className="block max-h-[calc(100dvh-9rem-env(safe-area-inset-top))] max-w-[calc(100vw-2rem)] select-none object-contain sm:max-h-[calc(100dvh-9rem)]"
           />
           {editable ? (
             <AnnotationLayer
@@ -482,8 +510,9 @@ export function ImageViewer({
 
       <div className="absolute inset-x-0 bottom-0 z-20 border-t border-edge-strong bg-panel pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-2">
         <div className="mx-auto flex max-w-[1400px] items-center gap-5 overflow-x-auto overscroll-x-contain p-1.5 mouse:gap-2 mouse:p-0 mouse:pb-1">
+          {/* One segmented control: the readout is the middle cell, not a field. */}
           <div
-            className="flex shrink-0 items-center gap-3.5 mouse:gap-2"
+            className="flex shrink-0 items-stretch divide-x divide-field-edge border border-field-edge"
             role="group"
             aria-label="Zoom controls"
           >
@@ -498,7 +527,7 @@ export function ImageViewer({
             </Button>
             <Button
               variant="outline"
-              className="min-w-14"
+              className="min-w-14 self-stretch border-0"
               onClick={reset}
               aria-label="Reset zoom"
             >
@@ -514,12 +543,6 @@ export function ImageViewer({
               <PlusIcon className="size-3" />
             </Button>
           </div>
-
-          {gallery && (
-            <span className="shrink-0 font-mono text-chip text-dialog-hint" aria-hidden="true">
-              {step + 1} of {gallery.length}
-            </span>
-          )}
 
           {editable ? (
             <Button
@@ -606,6 +629,8 @@ export function ImageViewer({
             >
               <CopyIcon />
             </Button>
+            {/* Copy and the file verbs leave the same way, so they share one corner. */}
+            {file.cells}
           </div>
         </div>
       </div>

@@ -73,6 +73,29 @@ describe('ImageViewer', () => {
     expect(document.querySelector('[aria-label="Draw on image"]')).toBeNull();
   });
 
+  // The position reads under the title and the footer arrows step, so a
+  // gallery is walkable without knowing the swipe.
+  it('steps a gallery with the footer arrows', () => {
+    act(() =>
+      root.render(
+        <ImageViewer
+          src="blob:one"
+          name="one.png"
+          pictures={[
+            { src: 'blob:one', name: 'one.png' },
+            { src: 'blob:two', name: 'two.png' },
+          ]}
+          onClose={() => undefined}
+        />,
+      ),
+    );
+    expect(document.querySelector('[data-slot="dialog-header"]')?.textContent).toContain('1 of 2');
+    expect(control('Previous picture').disabled).toBe(true);
+    act(() => control('Next picture').click());
+    expect(document.querySelector('[data-slot="dialog-header"]')?.textContent).toContain('2 of 2');
+    expect(control('Next picture').disabled).toBe(true);
+  });
+
   // The readout is written straight to the DOM rather than through state — a
   // pinch that re-rendered React on every frame stutters on exactly the devices
   // that pinch — so this is the only proof the shared maths reached the screen.
