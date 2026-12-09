@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
     rc::{Rc, Weak},
+    time::Instant,
 };
 
 pub const RING_COUNT: usize = 2_000;
@@ -14,6 +15,7 @@ pub const PAGE_BYTES: usize = 2 * 1024 * 1024;
 pub struct Limits {
     pub ring_count: usize,
     pub ring_bytes: usize,
+    pub total_ring_bytes: usize,
     pub page_count: usize,
     pub page_bytes: usize,
     pub queue_count: usize,
@@ -24,6 +26,7 @@ impl Default for Limits {
         Self {
             ring_count: RING_COUNT,
             ring_bytes: RING_BYTES,
+            total_ring_bytes: 64 * 1024 * 1024,
             page_count: PAGE_COUNT,
             page_bytes: PAGE_BYTES,
             queue_count: 1024,
@@ -105,6 +108,7 @@ pub(crate) struct Session {
     pub recovered_task_ends: Vec<Rc<Event>>,
     pub open_step: Option<Rc<crate::OpenStep>>,
     pub attach_deleted: bool,
+    pub last_publish: Option<Instant>,
     ring: VecDeque<Rc<Frame>>,
     bytes: usize,
     running: Option<(String, u64)>,
@@ -168,6 +172,27 @@ impl Session {
         self.ring.len()
     }
 
+    pub fn ring_bytes(&self) -> usize {
+        self.bytes
+    }
+
+    pub fn discard_replay(&mut self, needed: usize) -> usize {
+        let before = self.bytes;
+        let target = before.saturating_sub(needed);
+        while self.bytes > target {
+            let Some(frame) = self.ring.pop_front() else {
+                break;
+            };
+            self.bytes = self.bytes.saturating_sub(frame.bytes);
+            self.floor = self.floor.max(frame.event.seq());
+        }
+        if self.ring.is_empty() {
+            self.ring = VecDeque::new();
+            self.floor = self.head;
+        }
+        before.saturating_sub(self.bytes)
+    }
+
     pub fn current_turn(&self) -> Option<&str> {
         self.running.as_ref().map(|(id, _)| id.as_str())
     }
@@ -186,6 +211,7 @@ impl Session {
 
     pub fn accept(&mut self, event: Rc<Event>, store: bool, limits: Limits) {
         self.head = event.seq();
+        self.last_publish = Some(Instant::now());
         crate::OpenStep::apply(&mut self.open_step, &event, crate::AttachLimits::default());
         self.attach_deleted |= event.kind() == Some(Kind::SessionDeleted);
         if event.kind() == Some(Kind::TurnStarted) {
@@ -219,12 +245,11 @@ impl Session {
         self.ring.push_back(frame);
         // The open step keeps its own frames. Evict the oldest raw log row so
         // that a full ring cannot punch a hole above a recent attach cursor.
-        while self.ring.len() > limits.ring_count || self.bytes > limits.ring_bytes {
-            let Some(victim) = self.ring.pop_front() else {
-                break;
-            };
-            self.bytes -= victim.bytes;
-            self.floor = self.floor.max(victim.event.seq());
+        while self.ring.len() > limits.ring_count {
+            self.discard_replay(1);
+        }
+        if self.bytes > limits.ring_bytes {
+            self.discard_replay(self.bytes.saturating_sub(limits.ring_bytes));
         }
     }
 

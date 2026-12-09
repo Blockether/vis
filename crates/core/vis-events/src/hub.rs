@@ -8,6 +8,7 @@ use std::{
     collections::{HashMap, VecDeque},
     rc::{Rc, Weak},
     task::{Context, Poll, Waker},
+    time::{Duration, Instant},
 };
 
 pub(crate) mod attach;
@@ -32,6 +33,7 @@ pub struct Hub {
 #[derive(Debug, Default)]
 struct State {
     sessions: HashMap<String, Session>,
+    replay_bytes: usize,
     fleet_seq: u64,
     subscribers: Vec<Weak<RefCell<Queue>>>,
     held_notices: HashMap<String, Vec<Fields>>,
@@ -95,11 +97,62 @@ impl Hub {
 
     pub fn forget(&self, sid: &str) {
         let mut state = self.state.borrow_mut();
-        state.sessions.remove(sid);
+        if let Some(session) = state.sessions.remove(sid) {
+            state.replay_bytes = state.replay_bytes.saturating_sub(session.ring_bytes());
+        }
         state.held_notices.remove(sid);
         let wakes = Self::forget_attach(&mut state, sid);
         drop(state);
         wake(wakes);
+    }
+
+    /// Drop idle replay buffers without forgetting their sequence heads.
+    pub fn expire_replay(&self, now: Instant, idle: Duration) {
+        self.trim_replay(Some((now, idle)));
+    }
+
+    fn trim_replay(&self, expiry: Option<(Instant, Duration)>) {
+        let mut state = self.state.borrow_mut();
+        if expiry.is_none() && state.replay_bytes <= self.limits.total_ring_bytes {
+            return;
+        }
+        let mut candidates: Vec<_> = state
+            .sessions
+            .iter()
+            .filter_map(|(sid, session)| {
+                if session.ring_bytes() == 0 {
+                    return None;
+                }
+                let used = session.last_publish?;
+                let old =
+                    expiry.is_some_and(|(now, idle)| now.saturating_duration_since(used) >= idle);
+                if expiry.is_some() && !old {
+                    return None;
+                }
+                let busy = session.current_turn().is_some() || Self::watched(&state, sid);
+                if old && busy {
+                    return None;
+                }
+                Some((busy, used, sid.clone()))
+            })
+            .collect();
+        candidates.sort_unstable();
+        for (_, _, sid) in candidates {
+            let needed = if expiry.is_some() {
+                usize::MAX
+            } else {
+                state
+                    .replay_bytes
+                    .saturating_sub(self.limits.total_ring_bytes)
+            };
+            if needed == 0 {
+                break;
+            }
+            if let Some(session) = state.sessions.get_mut(&sid) {
+                let dropped = session.discard_replay(needed);
+                state.replay_bytes = state.replay_bytes.saturating_sub(dropped);
+            }
+        }
     }
 
     /// Hold a session notice until a live client opens this session.
@@ -242,8 +295,14 @@ impl Hub {
             if event.seq() <= session.head {
                 return Err(SequenceError::NotIncreasing);
             }
+            let previous = session.ring_bytes();
             session.accept(event.clone(), store, self.limits);
             let retained_size = session.last_size(event.seq());
+            let bytes = session.ring_bytes();
+            state.replay_bytes = state
+                .replay_bytes
+                .saturating_sub(previous)
+                .saturating_add(bytes);
             let reference = (!state.attach.is_empty()
                 && retained_size.unwrap_or_else(|| crate::attach::bytes(event.as_wire()))
                     > attach::LIVE_REFERENCE_BYTES)
@@ -256,6 +315,7 @@ impl Hub {
             }
             wakes
         };
+        self.trim_replay(None);
         wake(wakes);
         Ok(event)
     }

@@ -1,5 +1,8 @@
 use serde_json::{Value, json};
-use std::task::{Context, Poll, Waker};
+use std::{
+    task::{Context, Poll, Waker},
+    time::{Duration, Instant},
+};
 use vis_events::{Fields, Hub, Kind, Limits, Subscription};
 use vis_testkit::assert_schema;
 
@@ -40,6 +43,52 @@ fn activity_counts_follow_live_turns_and_owned_subscriptions() {
     hub.release_client("client");
     publish(&hub, Kind::TurnCompleted, json!({"turn_id":"t"}), true);
     assert_eq!(hub.activity_counts(), (0, 0));
+}
+
+#[test]
+fn the_global_ring_budget_evicts_idle_replay_before_live_replay() {
+    let hub = Hub::new(Limits {
+        total_ring_bytes: 2000,
+        ..Limits::default()
+    });
+    let text = "x".repeat(1200);
+    let title = || json!({"title":text}).as_object().unwrap().clone();
+    let _watch = hub.subscribe_raw((A.into(), 0), 0, None);
+    hub.publish(Kind::SessionTitleUpdated, A, 0, title(), true)
+        .unwrap();
+    hub.publish(Kind::SessionTitleUpdated, B, 0, title(), true)
+        .unwrap();
+    assert_eq!(hub.retention_counts(), (2, 1));
+    assert_eq!(hub.floor(A), Some(0));
+    assert_eq!(hub.floor(B), Some(1));
+}
+
+#[test]
+fn reconnecting_after_idle_eviction_repairs_then_receives_live_events() {
+    let hub = Hub::default();
+    publish(&hub, Kind::SessionCreated, json!({}), true);
+    let idle = Duration::from_secs(60);
+    let future = Instant::now().checked_add(idle).unwrap();
+    let watch = hub.subscribe_raw((A.into(), 0), 0, None);
+    hub.expire_replay(future, idle);
+    assert_eq!(hub.retention_counts(), (1, 1));
+    drop(watch);
+    hub.expire_replay(future, idle);
+    assert_eq!(hub.retention_counts(), (1, 0));
+    let mut stream = hub.subscribe_raw((A.into(), 0), 0, None);
+    assert_eq!(item(&mut stream)["type"], "subscription.ready");
+    assert_eq!(item(&mut stream)["type"], "event.elided");
+    assert!(next(&mut stream).is_pending());
+    assert_eq!(
+        publish(
+            &hub,
+            Kind::SessionTitleUpdated,
+            json!({"title":"Ready"}),
+            true
+        ),
+        2
+    );
+    assert_eq!(item(&mut stream)["seq"], 2);
 }
 
 #[test]
