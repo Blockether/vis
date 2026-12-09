@@ -158,7 +158,7 @@ fn web_file(path: &str) -> Option<(&str, &'static str)> {
     if !(file.starts_with("assets/")
         || matches!(
             file,
-            "index.html" | "favicon.svg" | "favicon.ico" | "manifest.webmanifest"
+            "index.html" | "vis-logo.png" | "favicon.svg" | "favicon.ico" | "manifest.webmanifest"
         ))
         || file.split('/').any(|p| {
             p.is_empty()
@@ -221,6 +221,14 @@ pub(crate) async fn web_asset(path: &str, head: bool) -> Option<vis_core::Respon
 #[cfg(test)]
 mod web_tests {
     use super::*;
+
+    #[test]
+    fn serves_the_companion_logo_as_png() {
+        assert_eq!(
+            web_file("/vis-logo.png"),
+            Some(("vis-logo.png", "image/png"))
+        );
+    }
 
     #[test]
     fn web_files_do_not_include_config_or_traversal() {
