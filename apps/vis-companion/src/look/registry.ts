@@ -6,7 +6,7 @@ import { RunCasesScene } from './run-cases';
 export type Scene = { states: readonly string[]; render: (state: string, ready: () => void) => ReactNode };
 export const SCENES: Record<string, Scene> = {
   FilePanel: {
-    states: ['code', 'links'],
+    states: ['code', 'preview', 'links'],
     render: (state, ready) => createElement(FilePanelScene, { state, ready }),
   },
   ImageViewer: {

@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { FilePanel } from "../components/FilePanel";
+import { FilePreview } from "../components/FilePreview";
 import { Markdown } from "../components/ChatContent";
 import type { GatewayClient } from "../lib/gateway";
 import type { FileComment } from "../lib/file-comments";
@@ -75,7 +76,7 @@ const client = {
     ]),
 } as unknown as GatewayClient;
 
-/** The side panel of open files, and links in an answer. States: code, links. */
+/** The side panel of open files, the file sheet, and links in an answer. States: code, preview, links. */
 export function FilePanelScene({
   state,
   ready,
@@ -90,6 +91,16 @@ export function FilePanelScene({
       ready();
     })();
   }, [ready, state]);
+  if (state === "preview")
+    return (
+      <FilePreview
+        client={client}
+        sid="s1"
+        path="/Users/ana/vis/crates/core/src/count.rs"
+        line={6}
+        onClose={() => {}}
+      />
+    );
   if (state === "links")
     return (
       <OpenPathContext.Provider value={() => {}}>
