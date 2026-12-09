@@ -44,7 +44,7 @@ Unavailable commands exit 2 with `vis-agent: not implemented in this build` and 
 | `set runtime` | Native: reads or writes `runtime` in `state.yml` | Configuration |
 | `doctor` | Host checks and output, with `--purge`, `--dry-run` and `--days` | Host diagnostics |
 | `python` | Raw; not implemented | Native guest host |
-| `channels` and extension-contributed commands | Dynamic registration not implemented | Extension registry |
+| Extension-contributed commands | Dynamic registration not implemented | Extension registry |
 | `providers list`, `status`, `limits`, `auth`, `logout` | Call the gateway provider routes; needs a provider host | Providers |
 | `sessions` (lists), `sessions list`, `show`, `fork`, `delete`, `search`, `export`, `import` | Native history and gateway operations; the tables of Vis | Sessions and store |
 | `projects` (lists), `projects list`, `delete` | Native history and gateway delete | Projects and store |

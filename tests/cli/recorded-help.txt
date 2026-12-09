@@ -74,7 +74,6 @@ EXAMPLES
   vis-agent --gateway 10.0.0.5 --gateway-token TOKEN sessions list
 
 COMMANDS
-  channels        Run a registered channel (TUI, ...).
   set             Read or change Vis settings.
   providers       Inspect, authenticate, and introspect LLM providers.
   sessions        List, show, fork, delete, search, export or import persisted sessions.
@@ -91,13 +90,6 @@ COMMANDS
   python          Run embedded Python, or pass commands unchanged to bundled uv: vis-agent python uv [ARGS...]
 
 Run "vis-agent <command> --help" for more information about a command.
-
-@@ channels
-USAGE
-  vis-agent channels <name> [args...]
-
-DESCRIPTION
-  Run a registered channel (TUI, ...).
 
 @@ set
 USAGE

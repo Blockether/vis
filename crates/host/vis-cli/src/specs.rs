@@ -197,15 +197,6 @@ EXIT STATUS
 
 pub(super) const SPECS: &[Spec] = &[
     Spec {
-        path: &["channels"],
-        doc: "Run a registered channel (TUI, ...).",
-        usage: Some("vis-agent channels <name> [args...]"),
-        raw: false,
-        runnable: false,
-        args: &[],
-        examples: &[],
-    },
-    Spec {
         path: &["set"],
         doc: "Read or change Vis settings.",
         usage: None,

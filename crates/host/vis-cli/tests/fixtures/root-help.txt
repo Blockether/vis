@@ -72,7 +72,6 @@ EXAMPLES
   vis-agent --gateway 10.0.0.5 --gateway-token TOKEN sessions list
 
 COMMANDS
-  channels        Run a registered channel (TUI, ...).
   set             Read or change Vis settings.
   providers       Inspect, authenticate, and introspect LLM providers.
   sessions        List, show, fork, delete, search, export or import persisted sessions.
