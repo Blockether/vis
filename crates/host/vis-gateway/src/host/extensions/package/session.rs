@@ -1806,9 +1806,11 @@ impl Extensions {
         );
         async move {
             let (worker, call) = (worker?, call?);
+            // The worker gets the same budget. Its own short default ended the
+            // lane after 5 seconds, and each later hook of the turn then failed.
             let reply = tokio::time::timeout(
-                Duration::from_secs(HOOK_SECONDS),
-                worker.peer.request(Frame::Call(call)),
+                Duration::from_secs(HOOK_SECONDS + 1),
+                worker.peer.timed_call(call, HOOK_SECONDS * 1000),
             )
             .await;
             match reply {
@@ -2107,6 +2109,67 @@ mod tests {
         };
         assert!(extensions.has_op_hooks("py3"));
         assert!(!extensions.has_op_hooks("bash"));
+    }
+
+    #[tokio::test]
+    async fn a_hook_gets_the_hook_budget_and_not_the_short_request_deadline() {
+        // User report: "hooks/before_block failed: The runtime worker did not reply
+        // before its deadline", then "The runtime worker stopped" for each later block.
+        struct Slow(Rc<std::cell::Cell<Option<u64>>>);
+        impl RuntimeWorker for Slow {
+            fn abort(&self) {}
+            fn request(&self, _op: Frame) -> vis_guest::runtime::RuntimeFuture<'_, Value> {
+                Box::pin(async {
+                    Err(vis_guest::runtime::Fault {
+                        code: "runtime-timeout".into(),
+                        message: "5 s".into(),
+                        data: None,
+                    })
+                })
+            }
+            fn timed_call(
+                &self,
+                _call: Call,
+                timeout_ms: u64,
+            ) -> vis_guest::runtime::RuntimeFuture<'_, Value> {
+                self.0.set(Some(timeout_ms));
+                Box::pin(async { Ok(json!({"marker":"block","reason":"Checked."})) })
+            }
+        }
+        let budget = Rc::new(std::cell::Cell::new(None));
+        let decl = json!({"hooks":[{"id":"before_block","handler":"before_block",
+            "phase":"before","ops":["py3"]}]});
+        let bound = Bound {
+            bound: vec!["hooks/before_block".into()],
+            grants: None,
+            prompt: None,
+        };
+        let mut extensions = Extensions::default();
+        extensions.add(
+            &mut BTreeMap::new(),
+            Worker {
+                peer: services::WorkerPeer::new(
+                    Box::new(Slow(budget.clone())),
+                    Scratch(PathBuf::new()),
+                    None,
+                    String::new(),
+                ),
+                discovered: false,
+                owner: "slow".into(),
+                views: None,
+                provider: Default::default(),
+                activity: services::activity::Activity::new(
+                    Default::default(),
+                    Default::default(),
+                    String::new(),
+                ),
+            },
+            bound,
+            &decl,
+        );
+        let refusal = extensions.before_op("py3", &Object::new()).await;
+        assert_eq!(refusal.as_deref(), Some("Checked."));
+        assert_eq!(budget.get(), Some(HOOK_SECONDS * 1000));
     }
 
     #[test]
