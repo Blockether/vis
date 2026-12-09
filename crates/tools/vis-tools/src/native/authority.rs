@@ -31,7 +31,7 @@ impl Scope {
 }
 
 /// Check the host policy and held-file registry again on each file call.
-#[expect(missing_debug_implementations, reason = "dyn fields")]
+#[expect(missing_debug_implementations, reason = "trait object fields have no Debug")]
 pub struct FileAuthority<'a> {
     pub scope: &'a Scope,
     pub live: &'a (dyn files::Authority + Send + Sync),

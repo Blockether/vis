@@ -39,7 +39,7 @@ const NO_LINK: OFlags = OFlags::NOFOLLOW
 
 /// The host selects these paths after authenticating the client. Never give
 /// the picker a write grant to a root the client may not change.
-#[expect(missing_debug_implementations, reason = "dyn fields")]
+#[expect(missing_debug_implementations, reason = "trait object fields have no Debug")]
 pub struct FileGrant {
     pub scope: Scope,
     pub live: Arc<dyn Authority + Send + Sync>,
@@ -47,7 +47,7 @@ pub struct FileGrant {
 
 /// `F` must verify the live named SDK lease for `FileCall::Sdk`, and deny a
 /// caller without the selected session or the browser's picker grant.
-#[expect(missing_debug_implementations, reason = "dyn fields")]
+#[expect(missing_debug_implementations, reason = "trait object fields have no Debug")]
 pub struct NativeFilesHost<F>(pub F);
 mod content;
 mod openers;

@@ -30,6 +30,7 @@ jobs:
       - run: cargo run --locked -j2 -p xtask -- runtime-names
       - run: cargo run --locked -j2 -p xtask -- lint-ratchet
       - run: cargo run --locked -j2 -p xtask -- complexity
+      - run: cargo run --locked -j2 -p xtask -- reasons
       - run: npm install -g @ast-grep/cli@0.51.3
       - run: ast-grep test --skip-snapshot-tests
       - run: ast-grep scan
@@ -202,6 +203,7 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny,cargo-shear
+      - run: npm install -g @ast-grep/cli@0.51.3
       - name: Install the LLVM-MinGW tools and the Windows gnullvm targets
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm-mingw.tar.xz" \
@@ -226,7 +228,7 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
           unshare --user --map-root-user --mount true
-      - run: VIS_BUILD_JOBS=2 bin/check
+      - run: VIS_BUILD_JOBS=2 bin/check --strict
   linux-jail:
     name: Linux jail and gateway (${{ matrix.runner }})
     strategy:

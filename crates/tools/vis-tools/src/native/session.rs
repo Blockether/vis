@@ -40,7 +40,7 @@ pub type RuntimeFactory = Box<dyn FnOnce(Arc<dyn HostCalls>) -> Box<dyn Runtime>
 
 /// The host supplies live authority and native service adapters. Tool state is
 /// confined to the dispatcher thread; the engine retains a local worker port.
-#[expect(missing_debug_implementations, reason = "dyn fields")]
+#[expect(missing_debug_implementations, reason = "trait object fields have no Debug")]
 pub struct ToolPorts {
     pub authority: Arc<dyn Authority + Send + Sync>,
     pub random: Box<dyn Random + Send>,
@@ -601,7 +601,7 @@ impl Session {
 
 /// One caller's process registry, with no guest callback or guest runtime.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-#[expect(missing_debug_implementations, reason = "dyn fields")]
+#[expect(missing_debug_implementations, reason = "trait object fields have no Debug")]
 pub struct ShellActor(Dispatcher);
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]

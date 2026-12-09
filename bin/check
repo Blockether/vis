@@ -4,11 +4,30 @@ set -eu
 cd "$(dirname "$0")/.."
 # Turn on the commit-msg and pre-push hooks in this checkout.
 [ "$(git config --get core.hooksPath || true)" = .githooks ] || git config core.hooksPath .githooks
-case "$#:${1:-}" in
-    0:) native_only=0 ;;
-    1:--native-only) native_only=1 ;;
-    *) echo "Usage: bin/check [--native-only]" >&2; exit 2 ;;
-esac
+native_only=0
+strict=0
+for arg in "$@"; do
+    case "$arg" in
+        --native-only) native_only=1 ;;
+        --strict) strict=1 ;;
+        *) echo "Usage: bin/check [--native-only] [--strict]" >&2; exit 2 ;;
+    esac
+done
+# Each skipped check is named again in the last line. --strict fails when one was skipped.
+not_run=
+skip() {
+    not_run="$not_run $1"
+    echo "not run: $1 ($2)"
+}
+finish() {
+    if [ -z "$not_run" ]; then
+        echo "ALL CHECKS RAN"
+        exit 0
+    fi
+    echo "NOT RUN:$not_run"
+    [ "$strict" = 0 ] || exit 1
+    exit 0
+}
 JOBS="${VIS_BUILD_JOBS:-2}"
 # Check the stable fallback unless the caller asks for the small library.
 export VIS_RELEASE_STD="${VIS_RELEASE_STD:-stable}"
@@ -23,12 +42,13 @@ cargo run -q -j"$JOBS" -p xtask -- gen --check
 cargo run -q -j"$JOBS" -p xtask -- runtime-names
 VIS_BUILD_JOBS="$JOBS" cargo run -q -j"$JOBS" -p xtask -- lint-ratchet
 cargo run -q -j"$JOBS" -p xtask -- complexity
+cargo run -q -j"$JOBS" -p xtask -- reasons
 # Structural rules: sgconfig.yml and tools/ast-grep. CI installs ast-grep; see docs/LINT.md.
 if command -v ast-grep >/dev/null 2>&1; then
     ast-grep test --skip-snapshot-tests
     ast-grep scan
 else
-    echo "ast-grep not run: install it with brew install ast-grep or npm install -g @ast-grep/cli"
+    skip ast-grep "brew install ast-grep or npm install -g @ast-grep/cli"
 fi
 # CI installs these tools. Locally they are optional: see docs/LINT.md.
 for tool in deny shear; do
@@ -38,7 +58,7 @@ for tool in deny shear; do
             shear) cargo shear ;;
         esac
     else
-        echo "cargo $tool not run: install it with cargo install --locked cargo-$tool"
+        skip "$tool" "cargo install --locked cargo-$tool"
     fi
 done
 cargo clippy -j"$JOBS" --workspace --all-targets -- -D warnings
@@ -76,11 +96,14 @@ elif [ "$sdk_mode" = --require-pass ]; then
     echo 'SDK inputs are missing: run tools/e2e/sdk-suite.sh --stage-only first.' >&2
     exit 1
 else
-    echo 'SDK quick check skipped: run tools/e2e/sdk-suite.sh --stage-only first.'
+    skip sdk "tools/e2e/sdk-suite.sh --stage-only"
 fi
 echo "gateway size (bytes):"
 wc -c "$native_release/vis"
-if [ "$native_only" = 1 ]; then exit 0; fi
+if [ "$native_only" = 1 ]; then
+    skip windows "--native-only"
+    finish
+fi
 
 # Check only installed targets. The C dependencies need the matching LLVM-MinGW tools.
 if command -v rustup >/dev/null 2>&1; then
@@ -94,11 +117,14 @@ if command -v rustup >/dev/null 2>&1; then
                     VIS_BUILD_JOBS="$JOBS" cargo run -q -j"$JOBS" -p xtask -- lint-ratchet --target "$target"
                 fi
             else
-                echo "Windows cross check not run: ${target%%-*}-w64-mingw32-clang is not on PATH."
+                skip "$target" "${target%%-*}-w64-mingw32-clang is not on PATH"
             fi
         else
-            echo "Windows cross check not run: $target is not installed."
+            skip "$target" "rustup target add $target"
         fi
     done
+else
+    skip windows "rustup is not on PATH"
 fi
+finish
 

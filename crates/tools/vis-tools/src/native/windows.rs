@@ -350,7 +350,7 @@ fn staged(
 }
 
 /// One package tool operation. The tool reads one JSON request line and writes one JSON reply.
-#[expect(missing_debug_implementations, reason = "dyn fields")]
+#[expect(missing_debug_implementations, reason = "trait object fields have no Debug")]
 pub struct PackageTool<'a> {
     pub package: &'a Package,
     pub operation: PackageOperation,
@@ -447,7 +447,7 @@ pub fn run_package_tool(jail: &Jail, tool: PackageTool<'_>) -> io::Result<serde_
 }
 
 /// A jailed process with separate pipes. The host discards its error stream.
-#[expect(missing_debug_implementations, reason = "dyn fields")]
+#[expect(missing_debug_implementations, reason = "trait object fields have no Debug")]
 pub struct JailedPipe {
     pub stdin: Box<dyn Write + Send>,
     pub stdout: Box<dyn Read + Send>,
@@ -1166,7 +1166,7 @@ mod conpty {
 
 /// Run each model command in PowerShell 7 in a new jail context. The host
 /// grants the session root and the session scratch directory.
-#[expect(missing_debug_implementations, reason = "dyn fields")]
+#[expect(missing_debug_implementations, reason = "trait object fields have no Debug")]
 pub struct JailedShell {
     pub resources: PathBuf,
     pub scope: Scope,

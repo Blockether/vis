@@ -2,6 +2,8 @@
 
 The release profile uses `panic = "abort"`. A gateway panic stops the daemon and all its sessions.
 
+`bin/check` runs every check below. A check whose tool or input is missing prints `not run: <check> (<how to get it>)`. The last line is `ALL CHECKS RAN` or `NOT RUN: <checks>`. `bin/check --strict` fails on `NOT RUN`; CI uses it.
+
 ## Lints
 
 `[workspace.lints]` in `Cargo.toml` denies strict lints with zero findings, including pedantic, nursery and restriction lints such as `todo`, `unimplemented`, `dbg_macro`, `get_unwrap`, `mem_forget` and `large_futures`.
@@ -39,6 +41,12 @@ cargo run -p xtask -- lint-ratchet --lower   # writes the lower counts for this 
 | `manual_let_else`, `single_match_else`, `option_if_let_else`, `if_not_else`, `needless_continue`, `useless_let_if_seq`, `bool_to_int_with_if` | Branches that a shorter form replaces | The form in the lint text |
 | `redundant_clone`, `items_after_statements` | Copies and items in the middle of a body | Remove them, move the item up |
 | `allow_attributes`, `allow_attributes_without_reason` | `#[allow]`, which stays after the cause goes | `#[expect(lint, reason = "...")]` |
+
+```sh
+cargo run -p xtask -- reasons   # fails on a reason that says nothing
+```
+
+Clippy takes any reason text. `reasons` refuses one under 12 characters, a word such as `fix`, `ok`, `temp` or `wip`, and one that starts with `todo` or `fixme`. A reason names the invariant that makes the lint wrong at this site: `st_dev is i32 on macOS and u64 on Linux`, not `st_dev type`.
 
 `Cargo.toml` sets `excessive_nesting` to `allow` because its threshold turns it on in each crate. The ratchet counts it with `-W`.
 

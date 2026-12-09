@@ -12,7 +12,7 @@ use vis_guest::jail::files::Authority;
 /// configuration does not turn on `jail.enabled`, as the manual describes:
 /// Bash (PowerShell on Windows) then runs with the permissions and the environment of the user. The
 /// Vis file rules still check the working folder.
-#[expect(missing_debug_implementations, reason = "dyn fields")]
+#[expect(missing_debug_implementations, reason = "trait object fields have no Debug")]
 pub struct HostShell {
     pub scope: Scope,
     pub authority: Arc<dyn Authority + Send + Sync>,
@@ -246,7 +246,7 @@ mod pty {
 
 /// A shell that follows the live policy at each launch: the jail when
 /// `jail.enabled` is on, else the host shell.
-#[expect(missing_debug_implementations, reason = "dyn fields")]
+#[expect(missing_debug_implementations, reason = "trait object fields have no Debug")]
 pub struct PolicyShell {
     pub jailed: crate::native::JailedShell,
     pub host: HostShell,
