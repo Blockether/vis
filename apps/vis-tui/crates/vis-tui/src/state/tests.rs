@@ -2356,6 +2356,32 @@ fn the_attach_seed_replaces_the_open_step_and_retains_earlier_steps() {
     assert_eq!(entries[1].thinking.as_deref(), Some("seed and live"));
 }
 
+// Regression: the first message of a new session made its row blink out of the
+// session list and back. Send took the draft at once, and the gateway hides an
+// untitled session with no turns unless the overlay names it.
+#[test]
+fn a_session_stays_in_the_list_overlay_while_its_message_is_sent() {
+    let mut app = open();
+    draft(&mut app, "first words");
+    assert_eq!(app.dirty_session_ids().collect::<Vec<_>>(), ["s"]);
+    let submit = request(&scoped(
+        &mut app,
+        SessionMsg::Submit {
+            client_id: "mine".into(),
+            now_ms: 1,
+        },
+    ));
+    assert!(session(&app).draft.text.is_empty());
+    assert_eq!(app.dirty_session_ids().collect::<Vec<_>>(), ["s"]);
+    reply(
+        &mut app,
+        submit,
+        Ok(json!({"turn_id":"t1","status":"running"})),
+        2,
+    );
+    assert!(app.dirty_session_ids().next().is_none());
+}
+
 #[test]
 fn submit_refusal_does_not_repeat_the_write_or_hide_gateway_text() {
     let mut app = open();

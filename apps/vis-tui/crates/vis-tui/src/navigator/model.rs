@@ -46,11 +46,13 @@ pub struct LocalTab {
     pub draft: String,
     pub attachments: usize,
     pub queued: usize,
+    /// A message on its way to the gateway, which may not count it yet.
+    pub sending: bool,
 }
 
 impl LocalTab {
     pub fn dirty(&self) -> bool {
-        !self.draft.trim().is_empty() || self.attachments > 0 || self.queued > 0
+        !self.draft.trim().is_empty() || self.attachments > 0 || self.queued > 0 || self.sending
     }
 }
 

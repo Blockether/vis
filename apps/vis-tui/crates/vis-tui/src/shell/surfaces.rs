@@ -213,6 +213,7 @@ impl Runtime {
                 draft: s.draft.text.clone(),
                 attachments: s.draft.attachments.len(),
                 queued: s.queue.rows.len(),
+                sending: s.is_sending(),
             })
             .collect();
     }

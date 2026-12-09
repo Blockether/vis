@@ -403,7 +403,7 @@ impl App {
     pub fn dirty_session_ids(&self) -> impl Iterator<Item = &str> {
         self.models
             .values()
-            .filter(|s| s.draft.is_dirty())
+            .filter(|s| s.draft.is_dirty() || s.is_sending())
             .map(|s| s.id.as_str())
     }
 

@@ -405,6 +405,15 @@ impl SessionState {
         turns
     }
 
+    /// A submit the gateway has not answered yet. Send takes the draft at once,
+    /// so this keeps an untitled session in the list overlay until then.
+    pub fn is_sending(&self) -> bool {
+        self.active_turn
+            .as_ref()
+            .is_some_and(|a| a.turn.id.is_none() && a.turn.client_id.is_some())
+            || self.queue.rows.iter().any(|row| row.awaiting_ack)
+    }
+
     pub fn cancelling(&self) -> bool {
         self.active_turn
             .as_ref()
