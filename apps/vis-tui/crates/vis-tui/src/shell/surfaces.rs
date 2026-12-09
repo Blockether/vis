@@ -1066,6 +1066,48 @@ impl Runtime {
                 input.requests.extend(shown.requests);
                 input
             }
+            FeatureReply::SessionFile(sid, path, mut file) => {
+                if app.active_session().is_none_or(|s| s.id != sid) {
+                    return Input::default();
+                }
+                if file["kind"] == "image" {
+                    file["label"] = path.into();
+                    return self.open_picture(file);
+                }
+                let first = file["first_line"].as_u64().unwrap_or(1);
+                let focus = file["line"].as_u64().unwrap_or(first);
+                let lines = if let Some(rows) = file["lines"].as_array() {
+                    rows.iter()
+                        .enumerate()
+                        .map(|(i, row)| {
+                            let n = first + i as u64;
+                            let mark = if n == focus { ">" } else { " " };
+                            format!("{mark} {n:4}  {}", row.as_str().unwrap_or_default())
+                        })
+                        .collect()
+                } else {
+                    vec![format!(
+                        "{} · {} bytes",
+                        file["media_type"].as_str().unwrap_or("Binary file"),
+                        file["size_bytes"].as_u64().unwrap_or(0)
+                    )]
+                };
+                let mut view = dialogs::TextView::new(lines, false, false);
+                view.viewer = true;
+                view.scroll = focus.saturating_sub(first) as usize;
+                dialogs::update(
+                    &mut self.dialogs,
+                    DialogsMsg::Open(dialogs::Modal::new(
+                        "session-file",
+                        path,
+                        dialogs::Dialog::Text(view),
+                    )),
+                );
+                Input {
+                    repaint: true,
+                    ..Input::default()
+                }
+            }
             FeatureReply::RecordedView(sid, pane) => {
                 if let Some(mut pane) = pane {
                     let state = self.live.entry(sid).or_default();

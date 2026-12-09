@@ -1,3 +1,5 @@
+import { isT3Link } from './web-links';
+
 /**
  * BARE URLS IN A MESSAGE THAT THE USER SENDS (#446).
  *
@@ -12,10 +14,10 @@
 /** A bare URL ends before a space, an angle bracket, a quote or a backtick. */
 const URL_TEXT = '[^\\s<>"`]';
 /** A bare URL that does not continue a word; group 2 is the URL. */
-const BARE_URL = new RegExp(`(^|[^A-Za-z0-9_])((?:https?://|file:///)${URL_TEXT}+)`, 'gi');
+const BARE_URL = new RegExp(`(^|[^A-Za-z0-9_])((?:https?://|file:///|mailto:|t3code(?:-beta)?://)${URL_TEXT}+)`, 'gi');
 const URL_START = new RegExp(`^${URL_TEXT}*`);
 /** A link needs more than its scheme. A file URL must name an absolute path. */
-const LINK = /^(?:https?:\/\/|file:\/\/\/)./i;
+const LINK = /^(?:https?:\/\/|file:\/\/\/|mailto:|t3code(?:-beta)?:\/\/)./i;
 /** A code span keeps its text, as in Markdown. */
 const CODE_SPAN = /(`+)[\s\S]*?\1/g;
 const TRAILING_PUNCTUATION = new Set(['.', ',', ':', ';', '!', '?', "'", '"', '*', '_', '~']);
@@ -57,14 +59,34 @@ function trimBareLinks(parent: MarkdownNode): void {
   const nodes = parent.children ?? [];
   for (let i = 0; i < nodes.length; i += 1) {
     const node = nodes[i];
+    if (node.type === 'text' && node.value) {
+      const parts = messageLinkParts(node.value);
+      if (parts.some((part) => typeof part !== 'string')) {
+        nodes.splice(i, 1, ...parts.map((part) => typeof part === 'string'
+          ? { type: 'text', value: part }
+          : { type: 'link', url: part.url, data: BARE_DATA, children: [{ type: 'text', value: part.url }] }));
+        i += parts.length - 1;
+      }
+      continue;
+    }
     const label = node.children?.length === 1 ? node.children[0] : undefined;
     const span = (node.position?.end.offset ?? NaN) - (node.position?.start.offset ?? NaN);
     // The source of a bare link is its label alone: `<url>` and `[label](url)` are longer.
     const bare =
       node.type === 'link' && label?.type === 'text' && !!label.value && span === label.value.length;
     if (!bare || !label?.value || !node.url?.endsWith(label.value)) {
-      trimBareLinks(node);
+      if (node.type !== 'link' && node.type !== 'linkReference') trimBareLinks(node);
       continue;
+    }
+    // GFM parses only the address inside a bare mailto URI.
+    const before = nodes[i - 1];
+    if (node.url?.startsWith('mailto:') && before?.type === 'text' && before.value?.endsWith('mailto:')) {
+      const after = nodes[i + 1];
+      const tail = after?.type === 'text' && after.value?.startsWith('?') ? bareUrlAt(after.value) : '';
+      before.value = before.value.slice(0, -7);
+      if (tail && after.value) after.value = after.value.slice(tail.length);
+      node.url += tail;
+      label.value = node.url;
     }
     node.data = BARE_DATA;
     const kept = bareUrlAt(label.value);
@@ -102,7 +124,7 @@ export function messageLinkParts(text: string): MessageTextPart[] {
   for (const match of text.matchAll(BARE_URL)) {
     const start = match.index + match[1].length;
     const url = trimUrl(match[2]);
-    if (code.some(([from, to]) => start >= from && start < to) || !LINK.test(url))
+    if (code.some(([from, to]) => start >= from && start < to) || !LINK.test(url) || (/^t3code/i.test(url) && !isT3Link(url)))
       continue;
     if (start > at) parts.push(text.slice(at, start));
     parts.push({ url });
@@ -110,17 +132,4 @@ export function messageLinkParts(text: string): MessageTextPart[] {
   }
   if (at < text.length) parts.push(text.slice(at));
   return parts;
-}
-
-/**
- * The absolute path that a `file:///` URL names, with its percent encoding decoded.
- * Returns `null` for another URL or for an encoding that does not decode.
- */
-export function filePathOfUrl(url: string): string | null {
-  if (!/^file:\/\/\/./i.test(url)) return null;
-  try {
-    return decodeURIComponent(new URL(url).pathname);
-  } catch {
-    return null;
-  }
 }

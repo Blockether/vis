@@ -113,8 +113,6 @@ fn plain_rows(text: &str, cols: usize, inset: usize, kind: LayoutKind, room: usi
     };
     let source = if kind == LayoutKind::Council {
         Cow::Owned(text.lines().collect::<Vec<_>>().join("\n\n"))
-    } else if kind == LayoutKind::User {
-        linkify(text)
     } else {
         Borrowed(text)
     };
@@ -461,84 +459,6 @@ fn image_card(bodies: &[String], cols: usize, inset: usize, user: bool) -> Vec<R
     }
     rows.push(rule("└", "┘", frame));
     rows
-}
-
-/// Keep bare link text intact while giving the Markdown parser a destination.
-fn linkify(text: &str) -> Cow<'_, str> {
-    if !text.contains("://") {
-        return Borrowed(text);
-    }
-    let mut out = String::new();
-    let mut fence = None;
-    for line in text.split_inclusive('\n') {
-        let trimmed = line.trim_start_matches(' ');
-        let marker = trimmed.chars().next();
-        let n = trimmed.chars().take_while(|c| Some(*c) == marker).count();
-        if let Some((ch, size)) = fence {
-            out.push_str(line);
-            if marker == Some(ch) && n >= size {
-                fence = None;
-            }
-            continue;
-        }
-        if n >= 3
-            && let Some(ch @ ('`' | '~')) = marker
-        {
-            fence = Some((ch, n));
-            out.push_str(line);
-            continue;
-        }
-        if line.starts_with("    ") || line.starts_with('\t') {
-            out.push_str(line);
-            continue;
-        }
-        let (mut at, mut code) = (0, 0);
-        while at < line.len() {
-            let rest = &line[at..];
-            let c = rest.chars().next().expect("nonempty text");
-            if c == '`' {
-                let size = rest.bytes().take_while(|b| *b == b'`').count();
-                if code == size {
-                    code = 0;
-                } else if code == 0 {
-                    code = size;
-                }
-                out.push_str(&rest[..size]);
-                at += size;
-                continue;
-            }
-            let after = ["https://", "http://", "file:///"]
-                .into_iter()
-                .find(|p| rest.starts_with(p));
-            let prev = line[..at].chars().next_back();
-            let in_explicit = prev == Some('(') && line[..at].ends_with("](");
-            if code == 0
-                && !in_explicit
-                && !prev.is_some_and(|p| p.is_alphanumeric() || matches!(p, '_' | '<'))
-                && let Some(prefix) = after
-            {
-                let end = rest
-                    .find(|x: char| {
-                        x.is_whitespace() || matches!(x, '"' | '\'' | '<' | '>' | '`' | '[' | ']')
-                    })
-                    .unwrap_or(rest.len());
-                let mut url = rest[..end].trim_end_matches(['.', '!', '?', ':', ';', ',']);
-                while url.ends_with(')') && url.matches(')').count() > url.matches('(').count() {
-                    url = url[..url.len() - 1].trim_end_matches(['.', '!', '?', ':', ';', ',']);
-                }
-                if url.len() > prefix.len() {
-                    out.push('<');
-                    out.push_str(url);
-                    out.push('>');
-                    at += url.len();
-                    continue;
-                }
-            }
-            out.push(c);
-            at += c.len_utf8();
-        }
-    }
-    Cow::Owned(out)
 }
 
 pub(super) fn fence(raw: &str, language: &str) -> String {

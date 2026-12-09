@@ -55,44 +55,43 @@ fn has_scheme(s: &str) -> bool {
         && !rest.bytes().next().is_some_and(|b| b.is_ascii_digit())
 }
 
-fn decode(s: &str) -> String {
+fn decode(s: &str) -> Option<String> {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%'
-            && let Some(byte) = s
-                .get(i + 1..i + 3)
-                .and_then(|h| u8::from_str_radix(h, 16).ok())
-        {
-            out.push(byte);
+        if bytes[i] == b'%' {
+            out.push(u8::from_str_radix(s.get(i + 1..i + 3)?, 16).ok()?);
             i += 3;
-            continue;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
         }
-        out.push(bytes[i]);
-        i += 1;
     }
-    String::from_utf8(out).unwrap_or_else(|_| s.to_owned())
+    String::from_utf8(out).ok()
 }
 
-/// The file path and the lines that a link target or a label names.
 fn file_target(text: &str) -> Option<(String, Option<Lines>)> {
     let text = text.trim();
-    let (path, lines) = if text.len() > 8 && text[..8].eq_ignore_ascii_case("file:///") {
-        let (path, lines) = split_lines(&text[7..]);
-        (decode(path), lines)
-    } else if text.is_empty()
-        || text.starts_with(['#', '?'])
-        || text.starts_with("//")
-        || has_scheme(text)
+    let raw = if text
+        .get(..8)
+        .is_some_and(|s| s.eq_ignore_ascii_case("file:///"))
     {
+        &text[7..]
+    } else if text.starts_with(['#', '?']) || text.starts_with("//") || has_scheme(text) {
         return None;
     } else {
-        let (path, lines) = split_lines(text);
-        (path.to_owned(), lines)
+        text
     };
-    let path = path.strip_prefix("./").unwrap_or(&path).to_owned();
-    (!path.is_empty() && !path.ends_with('/')).then_some((path, lines))
+    let (path, lines) = split_lines(raw);
+    let path = decode(path)?;
+    let path = path.strip_prefix("./").unwrap_or(&path);
+    (!path.is_empty() && !path.ends_with('/')).then(|| (path.to_owned(), lines))
+}
+
+/// Path on the session host and the first line to show.
+pub fn location(href: &str) -> Option<(String, Option<u64>)> {
+    file_target(href).map(|(path, lines)| (path, lines.map(|(start, _)| start)))
 }
 
 /// The short label of a link to `href` whose label reads `label`, or `None` to keep it.

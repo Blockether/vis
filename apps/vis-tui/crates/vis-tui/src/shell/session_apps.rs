@@ -376,7 +376,7 @@ impl Runtime {
                     }
                 }
                 Effect::Copy(text) => input.copy = Some(text),
-                Effect::OpenLink(link) => input.requests.push(Feature::OpenTarget(link)),
+                Effect::OpenLink(link) => input.requests.extend(Feature::session_link(sid, link)),
                 Effect::Media { node, .. } => input.requests.push(Feature::OpenMedia {
                     node,
                     before: false,

@@ -12,6 +12,8 @@ use url::Url;
 pub enum Scheme {
     Http,
     Https,
+    Mailto,
+    T3,
     File,
     Relative,
     Rejected,
@@ -38,6 +40,28 @@ pub fn classify(s: &str) -> Scheme {
     match prefix.to_ascii_lowercase().as_str() {
         "http" => Scheme::Http,
         "https" => Scheme::Https,
+        "t3code" | "t3code-beta"
+            if Url::parse(s).is_ok_and(|url| {
+                url.username().is_empty()
+                    && url.password().is_none()
+                    && url.port().is_none()
+                    && match url.host_str() {
+                        Some("new") => matches!(url.path(), "" | "/"),
+                        Some("threads") => {
+                            url.path()
+                                .trim_matches('/')
+                                .split('/')
+                                .filter(|s| !s.is_empty())
+                                .count()
+                                == 2
+                        }
+                        _ => false,
+                    }
+            }) =>
+        {
+            Scheme::T3
+        }
+        "mailto" => Scheme::Mailto,
         "file" => Scheme::File,
         _ => Scheme::Rejected,
     }
@@ -96,7 +120,10 @@ pub fn safe_target(root: &Path, s: &str) -> Result<Target, OpenError> {
     if scheme == Scheme::Rejected {
         return Err(OpenError::Rejected);
     }
-    if matches!(scheme, Scheme::Http | Scheme::Https) {
+    if matches!(
+        scheme,
+        Scheme::Http | Scheme::Https | Scheme::Mailto | Scheme::T3
+    ) {
         return Ok(Target {
             scheme,
             target: s.into(),

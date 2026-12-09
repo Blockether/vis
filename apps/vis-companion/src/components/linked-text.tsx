@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 
-import { filePathOfUrl, messageLinkParts } from "../lib/message-links";
+import { messageLinkParts } from "../lib/message-links";
+import { fileLocation } from "../lib/file-links";
 import { homeifyPath } from "../lib/path";
-import { gitHubLabel, isGitHubUrl, repeatsUrl } from "../lib/web-links";
+import { forgeLabel, isGitHubUrl, repeatsUrl } from "../lib/web-links";
 import { FileTypeIcon, GitHubMark, WebLinkIcon } from "./icons";
 
 /** The colour and underline of every link in running text. */
@@ -56,6 +57,7 @@ export function fileUrlLink(
   label: ReactNode,
   openPath: OpenPath | null,
   key?: number,
+  line?: number,
 ) {
   if (!openPath) return <span key={key}>{label}</span>;
   const press = (event: {
@@ -64,7 +66,8 @@ export function fileUrlLink(
   }) => {
     event.preventDefault();
     event.stopPropagation();
-    openPath(path);
+    if (line === undefined) openPath(path);
+    else openPath(path, line);
   };
   return (
     <span
@@ -117,10 +120,9 @@ function webAnchor(
   const isGitHub = isGitHubUrl(href);
   const short =
     isShortened &&
-    isGitHub &&
     typeof label === "string" &&
     repeatsUrl(label, href)
-      ? gitHubLabel(href)
+      ? forgeLabel(href)
       : null;
   return (
     <a
@@ -161,9 +163,9 @@ export function linkedText(
     if (typeof part === "string") return part;
     // A file URL is never a browser link, also when its encoding does not decode.
     if (/^file:/i.test(part.url)) {
-      const filePath = filePathOfUrl(part.url);
-      return filePath
-        ? fileUrlLink(filePath, part.url, openPath, index)
+      const location = fileLocation(part.url);
+      return location
+        ? fileUrlLink(location.path, part.url, openPath, index, location.line)
         : part.url;
     }
     return webAnchor(part.url, part.url, undefined, false, index);

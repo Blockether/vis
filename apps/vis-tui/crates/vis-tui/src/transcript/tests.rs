@@ -1429,3 +1429,46 @@ fn java_joined_execution_reference_frames() {
         }
     }
 }
+
+#[test]
+fn clicking_a_file_requests_its_line_from_the_active_session_host() {
+    use crate::{network::Feature, shell::runtime::Runtime};
+    let mut runtime = Runtime::default();
+    let sid = "remote-session";
+    let state = runtime.transcript.entry(sid.into()).or_default();
+    update(
+        state,
+        TranscriptMsg::Resize {
+            columns: 80,
+            rows: 20,
+            answer_band: false,
+        },
+    );
+    update(
+        state,
+        TranscriptMsg::Replace {
+            bubbles: vec![Bubble::assistant(
+                "a",
+                "[abcżółć.rs](src/abcżółć.rs:42:5) and [remote](file:///remote/main.rs#L42-L50)",
+            )],
+            has_older: false,
+        },
+    );
+    let targets: Vec<_> = hits(Rect::new(0, 0, 80, 20), state)
+        .into_iter()
+        .filter_map(|h| match h.target {
+            t @ Target::Link { .. } => Some(t),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(targets.len(), 2);
+    for (target, expected) in targets
+        .into_iter()
+        .zip(["src/abcżółć.rs", "/remote/main.rs"])
+    {
+        let input = runtime.apply_transcript(sid, TranscriptMsg::Activate(target));
+        assert!(
+            matches!(input.requests.as_slice(), [Feature::SessionFile {sid: session, path, line: Some(42)}] if session == sid && path == expected)
+        );
+    }
+}

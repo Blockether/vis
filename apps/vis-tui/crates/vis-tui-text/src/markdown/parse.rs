@@ -132,6 +132,11 @@ fn tag_kind(tag: Tag<'_>, source: &str) -> Kind {
         Tag::Strikethrough if source.starts_with("~~") => Kind::Emphasis,
         Tag::Strikethrough => Kind::LiteralTilde,
         Tag::Strong => Kind::Strong,
+        Tag::Link {
+            link_type: pulldown_cmark::LinkType::Email,
+            dest_url,
+            ..
+        } => Kind::Link(format!("mailto:{dest_url}")),
         Tag::Link { dest_url, .. } => Kind::Link(dest_url.into_string()),
         Tag::Image {
             dest_url, title, ..

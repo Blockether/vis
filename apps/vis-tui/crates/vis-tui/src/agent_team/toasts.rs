@@ -51,32 +51,6 @@ pub struct Card {
 
 type Span = (usize, usize, LinkTarget);
 
-fn scheme(s: &str) -> Option<usize> {
-    ["http://", "https://", "file:///"]
-        .into_iter()
-        .find(|p| s.get(..p.len()).is_some_and(|s| s.eq_ignore_ascii_case(p)))
-        .map(str::len)
-}
-
-fn trim_url(mut s: &str) -> &str {
-    while let Some(c) = s.chars().next_back() {
-        let open = match c {
-            ')' => Some('('),
-            ']' => Some('['),
-            '}' => Some('{'),
-            _ => None,
-        };
-        if ".,:;!?\'\"*_~".contains(c)
-            || open.is_some_and(|o| s.matches(c).count() > s.matches(o).count())
-        {
-            s = &s[..s.len() - c.len_utf8()];
-        } else {
-            break;
-        }
-    }
-    s
-}
-
 fn spans(notice: &Notice) -> Vec<Span> {
     let mut out: Vec<Span> = Vec::new();
     let mut add = |a, b, target| {
@@ -95,26 +69,8 @@ fn spans(notice: &Notice) -> Vec<Span> {
             );
         }
     }
-    let mut from = 0;
-    for (at, _) in notice.text.char_indices() {
-        if at < from
-            || at != 0
-                && (notice.text.as_bytes()[at - 1].is_ascii_alphanumeric()
-                    || notice.text.as_bytes()[at - 1] == b'_')
-        {
-            continue;
-        }
-        let rest = &notice.text[at..];
-        let Some(prefix) = scheme(rest) else { continue };
-        let len = rest
-            .find(|c: char| c.is_whitespace() || c == '\u{feff}' || "<>\"`".contains(c))
-            .unwrap_or(rest.len());
-        let url = trim_url(&rest[..len]);
-        if url.len() > prefix {
-            add(at, at + url.len(), LinkTarget::Url(url.to_owned()));
-            // The matcher takes one non-word as look-behind.
-            from = at + len + 1;
-        }
+    for (at, url) in vis_tui_text::web_link::bare_links(&notice.text) {
+        add(at, at + url.len(), LinkTarget::Url(url.into()));
     }
     out.sort_by_key(|span| span.0);
     out

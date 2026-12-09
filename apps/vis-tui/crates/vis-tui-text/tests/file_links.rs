@@ -53,3 +53,36 @@ fn a_file_link_shows_its_short_label_and_keeps_its_target() {
         );
     }
 }
+
+#[test]
+fn remote_paths_and_forge_links_keep_their_destinations() {
+    for (href, label, shown) in [
+        ("src/abcżółć.rs:42:5", "abcżółć.rs", "abcżółć.rs · L42"),
+        ("file:///remote/a.rs#L42-L50", "a.rs", "a.rs · L42-50"),
+        (
+            "https://gitlab.com/team/sub/project/-/merge_requests/18",
+            "https://gitlab.com/team/sub/project/-/merge_requests/18",
+            "team/sub/project!18",
+        ),
+        (
+            "https://github.com/org/repo/issues/12",
+            "https://github.com/org/repo/issues/12",
+            "org/repo#12",
+        ),
+        (
+            "https://codeberg.org/org/repo/pulls/12",
+            "https://codeberg.org/org/repo/pulls/12",
+            "org/repo#12",
+        ),
+        (
+            "https://bitbucket.org/org/repo/pull-requests/12",
+            "https://bitbucket.org/org/repo/pull-requests/12",
+            "org/repo#12",
+        ),
+        ("mailto:dev@example.com", "Email", "Email"),
+    ] {
+        let lines = layout(&format!("[{label}]({href})"), 100, Options::default());
+        assert_eq!(lines[0].text(), shown);
+        assert_eq!(lines[0].links()[0].url.as_ref(), href);
+    }
+}

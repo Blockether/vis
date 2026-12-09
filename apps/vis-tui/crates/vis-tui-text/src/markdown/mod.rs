@@ -180,6 +180,29 @@ fn append_span(out: &mut Vec<LinkSpan>, col: usize, w: usize, url: &Arc<str>) {
 fn inline(node: &Node, mut style: InlineStyle, href: &Option<Arc<str>>, out: &mut Vec<Inline>) {
     let mut link = href.clone();
     let text = match &node.kind {
+        Kind::Text(s) if href.is_none() => {
+            let mut start = 0;
+            for (at, url) in crate::web_link::bare_links(s) {
+                if at > start {
+                    out.push(Inline {
+                        text: s[start..at].into(),
+                        style,
+                        ..plain()
+                    });
+                }
+                out.push(Inline {
+                    text: url.into(),
+                    style: InlineStyle {
+                        link: true,
+                        ..style
+                    },
+                    href: Some(Arc::from(url)),
+                    hard_break: false,
+                });
+                start = at + url.len();
+            }
+            Some(&s[start..])
+        }
         Kind::Text(s) | Kind::Literal(s) => Some(s.as_str()),
         Kind::SoftSpace => Some(" "),
         Kind::Code(s) => {
@@ -208,7 +231,10 @@ fn inline(node: &Node, mut style: InlineStyle, href: &Option<Arc<str>>, out: &mu
         Kind::Link(url) => {
             style.link = true;
             link = Some(Arc::from(url.as_str()));
-            if let Some(text) = crate::file_link::label(url, &plain_text(node)) {
+            let label = plain_text(node);
+            if let Some(text) = crate::file_link::label(url, &label)
+                .or_else(|| crate::web_link::forge_label(url, &label))
+            {
                 style.code = false;
                 out.push(Inline {
                     text,

@@ -122,7 +122,7 @@ it('shows a model link to a file as its name and line, and opens the same file',
   );
   expect(view.container.textContent).toBe('See host.ts · L230 and the bridge.');
   fireEvent.click(screen.getByRole('button', { name: 'host.ts · L230' }));
-  expect(openPath).toHaveBeenCalledWith('/Users/me/vis/apps/x/host.ts');
+  expect(openPath).toHaveBeenCalledWith('/Users/me/vis/apps/x/host.ts', 230);
 });
 
 it('marks a GitHub link and shortens one that only repeats its URL', () => {
@@ -146,4 +146,31 @@ it('keeps a GitHub URL whole in a sent message, with the mark', () => {
   const link = view.container.querySelector('a');
   expect(link?.textContent).toBe('https://github.com/a/b/pull/1');
   expect(link?.querySelector('svg')).not.toBeNull();
+});
+
+it.each([
+  ['src/zażółć.rs:42:5', 'src/zażółć.rs'],
+  ['file:///remote/src/main.rs#L42-L50', '/remote/src/main.rs'],
+])('opens the session file at its first referenced line for %s', (href, path) => {
+  const openPath = vi.fn();
+  render(<OpenPathContext.Provider value={openPath}><Markdown>{`[source](${href})`}</Markdown></OpenPathContext.Provider>);
+  fireEvent.click(screen.getByRole('button', { name: 'source' }));
+  expect(openPath).toHaveBeenCalledWith(path, 42);
+});
+
+it('opens GitLab merge requests, email and T3 threads with their original targets', () => {
+  const view = render(<Markdown>{'<https://gitlab.com/group/sub/repo/-/merge_requests/8> [email](mailto:me@example.com) [thread](t3code://threads/remote/abc)'}</Markdown>);
+  const anchors = [...view.container.querySelectorAll('a')];
+  expect(anchors.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+    ['group/sub/repo!8', 'https://gitlab.com/group/sub/repo/-/merge_requests/8'],
+    ['email', 'mailto:me@example.com'],
+    ['thread', 't3code://threads/remote/abc'],
+  ]);
+});
+
+it('preserves the full address of a bare mail link', () => {
+  const url = 'mailto:me@example.com?subject=Review';
+  const view = render(<Markdown>{url}</Markdown>);
+  expect(links(view.container)).toEqual([url]);
+  expect(view.container.textContent).toBe(url);
 });

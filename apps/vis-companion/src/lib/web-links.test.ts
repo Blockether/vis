@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { gitHubLabel, isGitHubUrl, repeatsUrl } from './web-links';
+import { forgeLabel, gitHubLabel, isGitHubUrl, repeatsUrl } from './web-links';
 
 describe('gitHubLabel', () => {
   it.each([
@@ -35,3 +35,9 @@ describe('repeatsUrl', () => {
     expect(repeatsUrl('the repo', 'https://github.com/a/b')).toBe(false);
   });
 });
+
+it.each([
+  ['https://codeberg.org/org/repo/pulls/12', 'org/repo#12'],
+  ['https://bitbucket.org/org/repo/pull-requests/12', 'org/repo#12'],
+  ['https://gitlab.com/org/sub/repo/-/blob/main/src/a.rs#L12-18', 'a.rs · L12-18'],
+])('names the forge target %s', (url, name) => expect(forgeLabel(url)).toBe(name));

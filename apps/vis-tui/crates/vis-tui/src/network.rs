@@ -166,6 +166,11 @@ pub enum Feature {
         iteration: String,
         index: u64,
     },
+    SessionFile {
+        sid: String,
+        path: String,
+        line: Option<u64>,
+    },
     OpenTarget(String),
     OpenStagedAttachment(Value),
     OpenStagedFile(crate::composer::attachments::Attachment),
@@ -268,6 +273,7 @@ pub enum FeatureReply {
         id: String,
         reply: Result<Value, String>,
     },
+    SessionFile(String, String, Value),
     TaskLog(TaskLog, Vec<String>),
     FormAnswered {
         sid: String,
@@ -337,6 +343,22 @@ async fn read_recorded_view(
 }
 
 impl Feature {
+    pub fn session_link(sid: &str, url: String) -> Option<Self> {
+        use media::external_opener::{Scheme, classify};
+        if let Some((path, line)) = vis_tui_text::file_link::location(&url) {
+            return Some(Self::SessionFile {
+                sid: sid.into(),
+                path,
+                line,
+            });
+        }
+        matches!(
+            classify(&url),
+            Scheme::Http | Scheme::Https | Scheme::Mailto | Scheme::T3
+        )
+        .then_some(Self::OpenTarget(url))
+    }
+
     async fn run(self, client: &Client, launch: &Launch) -> FeatureReply {
         let error = |e: Error| e.to_string();
         match self {
@@ -781,6 +803,27 @@ impl Feature {
                     ttl_ms,
                     now_ms: now_ms(),
                 })
+            }
+            Self::SessionFile { sid, path, line } => {
+                match client.session_file(&sid, &path, line).await {
+                    Ok(file) if file["kind"] == "media" => {
+                        let Some(content) = file["content_url"]
+                            .as_str()
+                            .filter(|s| s.starts_with("/v1/sessions/"))
+                        else {
+                            return FeatureReply::Written(Err("Media URL unavailable.".into()));
+                        };
+                        let url = format!("{}{content}", client.target().base_url());
+                        FeatureReply::Written(
+                            media::external_opener::open(std::path::Path::new("."), &url, false)
+                                .await
+                                .map(|_| Value::Null)
+                                .map_err(|_| "Cannot open the media stream.".into()),
+                        )
+                    }
+                    Ok(file) => FeatureReply::SessionFile(sid, path, file),
+                    Err(error) => FeatureReply::Written(Err(error.to_string())),
+                }
             }
             Self::OpenTarget(url) => {
                 let cwd = std::env::current_dir().unwrap_or_default();

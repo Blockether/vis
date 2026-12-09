@@ -676,7 +676,7 @@ impl Runtime {
             }
             paint::Action::Row(Control::OpenLink { target, .. }) => {
                 return Input {
-                    requests: vec![Feature::OpenTarget(target)],
+                    requests: Feature::session_link(sid, target).into_iter().collect(),
                     ..Input::default()
                 };
             }
@@ -730,7 +730,7 @@ impl Runtime {
         }
     }
 
-    fn open_picture(&mut self, node: Value) -> Input {
+    pub(super) fn open_picture(&mut self, node: Value) -> Input {
         let requests = media::update(
             &mut self.media,
             MediaMsg::PreparePicture {

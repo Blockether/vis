@@ -33,29 +33,23 @@ function splitLines(s: string): [string, Lines | null] {
 /** A URL scheme such as `https:`; `a.rs:12` is a path with a line. */
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:(?!\d)/;
 
-function decode(s: string): string {
+/** Resolve a file on the session host and its optional line range. */
+function fileTarget(raw: string): [string, Lines | null] | null {
+  let text = raw.trim();
+  if (/^file:\/\/\/./i.test(text)) text = text.slice(7);
+  else if (!text || /^[#?]/.test(text) || text.startsWith('//') || SCHEME.test(text)) return null;
+  const [encoded, lines] = splitLines(text);
   try {
-    return decodeURIComponent(s);
+    const path = decodeURIComponent(encoded).replace(/^\.\//, '');
+    return path && !path.endsWith('/') ? [path, lines] : null;
   } catch {
-    return s;
+    return null;
   }
 }
 
-/** The file path and the lines that a link target or a label names. */
-function fileTarget(raw: string): [string, Lines | null] | null {
-  const text = raw.trim();
-  let path: string;
-  let lines: Lines | null;
-  if (/^file:\/\/\/./i.test(text)) {
-    [path, lines] = splitLines(text.slice(7));
-    path = decode(path);
-  } else if (!text || /^[#?]/.test(text) || text.startsWith('//') || SCHEME.test(text)) {
-    return null;
-  } else {
-    [path, lines] = splitLines(text);
-  }
-  if (path.startsWith('./')) path = path.slice(2);
-  return path && !path.endsWith('/') ? [path, lines] : null;
+export function fileLocation(href: string) {
+  const target = fileTarget(href);
+  return target && { path: target[0], line: target[1]?.[0] };
 }
 
 /** The short label of a link to `href` whose label reads `label`, or `null` to keep it. */

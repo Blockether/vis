@@ -41,6 +41,20 @@ impl Attachment {
 }
 
 impl Client {
+    pub async fn session_file(
+        &self,
+        session: &str,
+        path: &str,
+        line: Option<u64>,
+    ) -> Result<Value, Error> {
+        let route = format!("/v1/sessions/{}/fs/file", encoded(session));
+        let mut request = self.request(Method::GET, &route).query(&[("path", path)]);
+        if let Some(line) = line {
+            request = request.query(&[("line", line)]);
+        }
+        self.json(request, READ_WAIT).await
+    }
+
     pub async fn session_artifacts(&self, session: &str) -> Result<Vec<Value>, Error> {
         let path = format!("/v1/sessions/{}/artifacts", encoded(session));
         let body: Value = self

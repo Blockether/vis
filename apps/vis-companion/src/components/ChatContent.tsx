@@ -104,10 +104,10 @@ import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import { councilMarkdown } from '../lib/council-markdown';
 import { copyWithPastes, parseUserMessage, type UserMessagePart } from '../lib/paste';
-import { filePathOfUrl, remarkBareLinks } from '../lib/message-links';
-import { fileLinkLabel } from '../lib/file-links';
+import { remarkBareLinks } from '../lib/message-links';
+import { fileLinkLabel, fileLocation } from '../lib/file-links';
 import { TEXT_LINK as MARKDOWN_LINK, fileUrlLink, linkedText, WebLink, type OpenPath } from './linked-text';
-import { repeatsUrl } from '../lib/web-links';
+import { isT3Link, repeatsUrl } from '../lib/web-links';
 import { useOpenPath } from '../lib/open-path';
 import { formatCost, formatTokens, turnUsage } from '../lib/usage';
 import { isViewportRotating, onViewportRotation } from '../lib/viewport';
@@ -538,7 +538,7 @@ function hastText(node: HastNode | undefined): string {
  * preview of the app (#449).
  */
 function markdownUrlTransform(url: string): string {
-  return attachmentIdFromHref(url) || filePathOfUrl(url) ? url : defaultUrlTransform(url);
+  return attachmentIdFromHref(url) || fileLocation(url) || isT3Link(url) ? url : defaultUrlTransform(url);
 }
 
 /** Messages parse as GitHub markdown; the parse cache serves a text parsed before. */
@@ -681,15 +681,9 @@ const MarkdownPiece = memo(function MarkdownPiece({
             attachmentIdFromHref(href ?? '') ||
             (local ? artifactLinks?.byName.get(href) : undefined);
           if (attachmentId) return artifactButton(attachmentId, label, title, Boolean(local));
-          // An absolute path names a file on the gateway machine, like a file URL. The app
-          // uses hash routes, so no route starts with one slash; a web link to it would
-          // open the gateway origin and get 404 (#449).
-          const isAbsolutePath = href !== undefined && /^\/(?!\/)/.test(href);
-          const filePath = filePathOfUrl(isAbsolutePath ? `file://${href}` : (href ?? ''));
-          if (filePath) return fileUrlLink(filePath, label, openPath);
-          if (isAbsolutePath) return <span>{label}</span>;
-          // Unknown local targets cannot be loaded as routes in this application.
-          if (!href || local) return <span>{label}</span>;
+          const location = href && fileLocation(href);
+          if (location) return fileUrlLink(location.path, label, openPath, undefined, location.line);
+          if (!href || local || /^\/(?!\/)/.test(href)) return <span>{label}</span>;
           // A link to GitHub shows its mark. A bare URL keeps every character of the
           // answer; one that the author marked, `<url>` or `[url](url)`, gets its short name.
           const isMarked = !node?.properties?.dataBare;

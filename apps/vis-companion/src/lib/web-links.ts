@@ -60,3 +60,43 @@ export function repeatsUrl(label: string, href: string): boolean {
   const bare = (s: string) => s.trim().replace(/^<|>$/g, '').replace(/^https?:\/\//i, '').replace(/\/$/, '');
   return bare(label) === bare(href);
 }
+
+/** GitLab project paths can include any number of subgroups before /-/. */
+export function forgeLabel(href: string): string | null {
+  if (isGitHubUrl(href)) return gitHubLabel(href);
+  let url: URL;
+  try { url = new URL(href); } catch { return null; }
+  if (!/^https?:$/.test(url.protocol)) return null;
+  let project: string;
+  let route: string;
+  const path = url.pathname.slice(1);
+  switch (url.host.toLowerCase()) {
+    case 'gitlab.com':
+    case 'www.gitlab.com':
+      [project, route = ''] = path.split('/-/');
+      break;
+    case 'codeberg.org':
+    case 'bitbucket.org': {
+      const [owner, repo, ...rest] = path.split('/');
+      if (!owner || !repo) return null;
+      project = owner + '/' + repo;
+      route = rest.join('/');
+      break;
+    }
+    default:
+      return null;
+  }
+  const repo = project.replace(/\/$/, '').replace(/\.git$/, '');
+  if (!repo) return null;
+  const [section, id, ...rest] = route.split('/');
+  if (['issues', 'merge_requests', 'pulls', 'pull-requests'].includes(section) && /^\d+$/.test(id))
+    return repo + (section === 'merge_requests' ? '!' : '#') + id;
+  if ((section === 'commit' || section === 'commits') && /^[a-f0-9]{7,40}$/i.test(id)) return repo + '@' + id.slice(0, 7);
+  if (section === 'blob' && rest.length) return decode(rest.at(-1)!) + lines(url.hash.replace(/-(\d+)$/, '-L$1'));
+  if (section === 'tree' && rest.length) return repo.split('/').at(-1) + '/' + rest.join('/');
+  return repo;
+}
+
+export function isT3Link(href: string): boolean {
+  return /^t3code(?:-beta)?:\/\/(?:new\/?|threads\/[^/?#]+\/[^/?#]+\/?)(?:\?[^#]*)?$/i.test(href);
+}

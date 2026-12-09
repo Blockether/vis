@@ -7,6 +7,7 @@ pub mod format;
 pub mod markdown;
 pub mod table;
 pub mod util;
+pub mod web_link;
 
 pub use vis_tui_width::*;
 

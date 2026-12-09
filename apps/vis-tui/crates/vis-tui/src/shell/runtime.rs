@@ -897,7 +897,7 @@ impl Runtime {
                 query,
             }),
             TranscriptEffect::OpenLink { url, .. } | TranscriptEffect::OpenPath(url) => {
-                input.requests.push(Feature::OpenTarget(url))
+                input.requests.extend(Feature::session_link(sid, url));
             }
             TranscriptEffect::OpenSession(sid) => input.open = Some(sid),
             TranscriptEffect::OpenTable { title, csv } => {

@@ -734,3 +734,24 @@ async fn mcp_edit_names_the_saved_values_that_stay() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn reads_the_requested_file_window_from_the_session_gateway() {
+    let path = "/remote/c++/a b.rs";
+    let window = json!({"kind":"text","path":path,"size_bytes":300,"first_line":41,"line":42,"lines":["before","here"],"is_truncated":false});
+    let step = Exchange::json(
+        "GET /v1/sessions/remote-session/fs/file?path=%2Fremote%2Fc%2B%2B%2Fa+b.rs&line=42",
+        Value::Null,
+        &window,
+    );
+    mock_calls(vec![step], async move |client| {
+        assert_eq!(
+            client
+                .session_file("remote-session", path, Some(42))
+                .await
+                .unwrap(),
+            window
+        );
+    })
+    .await;
+}
