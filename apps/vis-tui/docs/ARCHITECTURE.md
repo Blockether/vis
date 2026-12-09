@@ -17,8 +17,7 @@ The terminal client uses HTTP and SSE. The gateway owns the engine and session s
 | `transcript` | Session messages, Activity cards and scroll state |
 | `composer` | Drafts, editor keys, line layout and paste |
 | `dialogs` | Dialog stack and transient bands |
-| `live_views` | Live panels and app views |
-| `apps` | Session and global apps |
+| `live_views` | Live panels |
 | `agent_team` | Team tree and agent selection |
 | `settings` | Client preferences, settings and provider controls |
 | `media` | Images, inline media and terminal image protocols |

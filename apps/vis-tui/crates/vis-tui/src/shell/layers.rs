@@ -473,11 +473,6 @@ impl Runtime {
             }
             return Some(self.live_input(sid, message));
         }
-        if matches!(event, Event::Key(key) if key.code == KeyCode::F(4))
-            && let Some(input) = self.open_transcript_map(sid)
-        {
-            return Some(input);
-        }
         let state = self.live.get(sid)?;
         if let Some(id) = state
             .panes
@@ -767,9 +762,6 @@ impl Runtime {
         let full = layout.area(Slot::Overlay);
         let transcript = layout.area(Slot::Transcript);
         let footer = layout.area(Slot::Footer).y;
-        let panel_app = app
-            .active_session()
-            .is_some_and(|s| self.has_session_app_panel(&s.id));
         if let Some(state) = app.active_session().and_then(|s| self.live.get_mut(&s.id)) {
             let top = transcript.y.saturating_add(layout.area(Slot::Dock).height);
             let area = Rect::new(
@@ -832,11 +824,6 @@ impl Runtime {
                     );
                 }
             }
-        }
-        if self.live_panel && layout.area(Slot::Panel).is_empty() && panel_app {
-            let geo = live_views::panel_geometry(full.width);
-            let panel = Rect::new(full.x + geo.left, full.y, geo.width, full.height);
-            self.paint_session_app(panel, buf, palette, now);
         }
         let notices = &self.team.notifications;
         // Match the chat text margin, not the transcript slot's top row.

@@ -1,4 +1,4 @@
-//! Card hierarchy and viewport math shared by live views and apps.
+//! Card hierarchy and viewport math for live views.
 use super::{
     Pane,
     layout::{self, Control, DEFAULT_FG, HINT, Row, Segment, flat, ink},

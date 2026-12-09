@@ -32,7 +32,6 @@ pub struct Footer {
     pub limits: Option<Value>,
     pub zone_offset: i32,
     pub background_tasks: usize,
-    pub apps_marker: Option<String>,
     pub usage: Usage,
 }
 
@@ -86,7 +85,7 @@ const LANES: [Lane; 3] = [Lane::Left, Lane::Center, Lane::Right];
 /// 4. `Name`: the provider/model chip. It is cut, not dropped.
 ///
 /// Limits row, first to go: the cost (`State`), then the token counts,
-/// the Apps marker and the second limit (`Setting`). The first limit and
+/// and the second limit (`Setting`). The first limit and
 /// the goal (`Name`) stay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Rank {
@@ -450,9 +449,6 @@ fn limits_row(s: &Footer, now: u64) -> Vec<Span> {
         && let Some(first) = spans.first_mut()
     {
         first.label = first.label.replacen("Limits:", "Last limits:", 1);
-    }
-    if let Some(apps) = &s.apps_marker {
-        spans.push(Span::new(apps, Lane::Right, Rank::Setting).ink("footer-fg-muted", false));
     }
     if let Some(label) = s.goal.as_ref().and_then(|g| goal_label(g, now)) {
         spans.push(Span::new(label, Lane::Left, Rank::Name).joined());

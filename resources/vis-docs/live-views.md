@@ -494,17 +494,8 @@ canvas = app["board"]
 canvas.text("approval", "Approval required", parent="checks")
 ```
 
-In a terminal app, press `F4` or an unassigned `m` outside a text field to switch between list
-and map. For a live view, open its transcript entry first and use `F4`.
-
-| Terminal action | Controls |
-|---|---|
-| Pan | Arrows, `h`, `j`, `k`, `l`, drag, or wheel. **Shift** with arrows pans a screen. **Shift** and wheel or a sideways swipe pans sideways. |
-| Zoom | `+`, `-`, or **Ctrl** and wheel at the pointer. `0` or **Home** fits the board. **End** restores the owner's view. The overview shows dots when titles won't fit. |
-| Focus and comment | **Tab** or **Shift+Tab** focuses. In an app, **Enter** selects or opens the comment editor. **Shift+Enter**, if available, comments on selectable items. Use the list to read all threads. |
-
-A locked board blocks pan and zoom. Companion and the terminal list render item `text` as
-session Markdown. The terminal map shows a preview. Zoom for more text or use the list for formatting.
+The terminal shows a canvas as a list. A locked board blocks pan and zoom. Companion and the
+terminal list render item `text` as session Markdown.
 
 ### Add a picture or recording to a canvas
 
@@ -842,10 +833,9 @@ or send work.
 
 | Client | Controls |
 |---|---|
-| Terminal | Click the app row or press **Ctrl+X a i**. Select a line and press **Enter** to comment. **Ctrl+S** saves and **s** sends. [App keys](keyboard-shortcuts.md#use-an-app). |
 | Companion | Tap the app row or open **Artifacts** from the session header. Apps appear first. |
 
-Both clients share saved drafts. **Send** posts drafts as messages with input values.
+The terminal does not show apps. **Send** posts saved drafts as messages with input values.
 Vis keeps the newest 50 receipts per app and reuses a saved receipt on retry after a network error.
 
 Each draft change emits one `draft` with `node_id` and `thread_id`. Get the text separately with `app.state()`.
@@ -945,8 +935,7 @@ receipt, and calls to read it, without comments. If the agent is busy, Vis queue
 
 ### Add shortcuts to an app
 
-The terminal and Companion with a hardware keyboard support one-key shortcuts and show a
-legend.
+Companion with a hardware keyboard supports one-key shortcuts and shows a legend.
 
 ```python
 from blockether.vis import View, ui
@@ -973,8 +962,6 @@ app = View.attach(ui.app(
 | Limits | 32 distinct shortcut keys per app. `label` takes up to 40 characters. |
 | `app.set_shortcuts([...])` | Replaces the list. Clear it with `app.set_shortcuts([])`. |
 
-With no declared shortcuts, the terminal assigns digits to tabs and letters from button labels.
-The hint bar shows them. [Reserved terminal keys](keyboard-shortcuts.md#use-an-app).
 
 ### Get the events of an app
 

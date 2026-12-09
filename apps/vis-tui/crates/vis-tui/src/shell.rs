@@ -1,12 +1,10 @@
 //! Compose terminal chrome and route input through the last complete frame.
 
-pub(crate) mod app_field;
 pub(crate) mod attachment_keys;
 pub(crate) mod automations;
 pub mod compose;
 mod fold_labels;
 pub mod footer;
-mod global_apps;
 pub mod header;
 pub mod help;
 pub mod hit;
@@ -23,7 +21,6 @@ pub mod paths;
 mod prefix;
 pub(crate) mod queue;
 pub mod runtime;
-pub(crate) mod session_apps;
 mod settings_editor;
 mod surfaces;
 mod team_keys;

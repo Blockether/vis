@@ -16,7 +16,7 @@ fn repair(out: &Update) -> SessionRequest {
         .expect("canonical repair")
 }
 fn baseline(turns: Value) -> Value {
-    json!({"history":{"turns":turns},"queue":{"turns":[]},"live":[],"input":[],"apps":[]})
+    json!({"history":{"turns":turns},"queue":{"turns":[]},"live":[],"input":[]})
 }
 fn stub(app: &mut App, event_type: &str, id: &str, seq: u64) -> Update {
     let stamp = Stamp {
@@ -80,7 +80,7 @@ fn warm(app: &mut App, stream: u64, seq: u64) -> Update {
     )
 }
 #[test]
-fn cold_app_summary_is_not_proof_of_elided_view_patch_body() {
+fn cold_view_summary_is_not_proof_of_elided_view_patch_body() {
     let mut app = open();
     attached(&mut app);
     let stamp = Stamp {
@@ -95,11 +95,11 @@ fn cold_app_summary_is_not_proof_of_elided_view_patch_body() {
     ));
     let read = repair(&snapshot(&mut app, 2, cold(7)));
     let mut body = baseline(json!([]));
-    body["apps"] = json!([{"view_id":"v","title":"Running","is_summary":true,"seq":6}]);
+    body["live"] = json!([{"view_id":"v","title":"Running","is_summary":true,"seq":6}]);
     let out = reply(&mut app, read, Ok(body), 701);
     assert!(
         !status(&out, ResumeStatus::Ready),
-        "app summary supplied no body"
+        "a view summary supplied no body"
     );
     let read = out
         .effects

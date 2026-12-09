@@ -206,12 +206,11 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             let now = clock_ms();
             let at = Instant::now();
             // Use the last paint to allow a final frame if a scene just stopped moving.
-            let (live_moves, team_moves) = sid.filter(|_| !test_clock && runtime.global_app.view.is_none()).map_or((false, false), |id| {
+            let (live_moves, team_moves) = sid.filter(|_| !test_clock).map_or((false, false), |id| {
                 runtime.visible_motion(id, painted_ms)
             });
             let turn_moves = !test_clock
                 && !runtime.dialogs.is_active()
-                && runtime.global_app.view.is_none()
                 && app.active_session().is_some_and(|session| session.is_loading());
             let paint_delay = if test_clock {
                 None
@@ -412,8 +411,6 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                 transcript_scroll = matches!(mouse.kind, crossterm::event::MouseEventKind::Drag(_));
                                                 runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse, wheel_count)
                                             } else if let Some(change) = runtime.dock_event(&app, slot, &event, wheel_count) {
-                                                change
-                                            } else if slot == Slot::Panel && let Some(change) = sid.and_then(|sid| runtime.session_app_panel_input_counted(sid, &event, wheel_count)) {
                                                 change
                                             } else if let Some(change) = sid.and_then(|sid| runtime.live_event(sid, slot, &event, wheel_count)) {
                                                 change

@@ -1,4 +1,4 @@
-//! Pure row layout for apps, the live band, and the side panel.
+//! Pure row layout for the live band and the side panel.
 use super::super::transcript::rich;
 use super::{
     Pane,

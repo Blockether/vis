@@ -170,7 +170,7 @@ models. Other models keep the simplified levels.
 |---|---|
 | Ctrl+X b f | Search in the session |
 | Ctrl+X a a | Attach a file |
-| Ctrl+X a i | Review your attached files, the files that this session produced, and its apps. Enter opens the selected app |
+| Ctrl+X a i | Review your attached files and the files that this session produced |
 | Ctrl+X a v | Show the pictures in this session one at a time. Only terminals that show pictures have this key. Read [View pictures](#view-pictures) |
 | Ctrl+X a o | Open the newest picture in this session in the picture app of your computer |
 | Ctrl+X a p | Play a recording in this session, or stop the recording that plays. With more than one recording, choose one from the list. The status line shows the time. A file that is not WAV or AIFF needs `ffmpeg` |
@@ -198,38 +198,6 @@ arrows to pan.
 | 0 | Show the whole picture |
 | Enter or o | Open the picture in the picture app of your computer |
 | Esc or q | Close the picture viewer |
-
-## Use an app
-
-Vis or an extension can attach an app to a session. A review app sends line and thread comments
-together. Click its transcript row or select it with **Ctrl+X a i**, then Enter.
-
-| Keys | What they do |
-|---|---|
-| Up or Down | Select the previous or next row. PgUp, PgDn, Home, and End move further |
-| Left or Right | Fold or unfold the selected file or group |
-| < or > | Scroll long lines to the side |
-| Enter | Press the selected button, card, or table row. On a field, edit its value. On a line, write a comment. On a file row, fold or unfold the file |
-| Ctrl+S | In the comment editor, save the comment as a draft |
-| s | Send every saved draft and the values of the fields |
-| r | Load the app again |
-| Esc | In the comment editor, cancel the comment. In other places, close the app |
-
-### Keys of an app
-
-An app's keys and labels appear above the status line while it's open. Pressing one shows its label.
-A check mark means an answer arrived.
-
-Prefix an overridden key with **Ctrl+X** to use the standard action. The status line shows the
-shortcut, such as `C-x s` to send.
-
-Without custom keys, Vis uses digits for tabs and letters from button labels. The hint bar lists
-them. `•` marks the open tab. Unavailable buttons stay visible.
-
-**Ctrl+S** shows `Saved · state N` after saving. **s** shows `Sent` with a receipt ID. Closed or
-archived apps are read-only. Enter and **s** show `Closed: read only`.
-
-[Build an app](live-views.md#apps)
 
 ## Use voice input
 

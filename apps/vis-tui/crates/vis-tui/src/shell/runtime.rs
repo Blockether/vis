@@ -72,10 +72,7 @@ pub struct Runtime {
     pub seen_notices: BTreeSet<String>,
     pub live: BTreeMap<String, LiveViewsState>,
     pub live_panel: bool,
-    pub(crate) session_app: Option<super::session_apps::SessionApp>,
     pub(super) live_control: Option<super::live_keys::LiveControl>,
-    pub global_app: crate::apps::AppsState,
-    pub(super) app_field: Option<super::app_field::Field>,
     pub(super) log_search_request: u64,
     pub live_band_area: Option<Rect>,
     pub agents: Vec<Agent>,
@@ -271,7 +268,6 @@ impl Runtime {
 
     pub fn sample_clock(&mut self, now: u64) {
         self.navigator.now_ms = now as i64;
-        self.global_app.now_ms = now;
         self.now_ms = now;
     }
 
@@ -371,7 +367,6 @@ impl Runtime {
                 now as i64,
             );
         }
-        input.messages.extend(self.sync_global_app(app, now));
         // The reference leaves a completed alias visible behind a modal dialog.
         // Help is a screen toggle, so it clears the alias as soon as it opens.
         if self.dialogs.top().is_none_or(|modal| modal.id == "help")
@@ -492,16 +487,6 @@ impl Runtime {
     }
 
     pub fn overlay_input_counted(&mut self, event: Event, count: i32, now: u64) -> Input {
-        if self.global_app.view.is_some() && !self.dialogs.is_active() {
-            return self.global_app_input(event, count);
-        }
-        if self
-            .dialogs
-            .top()
-            .is_some_and(|m| m.id == super::session_apps::ID)
-        {
-            return self.session_app_input(event, count);
-        }
         if count > 1 {
             let mut input = Input::default();
             for _ in 0..count {
@@ -565,12 +550,6 @@ impl Runtime {
                     continue;
                 }
                 match effect {
-                    dialogs::Effect::Finished {
-                        id,
-                        result: dialogs::DialogResult::Item(item),
-                    } if id == super::global_apps::PICKER => {
-                        input.merge(self.choose_global_app(item.value));
-                    }
                     dialogs::Effect::Finished {
                         id,
                         result: dialogs::DialogResult::Item(item),
@@ -1205,17 +1184,6 @@ impl Runtime {
                     },
                 });
             }
-            "session-apps" => {
-                if app.fleet_apps.marker(0).is_some()
-                    && sid.is_none_or(|sid| self.session_app_count(sid) == 0)
-                {
-                    return self.pick_global_app(app, self.global_app.now_ms);
-                }
-                if let Some(sid) = sid {
-                    input.requests.push(Feature::SessionAppList(sid.into()));
-                }
-                return input;
-            }
             "queue-edit" | "queue-send-all-now" => {
                 return sid.map_or(input, |sid| {
                     super::queue::action(
@@ -1294,13 +1262,12 @@ impl Runtime {
             }
             "live-panel" => {
                 let has_panel = sid.is_some_and(|id| {
-                    self.has_session_app_panel(id)
-                        || self.live.get(id).is_some_and(|state| {
-                            state
-                                .panes
-                                .iter()
-                                .any(|pane| pane.placement() == "panel" && !pane.dormant())
-                        })
+                    self.live.get(id).is_some_and(|state| {
+                        state
+                            .panes
+                            .iter()
+                            .any(|pane| pane.placement() == "panel" && !pane.dormant())
+                    })
                 });
                 if !has_panel {
                     self.info_notice("No view uses the side panel in this session.", 4000);

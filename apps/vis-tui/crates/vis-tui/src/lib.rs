@@ -1,7 +1,6 @@
 //! Terminal client views and foreground state.
 
 pub mod agent_team;
-pub mod apps;
 pub mod cli;
 pub mod clock;
 pub mod composer;

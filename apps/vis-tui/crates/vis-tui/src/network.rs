@@ -123,11 +123,6 @@ pub enum Feature {
         id: String,
         revision: Option<u64>,
     },
-    FleetAppAction {
-        id: String,
-        kind: FleetAction,
-        body: Value,
-    },
     TaskLog(TaskLog),
     CancelTask {
         sid: String,
@@ -141,17 +136,6 @@ pub enum Feature {
         sid: String,
         id: String,
         body: Value,
-    },
-    SessionAppList(String),
-    SessionAppRead {
-        sid: String,
-        id: String,
-    },
-    SessionAppWrite {
-        sid: String,
-        id: String,
-        body: Value,
-        receipt: Option<(u64, bool)>,
     },
     InspectArtifacts {
         sid: String,
@@ -188,20 +172,7 @@ pub struct TaskLog {
     pub title: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FleetAction {
-    Connect,
-    Run,
-    Save(u64),
-    Send(u64),
-}
-
 pub enum FeatureReply {
-    FleetAppAction {
-        id: String,
-        kind: FleetAction,
-        outcome: Value,
-    },
     Navigation(navigator::Reply, Result<Value, String>),
     BrowserCatalog(Result<Value, String>),
     Palette(crate::shell::palette_action::Reply),
@@ -293,21 +264,6 @@ pub enum FeatureReply {
         id: String,
         request_id: u64,
         page: Result<Value, String>,
-    },
-    SessionAppList {
-        sid: String,
-        result: Result<Value, String>,
-    },
-    SessionAppRead {
-        sid: String,
-        id: String,
-        result: Result<Value, String>,
-    },
-    SessionAppWritten {
-        sid: String,
-        id: String,
-        receipt: Option<(u64, bool)>,
-        outcome: Value,
     },
     Artifacts {
         sid: String,
@@ -619,10 +575,6 @@ impl Feature {
                     _ => Err("Could not copy the whole Activity history — press copy again to retry".into()),
                 })
             }
-            Self::FleetAppAction { id, kind, body } => {
-                let outcome = client.app_action(None, &id, &body).await;
-                FeatureReply::FleetAppAction { id, kind, outcome }
-            }
             Self::TaskLog(log) => {
                 let lines = match client.state_task_log(&log.sid, &log.id).await {
                     Ok(page) => match page["lines"].as_array() {
@@ -636,28 +588,6 @@ impl Feature {
                     Err(error) => vec![format!("Could not read the output: {error}")],
                 };
                 FeatureReply::TaskLog(log, lines)
-            }
-            Self::SessionAppList(sid) => {
-                let result = client.session_apps(&sid).await.map_err(error);
-                FeatureReply::SessionAppList { sid, result }
-            }
-            Self::SessionAppRead { sid, id } => {
-                let result = client.app_read(Some(&sid), &id, None).await.map_err(error);
-                FeatureReply::SessionAppRead { sid, id, result }
-            }
-            Self::SessionAppWrite {
-                sid,
-                id,
-                body,
-                receipt,
-            } => {
-                let outcome = client.app_action(Some(&sid), &id, &body).await;
-                FeatureReply::SessionAppWritten {
-                    sid,
-                    id,
-                    receipt,
-                    outcome,
-                }
             }
             Self::ViewAction { sid, id, body } => FeatureReply::Written(
                 client
@@ -1092,16 +1022,11 @@ async fn serve(
                 signal = signals.recv() => match signal {
                     Some(Signal::Connected) => {
                         refresh = true;
-                        reads.push(read_effect(client, Effect::RefreshFleetApps, None));
                         Some(Message::StreamConnected)
                     }
                     Some(Signal::Fleet(event)) => {
                         refresh |= ingress::refresh_fleet(&event);
-                        let message = Message::fleet(event, now_ms());
-                        if matches!(message, Some(Message::FleetGap)) {
-                            reads.push(read_effect(client, Effect::RefreshFleetApps, None));
-                        }
-                        message
+                        Message::fleet(event, now_ms())
                     }
                     Some(signal @ (Signal::Missing(_) | Signal::NotLive(_))) => {
                         let (tab, missing) = match signal {
@@ -1280,19 +1205,6 @@ pub(crate) async fn read_effect(
 async fn execute(client: &Client, effect: Effect) -> Option<Message> {
     match effect {
         Effect::Subscribe(_) | Effect::Applied(_) => None,
-        Effect::RefreshFleetApps => client
-            .global_apps()
-            .await
-            .ok()
-            .map(Message::FleetAppsLoaded),
-        Effect::ReadFleetApp { id, held } => {
-            let view = read_fleet_app(client, &id, held.as_ref()).await;
-            Some(Message::FleetAppRead {
-                id,
-                view,
-                now_ms: now_ms(),
-            })
-        }
         Effect::ReleaseSession(id) => {
             let _ = client.state_release_session(&id).await;
             None
@@ -1378,7 +1290,7 @@ async fn read_or_write(
                     Value::Null
                 }
             }
-            let (history, queue, live, input, apps) = tokio::join!(
+            let (history, queue, live, input) = tokio::join!(
                 part(
                     base.needs(RepairPart::History),
                     client.state_transcript(id, None, 10)
@@ -1386,9 +1298,8 @@ async fn read_or_write(
                 part(base.needs(RepairPart::Queue), client.state_queued_turns(id)),
                 part(base.needs(RepairPart::Live), client.state_views(id, false)),
                 part(base.needs(RepairPart::Input), client.state_views(id, true)),
-                part(base.needs(RepairPart::Apps), client.state_app_summaries(id)),
             );
-            Ok(json!({"history":history, "queue":queue, "live":live, "input":input, "apps":apps}))
+            Ok(json!({"history":history, "queue":queue, "live":live, "input":input}))
         }
         SessionRequest::History { offset, limit } => {
             client.state_transcript(id, Some(*offset), *limit).await
@@ -1548,28 +1459,6 @@ fn cancel_response(result: Result<Value, Error>) -> Result<Value, Error> {
         Err(Error::Transport { .. }) => Ok(json!({"cancel_error": "gateway-unreachable"})),
         result => result,
     }
-}
-
-async fn read_fleet_app(client: &Client, id: &str, held: Option<&Value>) -> Option<Value> {
-    if let Some(held) = held.filter(|held| held["is_summary"] != true) {
-        let answer = client
-            .app_read(None, id, Some(held["seq"].as_i64().unwrap_or_default()))
-            .await
-            .ok()?;
-        if let Some(patches) = answer["patches"].as_array() {
-            if let Ok(view) = crate::live_views::model::caught_up(held, patches) {
-                return Some(view);
-            }
-        } else {
-            return answer.get("view").cloned();
-        }
-    }
-    client
-        .app_read(None, id, None)
-        .await
-        .ok()?
-        .get("view")
-        .cloned()
 }
 
 #[cfg(test)]

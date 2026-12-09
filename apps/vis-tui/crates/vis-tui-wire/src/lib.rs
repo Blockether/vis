@@ -1,9 +1,9 @@
 //! Gateway access for the terminal client. No engine code runs here.
 
-mod apps;
 mod client;
 pub mod composer;
 pub mod events;
+mod launch;
 pub mod navigator;
 mod session_state;
 pub mod settings;

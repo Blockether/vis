@@ -1,1 +1,0 @@
-{"surface_type":"sidebar","view":{"id":"app-1","title":"Review","seq":4,"placement":"attachment","nodes":[{"type":"canvas","id":"board","cards":[{"id":"a","title":"First"},{"id":"b","title":"Second"}]}],"submissions":[{"id":"sub-1","status":"delivered"}]},"cols":44,"rows":24,"keys":["m","+"]}

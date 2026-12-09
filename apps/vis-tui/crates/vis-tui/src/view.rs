@@ -126,9 +126,7 @@ impl Features for PromptView<'_> {
     }
     fn shows(&self, slot: Slot) -> bool {
         match slot {
-            Slot::Overlay => {
-                self.runtime.dialogs.is_active() || self.runtime.global_app.view.is_some()
-            }
+            Slot::Overlay => self.runtime.dialogs.is_active(),
             Slot::Sidebar => self.runtime.navigator.open,
             Slot::Panel => self.runtime.live_panel,
             Slot::Dock => {
@@ -235,11 +233,6 @@ impl Features for PromptView<'_> {
             }
             Slot::Panel => {
                 let session = self.app.active_session()?;
-                if self.runtime.has_session_app_panel(&session.id) {
-                    return self
-                        .runtime
-                        .paint_session_app(area, buf, palette, self.now_ms);
-                }
                 let state = self.runtime.live.get_mut(&session.id)?;
                 state.panel.focused = self.panel_focused;
                 let painted = live_views::paint::panel(
@@ -338,40 +331,8 @@ impl Features for PromptView<'_> {
             }
             Slot::Overlay => {
                 let runtime = &mut self.runtime;
-                let metrics = runtime.dialogs.metrics;
-                let app_editor = runtime
-                    .dialogs
-                    .top()
-                    .is_some_and(|m| m.id == shell::app_field::ID);
-                if runtime.global_app.view.is_some() && (!runtime.dialogs.is_active() || app_editor)
-                {
-                    use crate::apps::{self, AppsMsg};
-                    apps::update(&mut runtime.global_app, AppsMsg::Resize { area, metrics });
-                    apps::render(area, buf, &runtime.global_app, palette);
-                    if !app_editor {
-                        return apps::cursor(area, &runtime.global_app);
-                    }
-                }
-                if runtime
-                    .dialogs
-                    .top()
-                    .is_some_and(|m| m.id == shell::session_apps::ID)
-                {
-                    return runtime.paint_session_app(area, buf, palette, self.now_ms);
-                }
-                if app_editor {
-                    if runtime
-                        .dialogs
-                        .layers()
-                        .any(|m| m.id == shell::session_apps::ID)
-                    {
-                        runtime.paint_session_app(area, buf, palette, self.now_ms);
-                    }
-                    runtime.painted = dialogs::render_top(area, buf, &runtime.dialogs, palette)
-                        .unwrap_or_default();
-                    return runtime.painted.cursor;
-                }
                 let help_on_top = runtime.dialogs.top().is_some_and(|m| m.id == "help");
+                let metrics = runtime.dialogs.metrics;
                 let painted = if help_on_top {
                     let sections = shell::help::sections(runtime.prompt.editor.keymap());
                     let hovered = self
@@ -697,13 +658,6 @@ pub fn draw(
             git_pending: session
                 .is_some_and(|s| s.vc["kind"] != "none" && !s.vc["computed_at"].is_u64()),
             background_tasks: runtime.background.rows.len(),
-            apps_marker: (!session
-                .is_some_and(|s| runtime.live_panel && runtime.has_session_app_panel(&s.id)))
-            .then(|| {
-                app.fleet_apps
-                    .marker(session.map_or(0, |s| runtime.session_app_count(&s.id)))
-            })
-            .flatten(),
             usage: session.map_or_else(Usage::default, |session| session_usage(&session.turns)),
             ..Footer::default()
         },
@@ -756,10 +710,7 @@ pub fn draw(
     );
     geometry.dialog = runtime.dialogs.is_active().then_some(runtime.painted);
     let body = geometry.layout.area(Slot::Transcript);
-    if (host.session_picker || (!chat && app.startup_failed()))
-        && !runtime.dialogs.is_active()
-        && runtime.global_app.view.is_none()
-    {
+    if (host.session_picker || (!chat && app.startup_failed())) && !runtime.dialogs.is_active() {
         navigator::draw(frame, body, app);
     }
     if runtime.prompt.editor.prefix_group().is_some() {

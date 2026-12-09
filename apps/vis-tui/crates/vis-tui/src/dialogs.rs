@@ -436,25 +436,6 @@ pub fn render_with(
         .last()
 }
 
-/// Paint the top dialog over a feature that already drew its own surface.
-pub(crate) fn render_top(
-    area: Rect,
-    buffer: &mut Buffer,
-    state: &DialogsState,
-    palette: &dyn Palette,
-) -> Option<Painted> {
-    state.top().map(|modal| {
-        render_layer(
-            area,
-            buffer,
-            modal,
-            state.metrics,
-            palette,
-            &mut |_, _, _, _| None,
-        )
-    })
-}
-
 fn render_layer(
     area: Rect,
     buffer: &mut Buffer,

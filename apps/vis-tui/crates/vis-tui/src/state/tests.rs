@@ -1429,7 +1429,7 @@ fn a_new_reset_rejects_an_older_read_and_acknowledges_only_complete_state() {
         reply(
             &mut app,
             read(first),
-            Ok(json!({"history":{"turns":[]},"live":[],"apps":[],"input":[],"queue":{"turns":[{"turn_id":"old","request":"stale"}]}})),
+            Ok(json!({"history":{"turns":[]},"live":[],"input":[],"queue":{"turns":[{"turn_id":"old","request":"stale"}]}})),
             101
         )
         .effects
@@ -1440,7 +1440,7 @@ fn a_new_reset_rejects_an_older_read_and_acknowledges_only_complete_state() {
         &mut app,
         read(second),
         Ok(
-            json!({"history":{"turns":[]},"live":[],"apps":[],"input":[],"queue":{"turns":[{"turn_id":"new","request":"fresh"}]}}),
+            json!({"history":{"turns":[]},"live":[],"input":[],"queue":{"turns":[{"turn_id":"new","request":"fresh"}]}}),
         ),
         102,
     );
@@ -1476,7 +1476,7 @@ fn a_failed_queue_read_blocks_resume_until_the_new_attach_reads_the_queue() {
         &mut app,
         initial,
         Ok(
-            json!({"history":{"turns":[]},"live":[],"apps":[],"input":[],"queue":{"turns":[
+            json!({"history":{"turns":[]},"live":[],"input":[],"queue":{"turns":[
                 {"turn_id":"one","request":"First"}, {"turn_id":"two","request":"Second"}
             ]}}),
         ),
@@ -1513,7 +1513,7 @@ fn a_failed_queue_read_blocks_resume_until_the_new_attach_reads_the_queue() {
         &mut app,
         fresh,
         Ok(
-            json!({"history":{"turns":[]},"live":[],"apps":[],"input":[],"queue":{"turns":[
+            json!({"history":{"turns":[]},"live":[],"input":[],"queue":{"turns":[
                 {"turn_id":"canonical","request":"Canonical row"}
             ]}}),
         ),
@@ -1551,7 +1551,7 @@ fn a_cold_baseline_stays_incomplete_after_partial_success_and_stops_retrying() {
     let partial = reply(
         &mut app,
         req,
-        Ok(json!({"queue":{"turns":[]},"history":{"turns":[]},"live":[],"apps":[]})),
+        Ok(json!({"queue":{"turns":[]},"history":{"turns":[]},"live":[]})),
         100,
     );
     assert!(!partial.effects.iter().any(|e| matches!(
@@ -1569,7 +1569,6 @@ fn a_cold_baseline_stays_incomplete_after_partial_success_and_stops_retrying() {
     assert!(!parts.needs(RepairPart::Queue));
     assert!(!parts.needs(RepairPart::History));
     assert!(!parts.needs(RepairPart::Live));
-    assert!(!parts.needs(RepairPart::Apps));
     reply(&mut app, second, Err("input read failed".into()), 601);
     let third = repair(app.reduce(Message::Tick(1601))).unwrap();
     reply(&mut app, third, Err("input read failed again".into()), 1602);
@@ -1665,7 +1664,7 @@ fn the_transcript_keeps_gateway_window_order_when_positions_repeat() {
         {"turn_id":"first","status":"completed","position":10},
         {"turn_id":"second","status":"completed","position":1},
         {"turn_id":"third","status":"completed","position":10}
-    ]},"queue":{"turns":[]},"live":[],"apps":[],"input":[]})),
+    ]},"queue":{"turns":[]},"live":[],"input":[]})),
         100,
     );
     assert_eq!(
@@ -1845,7 +1844,7 @@ fn a_queue_row_or_removal_is_not_start_proof() {
         2,
         json!({"epoch":"same","seq":7,"reset":true,"turn":null}),
     );
-    let baseline = json!({"history":{"turns":[]},"queue":{"turns":[{"turn_id":"t","request":"Still queued"}]},"live":[],"apps":[],"input":[]});
+    let baseline = json!({"history":{"turns":[]},"queue":{"turns":[{"turn_id":"t","request":"Still queued"}]},"live":[],"input":[]});
     let repair = cold
         .effects
         .into_iter()
@@ -1943,7 +1942,7 @@ fn check_parked_read(kind: &str) {
     let complete = reply(
         &mut app,
         baseline,
-        Ok(json!({"history":{"turns":[]}, "queue":{"turns":[]}, "live":[],"apps":[], "input":[]})),
+        Ok(json!({"history":{"turns":[]}, "queue":{"turns":[]}, "live":[], "input":[]})),
         200,
     );
     assert!(complete.effects.iter().any(|e| matches!(
@@ -2473,7 +2472,7 @@ fn older_history_reads_from_the_oldest_offset_down_to_explicit_zero() {
         &mut app,
         repair,
         Ok(json!({
-            "history":make_page(86,10),"queue":{"turns":[]},"live":[],"input":[],"apps":[]
+            "history":make_page(86,10),"queue":{"turns":[]},"live":[],"input":[]
         })),
         100,
     );

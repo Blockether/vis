@@ -39,33 +39,6 @@ fn board_move(pane: &Pane, key: KeyEvent) -> Option<Value> {
 }
 
 impl Runtime {
-    pub(super) fn open_transcript_map(&mut self, sid: &str) -> Option<Input> {
-        use crate::apps::Placement;
-        let open = |pane: &Pane| {
-            model::walk(&pane.view["nodes"])
-                .find(|n| n["type"] == "canvas" && !model::items(&n["cards"]).is_empty())
-                .and_then(|n| n["id"].as_str().map(|id| id.to_owned()))
-        };
-        let state = self.live.get(sid)?;
-        let (pane, node) = state
-            .panes
-            .iter()
-            .rev()
-            .filter(|p| p.viewer || p.reopened)
-            .find_map(|pane| Some((pane, open(pane)?)))
-            .or_else(|| {
-                state
-                    .panes
-                    .iter()
-                    .rev()
-                    .find_map(|pane| Some((pane, open(pane)?)))
-            })?;
-        let mut view = pane.view.clone();
-        view["is_transient"] = true.into();
-        view["is_closed"] = pane.settlement.is_some().into();
-        Some(self.start_session_app(sid, view, Placement::Chat, Some(node)))
-    }
-
     pub(super) fn live_panel_key(&mut self, sid: &str, event: &Event) -> Option<Input> {
         let Event::Key(key) = event else {
             return None;

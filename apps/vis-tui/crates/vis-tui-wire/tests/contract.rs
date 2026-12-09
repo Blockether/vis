@@ -637,49 +637,6 @@ async fn reads_provider_limits_report_without_the_envelope() {
 }
 
 #[tokio::test]
-async fn list_global_app_summaries() {
-    let step = Exchange::recorded("GET /v1/apps", 0, "?summary=true");
-    let expected = step.value()["views"].clone();
-    mock_calls(vec![step], async move |client| {
-        assert_eq!(client.global_apps().await.unwrap(), expected)
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn read_global_app_can_ask_for_a_delta() {
-    let step = Exchange::recorded("GET /v1/apps/:view-id", 0, "?since=0");
-    let id = step.segment(3);
-    let expected = step.value();
-    mock_calls(vec![step], async move |client| {
-        assert_eq!(client.app_read(None, &id, Some(0)).await.unwrap(), expected)
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn global_app_action_keeps_semantic_refusal() {
-    let step = Exchange::recorded("POST /v1/apps/:view-id/actions", 0, "");
-    let id = step.segment(3);
-    let action = step.body.clone();
-    let mut refused = Exchange::json(
-        &step.request,
-        action.clone(),
-        &json!({"is_accepted":true,"reason":"revision-conflict"}),
-    );
-    refused.status = 409;
-    mock_calls(vec![step, refused], async move |client| {
-        let good = client.app_action(None, &id, &action).await;
-        assert_eq!(good["is_accepted"], true);
-        let refused = client.app_action(None, &id, &action).await;
-        assert_eq!(refused["is_accepted"], false);
-        assert_eq!(refused["reason"], "revision-conflict");
-        assert_eq!(refused["http_status"], 409);
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn browser_launch_keeps_the_receipt_in_the_fragment() {
     let step = Exchange::recorded("POST /v1/web/launches", 0, "");
     let absent = Exchange::json(&step.request, Value::Null, &json!({}));

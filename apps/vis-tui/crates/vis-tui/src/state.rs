@@ -71,8 +71,6 @@ pub enum Message {
     RoutesChanged,
     FleetGap,
     StreamConnected,
-    FleetAppsLoaded(Value),
-    FleetAppFrame(Value),
     LocalNotice {
         text: String,
         now_ms: u64,
@@ -81,16 +79,6 @@ pub enum Message {
         text: String,
         level: &'static str,
         ttl_ms: u64,
-        now_ms: u64,
-    },
-    ReadFleetApp {
-        id: String,
-        now_ms: u64,
-        whole: bool,
-    },
-    FleetAppRead {
-        id: String,
-        view: Option<Value>,
         now_ms: u64,
     },
     StreamDisconnected,
@@ -125,7 +113,6 @@ impl Message {
         match event["type"].as_str() {
             Some("event.elided") => Some(Self::FleetGap),
             Some("settings.changed") => Some(Self::SettingsChanged),
-            Some("view.open" | "view.patch" | "view.close") => Some(Self::FleetAppFrame(event)),
             Some("session.deleted" | "session.title_updated" | "extensions.reloaded") => {
                 Some(Self::Gateway {
                     event: ingress::decode_fleet(event, now_ms),
@@ -182,11 +169,6 @@ pub enum Effect {
     ReleaseSession(String),
     DeleteUnboundSession(String),
     MarkSessionRead(String),
-    RefreshFleetApps,
-    ReadFleetApp {
-        id: String,
-        held: Option<Value>,
-    },
     Session {
         id: String,
         epoch: u64,
@@ -332,7 +314,6 @@ pub struct App {
     pub theme_id: Option<String>,
     pub notices: VecDeque<Value>,
     pub voice: VoiceState,
-    pub fleet_apps: crate::apps::fleet::FleetApps,
     voice_submit_serial: u64,
     tabs: Vec<String>,
     models: BTreeMap<String, SessionState>,
@@ -356,7 +337,6 @@ impl App {
             theme_id,
             notices: VecDeque::new(),
             voice: VoiceState::default(),
-            fleet_apps: Default::default(),
             voice_submit_serial: 0,
             tabs: Vec::new(),
             models: BTreeMap::new(),
@@ -558,11 +538,6 @@ impl App {
                 }
             }
             Message::StreamConnected | Message::FleetGap => {}
-            Message::FleetAppsLoaded(views) => {
-                self.fleet_apps.loaded(views);
-                out.repaint = true;
-            }
-            Message::FleetAppFrame(frame) => out.repaint = self.fleet_apps.frame(frame),
             Message::LocalNotice { text, now_ms } => {
                 if self.notices.len() == 64 {
                     self.notices.pop_front();
@@ -581,18 +556,6 @@ impl App {
                 }
                 self.notices.push_back(serde_json::json!({"id": format!("local-{now_ms}"), "text": text, "level":level, "ttl_ms":ttl_ms}));
                 out.repaint = true;
-            }
-            Message::ReadFleetApp { id, now_ms, whole } => {
-                if self.fleet_apps.begin_read(&id, now_ms) {
-                    let held = (!whole)
-                        .then(|| self.fleet_apps.view(&id))
-                        .flatten()
-                        .cloned();
-                    out.effects.push(Effect::ReadFleetApp { id, held });
-                }
-            }
-            Message::FleetAppRead { id, view, now_ms } => {
-                out.repaint = self.fleet_apps.finish_read(&id, view, now_ms);
             }
             Message::SessionNotLive { tab, missing } => {
                 if let Some(session) = self

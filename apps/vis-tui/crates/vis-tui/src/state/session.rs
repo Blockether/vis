@@ -43,20 +43,17 @@ pub enum RepairPart {
     Queue = 1,
     History = 2,
     Live = 4,
-    Apps = 8,
     Input = 16,
 }
 
-const COLD_PARTS: u8 = 31;
+const COLD_PARTS: u8 = 23;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct ColdViews {
     revision: u64,
     live: Vec<Value>,
-    apps: Vec<Value>,
     input: Vec<Value>,
     live_seen: Option<u64>,
-    apps_seen: Option<u64>,
     input_seen: Option<u64>,
 }
 
@@ -1930,7 +1927,6 @@ impl SessionState {
         }
         for (part, key, saved) in [
             (RepairPart::Live, "live", &mut self.cold_views.live),
-            (RepairPart::Apps, "apps", &mut self.cold_views.apps),
             (RepairPart::Input, "input", &mut self.cold_views.input),
         ] {
             if base.needs(part)
@@ -1943,7 +1939,6 @@ impl SessionState {
         let through = u64::try_from(base.seen).ok();
         for (part, seen) in [
             (RepairPart::Live, &mut self.cold_views.live_seen),
-            (RepairPart::Apps, &mut self.cold_views.apps_seen),
             (RepairPart::Input, &mut self.cold_views.input_seen),
         ] {
             if base.needs(part) && failed & part as u8 == 0 {
@@ -2006,20 +2001,12 @@ impl SessionState {
         }
         if self.cold_pending && !base.queue_only {
             self.cold_remaining &= !(base.parts & !failed);
-            let views =
-                (RepairPart::Live as u8) | (RepairPart::Apps as u8) | (RepairPart::Input as u8);
+            let views = (RepairPart::Live as u8) | (RepairPart::Input as u8);
             if base.parts & views & !failed != 0 && self.cold_remaining & views == 0 {
-                let mut views = std::mem::take(&mut self.cold_views);
-                let live_count = views.live.len();
-                views.live.append(&mut views.apps);
+                let views = std::mem::take(&mut self.cold_views);
                 self.views.repair(&views.live, &views.input, views.revision);
-                for (rows, through) in [
-                    (&views.live[..live_count], views.live_seen),
-                    (&views.live[live_count..], views.apps_seen),
-                ] {
-                    if let Some(through) = through {
-                        self.prove_cold_views(rows, through);
-                    }
+                if let Some(through) = views.live_seen {
+                    self.prove_cold_views(&views.live, through);
                 }
                 if let Some(through) = views.input_seen {
                     self.prove_input_opens(&views.input, through);
