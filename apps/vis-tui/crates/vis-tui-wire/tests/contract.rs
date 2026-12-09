@@ -122,6 +122,12 @@ async fn http_uses_bearer_lease_and_protocol_headers() {
     mock.abort();
 }
 
+// Answers of routes outside the SDK catalog, such as the browser launch.
+static ANSWERS: LazyLock<Value> = LazyLock::new(|| {
+    let text = include_str!("../../../../../contract/fixtures/gateway-answers.json");
+    serde_json::from_str(text).unwrap()
+});
+
 static EXCHANGES: LazyLock<Value> = LazyLock::new(|| {
     let text = include_str!("../../../../../contract/fixtures/sdk-exchanges.json");
     serde_json::from_str(text).unwrap()
@@ -638,7 +644,8 @@ async fn reads_provider_limits_report_without_the_envelope() {
 
 #[tokio::test]
 async fn browser_launch_keeps_the_receipt_in_the_fragment() {
-    let step = Exchange::recorded("POST /v1/web/launches", 0, "");
+    let launch = &ANSWERS["answers"]["POST /v1/web/launches"];
+    let step = Exchange::json("POST /v1/web/launches", Value::Null, launch);
     let absent = Exchange::json(&step.request, Value::Null, &json!({}));
     mock_calls(vec![step, absent], async move |client| {
         let launch = client

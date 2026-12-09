@@ -3926,7 +3926,6 @@
       "POST /v1/sessions/actions/archive",
       "POST /v1/systemone",
       "POST /v1/voice/model",
-      "POST /v1/web/launches",
       "PUT /v1/decisions/aliases/:alias",
       "PUT /v1/mcp/servers/:name",
       "PUT /v1/sessions/:sid/client-extensions",

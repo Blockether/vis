@@ -1046,31 +1046,6 @@
           }
         }
       }
-    ],
-    "POST /v1/web/launches": [
-      {
-        "request": {
-          "path": "/v1/web/launches",
-          "headers": {
-            "x-vis-client-id": "fixture",
-            "x-vis-min-gateway-protocol": "22",
-            "x-vis-protocol": "23"
-          }
-        },
-        "response": {
-          "status": 200,
-          "headers": {
-            "content-type": "application/json"
-          },
-          "body": {
-            "json": {
-              "expires_at_ms": 1796504392649,
-              "code": "[redacted]",
-              "gateway_id": "e7ac0786668e0ff0"
-            }
-          }
-        }
-      }
     ]
   }
 }
