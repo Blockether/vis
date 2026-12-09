@@ -113,33 +113,21 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     let graphics = native.enabled();
     let mut reports = terminal::CellReports::default();
     let mut cell = vis_tui::media::terminal_image::Pixels::default();
-    let mut report =
-        terminal::probe_theme(&mut tty, &mut input, graphics, &mut reports, &mut cell).await?;
-    let mut background_polled = matches!(report, Some(Report::Background(_)));
-    if let Some(report) = report {
-        app.update(Message::Scheme(report.scheme()));
-    }
-    terminal::set_report_mode(&mut tty, auto)?;
-    terminal::set_theme(&mut tty, app.theme(), auto, background_polled)?;
     let mut host = ShellState::default();
     let mut runtime = Runtime::default();
-    runtime.cell_size = cell;
-    runtime.native_images = graphics;
+    runtime.last_limits = shell::last_limits::LastLimits::open(&target);
     let full_frame = terminal::force_full_frame();
     runtime.set_launch(opts.launch.clone());
-    let mut clipboard = Clipboard::default();
-    let mut paste_intake = PasteIntake::default();
-    let mut painted_ms = clock_ms();
-    paint(
-        &mut tty,
-        &app,
-        &mut host,
-        &mut runtime,
-        full_frame,
-        painted_ms,
-    )?;
-    clock::painted(painted_ms)?;
-
+    if runtime.last_limits.report(None, clock_ms()).is_some() {
+        paint(
+            &mut tty,
+            &app,
+            &mut host,
+            &mut runtime,
+            full_frame,
+            clock_ms(),
+        )?;
+    }
     let (message_out, mut messages) = mpsc::channel(32);
     let (requests, requests_in) = mpsc::channel(16);
     let (reply_out, mut feature_replies) = mpsc::channel(16);
@@ -162,6 +150,29 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
         requests_in,
         shutdown,
     ));
+    let mut report =
+        terminal::probe_theme(&mut tty, &mut input, graphics, &mut reports, &mut cell).await?;
+    let mut background_polled = matches!(report, Some(Report::Background(_)));
+    if let Some(report) = report {
+        app.update(Message::Scheme(report.scheme()));
+    }
+    terminal::set_report_mode(&mut tty, auto)?;
+    terminal::set_theme(&mut tty, app.theme(), auto, background_polled)?;
+    runtime.cell_size = cell;
+    runtime.native_images = graphics;
+    let mut clipboard = Clipboard::default();
+    let mut paste_intake = PasteIntake::default();
+    let mut painted_ms = clock_ms();
+    paint(
+        &mut tty,
+        &app,
+        &mut host,
+        &mut runtime,
+        full_frame,
+        painted_ms,
+    )?;
+    clock::painted(painted_ms)?;
+
     let mut detector = if auto && report.is_none() {
         Some(detect_system_theme(message_out.clone()))
     } else {
@@ -543,7 +554,17 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             let scroll_only = transcript_scroll && inputs.is_empty() && message.is_none();
             let old_theme = app.theme().name.as_str();
             for message in inputs.into_iter().chain(message) {
+                let limits_provider = match &message {
+                    Message::Response { id, request: vis_tui::state::SessionRequest::ProviderLimits {provider, ..}, result: Ok(_), .. }
+                        if app.active_session().is_some_and(|s| s.id == *id) => Some(provider.clone()),
+                    _ => None,
+                };
                 let update = app.reduce_at(message, Some(clock_ms()));
+                if let Some(provider) = limits_provider
+                    && let Some(report) = app.active_session().and_then(|s| s.provider_limits.get(&provider))
+                {
+                    runtime.last_limits.remember(&provider, report);
+                }
                 repaint |= update.repaint;
                 for effect in update.effects {
                     if requests.send(network::Request::Effect(effect)).await.is_err() { break; }

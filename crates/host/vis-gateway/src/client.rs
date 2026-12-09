@@ -441,6 +441,7 @@ impl<'a> Target<'a> {
 
     fn await_start(&self, mut child: Option<Child>) -> io::Result<(Endpoint, Value)> {
         let deadline = Instant::now() + Duration::from_secs(15);
+        let mut delay = Duration::from_millis(2);
         while Instant::now() < deadline {
             if let Some(status) = child.as_mut().map(Child::try_wait).transpose()?.flatten() {
                 return Err(io::Error::other(format!(
@@ -450,7 +451,8 @@ impl<'a> Target<'a> {
             if let Ok(Some(found)) = self.discover() {
                 return Ok(found);
             }
-            thread::sleep(Duration::from_millis(100));
+            thread::sleep(delay);
+            delay = (delay * 2).min(Duration::from_millis(100));
         }
         Err(io::Error::new(
             io::ErrorKind::TimedOut,

@@ -37,6 +37,7 @@ use crate::{
 
 #[derive(Default)]
 pub struct Runtime {
+    pub last_limits: super::last_limits::LastLimits,
     pub prompt: Prompt,
     pub local_command_session: Option<String>,
     pub(super) refused_keybindings: Vec<(serde_json::Value, &'static str)>,

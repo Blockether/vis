@@ -433,6 +433,11 @@ fn reported_limits(s: &Footer, now: u64) -> Vec<Span> {
 
 fn limits_row(s: &Footer, now: u64) -> Vec<Span> {
     let mut spans = reported_limits(s, now);
+    if s.limits.as_ref().is_some_and(|r| r["last_reading"] == true)
+        && let Some(first) = spans.first_mut()
+    {
+        first.label = first.label.replacen("Limits:", "Last limits:", 1);
+    }
     if let Some(apps) = &s.apps_marker {
         spans.push(Span::new(apps, Lane::Right, Rank::Setting).ink("footer-fg-muted", false));
     }
