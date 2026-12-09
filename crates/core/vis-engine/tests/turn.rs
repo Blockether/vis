@@ -780,7 +780,7 @@ fn rejected_answer_has_corrective_input_and_suspension_is_a_completed_event() {
 }
 
 #[test]
-fn empty_reply_and_iteration_budget_have_distinct_terminals() {
+fn empty_replies_stop_the_turn() {
     let host = Scripted::new(vec![reply(""), reply("  "), reply("")]);
     let result =
         terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
@@ -790,12 +790,6 @@ fn empty_reply_and_iteration_budget_have_distinct_terminals() {
         result.content[0]["markdown"],
         "The model returned empty replies repeatedly, so the turn was stopped."
     );
-    let mut capped = plan();
-    capped.limits.max_iterations = Some(1);
-    let host = Scripted::new(vec![reply("")]);
-    let result =
-        terminal(run_ready(run_turn(host.ports(&Ordinary), capped, &Cancel::default())).unwrap());
-    assert_eq!((result.status, result.iteration_count), (Status::Failed, 1));
 }
 
 fn failure(kind: vis_providers::error::FailureKind) -> vis_engine::provider_failure::Failure {
@@ -1593,24 +1587,18 @@ fn legacy_token_limits_do_not_stop_a_turn() {
 }
 
 #[test]
-fn turn_limits_stop_at_the_call_limit() {
-    let mut capped = plan();
-    capped.limits.max_iterations = Some(2);
-    let host = Scripted::new(vec![
-        tool_reply("a", "print(1)"),
-        tool_reply("b", "print(2)"),
-        reply("never asked"),
-    ]);
+fn a_turn_has_no_limit_of_model_calls() {
+    let calls = 250;
+    let mut script: Vec<Script> = (0..calls)
+        .map(|n| tool_reply(&format!("c{n}"), &format!("print({n})")))
+        .collect();
+    script.push(reply("done"));
+    let host = Scripted::new(script);
     host.results
         .borrow_mut()
-        .extend([ToolResult::default(), ToolResult::default()]);
+        .extend((0..calls).map(|_| ToolResult::default()));
     let result =
-        terminal(run_ready(run_turn(host.ports(&Ordinary), capped, &Cancel::default())).unwrap());
-    assert_eq!(host.requests.borrow().len(), 2);
-    assert!(
-        result.content[0]["message"]
-            .as_str()
-            .unwrap()
-            .contains("limit of 2 model calls")
-    );
+        terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
+    assert_eq!(host.requests.borrow().len(), calls + 1);
+    assert_eq!(result.status, Status::Completed);
 }

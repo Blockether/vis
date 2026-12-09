@@ -601,10 +601,7 @@ except PermissionError:
             source_key: "code".into(),
             display_language: Some("python".into()),
             attachment_descriptors: Vec::new(),
-            limits: vis_engine::limits::TurnLimits {
-                max_iterations: Some(3),
-                ..Default::default()
-            },
+            limits: vis_engine::limits::TurnLimits::default(),
             resumed: false,
             was_queued: false,
             steps: Vec::new(),

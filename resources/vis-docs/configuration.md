@@ -512,13 +512,11 @@ Omit `turn_limits` to use these defaults per turn.
 
 ```yaml
 turn_limits:
-  max_iterations: 200          # model calls in one turn
   max_repeated_failures: 3     # identical failures of one tool call
 ```
 
 | Limit | Behavior |
 | --- | --- |
-| `max_iterations` | The turn stops with an error naming the key. Goals use their own [model call budget](project-instructions.md#iteration-budget) and skip this limit. |
 | `max_repeated_failures` | Accepts `0` or at least `2`. Same tool, arguments, and error count together. Vis ignores key order and surrounding string whitespace. Success resets that call's count. Repeats tell the model to change approach or stop. At the limit, terminal and Companion show the turn error. |
 | `0` | Disables that limit. |
 | `router.budget` | Counts all turns in the gateway process. |

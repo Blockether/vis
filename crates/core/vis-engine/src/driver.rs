@@ -558,12 +558,6 @@ impl<P: Policy> Driver<'_, P> {
             if self.ports.policy.park_requested() {
                 return self.park(true).await;
             }
-            // A goal has its own budget of model calls.
-            if !self.ports.policy.active_goal()
-                && let Some(reason) = self.plan.limits.iterations_reached(self.state.iteration())
-            {
-                return Ok(RunResult::Terminal(self.state.fail(reason)));
-            }
             let claim = self.cancel.race(self.ports.policy.claim_iteration()).await;
             if claim.is_none() {
                 return Ok(RunResult::Terminal(self.state.cancel()));

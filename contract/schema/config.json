@@ -407,14 +407,8 @@
     },
     "turnLimits": {
       "type": "object",
-      "description": "Limits of one turn. The value 0 turns a limit off. A goal turn uses its own budget of model calls instead of max_iterations.",
+      "description": "Limits of one turn. The value 0 turns a limit off.",
       "properties": {
-        "max_iterations": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 200,
-          "description": "Maximum model calls in one turn."
-        },
         "max_tokens": {
           "type": "integer",
           "minimum": 0,
