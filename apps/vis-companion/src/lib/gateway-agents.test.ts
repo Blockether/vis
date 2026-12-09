@@ -61,3 +61,29 @@ describe('streamed agent rows', () => {
     expect(client.cachedAgents('lead')).toBeNull();
   });
 });
+
+// User report 2026-12-08: a message queued during a visit was missing when the person came
+// back, and showed only after the queue read. Live queue frames must reach the cache.
+describe('streamed queue rows', () => {
+  it('keeps each live queue row in the cache that the next visit paints first', async () => {
+    const client = new GatewayClient({ url: 'http://queue-cache.example.com' });
+    const transport = attachTransport({
+      rememberQueuedTurn: (sid: string, row: never) => client.rememberQueuedTurn(sid, row),
+      forgetQueuedTurn: (sid: string, tid: string) => client.forgetQueuedTurn(sid, tid),
+    }, { autoAttach: true });
+    const hub = new SessionSubscriptionHub(transport.client);
+    hub.subscribeSession('lead', () => {});
+    await vi.waitFor(() => expect(transport.control).toHaveBeenCalledOnce());
+    const emit = (event: Record<string, unknown>) => transport.streams[0].emit({ session_id: 'lead', ...event } as SseEvent);
+    emit({ type: 'session.detail', attach_id: 1, agents: [] });
+    emit({ type: 'turn.queued', seq: 5, turn_id: 'first', status: 'queued', request: 'One' });
+    emit({ type: 'turn.queued', seq: 6, turn_id: 'second', status: 'queued', request: 'Two' });
+    emit({ type: 'turn.queued.updated', seq: 7, turn_id: 'first', status: 'queued', request: 'One, edited' });
+    expect(client.cachedQueuedTurns('lead')?.map((row) => [row.turnId, row.request])).toEqual([
+      ['first', 'One, edited'], ['second', 'Two'],
+    ]);
+    emit({ type: 'turn.started', seq: 8, turn_id: 'first' });
+    expect(client.cachedQueuedTurns('lead')?.map((row) => row.turnId)).toEqual(['second']);
+    hub.dispose();
+  });
+});

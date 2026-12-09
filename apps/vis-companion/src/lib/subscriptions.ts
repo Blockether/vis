@@ -1,7 +1,7 @@
 import { activityStreamDecoder } from './activity';
 import type { GatewayStreamReason } from './diagnostics';
 import {
-  applyAgentChanges, ATTACH_RETRY_MS, GatewayError, isAttachAccessError, mergeAgents, nextAttachRetryDelay, REQUEST_TIMEOUT_MS,
+  applyAgentChanges, ATTACH_RETRY_MS, GatewayError, isAttachAccessError, mergeAgents, nextAttachRetryDelay, queuedTurnFromWire, REQUEST_TIMEOUT_MS,
   taskFromWire, teamChangesFromWire, teamClocksFromWire, teamRowsFromWire, TURN_STREAM_EVENT_TYPES, TURN_TERMINAL_EVENT_TYPES,
   type AgentChange, type AttachControl, type BackgroundTask, type GatewayClient, type StreamReady,
 } from './gateway';
@@ -10,6 +10,11 @@ import type { SessionAttached, SseEvent, Subagent, TeamClock } from './types';
 import { onAway, onWake } from './wake';
 
 type SessionListener = (event: SseEvent) => void;
+/** Frames after which a turn is no longer in the queue. */
+const QUEUE_LEAVE_EVENTS = new Set([
+  'turn.queued.deleted', 'turn.queued.drained', 'turn.queued.sent',
+  'turn.started', 'turn.completed', 'turn.failed', 'turn.cancelled',
+]);
 type ConnectionListener = (connected: boolean) => void;
 type ResumePoint = { after: number; epoch: string };
 type Elision = {
@@ -589,6 +594,20 @@ export class SessionSubscriptionHub {
     this.background.set(sid, { seq: event.seq, rows: [...rows.values()] });
   }
 
+  /**
+   * Keep the cached backlog of `sid` in step with its live queue frames, also while no
+   * screen shows the session. The next visit then paints the queue at once.
+   */
+  private noteQueue(sid: string, event: SseEvent): void {
+    const tid = typeof event.turn_id === 'string' ? event.turn_id : '';
+    if (!tid) return;
+    if (event.type === 'turn.queued' || event.type === 'turn.queued.updated') {
+      this.client.rememberQueuedTurn?.(sid, queuedTurnFromWire(event as unknown as Record<string, unknown>));
+    } else if (QUEUE_LEAVE_EVENTS.has(event.type)) {
+      this.client.forgetQueuedTurn?.(sid, tid);
+    }
+  }
+
   private teamChanged(sid: string, entry: Session, rows: readonly Subagent[]): void {
     this.teams.set(sid, rows);
     this.client.rememberAgents?.(sid, rows);
@@ -1132,7 +1151,9 @@ export class SessionSubscriptionHub {
     if (event.type === 'session.team_updated') this.noteTeam(sid, entry, event);
     if (event.type === 'session.goal_updated') entry.goalChanged = true;
     if (event.type === 'session.agent_name_updated') entry.nameChanged = true;
-    this.notify(entry, entry.decode(event) as SseEvent);
+    const decoded = entry.decode(event) as SseEvent;
+    this.noteQueue(sid, decoded);
+    this.notify(entry, decoded);
     entry.recovery.proveFrame(event, epoch);
   }
 

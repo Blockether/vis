@@ -114,7 +114,8 @@ it("re-sends the original image bytes after Esc when the screen was opened again
     turn_id: "turn-1", iteration: 0, is_truncated: true,
     frames: [{ type: "turn.started", turn_id: "turn-1", request: "Check" }],
   } })));
-  expect(screen.queryByRole("region", { name: "Queued messages" })).toBeNull();
+  // The row is still queued until the stop answers, so the tray keeps it from the cache.
+  expect(screen.getByRole("region", { name: "Queued messages" })).toBeInTheDocument();
   await act(async () => acceptStop({ status: "cancelling", also_cancelled: [row.turnId] }));
   expect(editor().value).toBe("[IMAGE #1]");
   await act(async () => {

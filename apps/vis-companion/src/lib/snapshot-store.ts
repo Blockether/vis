@@ -55,6 +55,8 @@ const DURABLE_KINDS = new Set([
   'project-groups',
   'session',
   'transcript',
+  // The last team of each session, so a cold start paints the dock before the stream answers.
+  'agents',
   'setting',
   'model',
   'model-default',

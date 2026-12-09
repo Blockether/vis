@@ -3574,7 +3574,9 @@ export function SessionScreen({
           queueOrderRef.current = null;
           queuePausedRevisionRef.current++;
           setQueuePaused(null);
-          setQueued([]);
+          // Keep the cached rows until the cold read answers; an empty tray here made
+          // the queue pop in on every visit.
+          setQueued(client.cachedQueuedTurns(sid) ?? []);
           setQueueMove(null);
           labels = { sid };
           setDetailLabels(null);

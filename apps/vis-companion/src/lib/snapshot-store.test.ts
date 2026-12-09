@@ -336,4 +336,19 @@ describe('snapshot writes during polls', () => {
     expect(localStorage.getItem('vis.snapshots.v1')).toBeNull();
     expect(persisted()).toEqual({ snapshots: { [key('session', 'old')]: newer }, stamps: {}, windows: {} });
   });
+
+  // User report 2026-12-08: after an app restart the team showed only when the stream answered.
+  it('keeps the last team of a session for a cold start, but not its queue', async () => {
+    const { flushSnapshots, hydrateSnapshots } = await import('./snapshot-store');
+    const cache = stores();
+    const team = [{ session_id: 'child', status: 'running' }];
+    cache.snapshots.set(key('agents', 'lead'), team);
+    cache.snapshots.set(key('queued', 'lead'), [{ turnId: 'next' }]);
+    flushSnapshots(cache);
+
+    const cold = stores();
+    hydrateSnapshots(cold);
+    expect(cold.snapshots.get(key('agents', 'lead'))).toEqual(team);
+    expect(cold.snapshots.has(key('queued', 'lead'))).toBe(false);
+  });
 });

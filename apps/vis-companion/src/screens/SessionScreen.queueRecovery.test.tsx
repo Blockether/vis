@@ -552,3 +552,19 @@ describe('queue order', () => {
     expect(queuedRow(3)).toHaveTextContent('Last request');
   });
 });
+
+describe('a queue painted from the cache', () => {
+  it('keeps the cached rows through a reset attach until the queue read answers', async () => {
+    const events = subscriptionHub();
+    const read = deferred<Session>();
+    await act(async () => {
+      renderSessionScreen({
+        client: { session: () => read.promise, cachedQueuedTurns: () => [waiting] },
+        subscriptions: events,
+      });
+    });
+    expect(queuedRow(1)).toHaveTextContent('Next request');
+    act(() => events.emit(attached('s1', { attach_id: 2, seq: 3, reset: true })));
+    expect(queuedRow(1)).toHaveTextContent('Next request');
+  });
+});

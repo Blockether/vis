@@ -4464,6 +4464,19 @@ export class GatewayClient {
     if (next.length !== rows.length) writeSnapshot(key, next);
   }
 
+  /**
+   * Add or replace ONE row of the cached backlog from a live `turn.queued` or
+   * `turn.queued.updated` frame. Without it, a row queued during a visit is missing
+   * from the cache the next visit paints first, and pops in only after the queue read.
+   */
+  rememberQueuedTurn(sid: string, row: QueuedTurn): void {
+    if (!row.turnId || this.isSessionDeleted(sid)) return;
+    const key = this.snapshotKey('queued', sid);
+    const rows = readSnapshot<QueuedTurn[]>(key) ?? [];
+    const index = rows.findIndex((held) => held.turnId === row.turnId);
+    writeSnapshot(key, index < 0 ? [...rows, row] : rows.map((held, at) => (at === index ? { ...held, ...row } : held)));
+  }
+
   /** Apply the live queue order to the snapshot used when the session opens again. */
   noteQueuedTurnOrder(sid: string, order: readonly string[]): void {
     const key = this.snapshotKey('queued', sid);
