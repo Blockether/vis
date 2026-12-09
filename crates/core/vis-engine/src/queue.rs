@@ -253,8 +253,30 @@ impl Hold {
 
 #[derive(Debug, Default, Clone, PartialEq)]
 struct Settled {
+    order: VecDeque<(String, usize)>,
+    bytes: usize,
     turns: BTreeMap<String, Turn>,
     keys: BTreeMap<String, String>,
+}
+
+const SETTLED_COUNT: usize = 16;
+const SETTLED_BYTES: usize = 1024 * 1024;
+
+// Count the wire size without making another copy of the receipt.
+fn receipt_size(turn: &Turn) -> usize {
+    #[derive(Default)]
+    struct Size(usize);
+    impl std::io::Write for Size {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(data.len());
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut size = Size::default();
+    serde_json::to_writer(&mut size, turn).map_or(usize::MAX, |()| size.0)
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -494,25 +516,47 @@ impl SessionQueue {
     /// Run after replacing the staged queue. Copies for the next transition
     /// share settled receipts instead of cloning the transcript.
     pub fn keep_committed_receipts(&mut self) {
-        let done: Vec<_> = self
+        let mut done: Vec<_> = self
             .turns
             .iter()
             .filter(|(_, row)| !matches!(row.status, Status::Streaming | Status::Queued))
-            .map(|(id, _)| id.clone())
+            .map(|(id, row)| (row.completed_at.or(row.sent_at), id.clone()))
             .collect();
+        done.sort_unstable();
         if done.is_empty() {
             return;
         }
         let settled = Rc::make_mut(&mut self.settled);
-        for id in done {
-            let Some(turn) = self.turns.remove(&id) else {
+        for (_, id) in done {
+            let Some(mut turn) = self.turns.remove(&id) else {
                 continue;
             };
-            if let Some(key) = &turn.presentation.idempotency_key {
+            let key = turn.presentation.idempotency_key.as_ref();
+            if let Some(key) = key {
                 self.keys.remove(key);
+            }
+            turn.input = Submission::default();
+            let bytes = receipt_size(&turn);
+            if bytes > SETTLED_BYTES {
+                continue;
+            }
+            if let Some(key) = key {
                 settled.keys.insert(key.clone(), id.clone());
             }
+            settled.order.push_back((id.clone(), bytes));
+            settled.bytes = settled.bytes.saturating_add(bytes);
             settled.turns.insert(id, turn);
+        }
+        while settled.order.len() > SETTLED_COUNT || settled.bytes > SETTLED_BYTES {
+            let Some((id, bytes)) = settled.order.pop_front() else {
+                break;
+            };
+            settled.bytes = settled.bytes.saturating_sub(bytes);
+            if let Some(turn) = settled.turns.remove(&id)
+                && let Some(key) = turn.presentation.idempotency_key
+            {
+                settled.keys.remove(&key);
+            }
         }
     }
     pub fn running(&self) -> Option<&str> {
@@ -1046,6 +1090,48 @@ mod staged_tests {
             assert_eq!(error.envelope()["error"]["type"], kind);
             assert_eq!(error.envelope()["error"]["turn_id"], "t1");
         }
+    }
+
+    #[test]
+    fn settled_turns_drop_inputs_and_evict_old_receipts_with_their_keys() {
+        let mut queue = SessionQueue::new("session".into());
+        for (now, id) in (0..=SETTLED_COUNT).map(|n| (n as u64, format!("turn-{n}"))) {
+            queue
+                .submit(Admission {
+                    turn_id: id.clone(),
+                    now,
+                    pick: Default::default(),
+                    previews: Default::default(),
+                    input: Submission {
+                        request: "A question".into(),
+                        idempotency_key: Some(id.clone()),
+                        ..Default::default()
+                    },
+                })
+                .unwrap();
+            queue.settle(&id, Landing::Completed, now, 1, vec![]);
+            queue.keep_committed_receipts();
+        }
+        assert_eq!(queue.settled.turns.len(), SETTLED_COUNT);
+        assert!(queue.get("turn-0").is_none());
+        assert!(queue.by_submit_key("turn-0").is_none());
+        assert!(
+            queue
+                .by_submit_key("turn-1")
+                .unwrap()
+                .input
+                .request
+                .is_empty()
+        );
+
+        let mut turn = queue.get("turn-1").unwrap().clone();
+        turn.turn_id = "large".into();
+        turn.presentation.idempotency_key = Some("large".into());
+        turn.content = Some(vec![json!("x".repeat(SETTLED_BYTES))]);
+        queue.turns.insert("large".into(), turn);
+        queue.keep_committed_receipts();
+        assert!(queue.get("large").is_none());
+        assert!(!queue.settled.keys.contains_key("large"));
     }
 
     #[test]
