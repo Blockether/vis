@@ -1,77 +1,270 @@
-import { useCallback, useMemo } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useMemo,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 
-import type { GatewayClient } from '../lib/gateway';
-import { mediaStreamSrc } from '../lib/media-stream';
-import { CODE_DEFAULT_CLASS, highlightSegments, languageOfPath, type SyntaxSegment } from '../lib/syntax';
-import { fileName, type SessionFileRead } from '../lib/session-file';
-import type { FileMedia, FileWindow, TranscriptionSegment } from '../lib/types';
-import { MediaRecording, mediaMeta, RecordingPlayer } from './Media';
-import { Alert } from '@/components/ui/alert';
-import { Spinner } from '@/components/ui/spinner';
-import { Text } from '@/components/ui/text';
+import type { GatewayClient } from "../lib/gateway";
+import { mediaStreamSrc } from "../lib/media-stream";
+import {
+  CODE_DEFAULT_CLASS,
+  highlightSegments,
+  languageOfPath,
+  type SyntaxSegment,
+} from "../lib/syntax";
+import { fileName, type SessionFileRead } from "../lib/session-file";
+import type { FileMedia, FileWindow, TranscriptionSegment } from "../lib/types";
+import { commentLines, type FileComment } from "../lib/file-comments";
+import { MessageIcon } from "./icons";
+import { MediaRecording, mediaMeta, RecordingPlayer } from "./Media";
+import { Button, CloseButton } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Alert } from "@/components/ui/alert";
+import { Spinner } from "@/components/ui/spinner";
+import { Text } from "@/components/ui/text";
 
 /** Split highlighted segments into one list for each line. */
 function segmentLines(segments: SyntaxSegment[]): SyntaxSegment[][] {
   const lines: SyntaxSegment[][] = [[]];
   for (const segment of segments) {
-    const parts = segment.text.split('\n');
+    const parts = segment.text.split("\n");
     parts.forEach((text, at) => {
       if (at > 0) lines.push([]);
-      if (text) lines[lines.length - 1].push({ text, className: segment.className });
+      if (text)
+        lines[lines.length - 1].push({ text, className: segment.className });
     });
   }
   return lines;
 }
 
+/** What the reader can do with the lines: mark some and comment on them. */
+export type LineComments = {
+  comments: readonly FileComment[];
+  onAdd: (comment: Omit<FileComment, "id">) => void;
+  onDrop: (id: string) => void;
+};
+
+/** A comment under the lines it is about. */
+function CommentNote({
+  comment,
+  onDrop,
+}: {
+  comment: FileComment;
+  onDrop: (id: string) => void;
+}) {
+  return (
+    <div
+      data-comment={comment.id}
+      className="mx-3 my-1 flex items-start gap-2 border-l border-accent bg-panel py-1.5 pl-2 pr-1 font-sans text-ui"
+    >
+      <MessageIcon className="mt-0.5 shrink-0 text-accent-ink" />
+      <div className="min-w-0 flex-1">
+        <p className="font-mono text-chip text-dialog-hint">
+          {commentLines(comment)}
+        </p>
+        <p className="whitespace-pre-wrap break-words text-white">
+          {comment.body}
+        </p>
+      </div>
+      <CloseButton
+        size="sm"
+        aria-label={`Remove the comment on ${commentLines(comment)}`}
+        onClick={() => onDrop(comment.id)}
+      />
+    </div>
+  );
+}
+
+/** The field for a new comment on the marked lines. */
+function CommentForm({
+  lines,
+  onSave,
+  onCancel,
+}: {
+  lines: string;
+  onSave: (body: string) => void;
+  onCancel: () => void;
+}) {
+  const [body, setBody] = useState("");
+  const save = () => {
+    if (body.trim()) onSave(body.trim());
+  };
+  return (
+    <div className="mx-3 my-1 flex flex-col gap-1.5 border-l border-accent bg-panel p-2 font-sans">
+      <Textarea
+        autoFocus
+        aria-label={`Comment on ${lines}`}
+        placeholder={`Comment on ${lines}`}
+        value={body}
+        className="min-h-16"
+        onChange={(event) => setBody(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") onCancel();
+          if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+            event.preventDefault();
+            save();
+          }
+        }}
+      />
+      <div className="flex justify-end gap-1.5">
+        <Button variant="ghost" size="sm" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button
+          variant="default"
+          size="sm"
+          disabled={!body.trim()}
+          onClick={save}
+        >
+          Comment
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 /**
  * The lines of a text file with numbers and code colours. The line that the press
- * named is marked and scrolled into view.
+ * named is marked and scrolled into view. With `notes`, a press on a line number marks
+ * that line, a press with Shift marks a range, and the reader writes a comment on it.
  */
-export function FileLines({ file, path, line }: { file: FileWindow; path: string; line?: number }) {
+export function FileLines({
+  file,
+  path,
+  line,
+  notes,
+}: {
+  file: FileWindow;
+  path: string;
+  line?: number;
+  notes?: LineComments;
+}) {
   const language = languageOfPath(path);
   const rows = useMemo(
-    () => (language ? segmentLines(highlightSegments(file.lines.join('\n'), language)) : file.lines.map((text) => [{ text, className: CODE_DEFAULT_CLASS }])),
+    () =>
+      language
+        ? segmentLines(highlightSegments(file.lines.join("\n"), language))
+        : file.lines.map((text) => [{ text, className: CODE_DEFAULT_CLASS }]),
     [file.lines, language],
   );
+  const [marked, setMarked] = useState<{
+    from: number;
+    start: number;
+    end: number;
+  } | null>(null);
   const width = String(file.first_line + file.lines.length - 1).length;
   // The window is built around the anchor, so the anchor is where the view opens.
   const standAt = useCallback((element: HTMLDivElement | null) => {
-    element?.scrollIntoView?.({ block: 'center' });
+    element?.scrollIntoView?.({ block: "center" });
   }, []);
+  const mark = (number: number, isRange: boolean) =>
+    setMarked((current) =>
+      isRange && current
+        ? {
+            from: current.from,
+            start: Math.min(current.from, number),
+            end: Math.max(current.from, number),
+          }
+        : { from: number, start: number, end: number },
+    );
+  const numberClass =
+    "mr-3 shrink-0 select-none border-r border-edge pr-2 pl-3 text-right tabular-nums";
   return (
     <code className="block min-w-0 text-code-foreground [tab-size:2]">
       {rows.map((segments, at) => {
         const number = file.first_line + at;
         const isAnchor = line !== undefined && number === file.line;
+        const isMarked =
+          marked !== null && number >= marked.start && number <= marked.end;
+        const isCommented =
+          notes?.comments.some(
+            (comment) => number >= comment.start && number <= comment.end,
+          ) ?? false;
+        const numberColour =
+          isMarked || isAnchor
+            ? "text-accent-ink"
+            : isCommented
+              ? "text-white"
+              : "text-code-duration";
         return (
-          <div
-            key={number}
-            ref={isAnchor ? standAt : undefined}
-            data-line={number}
-            data-anchor={isAnchor ? 'true' : undefined}
-            className={`flex pr-3 ${isAnchor ? 'bg-accent/15' : ''}`}
-          >
-            <span
-              aria-hidden="true"
-              className={`mr-3 shrink-0 select-none border-r border-edge pr-2 pl-3 text-right tabular-nums ${isAnchor ? 'text-accent-ink' : 'text-code-duration'}`}
-              style={{ width: `calc(${width}ch + 1.25rem + 1px)` }}
+          <Fragment key={number}>
+            <div
+              ref={isAnchor ? standAt : undefined}
+              data-line={number}
+              data-anchor={isAnchor ? "true" : undefined}
+              data-marked={isMarked ? "true" : undefined}
+              className={`group/line flex pr-3 ${isMarked ? "bg-accent/25" : isAnchor ? "bg-accent/15" : isCommented ? "bg-accent/8" : ""}`}
             >
-              {number}
-            </span>
-            <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
-              {segments.length === 0
-                ? ' '
-                : segments.map((segment, index) =>
-                    segment.className === CODE_DEFAULT_CLASS ? (
-                      segment.text
-                    ) : (
-                      <span key={index} className={segment.className}>
-                        {segment.text}
-                      </span>
+              {notes ? (
+                <Button
+                  variant="plain"
+                  nativeClick
+                  title="Comment on this line. Shift marks a range."
+                  aria-label={`Mark line ${number}`}
+                  aria-pressed={isMarked}
+                  className={`${numberClass} ${numberColour} cursor-pointer hover:text-accent-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent`}
+                  style={{ width: `calc(${width}ch + 1.25rem + 1px)` }}
+                  onClick={(event: ReactMouseEvent) =>
+                    mark(number, event.shiftKey)
+                  }
+                >
+                  {number}
+                </Button>
+              ) : (
+                <span
+                  aria-hidden="true"
+                  className={`${numberClass} ${numberColour}`}
+                  style={{ width: `calc(${width}ch + 1.25rem + 1px)` }}
+                >
+                  {number}
+                </span>
+              )}
+              <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
+                {segments.length === 0
+                  ? " "
+                  : segments.map((segment, index) =>
+                      segment.className === CODE_DEFAULT_CLASS ? (
+                        segment.text
+                      ) : (
+                        <span key={index} className={segment.className}>
+                          {segment.text}
+                        </span>
+                      ),
+                    )}
+              </span>
+            </div>
+            {notes?.comments
+              .filter((comment) => comment.end === number)
+              .map((comment) => (
+                <CommentNote
+                  key={comment.id}
+                  comment={comment}
+                  onDrop={notes.onDrop}
+                />
+              ))}
+            {notes && marked?.end === number && (
+              <CommentForm
+                key={`${marked.start}-${marked.end}`}
+                lines={commentLines(marked)}
+                onCancel={() => setMarked(null)}
+                onSave={(body) => {
+                  notes.onAdd({
+                    path,
+                    start: marked.start,
+                    end: marked.end,
+                    body,
+                    quote: file.lines.slice(
+                      marked.start - file.first_line,
+                      marked.end - file.first_line + 1,
                     ),
-                  )}
-            </span>
-          </div>
+                  });
+                  setMarked(null);
+                }}
+              />
+            )}
+          </Fragment>
         );
       })}
     </code>
@@ -87,11 +280,13 @@ export function FileBody({
   path,
   line,
   read,
+  notes,
 }: {
   client: GatewayClient;
   path: string;
   line?: number;
   read: SessionFileRead;
+  notes?: LineComments;
 }) {
   const { file, picture, failure, mediaFailed } = read;
   const name = fileName(path);
@@ -110,10 +305,14 @@ export function FileBody({
   if (picture)
     return (
       <div className="grid place-items-center p-3">
-        <img src={picture} alt={name} className="max-h-[80vh] max-w-full object-contain" />
+        <img
+          src={picture}
+          alt={name}
+          className="max-h-[80vh] max-w-full object-contain"
+        />
       </div>
     );
-  if (file.kind === 'media')
+  if (file.kind === "media")
     return (
       <div className="p-3 font-sans">
         <MediaPreview
@@ -127,10 +326,11 @@ export function FileBody({
     );
   // A binary file, or a kind that a newer gateway sends and this Companion does not
   // know. The answer has come, so the view must not keep reading.
-  if (file.kind !== 'text')
+  if (file.kind !== "text")
     return (
       <Text as="p" variant="description" className="px-3 py-4 text-center">
-        No preview for this file type. Open the file in the editor on the machine that ran the step.
+        No preview for this file type. Open the file in the editor on the
+        machine that ran the step.
       </Text>
     );
   if (file.lines.length === 0)
@@ -141,7 +341,7 @@ export function FileBody({
     );
   return (
     <>
-      <FileLines file={file} path={path} line={line} />
+      <FileLines file={file} path={path} line={line} notes={notes} />
       {file.is_truncated ? (
         <Text as="p" variant="description" className="px-3 py-2">
           Partial preview. Open the file in the editor to read the rest.
@@ -175,8 +375,12 @@ export function MediaPreview({
   transcriptionSegments?: TranscriptionSegment[];
   transcriptionStatus?: string;
 }) {
-  const meta = mediaMeta({ filename: name, media_type: file.media_type, size: file.size_bytes });
-  if (file.media_type.startsWith('video/'))
+  const meta = mediaMeta({
+    filename: name,
+    media_type: file.media_type,
+    size: file.size_bytes,
+  });
+  if (file.media_type.startsWith("video/"))
     return (
       <figure className="min-w-0">
         <video

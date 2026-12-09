@@ -1,24 +1,35 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { GatewayClient } from '../lib/gateway';
-import { nextActiveFile, withOpenFile, type OpenFile } from '../lib/open-files';
-import { FilePanel } from './FilePanel';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { GatewayClient } from "../lib/gateway";
+import { nextActiveFile, withOpenFile, type OpenFile } from "../lib/open-files";
+import type { FileComment } from "../lib/file-comments";
+import { FilePanel } from "./FilePanel";
 
 afterEach(cleanup);
 
-const APP = '/Users/ana/vis/src/app.ts';
-const NOTES = '/Users/ana/vis/NOTES.md';
+const APP = "/Users/ana/vis/src/app.ts";
+const NOTES = "/Users/ana/vis/NOTES.md";
 
 function gateway(): GatewayClient {
   return {
     readPath: vi.fn((_sid: string, path: string, line?: number) =>
       Promise.resolve({
-        kind: 'text',
+        kind: "text",
         path,
         line: line ?? 1,
         first_line: 1,
-        lines: path === APP ? ['const answer = 42;', 'export default answer;'] : ['# Notes'],
+        lines:
+          path === APP
+            ? ["const answer = 42;", "export default answer;"]
+            : ["# Notes"],
         is_truncated: false,
         size_bytes: 40,
       }),
@@ -27,7 +38,14 @@ function gateway(): GatewayClient {
   } as unknown as GatewayClient;
 }
 
-function show(client: GatewayClient, files: OpenFile[], active: string | null, handlers: Partial<Record<'onSelect' | 'onCloseFile' | 'onClose', (path?: string) => void>> = {}) {
+function show(
+  client: GatewayClient,
+  files: OpenFile[],
+  active: string | null,
+  handlers: Partial<
+    Record<"onSelect" | "onCloseFile" | "onClose", (path?: string) => void>
+  > = {},
+) {
   render(
     <FilePanel
       client={client}
@@ -41,48 +59,124 @@ function show(client: GatewayClient, files: OpenFile[], active: string | null, h
   );
 }
 
-describe('FilePanel', () => {
-  it('shows one tab for each file and the chosen file with code colours at its line', async () => {
+describe("FilePanel", () => {
+  it("shows one tab for each file and the chosen file with code colours at its line", async () => {
     const client = gateway();
     show(client, [{ path: APP, line: 2 }, { path: NOTES }], APP);
 
-    const tabs = screen.getAllByRole('tab');
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['app.ts', 'NOTES.md']);
-    expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
-    await waitFor(() => expect(document.querySelector('[data-line="2"]')).not.toBeNull());
-    expect(document.querySelector('[data-anchor="true"]')?.getAttribute('data-line')).toBe('2');
-    expect(screen.getByText('const')).toHaveClass('text-code-syntax-keyword');
-    expect(client.readPath).toHaveBeenCalledWith('s1', APP, 2, expect.anything());
-    expect(screen.getByText('L2')).toBeVisible();
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["app.ts", "NOTES.md"]);
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    await waitFor(() =>
+      expect(document.querySelector('[data-line="2"]')).not.toBeNull(),
+    );
+    expect(
+      document.querySelector('[data-anchor="true"]')?.getAttribute("data-line"),
+    ).toBe("2");
+    expect(screen.getByText("const")).toHaveClass("text-code-syntax-keyword");
+    expect(client.readPath).toHaveBeenCalledWith(
+      "s1",
+      APP,
+      2,
+      expect.anything(),
+    );
+    expect(screen.getByText("L2")).toBeVisible();
   });
 
-  it('chooses and closes tabs, and opens the file in the editor', async () => {
+  it("chooses and closes tabs, and opens the file in the editor", async () => {
     const client = gateway();
     const onSelect = vi.fn();
     const onCloseFile = vi.fn();
-    show(client, [{ path: APP }, { path: NOTES }], APP, { onSelect, onCloseFile });
+    show(client, [{ path: APP }, { path: NOTES }], APP, {
+      onSelect,
+      onCloseFile,
+    });
 
-    fireEvent.click(screen.getByRole('tab', { name: /NOTES\.md/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /NOTES\.md/ }));
     expect(onSelect).toHaveBeenCalledWith(NOTES);
-    fireEvent.click(screen.getByRole('button', { name: 'Close NOTES.md' }));
+    fireEvent.click(screen.getByRole("button", { name: "Close NOTES.md" }));
     expect(onCloseFile).toHaveBeenCalledWith(NOTES);
-    fireEvent.click(within(screen.getByRole('tabpanel')).getByRole('button', { name: 'Open in editor' }));
-    await waitFor(() => expect(client.openPath).toHaveBeenCalledWith('s1', APP));
+    fireEvent.click(
+      within(screen.getByRole("tabpanel")).getByRole("button", {
+        name: "Open in editor",
+      }),
+    );
+    await waitFor(() =>
+      expect(client.openPath).toHaveBeenCalledWith("s1", APP),
+    );
   });
 });
 
-describe('open files', () => {
-  it('adds a new file at the end and moves an open file to its new line', () => {
+describe("open files", () => {
+  it("adds a new file at the end and moves an open file to its new line", () => {
     const files = withOpenFile([{ path: APP }], { path: NOTES });
     expect(files).toEqual([{ path: APP }, { path: NOTES }]);
-    expect(withOpenFile(files, { path: APP, line: 9 })).toEqual([{ path: APP, line: 9 }, { path: NOTES }]);
+    expect(withOpenFile(files, { path: APP, line: 9 })).toEqual([
+      { path: APP, line: 9 },
+      { path: NOTES },
+    ]);
   });
 
-  it('shows the neighbour of a closed active tab', () => {
-    const files = [{ path: 'a' }, { path: 'b' }, { path: 'c' }];
-    expect(nextActiveFile(files, 'b', 'b')).toBe('c');
-    expect(nextActiveFile(files, 'c', 'c')).toBe('b');
-    expect(nextActiveFile(files, 'a', 'c')).toBe('c');
-    expect(nextActiveFile([{ path: 'a' }], 'a', 'a')).toBeNull();
+  it("shows the neighbour of a closed active tab", () => {
+    const files = [{ path: "a" }, { path: "b" }, { path: "c" }];
+    expect(nextActiveFile(files, "b", "b")).toBe("c");
+    expect(nextActiveFile(files, "c", "c")).toBe("b");
+    expect(nextActiveFile(files, "a", "c")).toBe("c");
+    expect(nextActiveFile([{ path: "a" }], "a", "a")).toBeNull();
+  });
+
+  it("marks lines, keeps a comment under them and prepares one prompt", async () => {
+    const client = gateway();
+    const comments: FileComment[] = [];
+    const onPrompt = vi.fn();
+    const view = () => (
+      <FilePanel
+        client={client}
+        sid="s1"
+        files={[{ path: APP }, { path: NOTES }]}
+        active={APP}
+        onSelect={vi.fn()}
+        onCloseFile={vi.fn()}
+        onClose={vi.fn()}
+        comments={comments}
+        onAddComment={(comment) =>
+          comments.push({ ...comment, id: `c${comments.length}` })
+        }
+        onDropComment={vi.fn()}
+        onPrompt={onPrompt}
+      />
+    );
+    const { rerender } = render(view());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Mark line 1" })).toBeVisible(),
+    );
+    expect(screen.queryByRole("button", { name: /Prepare prompt/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Mark line 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mark line 2" }), {
+      shiftKey: true,
+    });
+    const field = screen.getByRole("textbox", { name: "Comment on L1-2" });
+    fireEvent.change(field, { target: { value: "Inline the answer." } });
+    fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+    expect(comments).toEqual([
+      {
+        id: "c0",
+        path: APP,
+        start: 1,
+        end: 2,
+        body: "Inline the answer.",
+        quote: ["const answer = 42;", "export default answer;"],
+      },
+    ]);
+
+    rerender(view());
+    expect(screen.getByText("Inline the answer.")).toBeVisible();
+    expect(screen.getByLabelText("1 comments")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /Prepare prompt · 1/ }));
+    expect(onPrompt).toHaveBeenCalledWith(
+      expect.stringContaining("/Users/ana/vis/src/app.ts:1-2"),
+    );
+    expect(onPrompt.mock.calls[0][0]).toContain("Inline the answer.");
   });
 });

@@ -34,7 +34,21 @@ import {
   AlignLeft,
   Braces,
   File,
+  FileArchive,
+  FileBraces,
   FileCode2,
+  FileCog,
+  FileDiff as FileDiffMark,
+  FileImage,
+  FileKey,
+  FileLock,
+  FileMusic,
+  FileSpreadsheet,
+  FileTerminal,
+  FileType,
+  FileVideoCamera,
+  Container,
+  MessageSquarePlus,
   FileText,
   FlaskConicalOff,
   FolderTree,
@@ -709,14 +723,29 @@ export function TestFilesIcon({ className }: { className?: string }) {
 /** The mark of a file type, from the end of its name. */
 function fileTypeMark(path: string): LucideIcon {
   if (path.endsWith('/')) return Folder;
-  if (/\.(png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i.test(path)) return Image;
-  if (/\.(md|mdx|txt|rst|adoc)$/i.test(path)) return FileText;
-  if (/\.(json|jsonc|edn|ya?ml|toml|ini|lock)$/i.test(path)) return Braces;
-  if (/\.(sh|bash|zsh|fish|ps1)$/i.test(path)) return SquareTerminal;
-  if (/\.(sql|sqlite|db)$/i.test(path)) return Database;
-  if (/\.(mp3|wav|m4a|ogg|opus|flac)$/i.test(path)) return Music;
-  if (/\.(bin|dat|zip|tar|gz|tgz|pdf)$/i.test(path)) return File;
+  const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
+  if (/^(dockerfile|containerfile)$|^docker-compose\.|^compose\.ya?ml$|\.dockerfile$/.test(name)) return Container;
+  if (/\.lock$|^package-lock\.json$|-lock\.ya?ml$/.test(name)) return FileLock;
+  if (/^\.env(\.|$)|\.(pem|key|crt|cer|p12|pfx|pub|asc|gpg)$/.test(name)) return FileKey;
+  if (/^\.(git|docker|npm|prettier|eslint|editor)\w*$|\.(ini|conf|cfg|config|properties)$|^(makefile|justfile|\.?config\..*)$/.test(name)) return FileCog;
+  if (/\.(png|jpe?g|gif|webp|svg|avif|bmp|ico|heic|tiff?)$/.test(name)) return FileImage;
+  if (/\.(mp4|mov|webm|mkv|avi|m4v)$/.test(name)) return FileVideoCamera;
+  if (/\.(mp3|wav|m4a|ogg|opus|flac|aac)$/.test(name)) return FileMusic;
+  if (/\.(zip|tar|gz|tgz|bz2|xz|zst|7z|rar|jar|whl)$/.test(name)) return FileArchive;
+  if (/\.(csv|tsv|xlsx?|ods|parquet)$/.test(name)) return FileSpreadsheet;
+  if (/\.(diff|patch)$/.test(name)) return FileDiffMark;
+  if (/\.(ttf|otf|woff2?)$/.test(name)) return FileType;
+  if (/\.(md|mdx|txt|rst|adoc|pdf|org|log)$|^(readme|license|changelog|notice)(\.|$)/.test(name)) return FileText;
+  if (/\.(json|jsonc|json5|edn|ya?ml|toml|xml|plist)$/.test(name)) return FileBraces;
+  if (/\.(sh|bash|zsh|fish|ps1|bat|cmd|nu)$/.test(name)) return FileTerminal;
+  if (/\.(sql|sqlite3?|db|duckdb)$/.test(name)) return Database;
+  if (/\.(bin|dat|exe|dll|so|dylib|wasm|o|a)$/.test(name)) return File;
   return FileCode2;
+}
+
+/** A comment of the reader on lines of a file. */
+export function MessageIcon({ className }: { className?: string }) {
+  return <Mark icon={MessageSquarePlus} className={className} />;
 }
 
 /** A review tree shows the file type separately from its change status. */

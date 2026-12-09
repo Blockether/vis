@@ -81,6 +81,7 @@ import { APP_REVEAL_WAIT_MS, pickedSessionApp, revealedApp, sessionApps, type Ap
 import { canOpenApp } from '../lib/app-view';
 import { FilePreview } from '../components/FilePreview';
 import { FilePanel } from '../components/FilePanel';
+import { fileComment, type FileComment } from '../lib/file-comments';
 import { nextActiveFile, withOpenFile, type OpenFile } from '../lib/open-files';
 import { HumanInputPrompt } from '../components/HumanInputPrompt';
 import { TranscriptOutline } from '../components/TranscriptOutline';
@@ -5717,6 +5718,15 @@ export function SessionScreen({
     setActiveFile(nextActiveFile(openFiles, path, activeFile));
     setOpenFiles(openFiles.filter((file) => file.path !== path));
   };
+  // Comments on lines of open files. They stay when a tab closes; a prompt takes them all.
+  const [fileComments, setFileComments] = useState<FileComment[]>([]);
+  const addFileComment = (comment: Omit<FileComment, 'id'>) => setFileComments((comments) => [...comments, fileComment(comment)]);
+  const dropFileComment = (id: string) => setFileComments((comments) => comments.filter((comment) => comment.id !== id));
+  const promptFileComments = (text: string) => {
+    setPrompt((current) => [current.trimEnd(), text].filter(Boolean).join('\n\n'));
+    setFileComments([]);
+    requestAnimationFrame(() => composerRef.current?.focus());
+  };
   // Every live view is now a view. Protocol 7 gave Activity to the form that
   // produced it, so no picture below the transcript is a Python slot's twin and
   // nothing has to be held back from the rail to avoid painting it twice.
@@ -7033,6 +7043,10 @@ export function SessionScreen({
                 onSelect={setActiveFile}
                 onCloseFile={closeFile}
                 onClose={() => setOpenFiles([])}
+                comments={fileComments}
+                onAddComment={addFileComment}
+                onDropComment={dropFileComment}
+                onPrompt={promptFileComments}
               />
             </ResizablePanel>
           )}

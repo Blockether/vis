@@ -1,8 +1,9 @@
-import { useEffect } from 'react';
-import { FilePanel } from '../components/FilePanel';
-import { Markdown } from '../components/ChatContent';
-import type { GatewayClient } from '../lib/gateway';
-import { OpenPathContext } from '../lib/open-path';
+import { useEffect } from "react";
+import { FilePanel } from "../components/FilePanel";
+import { Markdown } from "../components/ChatContent";
+import type { GatewayClient } from "../lib/gateway";
+import type { FileComment } from "../lib/file-comments";
+import { OpenPathContext } from "../lib/open-path";
 
 const frame = () => new Promise<void>((resolve) => setTimeout(resolve, 50));
 
@@ -23,7 +24,7 @@ mod tests {
     fn counts_words() {
         assert_eq!(super::count("a b a")["a"], 2);
     }
-}`.split('\n');
+}`.split("\n");
 
 const LINKS = `The fix is in [file_link.rs](file:///Users/ana/vis/apps/vis-tui/crates/vis-tui-text/src/file_link.rs#L12) and [\`ChatContent.tsx:676\`](/Users/ana/vis/apps/vis-companion/src/components/ChatContent.tsx:676).
 
@@ -33,15 +34,48 @@ const LINKS = `The fix is in [file_link.rs](file:///Users/ana/vis/apps/vis-tui/c
 - The [look folder](file:///Users/ana/vis/apps/vis-companion/look/).
 - Bare: https://github.com/blockether/vis/issues/9`;
 
+const COMMENTS: FileComment[] = [
+  {
+    id: "c1",
+    path: "/Users/ana/vis/crates/core/src/count.rs",
+    start: 5,
+    end: 7,
+    body: "Use a fold here, it reads better.",
+    quote: RUST.slice(4, 7),
+  },
+  {
+    id: "c2",
+    path: "/Users/ana/vis/README.md",
+    start: 1,
+    end: 1,
+    body: "Say what Vis is first.",
+    quote: ["# Vis"],
+  },
+];
+
 /** A fake gateway that reads every path as the same Rust file. */
 const client = {
   readPath: (_sid: string, path: string, line?: number) =>
-    Promise.resolve({ kind: 'text', path, line: line ?? 1, first_line: 1, lines: RUST, is_truncated: false, size_bytes: 400 }),
-  openPath: () => Promise.resolve({ path: '', is_open: true }),
+    Promise.resolve({
+      kind: "text",
+      path,
+      line: line ?? 1,
+      first_line: 1,
+      lines: RUST,
+      is_truncated: false,
+      size_bytes: 400,
+    }),
+  openPath: () => Promise.resolve({ path: "", is_open: true }),
 } as unknown as GatewayClient;
 
 /** The side panel of open files, and links in an answer. States: code, links. */
-export function FilePanelScene({ state, ready }: { state: string; ready: () => void }) {
+export function FilePanelScene({
+  state,
+  ready,
+}: {
+  state: string;
+  ready: () => void;
+}) {
   useEffect(() => {
     void (async () => {
       await frame();
@@ -49,7 +83,7 @@ export function FilePanelScene({ state, ready }: { state: string; ready: () => v
       ready();
     })();
   }, [ready, state]);
-  if (state === 'links')
+  if (state === "links")
     return (
       <OpenPathContext.Provider value={() => {}}>
         <div className="mx-auto max-w-3xl p-4 text-body">
@@ -62,11 +96,17 @@ export function FilePanelScene({ state, ready }: { state: string; ready: () => v
       <FilePanel
         client={client}
         sid="s1"
-        files={[{ path: '/Users/ana/vis/crates/core/src/count.rs', line: 6 }, { path: '/Users/ana/vis/contract/fixtures/file-links.json' }, { path: '/Users/ana/vis/README.md' }]}
+        files={[
+          { path: "/Users/ana/vis/crates/core/src/count.rs", line: 6 },
+          { path: "/Users/ana/vis/contract/fixtures/file-links.json" },
+          { path: "/Users/ana/vis/README.md" },
+        ]}
         active="/Users/ana/vis/crates/core/src/count.rs"
         onSelect={() => {}}
         onCloseFile={() => {}}
         onClose={() => {}}
+        comments={COMMENTS}
+        onPrompt={() => {}}
       />
     </div>
   );
