@@ -4,7 +4,7 @@ use std::{
     cmp::Reverse,
     collections::{BinaryHeap, HashMap},
 };
-use vis_codec::{etag::sha256_hex, storage::base64_decode};
+use vis_codec::{base64::base64_decode, etag::sha256_hex};
 use vis_providers::ports::TokenizerPort;
 
 pub const VOCABULARY_LIMIT: usize = 4_000_000;

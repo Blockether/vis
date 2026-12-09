@@ -7,8 +7,8 @@ use crate::runtime::{
 };
 use std::io::{Read, Write};
 use vis_codec::{
+    base64::{base64_decode, base64_encode},
     etag::Sha256Hex,
-    storage::{base64_decode, base64_encode},
 };
 
 fn invalid() -> Fault {

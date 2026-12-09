@@ -1,5 +1,5 @@
 use crate::types::*;
-use crate::{Result, SqliteStore, blob_json, one, rows, turns::LATEST_TURN};
+use crate::{Result, SqliteStore, json_col, one, rows, turns::LATEST_TURN};
 use rusqlite::{Connection, Row, params};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -41,7 +41,7 @@ fn stats(r: &Row<'_>) -> rusqlite::Result<TurnStats> {
 
 fn health(db: &Connection, sid: &str) -> Result<Option<RequestHealth>> {
     let measured=one(db,&format!("{SCOPE} SELECT i.input_tokens,i.request_health,e.position,i.position,i.created_at {CALLS}
-        WHERE i.input_tokens>0 ORDER BY e.position DESC,i.position DESC LIMIT 1"),[sid],|r|Ok((r.get(0)?,blob_json(r,"request_health")?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get(4)?)))?;
+        WHERE i.input_tokens>0 ORDER BY e.position DESC,i.position DESC LIMIT 1"),[sid],|r|Ok((r.get(0)?,json_col(r,"request_health")?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get(4)?)))?;
     let Some((tokens, details, turn, iteration, measured_at)) = measured else {
         return Ok(None);
     };
@@ -85,7 +85,7 @@ fn health(db: &Connection, sid: &str) -> Result<Option<RequestHealth>> {
             db,
             "SELECT roots FROM request_roots WHERE digest=?1",
             [digest],
-            |r| blob_json(r, "roots"),
+            |r| json_col(r, "roots"),
         )?
         .flatten()
         .unwrap_or(Value::Array(Vec::new()));
@@ -156,7 +156,7 @@ impl UsageStore for SqliteStore {
                     "{LAST_MEASUREMENT} SELECT i.input_tokens,i.request_health {MEASURED_CALL}"
                 ),
                 params![sid, Option::<String>::None],
-                |r| Ok((r.get(0)?, blob_json(r, "request_health")?)),
+                |r| Ok((r.get(0)?, json_col(r, "request_health")?)),
             )?;
             Ok(item.and_then(|(tokens, health)| Some((tokens, health?))))
         })

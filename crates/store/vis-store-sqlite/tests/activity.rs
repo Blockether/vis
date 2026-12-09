@@ -1,5 +1,5 @@
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
-use vis_codec::storage::StoredValue as S;
 use vis_store::*;
 use vis_store_sqlite::SqliteStore;
 
@@ -27,12 +27,7 @@ fn page_is_owner_scoped_and_settlement_preserves_hidden_receipts() {
             phase: ActivityPhase::Start,
             owner,
         };
-        let reducer = |_: Option<&S>| {
-            Ok(S::Map(vec![(
-                S::Keyword(None, "show-start".into()),
-                S::Bool(id != "a"),
-            )]))
-        };
+        let reducer = |_: Option<&Value>| Ok(json!({"show-start": id != "a"}));
         assert_eq!(
             db.activity_apply(&sid, "history", &event, &mut { reducer })
                 .unwrap()

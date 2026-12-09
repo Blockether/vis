@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::discovery::pid_alive;
-use vis_codec::storage::StoredValue as S;
 use vis_engine::{
     driver::Run,
     queue::{Submission, Turn},
@@ -36,27 +35,21 @@ impl Checkpoint {
         }
     }
 
-    fn encode(&self) -> db::Result<S> {
-        Ok(S::String(
-            json!({"format":1,"turn":self.turn,"input":self.input,
+    fn encode(&self) -> Value {
+        json!({"format":1,"turn":self.turn,"input":self.input,
             "route":self.route,"clean":self.clean,"publisher_parked":self.publisher_parked,
             "resumes":self.resumes,"crashes":self.crashes})
-            .to_string(),
-        ))
     }
 
-    pub(super) fn pending(&self) -> db::Result<db::PendingTurnInput> {
-        Ok(db::PendingTurnInput {
+    pub(super) fn pending(&self) -> db::PendingTurnInput {
+        db::PendingTurnInput {
             turn_id: self.turn.turn_id.clone(),
-            payload: self.encode()?,
-        })
+            payload: self.encode(),
+        }
     }
 
     fn read(row: &db::PendingTurn) -> Option<Self> {
-        let S::String(encoding) = &row.payload else {
-            return None;
-        };
-        let mut body: Value = serde_json::from_str(encoding).ok()?;
+        let mut body = row.payload.clone();
         if body["format"] != 1 {
             return None;
         }
@@ -94,10 +87,10 @@ pub(super) fn replay_step(run: &Run, step: &Step) -> db::Result<db::NewAggregate
     }
     Ok(db::NewAggregate {
         extension_id: OWNER.into(),
-        aggregate_key: S::String(step.position.to_string()),
-        kind: S::String(ITERATION.into()),
+        aggregate_key: json!(step.position.to_string()),
+        kind: json!(ITERATION),
         index_data: None,
-        content: Some(S::String(serde_json::to_string(&row)?)),
+        content: Some(row),
         scope: db::AggregateScope {
             session_soul_id: Some(run.session_id.clone()),
             session_turn_state_id: Some(run.run_id.clone()),
@@ -109,7 +102,7 @@ pub(super) fn replay_step(run: &Run, step: &Step) -> db::Result<db::NewAggregate
 pub(super) fn replay_filter(sid: &str, state: &str) -> db::AggregateFilter {
     db::AggregateFilter {
         extension_id: Some(OWNER.into()),
-        kind: Some(S::String(ITERATION.into())),
+        kind: Some(json!(ITERATION)),
         scope: db::AggregateScope {
             session_soul_id: Some(sid.into()),
             session_turn_state_id: Some(state.into()),
@@ -141,16 +134,16 @@ pub(super) fn park(db: &dyn db::Store, run: &Run, clean: bool) -> db::Result<boo
     checkpoint.clean = clean;
     checkpoint.publisher_parked = true;
     checkpoint.crashes = 0;
-    db.swap_parked_run(&row, &run.run_id, row.owner, &checkpoint.encode()?)
+    db.swap_parked_run(&row, &run.run_id, row.owner, &checkpoint.encode())
 }
 
 impl NativeStore {
     pub(crate) fn publisher_parked(&self, sid: String, tid: String) -> StoreFuture<'_, bool> {
         self.call(move |w| {
-            let Some(row) = w.db.parked_run(&tid)?.filter(|row| row.session_id == sid) else { return Ok(false); };
-            Ok(Checkpoint::read(&row).is_some_and(|checkpoint| checkpoint.publisher_parked)
-                || matches!(&row.payload, S::Map(entries) if entries.iter().any(|(key,value)|
-                    matches!(key,S::Keyword(None,name) if name == "publisher-parked?") && *value == S::Bool(true))))
+            let Some(row) = w.db.parked_run(&tid)?.filter(|row| row.session_id == sid) else {
+                return Ok(false);
+            };
+            Ok(Checkpoint::read(&row).is_some_and(|checkpoint| checkpoint.publisher_parked))
         })
     }
 
@@ -200,10 +193,10 @@ impl NativeStore {
             for item in
                 w.db.extension_aggregate_list(&replay_filter(sid, &initial.state_id))?
             {
-                let Some(S::String(body)) = item.content else {
+                let Some(body) = item.content else {
                     return Err(db::Error::Invalid("Missing model replay data."));
                 };
-                steps.push(serde_json::from_str::<Step>(&body)?);
+                steps.push(serde_json::from_value::<Step>(body)?);
             }
             steps.sort_unstable_by_key(|step| step.position);
             if steps.len() as i64 != initial.iteration_count {
@@ -216,7 +209,7 @@ impl NativeStore {
             checkpoint.crashes = checkpoint.crashes.saturating_add(1);
             if !w
                 .db
-                .swap_parked_run(&row, &initial.state_id, owner, &checkpoint.encode()?)?
+                .swap_parked_run(&row, &initial.state_id, owner, &checkpoint.encode())?
             {
                 return Ok(None);
             }

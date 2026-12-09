@@ -543,7 +543,7 @@ async fn a_jwt_bearer_grant_reads_its_assertion_and_signs_its_client() {
     );
     let signed = &fields["client_assertion"];
     let claims: Value = serde_json::from_slice(
-        &vis_codec::storage::base64_decode(
+        &vis_codec::base64::base64_decode(
             &signed
                 .split('.')
                 .nth(1)

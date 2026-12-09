@@ -4,7 +4,7 @@ use super::*;
 #[cfg(windows)]
 use crate::compat::libc;
 use serde_json::Value;
-use vis_codec::storage::base64_encode;
+use vis_codec::base64::base64_encode;
 
 const METADATA_BYTES: u64 = 4 * 1024 * 1024;
 

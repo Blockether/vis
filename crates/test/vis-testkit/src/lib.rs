@@ -246,7 +246,6 @@ mod tests {
 
     #[test]
     fn load_fixture_and_normalize_only_samples() {
-        assert_eq!(load_fixture("storage-codec")["version"], 1);
         assert!(load_fixture("sdk-legacy-v0.7.3.json").is_object());
         assert_eq!(
             normalize(&json!({

@@ -3,7 +3,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
 };
-use vis_codec::storage::base64_encode;
+use vis_codec::base64::base64_encode;
 
 const DATA: &str = "<script id=\"vis-transcript-data\" type=\"application/json\">null</script>";
 
@@ -289,8 +289,6 @@ mod tests {
 
     #[test]
     fn export_chunks_restore_raw_deflate_iterations_and_original_artifact_bytes() {
-        use vis_codec::storage::{StoredValue, parse_document};
-
         let steps = json!([{"id":"iteration","thinking":"One complete thought."}]);
         let source = json!({"turns":[{"iterations":steps,"attachments":[{"base64":"AQID"}]}],
             "attachments":{"iteration/0":{"media_type":"image/png","base64":"AQID"}}});
@@ -307,12 +305,7 @@ mod tests {
                 .split_once("</script>")
                 .unwrap()
                 .0;
-            let frame = json!({"version":1,"value":{"$vis":"bytes","value":chunk}});
-            let StoredValue::Bytes(bytes) = parse_document(frame.to_string().as_bytes()).unwrap()
-            else {
-                panic!("expected a chunk");
-            };
-            bytes
+            vis_codec::base64::base64_decode(chunk).expect("a base64 chunk")
         };
         let compressed = read(&doc["turns"][0]["iterations_chunk"]);
         let raw = miniz_oxide::inflate::decompress_to_vec(&compressed).unwrap();

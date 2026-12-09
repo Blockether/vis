@@ -81,7 +81,7 @@ pub struct ActivityRecord {
     pub sequence: i64,
     pub state: ActivityState,
     pub visible: bool,
-    pub row: StoredValue,
+    pub row: Value,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

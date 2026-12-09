@@ -2,50 +2,29 @@
 use super::too_large;
 use crate::ApiError;
 use serde_json::{Value, json};
-use vis_codec::storage::{self, StoredValue as S};
 
 fn invalid(reason: &str) -> ApiError {
     let text = format!("Invalid ATIF: {reason}");
     ApiError::new(400, "invalid-atif", text.clone()).public(text)
 }
 
-fn fields<const N: usize>(entries: [(&str, S); N]) -> S {
-    S::Map(pairs(entries))
+fn fields<const N: usize>(entries: [(&str, Value); N]) -> Value {
+    Value::Object(pairs(entries).into_iter().collect())
 }
 
-fn pairs<const N: usize>(entries: [(&str, S); N]) -> Vec<(S, S)> {
+fn pairs<const N: usize>(entries: [(&str, Value); N]) -> Vec<(String, Value)> {
     entries
         .into_iter()
-        .map(|(key, value)| (s(key), value))
+        .map(|(key, value)| (key.to_owned(), value))
         .collect()
 }
 
-fn s(text: impl Into<String>) -> S {
-    S::String(text.into())
+fn s(text: impl Into<String>) -> Value {
+    Value::String(text.into())
 }
 
-fn blob(value: S) -> Result<S, ApiError> {
-    storage::pack(&value)
-        .map(S::Bytes)
-        .map_err(|_| invalid("a saved record cannot be encoded."))
-}
-
-fn stored(value: Value) -> S {
-    match value {
-        Value::Null => S::Null,
-        Value::Bool(v) => S::Bool(v),
-        Value::String(v) => s(v),
-        Value::Number(v) => v.as_i64().map_or_else(
-            || S::F64(v.as_f64().unwrap_or_default().to_bits()),
-            S::Integer,
-        ),
-        Value::Array(values) => S::Vector(values.into_iter().map(stored).collect()),
-        Value::Object(map) => S::Map(
-            map.into_iter()
-                .map(|(key, value)| (s(key), stored(value)))
-                .collect(),
-        ),
-    }
+fn int(n: i64) -> Value {
+    json!(n)
 }
 
 fn objects<'a>(value: &'a Value, name: &str) -> Result<&'a [Value], ApiError> {
@@ -76,8 +55,8 @@ fn nonblank(value: &Value) -> Option<&str> {
     value.as_str().filter(|v| !v.trim().is_empty())
 }
 
-fn optional_text(value: &Value) -> S {
-    value.as_str().map_or(S::Null, s)
+fn optional_text(value: &Value) -> Value {
+    value.as_str().map_or(Value::Null, s)
 }
 
 // ATIF times are UTC instants. Invalid or absent times keep the session time.
@@ -191,8 +170,7 @@ fn tool_forms(step: &Value) -> Result<Vec<Value>, ApiError> {
     }).collect()
 }
 
-fn row(user: &Value, steps: &[&Value], now: i64, pos: usize) -> Result<S, ApiError> {
-    use S::Integer as I;
+fn row(user: &Value, steps: &[&Value], now: i64, pos: usize) -> Result<Value, ApiError> {
     let created = timestamp(&user["timestamp"]).unwrap_or(now);
     let mut finished = created;
     let mut iterations = Vec::new();
@@ -232,22 +210,22 @@ fn row(user: &Value, steps: &[&Value], now: i64, pos: usize) -> Result<S, ApiErr
             ),
             ("llm_actual_provider", optional_text(&extra["provider"])),
             ("llm_actual_model", optional_text(&step["model_name"])),
-            ("llm_thinking", blob(s(text(&step["reasoning_content"])))?),
-            ("llm_assistant_prose", blob(s(message.clone()))?),
+            ("llm_thinking", s(text(&step["reasoning_content"]))),
+            ("llm_assistant_prose", s(message.clone())),
             (
                 "tool_calls",
                 if forms.is_empty() {
-                    S::Null
+                    Value::Null
                 } else {
-                    blob(stored(Value::Array(forms)))?
+                    s(Value::Array(forms).to_string())
                 },
             ),
-            ("tool_call_count", I(form_count)),
-            ("tool_failure_count", I(failures as i64)),
-            ("code", blob(s(code))?),
-            ("created_at", I(time)),
-            ("finished_at", I(end)),
-            ("cost_usd", cost.map_or(S::Null, |v| S::F64(v.to_bits()))),
+            ("tool_call_count", int(form_count)),
+            ("tool_failure_count", int(failures as i64)),
+            ("code", s(code)),
+            ("created_at", int(time)),
+            ("finished_at", int(end)),
+            ("cost_usd", cost.map_or(Value::Null, |v| json!(v))),
         ]);
         let mut counts = [None; 6];
         for ((i, (field, key)), count) in TOKENS.iter().enumerate().zip(counts.iter_mut()) {
@@ -257,18 +235,21 @@ fn row(user: &Value, steps: &[&Value], now: i64, pos: usize) -> Result<S, ApiErr
                 metrics
             };
             *count = integer(&parent[key], key)?;
-            iteration.push((s(*field), count.map_or(S::Null, I)));
+            iteration.push(((*field).to_owned(), count.map_or(Value::Null, int)));
         }
         counts[5] = counts[0].map(|n| {
             n.saturating_sub(counts[1].unwrap_or_default())
                 .saturating_sub(counts[2].unwrap_or_default())
                 .max(0)
         });
-        iteration.push((s("input_regular_tokens"), counts[5].map_or(S::Null, I)));
+        iteration.push((
+            "input_regular_tokens".to_owned(),
+            counts[5].map_or(Value::Null, int),
+        ));
         for (total, count) in total.iter_mut().zip(counts) {
             *total = total.saturating_add(count.unwrap_or_default());
         }
-        iterations.push(S::Map(iteration));
+        iterations.push(Value::Object(iteration.into_iter().collect()));
         if extra["is_final"] == true {
             final_answer = Some(message.clone());
         }
@@ -287,36 +268,36 @@ fn row(user: &Value, steps: &[&Value], now: i64, pos: usize) -> Result<S, ApiErr
         (
             "soul",
             fields([
-                ("created_at", I(created)),
-                ("user_request", blob(s(text(&user["message"])))?),
+                ("created_at", int(created)),
+                ("user_request", s(text(&user["message"]))),
             ]),
         ),
         (
             "state",
             fields([
-                ("created_at", I(created)),
+                ("created_at", int(created)),
                 ("status", s("done")),
                 ("prior_outcome", s("complete")),
-                ("content_json", blob(s(content.to_string()))?),
-                ("iteration_count", I(iterations.len() as i64)),
-                ("duration_ms", I(finished.saturating_sub(created))),
-                ("total_cost_usd", S::F64(billed.to_bits())),
-                ("input_tokens", I(total[0])),
-                ("input_cache_read_tokens", I(total[1])),
-                ("input_cache_write_tokens", I(total[2])),
-                ("output_tokens", I(total[3])),
-                ("output_reasoning_tokens", I(total[4])),
-                ("input_regular_tokens", I(total[5])),
+                ("content_json", s(content.to_string())),
+                ("iteration_count", int(iterations.len() as i64)),
+                ("duration_ms", int(finished.saturating_sub(created))),
+                ("total_cost_usd", json!(billed)),
+                ("input_tokens", int(total[0])),
+                ("input_cache_read_tokens", int(total[1])),
+                ("input_cache_write_tokens", int(total[2])),
+                ("output_tokens", int(total[3])),
+                ("output_reasoning_tokens", int(total[4])),
+                ("input_regular_tokens", int(total[5])),
             ]),
         ),
-        ("iterations", S::Vector(iterations)),
-        ("attachments", S::Vector(vec![])),
+        ("iterations", Value::Array(iterations)),
+        ("attachments", Value::Array(vec![])),
     ]))
 }
 
 /// Decode a bounded ATIF JSON document into a snapshot tree for history-only restore.
 /// `now` is the fallback Unix timestamp in milliseconds, supplied by the host.
-pub fn decode_atif(bytes: &[u8], now: i64, limit: usize) -> Result<S, ApiError> {
+pub fn decode_atif(bytes: &[u8], now: i64, limit: usize) -> Result<Value, ApiError> {
     if bytes.len() > limit {
         return Err(too_large("The session snapshot exceeds the size limit"));
     }
@@ -370,23 +351,25 @@ pub fn decode_atif(bytes: &[u8], now: i64, limit: usize) -> Result<S, ApiError> 
         ("blobs", fields([])),
         (
             "sessions",
-            S::Vector(vec![fields([
+            Value::Array(vec![fields([
                 (
                     "soul",
                     fields([
                         ("id", s(source)),
                         ("channel", s("tui")),
-                        ("created_at", S::Integer(created)),
+                        ("created_at", int(created)),
                     ]),
                 ),
                 (
                     "state",
-                    fields([("title", s(title)), ("created_at", S::Integer(created))]),
+                    fields([("title", s(title)), ("created_at", int(created))]),
                 ),
-                ("turns", S::Vector(turns)),
+                ("turns", Value::Array(turns)),
                 (
                     "atif-model-name",
-                    document["agent"]["model_name"].as_str().map_or(S::Null, s),
+                    document["agent"]["model_name"]
+                        .as_str()
+                        .map_or(Value::Null, s),
                 ),
             ])]),
         ),

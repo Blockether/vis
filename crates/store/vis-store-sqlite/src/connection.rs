@@ -1,5 +1,4 @@
-use crate::{Error, Result, StoreVersion, now_ms, one, payload, rows};
-use rusqlite::functions::FunctionFlags;
+use crate::{Error, Result, StoreVersion, now_ms, one, rows};
 use rusqlite::{Connection, TransactionBehavior, config::DbConfig};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -9,10 +8,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
-use crate::schema::{roots_upgrade, schema, turn_stats_upgrade};
+use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
 /// The native store generation. Generation 30 keeps one session_root row per state, not a workspace.
-pub const GENERATION: i64 = 30;
+pub const GENERATION: i64 = 31;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
 static NEXT_POOL: AtomicU64 = AtomicU64::new(1);
@@ -99,18 +98,8 @@ struct Pool {
 pub struct SqliteStore(Option<Arc<Pool>>);
 
 impl SqliteStore {
-    /// A store specification is a directory, not the database filename. An upgrade
-    /// moves log rows to the `logs` folder beside the store directory.
+    /// A store specification is a directory, not the database filename.
     pub fn open(dir: impl AsRef<Path>) -> Result<Self> {
-        let logs = dir
-            .as_ref()
-            .parent()
-            .map_or_else(|| PathBuf::from("logs"), |home| home.join("logs"));
-        Self::open_with_logs(dir, &logs)
-    }
-
-    /// Open the store. An upgrade moves log rows to files under `logs`, never into the store.
-    pub fn open_with_logs(dir: impl AsRef<Path>, logs: &Path) -> Result<Self> {
         fs::create_dir_all(dir.as_ref())?;
         let dir = dir.as_ref().canonicalize()?;
         let file = dir.join("store.db");
@@ -127,9 +116,7 @@ impl SqliteStore {
             return Ok(Self(Some(pool)));
         }
         let mut writer = configure(Connection::open(&file)?)?;
-        if install(&mut writer, Some(logs))? {
-            reclaim(&writer)?;
-        }
+        install(&mut writer)?;
         writer.pragma_update(None, "journal_mode", "WAL")?;
         let mut readers = Vec::new();
         for _ in 0..2 {
@@ -151,7 +138,7 @@ impl SqliteStore {
     /// Each memory handle has its own database. Reads and writes share the gate.
     pub fn memory() -> Result<Self> {
         let mut writer = configure(Connection::open_in_memory()?)?;
-        install(&mut writer, None)?;
+        install(&mut writer)?;
         Ok(Self(Some(Arc::new(Pool {
             id: pool_id(),
             identity: None,
@@ -303,21 +290,6 @@ fn pool_id() -> u64 {
 }
 
 fn configure(connection: Connection) -> Result<Connection> {
-    connection.create_scalar_function(
-        "vis_text",
-        1,
-        FunctionFlags::SQLITE_DETERMINISTIC,
-        |ctx| {
-            let value: Option<Vec<u8>> = ctx.get(0)?;
-            value
-                .map(|bytes| {
-                    payload::text(&bytes)
-                        .map_err(|e| rusqlite::Error::UserFunctionError(Box::new(e)))
-                })
-                .transpose()
-                .map(Option::flatten)
-        },
-    )?;
     // Keep the fixed turn reads and writes in the same bounded cache.
     connection.set_prepared_statement_cache_capacity(64);
     // A max() or newest-row lookup on a bound key otherwise compiles again
@@ -334,85 +306,30 @@ fn empty(conn: &Connection) -> Result<bool> {
     Ok(conn.query_row(EMPTY, [], |row| row.get(0))?)
 }
 
-/// Install or upgrade the schema. True when an upgrade removed rows, so the file has free pages.
-fn install(conn: &mut Connection, logs: Option<&Path>) -> Result<bool> {
+/// Install the schema in an empty file. A store of another generation is refused.
+fn install(conn: &mut Connection) -> Result<()> {
     if empty(conn)? {
         conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
     }
-    let mut moved = false;
     transaction(conn, |tx| {
         if empty(tx)? {
             tx.execute_batch(&schema()?)?;
             tx.execute(GENERATION_WRITE, (GENERATION, now_ms()))?;
+            return Ok(());
+        }
+        let table = rows(tx, GENERATION_TABLE, [], |r| r.get::<_, i64>(0))?;
+        let stored = if table.is_empty() {
+            0
         } else {
-            let table = rows(tx, GENERATION_TABLE, [], |r| r.get::<_, i64>(0))?;
-            let stored = if table.is_empty() {
-                0
-            } else {
-                one(tx, GENERATION_READ, [], |r| r.get::<_, Option<i64>>(0))?
-                    .flatten()
-                    .unwrap_or(0)
-            };
-            if !(crate::sql::UPGRADES_FROM..=GENERATION).contains(&stored) {
-                return Err(SchemaError::mismatch(Some(stored)));
-            }
-            // Upgrade an older store in place, one generation after the other.
-            if stored == crate::sql::UPGRADES_FROM {
-                tx.execute_batch(&turn_stats_upgrade()?)?;
-            }
-            if stored <= crate::sql::ROUTING_LOG_FROM {
-                move_routing_log(tx, logs)?;
-                moved = true;
-            }
-            if stored <= crate::sql::ROOTS_FROM {
-                tx.execute_batch(&roots_upgrade()?)?;
-            }
-            // Release 1.0.0 saved child turns as leader turns of a finished task.
-            crate::agents::repair_child_turn_ids(tx)?;
+            one(tx, GENERATION_READ, [], |r| r.get::<_, Option<i64>>(0))?
+                .flatten()
+                .unwrap_or(0)
+        };
+        if stored != GENERATION {
+            return Err(SchemaError::mismatch(Some(stored)));
         }
         Ok(())
-    })?;
-    Ok(moved)
-}
-
-/// Generation 28 to 29: write the routing trace rows to log files, then drop their table.
-/// A failed file write stops the upgrade before the rows go.
-fn move_routing_log(tx: &Connection, logs: Option<&Path>) -> Result<()> {
-    let lines = rows(tx, crate::sql::ROUTING_LOG_ROWS, [], |r| {
-        let event: String = r.get("event_json")?;
-        Ok(vis_store::logs::RoutingLine {
-            at_ms: r.get("created_at")?,
-            session_id: r.get("session_id")?,
-            turn_id: r.get("turn_id")?,
-            iteration_id: r.get("iteration_id")?,
-            position: r.get("position")?,
-            event: serde_json::from_str(&event).unwrap_or(serde_json::Value::String(event)),
-        })
-    })?;
-    if !lines.is_empty() {
-        let root = logs.ok_or(Error::Invalid("The store upgrade needs a log folder."))?;
-        vis_store::logs::append_routing(root, &lines)?;
-    }
-    tx.execute_batch(crate::sql::ROUTING_LOG_DROP)?;
-    tx.execute(
-        "UPDATE vis_schema SET generation=?1,updated_at=?2 WHERE id=1",
-        (crate::sql::ROUTING_LOG_FROM + 1, now_ms()),
-    )?;
-    Ok(())
-}
-
-/// Give the pages of removed rows back to the file system, and keep later deletions cheap.
-fn reclaim(conn: &Connection) -> Result<()> {
-    let mode: i64 = conn.pragma_query_value(None, "auto_vacuum", |r| r.get(0))?;
-    if mode == 2 {
-        // Each step frees one page: step to the end.
-        let mut stmt = conn.prepare("PRAGMA incremental_vacuum")?;
-        let mut pages = stmt.query([])?;
-        while pages.next()?.is_some() {}
-    } else {
-        conn.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; VACUUM;")?;
-    }
-    Ok(())
+    })
 }
 
 #[cfg(test)]

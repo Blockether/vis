@@ -81,11 +81,6 @@ pub(super) fn insert(
                 fields.insert(key.into(), value.into());
             }
         }
-        let source_ref = vis_codec::storage::parse_document(
-            json!({"version":1,"value":source_ref})
-                .to_string()
-                .as_bytes(),
-        )?;
         let value = db::NewCouncilEntry {
             group_id: Some(entry.group_id),
             author_session_id: entry.author_session_id,

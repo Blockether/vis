@@ -59,7 +59,7 @@ fn stream_key(gw: &Gateway) -> Result<String, ApiError> {
     if !gw.ports().random.fill(&mut secret) {
         return Err(random_error());
     }
-    Ok(vis_codec::storage::base64_encode(&secret)
+    Ok(vis_codec::base64::base64_encode(&secret)
         .trim_end_matches('=')
         .replace('+', "-")
         .replace('/', "_"))

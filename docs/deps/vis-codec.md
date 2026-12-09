@@ -9,7 +9,7 @@
 
 ## Zstandard
 
-The compatibility test expands the older store frame in `tests/snapshots/storage-codec.visj` and checks its bytes and tags against `contract/fixtures/storage-codec.json` without the final LF. The `zstd` CLI can also recover the exact input from encoder output.
+The codec compresses the embedded assets and the session snapshot payload. The store keeps plain TEXT and JSON. The `zstd` CLI can recover the exact input from encoder output.
 
 `ruzstd` 0.9.1 omits the size in its header. The codec adds it without changing blocks or checksum. The decoder checks size and window limits before allocation, then length, checksum and frame end.
 

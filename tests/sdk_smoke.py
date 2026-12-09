@@ -28,7 +28,6 @@ def seed_offline_turn(db: Path, sid: str) -> str:
     turn = str(uuid.uuid4())
     now = int(time.time() * 1000)
     with sqlite3.connect(db / "store.db", timeout=5) as conn:
-        conn.create_function('vis_text', 1, lambda _: None, deterministic=True)
         state, = conn.execute('select id from session_state where session_soul_id=?', (sid,)).fetchone()
         conn.execute('insert into session_turn_soul (id, session_state_id, position, created_at) values (?, ?, 1, ?)', (turn, state, now))
         conn.execute("insert into session_turn_state (id, session_turn_soul_id, version, status, created_at) values (?, ?, 0, 'done', ?)", (str(uuid.uuid4()), turn, now))

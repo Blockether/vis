@@ -23,16 +23,11 @@ const SENT: &str = "sent-turn";
 const LAUNCHED: &str = "rust-launched-turn";
 
 fn receipt(turn: &Turn, kind: &str) -> db::Result<db::NewAggregate> {
-    use vis_codec::storage::{StoredValue as S, parse_document};
-    let content = parse_document(
-        json!({"version":1,"value":super::super::turns::live(turn)})
-            .to_string()
-            .as_bytes(),
-    )?;
+    let content = super::super::turns::live(turn);
     Ok(db::NewAggregate {
         extension_id: RECEIPT_OWNER.into(),
-        aggregate_key: S::String(turn.turn_id.clone()),
-        kind: S::String(kind.into()),
+        aggregate_key: json!(turn.turn_id),
+        kind: json!(kind),
         index_data: turn
             .presentation
             .idempotency_key
@@ -482,12 +477,7 @@ impl NativeStore {
                 .map(|t| {
                     Ok(db::PendingTurnInput {
                         turn_id: t.turn_id.clone(),
-                        payload: vis_codec::storage::parse_document(
-                            json!({"version":1,"value":{"turn":t,"input":t.input}})
-                                .to_string()
-                                .as_bytes(),
-                        )
-                        .map_err(|_| db::Error::Invalid("Cannot store queued turn."))?,
+                        payload: json!({"turn":t,"input":t.input}),
                     })
                 })
                 .collect::<db::Result<_>>()?;
@@ -499,19 +489,11 @@ impl NativeStore {
                 turns,
                 sent_receipts,
                 owner,
-                hold: paused
-                    .map(|hold| {
-                        vis_codec::storage::parse_document(
-                            json!({"version":1,"value":hold.store()})
-                                .to_string()
-                                .as_bytes(),
-                        )
-                    })
-                    .transpose()?,
+                hold: paused.map(|hold| hold.store()),
                 ..Default::default()
             };
             if let Some(checkpoint) = launch {
-                let pending = checkpoint.pending()?;
+                let pending = checkpoint.pending();
                 let turn = checkpoint.turn;
                 let mut row = receipt(&turn, LAUNCHED)?;
                 row.index_data.get_or_insert_with(|| json!({}))["owner_pid"] =
@@ -554,7 +536,6 @@ impl NativeStore {
         by_key: bool,
     ) -> StoreFuture<'_, Option<Value>> {
         self.call(move |w| {
-            use vis_codec::storage::{StoredValue as S, json_document};
             let mut filter = db::AggregateFilter {
                 extension_id: Some(RECEIPT_OWNER.into()),
                 scope: db::AggregateScope {
@@ -566,16 +547,16 @@ impl NativeStore {
             if by_key {
                 filter.index_data.insert("idempotency_key".into(), key);
             } else {
-                filter.aggregate_key = Some(S::String(key));
+                filter.aggregate_key = Some(json!(key));
             }
             for kind in [SENT, LAUNCHED] {
-                filter.kind = Some(S::String(kind.into()));
+                filter.kind = Some(json!(kind));
                 let Some(row) = w.db.extension_aggregate_get(&filter)? else {
                     continue;
                 };
-                let Some(content) = row.content else { continue };
-                let mut doc: Value = serde_json::from_str(&json_document(&content)?)?;
-                let mut turn = doc["value"].take();
+                let Some(mut turn) = row.content else {
+                    continue;
+                };
                 if kind == LAUNCHED {
                     let Some(id) = turn["turn_id"].as_str() else {
                         continue;
@@ -598,10 +579,9 @@ impl NativeStore {
 
     pub(crate) fn recover_turns(&self, include_this_process: bool) -> StoreFuture<'_, ()> {
         self.call(move |w| {
-            use vis_codec::storage::StoredValue as S;
             let active = w.db.extension_aggregate_list(&db::AggregateFilter {
                 extension_id: Some(RECEIPT_OWNER.into()),
-                kind: Some(S::String(LAUNCHED.into())),
+                kind: Some(json!(LAUNCHED)),
                 limit: Some(-1),
                 ..Default::default()
             })?;
@@ -635,22 +615,15 @@ impl NativeStore {
     pub(crate) fn load_queue(&self, sid: String) -> StoreFuture<'_, (Vec<Turn>, Option<Hold>)> {
         self.call(move |w| {
             let rows = w.db.list_pending_turns()?;
-            let paused = rows.holds.get(&sid).map(|hold| {
-                let value = vis_codec::storage::to_json(hold.clone()).unwrap_or_default();
-                Hold::stored(&value)
-            });
+            let paused = rows.holds.get(&sid).map(Hold::stored);
             let mut turns = Vec::new();
             for row in rows
                 .turns
                 .into_iter()
                 .filter(|row| row.session_id == sid && row.kind == db::PendingKind::Queued)
             {
-                let text = vis_codec::storage::json_document(&row.payload)
-                    .map_err(|_| db::Error::Invalid("Cannot read queued turn."))?;
-                let Ok(mut doc) = serde_json::from_str::<Value>(&text) else {
-                    continue;
-                };
-                let Some(data) = doc["value"].as_object_mut() else {
+                let mut doc = row.payload;
+                let Some(data) = doc.as_object_mut() else {
                     continue;
                 };
                 let Some((turn, input)) = data.remove("turn").zip(data.remove("input")) else {
@@ -946,41 +919,25 @@ fn state(
     op: vis_core::turns::State,
     sdk: bool,
 ) -> db::Result<Value> {
-    use vis_codec::storage::{StoredValue as S, json_document, parse_document};
     use vis_core::turns::State;
     let root = db::AggregateFilter {
         extension_id: Some(owner),
         exact_scope: !sdk,
-        kind: Some(S::String("py-state".into())),
+        kind: Some(json!("py-state")),
         limit: Some(-1),
         ..Default::default()
     };
     let by_key = |key: String| db::AggregateFilter {
-        aggregate_key: Some(S::String(key)),
+        aggregate_key: Some(json!(key)),
         ..root.clone()
     };
-    let decode = |row: db::Aggregate| -> db::Result<Value> {
-        row.content.map_or(Ok(Value::Null), |data| {
-            if !sdk {
-                return db::codec::aggregate_content_to_json(data);
-            }
-            let text = json_document(&data).map_err(|_| db::Error::Invalid("Invalid state."))?;
-            let doc: Value =
-                serde_json::from_str(&text).map_err(|_| db::Error::Invalid("Invalid state."))?;
-            Ok(doc.get("value").cloned().unwrap_or_default())
-        })
-    };
+    let decode = |row: db::Aggregate| -> db::Result<Value> { Ok(row.content.unwrap_or_default()) };
     let save = |key: String, value: Value| -> db::Result<()> {
-        let content = if sdk {
-            parse_document(json!({"version":1,"value":value}).to_string().as_bytes())
-                .map_err(|_| db::Error::Invalid("Invalid SDK state."))?
-        } else {
-            db::codec::aggregate_content_from_json(&value)
-        };
+        let content = value;
         worker.db.extension_aggregate_put(&db::NewAggregate {
             extension_id: root.extension_id.clone().unwrap_or_default(),
-            aggregate_key: S::String(key),
-            kind: S::String("py-state".into()),
+            aggregate_key: json!(key),
+            kind: json!("py-state"),
             index_data: None,
             content: Some(content),
             scope: Default::default(),

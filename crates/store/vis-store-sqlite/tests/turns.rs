@@ -226,12 +226,7 @@ fn host_council_source_names_the_committed_iteration() {
                 title: Some("Council fixture".into()),
                 idempotency_key: key.into(),
                 fingerprint: key.into(),
-                source_ref: Some(
-                    vis_codec::storage::parse_document(
-                        json!({"version":1,"value":source}).to_string().as_bytes(),
-                    )
-                    .unwrap(),
-                ),
+                source_ref: Some(source),
                 ..Default::default()
             },
             &[],

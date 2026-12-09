@@ -1,23 +1,20 @@
 //! Validate snapshot rows and assign fresh local identifiers before restore.
+use serde_json::{Value as S, json};
 use std::collections::BTreeMap;
-use vis_codec::storage::StoredValue as S;
 
 pub(crate) struct Invalid(pub(crate) &'static str);
 pub(crate) const INVALID: Invalid = Invalid("The session snapshot tree is damaged");
 const INCOMPLETE: Invalid = Invalid("An attachment payload is not readable");
 pub(crate) type Fields = BTreeMap<String, S>;
+/// A row to insert, and the attachment bytes of a `session_attachment` row.
+pub(crate) type Emit<'a, E> =
+    dyn FnMut(&'static str, Fields, Option<Vec<u8>>) -> Result<(), E> + 'a;
 
 pub(crate) fn fields(value: &S) -> Result<Fields, Invalid> {
-    let S::Map(pairs) = value else {
+    let S::Object(pairs) = value else {
         return Err(INVALID);
     };
-    pairs
-        .iter()
-        .map(|(key, value)| match key {
-            S::Keyword(None, key) | S::String(key) => Ok((key.clone(), value.clone())),
-            _ => Err(INVALID),
-        })
-        .collect()
+    Ok(pairs.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
 }
 
 pub(crate) fn value<'a>(row: &'a Fields, key: &str) -> &'a S {
@@ -33,7 +30,7 @@ pub(crate) fn text<'a>(row: &'a Fields, key: &str) -> Option<&'a str> {
 
 pub(crate) fn vector(value: &S) -> Result<&[S], Invalid> {
     match value {
-        S::Vector(rows) => Ok(rows),
+        S::Array(rows) => Ok(rows),
         _ => Err(INVALID),
     }
 }
@@ -54,11 +51,11 @@ fn settled(row: &mut Fields) {
 
 fn restore_turn<E: From<Invalid>>(
     id: &mut impl FnMut() -> Result<String, E>,
-    emit: &mut impl FnMut(&'static str, Fields) -> Result<(), E>,
+    emit: &mut Emit<'_, E>,
     session_state: &str,
     position: usize,
     turn: &S,
-    blobs: &Fields,
+    blobs: &BTreeMap<String, Vec<u8>>,
 ) -> Result<(), E> {
     let turn = fields(turn)?;
     let mut soul = fields(value(&turn, "soul"))?;
@@ -71,13 +68,13 @@ fn restore_turn<E: From<Invalid>>(
         &[
             ("id", s(&turn_id)),
             ("session_state_id", s(session_state)),
-            ("position", S::Integer(position as i64)),
+            ("position", json!(position)),
             ("council_entry_id", S::Null),
         ],
     );
-    emit("session_turn_soul", soul)?;
+    emit("session_turn_soul", soul, None)?;
     let mut iteration_ids = BTreeMap::new();
-    if !matches!(value(&turn, "state"), S::Null) {
+    if !value(&turn, "state").is_null() {
         let mut state = fields(value(&turn, "state"))?;
         let state_id = id()?;
         settled(&mut state);
@@ -86,11 +83,11 @@ fn restore_turn<E: From<Invalid>>(
             &[
                 ("id", s(&state_id)),
                 ("session_turn_soul_id", s(&turn_id)),
-                ("version", S::Integer(0)),
+                ("version", json!(0)),
                 ("forked_from_session_turn_state_id", S::Null),
             ],
         );
-        emit("session_turn_state", state)?;
+        emit("session_turn_state", state, None)?;
         for (index, row) in vector(value(&turn, "iterations"))?.iter().enumerate() {
             let mut row = fields(row)?;
             let original = text(&row, "id").ok_or(INVALID)?.to_string();
@@ -104,18 +101,18 @@ fn restore_turn<E: From<Invalid>>(
                 &[
                     ("id", s(&new)),
                     ("session_turn_state_id", s(&state_id)),
-                    ("position", S::Integer(index as i64 + 1)),
+                    ("position", json!(index + 1)),
                 ],
             );
-            emit("session_turn_iteration", row)?;
+            emit("session_turn_iteration", row, None)?;
         }
     }
     for old in vector(value(&turn, "attachments"))? {
         let mut row = fields(old)?;
-        let data = match text(&row, "bytes_sha256").and_then(|sha| blobs.get(sha)) {
-            Some(S::Bytes(data)) => data.clone(),
-            _ => return Err(INCOMPLETE.into()),
-        };
+        let data = text(&row, "bytes_sha256")
+            .and_then(|sha| blobs.get(sha))
+            .ok_or(INCOMPLETE)?
+            .clone();
         let iteration = text(&row, "session_turn_iteration_id")
             .map(|id| iteration_ids.get(id).map(|id| s(id)).ok_or(INVALID))
             .transpose()?
@@ -128,12 +125,12 @@ fn restore_turn<E: From<Invalid>>(
                 ("session_turn_iteration_id", iteration),
                 ("storage_uri", S::Null),
                 ("storage_codec", s("raw")),
-                ("size_bytes", S::Integer(data.len() as i64)),
-                ("bytes", S::Bytes(data)),
-                ("compaction_pending", S::Integer(0)),
+                ("size_bytes", json!(data.len())),
+                ("compaction_pending", json!(0)),
             ],
         );
-        emit("session_attachment", row)?;
+        row.remove("bytes");
+        emit("session_attachment", row, Some(data))?;
     }
     Ok(())
 }
@@ -142,7 +139,7 @@ pub(crate) struct Plan {
     entry: Fields,
     soul: Fields,
     state: Fields,
-    blobs: Fields,
+    blobs: BTreeMap<String, Vec<u8>>,
     pub(crate) original: String,
 }
 
@@ -159,7 +156,7 @@ impl Plan {
             ));
         };
         let entry = fields(session)?;
-        if !matches!(value(&entry, "parent-id"), S::Null) {
+        if !value(&entry, "parent-id").is_null() {
             return Err(INVALID);
         }
         let soul = fields(value(&entry, "soul"))?;
@@ -167,11 +164,14 @@ impl Plan {
         let original = text(&soul, "id")
             .filter(|id| text(&tree, "root-id") == Some(*id))
             .ok_or(INVALID)?;
-        let blobs = fields(value(&tree, "blobs"))?;
-        for (sha, data) in &blobs {
-            if !matches!(data,S::Bytes(data) if vis_codec::etag::sha256_hex(data) == *sha) {
-                return Err(INVALID);
-            }
+        let mut blobs = BTreeMap::new();
+        for (sha, data) in fields(value(&tree, "blobs"))? {
+            let data = data
+                .as_str()
+                .and_then(vis_codec::base64::base64_decode)
+                .filter(|data| vis_codec::etag::sha256_hex(data) == sha)
+                .ok_or(INVALID)?;
+            blobs.insert(sha, data);
         }
         if let Ok(histories) = fields(value(&entry, "histories"))
             && !histories.is_empty()
@@ -226,10 +226,10 @@ impl Plan {
         &self,
         state: &str,
         mut id: impl FnMut() -> Result<String, E>,
-        mut emit: impl FnMut(&'static str, Fields) -> Result<(), E>,
+        emit: &mut Emit<'_, E>,
     ) -> Result<(), E> {
         for (index, turn) in vector(value(&self.entry, "turns"))?.iter().enumerate() {
-            restore_turn(&mut id, &mut emit, state, index + 1, turn, &self.blobs)?;
+            restore_turn(&mut id, emit, state, index + 1, turn, &self.blobs)?;
         }
         Ok(())
     }

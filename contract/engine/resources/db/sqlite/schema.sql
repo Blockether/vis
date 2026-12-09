@@ -180,7 +180,7 @@ CREATE TABLE session_agent (
   files            TEXT CHECK (files IS NULL OR json_valid(files)),
   spawn_key        TEXT NOT NULL,
   spawn_fingerprint TEXT NOT NULL,
-  checkpoint       BLOB NOT NULL,
+  checkpoint       TEXT NOT NULL,
   created_at       INTEGER NOT NULL,
   -- council.resume: the turn count before the follow-up task, and when it started.
   resumed_turns    INTEGER NOT NULL DEFAULT 0 CHECK (resumed_turns >= 0),
@@ -333,7 +333,7 @@ CREATE TABLE session_state (
   version               INTEGER NOT NULL CHECK (version >= 0),
   llm_root_provider     TEXT,
   llm_root_model        TEXT,
-  prompt_cache_state    BLOB,  -- JSON: one latest exact provider-prefix checkpoint
+  prompt_cache_state    TEXT,  -- JSON: one latest exact provider-prefix checkpoint
   prompt_cache_expires_at INTEGER,
   created_at            INTEGER NOT NULL,
 
@@ -364,7 +364,7 @@ CREATE TABLE session_turn_soul (
   session_state_id       TEXT NOT NULL
                          REFERENCES session_state(id) ON DELETE CASCADE,
   position               INTEGER NOT NULL CHECK (position >= 1),
-  user_request           BLOB,
+  user_request           TEXT,
   request_kind           TEXT NOT NULL DEFAULT 'user'
                          CHECK (request_kind IN ('user', 'council')),
   council_entry_id       INTEGER REFERENCES council_entry(id),
@@ -457,7 +457,7 @@ CREATE TABLE session_turn_state (
   output_tokens                INTEGER NOT NULL DEFAULT 0 CHECK (output_tokens >= 0),
   output_reasoning_tokens      INTEGER NOT NULL DEFAULT 0 CHECK (output_reasoning_tokens >= 0),
   total_cost_usd               REAL NOT NULL DEFAULT 0 CHECK (total_cost_usd >= 0),
-  content_json                 BLOB,
+  content_json                 TEXT,
   -- Per-turn final outcome, derived at turn end.
   prior_outcome                TEXT
                                CHECK (prior_outcome IS NULL OR
@@ -465,11 +465,11 @@ CREATE TABLE session_turn_state (
 
   -- JSON-encoded CTX snapshot as of the END of this turn version. NULL while
   -- running; written by the (done ...) handler in the status-flip transaction.
-  ctx                          BLOB,
+  ctx                          TEXT,
 
   -- JSON-encoded STRUCTURED terminal error for a status='error' turn. NULL for
   -- a successful turn.
-  error                        BLOB,
+  error                        TEXT,
 
   created_at                   INTEGER NOT NULL,
 
@@ -513,20 +513,20 @@ CREATE TABLE session_turn_iteration (
                                     llm_full_duration_ms IS NULL OR llm_full_duration_ms >= 0
                                   ),
   -- Request-aligned context budget and text estimates; never prompt contents.
-  request_health                 BLOB,
-  council_input                  BLOB,
-  council_publications           BLOB,
+  request_health                 TEXT,
+  council_input                  TEXT,
+  council_publications           TEXT,
   -- Queued user messages delivered into this iteration (send now); text and
   -- attachment metadata only, never image bytes.
-  user_input                     BLOB,
-  llm_thinking                    BLOB,
+  user_input                     TEXT,
+  llm_thinking                    TEXT,
   -- Human-readable text for transcript search.
-  llm_assistant_prose             BLOB,
+  llm_assistant_prose             TEXT,
   -- Keep provider records separate from their display projection.
-  llm_assistant_raw               BLOB,
-  presentation_content           BLOB,
+  llm_assistant_raw               TEXT,
+  presentation_content           TEXT,
   presentation_status            TEXT CHECK (presentation_status IN ('repaired', 'failed')),
-  presentation_repair            BLOB,
+  presentation_repair            TEXT,
   is_llm_returned_empty_code         INTEGER NOT NULL DEFAULT 0
                                   CHECK (is_llm_returned_empty_code IN (0, 1)),
 
@@ -574,11 +574,11 @@ CREATE TABLE session_turn_iteration (
                                   ),
 
   -- The python_execution program this iteration executed.
-  code                            BLOB NOT NULL,
+  code                            TEXT NOT NULL,
 
   -- JSON-encoded vec of executed forms. Each form carries printed stdout or an
   -- error; NULL/empty on empty iterations.
-  tool_calls                      BLOB,
+  tool_calls                      TEXT,
   -- Counts from tool_calls, written with it. NULL on a row from an earlier Vis:
   -- a reader counts the BLOB and writes the counts back. No CHECK: an open adds
   -- these columns to an old store, and SQLite then tests a CHECK on every row
@@ -670,7 +670,7 @@ END;
 -- Each distinct root list of request health, stored once. Request health names it by digest.
 CREATE TABLE request_roots (
   digest TEXT PRIMARY KEY NOT NULL,
-  roots BLOB NOT NULL
+  roots TEXT NOT NULL
 );
 
 -- BEGIN TURN STATS
@@ -872,7 +872,7 @@ CREATE TABLE extension_aggregate (
   kind                        TEXT NOT NULL CHECK (trim(kind) <> ''),          -- JSON
 
   index_data                  TEXT,            -- JSON query and index fields
-  content                     BLOB,            -- JSON TEXT for py-state; binary for other kinds
+  content                     TEXT,            -- JSON TEXT for py-state; binary for other kinds
 
   session_soul_id        TEXT
                               REFERENCES session_soul(id) ON DELETE CASCADE,
@@ -1033,7 +1033,7 @@ CREATE TABLE session_attachment (
   -- reads them in the manifest, every player offers them under itself, and a
   -- resumed session re-renders both without transcribing anything again. NULL for
   -- every attachment that is not a recording, and for one nothing could read.
-  transcription             BLOB,
+  transcription             TEXT,
 
   -- TRANSCRIPTION_SEGMENTS: the same words, cut into the lines they were spoken in,
   -- as a JSON array of {start, end, text} with the seconds each line occupies. The
@@ -1041,7 +1041,7 @@ CREATE TABLE session_attachment (
   -- know which sentence is sounding right now, and a click on a sentence needs to
   -- know where to seek to. NULL for every attachment that is not a recording, and
   -- for one whose engine reported no times.
-  transcription_segments    BLOB,
+  transcription_segments    TEXT,
   storage_uri               TEXT,
 
   -- COMPACTION_PENDING: 1 while the stored payload waits for its lossless
@@ -1146,14 +1146,14 @@ CREATE VIEW transcript_request_text AS
 SELECT ts.rowid AS rowid,
        CASE ts.request_kind
          WHEN 'council' THEN
-           vis_text(ce.content) || COALESCE(char(10) || char(10) ||
+           ce.content || COALESCE(char(10) || char(10) ||
              (SELECT group_concat(content, char(10) || char(10))
-              FROM (SELECT vis_text(later.content) AS content
+              FROM (SELECT later.content AS content
                     FROM session_turn_council_entry tce
                     JOIN council_entry later ON later.id = tce.council_entry_id
                     WHERE tce.session_turn_soul_id = ts.id
                     ORDER BY tce.position)), '')
-         ELSE vis_text(ts.user_request)
+         ELSE ts.user_request
        END AS user_request
 FROM session_turn_soul ts
 LEFT JOIN council_entry ce ON ce.id = ts.council_entry_id;
@@ -1200,8 +1200,8 @@ END;
 -- Assistant iterations. Only HUMAN-READABLE reply text is indexed:
 -- `llm_assistant_prose` and `llm_thinking`.
 CREATE VIEW transcript_reply_text AS
-SELECT rowid, vis_text(llm_assistant_prose) AS llm_assistant_prose,
-       vis_text(llm_thinking) AS llm_thinking
+SELECT rowid, llm_assistant_prose AS llm_assistant_prose,
+       llm_thinking AS llm_thinking
 FROM session_turn_iteration;
 
 CREATE VIRTUAL TABLE transcript_reply_fts USING fts5(
@@ -1217,7 +1217,7 @@ CREATE TRIGGER trg_transcript_reply_fts_ai
 AFTER INSERT ON session_turn_iteration
 BEGIN
   INSERT INTO transcript_reply_fts(rowid, llm_assistant_prose, llm_thinking)
-  VALUES (new.rowid, vis_text(new.llm_assistant_prose), vis_text(new.llm_thinking));
+  VALUES (new.rowid, new.llm_assistant_prose, new.llm_thinking);
 END;
 
 CREATE TRIGGER trg_transcript_reply_fts_ad
@@ -1225,7 +1225,7 @@ AFTER DELETE ON session_turn_iteration
 BEGIN
   INSERT INTO transcript_reply_fts(transcript_reply_fts, rowid,
                                    llm_assistant_prose, llm_thinking)
-  VALUES ('delete', old.rowid, vis_text(old.llm_assistant_prose), vis_text(old.llm_thinking));
+  VALUES ('delete', old.rowid, old.llm_assistant_prose, old.llm_thinking);
 END;
 
 CREATE TRIGGER trg_transcript_reply_fts_au
@@ -1236,9 +1236,9 @@ WHEN old.rowid IS NOT new.rowid
 BEGIN
   INSERT INTO transcript_reply_fts(transcript_reply_fts, rowid,
                                    llm_assistant_prose, llm_thinking)
-  VALUES ('delete', old.rowid, vis_text(old.llm_assistant_prose), vis_text(old.llm_thinking));
+  VALUES ('delete', old.rowid, old.llm_assistant_prose, old.llm_thinking);
   INSERT INTO transcript_reply_fts(rowid, llm_assistant_prose, llm_thinking)
-  VALUES (new.rowid, vis_text(new.llm_assistant_prose), vis_text(new.llm_thinking));
+  VALUES (new.rowid, new.llm_assistant_prose, new.llm_thinking);
 END;
 
 -- Council is an append-only project log. Activation identities are process-local targets.
@@ -1248,12 +1248,12 @@ CREATE TABLE council_entry (
   author_sid TEXT NOT NULL,
   activation_id TEXT NOT NULL,
   source TEXT NOT NULL DEFAULT 'host' CHECK (source IN ('host', 'sdk')),
-  source_ref BLOB,
+  source_ref TEXT,
   thread_id INTEGER REFERENCES council_entry(id),
   reply_required INTEGER NOT NULL DEFAULT 0 CHECK (reply_required IN (0, 1)),
   reply_to INTEGER REFERENCES council_entry(id),
   title TEXT CHECK (title IS NULL OR length(CAST(title AS BLOB)) BETWEEN 1 AND 256),
-  content BLOB NOT NULL CHECK (length(CAST(vis_text(content) AS BLOB)) BETWEEN 1 AND 65536),
+  content TEXT NOT NULL CHECK (length(CAST(content AS BLOB)) BETWEEN 1 AND 65536),
   created_at INTEGER NOT NULL,
   idempotency_key TEXT NOT NULL,
   fingerprint TEXT NOT NULL,
@@ -1284,7 +1284,7 @@ CREATE TABLE host_task_intent (
   owner_started_at INTEGER,
   started INTEGER NOT NULL DEFAULT 0,
   ended INTEGER NOT NULL DEFAULT 0,
-  payload BLOB NOT NULL,
+  payload TEXT NOT NULL,
   PRIMARY KEY (session_id, task_id)
 );
 
@@ -1293,7 +1293,7 @@ CREATE TABLE activity_history (
   id TEXT PRIMARY KEY NOT NULL,
   session_soul_id TEXT NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
   revision INTEGER NOT NULL DEFAULT 0,
-  metadata BLOB NOT NULL,
+  metadata TEXT NOT NULL,
   owner_pid INTEGER,
   owner_started_at INTEGER
 );
@@ -1305,7 +1305,7 @@ CREATE TABLE activity_invocation (
   sequence INTEGER NOT NULL,
   state TEXT NOT NULL,
   visible INTEGER NOT NULL,
-  payload BLOB NOT NULL,
+  payload TEXT NOT NULL,
   PRIMARY KEY (history_id, id),
   UNIQUE (history_id, sequence)
 );
@@ -1396,7 +1396,7 @@ CREATE TABLE gateway_pending_turn (
   session_id TEXT NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
   kind TEXT NOT NULL CHECK (kind IN ('queued', 'parked')),
   position INTEGER NOT NULL,
-  payload BLOB NOT NULL,
+  payload TEXT NOT NULL,
   owner_pid INTEGER,
   owner_started_at INTEGER,
   updated_at INTEGER NOT NULL
@@ -1406,7 +1406,7 @@ CREATE INDEX idx_gateway_pending_turn_session ON gateway_pending_turn(session_id
 -- A held queue stays held after a restart: one row for each held session.
 CREATE TABLE gateway_queue_hold (
   session_id TEXT PRIMARY KEY NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
-  payload BLOB NOT NULL,
+  payload TEXT NOT NULL,
   updated_at INTEGER NOT NULL
 );
 

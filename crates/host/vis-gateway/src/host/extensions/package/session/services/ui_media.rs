@@ -2,7 +2,7 @@
 
 use super::contracts;
 use serde_json::{Value, json};
-use vis_codec::storage::{base64_decode, base64_encode};
+use vis_codec::base64::{base64_decode, base64_encode};
 
 const VIEW: &str = "view";
 const PICTURE: &str = "picture";

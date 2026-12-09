@@ -1,7 +1,6 @@
 //! Admission receipts use one aggregate scope.
 
 use super::{NativeStore, StoreFuture, Value, db, json};
-use vis_codec::storage::StoredValue as S;
 
 const EXTENSION: &str = "com.blockether.vis.internal.gateway.voice";
 const FIELDS: &[&str] = &[
@@ -22,23 +21,14 @@ fn scope(sid: String) -> db::AggregateScope {
     }
 }
 
-fn receipt(content: S) -> Option<Value> {
-    let S::Map(entries) = content else {
+fn receipt(content: Value) -> Option<Value> {
+    let Value::Object(entries) = content else {
         return None;
     };
     let data: serde_json::Map<String, Value> = entries
         .into_iter()
-        .filter_map(|(key, value)| {
-            let S::String(key) = key else { return None };
-            if !FIELDS.contains(&key.as_str()) {
-                return None;
-            }
-            let value = match value {
-                S::String(s) => s.into(),
-                S::Integer(n) => n.into(),
-                _ => return None,
-            };
-            Some((key, value))
+        .filter(|(key, value)| {
+            FIELDS.contains(&key.as_str()) && (value.is_string() || value.is_i64())
         })
         .collect();
     Some(Value::Object(data))
@@ -56,20 +46,16 @@ impl NativeStore {
             let entries = FIELDS
                 .iter()
                 .filter_map(|&key| {
-                    let value = match data.get(key)? {
-                        Value::String(text) => S::String(text.clone()),
-                        Value::Number(number) => S::Integer(number.as_i64()?),
-                        _ => return None,
-                    };
-                    Some((S::String(key.into()), value))
+                    let value = data.get(key).filter(|v| v.is_string() || v.is_i64())?;
+                    Some((key.to_owned(), value.clone()))
                 })
                 .collect();
             worker.db.extension_aggregate_put(&db::NewAggregate {
                 extension_id: EXTENSION.into(),
-                aggregate_key: S::Vector(vec![S::String(voice.into()), S::Integer(id)]),
-                kind: S::String("admission".into()),
+                aggregate_key: json!([voice, id]),
+                kind: json!("admission"),
                 index_data: Some(json!({"voice_session_id": voice})),
-                content: Some(S::Map(entries)),
+                content: Some(Value::Object(entries)),
                 scope: scope(sid),
             })?;
             Ok(())
@@ -86,7 +72,7 @@ impl NativeStore {
                 .db
                 .extension_aggregate_list(&db::AggregateFilter {
                     extension_id: Some(EXTENSION.into()),
-                    kind: Some(S::String("admission".into())),
+                    kind: Some(json!("admission")),
                     scope: scope(sid),
                     index_data: [("voice_session_id".into(), voice.clone())].into(),
                     limit: Some(1024),

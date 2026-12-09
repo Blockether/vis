@@ -96,13 +96,6 @@ impl From<serde_json::Error> for Error {
     }
 }
 
-impl From<vis_codec::storage::Error> for Error {
-    #[cold]
-    fn from(error: vis_codec::storage::Error) -> Self {
-        Self::Codec(Box::new(error))
-    }
-}
-
 impl From<vis_codec::wire::Error> for Error {
     #[cold]
     fn from(error: vis_codec::wire::Error) -> Self {

@@ -1,9 +1,6 @@
 use serde_json::{Value, json};
-use vis_codec::{attachment, compression, etag, sse, storage, wire};
+use vis_codec::{attachment, etag, sse, wire};
 use wire::{EngineValue as E, Key};
-
-const STORE_JSON: &str = include_str!("../../../../contract/fixtures/storage-codec.json");
-const STORED_FRAME: &[u8] = include_bytes!("snapshots/storage-codec.visj");
 
 fn map(entries: Vec<(Key, E)>) -> E {
     E::Map(entries)
@@ -140,92 +137,6 @@ fn etags_hash_the_exact_bytes() {
         etag::weak_etag_bytes(br#""a\/b""#)
     );
     assert_eq!(etag::weak_file_etag(42, 900), "W/\"42-900\"");
-}
-
-#[test]
-fn stored_visj1_and_exact_typed_document() {
-    let json = STORE_JSON.trim_end();
-    assert_eq!(
-        storage::decode_document(STORED_FRAME, json.len()).unwrap(),
-        json.as_bytes()
-    );
-    let document = storage::unpack(STORED_FRAME, json.len()).unwrap();
-    let S::Metadata(meta) = &document else {
-        panic!("expected metadata");
-    };
-    assert_eq!(
-        meta.0,
-        S::Map(vec![(
-            S::Keyword(None, "schema".into()),
-            S::String("codec-fixture".into())
-        )])
-    );
-    let encoded = storage::json_document(&document).unwrap();
-    assert_eq!(encoded, json);
-    let new_frame = storage::pack(&document).unwrap();
-    assert!(storage::framed(&new_frame));
-    assert_eq!(storage::unpack(&new_frame, json.len()).unwrap(), document);
-    assert!(matches!(
-        storage::unpack(STORED_FRAME, json.len() - 1),
-        Err(storage::Error::Zstandard(
-            compression::Error::TooLarge { .. }
-        ))
-    ));
-    let parsed = wire::parse_json(&encoded).unwrap();
-    assert_eq!(
-        parsed["value"]["value"][1]["value"]["object"]["context"]["literal-key"],
-        json!([null, true, i64::MIN, i64::MAX])
-    );
-}
-
-use storage::StoredValue as S;
-
-#[test]
-fn storage_keeps_an_out_of_range_number_from_model_json() {
-    // A model or tool can write `1e400`. It must not stop the gateway.
-    let value: Value = serde_json::from_str(r#"{"a":1e400,"b":-1e999}"#).unwrap();
-    let S::Map(entries) = storage::from_json(&value, false) else {
-        panic!("map");
-    };
-    assert_eq!(entries[0].1, S::F64(f64::INFINITY.to_bits()));
-    assert_eq!(entries[1].1, S::F64(f64::NEG_INFINITY.to_bits()));
-}
-
-#[test]
-fn storage_escapes_literal_tag_and_preserves_float_bits() {
-    let unusual_keyword = S::Keyword(None, "has/slash".into());
-    let entries = S::Map(vec![
-        (unusual_keyword.clone(), S::Integer(1)),
-        (S::String("$vis".into()), S::F64(0x7ff8_0000_0000_0042)),
-    ]);
-    let json = storage::json_document(&entries).unwrap();
-    assert_eq!(
-        json,
-        r#"{"version":1,"value":{"$vis":"entries","value":[["$vis",{"$vis":"f64","value":"7ff8000000000042"}],[{"$vis":"keyword","value":[null,"has\/slash"]},1]]}}"#
-    );
-    assert_eq!(
-        storage::json_document(&storage::parse_document(json.as_bytes()).unwrap()).unwrap(),
-        json
-    );
-    assert_eq!(storage::vis_text(None, 100).unwrap(), None);
-    for (value, expected) in [
-        (S::Null, None),
-        (S::String("λ /".into()), Some("λ /".into())),
-    ] {
-        assert_eq!(
-            storage::vis_text(Some(&storage::pack(&value).unwrap()), 100).unwrap(),
-            expected
-        );
-    }
-    assert!(storage::vis_text(Some(&storage::pack(&S::Integer(1)).unwrap()), 100).is_err());
-    assert!(matches!(
-        storage::parse_document(br#"{"version":2,"value":1}"#),
-        Err(storage::Error::InvalidDocument)
-    ));
-    assert!(matches!(
-        storage::parse_document(br#"{"version":1,"value":{"$vis":"other","value":1}}"#),
-        Err(storage::Error::InvalidTag(_))
-    ));
 }
 
 #[test]

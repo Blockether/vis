@@ -1,0 +1,52 @@
+{
+  "entry": {
+    "at-ms": 1000,
+    "completed-turn": {
+      "assistant-message": {
+        "content": "Accepted.",
+        "role": "assistant"
+      },
+      "stable-message-count": 1,
+      "summaries": null,
+      "turn-position": 1
+    },
+    "input-tokens": 140,
+    "messages": [
+      {
+        "content": "Shared rules.",
+        "role": "system"
+      },
+      {
+        "content": [
+          {
+            "svar/cache": true,
+            "svar/cache-ttl": "1h",
+            "text": "Turn one.",
+            "type": "text"
+          }
+        ],
+        "role": "user"
+      }
+    ],
+    "prompt-cache-context": {
+      "fixed-prefix-weight": 500,
+      "id": "pcctx-v1-c84fad032d50305c897ee6ad694f5ece387cfea7a2f538130a6b90348fb7f4be"
+    },
+    "weights": [
+      41,
+      89
+    ]
+  },
+  "route": [
+    "anthropic",
+    "mock-cache-model"
+  ],
+  "standing-ctx": {
+    "baseline": {
+      "workspace": {
+        "root": "/fixture"
+      }
+    },
+    "block": "<context>exact</context>"
+  }
+}

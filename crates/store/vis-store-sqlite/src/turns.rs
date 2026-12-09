@@ -2,7 +2,7 @@ pub(crate) use crate::sql::CHAIN;
 use crate::sql::{self, ORDER, TURN_JOIN};
 use crate::types::*;
 use crate::{
-    Error, Result, SqliteStore, blob_json, new_id, now_ms, one, payload, rows,
+    Error, Result, SqliteStore, json_col, new_id, now_ms, one, payload, rows,
     sessions::latest_state,
 };
 use rusqlite::{Connection, Row, params};
@@ -60,7 +60,7 @@ fn turn_row(r: &Row<'_>) -> rusqlite::Result<Turn> {
         output_reasoning_tokens: r.get("output_reasoning_tokens")?,
         total_cost: r.get("total_cost_usd")?,
         content,
-        error: blob_json(r, "error")?,
+        error: json_col(r, "error")?,
         council: None,
         provider: r.get("llm_root_provider")?,
         model: r.get("llm_root_model")?,
@@ -77,7 +77,7 @@ fn council(db: &Connection, turn: &mut Turn) -> Result<()> {
 }
 
 pub(crate) fn read_council(db: &Connection, id: &str) -> Result<Option<CouncilTurn>> {
-    let mut entries=rows(db,"SELECT e.id,coalesce(e.thread_id,e.id),vis_text(e.content),e.title,e.author_sid,e.source,e.reply_required FROM
+    let mut entries=rows(db,"SELECT e.id,coalesce(e.thread_id,e.id),e.content,e.title,e.author_sid,e.source,e.reply_required FROM
         (SELECT council_entry_id,1 AS position FROM session_turn_soul WHERE id=?1 UNION ALL SELECT council_entry_id,position FROM session_turn_council_entry WHERE session_turn_soul_id=?1) q
         JOIN council_entry e ON e.id=q.council_entry_id ORDER BY q.position",[id],|r| Ok(CouncilTurn {entry_id:r.get(0)?,thread_id:r.get(1)?,content:r.get(2)?,title:r.get(3)?,author_session_id:r.get(4)?,source:r.get(5)?,reply_required:r.get(6)?,entries:None}))?;
     if let Some(first) = entries.first().cloned() {
@@ -146,9 +146,7 @@ pub(crate) fn require_idle(db: &Connection, session: &str) -> Result<()> {
 }
 
 pub(crate) fn create_on(db: &Connection, input: &NewTurn, now: i64) -> Result<String> {
-    let user_request = payload::pack(&Value::String(
-        input.user_request.clone().unwrap_or_default(),
-    ))?;
+    let user_request = input.user_request.clone().unwrap_or_default();
     let id = input.id.clone().map_or_else(|| new_id(db), Ok)?;
     let parent = latest_state(db, &input.session_id)?.ok_or(Error::Invalid("session-not-found"))?;
     let state = new_id(db)?;
@@ -217,14 +215,7 @@ impl SqliteStore {
         finish: &FinishTurn,
         after: &mut dyn FnMut(&Connection) -> Result<()>,
     ) -> vis_store::Result<bool> {
-        let content = finish
-            .content
-            .as_ref()
-            .map(|value| serde_json::to_string(value).map(Value::String))
-            .transpose()?
-            .as_ref()
-            .map(payload::pack)
-            .transpose()?;
+        let content = finish.content.as_ref().map(payload::pack).transpose()?;
         let error = finish.error.as_ref().map(payload::pack).transpose()?;
         let t = finish.tokens.clone().unwrap_or_default();
         let cost = finish.cost.as_ref();
@@ -232,9 +223,9 @@ impl SqliteStore {
             let Some(state)=latest_turn(db,id)? else{return Ok(false)};
             if expected.is_some_and(|expected| expected != state) {return Ok(false);}
             let ctx=finish.ctx.as_ref().map(|value| {
-                let current=one(db,"SELECT ctx FROM session_turn_state WHERE id=?1",[&state],|r|blob_json(r,"ctx"))?.flatten();
+                let current=one(db,"SELECT ctx FROM session_turn_state WHERE id=?1",[&state],|r|json_col(r,"ctx"))?.flatten();
                 let merged=preserve_fold(current.as_ref(),value);
-                payload::pack_string_keys(&merged)
+                payload::pack(&merged)
             }).transpose()?;
             let updated=crate::execute_cached(db, "UPDATE session_turn_state SET status=?2,iteration_count=coalesce(?3,iteration_count),duration_ms=coalesce(?4,duration_ms),
                 input_tokens=CASE WHEN ?5 THEN ?6 ELSE input_tokens END,input_regular_tokens=CASE WHEN ?5 THEN ?7 ELSE input_regular_tokens END,
@@ -525,7 +516,7 @@ impl TurnStore for SqliteStore {
                 WHERE ts.id=({LATEST_TURN}) AND ts.id=?2 AND ts.status='running'"
                 ),
                 params![turn, state],
-                |r| Ok((r.get::<_, String>(0)?, blob_json(r, "ctx")?)),
+                |r| Ok((r.get::<_, String>(0)?, json_col(r, "ctx")?)),
             )?;
             let Some((sid, saved)) = saved else {
                 return Ok(false);
@@ -545,7 +536,7 @@ impl TurnStore for SqliteStore {
                     merged.insert(key.clone(), value.clone());
                 }
             }
-            let blob = payload::pack_string_keys(&Value::Object(merged))?;
+            let blob = payload::pack(&Value::Object(merged))?;
             Ok(db.execute(
                 "UPDATE session_turn_state SET ctx=?2 WHERE id=?1",
                 params![state, blob],
@@ -555,9 +546,9 @@ impl TurnStore for SqliteStore {
 
     fn turn_checkpoint_ctx(&self, turn: &str, state: &str, ctx: &Value) -> vis_store::Result<bool> {
         self.write(|db| {
-            let saved=one(db,&format!("SELECT ctx FROM session_turn_state WHERE id=({LATEST_TURN}) AND id=?2 AND status='running'"),params![turn,state],|r|blob_json(r,"ctx"))?;
+            let saved=one(db,&format!("SELECT ctx FROM session_turn_state WHERE id=({LATEST_TURN}) AND id=?2 AND status='running'"),params![turn,state],|r|json_col(r,"ctx"))?;
             if !matches!(saved,Some(ref old) if fold_revision(ctx)>old.as_ref().map_or(0,fold_revision)) {return Ok(false);}
-            let blob=payload::pack_string_keys(ctx)?;
+            let blob=payload::pack(ctx)?;
             Ok(db.execute("UPDATE session_turn_state SET ctx=?2 WHERE id=?1",params![state,blob])?!=0)
         })
     }

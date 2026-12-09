@@ -1,5 +1,5 @@
 use crate::types::*;
-use crate::{Error, Result, SqliteStore, blob_json, one, payload, rows};
+use crate::{Error, Result, SqliteStore, json_col, one, payload, rows};
 use rusqlite::params;
 use serde_json::Value;
 
@@ -65,7 +65,7 @@ impl SqliteStore {
                         owner_started_at: r.get("owner_started_at")?,
                         started: r.get("started")?,
                         ended: r.get("ended")?,
-                        payload: blob_json(r, "payload")?.unwrap_or(Value::Null),
+                        payload: json_col(r, "payload")?.unwrap_or(Value::Null),
                     })
                 },
             )

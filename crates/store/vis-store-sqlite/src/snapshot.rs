@@ -1,17 +1,17 @@
-//! Raw generation-27 rows in the VISJ1 snapshot tree. Remap local keys on restore.
+//! Raw store rows as a JSON snapshot tree. Remap local keys on restore.
 use crate::types::*;
 use crate::{
     Error, Result, SqliteStore, new_id, now_ms, one, rows, sessions::latest_state,
     turns::latest_turn,
 };
 use rusqlite::{Connection, params_from_iter, types::Value as Sql};
+use serde_json::{Map, Value as S, json};
 use std::collections::BTreeMap;
-use vis_codec::storage::StoredValue as S;
 
 const INVALID: Error = Error::Invalid("The session snapshot tree is damaged");
 const INCOMPLETE: Error = Error::Invalid("An attachment payload is not readable");
 
-use crate::snapshot_plan::{Fields, Invalid, Plan, s, set, text, value};
+use crate::snapshot_plan::{Fields, Invalid, Plan, s, set, text};
 
 impl From<Invalid> for Error {
     fn from(Invalid(reason): Invalid) -> Self {
@@ -20,11 +20,11 @@ impl From<Invalid> for Error {
 }
 
 fn map(entries: impl IntoIterator<Item = (impl Into<String>, S)>) -> S {
-    S::Map(
+    S::Object(
         entries
             .into_iter()
-            .map(|(key, value)| (S::Keyword(None, key.into()), value))
-            .collect(),
+            .map(|(key, value)| (key.into(), value))
+            .collect::<Map<_, _>>(),
     )
 }
 
@@ -40,10 +40,10 @@ fn row_map(db: &Connection, sql: &str, id: &str) -> Result<Vec<Fields>> {
             .map(|(i, col)| {
                 let val = match row.get::<_, Sql>(i)? {
                     Sql::Null => S::Null,
-                    Sql::Integer(n) => S::Integer(n),
-                    Sql::Real(n) => S::F64(n.to_bits()),
+                    Sql::Integer(n) => json!(n),
+                    Sql::Real(n) => json!(n),
                     Sql::Text(s) => S::String(s),
-                    Sql::Blob(b) => S::Bytes(b),
+                    Sql::Blob(b) => S::String(vis_codec::base64::base64_encode(&b)),
                 };
                 Ok((col.clone(), val))
             })
@@ -57,16 +57,15 @@ fn one_row(db: &Connection, sql: &str, id: &str) -> Result<Fields> {
 }
 
 fn raw_attachment(mut row: Fields, blobs: &mut BTreeMap<String, S>, limit: usize) -> Result<S> {
-    let raw = match value(&row, "bytes") {
-        S::Bytes(data) => Some(data.as_slice()),
-        _ => None,
-    };
-    let raw = vis_codec::attachment::unpack(raw, text(&row, "storage_codec"), limit)
+    let raw = text(&row, "bytes").and_then(vis_codec::base64::base64_decode);
+    let raw = vis_codec::attachment::unpack(raw.as_deref(), text(&row, "storage_codec"), limit)
         .map_err(|_| INCOMPLETE)?
         .ok_or(INCOMPLETE)?
         .into_owned();
     let sha = vis_codec::etag::sha256_hex(&raw);
-    blobs.entry(sha.clone()).or_insert(S::Bytes(raw));
+    blobs
+        .entry(sha.clone())
+        .or_insert_with(|| S::String(vis_codec::base64::base64_encode(&raw)));
     row.insert("bytes_sha256".into(), S::String(sha));
     row.insert("bytes".into(), S::Null);
     row.insert("storage_uri".into(), S::Null);
@@ -79,21 +78,29 @@ fn sql_value(value: S) -> Result<Sql> {
         S::Null => Sql::Null,
         S::Bool(v) => Sql::Integer(i64::from(v)),
         S::String(v) => Sql::Text(v),
-        S::Integer(v) => Sql::Integer(v),
-        S::F64(v) => Sql::Real(f64::from_bits(v)),
-        S::I8(v) => Sql::Integer(v.into()),
-        S::I16(v) => Sql::Integer(v.into()),
-        S::I32(v) => Sql::Integer(v.into()),
-        S::Bytes(v) => Sql::Blob(v),
-        _ => return Err(INVALID),
+        S::Number(n) => match n.as_i64() {
+            Some(v) => Sql::Integer(v),
+            None => Sql::Real(n.as_f64().ok_or(INVALID)?),
+        },
+        S::Array(_) | S::Object(_) => return Err(INVALID),
     })
 }
 
-fn insert(db: &Connection, table: &'static str, mut row: Fields) -> Result<()> {
+fn insert(
+    db: &Connection,
+    table: &'static str,
+    mut row: Fields,
+    bytes: Option<Vec<u8>>,
+) -> Result<()> {
     // SQL identifiers come only from the actual schema, never from the file.
     let statement = db.prepare_cached(&format!("SELECT * FROM {table} LIMIT 0"))?;
     let mut columns = Vec::new();
     let mut values = Vec::new();
+    if let Some(bytes) = bytes {
+        columns.push("bytes");
+        values.push(Sql::Blob(bytes));
+        row.remove("bytes");
+    }
     for key in statement.column_names() {
         if let Some(val) = row.remove(key) {
             columns.push(key);
@@ -111,11 +118,7 @@ fn insert(db: &Connection, table: &'static str, mut row: Fields) -> Result<()> {
 }
 
 impl SqliteStore {
-    pub(crate) fn snapshot_tree(
-        &self,
-        sid: &str,
-        limit: usize,
-    ) -> vis_store::Result<Option<vis_codec::storage::StoredValue>> {
+    pub(crate) fn snapshot_tree(&self, sid: &str, limit: usize) -> vis_store::Result<Option<S>> {
         self.read(|db| {
             let Some(state_id) = latest_state(db, sid)? else { return Ok(None) };
             let unsupported = one(db,"SELECT 1 FROM session_agent WHERE leader_id=?1 OR session_id=?1 LIMIT 1",[sid],|r| r.get::<_,i64>(0))?.is_some();
@@ -142,20 +145,20 @@ impl SqliteStore {
                 } else { (S::Null, Vec::new()) };
                 let attachments = row_map(db,"SELECT * FROM session_attachment WHERE session_turn_soul_id=?1 ORDER BY position,id",&id)?
                     .into_iter().map(|row| raw_attachment(row,&mut blobs,limit)).collect::<Result<Vec<_>>>()?;
-                turns.push(map([("soul",map(soul)),("state",state),("iterations", S::Vector(iterations)),("attachments",S::Vector(attachments)),("council-later-entry-ids",S::Vector(vec![]))]));
+                turns.push(map([("soul",map(soul)),("state",state),("iterations", S::Array(iterations)),("attachments",S::Array(attachments)),("council-later-entry-ids",S::Array(vec![]))]));
             }
             let session = map([("soul",map(soul)),("state",map(state)),("parent-id",S::Null),
-                ("settings",S::Vector(settings.into_iter().map(map).collect())),("agent",S::Null),
-                ("turns",S::Vector(turns)),("histories",map([] as [(&str,S);0]))]);
-            Ok(Some(map([("root-id",S::String(sid.into())),("sessions",S::Vector(vec![session])),
-                ("council",map([("entries",S::Vector(vec![])),("pings",S::Vector(vec![]))])),
-                ("blobs", S::Map(blobs.into_iter().map(|(hash,data)| (S::String(hash),data)).collect()))])))
+                ("settings",S::Array(settings.into_iter().map(map).collect())),("agent",S::Null),
+                ("turns",S::Array(turns)),("histories",map([] as [(&str,S);0]))]);
+            Ok(Some(map([("root-id",S::String(sid.into())),("sessions",S::Array(vec![session])),
+                ("council",map([("entries",S::Array(vec![])),("pings",S::Array(vec![]))])),
+                ("blobs", map(blobs))])))
         })
     }
 
     pub(crate) fn restore_snapshot(
         &self,
-        tree: &vis_codec::storage::StoredValue,
+        tree: &S,
         input: &RestoreSnapshot,
     ) -> vis_store::Result<(String, bool)> {
         let plan = Plan::read(tree).map_err(Error::from)?;
@@ -179,17 +182,17 @@ impl SqliteStore {
             let group = input.group_id.as_ref().and_then(|id| db.query_row("SELECT project_id FROM session_group WHERE id=?1",[id],|r| r.get::<_,String>(0)).ok().map(|project| (id,project)));
             let position = group.as_ref().map(|(_,project)| db.query_row("SELECT coalesce(max(project_position)+1,0) FROM session_soul WHERE project_id=?1",[project],|r|r.get::<_,i64>(0))).transpose()?.unwrap_or_default();
             let mut target_soul = plan.soul();
-            set(&mut target_soul,&[("id",s(&sid)),("claimed_at",S::Integer(now)),("owner_id",s("local")),("imported_from",s(&imported.to_string()))]);
-            if let Some((id,project)) = group { set(&mut target_soul,&[("group_id",s(id)),("project_id",s(&project)),("project_position",S::Integer(position))]); }
-            insert(db,"session_soul",target_soul)?;
+            set(&mut target_soul,&[("id",s(&sid)),("claimed_at",json!(now)),("owner_id",s("local")),("imported_from",s(&imported.to_string()))]);
+            if let Some((id,project)) = group { set(&mut target_soul,&[("group_id",s(id)),("project_id",s(&project)),("project_position",json!(position))]); }
+            insert(db,"session_soul",target_soul,None)?;
             let root_id = crate::roots::insert_root(db, &input.root)?;
             let mut target_state = plan.state();
             if input.is_atif {
                 target_state.entry("llm_root_model".into()).or_insert_with(|| s(""));
             }
-            set(&mut target_state,&[("id",s(&state_id)),("session_soul_id",s(&sid)),("root_id",s(&root_id)),("version",S::Integer(0))]);
-            insert(db,"session_state",target_state)?;
-            plan.turns(&state_id, || new_id(db), |table, row| insert(db, table, row))?;
+            set(&mut target_state,&[("id",s(&state_id)),("session_soul_id",s(&sid)),("root_id",s(&root_id)),("version",json!(0))]);
+            insert(db,"session_state",target_state,None)?;
+            plan.turns(&state_id, || new_id(db), &mut |table, row, bytes| insert(db, table, row, bytes))?;
             // Restored history does not set permissions or imported executable settings.
             Ok((sid,true))
         })

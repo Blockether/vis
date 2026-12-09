@@ -5,8 +5,8 @@ use std::{
     task::{Context, Poll, Waker},
 };
 use vis_codec::{
+    base64::{base64_decode, base64_encode},
     etag::sha256_hex,
-    storage::{base64_decode, base64_encode},
 };
 use vis_guest::native::transfer;
 use vis_guest::runtime::{self, Capabilities, Operation, RuntimeFuture, RuntimeWorker, StateChunk};

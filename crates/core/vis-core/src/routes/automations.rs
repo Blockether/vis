@@ -124,7 +124,7 @@ fn handle<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
                         "Cannot allocate a secret",
                     ));
                 }
-                let secret = format!("whsec_{}", vis_codec::storage::base64_encode(&bytes));
+                let secret = format!("whsec_{}", vis_codec::base64::base64_encode(&bytes));
                 match kind {
                     "webhook" => row.webhook_secret = Some(secret.clone()),
                     "callback" => row.callback_secret = Some(secret.clone()),

@@ -1,10 +1,9 @@
 use crate::sql;
 use crate::types::*;
-use crate::{Error, Result, SqliteStore, blob_json, blob_text, one, rows};
+use crate::{Error, Result, SqliteStore, blob_text, json_col, one, rows};
 use rusqlite::{Connection, Row, params, params_from_iter, types::Value as Sql};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use vis_codec::storage::{StoredValue, pack};
 
 fn entry(r: &Row<'_>) -> rusqlite::Result<CouncilEntry> {
     let id = r.get("id")?;
@@ -16,7 +15,7 @@ fn entry(r: &Row<'_>) -> rusqlite::Result<CouncilEntry> {
         content: blob_text(r, "content")?.unwrap_or_default(),
         created_at: r.get("created_at")?,
         source: r.get("source")?,
-        source_ref: blob_json(r, "source_ref")?,
+        source_ref: json_col(r, "source_ref")?,
         ping: vec![],
         replies: None,
         title: r.get("title")?,
@@ -136,8 +135,12 @@ impl CouncilStore for SqliteStore {
         recipients: &[CouncilRecipient],
         mut infer: Option<&mut dyn FnMut(&str) -> CouncilRecipient>,
     ) -> vis_store::Result<CouncilReplay> {
-        let content = pack(&StoredValue::String(e.content.clone()))?;
-        let source_ref = e.source_ref.as_ref().map(pack).transpose()?;
+        let content = e.content.clone();
+        let source_ref = e
+            .source_ref
+            .as_ref()
+            .map(crate::payload::pack)
+            .transpose()?;
         self.write(|db| {
             if let Some(hit) = replay(db, &e.author_session_id, &e.idempotency_key)? {
                 return Ok(hit);
@@ -273,7 +276,7 @@ impl CouncilStore for SqliteStore {
         after: i64,
         limit: i64,
     ) -> vis_store::Result<Vec<CouncilPending>> {
-        self.read(|db|rows(db,"SELECT e.id,coalesce(e.thread_id,e.id),e.group_id,e.author_sid,e.created_at,e.source,e.source_ref,e.reply_required,e.reply_to,substr(vis_text(e.content),1,1025),length(CAST(vis_text(e.content) AS BLOB)) FROM council_ping p JOIN council_entry e ON e.id=p.entry_id WHERE p.recipient_sid=?1 AND p.group_id=?2 AND ((e.reply_to IS NULL AND p.activation_id=?3 AND p.entry_id>?4) OR (e.reply_to IS NOT NULL AND p.state='pending')) ORDER BY p.entry_id LIMIT ?5",params![sid,gid,activation,after,limit],|r|Ok(CouncilPending{entry_id:r.get(0)?,thread_id:r.get(1)?,group_id:r.get(2)?,author_session_id:r.get(3)?,created_at:r.get(4)?,source:r.get(5)?,source_ref:blob_json(r,"source_ref")?,reply_required:r.get(7)?,reply_to:r.get(8)?,content:r.get(9)?,content_bytes:r.get(10)?})))
+        self.read(|db|rows(db,"SELECT e.id,coalesce(e.thread_id,e.id),e.group_id,e.author_sid,e.created_at,e.source,e.source_ref,e.reply_required,e.reply_to,substr(e.content,1,1025),length(CAST(e.content AS BLOB)) FROM council_ping p JOIN council_entry e ON e.id=p.entry_id WHERE p.recipient_sid=?1 AND p.group_id=?2 AND ((e.reply_to IS NULL AND p.activation_id=?3 AND p.entry_id>?4) OR (e.reply_to IS NOT NULL AND p.state='pending')) ORDER BY p.entry_id LIMIT ?5",params![sid,gid,activation,after,limit],|r|Ok(CouncilPending{entry_id:r.get(0)?,thread_id:r.get(1)?,group_id:r.get(2)?,author_session_id:r.get(3)?,created_at:r.get(4)?,source:r.get(5)?,source_ref:json_col(r,"source_ref")?,reply_required:r.get(7)?,reply_to:r.get(8)?,content:r.get(9)?,content_bytes:r.get(10)?})))
     }
 
     /// Read only the obligations already delivered to this active session.

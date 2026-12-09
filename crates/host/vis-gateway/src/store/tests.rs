@@ -1379,7 +1379,6 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
     assert_eq!(context["session_vc"], json!({"kind":"none"}));
     let (turn, iid) = store
         .call(move |w| {
-            use vis_codec::storage::StoredValue as S;
             let history = "00000000-0000-4000-8000-000000000033";
             w.db.activity_apply(
                 &sid,
@@ -1391,17 +1390,12 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
                     owner: db::ActivityOwner::default(),
                 },
                 &mut |_| {
-                    Ok(S::Map(
-                        [
-                            ("operation", "cat"),
-                            ("presenter", "observation"),
-                            ("classification", "observation"),
-                            ("summary", "A visible receipt"),
-                        ]
-                        .into_iter()
-                        .map(|(k, v)| (S::Keyword(None, k.into()), S::String(v.into())))
-                        .collect(),
-                    ))
+                    Ok(json!({
+                        "operation": "cat",
+                        "presenter": "observation",
+                        "classification": "observation",
+                        "summary": "A visible receipt",
+                    }))
                 },
             )?;
             let image = |filename: &str, audience: &str| db::NewAttachment {
@@ -1927,7 +1921,6 @@ toggles: {council: true}
 #[tokio::test]
 async fn activity_pages_are_scoped_and_export_never_mixes_revisions() {
     use std::future::poll_fn;
-    use vis_codec::storage::StoredValue as S;
 
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
@@ -1972,19 +1965,13 @@ async fn activity_pages_are_scoped_and_export_never_mixes_revisions() {
                     owner: db::ActivityOwner::default(),
                 },
                 &mut |_| {
-                    let fields = [
-                        ("operation", "cat"),
-                        ("presenter", "observation"),
-                        ("classification", "observation"),
-                        ("summary", text),
-                        ("private", "hidden-adapter-field"),
-                    ];
-                    Ok(S::Map(
-                        fields
-                            .into_iter()
-                            .map(|(k, v)| (S::Keyword(None, k.into()), S::String(v.into())))
-                            .collect(),
-                    ))
+                    Ok(json!({
+                        "operation": "cat",
+                        "presenter": "observation",
+                        "classification": "observation",
+                        "summary": text,
+                        "private": "hidden-adapter-field",
+                    }))
                 },
             )
         })

@@ -1,6 +1,6 @@
 use crate::types::*;
 use crate::{
-    Result, SqliteStore, blob_json, blob_text, column_error, json_col, new_id, one, payload, rows,
+    Result, SqliteStore, blob_text, column_error, json_col, new_id, one, payload, rows,
     turns::CHAIN,
 };
 use base64::{
@@ -50,7 +50,7 @@ fn info(row: &Row<'_>) -> rusqlite::Result<AttachmentInfo> {
         version: row.get("version")?,
         audience: row.get("audience")?,
         transcription,
-        transcription_segments: blob_json(row, "transcription_segments")?,
+        transcription_segments: json_col(row, "transcription_segments")?,
         storage_uri: row.get("storage_uri")?,
         size: row.get("size_bytes")?,
         queued_turn_id: row.get("queued_turn_id")?,
@@ -157,8 +157,7 @@ fn insert(
         .transcription
         .as_deref()
         .filter(|s| !s.is_empty())
-        .map(|s| payload::pack(&s.into()))
-        .transpose()?;
+        .map(str::to_owned);
     let segments = input
         .transcription_segments
         .as_ref()

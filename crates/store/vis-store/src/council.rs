@@ -6,7 +6,7 @@ pub struct NewCouncilEntry {
     pub author_session_id: String,
     pub activation_id: String,
     pub source: String,
-    pub source_ref: Option<StoredValue>,
+    pub source_ref: Option<Value>,
     pub thread_id: Option<i64>,
     pub reply_required: bool,
     pub reply_to: Option<i64>,

@@ -33,7 +33,7 @@ use tokio::{
     task::{JoinHandle, JoinSet},
     time::timeout,
 };
-use vis_codec::storage::base64_encode;
+use vis_codec::base64::base64_encode;
 use vis_core::ports::Random;
 use vis_policy::Network;
 

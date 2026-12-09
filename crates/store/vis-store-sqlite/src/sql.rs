@@ -1,22 +1,7 @@
 //! SQL statements of the SQLite store.
 
-/// The generation of the vendored `schema.sql`.
-pub(crate) const GENERATION: i64 = 30;
-/// The oldest generation that the store upgrades in place, like Vis.
-pub(crate) const UPGRADES_FROM: i64 = 27;
-/// Generation 28 kept the routing trace in `llm_routing_event`. Generation 29 moves it to log files.
-pub(crate) const ROUTING_LOG_FROM: i64 = 28;
-/// Generation 29 kept a workspace row per state. Generation 30 keeps a session_root row.
-pub(crate) const ROOTS_FROM: i64 = 29;
-pub(crate) const ROUTING_LOG_ROWS: &str = "SELECT e.session_turn_iteration_id AS iteration_id,e.position,e.event_json,e.created_at,
-    coalesce(ts.session_turn_soul_id,'') AS turn_id,coalesce(ss.session_soul_id,'unknown') AS session_id
-    FROM llm_routing_event e
-    LEFT JOIN session_turn_iteration i ON i.id=e.session_turn_iteration_id
-    LEFT JOIN session_turn_state ts ON ts.id=i.session_turn_state_id
-    LEFT JOIN session_turn_soul so ON so.id=ts.session_turn_soul_id
-    LEFT JOIN session_state ss ON ss.id=so.session_state_id
-    ORDER BY e.created_at,e.session_turn_iteration_id,e.position";
-pub(crate) const ROUTING_LOG_DROP: &str = "DROP TABLE llm_routing_event;";
+/// The generation of the vendored `schema.sql`. Each new generation needs a new store file.
+pub(crate) const GENERATION: i64 = 31;
 pub const CHAIN: &str = "WITH RECURSIVE chain(id,parent_state_id,depth) AS (
     SELECT id,parent_state_id,0 FROM session_state WHERE id=(SELECT id FROM session_state WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1)
     UNION ALL SELECT s.id,s.parent_state_id,c.depth+1 FROM chain c JOIN session_state s ON s.id=c.parent_state_id)";
@@ -164,8 +149,8 @@ pub const AGENT_ADD: &str = "INSERT INTO session_agent(session_id,parent_id,lead
     VALUES(?1,?2,?2,?3,?4,?5,?6,?7,1,?8,?9,?10,?11,?12,?13,?14,?15,?16,
     coalesce((SELECT max(ordinal)+1 FROM session_agent WHERE parent_id=?2),1),?17)";
 pub const AGENT_TIMELINE: &str = "SELECT q.id AS turn_id,q.created_at,t.id AS state_id FROM session_soul s JOIN session_state st ON st.session_soul_id=s.id JOIN session_turn_soul q ON q.session_state_id=st.id JOIN session_turn_state t ON t.id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1) WHERE s.id=?1 AND q.created_at>=?2 ORDER BY q.position,q.created_at";
-pub const AGENT_TIMELINE_STEPS: &str = "SELECT i.created_at,i.finished_at,vis_text(i.llm_assistant_prose) AS note,i.council_publications FROM session_turn_iteration i WHERE i.session_turn_state_id=?1 ORDER BY i.position";
-pub const AGENT_ANSWER: &str = "SELECT vis_text(t.content_json) AS answer FROM session_state st JOIN session_turn_soul q ON q.session_state_id=st.id JOIN session_turn_state t ON t.session_turn_soul_id=q.id WHERE st.session_soul_id=?1 AND q.position>?2 ORDER BY st.version DESC,q.position DESC,t.version DESC LIMIT 1";
+pub const AGENT_TIMELINE_STEPS: &str = "SELECT i.created_at,i.finished_at,i.llm_assistant_prose AS note,i.council_publications FROM session_turn_iteration i WHERE i.session_turn_state_id=?1 ORDER BY i.position";
+pub const AGENT_ANSWER: &str = "SELECT t.content_json AS answer FROM session_state st JOIN session_turn_soul q ON q.session_state_id=st.id JOIN session_turn_state t ON t.session_turn_soul_id=q.id WHERE st.session_soul_id=?1 AND q.position>?2 ORDER BY st.version DESC,q.position DESC,t.version DESC LIMIT 1";
 
 pub const AGENT_SPAWN_KEY: &str = "SELECT * FROM session_agent WHERE parent_id=?1 AND spawn_key=?2";
 

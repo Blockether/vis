@@ -1,5 +1,5 @@
+use serde_json::Value;
 use serde_json::json;
-use vis_codec::storage::StoredValue;
 use vis_store::*;
 use vis_store_sqlite::SqliteStore;
 
@@ -23,7 +23,7 @@ fn queue_replace_keeps_parked_rows_and_does_not_restore_claimed_turn() {
         .unwrap();
     let turn = |id: &str| PendingTurnInput {
         turn_id: id.into(),
-        payload: StoredValue::Keyword(None, "step".into()),
+        payload: json!("step"),
     };
     let owner = PendingOwner {
         owner_pid: Some(21),
@@ -35,14 +35,14 @@ fn queue_replace_keeps_parked_rows_and_does_not_restore_claimed_turn() {
         &QueueUpdate {
             turns: vec![turn(&claimed), turn("later")],
             owner,
-            hold: Some(StoredValue::Bool(true)),
+            hold: Some(Value::Bool(true)),
             claimed_turn_id: Some(claimed),
             ..Default::default()
         },
     )
     .unwrap();
     let pending = db.list_pending_turns().unwrap();
-    assert_eq!(pending.holds[&sid], StoredValue::Bool(true));
+    assert_eq!(pending.holds[&sid], Value::Bool(true));
     assert_eq!(pending.turns.len(), 2);
     assert_eq!(pending.turns[1].turn_id, "later");
     assert_eq!(pending.turns[1].position, 0);
@@ -100,7 +100,7 @@ fn a_run_claim_rolls_back_with_the_queue_and_fences_old_writers() {
     let before = QueueUpdate {
         turns: vec![PendingTurnInput {
             turn_id: "first".into(),
-            payload: StoredValue::Bool(true),
+            payload: Value::Bool(true),
         }],
         ..Default::default()
     };
@@ -108,8 +108,8 @@ fn a_run_claim_rolls_back_with_the_queue_and_fences_old_writers() {
     let bad = QueueUpdate {
         sent_receipts: vec![NewAggregate {
             extension_id: String::new(),
-            aggregate_key: StoredValue::Null,
-            kind: StoredValue::Null,
+            aggregate_key: Value::Null,
+            kind: Value::Null,
             index_data: None,
             content: None,
             scope: AggregateScope::default(),
@@ -160,7 +160,7 @@ fn a_run_claim_and_checkpoint_fail_together_and_owner_transfer_is_fenced() {
     };
     let checkpoint = |id: &str| PendingTurnInput {
         turn_id: id.into(),
-        payload: StoredValue::Bool(false),
+        payload: Value::Bool(false),
     };
     let owner = |pid| PendingOwner {
         owner_pid: Some(pid),
@@ -184,24 +184,19 @@ fn a_run_claim_and_checkpoint_fail_together_and_owner_transfer_is_fenced() {
             .unwrap()
     );
     assert!(
-        db.swap_parked_run(&old, &run.state_id, owner(2), &StoredValue::Bool(true))
+        db.swap_parked_run(&old, &run.state_id, owner(2), &Value::Bool(true))
             .unwrap()
     );
     assert!(
-        !db.swap_parked_run(&old, &run.state_id, owner(3), &StoredValue::Bool(false))
+        !db.swap_parked_run(&old, &run.state_id, owner(3), &Value::Bool(false))
             .unwrap()
     );
     let latest = db.parked_run("running").unwrap().unwrap();
     assert_eq!(latest.owner, owner(2));
-    assert_eq!(latest.payload, StoredValue::Bool(true));
+    assert_eq!(latest.payload, Value::Bool(true));
     assert!(
-        !db.swap_parked_run(
-            &latest,
-            "stale-attempt",
-            owner(3),
-            &StoredValue::Bool(false)
-        )
-        .unwrap()
+        !db.swap_parked_run(&latest, "stale-attempt", owner(3), &Value::Bool(false))
+            .unwrap()
     );
 }
 
@@ -223,7 +218,7 @@ fn a_finished_run_clears_its_checkpoint_and_replay_rows() {
     };
     let checkpoint = PendingTurnInput {
         turn_id: "done".into(),
-        payload: StoredValue::Bool(false),
+        payload: Value::Bool(false),
     };
     let run = db
         .claim_recoverable_turn(&turn, &queue, None, Some(&checkpoint))
@@ -239,8 +234,8 @@ fn a_finished_run_clears_its_checkpoint_and_replay_rows() {
     };
     db.extension_aggregate_create(&NewAggregate {
         extension_id: "replay".into(),
-        aggregate_key: StoredValue::String("step".into()),
-        kind: StoredValue::String("step".into()),
+        aggregate_key: json!("step"),
+        kind: json!("step"),
         index_data: None,
         content: None,
         scope: replay.scope.clone(),

@@ -229,7 +229,7 @@ fn select(db: &dyn db::Store, candidates: Vec<Candidate>) -> db::Result<ImageRep
             Some("image replay budget")
         } else if let Some(bytes) = db.attachment_bytes(&info.id)? {
             if vis_tools::native::file_image(&bytes) == Some(info.media_type.as_str()) {
-                let base64 = vis_codec::storage::base64_encode(&bytes);
+                let base64 = vis_codec::base64::base64_encode(&bytes);
                 used = used.saturating_add(base64.len());
                 count = count.saturating_add(1);
                 replay.parts.push(
@@ -452,10 +452,10 @@ mod tests {
     #[test]
     fn base64_budget_bounds_payload_and_keeps_the_newest_valid_image() {
         let (db, run) = setup();
-        let mut bytes = vis_codec::storage::base64_decode(PNG).unwrap();
+        let mut bytes = vis_codec::base64::base64_decode(PNG).unwrap();
         bytes.resize(4 * 1024 * 1024, 0);
         let large = |name| db::NewAttachment {
-            base64: Some(vis_codec::storage::base64_encode(&bytes)),
+            base64: Some(vis_codec::base64::base64_encode(&bytes)),
             ..image(name)
         };
         append(&db, &run, vec![large("old")]);

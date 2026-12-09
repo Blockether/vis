@@ -4,7 +4,7 @@ use hyper::{Method, Request, Version, body::Incoming};
 use ring::digest::{SHA1_FOR_LEGACY_USE_ONLY, digest};
 use std::io;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use vis_codec::storage::{base64_decode, base64_encode};
+use vis_codec::base64::{base64_decode, base64_encode};
 
 const MAX_FRAME: usize = 8192;
 

@@ -9,7 +9,7 @@ use std::{
     path::Path,
     time::Duration,
 };
-use vis_codec::storage::{base64_decode, base64_encode};
+use vis_codec::base64::{base64_decode, base64_encode};
 use vis_core::devices::{Alert, Verdict};
 use vis_model::native::NativeHttp;
 use vis_providers::ports::{Headers, HttpRequest, Method, PortError};

@@ -668,7 +668,7 @@ fn a_restart_keeps_the_queued_times_and_the_pause_marker() {
 }
 
 #[test]
-fn a_queued_turn_that_cannot_be_saved_is_refused() {
+fn a_queued_turn_keeps_numbers_above_i64() {
     run(async {
         let home = Home::new();
         let script = Rc::new(Script::default());
@@ -686,19 +686,14 @@ fn a_queued_turn_that_cannot_be_saved_is_refused() {
         let sid = h.session(Some("Queue")).await;
         h.submit(&sid, json!({"request":"work"})).await;
         h.until(async || script.calls.borrow().len() == 1).await;
-        let (status_code, refused) = h
+        let (status_code, queued) = h
             .call(
                 "POST",
                 &format!("/v1/sessions/{sid}/turns"),
                 json!({"request":"later","turn_features":{"n":18_446_744_073_709_551_615_u64}}),
             )
             .await;
-        assert_eq!(status_code, 503, "{refused}");
-        assert_eq!(
-            refused["error"],
-            json!({"type":"queue-unavailable",
-                "message":"Vis could not save the queued turn. Try again."})
-        );
+        assert_eq!(status_code, 202, "{queued}");
         let (_, list) = h
             .call(
                 "GET",
@@ -706,7 +701,7 @@ fn a_queued_turn_that_cannot_be_saved_is_refused() {
                 Value::Null,
             )
             .await;
-        assert_eq!(list["turns"], json!([]), "{list}");
+        assert_eq!(list["turns"][0]["request"], "later", "{list}");
         script.release.notify_one();
         h.stop().await;
     });

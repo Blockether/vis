@@ -1,14 +1,14 @@
 use crate::types::*;
 use crate::{NewAggregate, Result, SqliteStore, aggregates, now_ms, one, payload, rows};
 use rusqlite::{Connection, Row, params};
-use vis_codec::storage::{self, StoredValue};
+use serde_json::Value;
 
 struct Stored {
     turn_id: String,
     session_id: String,
     kind: PendingKind,
     position: i64,
-    blob: Vec<u8>,
+    blob: String,
     owner: PendingOwner,
 }
 fn pending(r: &Row<'_>) -> rusqlite::Result<Stored> {
@@ -34,7 +34,7 @@ fn decode(row: Stored) -> Result<PendingTurn> {
         session_id: row.session_id,
         kind: row.kind,
         position: row.position,
-        payload: payload::unpack(&row.blob)?,
+        payload: payload::json(&row.blob)?,
         owner: row.owner,
     })
 }
@@ -49,7 +49,7 @@ fn put(
 ) -> Result<()> {
     crate::execute_cached(db, "INSERT INTO gateway_pending_turn(turn_id,session_id,kind,position,payload,owner_pid,owner_started_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
         ON CONFLICT(turn_id) DO UPDATE SET session_id=excluded.session_id,kind=excluded.kind,position=excluded.position,payload=excluded.payload,owner_pid=excluded.owner_pid,owner_started_at=excluded.owner_started_at,updated_at=excluded.updated_at",
-        params![turn.turn_id,sid,if kind==PendingKind::Parked{"parked"}else{"queued"},position,storage::pack(&turn.payload)?,owner.owner_pid,owner.owner_started_at,at])?;
+        params![turn.turn_id,sid,if kind==PendingKind::Parked{"parked"}else{"queued"},position,payload::pack(&turn.payload)?,owner.owner_pid,owner.owner_started_at,at])?;
     Ok(())
 }
 fn replace_on(db: &Connection, sid: &str, queue: &QueueUpdate, at: i64) -> Result<()> {
@@ -89,12 +89,12 @@ fn replace_on(db: &Connection, sid: &str, queue: &QueueUpdate, at: i64) -> Resul
     if let Some(hold) = queue
         .hold
         .as_ref()
-        .filter(|v| !matches!(v, StoredValue::Null | StoredValue::Bool(false)))
+        .filter(|v| !matches!(v, Value::Null | Value::Bool(false)))
     {
         crate::execute_cached(
             db,
             "INSERT INTO gateway_queue_hold(session_id,payload,updated_at) VALUES(?1,?2,?3) ON CONFLICT(session_id) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at",
-            params![sid, storage::pack(hold)?, at],
+            params![sid, payload::pack(hold)?, at],
         )?;
     } else {
         crate::execute_cached(
@@ -215,13 +215,13 @@ impl QueueStore for SqliteStore {
         row: &PendingTurn,
         state: &str,
         owner: PendingOwner,
-        payload: &StoredValue,
+        payload: &Value,
     ) -> vis_store::Result<bool> {
         self.write(|db| Ok(db.execute("UPDATE gateway_pending_turn SET payload=?5,owner_pid=?6,owner_started_at=?7,updated_at=?8
             WHERE turn_id=?1 AND session_id=?2 AND kind='parked' AND owner_pid IS ?3 AND owner_started_at IS ?4
             AND EXISTS(SELECT 1 FROM session_turn_state WHERE session_turn_soul_id=?1 AND status='running' AND id=?9
                 AND version=(SELECT max(version) FROM session_turn_state WHERE session_turn_soul_id=?1))",
-            params![row.turn_id,row.session_id,row.owner.owner_pid,row.owner.owner_started_at,storage::pack(payload)?,owner.owner_pid,owner.owner_started_at,now_ms(),state])? == 1))
+            params![row.turn_id,row.session_id,row.owner.owner_pid,row.owner.owner_started_at,payload::pack(payload)?,owner.owner_pid,owner.owner_started_at,now_ms(),state])? == 1))
     }
 
     /// Interrupt the latest run left by a dead gateway and hold its queue.
@@ -258,7 +258,7 @@ impl QueueStore for SqliteStore {
     fn list_pending_turns(&self) -> vis_store::Result<PendingTurns> {
         self.read(|db|{
             let turns=rows(db,"SELECT turn_id,session_id,kind,position,payload,owner_pid,owner_started_at FROM gateway_pending_turn ORDER BY session_id,kind,position",[],pending)?.into_iter().map(decode).collect::<Result<_>>()?;
-            let holds=rows(db,"SELECT session_id,payload FROM gateway_queue_hold",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Vec<u8>>(1)?)))?.into_iter().map(|(id,v)|Ok((id,payload::unpack(&v)?))).collect::<Result<_>>()?;
+            let holds=rows(db,"SELECT session_id,payload FROM gateway_queue_hold",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.into_iter().map(|(id,v)|Ok((id,payload::json(&v)?))).collect::<Result<_>>()?;
             Ok(PendingTurns{turns,holds})
         })
     }

@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 use tokio::time::{Instant, sleep_until, timeout};
-use vis_codec::storage::base64_encode;
+use vis_codec::base64::base64_encode;
 use vis_core::{Gateway, events::ByteStream, ports::LocalBoxFuture};
 use vis_guest::{CallId, HostResult};
 
@@ -382,7 +382,7 @@ impl Streams {
 mod tests {
     use super::*;
     use std::collections::VecDeque;
-    use vis_codec::storage::base64_decode;
+    use vis_codec::base64::base64_decode;
     use vis_guest::runtime::{Capabilities, GATEWAY_STREAM, Operation, Reply, Request};
 
     fn bytes(data: &Value) -> Vec<u8> {

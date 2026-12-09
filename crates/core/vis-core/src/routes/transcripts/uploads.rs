@@ -1,7 +1,7 @@
 use super::*;
 use crate::contract_data::{MAX_AUDIO_BYTES, MAX_FILE_BYTES, MAX_FILES, MAX_VIDEO_BYTES};
 use std::{cell::RefCell, collections::VecDeque};
-use vis_codec::storage::base64_encode;
+use vis_codec::base64::base64_encode;
 
 const TTL_MS: u64 = 10 * 60 * 1000;
 const COUNT: usize = 64;

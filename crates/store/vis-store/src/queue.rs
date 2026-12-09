@@ -16,7 +16,7 @@ pub enum PendingKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingTurnInput {
     pub turn_id: String,
-    pub payload: StoredValue,
+    pub payload: Value,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,14 +25,14 @@ pub struct PendingTurn {
     pub session_id: String,
     pub kind: PendingKind,
     pub position: i64,
-    pub payload: StoredValue,
+    pub payload: Value,
     pub owner: PendingOwner,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct QueueUpdate {
     pub turns: Vec<PendingTurnInput>,
-    pub hold: Option<StoredValue>,
+    pub hold: Option<Value>,
     pub owner: PendingOwner,
     pub sent_receipts: Vec<NewAggregate>,
     pub claimed_turn_id: Option<String>,
@@ -41,7 +41,7 @@ pub struct QueueUpdate {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PendingTurns {
     pub turns: Vec<PendingTurn>,
-    pub holds: BTreeMap<String, StoredValue>,
+    pub holds: BTreeMap<String, Value>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

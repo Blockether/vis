@@ -49,11 +49,10 @@ fn creates_store_without_changing_old_file() {
             assert_eq!(
                 db.query_row("SELECT generation FROM vis_schema WHERE id=1", [], |r| r
                     .get::<_, i64>(0))?,
-                30
+                31
             );
             assert_eq!(
-                db.query_row("SELECT vis_text(NULL)", [], |r| r
-                    .get::<_, Option<String>>(0))?,
+                db.query_row("SELECT NULL", [], |r| r.get::<_, Option<String>>(0))?,
                 None
             );
             Ok(())
@@ -88,7 +87,8 @@ fn refuses_alias_of_old_store() {
 fn refuses_schema_without_modifying_file() {
     for (generation, kind) in [
         (26, "persistance/older-schema"),
-        (31, "persistance/newer-schema"),
+        (30, "persistance/older-schema"),
+        (32, "persistance/newer-schema"),
     ] {
         let temp = Temp::new();
         let path = temp.0.join("store.db");
@@ -107,7 +107,7 @@ fn refuses_schema_without_modifying_file() {
         };
         assert_eq!(
             serde_json::to_value(error).unwrap(),
-            serde_json::json!({"type":kind,"vis/user-error":true,"generation":30,"stored-generation":generation})
+            serde_json::json!({"type":kind,"vis/user-error":true,"generation":31,"stored-generation":generation})
         );
         assert_eq!(fs::read(&path).unwrap(), before);
     }

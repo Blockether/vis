@@ -2,7 +2,6 @@
 //! gateway sees only `dyn vis_store::Store`.
 
 use std::io;
-use std::path::Path;
 use vis_store as db;
 
 /// The backend names that `db_spec.backend` accepts.
@@ -62,12 +61,10 @@ impl Backend {
         }
     }
 
-    /// Open the store. The log folder gets the rows that an upgrade moves out of the store.
-    pub(crate) fn open(self, logs: &Path) -> db::Result<Box<dyn db::Store>> {
+    /// Open the store.
+    pub(crate) fn open(self) -> db::Result<Box<dyn db::Store>> {
         Ok(match self {
-            Self::Sqlite(dir) => {
-                Box::new(vis_store_sqlite::SqliteStore::open_with_logs(dir, logs)?)
-            }
+            Self::Sqlite(dir) => Box::new(vis_store_sqlite::SqliteStore::open(dir)?),
             Self::SqliteMemory => Box::new(vis_store_sqlite::SqliteStore::memory()?),
         })
     }

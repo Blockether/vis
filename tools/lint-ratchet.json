@@ -420,10 +420,10 @@
       "vis-cli": 2,
       "vis-codec": 26,
       "vis-config": 11,
-      "vis-core": 141,
+      "vis-core": 136,
       "vis-engine": 76,
       "vis-events": 12,
-      "vis-gateway": 127,
+      "vis-gateway": 126,
       "vis-guest": 43,
       "vis-inference": 68,
       "vis-inference-ffi": 65,
@@ -437,9 +437,9 @@
       "xtask": 6
     },
     "clippy::as_conversions": {
-      "vis-codec": 29,
+      "vis-codec": 27,
       "vis-config": 3,
-      "vis-core": 98,
+      "vis-core": 97,
       "vis-engine": 59,
       "vis-events": 11,
       "vis-gateway": 130,
@@ -450,11 +450,10 @@
       "vis-model": 42,
       "vis-providers": 21,
       "vis-schema": 24,
-      "vis-store-sqlite": 12,
+      "vis-store-sqlite": 8,
       "vis-tools": 48
     },
     "clippy::cast_lossless": {
-      "vis-codec": 2,
       "vis-core": 1,
       "vis-engine": 15,
       "vis-gateway": 2,
@@ -478,7 +477,7 @@
       "vis-tools": 10
     },
     "clippy::cast_possible_wrap": {
-      "vis-core": 15,
+      "vis-core": 14,
       "vis-engine": 2,
       "vis-gateway": 12,
       "vis-guest": 4,
@@ -487,7 +486,7 @@
       "vis-model": 3,
       "vis-providers": 2,
       "vis-schema": 5,
-      "vis-store-sqlite": 7,
+      "vis-store-sqlite": 4,
       "vis-tools": 1
     },
     "clippy::cast_precision_loss": {
@@ -532,12 +531,12 @@
     },
     "clippy::excessive_nesting": {
       "vis-cli": 5,
-      "vis-codec": 11,
+      "vis-codec": 7,
       "vis-config": 18,
-      "vis-core": 211,
+      "vis-core": 209,
       "vis-engine": 54,
       "vis-events": 11,
-      "vis-gateway": 268,
+      "vis-gateway": 265,
       "vis-guest": 26,
       "vis-inference": 35,
       "vis-inference-ffi": 1,
@@ -568,7 +567,7 @@
     },
     "clippy::indexing_slicing": {
       "vis-cli": 3,
-      "vis-codec": 21,
+      "vis-codec": 19,
       "vis-core": 36,
       "vis-events": 1,
       "vis-guest": 6,
@@ -582,10 +581,10 @@
     },
     "clippy::indexing_slicing_keyed": {
       "vis-config": 35,
-      "vis-core": 688,
+      "vis-core": 687,
       "vis-engine": 83,
       "vis-events": 29,
-      "vis-gateway": 498,
+      "vis-gateway": 490,
       "vis-guest": 3,
       "vis-inference": 106,
       "vis-mcp": 31,
@@ -613,9 +612,8 @@
       "vis-guest": 1
     },
     "clippy::match_same_arms": {
-      "vis-codec": 1,
       "vis-config": 2,
-      "vis-core": 5,
+      "vis-core": 4,
       "vis-gateway": 3,
       "vis-guest": 1,
       "vis-inference": 1,
@@ -634,7 +632,7 @@
       "vis-gateway": 2
     },
     "clippy::needless_pass_by_value": {
-      "vis-core": 17,
+      "vis-core": 16,
       "vis-engine": 1,
       "vis-gateway": 32,
       "vis-guest": 5,
@@ -646,7 +644,6 @@
       "vis-tools": 10
     },
     "clippy::option_if_let_else": {
-      "vis-codec": 1,
       "vis-config": 2,
       "vis-core": 17,
       "vis-engine": 3,
@@ -707,12 +704,11 @@
     },
     "clippy::too_many_lines": {
       "vis-cli": 4,
-      "vis-codec": 1,
       "vis-config": 2,
       "vis-core": 75,
       "vis-engine": 13,
       "vis-events": 1,
-      "vis-gateway": 106,
+      "vis-gateway": 104,
       "vis-guest": 11,
       "vis-inference": 13,
       "vis-inference-ffi": 1,
@@ -767,18 +763,18 @@
       "xtask": 1
     },
     "clippy::wildcard_enum_match_arm": {
-      "vis-codec": 4,
+      "vis-codec": 2,
       "vis-config": 4,
-      "vis-core": 34,
+      "vis-core": 28,
       "vis-engine": 17,
       "vis-events": 1,
-      "vis-gateway": 51,
+      "vis-gateway": 49,
       "vis-guest": 9,
       "vis-inference": 3,
       "vis-mcp": 2,
       "vis-model": 13,
       "vis-providers": 24,
-      "vis-store-sqlite": 9,
+      "vis-store-sqlite": 4,
       "vis-testkit": 1,
       "vis-tools": 12,
       "xtask": 8

@@ -11,7 +11,7 @@ use std::{
     },
 };
 use tokio::sync::{mpsc, oneshot};
-use vis_codec::storage::base64_decode;
+use vis_codec::base64::base64_decode;
 use vis_core::{
     ApiError, Gateway,
     events::ExtensionSignalOwner,
@@ -789,7 +789,7 @@ mod tests {
         let body = json!({"delivered":1});
         let response = sdk_response(Ok((200, body.clone())));
         assert_eq!(
-            vis_codec::storage::base64_decode(response["content"].as_str().unwrap()).unwrap(),
+            vis_codec::base64::base64_decode(response["content"].as_str().unwrap()).unwrap(),
             body.to_string().as_bytes()
         );
         vis_testkit::assert_schema(

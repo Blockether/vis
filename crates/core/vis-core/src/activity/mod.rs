@@ -1,7 +1,6 @@
 //! Project stored Activity rows without exposing private fields.
 use crate::store::{ActivityPage, StoreError, StoreResult};
 use serde_json::{Value, json};
-use vis_codec::{storage::StoredValue as S, wire::wire_key};
 
 mod groups;
 
@@ -21,7 +20,7 @@ pub struct Record {
     pub id: String,
     pub sequence: i64,
     pub state: String,
-    pub value: S,
+    pub value: Value,
 }
 
 /// Get the history id if a form refers to an out-of-line Activity page.
@@ -30,12 +29,12 @@ pub fn history_id(form: &Value) -> Option<&str> {
     if activity.get("rows").is_some() {
         return None;
     }
-    activity["history"]["id"].as_str()
+    activity.pointer("/history/id").and_then(Value::as_str)
 }
 
 /// Match visible text in an Activity record. The search term is lowercase.
-pub fn contains(value: &S, needle: &str) -> bool {
-    project(&wire(value)).is_ok_and(|row| matches_text(&row, needle))
+pub fn contains(value: &Value, needle: &str) -> bool {
+    project(value).is_ok_and(|row| matches_text(&row, needle))
 }
 
 /// Project one page with the same shape and size limit on each host.
@@ -49,7 +48,7 @@ pub fn page(
     let total = records.len();
     let mut rows = Vec::with_capacity(total);
     for record in records {
-        let mut row = wire(&record.value);
+        let mut row = record.value;
         if let Some(fields) = row.as_object_mut() {
             fields.insert("id".into(), json!(record.id));
             fields.insert("sequence".into(), json!(record.sequence));
@@ -93,35 +92,6 @@ pub fn page(
         }
     }
     Ok(create(lo))
-}
-
-fn wire(s: &S) -> Value {
-    match s {
-        S::Null => Value::Null,
-        S::Bool(b) => json!(b),
-        S::Integer(n) | S::DateMillis(n) => json!(n),
-        S::I8(n) => json!(n),
-        S::I16(n) => json!(n),
-        S::I32(n) => json!(n),
-        S::F32(n) => json!(f32::from_bits(*n)),
-        S::F64(n) => json!(f64::from_bits(*n)),
-        S::String(s) | S::Tagged(_, s) | S::Keyword(_, s) | S::Symbol(_, s) => json!(s),
-        S::Map(pairs) | S::SortedMap(pairs) => Value::Object(
-            pairs
-                .iter()
-                .filter_map(|(k, v)| match k {
-                    S::Keyword(_, k) | S::Symbol(_, k) => Some((wire_key(k), wire(v))),
-                    S::String(k) => Some((k.clone(), wire(v))),
-                    _ => None,
-                })
-                .collect(),
-        ),
-        S::Vector(v) | S::List(v) | S::Queue(v) | S::SortedSet(v) | S::Set(v) => {
-            Value::Array(v.iter().map(wire).collect())
-        }
-        S::Metadata(pair) => wire(&pair.0),
-        _ => Value::Null,
-    }
 }
 
 fn take(row: &Value, keys: &[&str]) -> serde_json::Map<String, Value> {

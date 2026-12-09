@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 use std::collections::BTreeMap;
-use vis_codec::storage::base64_encode;
+use vis_codec::base64::base64_encode;
 use vis_providers::ports::Headers;
 
 #[derive(Default)]

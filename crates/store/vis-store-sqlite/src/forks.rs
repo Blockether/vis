@@ -90,10 +90,7 @@ fn copy_turn(
         state_changes.extend([
             ("status", "interrupted".to_owned().into()),
             ("prior_outcome", "cancelled".to_owned().into()),
-            (
-                "content_json",
-                payload::pack(&serde_json::to_string(&content)?.into())?.into(),
-            ),
+            ("content_json", serde_json::to_string(&content)?.into()),
         ]);
     }
     copy(db, "session_turn_state", &old_state, &state_changes)?;
@@ -143,15 +140,15 @@ fn copy_turn(
             db,
             "SELECT user_input FROM session_turn_iteration WHERE id=?1",
             [&from],
-            |r| r.get::<_, Option<Vec<u8>>>(0),
+            |r| r.get::<_, Option<String>>(0),
         )?
         .flatten()
         {
-            let mut input = payload::unpack(&bytes)?;
-            if vis_codec::storage::remap_attachment_ids(&mut input, |id| {
+            let mut input = payload::json(&bytes)?;
+            if remap_attachment_ids(&mut input, |id| {
                 attachments.get(id).map(|(new, _)| new.as_str())
             }) {
-                changes.push(("user_input", vis_codec::storage::pack(&input)?.into()));
+                changes.push(("user_input", payload::pack(&input)?.into()));
             }
         }
         copy(db, "session_turn_iteration", &from, &changes)?;
@@ -217,4 +214,21 @@ impl SqliteStore {
             Ok(Some(id))
         })
     }
+}
+
+/// Replace attachment IDs in the saved user input of a copied turn.
+fn remap_attachment_ids<'a>(input: &mut Value, id_for: impl Fn(&str) -> Option<&'a str>) -> bool {
+    let mut changed = false;
+    for message in input.as_array_mut().into_iter().flatten() {
+        let files = message.get_mut("attachments").and_then(Value::as_array_mut);
+        for file in files.into_iter().flatten() {
+            if let Some(id) = file.get_mut("id")
+                && let Some(new) = id.as_str().and_then(&id_for)
+            {
+                *id = Value::String(new.to_owned());
+                changed = true;
+            }
+        }
+    }
+    changed
 }

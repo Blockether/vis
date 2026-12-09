@@ -4,7 +4,7 @@ use super::encode;
 use serde_json::{Map, Value, json};
 use std::{future::pending, time::Duration};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
-use vis_codec::storage::{base64_decode, base64_encode};
+use vis_codec::base64::{base64_decode, base64_encode};
 use vis_core::{Body, Gateway, Request, Response};
 use vis_guest::HostResult;
 use vis_guest::native::CallbackCancel;

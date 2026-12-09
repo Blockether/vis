@@ -4,7 +4,6 @@ use crate::{
 };
 use rusqlite::{Connection, Row, params, params_from_iter, types::Value as Sql};
 use serde_json::Value;
-use vis_codec::storage::{self, StoredValue as S};
 use vis_store::codec::{encode_aggregate_key, normalized_aggregate_state};
 
 fn row(r: &Row<'_>) -> rusqlite::Result<Aggregate> {
@@ -15,8 +14,8 @@ fn row(r: &Row<'_>) -> rusqlite::Result<Aggregate> {
         kind: json_col(r, "kind")?.unwrap_or(Value::Null),
         index_data: json_col(r, "index_data")?,
         content: r
-            .get::<_, Option<Vec<u8>>>("content")?
-            .map(|v| payload::unpack(&v))
+            .get::<_, Option<String>>("content")?
+            .map(|v| payload::json(&v))
             .transpose()
             .map_err(|e| column_error(r, "content", e))?,
         scope: AggregateScope {
@@ -36,7 +35,7 @@ pub(crate) fn put(db: &Connection, input: &NewAggregate, upsert: bool) -> Result
     if input.extension_id.trim().is_empty() {
         return Err(Error::Invalid("extension-aggregate/missing-extension-id"));
     }
-    if matches!(input.kind, S::Null) || matches!(input.aggregate_key, S::Null) {
+    if input.kind.is_null() || input.aggregate_key.is_null() {
         return Err(Error::Invalid("extension-aggregate/missing-key-or-kind"));
     }
     let s = &input.scope;
@@ -55,10 +54,10 @@ pub(crate) fn put(db: &Connection, input: &NewAggregate, upsert: bool) -> Result
             .as_ref()
             .map(normalized_aggregate_state)
             .transpose()?
-            .map(|v| storage::pack(&v))
+            .map(|v| payload::pack(&v))
             .transpose()?
     } else {
-        input.content.as_ref().map(storage::pack).transpose()?
+        input.content.as_ref().map(payload::pack).transpose()?
     };
     let sql=format!("INSERT INTO extension_aggregate(id,extension_id,aggregate_key,kind,index_data,content,session_soul_id,session_state_id,session_turn_state_id,session_turn_iteration_id,session_turn_iteration_block_index,session_turn_iteration_block_id,created_at,updated_at)
         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?13) {} RETURNING *",if upsert {"ON CONFLICT(extension_id,aggregate_key,kind,scope_key) DO UPDATE SET index_data=excluded.index_data,content=excluded.content,session_soul_id=excluded.session_soul_id,
@@ -171,7 +170,7 @@ impl SqliteStore {
     pub fn extension_aggregate_swap(
         &self,
         input: &NewAggregate,
-        mut edit: impl FnMut(Option<&S>) -> Result<Option<S>>,
+        mut edit: impl FnMut(Option<&Value>) -> Result<Option<Value>>,
     ) -> vis_store::Result<Aggregate> {
         self.write(|db| {
             let current = find(

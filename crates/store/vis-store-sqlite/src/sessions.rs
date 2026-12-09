@@ -160,17 +160,13 @@ impl SessionStore for SqliteStore {
 
     fn restore_snapshot(
         &self,
-        tree: &vis_codec::storage::StoredValue,
+        tree: &Value,
         input: &RestoreSnapshot,
     ) -> vis_store::Result<(String, bool)> {
         SqliteStore::restore_snapshot(self, tree, input)
     }
 
-    fn snapshot_tree(
-        &self,
-        sid: &str,
-        limit: usize,
-    ) -> vis_store::Result<Option<vis_codec::storage::StoredValue>> {
+    fn snapshot_tree(&self, sid: &str, limit: usize) -> vis_store::Result<Option<Value>> {
         SqliteStore::snapshot_tree(self, sid, limit)
     }
 
@@ -464,7 +460,7 @@ impl SessionStore for SqliteStore {
                 db,
                 "SELECT prompt_cache_state FROM session_state WHERE id=?1",
                 [state],
-                |r| r.get::<_, Option<Vec<u8>>>(0),
+                |r| r.get::<_, Option<String>>(0),
             )?
             .flatten();
             bytes.as_deref().map(payload::json).transpose()
@@ -493,7 +489,7 @@ impl SessionStore for SqliteStore {
                 .and(at)
                 .map_or(0, |at| at.saturating_add(ttl_ms).saturating_add(1))
         });
-        let bytes = value.map(payload::pack_prompt_cache).transpose()?;
+        let bytes = value.map(payload::pack).transpose()?;
         self.write(|db| { db.execute("UPDATE session_state SET prompt_cache_state=?2,prompt_cache_expires_at=?3 WHERE id=?1",params![state,bytes,expires])?; Ok(()) })
     }
 }
@@ -512,47 +508,28 @@ mod prompt_cache_tests {
             })
             .unwrap();
         let state = db.session_latest_state_id(&sid).unwrap().unwrap();
-        // A recorded sample from an earlier Vis version, not written by this store.
-        let hex = include_str!("../tests/fixtures/stored-prompt-cache.hex").trim();
-        let original: Vec<u8> = hex
-            .as_bytes()
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
-            .collect();
-        db.write(|sql| {
-            sql.execute(
-                "UPDATE session_state SET prompt_cache_state=?2 WHERE id=?1",
-                params![state, original],
-            )?;
-            Ok(())
-        })
-        .unwrap();
-        let row = db.session_prompt_cache(&state).unwrap().unwrap();
-        assert_eq!(
-            row["route"],
-            serde_json::json!(["anthropic", "claude-opus-4-7"])
-        );
-        assert_eq!(
-            row.pointer("/entry/messages/1/content/0/svar~1cache-ttl")
-                .unwrap(),
-            "1h"
-        );
-        assert_eq!(
-            row.pointer("/standing-ctx/baseline/workspace/root")
-                .unwrap(),
-            "/fixture"
-        );
-        db.session_set_prompt_cache(&state, Some(&row), 3_600_000)
+        let original = serde_json::json!({
+            "route": ["anthropic", "claude-opus-4-7"],
+            "entry": {
+                "at-ms": 1000,
+                "messages": [
+                    {"role": "system", "content": "s"},
+                    {"role": "user", "content": [{"type": "text", "text": "hi", "svar/cache-ttl": "1h"}]}
+                ]
+            },
+            "standing-ctx": {"baseline": {"workspace": {"root": "/fixture"}}}
+        });
+        db.session_set_prompt_cache(&state, Some(&original), 3_600_000)
             .unwrap();
+        let row = db.session_prompt_cache(&state).unwrap().unwrap();
+        assert_eq!(row, original);
         db.read(|sql| {
-            let (repacked, expiry): (Vec<u8>, i64) = sql.query_row(
+            let (stored, expiry): (String, i64) = sql.query_row(
                 "SELECT prompt_cache_state,prompt_cache_expires_at FROM session_state WHERE id=?1",
                 [state],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
-            assert_eq!(payload::unpack(&repacked)?, payload::unpack(&original)?);
+            assert_eq!(payload::json(&stored)?, original);
             assert_eq!(expiry, 3_601_001);
             Ok(())
         })

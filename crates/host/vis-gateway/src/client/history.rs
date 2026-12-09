@@ -16,13 +16,11 @@ pub(super) fn execute(globals: &Globals, path: &[&str], args: &Arguments) -> io:
     }
     let opt = Options::new(globals, args)?;
     let backend = if Path::new(&opt.db).exists() {
-        Backend::parse(opt.db.clone())
+        Backend::parse(opt.db)
     } else {
         Backend::SqliteMemory
     };
-    let store = backend
-        .open(&opt.home.join("logs"))
-        .map_err(io::Error::other)?;
+    let store = backend.open().map_err(io::Error::other)?;
 
     if let ["projects", op] = path {
         return projects(globals, args, &*store, op);
@@ -42,9 +40,7 @@ pub(super) fn session_ids() -> io::Result<Vec<(String, String)>> {
     if !Path::new(&opt.db).exists() {
         return Ok(Vec::new());
     }
-    let store = Backend::parse(opt.db.clone())
-        .open(&opt.home.join("logs"))
-        .map_err(io::Error::other)?;
+    let store = Backend::parse(opt.db).open().map_err(io::Error::other)?;
     let mut sessions = store.session_list(None).map_err(io::Error::other)?;
     sessions.sort_by_key(|s| std::cmp::Reverse(s.created_at));
     Ok(sessions

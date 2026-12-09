@@ -1,7 +1,7 @@
 use crate::one;
 use crate::types::*;
 use crate::{
-    Result, SqliteStore, blob_json, blob_text, new_id, now_ms, payload, rows, turns::latest_turn,
+    Result, SqliteStore, blob_text, json_col, new_id, now_ms, payload, rows, turns::latest_turn,
 };
 use rusqlite::{Connection, Row, params};
 use serde_json::Value;
@@ -26,7 +26,7 @@ fn link_council_source(
             db,
             "SELECT source_ref FROM council_entry WHERE id=?1 AND source='host'",
             [id],
-            |r| blob_json(r, "source_ref"),
+            |r| json_col(r, "source_ref"),
         )?
         .flatten();
         if let Some(mut source) = source
@@ -51,7 +51,7 @@ const DISPLAY:&str="i.id,i.session_turn_state_id,i.position,i.status,i.created_a
     i.prompt_cache_reusable_tokens,i.prompt_cache_continuity";
 
 fn iteration_forms(r: &Row<'_>, code: &str) -> rusqlite::Result<Option<Vec<Value>>> {
-    let mut forms = blob_json(r, "tool_calls")?.and_then(|value| {
+    let mut forms = json_col(r, "tool_calls")?.and_then(|value| {
         if let Value::Array(forms) = value {
             Some(forms)
         } else {
@@ -94,13 +94,13 @@ fn iteration(r: &Row<'_>) -> rusqlite::Result<Iteration> {
         duration_ms: r.get("eval_duration_ms")?,
         llm_full_duration_ms: r.get("llm_full_duration_ms")?,
         finished_at: r.get("finished_at")?,
-        user_input: blob_json(r, "user_input")?,
-        council_input: blob_json(r, "council_input")?,
-        council_publications: blob_json(r, "council_publications")?,
-        request_health: blob_json(r, "request_health")?,
-        presentation_content: blob_json(r, "presentation_content")?,
+        user_input: json_col(r, "user_input")?,
+        council_input: json_col(r, "council_input")?,
+        council_publications: json_col(r, "council_publications")?,
+        request_health: json_col(r, "request_health")?,
+        presentation_content: json_col(r, "presentation_content")?,
         presentation_status: r.get("presentation_status")?,
-        presentation_repair: blob_json(r, "presentation_repair")?,
+        presentation_repair: json_col(r, "presentation_repair")?,
         llm_actual_provider: provider.clone(),
         llm_actual_model: model.clone(),
         provider,
@@ -161,7 +161,7 @@ fn add_details(db: &Connection, iterations: &mut [Iteration]) -> Result<()> {
                 .collect::<BTreeSet<_>>(),
         )?;
         if digests != "[]" {
-            roots.extend(rows(db,"SELECT digest,roots FROM request_roots WHERE digest IN (SELECT value FROM json_each(?1))",[digests],|r|Ok((r.get::<_,String>(0)?,blob_json(r,"roots")?.unwrap_or(Value::Array(Vec::new())))))?);
+            roots.extend(rows(db,"SELECT digest,roots FROM request_roots WHERE digest IN (SELECT value FROM json_each(?1))",[digests],|r|Ok((r.get::<_,String>(0)?,json_col(r,"roots")?.unwrap_or(Value::Array(Vec::new())))))?);
         }
     }
     for it in iterations {
@@ -251,7 +251,7 @@ fn stored_forms(input: &NewIteration) -> (String, Vec<Value>) {
     (code, forms)
 }
 
-fn request_health(db: &Connection, input: &NewIteration) -> Result<Option<Vec<u8>>> {
+fn request_health(db: &Connection, input: &NewIteration) -> Result<Option<String>> {
     let Some(mut health) = input.request_health.clone() else {
         return Ok(None);
     };
@@ -318,7 +318,6 @@ impl SqliteStore {
                 .unwrap_or_default()
                 .max(0);
         }
-        let code = payload::pack(&code.into())?;
         let forms = (!forms.is_empty())
             .then(|| payload::pack(&Value::Array(forms)))
             .transpose()?;
@@ -326,8 +325,7 @@ impl SqliteStore {
         let prose_raw = input
             .presentation_content
             .as_ref()
-            .map(|_| payload::pack(&prose.into()))
-            .transpose()?;
+            .map(|_| prose.to_owned());
         let projection = input.presentation_content.as_ref().map(|value| {
             if let Some(text) = value.as_str() {
                 return text.to_owned();
@@ -340,8 +338,13 @@ impl SqliteStore {
                 .collect::<Vec<_>>()
                 .join("\n")
         });
-        let prose = payload::pack(&projection.as_deref().unwrap_or(prose.trim()).into())?;
-        let thinking = payload::pack(&input.thinking.as_deref().unwrap_or_default().trim().into())?;
+        let prose = projection.as_deref().unwrap_or(prose.trim()).to_owned();
+        let thinking = input
+            .thinking
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
         let tokens = input.tokens.clone().unwrap_or_default();
         let routing = input.llm_routing.as_ref();
         let selected = routing.and_then(|r| r.selected.as_ref());
@@ -527,7 +530,7 @@ impl IterationStore for SqliteStore {
                 FROM session_turn_state s JOIN session_turn_iteration i ON i.session_turn_state_id=s.id
                 WHERE s.session_turn_soul_id IN (SELECT value FROM json_each(?1)) AND s.version=(SELECT max(x.version) FROM session_turn_state x WHERE x.session_turn_soul_id=s.session_turn_soul_id)
                 ORDER BY i.position",[ids],|r|Ok((r.get::<_,String>("session_turn_soul_id")?,IterationUsage {
-                    id:r.get("id")?,position:r.get("position")?,status:crate::turn_status(r,"status")?,forms:blob_json(r,"tool_calls")?.and_then(|v|match v {Value::Array(forms)=>Some(forms),_=>None}),
+                    id:r.get("id")?,position:r.get("position")?,status:crate::turn_status(r,"status")?,forms:json_col(r,"tool_calls")?.and_then(|v|match v {Value::Array(forms)=>Some(forms),_=>None}),
                     input_tokens:r.get::<_,Option<i64>>("input_tokens")?.unwrap_or_default(),input_cache_write_tokens:r.get::<_,Option<i64>>("input_cache_write_tokens")?.unwrap_or_default(),
                     input_cache_read_tokens:r.get::<_,Option<i64>>("input_cache_read_tokens")?.unwrap_or_default(),output_tokens:r.get::<_,Option<i64>>("output_tokens")?.unwrap_or_default(),
                     output_reasoning_tokens:r.get::<_,Option<i64>>("output_reasoning_tokens")?.unwrap_or_default(),cost_usd:r.get::<_,Option<f64>>("cost_usd")?.unwrap_or_default(),
@@ -548,7 +551,7 @@ impl IterationStore for SqliteStore {
             let mut found:BTreeMap<String,Vec<IterationMeta>>=ids.iter().map(|id|(id.clone(),Vec::new())).collect();
             for batch in ids.chunks(500) {
                 for (turn,it) in rows(db,"SELECT i.id,i.position,i.status,i.created_at,i.llm_actual_provider,i.llm_actual_model,
-                    CASE WHEN i.llm_actual_provider IS NULL AND ltrim(vis_text(i.code),char(9)||char(10)||char(13)||' ') LIKE '/%' THEN 1 ELSE 0 END,
+                    CASE WHEN i.llm_actual_provider IS NULL AND ltrim(i.code,char(9)||char(10)||char(13)||' ') LIKE '/%' THEN 1 ELSE 0 END,
                     coalesce(r.revision,(SELECT revision FROM session_turn_replay_revision WHERE id=-1)),s.session_turn_soul_id
                     FROM session_turn_iteration i JOIN session_turn_state s ON s.id=i.session_turn_state_id LEFT JOIN session_turn_replay_revision r ON r.turn_state_id=s.id
                     WHERE s.session_turn_soul_id IN (SELECT value FROM json_each(?1)) AND s.version=(SELECT max(x.version) FROM session_turn_state x WHERE x.session_turn_soul_id=s.session_turn_soul_id) ORDER BY i.position",

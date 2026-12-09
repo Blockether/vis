@@ -1,6 +1,6 @@
 use crate::{ApiError, Gateway, Request, Response, secret_eq};
 use serde_json::json;
-use vis_codec::{etag::hmac_sha256, storage::base64_encode};
+use vis_codec::{base64::base64_encode, etag::hmac_sha256};
 use vis_contract::routes::match_path;
 
 pub(super) const FILE: &str = "/v1/sessions/:sid/fs/file/content";

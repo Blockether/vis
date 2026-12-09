@@ -1,9 +1,10 @@
-//! Framing and credential removal for typed session snapshot trees.
+//! Framing and credential removal for session snapshot trees.
 use crate::ApiError;
 use serde_json::{Value, json};
 use vis_codec::{
+    base64::{base64_decode, base64_encode},
+    compression,
     etag::sha256_hex,
-    storage::{self, StoredValue as S},
 };
 
 mod atif;
@@ -11,7 +12,7 @@ pub mod trajectory;
 pub use atif::decode_atif;
 
 const MAGIC: &[u8] = b"VISSNAP\0";
-const VERSION: i32 = 3;
+const VERSION: i32 = 4;
 const HEADER: usize = 16;
 const MAX_MANIFEST: usize = 16 * 1024 * 1024;
 
@@ -24,54 +25,38 @@ fn too_large(text: &'static str) -> ApiError {
     ApiError::new(413, "session/snapshot-too-large", text).public(text)
 }
 
-fn get<'a>(obj: &'a S, key: &str) -> &'a S {
-    if let S::Map(rows) = obj {
-        return rows
-            .iter()
-            .find_map(|(k, v)| match k {
-                S::String(k) | S::Keyword(None, k) if k == key => Some(v),
-                _ => None,
-            })
-            .unwrap_or(&S::Null);
-    }
-    &S::Null
+fn seq(v: &Value) -> &[Value] {
+    v.as_array().map_or(&[], Vec::as_slice)
 }
-fn seq(v: &S) -> &[S] {
-    if let S::Vector(xs) = v { xs } else { &[] }
-}
-fn text(v: &S) -> Option<&str> {
-    if let S::String(s) = v { Some(s) } else { None }
-}
-/// Encode the canonical VISSNAP v3 manifest and typed payload.
-pub fn encode(tree: &S, version: &str, now: u64, limit: usize) -> Result<Vec<u8>, ApiError> {
-    let doc = storage::json_document(tree).map_err(|_| unreadable())?;
+
+/// Encode the VISSNAP v4 manifest and its zstd JSON payload.
+pub fn encode(tree: &Value, version: &str, now: u64, limit: usize) -> Result<Vec<u8>, ApiError> {
+    let doc = serde_json::to_vec(tree).map_err(|_| unreadable())?;
     if doc.len() > limit {
         return Err(too_large("The expanded snapshot exceeds the size limit"));
     }
-    let payload = storage::encode_document(doc.as_bytes()).map_err(|_| unreadable())?;
-    let entries = seq(get(tree, "sessions"));
+    let payload = compression::compress(&doc).map_err(|_| unreadable())?;
+    let entries = seq(&tree["sessions"]);
     let sessions: Vec<_> = entries.iter().map(|row| json!({
-        "id": text(get(get(row, "soul"), "id")), "parent_id": text(get(row, "parent-id")),
-        "title": text(get(get(row, "state"), "title")), "runtime_id": text(get(get(row, "soul"), "runtime_id")),
+        "id": row.pointer("/soul/id").and_then(Value::as_str), "parent_id": row["parent-id"].as_str(),
+        "title": row.pointer("/state/title").and_then(Value::as_str),
+            "runtime_id": row.pointer("/soul/runtime_id").and_then(Value::as_str),
     })).collect();
-    let turns = || entries.iter().flat_map(|row| seq(get(row, "turns")));
-    let attachment_bytes: usize = match get(tree, "blobs") {
-        S::Map(blobs) => blobs
-            .iter()
-            .map(|(_, v)| match v {
-                S::Bytes(b) => b.len(),
-                _ => 0,
-            })
-            .sum(),
-        _ => 0,
-    };
+    let turns = || entries.iter().flat_map(|row| seq(&row["turns"]));
+    let attachment_bytes: usize = tree["blobs"]
+        .as_object()
+        .into_iter()
+        .flat_map(|blobs| blobs.values())
+        .filter_map(Value::as_str)
+        .map(|b| b.len() / 4 * 3 - b.bytes().rev().take_while(|c| *c == b'=').count())
+        .sum();
     let head = serde_json::to_vec(&json!({
         "format_version": VERSION, "vis_version": version, "created_at": now,
-        "root_session_id": text(get(tree, "root-id")), "sessions": sessions,
+        "root_session_id": tree["root-id"].as_str(), "sessions": sessions,
         "counts": { "sessions": sessions.len(), "turns": turns().count(),
-            "iterations": turns().map(|row| seq(get(row,"iterations")).len()).sum::<usize>(),
-            "attachments": turns().map(|row| seq(get(row,"attachments")).len()).sum::<usize>(),
-            "council_entries": seq(get(get(tree,"council"),"entries")).len() },
+            "iterations": turns().map(|row| seq(&row["iterations"]).len()).sum::<usize>(),
+            "attachments": turns().map(|row| seq(&row["attachments"]).len()).sum::<usize>(),
+            "council_entries": tree.pointer("/council/entries").map_or(0, |v| seq(v).len()) },
         "sizes": {"payload_bytes": payload.len(), "attachment_bytes": attachment_bytes},
         "payload_sha256": sha256_hex(&payload),
     }))
@@ -93,8 +78,8 @@ fn invalid(text: &'static str) -> ApiError {
     ApiError::new(400, "session/invalid-snapshot", text).public(text)
 }
 
-/// Verify the VISSNAP v3 frame, digest and expansion limit before restoring rows.
-pub fn decode(data: &[u8], limit: usize) -> Result<S, ApiError> {
+/// Verify the VISSNAP v4 frame, digest and expansion limit before restoring rows.
+pub fn decode(data: &[u8], limit: usize) -> Result<Value, ApiError> {
     if data.len() > limit {
         return Err(too_large("The session snapshot exceeds the size limit"));
     }
@@ -125,8 +110,9 @@ pub fn decode(data: &[u8], limit: usize) -> Result<S, ApiError> {
             "The session snapshot payload does not match its digest",
         ));
     }
-    storage::unpack(payload, limit)
-        .map_err(|_| invalid("The session snapshot payload is damaged or has an unknown value"))
+    let damaged = || invalid("The session snapshot payload is damaged or has an unknown value");
+    let doc = compression::decompress(payload, limit).map_err(|_| damaged())?;
+    serde_json::from_slice(&doc).map_err(|_| damaged())
 }
 
 const REDACTED: &str = "[REDACTED]";
@@ -245,59 +231,13 @@ impl Redact {
         }
     }
 
-    fn row(&self, value: &mut S, depth: usize, limit: usize) -> Result<bool, ApiError> {
-        if depth > 128 {
-            return Err(unreadable());
-        }
-        let mut changed = false;
-        match value {
-            S::String(s) | S::Tagged(_, s) => changed |= self.clean(s),
-            S::Bytes(bytes) if storage::framed(bytes) => {
-                let mut value = storage::unpack(bytes, limit).map_err(|_| unreadable())?;
-                if self.row(&mut value, depth + 1, limit)? {
-                    *bytes = storage::pack(&value).map_err(|_| unreadable())?;
-                    changed = true;
-                }
-            }
-            S::Bytes(bytes) if !bytes.contains(&0) => {
-                if let Ok(s) = std::str::from_utf8(bytes) {
-                    let mut s = s.to_owned();
-                    if self.clean(&mut s) {
-                        *bytes = s.into_bytes();
-                        changed = true;
-                    }
-                }
-            }
-            S::Vector(xs) | S::List(xs) | S::Queue(xs) | S::Set(xs) | S::SortedSet(xs) => {
-                for x in xs {
-                    changed |= self.row(x, depth + 1, limit)?;
-                }
-            }
-            S::Map(xs) | S::SortedMap(xs) => {
-                for (k, v) in xs {
-                    changed |= self.row(k, depth + 1, limit)?;
-                    changed |= self.row(v, depth + 1, limit)?;
-                }
-            }
-            S::Metadata(pair) | S::Entry(pair) => {
-                changed |= self.row(&mut pair.0, depth + 1, limit)?;
-                changed |= self.row(&mut pair.1, depth + 1, limit)?;
-            }
-            _ => (),
-        }
-        Ok(changed)
-    }
-
-    /// Remove credentials from typed values, including text attachments.
-    pub fn tree(self, tree: &mut S, limit: usize) -> Result<(), ApiError> {
-        let settings = seq(get(
-            seq(get(tree, "sessions")).first().ok_or_else(unreadable)?,
-            "settings",
-        ));
+    /// Remove credentials from the snapshot tree, including text attachments.
+    pub fn tree(self, tree: &mut Value, _limit: usize) -> Result<(), ApiError> {
+        let settings = seq(&seq(&tree["sessions"]).first().ok_or_else(unreadable)?["settings"]);
         let mut values = Vec::new();
         for row in settings {
-            if let Some(val) = text(get(row, "value")) {
-                let is_secret = text(get(row, "setting_id")).is_some_and(secret_name);
+            if let Some(val) = row["value"].as_str() {
+                let is_secret = row["setting_id"].as_str().is_some_and(secret_name);
                 if let Ok(value) = serde_json::from_str::<Value>(val) {
                     gather_json(&value, is_secret, &mut values);
                 } else if is_secret {
@@ -310,87 +250,63 @@ impl Redact {
         redact
             .0
             .sort_unstable_by_key(|s| std::cmp::Reverse(s.len()));
-        let S::Map(fields) = tree else {
-            return Err(unreadable());
-        };
+        let fields = tree.as_object_mut().ok_or_else(unreadable)?;
         // Rewrite text payloads and their lookup keys, never image, audio, video or font bytes.
-        let blobs_at = fields
-            .iter()
-            .position(|(key, _)| matches!(key,S::Keyword(None,k) if k == "blobs"))
-            .ok_or_else(unreadable)?;
-        let S::Map(mut blobs) = std::mem::replace(
-            &mut fields.get_mut(blobs_at).ok_or_else(unreadable)?.1,
-            S::Null,
-        ) else {
+        let Some(Value::Object(mut blobs)) = fields.remove("blobs") else {
             return Err(unreadable());
         };
         let mut rewritten = Vec::new();
         let mut used = std::collections::BTreeSet::new();
-        for (key, part) in fields.iter_mut() {
-            if !matches!(key,S::Keyword(None,k) if k == "sessions") {
-                continue;
-            }
-            let S::Vector(sessions) = part else {
-                return Err(unreadable());
-            };
-            for session in sessions {
-                let S::Vector(turns) = field_mut(session, "turns")? else {
-                    return Err(unreadable());
-                };
-                for turn in turns {
-                    let S::Vector(att) = field_mut(turn, "attachments")? else {
-                        return Err(unreadable());
-                    };
-                    for row in att {
-                        let sha = text(get(row, "bytes_sha256")).ok_or_else(unreadable)?;
-                        let mime = text(get(row, "media_type"))
-                            .unwrap_or_default()
-                            .to_ascii_lowercase();
-                        let binary = !mime.contains("svg")
-                            && ["image/", "audio/", "video/", "font/"]
-                                .iter()
-                                .any(|p| mime.starts_with(p));
-                        let mut new_sha = sha.to_owned();
-                        if !binary
-                            && let Some(S::Bytes(bytes)) = blobs
-                                .iter()
-                                .find_map(|(k, v)| (text(k) == Some(sha)).then_some(v))
-                            && !bytes.contains(&0)
-                            && let Ok(s) = std::str::from_utf8(bytes)
-                        {
-                            let mut s = s.to_owned();
-                            if redact.clean(&mut s) {
-                                new_sha = sha256_hex(s.as_bytes());
-                                *field_mut(row, "bytes_sha256")? = S::String(new_sha.clone());
-                                *field_mut(row, "size_bytes")? = S::Integer(s.len() as i64);
-                                rewritten
-                                    .push((S::String(new_sha.clone()), S::Bytes(s.into_bytes())));
-                            }
+        let sessions = fields
+            .get_mut("sessions")
+            .and_then(Value::as_array_mut)
+            .ok_or_else(unreadable)?;
+        for session in sessions.iter_mut() {
+            let turns = session["turns"].as_array_mut().ok_or_else(unreadable)?;
+            for turn in turns {
+                let att = turn["attachments"].as_array_mut().ok_or_else(unreadable)?;
+                for row in att {
+                    let sha = row["bytes_sha256"]
+                        .as_str()
+                        .ok_or_else(unreadable)?
+                        .to_owned();
+                    let mime = row["media_type"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_ascii_lowercase();
+                    let binary = !mime.contains("svg")
+                        && ["image/", "audio/", "video/", "font/"]
+                            .iter()
+                            .any(|p| mime.starts_with(p));
+                    let mut new_sha = sha.clone();
+                    if !binary
+                        && let Some(bytes) = blobs
+                            .get(&sha)
+                            .and_then(Value::as_str)
+                            .and_then(base64_decode)
+                        && !bytes.contains(&0)
+                        && let Ok(s) = String::from_utf8(bytes)
+                    {
+                        let mut s = s;
+                        if redact.clean(&mut s) {
+                            new_sha = sha256_hex(s.as_bytes());
+                            row["bytes_sha256"] = json!(new_sha);
+                            row["size_bytes"] = json!(s.len());
+                            rewritten.push((new_sha.clone(), json!(base64_encode(s.as_bytes()))));
                         }
-                        used.insert(new_sha);
                     }
+                    used.insert(new_sha);
                 }
             }
-            redact.row(part, 0, limit)?;
         }
-        blobs.retain(|(k, _)| text(k).is_some_and(|s| used.contains(s)));
-        blobs.extend(rewritten);
-        blobs.sort_unstable_by(|a, b| text(&a.0).cmp(&text(&b.0)));
-        blobs.dedup_by(|a, b| a.0 == b.0);
-        if let Some(slot) = fields.get_mut(blobs_at) {
-            slot.1 = S::Map(blobs);
-        }
-        Ok(())
-    }
-}
-
-fn field_mut<'a>(value: &'a mut S, name: &str) -> Result<&'a mut S, ApiError> {
-    if let S::Map(fields) = value {
-        for (key, val) in fields {
-            if matches!(key, S::Keyword(None, key) if key == name) {
-                return Ok(val);
+        for (key, part) in fields.iter_mut() {
+            if key == "sessions" {
+                redact.json(part);
             }
         }
+        blobs.retain(|k, _| used.contains(k));
+        blobs.extend(rewritten);
+        fields.insert("blobs".into(), Value::Object(blobs));
+        Ok(())
     }
-    Err(unreadable())
 }

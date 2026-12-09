@@ -38,7 +38,6 @@ pub enum Error {
     Sqlite(rusqlite::Error),
     Io(std::io::Error),
     Json(serde_json::Error),
-    Storage(vis_codec::storage::Error),
     Wire(vis_codec::wire::Error),
     Schema(SchemaError),
     Invalid(&'static str),
@@ -63,7 +62,6 @@ impl fmt::Display for Error {
             Self::Sqlite(error) => error.fmt(f),
             Self::Io(error) => error.fmt(f),
             Self::Json(error) => error.fmt(f),
-            Self::Storage(error) => error.fmt(f),
             Self::Wire(error) => error.fmt(f),
             Self::Schema(error) => f.write_str(error.message()),
             Self::Invalid(message) => f.write_str(message),
@@ -95,7 +93,6 @@ impl From<Error> for vis_store::Error {
             Error::Closed => Self::Closed,
             Error::Io(error) => Self::Io(error),
             Error::Json(error) => Self::Codec(Box::new(error)),
-            Error::Storage(error) => Self::Codec(Box::new(error)),
             Error::Wire(error) => Self::Codec(Box::new(error)),
             error @ (Error::Sqlite(_) | Error::Schema(_)) => Self::backend(error),
         }
@@ -114,7 +111,6 @@ macro_rules! from_error {
 from_error!(Sqlite, rusqlite::Error);
 from_error!(Io, std::io::Error);
 from_error!(Json, serde_json::Error);
-from_error!(Storage, vis_codec::storage::Error);
 from_error!(Wire, vis_codec::wire::Error);
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -222,20 +218,8 @@ fn column_error(
         .map_or(rusqlite::types::Type::Null, |v| v.data_type());
     rusqlite::Error::FromSqlConversionFailure(index, kind, Box::new(error))
 }
-fn blob_json(r: &Row<'_>, col: &str) -> rusqlite::Result<Option<serde_json::Value>> {
-    let blob: Option<Vec<u8>> = r.get(col)?;
-    blob.as_deref()
-        .map(payload::json)
-        .transpose()
-        .map_err(|e| column_error(r, col, e))
-}
 fn blob_text(r: &Row<'_>, col: &str) -> rusqlite::Result<Option<String>> {
-    let blob: Option<Vec<u8>> = r.get(col)?;
-    blob.as_deref()
-        .map(payload::text)
-        .transpose()
-        .map(Option::flatten)
-        .map_err(|e| column_error(r, col, e))
+    r.get(col)
 }
 
 mod schema;

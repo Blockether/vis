@@ -139,7 +139,6 @@ mod trajectory;
 mod tests {
     use super::*;
     use crate::store::tests::Shadow;
-    use vis_codec::storage;
     use vis_core::store::{NewSession, Store};
 
     #[tokio::test]
@@ -243,7 +242,7 @@ mod tests {
             .unwrap();
         let tree = decode(&encoded, limit).unwrap();
         assert_eq!(
-            storage::to_json(tree).unwrap()["sessions"][0]["state"]["title"],
+            tree["sessions"][0]["state"]["title"],
             "For the [REDACTED] owner"
         );
         let opts = || SnapshotImport {

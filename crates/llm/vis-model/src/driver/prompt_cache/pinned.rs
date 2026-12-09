@@ -168,37 +168,15 @@ mod tests {
     use super::*;
     use serde_json::Value;
     use std::rc::Rc;
-    use vis_codec::storage::{StoredValue, unpack};
     use vis_engine::{driver::Run, transcript::text_message};
     use vis_providers::canonical::{CacheTtl, ToolDefinition};
 
-    fn fixture_json(value: StoredValue) -> Value {
-        match value {
-            StoredValue::Null => Value::Null,
-            StoredValue::Bool(value) => value.into(),
-            StoredValue::Integer(value) => value.into(),
-            StoredValue::String(value) | StoredValue::Keyword(None, value) => value.into(),
-            StoredValue::Keyword(Some(ns), value) => format!("{ns}/{value}").into(),
-            StoredValue::Vector(values) => values.into_iter().map(fixture_json).collect(),
-            StoredValue::Map(values) => Value::Object(
-                values
-                    .into_iter()
-                    .map(|(key, value)| {
-                        (
-                            fixture_json(key).as_str().unwrap().to_owned(),
-                            fixture_json(value),
-                        )
-                    })
-                    .collect(),
-            ),
-            _ => panic!("Unexpected type in the pinned cache fixture."),
-        }
-    }
-
     #[test]
     fn carries_the_pinned_writer_row_only_for_an_exact_request() {
-        let frame = include_bytes!("../../../tests/fixtures/pinned-cache-row.bin");
-        let row = fixture_json(unpack(frame, 8192).unwrap());
+        let row: Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/pinned-cache-row.json"
+        ))
+        .unwrap();
         let prior = Rc::new(Checkpoint::from_stored(&row).unwrap());
         let stable = text_message(Role::System, "Shared rules.");
         let input = text_message(Role::User, "Turn two.");

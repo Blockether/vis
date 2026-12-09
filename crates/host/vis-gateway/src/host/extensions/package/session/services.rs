@@ -596,7 +596,6 @@ fn hook_env(session: bool, scratch: Option<&std::path::Path>) -> Result<Value, H
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vis_codec::storage::StoredValue;
     use vis_core::ports::Random;
     use vis_store::{
         AggregateFilter, AggregateScope, AggregateStore, NewAggregate, NewSession, SessionStore,
@@ -821,10 +820,10 @@ mod tests {
             .unwrap();
         let row = NewAggregate {
             extension_id: "example".into(),
-            aggregate_key: StoredValue::String("old".into()),
-            kind: StoredValue::String("py-state".into()),
+            aggregate_key: json!("old"),
+            kind: json!("py-state"),
             index_data: None,
-            content: Some(StoredValue::Bool(true)),
+            content: Some(json!(true)),
             scope: AggregateScope {
                 session_soul_id: Some(session),
                 ..Default::default()

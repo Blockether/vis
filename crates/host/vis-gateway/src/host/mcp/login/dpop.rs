@@ -7,7 +7,7 @@ use ring::{
     },
 };
 use serde_json::{Value, json};
-use vis_codec::storage::{base64_decode, base64_encode};
+use vis_codec::base64::{base64_decode, base64_encode};
 use vis_core::mcp::oauth::base64url;
 
 /// A P-256 key that binds tokens. The token file keeps it as Vis does:

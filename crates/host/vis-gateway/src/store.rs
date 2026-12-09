@@ -201,7 +201,7 @@ impl NativeStore {
         let worker = thread::Builder::new()
             .name("vis-store".into())
             .spawn(move || {
-                let mut worker = match backend.open(&home.join("logs")) {
+                let mut worker = match backend.open() {
                     Ok(db) => Worker {
                         db,
                         creates: BTreeMap::new(),

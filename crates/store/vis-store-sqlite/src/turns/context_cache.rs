@@ -53,12 +53,12 @@ pub(super) fn latest(db: &Connection, sid: &str) -> Result<Option<Value>> {
         db,
         "SELECT ctx FROM vis_latest_context WHERE branch=?1 AND data_version=?2",
         params![state, version],
-        |row| blob_json(row, "ctx"),
+        |row| json_col(row, "ctx"),
     )? {
         return Ok(ctx);
     }
     let ctx = one(db, &format!("{CHAIN}, {LATEST_CONTEXT}"), [sid], |row| {
-        row.get::<_, Option<Vec<u8>>>("ctx")
+        row.get::<_, Option<String>>("ctx")
     })?
     .flatten();
     let value = ctx.as_deref().map(payload::json).transpose()?;

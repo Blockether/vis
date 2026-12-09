@@ -4,7 +4,7 @@ pub(super) mod workflow;
 
 use serde_json::{Value, json};
 use std::fmt::Write;
-use vis_codec::storage::base64_encode;
+use vis_codec::base64::base64_encode;
 use vis_core::{Body, Gateway, Request, Response};
 use vis_guest::HostResult;
 

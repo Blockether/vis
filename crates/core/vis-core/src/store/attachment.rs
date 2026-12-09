@@ -64,7 +64,7 @@ impl Inline {
         if encoded.len() > INLINE_LIMIT.div_ceil(3) * 4 {
             return None;
         }
-        let bytes = vis_codec::storage::base64_decode(encoded)?;
+        let bytes = vis_codec::base64::base64_decode(encoded)?;
         if bytes.is_empty() || bytes.len() > INLINE_LIMIT {
             return None;
         }

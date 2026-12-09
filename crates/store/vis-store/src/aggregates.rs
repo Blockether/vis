@@ -13,10 +13,10 @@ pub struct AggregateScope {
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewAggregate {
     pub extension_id: String,
-    pub aggregate_key: StoredValue,
-    pub kind: StoredValue,
+    pub aggregate_key: Value,
+    pub kind: Value,
     pub index_data: Option<Value>,
-    pub content: Option<StoredValue>,
+    pub content: Option<Value>,
     pub scope: AggregateScope,
 }
 
@@ -27,7 +27,7 @@ pub struct Aggregate {
     pub aggregate_key: Value,
     pub kind: Value,
     pub index_data: Option<Value>,
-    pub content: Option<StoredValue>,
+    pub content: Option<Value>,
     pub scope: AggregateScope,
     pub created_at: i64,
     pub updated_at: i64,
@@ -37,8 +37,8 @@ pub struct Aggregate {
 pub struct AggregateFilter {
     pub id: Option<String>,
     pub extension_id: Option<String>,
-    pub aggregate_key: Option<StoredValue>,
-    pub kind: Option<StoredValue>,
+    pub aggregate_key: Option<Value>,
+    pub kind: Option<Value>,
     pub scope: AggregateScope,
     pub exact_scope: bool,
     pub index_data: BTreeMap<String, String>,

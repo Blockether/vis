@@ -45,7 +45,7 @@ use vis_tools::native::{Jail, PackageTool, WorkerLauncher as Launcher};
 pub(super) fn sdk_response(result: Result<(u16, Value), vis_core::ApiError>) -> Value {
     let (status, body) = result.unwrap_or_else(|error| (error.status, error.envelope()));
     let content =
-        vis_codec::storage::base64_encode(vis_codec::wire::canonical_json_str(&body).as_bytes());
+        vis_codec::base64::base64_encode(vis_codec::wire::canonical_json_str(&body).as_bytes());
     json!({"status":status,"headers":{"content-type":"application/json"},"content":content})
 }
 

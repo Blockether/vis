@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use vis_codec::storage::base64_decode;
+use vis_codec::base64::base64_decode;
 use vis_providers::ports::{HttpPort, HttpRequest, LocalFuture};
 
 pub(super) fn setting(side: &Value, key: &str) -> Option<String> {

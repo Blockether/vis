@@ -18,7 +18,7 @@ use std::{
     time::Duration,
 };
 use tokio::{sync::watch, task::JoinSet, time::Instant};
-use vis_codec::{id::is_uuid, storage::base64_encode};
+use vis_codec::{base64::base64_encode, id::is_uuid};
 use vis_core::{
     ApiError, Gateway,
     ports::{LiveReadiness, Random},

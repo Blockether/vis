@@ -1,7 +1,6 @@
 //! The storage traits. Each trait holds the operations of one domain.
 
 use crate::prelude::*;
-use vis_codec::storage::StoredValue;
 
 /// A step that runs before a fork commits. It gets the new session ID, the copied
 /// turn ID pairs and whether the whole session was copied. An error rolls the fork back.
@@ -62,12 +61,8 @@ pub trait SessionStore {
         value: Option<&Value>,
         ttl_ms: i64,
     ) -> Result<()>;
-    fn snapshot_tree(&self, sid: &str, limit: usize) -> Result<Option<StoredValue>>;
-    fn restore_snapshot(
-        &self,
-        tree: &StoredValue,
-        input: &RestoreSnapshot,
-    ) -> Result<(String, bool)>;
+    fn snapshot_tree(&self, sid: &str, limit: usize) -> Result<Option<Value>>;
+    fn restore_snapshot(&self, tree: &Value, input: &RestoreSnapshot) -> Result<(String, bool)>;
     fn next_task_number(&self, sid: &str) -> Result<i64>;
 }
 
@@ -272,7 +267,7 @@ pub trait ActivityStore {
         sid: &str,
         aid: &str,
         event: &ActivityEdge<'_>,
-        reduce: &mut dyn FnMut(Option<&StoredValue>) -> Result<StoredValue>,
+        reduce: &mut dyn FnMut(Option<&Value>) -> Result<Value>,
     ) -> Result<ActivityMetadata>;
     /// The presenter owns search text. The predicate receives a complete row.
     fn activity_records(
@@ -281,7 +276,7 @@ pub trait ActivityStore {
         aid: &str,
         after: i64,
         limit: usize,
-        keep: &mut dyn FnMut(&StoredValue) -> bool,
+        keep: &mut dyn FnMut(&Value) -> bool,
     ) -> Result<Option<ActivityPage>>;
 }
 
@@ -383,7 +378,7 @@ pub trait QueueStore {
         row: &PendingTurn,
         state: &str,
         owner: PendingOwner,
-        payload: &StoredValue,
+        payload: &Value,
     ) -> Result<bool>;
     /// Interrupt the latest run left by a dead gateway and hold its queue.
     fn interrupt_abandoned_run(&self, sid: &str, tid: &str, state: &str) -> Result<bool>;

@@ -40,7 +40,7 @@ pub fn signed_out(name: &str) -> Value {
 }
 
 pub fn base64url(bytes: &[u8]) -> String {
-    vis_codec::storage::base64_encode(bytes)
+    vis_codec::base64::base64_encode(bytes)
         .trim_end_matches('=')
         .replace('+', "-")
         .replace('/', "_")

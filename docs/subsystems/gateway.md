@@ -21,7 +21,7 @@ flowchart LR
 | Crate | Owns |
 | --- | --- |
 | `vis-contract` | Routes, wire types, bounds, errors. `xtask` generates from `contract/`. |
-| `vis-codec` | Pure JSON wire rules, canonical and ordered JSON, ETags, VISJ1 and SSE frames. |
+| `vis-codec` | Pure JSON wire rules, canonical and ordered JSON, ETags, Zstandard and SSE frames. |
 | `vis-core` | Gateway behavior from request to response or event stream. |
 | `vis-providers` | Model wire styles, OAuth, routing and error classes through `Http`. |
 | `vis-store`, `vis-store-sqlite` | The sole durable state port, `Store`, and its native SQLite backend. |

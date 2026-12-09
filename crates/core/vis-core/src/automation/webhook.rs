@@ -2,8 +2,8 @@
 use crate::http::Headers;
 use serde_json::Value;
 use vis_codec::{
+    base64::{base64_decode, base64_encode},
     etag::hmac_sha256,
-    storage::{base64_decode, base64_encode},
 };
 
 fn confirmed(expected: [u8; 32], supplied: Option<Vec<u8>>) -> bool {

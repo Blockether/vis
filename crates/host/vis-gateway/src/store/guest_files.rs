@@ -260,7 +260,7 @@ impl Attachments for GuestFiles {
                     if total + bytes.len().div_ceil(3) * 4 > 96 * 1024 * 1024 {
                         return Err(db::Error::Invalid("The pending attachments are too large."));
                     }
-                    (Some(vis_codec::storage::base64_encode(&bytes)), None, size, None)
+                    (Some(vis_codec::base64::base64_encode(&bytes)), None, size, None)
                 }
                 AttachmentData::Reference { path, size } => (None, Some(format!("vis-ref://{path}")), size.min(i64::MAX as u64) as i64, Some(path)),
             };
@@ -326,7 +326,7 @@ impl Attachments for GuestFiles {
                         .input
                         .base64
                         .as_deref()
-                        .and_then(vis_codec::storage::base64_decode));
+                        .and_then(vis_codec::base64::base64_decode));
                 }
                 if w.db
                     .session_attachments_meta(&owner.run.session_id)?

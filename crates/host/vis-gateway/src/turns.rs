@@ -952,7 +952,7 @@ fn image_bytes(media: &str, data: &str) -> bool {
     // Inspect only the first 12 decoded bytes; the store decodes the whole payload.
     let Some(head) = data
         .get(..data.len().min(16))
-        .and_then(vis_codec::storage::base64_decode)
+        .and_then(vis_codec::base64::base64_decode)
     else {
         return false;
     };

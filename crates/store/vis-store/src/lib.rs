@@ -63,7 +63,6 @@ mod prelude {
     pub(crate) use serde::{Deserialize, Serialize};
     pub(crate) use serde_json::Value;
     pub(crate) use std::collections::{BTreeMap, BTreeSet};
-    pub(crate) use vis_codec::storage::StoredValue;
 }
 
 /// Serde helpers of the row types.

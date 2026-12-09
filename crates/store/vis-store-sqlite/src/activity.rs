@@ -1,34 +1,13 @@
 use crate::types::*;
 use crate::{Error, Result, SqliteStore, one, payload, rows};
 use rusqlite::{Connection, params};
-use vis_codec::storage::{StoredValue as S, pack};
+use serde_json::{Value, json};
 
-fn kw(name: &str) -> S {
-    S::Keyword(None, name.into())
-}
-fn field<'a>(row: &'a S, key: &str) -> Option<&'a S> {
-    match row {
-        S::Map(v) | S::SortedMap(v) => v
-            .iter()
-            .find(|(k, _)| matches!(k,S::Keyword(None,n)|S::String(n) if n==key))
-            .map(|(_, x)| x),
-        _ => None,
-    }
-}
-fn set(row: &mut S, key: &str, value: S) -> Result<()> {
-    if let S::Map(v) = row {
-        if let Some((_, val)) = v
-            .iter_mut()
-            .find(|(k, _)| matches!(k,S::Keyword(None,n)|S::String(n) if n==key))
-        {
-            *val = value;
-        } else {
-            v.push((kw(key), value));
-        }
-        Ok(())
-    } else {
-        Err(Error::Invalid("An Activity record needs a map."))
-    }
+fn set(row: &mut Value, key: &str, value: Value) -> Result<()> {
+    row.as_object_mut()
+        .ok_or(Error::Invalid("An Activity record needs a map."))?
+        .insert(key.into(), value);
+    Ok(())
 }
 fn state(name: &str) -> Result<ActivityState> {
     match name {
@@ -47,25 +26,20 @@ fn terminal(state: ActivityState) -> Result<ActivityState> {
         Ok(state)
     }
 }
-fn encode_metadata(counts: ActivityCounts) -> Result<Vec<u8>> {
-    Ok(pack(&S::Map(vec![
-        (kw("state"), kw(counts.state().name())),
-        (
-            kw("counts"),
-            S::Map(vec![
-                (kw("running"), S::Integer(counts.running)),
-                (kw("succeeded"), S::Integer(counts.succeeded)),
-                (kw("failed"), S::Integer(counts.failed)),
-                (kw("cancelled"), S::Integer(counts.cancelled)),
-            ]),
-        ),
-    ]))?)
+fn encode_metadata(counts: ActivityCounts) -> Result<String> {
+    payload::pack(&json!({
+        "state": counts.state().name(),
+        "counts": {"running": counts.running, "succeeded": counts.succeeded,
+            "failed": counts.failed, "cancelled": counts.cancelled},
+    }))
 }
-fn decode_metadata(bytes: &[u8], revision: i64) -> Result<ActivityMetadata> {
-    let v = payload::unpack(bytes)?;
-    let n = |key| match field(&v, "counts").and_then(|m| field(m, key)) {
-        Some(S::Integer(v)) => *v,
-        _ => 0,
+fn decode_metadata(text: &str, revision: i64) -> Result<ActivityMetadata> {
+    let v = payload::json(text)?;
+    let n = |key: &str| {
+        v.get("counts")
+            .and_then(|c| c.get(key))
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
     };
     let counts = ActivityCounts {
         running: n("running"),
@@ -79,17 +53,17 @@ fn decode_metadata(bytes: &[u8], revision: i64) -> Result<ActivityMetadata> {
         revision,
     })
 }
-fn decode_record(raw: (String, i64, String, bool, Vec<u8>)) -> Result<ActivityRecord> {
+fn decode_record(raw: (String, i64, String, bool, String)) -> Result<ActivityRecord> {
     let (id, sequence, kind, visible, raw) = raw;
     Ok(ActivityRecord {
         id,
         sequence,
         state: state(&kind)?,
         visible,
-        row: payload::unpack(&raw)?,
+        row: payload::json(&raw)?,
     })
 }
-fn record(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, i64, String, bool, Vec<u8>)> {
+fn record(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, i64, String, bool, String)> {
     Ok((
         row.get(0)?,
         row.get(1)?,
@@ -106,7 +80,7 @@ fn history(db: &Connection, id: &str) -> Result<Option<(String, ActivityMetadata
         |r| {
             Ok((
                 r.get::<_, String>(0)?,
-                r.get::<_, Vec<u8>>(1)?,
+                r.get::<_, String>(1)?,
                 r.get::<_, i64>(2)?,
             ))
         },
@@ -150,8 +124,8 @@ impl SqliteStore {
                     after=item.1;
                     if selection.only.as_ref().is_some_and(|ids|!ids.contains(&item.0))||selection.except.contains(&item.0){continue}
                     let mut r=decode_record(item)?;
-                    set(&mut r.row,"state",kw(outcome.name()))?;set(&mut r.row,"summary",S::String(summary.into()))?;
-                    db.execute("UPDATE activity_invocation SET state=?3,visible=1,payload=?4 WHERE history_id=?1 AND id=?2",params![aid,r.id,outcome.name(),pack(&r.row)?])?;settled+=1;
+                    set(&mut r.row,"state",json!(outcome.name()))?;set(&mut r.row,"summary",json!(summary))?;
+                    db.execute("UPDATE activity_invocation SET state=?3,visible=1,payload=?4 WHERE history_id=?1 AND id=?2",params![aid,r.id,outcome.name(),payload::pack(&r.row)?])?;settled+=1;
                 }
             }
             if settled>0{m.counts.amount(ActivityState::Running,-settled);m.counts.amount(outcome,settled);m=save_metadata(db,aid,m.counts,m.revision+1)?;}
@@ -171,9 +145,7 @@ impl ActivityStore for SqliteStore {
         sid: &str,
         aid: &str,
         event: &ActivityEdge<'_>,
-        reduce: &mut dyn FnMut(
-            Option<&vis_codec::storage::StoredValue>,
-        ) -> vis_store::Result<vis_codec::storage::StoredValue>,
+        reduce: &mut dyn FnMut(Option<&Value>) -> vis_store::Result<Value>,
     ) -> vis_store::Result<ActivityMetadata> {
         self.write(|db|{
             let known=history(db,aid)?;
@@ -186,13 +158,13 @@ impl ActivityStore for SqliteStore {
             };
             let mut row=reduce(old.as_ref().map(|r|&r.row))?;
             let seq=old.as_ref().map_or(event.sequence,|r|r.sequence);
-            set(&mut row,"id",S::String(event.id.into()))?;set(&mut row,"sequence",S::Integer(seq))?;set(&mut row,"state",kw(state.name()))?;
-            let visible=state!=ActivityState::Running || field(&row,"show-start")!=Some(&S::Bool(false));
+            set(&mut row,"id",json!(event.id))?;set(&mut row,"sequence",json!(seq))?;set(&mut row,"state",json!(state.name()))?;
+            let visible=state!=ActivityState::Running || row.get("show-start")!=Some(&Value::Bool(false));
             let (mut counts,revision)=if let Some((_,m))=known{(m.counts,m.revision)}else{
                 let c=ActivityCounts::default();
                 db.execute("INSERT INTO activity_history(id,session_soul_id,metadata,owner_pid,owner_started_at) VALUES(?1,?2,?3,?4,?5)",params![aid,sid,encode_metadata(c)?,event.owner.pid,event.owner.started_at])?;(c,0)
             };
-            db.execute("INSERT INTO activity_invocation(history_id,id,sequence,state,visible,payload) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(history_id,id) DO UPDATE SET state=excluded.state,visible=excluded.visible,payload=excluded.payload",params![aid,event.id,seq,state.name(),visible,pack(&row)?])?;
+            db.execute("INSERT INTO activity_invocation(history_id,id,sequence,state,visible,payload) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(history_id,id) DO UPDATE SET state=excluded.state,visible=excluded.visible,payload=excluded.payload",params![aid,event.id,seq,state.name(),visible,payload::pack(&row)?])?;
             if let Some(old)=old{counts.amount(old.state,-1);} counts.amount(state,1);
             save_metadata(db,aid,counts,revision+1)
         })
@@ -205,7 +177,7 @@ impl ActivityStore for SqliteStore {
         aid: &str,
         after: i64,
         limit: usize,
-        keep: &mut dyn FnMut(&vis_codec::storage::StoredValue) -> bool,
+        keep: &mut dyn FnMut(&Value) -> bool,
     ) -> vis_store::Result<Option<ActivityPage>> {
         if after < 0 || limit == 0 {
             return Err(vis_store::Error::Invalid(
