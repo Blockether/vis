@@ -31,8 +31,8 @@ describe('a queued message delivered into the turn', () => {
     expect(band?.querySelectorAll(':scope > div')).toHaveLength(2);
     expect(band?.textContent).toContain('Also check the lint config.');
     const text = container.textContent ?? '';
-    // The reasoning folds into the THINKING row of its digest, below the message.
-    expect(text).not.toContain('Checking the lint config too.');
+    // The reasoning is its own THINKING band, below the message.
+    expect(text.indexOf('Also check the lint config.')).toBeLessThan(text.indexOf('Checking the lint config too.'));
     expect(text.indexOf('Also check the lint config.')).toBeLessThan(text.lastIndexOf('THINKING'));
     expect(text.indexOf('I read the test.')).toBeLessThan(text.indexOf('Also check the lint'));
   });

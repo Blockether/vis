@@ -1995,22 +1995,18 @@ describe('steps between progress notes', () => {
     expect(painted.container.textContent).not.toContain('wait_for_seal()');
   });
 
-  // Regression: thinking flashed outside the digest until the step's code arrived.
-  it.each([false, true])('folds thinking without code into a THINKING row (live: %s)', (live) => {
+  // Regression, user report: thinking without code showed THINKING twice, a digest row and the
+  // label of the band under it. It is one band, as it looks inside a digest with code.
+  it.each([false, true])('paints thinking without code as one THINKING band (live: %s)', (live) => {
     const thought = 'Plan the queue change.';
     const painted = render(
       <IterationTrace whole showCode live={live} iterations={[{ id: 'think', thinking: thought, forms: [] }]} />,
     );
-    const digest = painted.getByRole('button', { name: 'Expand steps: THINKING' });
-    expect(painted.getByText('THINKING')).toHaveClass('text-ui', 'font-bold', 'italic');
-    expect(painted.container.textContent).not.toContain(thought);
-    fireEvent.click(digest);
-    // Regression, user report: the open band repeated the row's THINKING label.
-    const band = painted.container.querySelector('.bg-thinking-surface')!;
-    expect(band).not.toHaveTextContent('THINKING');
+    expect(painted.container.querySelectorAll('[data-step-digest]')).toHaveLength(0);
     expect(painted.getAllByText('THINKING')).toHaveLength(1);
-    expect(painted.container.textContent).toContain(thought);
-    fireEvent.click(digest);
+    const band = painted.container.querySelector('.bg-thinking-surface')!;
+    expect(band).toHaveTextContent('THINKING');
+    expect(band).toHaveTextContent(thought);
     painted.rerender(
       <IterationTrace
         whole
@@ -2032,7 +2028,8 @@ describe('steps between progress notes', () => {
     painted.rerender(
       <IterationTrace whole showCode iterations={[{ ...failed, thinking: 'Plan the call.' }]} />,
     );
-    expect(painted.getByRole('button', { name: 'Expand steps: THINKING' })).toBeInTheDocument();
+    expect(painted.container.querySelectorAll('[data-step-digest]')).toHaveLength(0);
+    expect(painted.getAllByText('THINKING')).toHaveLength(1);
     expect(painted.container.textContent).not.toContain('RAW EXECUTION');
   });
 

@@ -2134,13 +2134,10 @@ export function observeBox(box: Element, measure: () => (() => void) | void): ()
 export const ThinkingBand = memo(function ThinkingBand({
   children,
   railed = false,
-  bare = false,
 }: {
   children: string;
   /** Align this band with the code and Activity surfaces inside a trace. */
   railed?: boolean;
-  /** No label and no clamp: a THINKING digest row above already names and folds it. */
-  bare?: boolean;
 }) {
   const normalized = normalizeReasoning(children);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -2171,7 +2168,7 @@ export const ThinkingBand = memo(function ThinkingBand({
   // Collapsing is derived, not stored: a block with nothing hidden is never expanded.
   const expanded = isExpandRequested && hiddenRows > 0;
   if (!normalized || normalized === ENCRYPTED_REASONING_PLACEHOLDER) return null;
-  const collapsible = !bare && hiddenRows >= REASONING_COLLAPSE_MIN_HIDDEN;
+  const collapsible = hiddenRows >= REASONING_COLLAPSE_MIN_HIDDEN;
 
   return (
     // A step's reasoning and code share one edge with no margin between them.
@@ -2186,7 +2183,7 @@ export const ThinkingBand = memo(function ThinkingBand({
           own smaller step it stretched that span's line box, and the centred row then set
           the word THINKING half a pixel lower whenever the count was there — the label
           stepped under the cursor that clicked it. Same order as CODE and RESULT. */}
-      {bare ? null : collapsible ? (
+      {collapsible ? (
         <CollapsibleTrigger
           open={expanded}
           variant="thinking"
@@ -3040,13 +3037,7 @@ function sameTraceSegment(a: TraceSegmentProps, b: TraceSegmentProps): boolean {
  * failed steps, including executions without Activity. Failures and stops color the chevron.
  * The measured time stays on the right. The row keeps its live control when open.
  * Open the row to see thinking, code, Activity and errors. Mirrors `render/step-digest-entries`.
- * Thinking without code shows THINKING; the same row becomes the digest when code arrives.
  */
-/** Whether any chunk holds a code form or a card, so its digest row is more than THINKING. */
-function chunksHaveForms(chunks: Chunk[]): boolean {
-  return chunks.some((chunk) => (chunk.kind === 'code' ? chunk.forms : chunk.cards).length > 0);
-}
-
 function StepDigest({
   chunks,
   live,
@@ -3452,9 +3443,9 @@ const TraceSegment = memo(function TraceSegment({
     [segment],
   );
   // Summarized, the steps under a note fold into one digest row. Opening it shows their
-  // thinking, code and Activity. Thinking alone already folds, so it never shows outside the
-  // digest that its code joins later. Mirrors the TUI (`render/render-step-digests`).
-  const digest = summarize && (chunks.length > 0 || thinking.length > 0);
+  // thinking, code and Activity. Thinking without code is its own THINKING band, with no
+  // row above it that would repeat the label. Mirrors the TUI (`render/render-step-digests`).
+  const digest = summarize && chunks.length > 0;
   const expanded = !digest || open;
   // A closed digest shows no steps, the running step too: its row counts that step as
   // running. A step painted below the row flashed its code until it folded in.
@@ -3468,7 +3459,6 @@ const TraceSegment = memo(function TraceSegment({
   const lives = useMemo(() => {
     const forms = chunks.flatMap((chunk) => (chunk.kind === 'code' ? chunk.forms : []));
     // The stray views stay in session order, so the control still opens the newest view.
-    // A THINKING row without code leaves them as runs below it.
     const stray = new Set(strayViews);
     const views = liveViews.filter(
       (view) =>
@@ -3540,12 +3530,7 @@ const TraceSegment = memo(function TraceSegment({
           )}
         </StepDigest>
       )}
-      {digest && open && thinking && (
-        // A digest without code is the THINKING row itself, so its band repeats no label.
-        <ThinkingBand railed bare={!chunksHaveForms(chunks)}>
-          {thinking}
-        </ThinkingBand>
-      )}
+      {digest && open && thinking && <ThinkingBand railed>{thinking}</ThinkingBand>}
       {/* Chunk-to-chunk breathing room: each chunk is one call (its program
           glued to its own results), so the ONLY whitespace in the stack
           falls BETWEEN calls. */}
