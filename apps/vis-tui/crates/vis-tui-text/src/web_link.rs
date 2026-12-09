@@ -1,16 +1,9 @@
 //! Links in transcript prose.
-fn scheme(s: &str) -> Option<usize> {
-    [
-        "http://",
-        "https://",
-        "file:///",
-        "mailto:",
-        "t3code://",
-        "t3code-beta://",
-    ]
-    .into_iter()
-    .find(|p| s.get(..p.len()).is_some_and(|s| s.eq_ignore_ascii_case(p)))
-    .map(str::len)
+pub(crate) fn scheme(s: &str) -> Option<usize> {
+    ["http://", "https://", "file:///", "mailto:"]
+        .into_iter()
+        .find(|p| s.get(..p.len()).is_some_and(|s| s.eq_ignore_ascii_case(p)))
+        .map(str::len)
 }
 
 fn trim_url(mut s: &str) -> &str {

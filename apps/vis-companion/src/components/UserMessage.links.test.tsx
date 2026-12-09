@@ -158,13 +158,12 @@ it.each([
   expect(openPath).toHaveBeenCalledWith(path, 42);
 });
 
-it('opens GitLab merge requests, email and T3 threads with their original targets', () => {
-  const view = render(<Markdown>{'<https://gitlab.com/group/sub/repo/-/merge_requests/8> [email](mailto:me@example.com) [thread](t3code://threads/remote/abc)'}</Markdown>);
+it('opens GitLab merge requests, and email with their original targets', () => {
+  const view = render(<Markdown>{'<https://gitlab.com/group/sub/repo/-/merge_requests/8> [email](mailto:me@example.com)'}</Markdown>);
   const anchors = [...view.container.querySelectorAll('a')];
   expect(anchors.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
     ['group/sub/repo!8', 'https://gitlab.com/group/sub/repo/-/merge_requests/8'],
     ['email', 'mailto:me@example.com'],
-    ['thread', 't3code://threads/remote/abc'],
   ]);
 });
 
@@ -173,4 +172,10 @@ it('preserves the full address of a bare mail link', () => {
   const view = render(<Markdown>{url}</Markdown>);
   expect(links(view.container)).toEqual([url]);
   expect(view.container.textContent).toBe(url);
+});
+
+it.each(['t3code://threads/remote/abc', 't3code-beta://new'])('leaves %s as text', (url) => {
+  const view = render(<Markdown>{`${url} [thread](${url})`}</Markdown>);
+  expect(view.container.textContent).toBe(url + ' thread');
+  expect(view.container.querySelector('a, [role="button"]')).toBeNull();
 });

@@ -96,7 +96,3 @@ export function forgeLabel(href: string): string | null {
   if (section === 'tree' && rest.length) return repo.split('/').at(-1) + '/' + rest.join('/');
   return repo;
 }
-
-export function isT3Link(href: string): boolean {
-  return /^t3code(?:-beta)?:\/\/(?:new\/?|threads\/[^/?#]+\/[^/?#]+\/?)(?:\?[^#]*)?$/i.test(href);
-}

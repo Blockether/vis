@@ -228,6 +228,18 @@ fn inline(node: &Node, mut style: InlineStyle, href: &Option<Arc<str>>, out: &mu
             style.bold = true;
             None
         }
+        Kind::Link(url)
+            if url.split_once("://").is_some_and(|(scheme, _)| {
+                !scheme.contains('/') && crate::web_link::scheme(url).is_none()
+            }) =>
+        {
+            out.push(Inline {
+                text: plain_text(node),
+                style,
+                ..plain()
+            });
+            return;
+        }
         Kind::Link(url) => {
             style.link = true;
             link = Some(Arc::from(url.as_str()));

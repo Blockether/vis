@@ -107,7 +107,7 @@ import { copyWithPastes, parseUserMessage, type UserMessagePart } from '../lib/p
 import { remarkBareLinks } from '../lib/message-links';
 import { fileLinkLabel, fileLocation } from '../lib/file-links';
 import { TEXT_LINK as MARKDOWN_LINK, fileUrlLink, linkedText, WebLink, type OpenPath } from './linked-text';
-import { isT3Link, repeatsUrl } from '../lib/web-links';
+import { repeatsUrl } from '../lib/web-links';
 import { useOpenPath } from '../lib/open-path';
 import { formatCost, formatTokens, turnUsage } from '../lib/usage';
 import { isViewportRotating, onViewportRotation } from '../lib/viewport';
@@ -538,7 +538,7 @@ function hastText(node: HastNode | undefined): string {
  * preview of the app (#449).
  */
 function markdownUrlTransform(url: string): string {
-  return attachmentIdFromHref(url) || fileLocation(url) || isT3Link(url) ? url : defaultUrlTransform(url);
+  return attachmentIdFromHref(url) || fileLocation(url) ? url : defaultUrlTransform(url);
 }
 
 /** Messages parse as GitHub markdown; the parse cache serves a text parsed before. */

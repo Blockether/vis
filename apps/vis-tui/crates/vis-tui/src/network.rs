@@ -354,7 +354,7 @@ impl Feature {
         }
         matches!(
             classify(&url),
-            Scheme::Http | Scheme::Https | Scheme::Mailto | Scheme::T3
+            Scheme::Http | Scheme::Https | Scheme::Mailto
         )
         .then_some(Self::OpenTarget(url))
     }

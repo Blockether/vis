@@ -86,3 +86,12 @@ fn remote_paths_and_forge_links_keep_their_destinations() {
         assert_eq!(lines[0].links()[0].url.as_ref(), href);
     }
 }
+
+#[test]
+fn t3_application_addresses_are_plain_text() {
+    for url in ["t3code://threads/remote/abc", "t3code-beta://new"] {
+        let lines = layout(&format!("{url} [thread]({url})"), 100, Options::default());
+        assert_eq!(lines[0].text(), format!("{url} thread"));
+        assert!(lines[0].links().is_empty());
+    }
+}

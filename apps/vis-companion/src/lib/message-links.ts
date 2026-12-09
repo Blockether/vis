@@ -1,5 +1,3 @@
-import { isT3Link } from './web-links';
-
 /**
  * BARE URLS IN A MESSAGE THAT THE USER SENDS (#446).
  *
@@ -14,10 +12,10 @@ import { isT3Link } from './web-links';
 /** A bare URL ends before a space, an angle bracket, a quote or a backtick. */
 const URL_TEXT = '[^\\s<>"`]';
 /** A bare URL that does not continue a word; group 2 is the URL. */
-const BARE_URL = new RegExp(`(^|[^A-Za-z0-9_])((?:https?://|file:///|mailto:|t3code(?:-beta)?://)${URL_TEXT}+)`, 'gi');
+const BARE_URL = new RegExp(`(^|[^A-Za-z0-9_])((?:https?://|file:///|mailto:)${URL_TEXT}+)`, 'gi');
 const URL_START = new RegExp(`^${URL_TEXT}*`);
 /** A link needs more than its scheme. A file URL must name an absolute path. */
-const LINK = /^(?:https?:\/\/|file:\/\/\/|mailto:|t3code(?:-beta)?:\/\/)./i;
+const LINK = /^(?:https?:\/\/|file:\/\/\/|mailto:)./i;
 /** A code span keeps its text, as in Markdown. */
 const CODE_SPAN = /(`+)[\s\S]*?\1/g;
 const TRAILING_PUNCTUATION = new Set(['.', ',', ':', ';', '!', '?', "'", '"', '*', '_', '~']);
@@ -124,7 +122,7 @@ export function messageLinkParts(text: string): MessageTextPart[] {
   for (const match of text.matchAll(BARE_URL)) {
     const start = match.index + match[1].length;
     const url = trimUrl(match[2]);
-    if (code.some(([from, to]) => start >= from && start < to) || !LINK.test(url) || (/^t3code/i.test(url) && !isT3Link(url)))
+    if (code.some(([from, to]) => start >= from && start < to) || !LINK.test(url))
       continue;
     if (start > at) parts.push(text.slice(at, start));
     parts.push({ url });
