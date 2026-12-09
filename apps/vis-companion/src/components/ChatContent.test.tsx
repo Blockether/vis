@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -2005,8 +2005,10 @@ describe('steps between progress notes', () => {
     expect(painted.getByText('THINKING')).toHaveClass('text-ui', 'font-bold', 'italic');
     expect(painted.container.textContent).not.toContain(thought);
     fireEvent.click(digest);
+    // Regression, user report: the open band repeated the row's THINKING label.
     const band = painted.container.querySelector('.bg-thinking-surface')!;
-    expect(within(band as HTMLElement).getByText('THINKING')).toHaveClass('text-ui', 'font-bold', 'italic');
+    expect(band).not.toHaveTextContent('THINKING');
+    expect(painted.getAllByText('THINKING')).toHaveLength(1);
     expect(painted.container.textContent).toContain(thought);
     fireEvent.click(digest);
     painted.rerender(

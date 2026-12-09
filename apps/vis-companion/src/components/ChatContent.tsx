@@ -2134,10 +2134,13 @@ export function observeBox(box: Element, measure: () => (() => void) | void): ()
 export const ThinkingBand = memo(function ThinkingBand({
   children,
   railed = false,
+  bare = false,
 }: {
   children: string;
   /** Align this band with the code and Activity surfaces inside a trace. */
   railed?: boolean;
+  /** No label and no clamp: a THINKING digest row above already names and folds it. */
+  bare?: boolean;
 }) {
   const normalized = normalizeReasoning(children);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -2168,7 +2171,7 @@ export const ThinkingBand = memo(function ThinkingBand({
   // Collapsing is derived, not stored: a block with nothing hidden is never expanded.
   const expanded = isExpandRequested && hiddenRows > 0;
   if (!normalized || normalized === ENCRYPTED_REASONING_PLACEHOLDER) return null;
-  const collapsible = hiddenRows >= REASONING_COLLAPSE_MIN_HIDDEN;
+  const collapsible = !bare && hiddenRows >= REASONING_COLLAPSE_MIN_HIDDEN;
 
   return (
     // A step's reasoning and code share one edge with no margin between them.
@@ -2183,7 +2186,7 @@ export const ThinkingBand = memo(function ThinkingBand({
           own smaller step it stretched that span's line box, and the centred row then set
           the word THINKING half a pixel lower whenever the count was there — the label
           stepped under the cursor that clicked it. Same order as CODE and RESULT. */}
-      {collapsible ? (
+      {bare ? null : collapsible ? (
         <CollapsibleTrigger
           open={expanded}
           variant="thinking"
@@ -3039,6 +3042,11 @@ function sameTraceSegment(a: TraceSegmentProps, b: TraceSegmentProps): boolean {
  * Open the row to see thinking, code, Activity and errors. Mirrors `render/step-digest-entries`.
  * Thinking without code shows THINKING; the same row becomes the digest when code arrives.
  */
+/** Whether any chunk holds a code form or a card, so its digest row is more than THINKING. */
+function chunksHaveForms(chunks: Chunk[]): boolean {
+  return chunks.some((chunk) => (chunk.kind === 'code' ? chunk.forms : chunk.cards).length > 0);
+}
+
 function StepDigest({
   chunks,
   live,
@@ -3532,7 +3540,12 @@ const TraceSegment = memo(function TraceSegment({
           )}
         </StepDigest>
       )}
-      {digest && open && thinking && <ThinkingBand railed>{thinking}</ThinkingBand>}
+      {digest && open && thinking && (
+        // A digest without code is the THINKING row itself, so its band repeats no label.
+        <ThinkingBand railed bare={!chunksHaveForms(chunks)}>
+          {thinking}
+        </ThinkingBand>
+      )}
       {/* Chunk-to-chunk breathing room: each chunk is one call (its program
           glued to its own results), so the ONLY whitespace in the stack
           falls BETWEEN calls. */}
