@@ -122,6 +122,7 @@ pub struct Gateway {
     services: services::Services,
     id: String,
     started_at: u64,
+    web_opened: Cell<bool>,
     readiness: Cell<Readiness>,
     leases: RefCell<leases::Leases>,
     decision_upload: Cell<bool>,
@@ -166,6 +167,7 @@ impl Gateway {
             settings_secret_key: Cell::new(None),
             automation_rate: RefCell::default(),
             team: agents::Team::default(),
+            web_opened: Cell::new(false),
             launches: RefCell::default(),
             ticket_key,
             uploads: Default::default(),
@@ -262,9 +264,15 @@ impl Gateway {
     pub fn managed_idle(&self) -> bool {
         let leases = self.leases.borrow();
         self.config.managed
+            && !self.web_opened.get()
             && self.ready()
             && leases.len() == 0
             && self.services.turns.running_count() == 0
+            && !self
+                .launches
+                .borrow()
+                .values()
+                .any(|expiry| *expiry > self.ports.clock.wall_ms())
             && (leases.registrations != 0
                 || self
                     .ports

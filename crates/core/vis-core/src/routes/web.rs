@@ -66,6 +66,9 @@ fn redeem<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
                 "This launch link was already used or has expired. Run `vis-agent web` again.",
             ));
         }
+        // A browser can suspend a tab and has no process lease. Keep its gateway
+        // available for reloads until the operator stops it.
+        g.web_opened.set(true);
         let mut grant =
             json!({"gateway_id":g.id,"token":g.config.token,"require_token":g.requires_token()});
         if let Some(name) = g.status().await.get("machine_name") {
@@ -306,6 +309,7 @@ mod tests {
         let clock = Rc::new(ManualClock::new(500));
         let g = Gateway::new(
             Config {
+                managed: true,
                 token: "private".into(),
                 ..Config::default()
             },
@@ -339,6 +343,11 @@ mod tests {
         };
         assert_eq!(mint(false).status, 401);
         let launch = json(mint(true));
+        clock.advance(TTL_MS);
+        assert!(g.managed_idle());
+        assert_eq!(redeem(&launch["code"]).status, 404);
+        let launch = json(mint(true));
+        assert!(!g.managed_idle());
         let grant = redeem(&launch["code"]);
         assert_eq!(grant.headers.get("cache-control"), Some("no-store"));
         assert_eq!(json(grant)["token"], "private");
@@ -346,6 +355,7 @@ mod tests {
         let expired = json(mint(true));
         clock.advance(TTL_MS);
         assert_eq!(redeem(&expired["code"]).status, 404);
+        assert!(!g.managed_idle());
     }
 
     #[test]
