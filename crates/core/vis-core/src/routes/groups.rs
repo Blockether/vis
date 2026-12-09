@@ -177,12 +177,11 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
         if name.is_none() && color.is_none() && archived.is_none() {
             return Err(invalid("no group fields to update"));
         }
-        if archived == Some(true) {
-            let members = g.services().store.group_members(id.clone()).await?;
-            if let Some(member) = members.iter().find(|sid| g.services().events.working(sid)) {
-                return Err(busy(member));
-            }
-        }
+        let members = if archived == Some(true) {
+            idle_members(g, &id).await?
+        } else {
+            Vec::new()
+        };
         let group = g
             .services()
             .store
@@ -200,8 +199,20 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
                 _ => e.into(),
             })?
             .ok_or_else(|| not_found("group", &raw))?;
+        for sid in members {
+            sessions::release_held(g, sid).await;
+        }
         answer(200, group)
     })
+}
+
+/// The members of a group to archive. A working member refuses the archive.
+async fn idle_members(g: &Gateway, id: &str) -> Result<Vec<String>, ApiError> {
+    let members = g.services().store.group_members(id.to_owned()).await?;
+    if let Some(member) = members.iter().find(|sid| g.services().events.working(sid)) {
+        return Err(busy(member));
+    }
+    Ok(members)
 }
 
 fn delete<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
@@ -226,7 +237,7 @@ fn delete<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
             .deleted(&removed.deleted_session_ids)
             .await;
         for id in &removed.deleted_session_ids {
-            g.services().sessions.release_session(id.clone()).await;
+            sessions::release_deleted(g, id.clone()).await;
         }
         answer(200, removed)
     })

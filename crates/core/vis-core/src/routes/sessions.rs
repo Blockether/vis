@@ -523,6 +523,7 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
             })?)
         };
         let is_title = matches!(update, SessionPatch::Title(_));
+        let archiving = matches!(update, SessionPatch::Archive(true));
         let updated = g
             .services()
             .store
@@ -534,6 +535,9 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
                 .events
                 .renamed(&updated.session.id, title)
                 .await;
+        }
+        if archiving {
+            release_held(g, updated.session.id.clone()).await;
         }
         Ok(Response::json(200, &soul(g, &updated, None)))
     })
@@ -549,6 +553,19 @@ fn delete<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
     })
 }
 
+/// Stop what a session holds in the host: extension workers, MCP clients,
+/// the sandbox and shells. Its next turn starts them again.
+pub(super) async fn release_held(g: &Gateway, id: String) {
+    g.services().mcp.release_session(&id).await;
+    g.services().sessions.release_session(id).await;
+}
+
+/// Also forget the client extensions of a deleted session.
+pub(super) async fn release_deleted(g: &Gateway, id: String) {
+    g.services().client_extensions.detach_session(&id);
+    release_held(g, id).await;
+}
+
 pub(super) async fn delete_tree(g: &Gateway, id: String) -> Result<(), ApiError> {
     let store = &g.services().store;
     let roots = store.session_delete_scope(vec![id.clone()]).await?;
@@ -556,9 +573,7 @@ pub(super) async fn delete_tree(g: &Gateway, id: String) -> Result<(), ApiError>
     let deleted = store.session_delete(id).await?;
     g.services().events.deleted(&deleted).await;
     for id in deleted {
-        g.services().client_extensions.detach_session(&id);
-        g.services().mcp.release_session(&id).await;
-        g.services().sessions.release_session(id).await;
+        release_deleted(g, id).await;
     }
     Ok(())
 }
@@ -567,8 +582,7 @@ fn release<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
     Box::pin(async move {
         let id = path_id(p, "sid");
         if valid_uuid(&id) && !g.services().events.working(&id) {
-            g.services().mcp.release_session(&id).await;
-            g.services().sessions.release_session(id).await;
+            release_held(g, id).await;
         }
         Ok(Response::empty(204))
     })
@@ -1286,27 +1300,41 @@ fn bulk_archive<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFutur
             })
             .collect();
         active.sort_unstable_by_key(|s| rank(g, s, &dirty, Order::Recent));
-        let mut working = Vec::new();
-        let mut archived = Vec::new();
-        for s in active {
-            let id = &s.session.id;
-            if g.services().events.working(id) {
-                working.push(id);
-            } else if dry
-                || g.services()
-                    .store
-                    .session_patch(id.clone(), SessionPatch::Archive(true))
-                    .await?
-                    .is_some()
-            {
-                archived.push(id);
-            }
-        }
+        let (archived, working) = archive_idle(g, active, dry).await?;
         answer(
             200,
             json!({"archived":archived,"working":working,"dry_run":dry}),
         )
     })
+}
+
+/// Archive the sessions that do not work now, and release what they hold.
+/// A dry run only sorts them.
+async fn archive_idle<'a>(
+    g: &Gateway,
+    sessions: Vec<&'a SessionFacts>,
+    dry: bool,
+) -> Result<(Vec<&'a String>, Vec<&'a String>), ApiError> {
+    let mut working = Vec::new();
+    let mut archived = Vec::new();
+    for s in sessions {
+        let id = &s.session.id;
+        if g.services().events.working(id) {
+            working.push(id);
+        } else if dry {
+            archived.push(id);
+        } else if g
+            .services()
+            .store
+            .session_patch(id.clone(), SessionPatch::Archive(true))
+            .await?
+            .is_some()
+        {
+            release_held(g, id.clone()).await;
+            archived.push(id);
+        }
+    }
+    Ok((archived, working))
 }
 
 async fn seed_first_sight<'a>(

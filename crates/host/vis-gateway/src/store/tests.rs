@@ -1236,6 +1236,106 @@ async fn session_creation_uses_the_prepared_scope_before_the_global_router() {
 }
 
 #[tokio::test]
+async fn archived_and_deleted_sessions_give_back_their_host_resources() {
+    use std::cell::RefCell;
+    #[derive(Default)]
+    struct Released(RefCell<Vec<String>>);
+    impl vis_core::services::SessionHost for Released {
+        fn prepare(&self, mut input: NewSession) -> ApiFuture<'_, NewSession> {
+            Box::pin(async move {
+                input.model = Some(ModelPin {
+                    provider: "project-test".into(),
+                    model: "local-test".into(),
+                });
+                Ok(input)
+            })
+        }
+        fn release_session(&self, id: String) -> vis_core::ports::LocalBoxFuture<'_, ()> {
+            self.0.borrow_mut().push(id);
+            Box::pin(async {})
+        }
+    }
+
+    let home = Shadow::new();
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+    assert_eq!(opened.await.unwrap(), Ok(()));
+    let store = Rc::new(store);
+    let released = Rc::new(Released::default());
+    let g = Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: Rc::new(ManualClock::new(1_750_000_000_000)),
+            random: Rc::new(CountedIds::default()),
+            spawner: Rc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: store.clone(),
+            sessions: released.clone(),
+            ..Default::default()
+        },
+    );
+    let root = home.0.to_string_lossy().into_owned();
+    let create = |group: Option<String>| {
+        let g = &g;
+        let root = root.clone();
+        async move {
+            let body = json!({"root": root, "group_id": group, "title": "Work"});
+            let created = call(g, "POST", "/v1/sessions", body, 201, None).await;
+            created["id"].as_str().unwrap().to_owned()
+        }
+    };
+    let body = json!({"root": root, "name": "Work"});
+    let ensure = "/v1/projects/actions/ensure";
+    let project = call(&g, "POST", ensure, body, 200, Some("project")).await;
+    let pid = project["id"].as_str().unwrap().to_owned();
+    let taken = || std::mem::take(&mut *released.0.borrow_mut());
+
+    // One archived session.
+    let one = create(None).await;
+    let path = format!("/v1/sessions/{one}");
+    call(&g, "PATCH", &path, json!({"archived": true}), 200, None).await;
+    assert_eq!(taken(), [one.clone()]);
+    call(&g, "PATCH", &path, json!({"archived": false}), 200, None).await;
+    assert!(taken().is_empty());
+
+    // Archive by list, but not in a dry run.
+    let two = create(None).await;
+    let body = json!({"ids": [two], "dry_run": true});
+    call(&g, "POST", "/v1/sessions/actions/archive", body, 200, None).await;
+    assert!(taken().is_empty());
+    let body = json!({"ids": [two]});
+    let reply = call(&g, "POST", "/v1/sessions/actions/archive", body, 200, None).await;
+    assert_eq!(reply["archived"], json!([two]), "{reply}");
+    assert_eq!(taken(), [two]);
+
+    // An archived group and a deleted group.
+    let group = |name: &str| {
+        let body = json!({"project_id": pid, "name": name});
+        let g = &g;
+        async move {
+            call(g, "POST", "/v1/session-groups", body, 201, None).await["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        }
+    };
+    let shelf = group("Shelf").await;
+    let member = create(Some(shelf.clone())).await;
+    let shelf = format!("/v1/session-groups/{shelf}");
+    call(&g, "PATCH", &shelf, json!({"archived": true}), 200, None).await;
+    assert_eq!(taken(), [member]);
+    let purge = group("Purge").await;
+    let member = create(Some(purge.clone())).await;
+    let purge = format!("/v1/session-groups/{purge}?sessions=delete");
+    call(&g, "DELETE", &purge, Value::Null, 200, None).await;
+    assert_eq!(taken(), [member]);
+    drop(g);
+    drop(store);
+    worker.join().unwrap();
+}
+
+#[tokio::test]
 async fn stopping_children_does_not_read_the_provider_router() {
     use vis_core::{
         agents::{NewAgent, stop_children},
