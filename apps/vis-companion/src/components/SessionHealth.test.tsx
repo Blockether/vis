@@ -55,7 +55,7 @@ describe('session health in metrics', () => {
         expect(screen.getByText(label).nextElementSibling).toHaveTextContent(value!);
       }
       expect(screen.getByText(new RegExp(expected.scope!))).toBeInTheDocument();
-      expect(screen.getByText(/including cached input/)).toBeInTheDocument();
+      expect(screen.getByText(/The meter uses reported input/)).toBeInTheDocument();
     } else {
       expect(screen.queryByRole('button', { name: /Context breakdown/ })).not.toBeInTheDocument();
     }
@@ -114,7 +114,7 @@ describe('session health in metrics', () => {
     expect(screen.getByText('No AGENTS.md or CLAUDE.md')).toBeInTheDocument();
     expect(screen.getByText(/Could not read guidance/)).toBeInTheDocument();
     expect(screen.getByRole('meter')).toHaveAttribute('value', '0.6901');
-    expect(screen.getByText(/Disk estimates do not add to context usage/)).toBeInTheDocument();
+    expect(screen.getByText('Sizes on disk, not context usage.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /Context breakdown/ }));
     expect(screen.queryByText('Main AGENTS.md')).not.toBeInTheDocument();
   });

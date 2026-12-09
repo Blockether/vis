@@ -2,11 +2,7 @@ import { useId, useState } from 'react';
 import { humanizeCount } from '../lib/usage';
 import type { SessionHealthData } from '../lib/types';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
-import { PROSE, Text } from '@/components/ui/text';
-import { textVariants } from '@/components/ui/text-variants';
-import { JustifiedProse } from './JustifiedProse';
-
-const NOTE = `${textVariants({ variant: 'description' })} ${PROSE} mt-3`;
+import { Text } from '@/components/ui/text';
 
 /** Context pressure, prompt provenance and filesystem access in session metrics. */
 export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
@@ -166,12 +162,10 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
                   </div>
                 ))}
               </dl>
-              <JustifiedProse className={NOTE}>
-                {isPrepared
-                  ? 'Estimates cover the full prepared request after provider adaptation. '
-                  : 'Estimates cover messages and tools before provider adaptation. '}
-                The context meter uses provider-reported input, including cached input.
-              </JustifiedProse>
+              <Text as="p" variant="description" className="mt-3">
+                {isPrepared ? 'Counts the prepared request. ' : 'Counts messages and tools. '}
+                The meter uses reported input.
+              </Text>
             </CollapsibleContent>
           </>
         ) : (
@@ -211,9 +205,9 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
                   </li>
                 ))}
               </ul>
-              <JustifiedProse className={NOTE}>
-                Disk estimates do not add to context usage. They do not show which files the agent loaded.
-              </JustifiedProse>
+              <Text as="p" variant="description" className="mt-3">
+                Sizes on disk, not context usage.
+              </Text>
             </CollapsibleContent>
           </>
         ) : (
