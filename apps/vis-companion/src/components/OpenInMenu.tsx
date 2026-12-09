@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import type { GatewayClient } from "../lib/gateway";
 import { canOpenOnHost } from "../lib/host";
 import type { FileOpener } from "../lib/types";
-import { ArrowOutIcon, ChevronIcon } from "./icons";
+import { AppMark } from "./AppMark";
+import { ChevronIcon } from "./icons";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 
@@ -92,25 +93,29 @@ export function OpenInMenu({
   };
 
   return (
-    <div className="flex items-stretch self-stretch">
+    // One control: the chosen app opens the file, the arrow picks another.
+    <div className="flex h-7 shrink-0 items-stretch self-center border border-field-edge mouse:h-6">
       <Button
-        variant="band"
-        size="icon"
+        variant="plain"
         title={`Open in ${chosen.label}`}
         aria-label={`Open in ${chosen.label}`}
         disabled={isOpening}
+        className="flex items-center gap-1.5 px-2 font-mono text-meta text-white transition-colors duration-150 enabled:hover:bg-white/5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent disabled:opacity-60 motion-reduce:transition-none"
         onClick={() => open(chosen)}
       >
-        <ArrowOutIcon />
+        <AppMark id={chosen.id} />
+        <span className="truncate">{chosen.label}</span>
       </Button>
       <DropdownMenu
         variant="band"
         label="Open in"
+        className="w-7 border-l border-field-edge text-dialog-hint enabled:hover:bg-white/5 enabled:hover:text-white mouse:w-6"
         icon={<ChevronIcon open className="size-3" />}
         disabled={isOpening}
         items={openers.map((opener) => ({
           id: opener.id,
           label: opener.label,
+          icon: <AppMark id={opener.id} />,
           checked: opener.id === chosen.id,
         }))}
         onSelect={pick}

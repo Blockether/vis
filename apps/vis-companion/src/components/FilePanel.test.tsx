@@ -205,7 +205,7 @@ describe("open files", () => {
     rerender(view());
     expect(screen.getByText("Inline the answer.")).toBeVisible();
     expect(screen.getByLabelText("1 comments")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: /Prepare prompt · 1/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Prepare prompt" }));
     expect(onPrompt).toHaveBeenCalledWith(
       expect.stringContaining("/Users/ana/vis/src/app.ts:1-2"),
     );

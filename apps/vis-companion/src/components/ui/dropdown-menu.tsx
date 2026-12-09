@@ -193,6 +193,8 @@ type DropdownMenuWithItemsProps = {
   icon?: ReactNode;
   /** The look of the trigger, such as `band` on a title band. */
   variant?: 'outline' | 'band';
+  /** Classes of the trigger that belong to the call site. */
+  className?: string;
   items: readonly DropdownMenuEntry[];
   disabled?: boolean;
   onSelect: (id: string) => void;
@@ -213,7 +215,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
 
 /** A command menu with nested levels and keyboard focus. */
 function DropdownMenuWithItems({
-  label, icon, items, disabled, onSelect, nodeId, variant = 'outline',
+  label, icon, items, disabled, onSelect, nodeId, variant = 'outline', className,
 }: DropdownMenuWithItemsProps) {
   const menuId = useId();
   const [open, setOpen] = useState(false);
@@ -272,7 +274,7 @@ function DropdownMenuWithItems({
         variant={variant}
         size={variant === 'band' ? 'icon' : undefined}
         pressEffect="none"
-        className="inline-flex min-w-0 max-w-full items-center gap-2 align-middle"
+        className={cn('inline-flex min-w-0 max-w-full items-center gap-2 align-middle', className)}
         aria-haspopup="menu"
         aria-controls={isOpen ? menuId : undefined}
         aria-expanded={isOpen}
