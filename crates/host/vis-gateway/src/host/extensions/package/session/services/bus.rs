@@ -416,6 +416,8 @@ fn bash_call(frame: &Value, sid: &str) -> Result<BashCall, ApiError> {
                 "cwd",
                 "env",
                 "stdin",
+                "is_tty",
+                "args",
                 "id",
                 "allow_read_write",
                 "timeout",

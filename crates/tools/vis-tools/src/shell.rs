@@ -21,7 +21,12 @@ pub struct ShellRequest {
     pub cwd: PathGrant,
     pub env: Map<String, Value>,
     pub jail_requests: Map<String, Value>,
+    /// Run the command on a real terminal (a PTY or ConPTY, 40 rows by 120 columns).
     pub tty: bool,
+    /// Bytes for stdin. Without a terminal, stdin ends after them.
+    pub stdin: Option<Vec<u8>>,
+    /// Words after the command, as `"$@"` in Bash. They are not quoted again.
+    pub args: Vec<String>,
     pub timeout_ms: Option<u64>,
     pub timeout_secs: Option<f64>,
 }
@@ -172,6 +177,19 @@ impl Tasks {
         let task = cap["id"].as_str().and_then(|id| self.get(caller, id));
         task.filter(|task| cap["token"] == task.token)
             .ok_or_else(|| Error::tool("The bash handle does not belong to this session."))
+    }
+}
+
+/// Stdin bytes from a string, or from `{"base64": string}` for binary data.
+fn stdin_bytes(value: &Value) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    match value {
+        Value::String(text) => Some(text.as_bytes().to_vec()),
+        Value::Object(map) if map.len() == 1 => map
+            .get("base64")
+            .and_then(Value::as_str)
+            .and_then(|text| base64::engine::general_purpose::STANDARD.decode(text).ok()),
+        _ => None,
     }
 }
 
@@ -423,12 +441,16 @@ fn start(
             "id",
             "env",
             "stdin",
+            "is_tty",
+            "args",
             "timeout",
             "allow_read_write",
             "unix_connect",
         ]
     } else {
-        &["command", "cwd", "id", "env", "stdin", "timeout"]
+        &[
+            "command", "cwd", "id", "env", "stdin", "is_tty", "args", "timeout",
+        ]
     };
     for (key, value) in &opts {
         if !allowed.contains(&key.as_str()) {
@@ -442,13 +464,18 @@ fn start(
             || match key.as_str() {
                 "cwd" | "id" | "command" => value.is_string(),
                 "env" => value.is_object(),
-                "stdin" => matches!(value.as_str(), Some("tty" | "null")),
+                // The old modes are refused, so an old caller does not send them as data.
+                "stdin" => !matches!(value.as_str(), Some("tty" | "null")) && stdin_bytes(value).is_some(),
+                "is_tty" => value.is_boolean(),
+                "args" => value
+                    .as_array()
+                    .is_some_and(|items| items.iter().all(Value::is_string)),
                 "timeout" => value.as_f64().is_some_and(|n| n > 0.0 && n.is_finite()),
                 _ => true,
             };
         if !valid {
             return Err(Error::tool(if key == "stdin" {
-                "bash: stdin must be \"tty\" or \"null\".".into()
+                "bash: stdin must be a string or {\"base64\": string}. Use is_tty=True for a terminal.".into()
             } else {
                 format!("Invalid value for bash `{key}`.")
             }));
@@ -568,7 +595,19 @@ fn start(
                     .and_then(Value::as_object)
                     .cloned()
                     .unwrap_or_default(),
-                tty: opts.get("stdin").is_some_and(|v| v == "tty"),
+                tty: opts.get("is_tty").and_then(Value::as_bool).unwrap_or(false),
+                stdin: opts.get("stdin").and_then(stdin_bytes),
+                args: opts
+                    .get("args")
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
                 timeout_ms: timeout_secs.map(|s| (s * 1000.0).ceil() as u64),
                 timeout_secs,
             };
@@ -915,14 +954,15 @@ fn handle_operation(
             if enter {
                 data.push(b'\n');
             }
+            if !task.request.tty {
+                return Err(Error::tool(format!(
+                    "Bash process '{}' has no terminal, and its stdin is closed. To type into it, start the command with is_tty=True.",
+                    task.alias
+                )));
+            }
             adapter.send(&task.started.process, &data)?;
             let mut result = stage(task, &snap, clock, "send");
             result["keys"] = json!(keys_label(&data));
-            if !task.request.tty {
-                result["note"] = json!(
-                    "The stdin of this bash process is empty, so only a program that opens its terminal reads this. To type into stdin, start the command with {\"stdin\": \"tty\"}."
-                );
-            }
             Ok(result)
         }
         "logs" => log_page(

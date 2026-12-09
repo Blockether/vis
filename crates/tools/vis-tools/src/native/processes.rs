@@ -285,6 +285,50 @@ fn request_stop(state: &Mutex<Life>) -> Result<bool, Error> {
     }
 }
 
+/// Write the request's stdin bytes in a thread. Without a terminal, drop the
+/// writer after them, so the program reads end of file.
+fn feed(input: Option<Box<dyn Write + Send>>, request: &ShellRequest) -> Option<Input> {
+    let data = request.stdin.clone().unwrap_or_default();
+    if !request.tty {
+        if let Some(mut input) = input
+            && !data.is_empty()
+        {
+            let _ = thread::Builder::new()
+                .name("vis-bash-stdin".into())
+                .spawn(move || write_patiently(input.as_mut(), &data));
+        }
+        return None;
+    }
+    let input = Arc::new(Mutex::new(input?));
+    if !data.is_empty() {
+        let shared = Arc::clone(&input);
+        let _ = thread::Builder::new()
+            .name("vis-bash-stdin".into())
+            .spawn(move || {
+                if let Ok(mut input) = shared.lock() {
+                    write_patiently(input.as_mut(), &data);
+                }
+            });
+    }
+    Some(input)
+}
+
+/// Write all bytes to a writer that may be non-blocking. Stop when the reader is gone.
+fn write_patiently(input: &mut (dyn Write + Send), mut data: &[u8]) {
+    while !data.is_empty() {
+        match input.write(data) {
+            Ok(0) => return,
+            Ok(n) => data = &data[n..],
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return,
+        }
+    }
+    let _ = input.flush();
+}
+
 fn retire(entry: Active) {
     let _ = request_stop(&entry.state);
     let _ = entry.thread.join();
@@ -322,7 +366,7 @@ impl Processes for NativeProcesses<'_> {
                 return Err(error);
             }
         };
-        let stdin = stdin.map(|input| Arc::new(Mutex::new(input)));
+        let stdin = feed(stdin, request);
         let bridge = self
             .bridge
             .as_deref()

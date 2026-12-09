@@ -299,13 +299,11 @@ pub fn spawn_terminal(
         WindowsStdio::Merged
     };
     let mut process = context.spawn(&plain_command(&command), stdio)?;
-    let input = process.stdin.take();
-    let input = if tty {
-        input.map(|stream| Box::new(stream) as Box<dyn Write + Send>)
-    } else {
-        drop(input);
-        None
-    };
+    // Without a terminal, the caller drops the input after any stdin bytes.
+    let input = process
+        .stdin
+        .take()
+        .map(|stream| Box::new(stream) as Box<dyn Write + Send>);
     drain(&mut process, Some(output))?;
     Ok((
         Box::new(Jailed {
@@ -662,36 +660,42 @@ impl fmt::Debug for Host {
     }
 }
 
+/// A new job that ends its whole tree when its last handle closes.
+fn job() -> io::Result<Job> {
+    use windows_sys::Win32::System::JobObjects::{
+        CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
+    };
+    // SAFETY: null attributes and a null name make an unnamed job.
+    let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+    if handle.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let job = Job(handle);
+    // SAFETY: an all-zero limit structure is valid; the flag is set below.
+    let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    // SAFETY: `limits` is a live structure of the given size.
+    let set = unsafe {
+        SetInformationJobObject(
+            job.0,
+            JobObjectExtendedLimitInformation,
+            (&raw const limits).cast(),
+            u32::try_from(size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>())
+                .map_err(io::Error::other)?,
+        )
+    };
+    if set == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(job)
+}
+
 impl Host {
     fn spawn(command: &mut Command) -> io::Result<Self> {
         use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::System::JobObjects::{
-            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-            SetInformationJobObject,
-        };
-        // SAFETY: null attributes and a null name make an unnamed job.
-        let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-        if handle.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        let job = Job(handle);
-        // SAFETY: an all-zero limit structure is valid; the flag is set below.
-        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        // SAFETY: `limits` is a live structure of the given size.
-        let set = unsafe {
-            SetInformationJobObject(
-                job.0,
-                JobObjectExtendedLimitInformation,
-                (&raw const limits).cast(),
-                u32::try_from(size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>())
-                    .map_err(io::Error::other)?,
-            )
-        };
-        if set == 0 {
-            return Err(io::Error::last_os_error());
-        }
+        use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+        let job = job()?;
         let mut child = command.spawn()?;
         // SAFETY: the child owns its process handle while this call runs.
         if unsafe { AssignProcessToJobObject(job.0, child.as_raw_handle()) } == 0 {
@@ -792,7 +796,8 @@ fn boxed_input(stream: std::process::ChildStdin) -> Box<dyn Write + Send> {
     Box::new(stream)
 }
 
-/// Run one model command in PowerShell 7 with the rights of the user.
+/// Run one model command in PowerShell 7 with the rights of the user. With a
+/// terminal, PowerShell runs on a pseudo console.
 pub(crate) fn host_shell(
     request: &ShellRequest,
     cwd: &Path,
@@ -800,36 +805,363 @@ pub(crate) fn host_shell(
     output: File,
 ) -> Result<ShellChild, Error> {
     use std::process::Stdio;
+    let failed = |error: io::Error| Error::tool(error.to_string());
     let program_files = std::env::var("ProgramFiles").ok();
-    let argv = crate::powershell::argv(
+    let argv = crate::powershell::request_argv(
         &crate::powershell::executable(program_files.as_deref()),
-        &request.command,
+        request,
     );
+    if request.tty {
+        return conpty::spawn(&argv, &plain(cwd), &env, output).map_err(failed);
+    }
     let (program, args) = argv
         .split_first()
         .ok_or_else(|| Error::tool("The PowerShell command is empty."))?;
-    let stderr = output
-        .try_clone()
-        .map_err(|error| Error::tool(error.to_string()))?;
+    let stderr = output.try_clone().map_err(failed)?;
     let mut command = Command::new(program);
     command
         .args(args)
         .current_dir(plain(cwd))
         .env_clear()
         .envs(env)
-        .stdin(if request.tty {
+        .stdin(if request.stdin.is_some() {
             Stdio::piped()
         } else {
             Stdio::null()
         })
         .stdout(output)
         .stderr(stderr);
-    let mut child = Host::spawn(&mut command).map_err(|error| Error::tool(error.to_string()))?;
+    let mut child = Host::spawn(&mut command).map_err(failed)?;
     let stdin = child.child.stdin.take().map(boxed_input);
     Ok(ShellChild {
         child: Box::new(child),
         stdin,
     })
+}
+
+/// Host PowerShell on a pseudo console, for a host with the jail off.
+mod conpty {
+    use super::Job;
+    use crate::native::{OwnedShell, ShellChild};
+    use std::{
+        collections::BTreeMap,
+        ffi::c_void,
+        fs::File,
+        io::{self, Read, Write},
+        os::windows::{
+            ffi::OsStrExt,
+            io::{AsRawHandle, FromRawHandle, OwnedHandle},
+            process::ExitStatusExt,
+        },
+        path::Path,
+        process::ExitStatus,
+        thread::{self, JoinHandle},
+    };
+    use windows_sys::Win32::{
+        Foundation::{HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT},
+        System::{
+            Console::{COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON},
+            JobObjects::{AssignProcessToJobObject, TerminateJobObject},
+            Pipes::CreatePipe,
+            Threading::{
+                CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
+                DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess,
+                INFINITE, InitializeProcThreadAttributeList, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+                PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+                TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
+            },
+        },
+    };
+
+    const ROWS: i16 = 40;
+    const COLUMNS: i16 = 120;
+
+    /// A process tree on a pseudo console. The job ends the tree; closing the
+    /// console ends the output copy.
+    struct Terminal {
+        process: OwnedHandle,
+        pid: u32,
+        job: Job,
+        console: Option<HPCON>,
+        copy: Option<JoinHandle<()>>,
+    }
+
+    // SAFETY: the process, job and console handles are kernel handles. Any thread can use them.
+    unsafe impl Send for Terminal {}
+
+    impl Terminal {
+        fn status(&mut self, wait: u32) -> io::Result<Option<ExitStatus>> {
+            // SAFETY: the process handle is open while `self` lives.
+            match unsafe { WaitForSingleObject(self.process.as_raw_handle(), wait) } {
+                WAIT_OBJECT_0 => {}
+                WAIT_TIMEOUT => return Ok(None),
+                _ => return Err(io::Error::last_os_error()),
+            }
+            let mut code = 0;
+            // SAFETY: the handle is open and `code` is writable.
+            if unsafe { GetExitCodeProcess(self.process.as_raw_handle(), &mut code) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            self.close();
+            Ok(Some(ExitStatus::from_raw(code)))
+        }
+
+        fn close(&mut self) {
+            if let Some(console) = self.console.take() {
+                // SAFETY: this value owns the console and closes it once.
+                unsafe { ClosePseudoConsole(console) };
+            }
+            if let Some(copy) = self.copy.take() {
+                let _ = copy.join();
+            }
+        }
+    }
+
+    impl Drop for Terminal {
+        fn drop(&mut self) {
+            self.close();
+        }
+    }
+
+    impl OwnedShell for Terminal {
+        fn id(&self) -> u32 {
+            self.pid
+        }
+        fn signal_tree(&mut self, _: bool) -> io::Result<()> {
+            // SAFETY: the job handle is open while `self` lives.
+            if unsafe { TerminateJobObject(self.job.0, 1) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        }
+        fn wait(&mut self) -> io::Result<ExitStatus> {
+            self.status(INFINITE)?
+                .ok_or_else(|| io::Error::other("The process did not exit."))
+        }
+        fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+            self.status(0)
+        }
+    }
+
+    fn pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
+        let (mut read, mut write): (HANDLE, HANDLE) = (std::ptr::null_mut(), std::ptr::null_mut());
+        // SAFETY: both outputs are writable; null attributes make private handles.
+        if unsafe { CreatePipe(&mut read, &mut write, std::ptr::null(), 0) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: CreatePipe returned two new handles that nothing else owns.
+        Ok(unsafe { (OwnedHandle::from_raw_handle(read), OwnedHandle::from_raw_handle(write)) })
+    }
+
+    fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
+        text.encode_wide().chain([0]).collect()
+    }
+
+    /// One argument as CreateProcess splits it.
+    fn quoted(argument: &str, line: &mut String) {
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        if !argument.is_empty() && !argument.contains([' ', '\t', '"']) {
+            line.push_str(argument);
+            return;
+        }
+        line.push('"');
+        let mut slashes = 0;
+        for mark in argument.chars() {
+            if mark == '\\' {
+                slashes += 1;
+                continue;
+            }
+            let count = if mark == '"' { slashes * 2 + 1 } else { slashes };
+            line.extend(std::iter::repeat_n('\\', count));
+            line.push(mark);
+            slashes = 0;
+        }
+        line.extend(std::iter::repeat_n('\\', slashes * 2));
+        line.push('"');
+    }
+
+    /// Start `argv` on a pseudo console of 40 rows by 120 columns, in a new job.
+    pub(super) fn spawn(
+        argv: &[String],
+        cwd: &Path,
+        env: &BTreeMap<String, String>,
+        output: File,
+    ) -> io::Result<ShellChild> {
+        let (input_read, input_write) = pipe()?;
+        let (output_read, output_write) = pipe()?;
+        let mut console: HPCON = 0;
+        // SAFETY: the pipe handles are open and `console` is writable.
+        let status = unsafe {
+            CreatePseudoConsole(
+                COORD {
+                    X: COLUMNS,
+                    Y: ROWS,
+                },
+                input_read.as_raw_handle(),
+                output_write.as_raw_handle(),
+                0,
+                &mut console,
+            )
+        };
+        if status < 0 {
+            return Err(io::Error::from_raw_os_error(status));
+        }
+        // The console holds its own copies of its pipe ends.
+        drop((input_read, output_write));
+        let started = start(argv, cwd, env, console);
+        let (process, pid, job) = match started {
+            Ok(started) => started,
+            Err(error) => {
+                // SAFETY: the console was created above and is closed once.
+                unsafe { ClosePseudoConsole(console) };
+                return Err(error);
+            }
+        };
+        let mut source = File::from(output_read);
+        let mut sink = output;
+        let copy = thread::Builder::new()
+            .name("vis-powershell-conpty".into())
+            .spawn(move || {
+                let mut buffer = [0; 8192];
+                while let Ok(count) = source.read(&mut buffer) {
+                    if count == 0 || sink.write_all(&buffer[..count]).is_err() {
+                        break;
+                    }
+                }
+            });
+        let mut terminal = Terminal {
+            process,
+            pid,
+            job,
+            console: Some(console),
+            copy: None,
+        };
+        match copy {
+            Ok(copy) => terminal.copy = Some(copy),
+            Err(error) => {
+                let _ = terminal.signal_tree(true);
+                return Err(error);
+            }
+        }
+        Ok(ShellChild {
+            child: Box::new(terminal),
+            stdin: Some(Box::new(File::from(input_write))),
+        })
+    }
+
+    fn start(
+        argv: &[String],
+        cwd: &Path,
+        env: &BTreeMap<String, String>,
+        console: HPCON,
+    ) -> io::Result<(OwnedHandle, u32, Job)> {
+        let mut size = 0;
+        // SAFETY: a null list asks only for the size of one attribute.
+        unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut size) };
+        let mut list = vec![0u8; size];
+        let attributes = list.as_mut_ptr().cast::<c_void>();
+        // SAFETY: `list` has the size that the first call asked for.
+        if unsafe { InitializeProcThreadAttributeList(attributes, 1, 0, &mut size) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        struct List(*mut c_void);
+        impl Drop for List {
+            fn drop(&mut self) {
+                // SAFETY: the list was initialized and is deleted once.
+                unsafe { DeleteProcThreadAttributeList(self.0) };
+            }
+        }
+        let _list = List(attributes);
+        // SAFETY: the attribute value is the console handle itself, as documented.
+        if unsafe {
+            UpdateProcThreadAttribute(
+                attributes,
+                0,
+                PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE as usize,
+                console as *const c_void,
+                size_of::<HPCON>(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: an all-zero STARTUPINFOEXW is valid before its fields are set.
+        let mut startup: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
+        startup.StartupInfo.cb = u32::try_from(size_of::<STARTUPINFOEXW>()).map_err(io::Error::other)?;
+        // Do not let the child take the gateway's own standard handles.
+        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        startup.StartupInfo.hStdInput = INVALID_HANDLE_VALUE;
+        startup.StartupInfo.hStdOutput = INVALID_HANDLE_VALUE;
+        startup.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
+        startup.lpAttributeList = attributes;
+        let program = wide(std::ffi::OsStr::new(argv.first().map_or("", String::as_str)));
+        let mut line = String::new();
+        for argument in argv {
+            quoted(argument, &mut line);
+        }
+        let mut line = wide(std::ffi::OsStr::new(&line));
+        let mut block: Vec<u16> = env
+            .iter()
+            .flat_map(|(key, value)| format!("{key}={value}\0").encode_utf16().collect::<Vec<_>>())
+            .collect();
+        block.extend([0, 0]);
+        let cwd = wide(cwd.as_os_str());
+        // SAFETY: an all-zero PROCESS_INFORMATION is valid output space.
+        let mut info: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: each string is NUL-terminated and lives through the call.
+        if unsafe {
+            CreateProcessW(
+                program.as_ptr(),
+                line.as_mut_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
+                block.as_ptr().cast(),
+                cwd.as_ptr(),
+                &startup.StartupInfo,
+                &mut info,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: CreateProcessW returned two new handles that nothing else owns.
+        let (process, thread) = unsafe {
+            (
+                OwnedHandle::from_raw_handle(info.hProcess),
+                OwnedHandle::from_raw_handle(info.hThread),
+            )
+        };
+        let job = super::job().and_then(|job| {
+            // SAFETY: both handles are open; the child is still suspended.
+            if unsafe { AssignProcessToJobObject(job.0, process.as_raw_handle()) } == 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(job)
+            }
+        });
+        let job = match job {
+            Ok(job) => job,
+            Err(error) => {
+                // SAFETY: the process handle is open; the child has not run.
+                unsafe { TerminateProcess(process.as_raw_handle(), 1) };
+                return Err(error);
+            }
+        };
+        // SAFETY: the thread handle is open and names the suspended main thread.
+        if unsafe { ResumeThread(thread.as_raw_handle()) } == u32::MAX {
+            let error = io::Error::last_os_error();
+            // SAFETY: the job handle is open.
+            unsafe { TerminateJobObject(job.0, 1) };
+            return Err(error);
+        }
+        Ok((process, info.dwProcessId, job))
+    }
 }
 
 /// Run each model command in PowerShell 7 in a new jail context. The host
@@ -873,9 +1205,9 @@ impl crate::native::Launcher for JailedShell {
             self.scope.scratch.as_deref(),
         )?;
         let program_files = std::env::var("ProgramFiles").ok();
-        let argv = crate::powershell::argv(
+        let argv = crate::powershell::request_argv(
             &crate::powershell::executable(program_files.as_deref()),
-            &request.command,
+            request,
         );
         // powershell::argv always starts with the executable.
         let (program, args) = argv
@@ -900,7 +1232,8 @@ impl crate::native::Launcher for JailedShell {
                 open(&self.resources, &profile.read_write, &profile.read_only)?.seal()?;
             let mut process = jail.spawn(&plain_command(&command), stdio)?;
             let input = process.stdin.take();
-            let input = if request.tty {
+            // Without a terminal, the input lives only to carry the request's stdin.
+            let input = if request.tty || request.stdin.is_some() {
                 input.map(|stream| Box::new(stream) as Box<dyn Write + Send>)
             } else {
                 drop(input);
@@ -1142,6 +1475,8 @@ mod tests {
             env: serde_json::Map::new(),
             jail_requests: serde_json::Map::new(),
             tty: false,
+            stdin: None,
+            args: Vec::new(),
             timeout_ms: None,
             timeout_secs: None,
         };

@@ -148,10 +148,10 @@ fn quiet(operation: &str, signal: &str, verb: &str, object: &str) -> Value {
         "signal": signal, "state": "succeeded", "summary": object,
         "resources": [], "evidence": [], "fallback": {"headline": verb},
     });
-    if !object.trim().is_empty() {
-        if let Some(fallback) = row.get_mut("fallback") {
-            put(fallback, "object", json!(object));
-        }
+    if !object.trim().is_empty()
+        && let Some(fallback) = row.get_mut("fallback")
+    {
+        put(fallback, "object", json!(object));
     }
     row
 }

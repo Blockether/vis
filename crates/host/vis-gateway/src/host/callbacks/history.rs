@@ -125,8 +125,8 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(target.as_deref(), Some("vis_session_id#abc"));
-        assert_eq!(fields.get("search").unwrap(), "x&view=logs");
-        assert_eq!(fields.get("turn").unwrap(), "2");
+        assert_eq!(fields["search"], "x&view=logs");
+        assert_eq!(fields["turn"], "2");
         assert!(arguments(input(json!(["a"]), json!({"session_id":"b"}))).is_err());
         assert!(arguments(input(json!([]), json!({"route":"/v1/settings"}))).is_err());
         assert!(arguments(input(json!([]), json!({"limit":false}))).is_err());

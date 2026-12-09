@@ -123,6 +123,7 @@ impl Launcher for ShellJail {
         if Path::new(&request.cwd.path) != self.run
             || !request.env.is_empty()
             || !request.jail_requests.is_empty()
+            || !request.args.is_empty()
         {
             return Err(Error::tool(
                 "A loose extension shell uses only the worker's approved grants.",
@@ -138,21 +139,26 @@ impl Launcher for ShellJail {
         )
         .map_err(|error| Error::tool(error.to_string()))?;
         #[cfg(unix)]
-        let script = if request.tty {
-            request.command.clone()
+        let (child, input) = if request.tty {
+            vis_guest::jail::spawn_terminal(
+                &self.jail,
+                self.command(&request.command),
+                &self.profile,
+                &self.user,
+                &self.run,
+                output,
+                true,
+            )
         } else {
-            format!("exec 0</dev/null; {}", request.command)
-        };
-        #[cfg(unix)]
-        let (child, input) = vis_guest::jail::spawn_terminal(
-            &self.jail,
-            self.command(&script),
-            &self.profile,
-            &self.user,
-            &self.run,
-            output,
-            true,
-        )
+            vis_guest::jail::spawn_piped(
+                &self.jail,
+                self.command(&request.command),
+                &self.profile,
+                &self.user,
+                &self.run,
+                output,
+            )
+        }
         .map_err(|error| Error::tool(error.to_string()))?;
         Ok(ShellChild {
             child: Box::new(Child(child)),
@@ -281,9 +287,15 @@ impl Shells {
         if self.session.is_empty() {
             return Err("This session has no shell jail policy.".into());
         }
-        let mut row = self.call(BashCall::Start(json!({
-            "command":command, "is_jailed":true,"id":opts[id], "stdin":opts["stdin"],"timeout":opts["timeout"]
-        })), cancel).map_err(message)?;
+        let mut row = self
+            .call(
+                BashCall::Start(json!({
+                    "command":command, "is_jailed":true,"id":opts[id], "stdin":opts["stdin"],
+                    "is_tty":opts["is_tty"],"timeout":opts["timeout"]
+                })),
+                cancel,
+            )
+            .map_err(message)?;
         if wait > 0 && row["status"] == "running" {
             let id = row["id"]
                 .as_str()
@@ -355,7 +367,7 @@ impl Shells {
                 .clamp(0.001, 600.0);
             let row = self.run(
                 command,
-                &json!({"timeout":wait,"stdin":"null"}),
+                &json!({"timeout":wait}),
                 "shell_id",
                 (wait * 1000.0) as u64,
                 cancel,

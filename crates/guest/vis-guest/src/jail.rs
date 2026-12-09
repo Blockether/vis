@@ -26,7 +26,7 @@ jail! {
     mod abi;
     mod process;
     pub use abi::{Jail, RELEASE_COMMIT, RELEASE_TAG};
-    pub use process::{Launcher, PackageTool, PolicyProvider, ProcessPipe, spawn_terminal};
+    pub use process::{Launcher, PackageTool, PolicyProvider, ProcessPipe, spawn_piped, spawn_terminal};
     pub use crate::native::blocked_env;
 }
 #[cfg(all(

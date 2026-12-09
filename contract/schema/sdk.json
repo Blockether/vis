@@ -1371,6 +1371,8 @@
           "cwd",
           "env",
           "stdin",
+          "is_tty",
+          "args",
           "timeout",
           "id",
           "allow_read_write",
@@ -1389,6 +1391,8 @@
           "cwd",
           "env",
           "stdin",
+          "is_tty",
+          "args",
           "timeout",
           "id",
           "allow_read_write"

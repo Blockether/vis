@@ -17,6 +17,23 @@ pub trait Environment: Send {
 }
 
 /// Check the type only after the working directory passed the live policy.
+/// Bash arguments for a request. The words follow as `"$@"`, so no word is
+/// quoted again; `$0` is `bash`.
+#[cfg(unix)]
+pub(crate) fn bash_args(request: &crate::ShellRequest) -> Vec<String> {
+    let script = if request.args.is_empty() {
+        request.command.clone()
+    } else {
+        format!("{} \"$@\"", request.command)
+    };
+    let mut args = vec!["--noprofile".into(), "--norc".into(), "-lc".into(), script];
+    if !request.args.is_empty() {
+        args.push("bash".into());
+        args.extend(request.args.iter().cloned());
+    }
+    args
+}
+
 pub(crate) fn check_cwd(resolved: &str, expected: &str) -> Result<(), Error> {
     let changed = "The Bash working directory is no longer available.";
     if resolved != expected {

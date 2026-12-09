@@ -529,8 +529,12 @@ try:
     await edit('denied.txt', 'protected', 'wrong')
 except PermissionError as error:
     print(f'{type(error).__name__}: {error}')
-sh = await bash('printf terminal; test -t 1', wait=3)
+sh = await bash('printf terminal; test -t 1', is_tty=True, wait=3)
 print(sh.result())
+piped = await bash('test -t 0 || printf pipe; read line; printf "<%s>" "$line"', stdin='fed\n', args=['a b', '$HOME'], wait=3)
+print(piped.out)
+raw = await bash('od -An -tx1', stdin=b'\x00\xff', wait=3)
+print(raw.out.split())
 try:
     open('denied.txt', 'w').write('wrong')
 except PermissionError:
@@ -649,6 +653,9 @@ except PermissionError:
             "{shown}: Blocked by jail.filesystem.deny_write: {shown} is closed to writes in this session: nothing here can change it — continue without that file, or ask the operator to change the rule."
         );
         assert!(stdout.contains(&refusal), "{stdout}");
+        // Without a terminal the jail gets stdin bytes on a pipe and each word as it is.
+        assert!(stdout.contains("pipe<fed><a b><$HOME>"), "{stdout}");
+        assert!(stdout.contains("['00', 'ff']"), "{stdout}");
         assert_eq!(
             fs::read_to_string(root_dir.join("allow.txt")).unwrap(),
             "after\n"
@@ -678,6 +685,8 @@ except PermissionError:
                 ("cat", "succeeded"),
                 ("patch", "succeeded"),
                 ("patch", "failed"),
+                ("bash", "succeeded"),
+                ("bash", "succeeded"),
                 ("bash", "succeeded"),
             ]
         );

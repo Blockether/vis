@@ -9604,17 +9604,44 @@
           ]
         },
         "stdin": {
+          "description": "Bytes for stdin: text, or base64 for binary data. Without a terminal, stdin ends after them. The old modes tty and null are refused.",
           "anyOf": [
             {
-              "enum": [
-                "tty",
-                "null"
-              ]
+              "type": "string",
+              "not": {
+                "enum": [
+                  "tty",
+                  "null"
+                ]
+              }
+            },
+            {
+              "type": "object",
+              "properties": {
+                "base64": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "base64"
+              ],
+              "additionalProperties": false
             },
             {
               "type": "null"
             }
           ]
+        },
+        "is_tty": {
+          "type": "boolean",
+          "description": "Run the command on a real terminal of 40 rows by 120 columns. Input then goes through the input route."
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Words after the command, as \"$@\" in Bash or single-quoted literals in PowerShell. They are not quoted again."
         },
         "id": {
           "type": [
@@ -17782,6 +17809,34 @@
               "items": {
                 "type": "string"
               }
+            },
+            "fields": {
+              "description": "More inputs of an api-key flow. `auth/complete` takes each by its `id`.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "secret": {
+                    "type": "boolean"
+                  },
+                  "optional": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "label",
+                  "secret",
+                  "optional"
+                ],
+                "additionalProperties": false
+              }
             }
           },
           "required": [
@@ -17812,34 +17867,6 @@
               ],
               "items": {
                 "type": "string"
-              }
-            },
-            "fields": {
-              "description": "More inputs of an api-key flow. `auth/complete` takes each by its `id`.",
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string"
-                  },
-                  "label": {
-                    "type": "string"
-                  },
-                  "secret": {
-                    "type": "boolean"
-                  },
-                  "optional": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "id",
-                  "label",
-                  "secret",
-                  "optional"
-                ],
-                "additionalProperties": false
               }
             }
           },

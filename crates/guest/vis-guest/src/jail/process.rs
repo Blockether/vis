@@ -712,6 +712,40 @@ pub fn spawn_terminal(
     Ok((Box::new(child), input))
 }
 
+/// Start a confined command without a terminal. Stdout and stderr go to the
+/// host-owned log; the returned pipe is its stdin. Dropping it ends the input.
+pub fn spawn_piped(
+    jail: &Jail,
+    command: Command,
+    policy: &Profile,
+    home: &std::path::Path,
+    temp: &std::path::Path,
+    output: File,
+) -> io::Result<(Box<dyn WorkerProcess>, Option<File>)> {
+    let owned = Arc::new(Owned {
+        jail: jail.clone(),
+        #[cfg(target_os = "macos")]
+        retired: Mutex::new(Vec::new()),
+    });
+    let (mut child, streams) = start(&owned, command, policy, home, temp, false)?;
+    if let Some(input) = &streams.stdin {
+        nonblocking(input)?;
+    }
+    if let Some(stderr) = streams.stderr {
+        child.pumps.push(pump(
+            stderr,
+            Some(output.try_clone()?),
+            Arc::clone(&child.stop),
+        )?);
+    }
+    if let Some(stdout) = streams.stdout {
+        child
+            .pumps
+            .push(pump(stdout, Some(output), Arc::clone(&child.stop))?);
+    }
+    Ok((Box::new(child), streams.stdin))
+}
+
 fn nonblocking(file: &File) -> io::Result<()> {
     // SAFETY: file owns the descriptor for this call.
     if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } < 0 {

@@ -49,7 +49,8 @@ impl Launcher for HostShell {
     }
 }
 
-/// Run the command in Bash in its own process group.
+/// Run the command in Bash in its own process group. With a terminal, Bash
+/// gets a new session whose controlling terminal is a PTY.
 #[cfg(unix)]
 fn bash(
     request: &ShellRequest,
@@ -58,20 +59,19 @@ fn bash(
     output: File,
 ) -> Result<ShellChild, Error> {
     use std::{os::unix::process::CommandExt, process::Stdio};
-    let script = if request.tty {
-        request.command.clone()
-    } else {
-        format!("exec 0</dev/null; {}", request.command)
-    };
-    let stderr = output
-        .try_clone()
-        .map_err(|error| Error::tool(error.to_string()))?;
-    let child = Command::new("/bin/bash")
-        .args(["--noprofile", "--norc", "-lc", &script])
+    let failed = |error: std::io::Error| Error::tool(error.to_string());
+    let mut command = Command::new("/bin/bash");
+    command
+        .args(crate::native::shell::bash_args(request))
         .current_dir(cwd)
         .env_clear()
-        .envs(env)
-        .stdin(if request.tty {
+        .envs(env);
+    if request.tty {
+        return pty::spawn(command, output).map_err(failed);
+    }
+    let stderr = output.try_clone().map_err(failed)?;
+    let child = command
+        .stdin(if request.stdin.is_some() {
             Stdio::piped()
         } else {
             Stdio::null()
@@ -80,8 +80,168 @@ fn bash(
         .stderr(stderr)
         .process_group(0)
         .spawn()
-        .map_err(|error| Error::tool(error.to_string()))?;
+        .map_err(failed)?;
     ShellChild::from_group(child)
+}
+
+#[cfg(unix)]
+mod pty {
+    use crate::native::{OwnedShell, ShellChild};
+    use rustix::{
+        event::{PollFd, PollFlags, Timespec, poll},
+        fs::{OFlags, open},
+        io::Errno,
+        process::{Pid, Signal, ioctl_tiocsctty, kill_process_group, setsid},
+        pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt},
+        termios::{Winsize, tcsetwinsize},
+    };
+    use std::{
+        fs::File,
+        io::{self, Read, Write},
+        os::{fd::OwnedFd, unix::process::CommandExt},
+        process::{Child, Command, ExitStatus, Stdio},
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        thread::{self, JoinHandle},
+    };
+
+    const ROWS: u16 = 40;
+    const COLUMNS: u16 = 120;
+    const TICK: Timespec = Timespec {
+        tv_sec: 0,
+        tv_nsec: 25_000_000,
+    };
+
+    /// A Bash child on a PTY. Its output thread copies the PTY into the log.
+    struct Terminal {
+        child: Child,
+        group: Pid,
+        stop: Arc<AtomicBool>,
+        copy: Option<JoinHandle<()>>,
+    }
+
+    impl Terminal {
+        fn finish(&mut self) {
+            self.stop.store(true, Ordering::Release);
+            if let Some(copy) = self.copy.take() {
+                let _ = copy.join();
+            }
+        }
+    }
+
+    impl OwnedShell for Terminal {
+        fn id(&self) -> u32 {
+            self.child.id()
+        }
+        fn signal_tree(&mut self, force: bool) -> io::Result<()> {
+            kill_process_group(self.group, if force { Signal::KILL } else { Signal::TERM })
+                .map_err(Into::into)
+        }
+        fn wait(&mut self) -> io::Result<ExitStatus> {
+            let status = self.child.wait()?;
+            self.finish();
+            Ok(status)
+        }
+        fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+            let status = self.child.try_wait()?;
+            if status.is_some() {
+                self.finish();
+            }
+            Ok(status)
+        }
+    }
+
+    /// Open a PTY of 40 rows by 120 columns and start the command on it.
+    pub(super) fn spawn(mut command: Command, output: File) -> io::Result<ShellChild> {
+        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)?;
+        rustix::io::fcntl_setfd(&master, rustix::io::FdFlags::CLOEXEC)?;
+        grantpt(&master)?;
+        unlockpt(&master)?;
+        let name = ptsname(&master, Vec::new())?;
+        let terminal: OwnedFd = open(
+            name.as_c_str(),
+            OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
+            rustix::fs::Mode::empty(),
+        )?;
+        tcsetwinsize(
+            &terminal,
+            Winsize {
+                ws_row: ROWS,
+                ws_col: COLUMNS,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            },
+        )?;
+        command
+            .stdin(Stdio::from(terminal.try_clone()?))
+            .stdout(Stdio::from(terminal.try_clone()?))
+            .stderr(Stdio::from(terminal));
+        // SAFETY: the hook makes only async-signal-safe system calls.
+        unsafe {
+            command.pre_exec(|| {
+                setsid()?;
+                ioctl_tiocsctty(std::os::fd::BorrowedFd::borrow_raw(0))?;
+                Ok(())
+            });
+        }
+        let child = command.spawn()?;
+        // Close the parent's copies of the terminal, so the PTY ends with the child.
+        drop(command);
+        let Some(group) = Pid::from_raw(child.id() as i32) else {
+            return Err(io::Error::other("The PTY child has no process id."));
+        };
+        let input = File::from(master.try_clone()?);
+        let stop = Arc::new(AtomicBool::new(false));
+        let copy = copy(File::from(master), output, Arc::clone(&stop))?;
+        Ok(ShellChild {
+            child: Box::new(Terminal {
+                child,
+                group,
+                stop,
+                copy: Some(copy),
+            }),
+            stdin: Some(Box::new(input)),
+        })
+    }
+
+    /// Copy the PTY into the log until the terminal closes, or shortly after
+    /// the child exits when a background process keeps it open.
+    fn copy(mut source: File, mut sink: File, stop: Arc<AtomicBool>) -> io::Result<JoinHandle<()>> {
+        thread::Builder::new()
+            .name("vis-bash-pty".into())
+            .spawn(move || {
+                let mut buffer = [0; 8192];
+                let mut idle_after_stop = 0;
+                loop {
+                    let ready = {
+                        let mut fds = [PollFd::new(&source, PollFlags::IN)];
+                        poll(&mut fds, Some(&TICK)).unwrap_or(0)
+                    };
+                    if ready == 0 {
+                        if stop.load(Ordering::Acquire) {
+                            idle_after_stop += 1;
+                            if idle_after_stop > 4 {
+                                return;
+                            }
+                        }
+                        continue;
+                    }
+                    match source.read(&mut buffer) {
+                        Ok(0) => return,
+                        Ok(count) => {
+                            if sink.write_all(&buffer[..count]).is_err() {
+                                return;
+                            }
+                        }
+                        Err(error) if error.raw_os_error() == Some(Errno::INTR.raw_os_error()) => {}
+                        // Linux reports EIO when the last terminal descriptor closes.
+                        Err(_) => return,
+                    }
+                }
+            })
+    }
 }
 
 /// A shell that follows the live policy at each launch: the jail when
@@ -144,6 +304,84 @@ mod tests {
         }
     }
 
+    fn host(temp: &Path) -> (HostShell, Caller, PathBuf) {
+        let root_dir = temp.join("project");
+        fs::create_dir_all(&root_dir).unwrap();
+        let root_dir = fs::canonicalize(root_dir).unwrap();
+        let shell = HostShell {
+            scope: Scope {
+                session: "s".into(),
+                namespace: Namespace("ns".into()),
+                root: root_dir.clone(),
+                scratch: None,
+                home: temp.to_path_buf(),
+            },
+            authority: Arc::new(Live(vis_policy::Policy::default())),
+            environment: Box::new(Env),
+        };
+        let caller = Caller {
+            session: "s".into(),
+            namespace: Namespace("ns".into()),
+            call: None,
+        };
+        (shell, caller, root_dir)
+    }
+
+    fn run(shell: &HostShell, caller: &Caller, request: &ShellRequest, log: &Path) -> String {
+        let mut child = shell
+            .launch(caller, request, File::create(log).unwrap())
+            .unwrap();
+        if let (Some(data), false) = (&request.stdin, request.tty) {
+            let mut input = child.stdin.take().expect("a stdin pipe for the bytes");
+            std::io::Write::write_all(&mut input, data).unwrap();
+        }
+        assert!(child.child.wait().unwrap().success());
+        fs::read_to_string(log).unwrap()
+    }
+
+    #[test]
+    fn bash_gets_a_real_terminal_stdin_bytes_and_literal_words() {
+        let temp = std::env::temp_dir().join(format!("vis-host-tty-{}", std::process::id()));
+        let (shell, caller, root_dir) = host(&temp);
+        let log = temp.join("out.log");
+        let request = |command: &str| ShellRequest {
+            door: ShellDoor::Sandbox,
+            id: "1".into(),
+            command: command.into(),
+            cwd: PathGrant {
+                path: root_dir.to_string_lossy().into_owned(),
+                display: String::new(),
+            },
+            env: Map::new(),
+            jail_requests: Map::new(),
+            tty: false,
+            stdin: None,
+            args: Vec::new(),
+            timeout_ms: None,
+            timeout_secs: None,
+        };
+        let terminal = ShellRequest {
+            tty: true,
+            ..request("[ -t 0 ] && [ -t 1 ] && [ -t 2 ] && stty size")
+        };
+        assert_eq!(run(&shell, &caller, &terminal, &log), "40 120\r\n");
+        let pipes = request("[ -t 0 ] || [ -t 1 ] || echo none");
+        assert_eq!(run(&shell, &caller, &pipes, &log), "none\n");
+        let empty = request("cat; echo end");
+        assert_eq!(run(&shell, &caller, &empty, &log), "end\n");
+        let fed = ShellRequest {
+            stdin: Some(b"one\ntwo".to_vec()),
+            ..request("cat; echo; echo end")
+        };
+        assert_eq!(run(&shell, &caller, &fed, &log), "one\ntwo\nend\n");
+        let words = ShellRequest {
+            args: vec!["a b".into(), "$HOME".into(), "'q'".into(), String::new()],
+            ..request("printf '<%s>'")
+        };
+        assert_eq!(run(&shell, &caller, &words, &log), "<a b><$HOME><'q'><>");
+        let _ = fs::remove_dir_all(&temp);
+    }
+
     #[test]
     fn bash_reads_outside_the_session_root_without_the_jail() {
         let temp = std::env::temp_dir().join(format!("vis-host-shell-{}", std::process::id()));
@@ -185,6 +423,8 @@ mod tests {
             env: Map::new(),
             jail_requests: Map::new(),
             tty: false,
+            stdin: None,
+            args: Vec::new(),
             timeout_ms: None,
             timeout_secs: None,
         };
@@ -266,6 +506,8 @@ mod tests {
                 env: Map::new(),
                 jail_requests: Map::new(),
                 tty: false,
+                stdin: None,
+                args: Vec::new(),
                 timeout_ms: None,
                 timeout_secs: None,
             };

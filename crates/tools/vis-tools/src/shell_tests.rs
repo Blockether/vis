@@ -26,10 +26,12 @@ struct Fake<'a> {
     retires: Cell<usize>,
     input: RefCell<Vec<u8>>,
     has_bridge: bool,
+    request: RefCell<Option<ShellRequest>>,
 }
 impl Processes for Fake<'_> {
     fn start(&self, _: &Caller, r: &ShellRequest) -> Result<Started, Error> {
         self.timeout_ms.set(r.timeout_ms);
+        self.request.replace(Some(r.clone()));
         Ok(Started {
             process: "job".into(),
             pid: 9,
@@ -88,6 +90,7 @@ fn rig(clock: &Time, log: Vec<u8>) -> Fake<'_> {
         retires: Cell::new(0),
         input: RefCell::new(Vec::new()),
         has_bridge: false,
+        request: RefCell::new(None),
     }
 }
 
@@ -262,7 +265,7 @@ fn send_defaults_to_enter_and_labels_control_keys() {
         &owner,
         "bash",
         json!(["test"]),
-        json!({"stdin":"tty"}),
+        json!({"is_tty":true}),
     );
     let sent = call(
         &mut tools,
@@ -283,6 +286,56 @@ fn send_defaults_to_enter_and_labels_control_keys() {
     );
     assert_eq!(sent["keys"], "\"n\"");
     assert_eq!(process.input.borrow().as_slice(), b"y\x03\nn");
+}
+
+#[test]
+fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
+    use super::tests::{TestFile, call};
+    let id = Ids::default();
+    let clock = Time(Cell::new(0));
+    let process = rig(&clock, Vec::new());
+    let owner = caller("stdin");
+    let file = TestFile(RefCell::new(Vec::new()), None);
+    let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&process, &clock);
+    let refused = |tools: &mut Tools<'_>, opts: Value| {
+        format!("{:?}", tools.call(&owner, "bash", args(json!(["cat"]), opts)))
+    };
+    for old in ["tty", "null"] {
+        assert!(refused(&mut tools, json!({"stdin": old})).contains("is_tty=True"));
+    }
+    for bad in [
+        json!({"stdin": {"base64": "%%"}}),
+        json!({"stdin": 3}),
+        json!({"is_tty": "yes"}),
+        json!({"args": ["ok", 1]}),
+    ] {
+        assert!(refused(&mut tools, bad.clone()).contains("bash"), "{bad}");
+        assert!(process.request.borrow().is_none(), "{bad}");
+    }
+    let started = call(
+        &mut tools,
+        &owner,
+        "bash",
+        json!(["cat"]),
+        json!({"stdin": {"base64": "AP8K"}, "args": ["a b", "$x"]}),
+    );
+    let request = process.request.borrow().clone().unwrap();
+    assert_eq!(request.stdin.as_deref(), Some(&b"\0\xff\n"[..]));
+    assert_eq!(request.args, ["a b", "$x"]);
+    assert!(!request.tty);
+    let sent = tools.call(&owner, "send", args(json!([started]), json!({"text": "y"})));
+    assert!(format!("{sent:?}").contains("start the command with is_tty=True"));
+    assert!(process.input.borrow().is_empty());
+    call(
+        &mut tools,
+        &owner,
+        "bash",
+        json!(["read x"]),
+        json!({"stdin": "x\n", "is_tty": true}),
+    );
+    let request = process.request.borrow().clone().unwrap();
+    assert_eq!(request.stdin.as_deref(), Some(&b"x\n"[..]));
+    assert!(request.tty && request.args.is_empty());
 }
 
 #[test]

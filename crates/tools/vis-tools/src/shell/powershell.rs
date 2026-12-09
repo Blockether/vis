@@ -50,23 +50,53 @@ pub fn script(command: &str) -> String {
 /// The argv that runs `command` in PowerShell 7. The script is encoded, so no
 /// command-line quoting can change it.
 pub fn argv(executable: &str, command: &str) -> Vec<String> {
+    encoded(executable, command, false)
+}
+
+/// The argv for a shell request. Each word follows the command as a literal
+/// PowerShell string. On a terminal, PowerShell may prompt.
+pub fn request_argv(executable: &str, request: &crate::ShellRequest) -> Vec<String> {
+    encoded(executable, &with_args(&request.command, &request.args), request.tty)
+}
+
+/// The command followed by each word in single quotes. Each quote mark is
+/// doubled; PowerShell also reads the typographic single quotes as quotes.
+pub fn with_args(command: &str, args: &[String]) -> String {
+    args.iter().fold(command.to_owned(), |mut line, word| {
+        line.push_str(" '");
+        for mark in word.chars() {
+            if matches!(mark, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+                line.push(mark);
+            }
+            line.push(mark);
+        }
+        line.push('\'');
+        line
+    })
+}
+
+fn encoded(executable: &str, command: &str, interactive: bool) -> Vec<String> {
     let utf16: Vec<u8> = script(command)
         .encode_utf16()
         .flat_map(u16::to_le_bytes)
         .collect();
-    [
-        executable,
-        "-NoLogo",
-        "-NoProfile",
-        "-NonInteractive",
-        "-OutputFormat",
-        "Text",
-        "-EncodedCommand",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .chain([base64::engine::general_purpose::STANDARD.encode(utf16)])
-    .collect()
+    let flags: &[&str] = if interactive {
+        &["-NoLogo", "-NoProfile", "-OutputFormat", "Text", "-EncodedCommand"]
+    } else {
+        &[
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-OutputFormat",
+            "Text",
+            "-EncodedCommand",
+        ]
+    };
+    std::iter::once(executable)
+        .chain(flags.iter().copied())
+        .map(str::to_owned)
+        .chain([base64::engine::general_purpose::STANDARD.encode(utf16)])
+        .collect()
 }
 
 #[cfg(test)]
@@ -107,5 +137,20 @@ mod tests {
         assert!(decoded.ends_with(
             "if ($LASTEXITCODE) { exit $LASTEXITCODE }\nif (-not $__vis_ok) { exit 1 }\n"
         ));
+    }
+
+    #[test]
+    fn appends_each_word_as_a_literal() {
+        let words = [
+            "a b".to_owned(),
+            "it's $HOME".to_owned(),
+            "x\u{2019}y".to_owned(),
+            String::new(),
+        ];
+        assert_eq!(
+            with_args("Write-Output", &words),
+            "Write-Output 'a b' 'it''s $HOME' 'x\u{2019}\u{2019}y' ''"
+        );
+        assert_eq!(with_args("Get-Date", &[]), "Get-Date");
     }
 }

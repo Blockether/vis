@@ -49,6 +49,8 @@ fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
             "cwd",
             "env",
             "stdin",
+            "is_tty",
+            "args",
             "id",
             "allow_read_write",
             "timeout",
@@ -60,7 +62,12 @@ fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
                 .into_iter()
                 .all(|key| body[key].is_null() || body[key].is_string())
             || body["id"].as_str() == Some("")
-            || (body["stdin"] != "tty" && !body["stdin"].is_null())
+            || !stdin_shape(&body["stdin"])
+            || object.get("is_tty").is_some_and(|v| !v.is_boolean())
+            || object.get("args").is_some_and(|v| {
+                !v.as_array()
+                    .is_some_and(|words| words.iter().all(Value::is_string))
+            })
             || (!body["timeout"].is_null()
                 && !body["timeout"]
                     .as_f64()
@@ -82,6 +89,16 @@ fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
         call(g, req, p, BashCall::Start(body)).await
     })
 }
+/// Stdin is absent, text, or `{"base64": text}`. The old modes `tty` and `null` are refused.
+fn stdin_shape(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::String(text) => !matches!(text.as_str(), "tty" | "null"),
+        Value::Object(map) => map.len() == 1 && map.get("base64").is_some_and(Value::is_string),
+        _ => false,
+    }
+}
+
 fn list<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(call(g, req, p, BashCall::List))
 }

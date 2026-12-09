@@ -1,7 +1,6 @@
 {
   "description": "BashTask and BashResult rules. Each case starts a process with `args` and `kwargs`, then runs `steps` as Python. The steps see `sh` (the handle), `view`, and `door` (the call that started the shell) and put the result in `answer`. `expect` is the answer of `vis.shells.start` in the engine. The engine test `shell-handle-contract-test` runs each case in a real extension worker through `vis.shells.start` and `vis.tools.bash`. Both return an SDK Future. The SDK test `test_shell_contract.py` runs each case on the host outside Vis. Where one door answers differently, the case has a `tools` or `outside` object with a `reason` (a key of `exceptions`) and its own `expect`. The Python `runner` also accepts a sandbox BashTask. A handle id in an answer shows as '<id>'.",
   "exceptions": {
-    "pipe": "Outside Vis, a child process has pipes and no terminal. A line ends with one byte, typed text has no echo, `type` needs a command that started with `stdin: tty`, and Ctrl-D does not end the input.",
     "sh": "Outside Vis, the command runs with `/bin/sh -c`. The engine runs it with `bash -lc`.",
     "op-key": "The answer of the `shell` tool has the `op` key. The SDK handle does not have it.",
     "local": "Outside Vis, no session holds the shell. `attach` is empty, `note` says that the command is a local process, and `keys` is empty after `type`.",
@@ -678,7 +677,7 @@
         "stty -echo 2>/dev/null; printf ready; read word; printf '%s' \"$word\""
       ],
       "kwargs": {
-        "stdin": "tty"
+        "is_tty": true
       }
     },
     {
@@ -739,7 +738,7 @@
         "read word; printf '%s' \"$word\""
       ],
       "kwargs": {
-        "stdin": "tty"
+        "is_tty": true
       }
     },
     {
@@ -893,19 +892,12 @@
         true,
         0
       ],
-      "outside": {
-        "reason": "pipe",
-        "expect": [
-          "a\nb\n",
-          0,
-          4,
-          true,
-          0
-        ]
-      },
       "args": [
         "printf 'a\\nb\\n'"
-      ]
+      ],
+      "kwargs": {
+        "is_tty": true
+      }
     },
     {
       "name": "typed text reaches the program",
@@ -922,21 +914,11 @@
         true,
         0
       ],
-      "outside": {
-        "reason": "pipe",
-        "expect": [
-          "ready\ngot:hello\n",
-          0,
-          16,
-          true,
-          0
-        ]
-      },
       "args": [
         "stty -onlcr <&1 2>/dev/null; echo ready; read x; echo got:$x"
       ],
       "kwargs": {
-        "stdin": "tty"
+        "is_tty": true
       }
     },
     {
@@ -950,7 +932,7 @@
         "read x; echo got:$x"
       ],
       "kwargs": {
-        "stdin": "tty"
+        "is_tty": true
       }
     },
     {
@@ -958,13 +940,9 @@
       "steps": [
         "answer = sh.type('x') is sh and sh.status == 'running'"
       ],
-      "expect": true,
-      "outside": {
-        "reason": "pipe",
-        "expect": {
-          "error": "The stdin of this bash process is empty. To type into it, start the command with {\"stdin\": \"tty\"}.",
-          "is_runtime_error": true
-        }
+      "expect": {
+        "error": "Bash process '<id>' has no terminal, and its stdin is closed. To type into it, start the command with is_tty=True.",
+        "is_runtime_error": true
       },
       "args": [
         "sleep 3"
@@ -1232,7 +1210,7 @@
         "true"
       ],
       "kwargs": {
-        "stdin": "tty"
+        "is_tty": true
       }
     },
     {
@@ -1266,7 +1244,7 @@
         "stty -onlcr <&1 2>/dev/null; echo ready; read x; echo got:$x"
       ],
       "kwargs": {
-        "stdin": "tty"
+        "is_tty": true
       }
     },
     {
@@ -1482,7 +1460,7 @@
         "read x; echo got:$x"
       ],
       "kwargs": {
-        "stdin": "tty"
+        "is_tty": true
       }
     },
     {
@@ -1501,7 +1479,7 @@
         "read x; echo got:$x"
       ],
       "kwargs": {
-        "stdin": "tty"
+        "is_tty": true
       }
     },
     {
@@ -1643,19 +1621,11 @@
         false,
         "exited"
       ],
-      "outside": {
-        "reason": "pipe",
-        "expect": [
-          false,
-          true,
-          "running"
-        ]
-      },
       "args": [
         "cat; echo ended"
       ],
       "kwargs": {
-        "stdin": "tty"
+        "is_tty": true
       }
     },
     {
@@ -1731,7 +1701,7 @@
         "cat"
       ],
       "kwargs": {
-        "stdin": "tty"
+        "is_tty": true
       },
       "steps": [
         "sh.type(123)"
@@ -1747,7 +1717,7 @@
         "cat"
       ],
       "kwargs": {
-        "stdin": "tty"
+        "is_tty": true
       },
       "steps": [
         "sh.type('a', is_enter=1)"

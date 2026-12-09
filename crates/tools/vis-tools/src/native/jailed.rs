@@ -164,25 +164,17 @@ impl crate::native::Launcher for JailedShell {
             self.scope.scratch.as_deref(),
         )?;
         let mut command = Command::new("/bin/bash");
-        let script = if request.tty {
-            request.command.clone()
-        } else {
-            format!("exec 0</dev/null; {}", request.command)
-        };
         command
-            .args(["--noprofile", "--norc", "-lc", &script])
+            .args(super::shell::bash_args(request))
             .current_dir(cwd.path)
             .env_clear()
             .envs(env);
-        let (child, input) = vis_guest::jail::spawn_terminal(
-            &self.jail,
-            command,
-            &profile,
-            &self.scope.home,
-            &self.temp,
-            output,
-            true,
-        )
+        let (home, temp) = (&self.scope.home, &self.temp);
+        let (child, input) = if request.tty {
+            vis_guest::jail::spawn_terminal(&self.jail, command, &profile, home, temp, output, true)
+        } else {
+            vis_guest::jail::spawn_piped(&self.jail, command, &profile, home, temp, output)
+        }
         .map_err(|error| Error::tool(error.to_string()))?;
         Ok(ShellChild {
             child: Box::new(Terminal(child)),

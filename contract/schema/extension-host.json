@@ -1025,7 +1025,19 @@
                     {"type": "null"}
                   ]
                 },
-                "stdin": {"enum": ["tty", null]},
+                "stdin": {
+                  "anyOf": [
+                    {"type": "string", "not": {"enum": ["tty", "null"]}},
+                    {
+                      "type": "object",
+                      "properties": {"base64": {"type": "string"}},
+                      "required": ["base64"],
+                      "additionalProperties": false
+                    },
+                    {"type": "null"}
+                  ]
+                },
+                "is_tty": {"type": ["boolean", "null"]},
                 "timeout": {"anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]}
               },
               "additionalProperties": false
