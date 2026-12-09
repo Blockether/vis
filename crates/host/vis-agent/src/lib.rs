@@ -148,6 +148,19 @@ fn launch(ctx: &ui::Ctx, args: &[String], engine: Engine) -> io::Result<ExitCode
         {
             return forward::run(&bundle_tui, &words, &[]);
         }
+        if selection.stamp.track == "dev"
+            && !remote
+            && ctx.env.get("VIS_WEB_DIR").is_none()
+            && track::has_component(&state::components(&ctx.layout), "web")
+        {
+            use vis_gateway::vis_cli::{self, Command, GatewayCommand};
+            let (globals, command) = vis_cli::parse(args.iter().cloned());
+            if globals.gateway.is_none()
+                && matches!(command, Command::Gateway(GatewayCommand::Web, _))
+            {
+                dev::prepare_web(ctx, &selection)?;
+            }
+        }
         return forward::run(&bundle_engine, args, &[]);
     }
     match tui::plan(args, remote).0 {

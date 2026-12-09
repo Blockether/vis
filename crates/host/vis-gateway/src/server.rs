@@ -746,7 +746,6 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     )?
     .map(Rc::new);
     let addresses = reachable_addresses(&options.host, port);
-    let web = crate::site::web_root().map(Rc::new);
     let pairing = if options.pair && !options.managed {
         Some(crate::client::launch::pairing(
             &options.host,
@@ -917,7 +916,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
             }
             _ = tasks.join_next(), if !tasks.is_empty() => (),
             accepted = accept(&listeners) => match accepted {
-                Ok((socket, peer)) => { tasks.spawn_local(connection(socket, peer, gateway.clone(), registry.clone(), stop.subscribe(), requested.clone(), web.clone(),
+                Ok((socket, peer)) => { tasks.spawn_local(connection(socket, peer, gateway.clone(), registry.clone(), stop.subscribe(), requested.clone(),
                     voice.clone(),
                 )); }
                 Err(error) if matches!(error.kind(), io::ErrorKind::Interrupted | io::ErrorKind::ConnectionAborted | io::ErrorKind::ConnectionReset) => (),
@@ -969,7 +968,6 @@ async fn connection(
     registry: Option<Rc<Registry>>,
     mut stop: watch::Receiver<bool>,
     requested: watch::Sender<bool>,
-    web: Option<Rc<std::path::PathBuf>>,
     voice: Rc<voice::Registry>,
 ) {
     // stand-in: native jail lookup supplies jailed and denies a jailed socket before HTTP.
@@ -986,7 +984,6 @@ async fn connection(
                 gateway.clone(),
                 registry.clone(),
                 requested.clone(),
-                web.clone(),
                 voice.clone(),
             )
         }),
@@ -1005,14 +1002,11 @@ async fn answer(
     gateway: Rc<Gateway>,
     registry: Option<Rc<Registry>>,
     requested: watch::Sender<bool>,
-    web: Option<Rc<std::path::PathBuf>>,
     voice: Rc<voice::Registry>,
 ) -> Result<HttpResponse<WireBody>, hyper::Error> {
-    if let Some(root) = web
-        && matches!(*raw.method(), hyper::Method::GET | hyper::Method::HEAD)
+    if matches!(*raw.method(), hyper::Method::GET | hyper::Method::HEAD)
         && let Some(response) =
-            crate::site::web_asset(&root, raw.uri().path(), raw.method() == hyper::Method::HEAD)
-                .await
+            crate::site::web_asset(raw.uri().path(), raw.method() == hyper::Method::HEAD).await
     {
         return Ok(into_http(response));
     }

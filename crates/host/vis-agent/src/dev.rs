@@ -185,6 +185,75 @@ pub(crate) fn install(ctx: &Ctx, choice: &Choice) -> io::Result<Stamp> {
     assemble(ctx, choice, &build, &commit)
 }
 
+/// Build the selected gateway's Companion on the first local web launch.
+pub(crate) fn prepare_web(ctx: &Ctx, selection: &track::Selection) -> io::Result<()> {
+    let bundle = ctx.layout.bundle(&selection.bundle);
+    let web = bundle.join("vis-web-dev");
+    if web.join("index.html").is_file() {
+        return Ok(());
+    }
+    let _lock = install::Lock::take(&ctx.layout)?;
+    if web.join("index.html").is_file() {
+        return Ok(());
+    }
+    let staging = Staging::new(&ctx.layout)?;
+    let checkout = staging.path().join("source");
+    ctx.say(&format!(
+        "building the Companion web app from Vis {}",
+        selection.stamp.commit
+    ));
+    checkout_web(ctx, &checkout, &selection.stamp.commit)?;
+    let app = checkout.join("apps/vis-companion");
+    let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
+    run(
+        ctx,
+        Command::new(npm).current_dir(&app).arg("ci"),
+        "install Companion dependencies",
+    )?;
+    run(
+        ctx,
+        Command::new(npm)
+            .current_dir(&app)
+            .args(["run", "build:web"]),
+        "build Companion web app",
+    )?;
+    let dist = app.join("dist-web");
+    if !dist.join("index.html").is_file() {
+        return Err(fail1("Companion build produced no index.html"));
+    }
+    fs::rename(dist, web)
+}
+
+fn checkout_web(ctx: &Ctx, checkout: &Path, commit: &str) -> io::Result<()> {
+    run(
+        ctx,
+        Command::new("git")
+            .args(["clone", "--quiet", "--no-checkout"])
+            .arg(ctx.layout.file("src"))
+            .arg(checkout),
+        "clone Companion source",
+    )?;
+    // After rollback the shallow source checkout may only hold a newer commit.
+    if output(git(checkout).args(["rev-parse", "--verify", &format!("{commit}^{{commit}}")]))
+        .is_none()
+    {
+        let url = ctx
+            .env
+            .text("VIS_GATEWAY_REPO_URL")
+            .unwrap_or_else(|| GATEWAY_REPO.to_owned());
+        run(
+            ctx,
+            git(checkout).args(["fetch", "--quiet", "--depth", "1", "--", &url, commit]),
+            "fetch Companion revision",
+        )?;
+    }
+    run(
+        ctx,
+        git(checkout).args(["checkout", "--quiet", "--detach", commit]),
+        "check out Companion source",
+    )
+}
+
 /// The executables and the part records of a dev build.
 struct Build {
     engine: PathBuf,
@@ -541,6 +610,7 @@ fn copy_resources(ctx: &Ctx, bundle: &Path) -> io::Result<()> {
         paths::MANIFEST.to_owned(),
         install::CHOICE_FILE.to_owned(),
         parts::FILE.to_owned(),
+        "vis-web-dev".to_owned(),
     ];
     for entry in fs::read_dir(&from)? {
         let entry = entry?;

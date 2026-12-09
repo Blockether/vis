@@ -120,11 +120,34 @@ pub(crate) fn web_root() -> Option<PathBuf> {
     let root = std::env::var_os("VIS_WEB_DIR")
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
-        .or_else(|| Some(std::env::current_exe().ok()?.parent()?.join("vis-web")))?
+        .or_else(|| bundled_web(&std::env::current_exe().ok()?))?
         .canonicalize()
         .ok()?;
     let index = root.join("index.html").canonicalize().ok()?;
     (index.starts_with(&root) && index.is_file()).then_some(root)
+}
+
+fn bundled_web(engine: &Path) -> Option<PathBuf> {
+    let dir = engine.parent()?;
+    let dev = dir.join("vis-web-dev");
+    Some(if dev.join("index.html").is_file() {
+        dev
+    } else {
+        dir.join("vis-web")
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn a_running_gateway_finds_a_new_dev_web_build() {
+    let bundle = std::env::temp_dir().join(format!("vis-web-{}", std::process::id()));
+    let engine = bundle.join("vis-agent-native");
+    let dev = bundle.join("vis-web-dev");
+    fs::create_dir_all(&dev).unwrap();
+    assert_eq!(bundled_web(&engine), Some(bundle.join("vis-web")));
+    fs::write(dev.join("index.html"), "ready").unwrap();
+    assert_eq!(bundled_web(&engine), Some(dev));
+    fs::remove_dir_all(bundle).unwrap();
 }
 
 fn web_file(path: &str) -> Option<(&str, &'static str)> {
@@ -167,11 +190,11 @@ fn web_file(path: &str) -> Option<(&str, &'static str)> {
     Some((file, mime))
 }
 
-pub(crate) async fn web_asset(root: &Path, path: &str, head: bool) -> Option<vis_core::Response> {
+pub(crate) async fn web_asset(path: &str, head: bool) -> Option<vis_core::Response> {
     let (file, mime) = web_file(path)?;
-    let root = root.to_path_buf();
     let file = file.to_owned();
     let bytes = tokio::task::spawn_blocking(move || {
+        let root = web_root()?;
         let file = root.join(file).canonicalize().ok()?;
         if !file.starts_with(&root) {
             return None;
