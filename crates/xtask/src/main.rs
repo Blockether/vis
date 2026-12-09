@@ -33,8 +33,12 @@ mod view_rules;
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let root = workspace_root(&std::env::current_dir().expect("current directory"))
-        .expect("run xtask inside the Vis checkout");
+    let Some(root) = std::env::current_dir()
+        .ok()
+        .and_then(|dir| workspace_root(&dir))
+    else {
+        return fail(&std::io::Error::other("run xtask inside the Vis checkout"));
+    };
     let result = match args.as_slice() {
         ["runtime-names"] => runtime_names::check(&root, false),
         ["runtime-names", "--lower"] => runtime_names::check(&root, true),

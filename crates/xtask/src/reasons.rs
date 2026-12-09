@@ -55,8 +55,8 @@ pub(crate) fn check(root: &Path) -> io::Result<()> {
 /// The reason of each `#[allow(..)]` or `#[expect(..)]`, with the line where the attribute starts.
 fn reasons(text: &str) -> Vec<(usize, &str)> {
     let mut found = Vec::new();
-    let mut lines = text.lines().enumerate();
-    while let Some((n, line)) = lines.next() {
+    let mut lines = text.lines().zip(1_usize..);
+    while let Some((line, n)) = lines.next() {
         let line = line.trim_start();
         let Some(rest) = line.strip_prefix("#!").or_else(|| line.strip_prefix('#')) else {
             continue;
@@ -67,11 +67,11 @@ fn reasons(text: &str) -> Vec<(usize, &str)> {
         let mut attribute = vec![line];
         while !attribute.last().is_some_and(|line| line.contains(")]")) {
             match lines.next() {
-                Some((_, next)) => attribute.push(next),
+                Some((next, _)) => attribute.push(next),
                 None => break,
             }
         }
-        found.extend(attribute.into_iter().find_map(reason).map(|r| (n + 1, r)));
+        found.extend(attribute.into_iter().find_map(reason).map(|r| (n, r)));
     }
     found
 }

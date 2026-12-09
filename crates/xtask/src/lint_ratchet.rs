@@ -38,6 +38,7 @@ pub(crate) const LINTS: &[&str] = &[
     "clippy::indexing_slicing",
     "clippy::items_after_statements",
     "clippy::large_stack_arrays",
+    "clippy::let_underscore_must_use",
     "clippy::manual_let_else",
     "clippy::match_same_arms",
     "clippy::match_wildcard_for_single_variants",

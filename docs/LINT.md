@@ -40,6 +40,7 @@ cargo run -p xtask -- lint-ratchet --lower   # writes the lower counts for this 
 | `unused_self` | A method that does not use `self` | A function |
 | `manual_let_else`, `single_match_else`, `option_if_let_else`, `if_not_else`, `needless_continue`, `useless_let_if_seq`, `bool_to_int_with_if` | Branches that a shorter form replaces | The form in the lint text |
 | `redundant_clone`, `items_after_statements` | Copies and items in the middle of a body | Remove them, move the item up |
+| `let_underscore_must_use` | `let _ = ...` on a `Result` or other `#[must_use]` value: a lost error | Handle or log the error; `.ok()` loses it the same way |
 | `allow_attributes`, `allow_attributes_without_reason` | `#[allow]`, which stays after the cause goes | `#[expect(lint, reason = "...")]` |
 
 ```sh
