@@ -1547,13 +1547,11 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
 
         if (removing === provider.id && !provider.is_managed)
           return (
-            // What removing COSTS, inside the frame that asks it: the daemon runs
-            // the provider's own logout AND drops its config entry, so this is the
-            // sign-out too, for every device on that machine.
+            // Removing also signs out: the daemon runs the provider's logout and
+            // drops its config entry, for every paired device.
             <ItemConfirm
               key={provider.id}
               question={`Remove ${provider.label}?`}
-              cost="This removes the provider from the gateway for all paired devices."
               confirmLabel="Yes, remove"
               isBusy={pending === `remove:${provider.id}`}
               onKeep={() => setRemoving(null)}
