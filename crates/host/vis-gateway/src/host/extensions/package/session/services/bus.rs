@@ -476,7 +476,7 @@ fn own_session_read(frame: &Value, session: Option<&str>) -> bool {
         && session.is_some_and(|sid| {
             route
                 .and_then(|path| path.strip_prefix(sid))
-                .is_some_and(|tail| matches!(tail, "" | "/context"))
+                .is_some_and(|tail| matches!(tail, "" | "/context" | "/prompt"))
         })
         && frame.as_object().is_some_and(|fields| {
             fields
@@ -649,9 +649,15 @@ mod tests {
             &read("/v1/sessions/own/context"),
             Some("own")
         ));
+        // User report: prompt_audit.snapshot() failed with Gateway HTTP 403.
+        assert!(own_session_read(
+            &read("/v1/sessions/own/prompt"),
+            Some("own")
+        ));
         for route in [
             "/v1/sessions/other/context",
             "/v1/sessions/owner/context",
+            "/v1/sessions/other/prompt",
             "/v1/sessions/own/context/../turns",
         ] {
             assert!(!own_session_read(&read(route), Some("own")), "{route}");
