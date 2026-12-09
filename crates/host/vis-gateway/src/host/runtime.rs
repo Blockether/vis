@@ -1325,6 +1325,20 @@ pub(crate) fn worker_settings(raw: &Value, runtime: &str, limits: &mut Object) {
     }
 }
 
+/// Keep the temporary directories writable for the sandbox interpreter.
+/// Each path is canonical, so `/tmp` on macOS adds `/private/tmp`.
+fn extend_temp_roots(write: &mut Vec<PathBuf>, tmpdir: Option<std::ffi::OsString>) {
+    let candidates = [Some(env::temp_dir()), tmpdir.map(PathBuf::from)]
+        .into_iter()
+        .flatten()
+        .chain(cfg!(unix).then(|| PathBuf::from("/tmp")));
+    for path in candidates.filter_map(|path| canonicalize(path).ok()) {
+        if !write.contains(&path) {
+            write.push(path);
+        }
+    }
+}
+
 fn failed(error: String) -> ToolResult {
     ToolResult {
         error: Some(error),
@@ -1880,6 +1894,7 @@ impl LazyWorker {
         if can_write && !write.contains(&root_dir) {
             write.push(root_dir.clone());
         }
+        extend_temp_roots(&mut write, env::var_os("TMPDIR"));
         let mut read: Vec<PathBuf> = can_read.then(|| root_dir.clone()).into_iter().collect();
         if can_read {
             read.extend(policy.read_only.iter().cloned());
@@ -2579,6 +2594,21 @@ mod worker_settings_tests {
         );
         worker_settings(&json!({}), "python", &mut limits);
         assert!(limits.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sandbox_write_roots_keep_the_temporary_directories() {
+        let tmp = canonicalize("/tmp").unwrap();
+        let own = canonicalize(env::temp_dir()).unwrap();
+        let mut write = vec![tmp.clone()];
+        extend_temp_roots(&mut write, Some("/tmp".into()));
+        assert_eq!(write.iter().filter(|p| **p == tmp).count(), 1);
+        assert!(write.contains(&own));
+        let mut write = Vec::new();
+        extend_temp_roots(&mut write, Some("/vis-missing-tmpdir".into()));
+        assert!(write.contains(&tmp));
+        assert!(write.iter().all(|p| p.is_absolute() && p.exists()));
     }
 }
 
