@@ -87,6 +87,85 @@ fn installed_package(source: &Path, home: &Path) -> Arc<Package> {
     Arc::new(Package::read_at(&installed, target).unwrap())
 }
 
+/// User report (session ed78881f): a block past its deadline failed the turn and
+/// closed the worker. A block that stops on the cancel keeps its worker and names.
+/// A block stuck in a C call does not stop, so its worker retires.
+#[tokio::test]
+#[ignore = "Needs a released runtime package and staged jail resources"]
+async fn released_session_block_past_its_deadline() {
+    let path = |name| PathBuf::from(env::var_os(name).expect("Set the session proof paths"));
+    let (state, resources) = (path("VIS_HOME"), path("VIS_GATEWAY_RESOURCES"));
+    let package =
+        Package::read_at(&path("VIS_TEST_SESSION_PACKAGE"), Target::host().unwrap()).unwrap();
+    let descriptor = package.descriptor().clone();
+    let (jail, scope, authority, scratch) = prepare(
+        &state,
+        None,
+        "deadline-proof".into(),
+        &resources,
+        &json!({}),
+        &json!({}),
+    )
+    .unwrap();
+    let launcher = Arc::new(launcher(
+        jail,
+        scope.clone(),
+        Arc::new(authority),
+        scratch.clone(),
+        vec![package.root().to_owned()],
+    ));
+    let (ready, _) = oneshot::channel();
+    let (_, held) = mpsc::channel();
+    let runtime = PackageRuntime::new(
+        Arc::new(package),
+        scope.root,
+        scratch,
+        launcher,
+        Arc::new(HeldService {
+            ready: std::sync::Mutex::new(Some(ready)),
+            release: std::sync::Mutex::new(held),
+        }),
+        scope.namespace,
+    );
+    let peer = runtime
+        .start(descriptor.clone(), Role::Session)
+        .await
+        .unwrap();
+    peer.hello(Hello {
+        protocol_version: descriptor.protocol_version,
+        role: Role::Session,
+        limits: Object::new(),
+    })
+    .await
+    .unwrap();
+    let eval = |block: &str, source: &str| Eval {
+        block: block.into(),
+        source: source.into(),
+        limits: Object::from_iter([("timeout_ms".into(), 1000.into())]),
+    };
+    let late = peer
+        .eval(eval(
+            "busy",
+            "kept = 41\nprint('started')\nwhile True:\n    pass",
+        ))
+        .await
+        .unwrap();
+    let error = late.error.as_ref().expect("the deadline");
+    assert_eq!(error.code, "deadline", "{error:?}");
+    assert!(late.settled && late.stdout.contains("started"), "{late:?}");
+    let next = peer.eval(eval("next", "print(kept + 1)")).await.unwrap();
+    assert!(
+        next.error.is_none() && next.stdout.contains("42"),
+        "{next:?}"
+    );
+    let stuck = peer
+        .eval(eval("stuck", "import time\ntime.sleep(30)"))
+        .await
+        .unwrap_err();
+    assert_eq!(stuck.code, "runtime-timeout");
+    println!("A busy block stopped and kept its worker; a stuck block retired it.");
+}
+
 #[tokio::test]
 #[ignore = "Needs a released runtime package and staged jail resources"]
 async fn released_session_eval_park() {

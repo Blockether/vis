@@ -1200,6 +1200,16 @@ impl LazyWorker {
             result.fold_count = self.fold_count.replace(0);
             self.extensions.clear_activity();
             drop(owner);
+            if !result.fatal && worker.is_stopped() {
+                // The block passed its deadline and its worker is gone. Keep the
+                // result for the model; the next block starts from the saved state.
+                *slot = None;
+                self.live.replace(None);
+                if let Some(payload) = &hook {
+                    self.extensions.after_op(&op, payload).await;
+                }
+                return Ok(result);
+            }
             if !result.fatal
                 && let (Some(format), Some(cap)) =
                     (self.state_format(), worker.package_capabilities())

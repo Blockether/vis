@@ -421,15 +421,26 @@ mod mac {
         );
     }
 
-    #[test]
-    fn pinned_worker_under_seatbelt() {
-        let (Some(resources), Some(package)) = (
-            env::var_os("VIS_JAIL_TEST_RESOURCES"),
-            env::var_os("VIS_TEST_SESSION_PACKAGE"),
-        ) else {
-            eprintln!("Skip: set VIS_JAIL_TEST_RESOURCES and VIS_TEST_SESSION_PACKAGE.");
-            return;
-        };
+    type Published = Rc<RefCell<Vec<(Run, Vec<ActivityRecord>)>>>;
+
+    /// A session worker of the staged package. Fields drop in order: the
+    /// worker goes before its folder.
+    struct Started {
+        tools: Session,
+        scope: Scope,
+        authority: Arc<Live>,
+        activities: Published,
+        root_dir: PathBuf,
+        denied: PathBuf,
+        temp: Temp,
+    }
+
+    /// Start the staged package under Seatbelt with these block limits.
+    fn start(
+        resources: &std::ffi::OsStr,
+        package: &std::ffi::OsStr,
+        limits: serde_json::Map<String, Value>,
+    ) -> Started {
         let temp = Temp::new();
         let (root_dir, scratch) = (temp.0.join("project"), temp.0.join("tmp"));
         for dir in [&root_dir, &scratch] {
@@ -505,7 +516,7 @@ mod mac {
             factory,
             descriptor,
             "py3".into(),
-            Default::default(),
+            limits,
             move |run, activity| output.borrow_mut().push((run.clone(), activity)),
         ))
         .unwrap();
@@ -523,53 +534,50 @@ mod mac {
             remove: vec![],
         }))
         .unwrap();
-        let source = r#"print(await show('allow.txt'))
-print(await edit('allow.txt', 'before', 'after'))
-try:
-    await edit('denied.txt', 'protected', 'wrong')
-except PermissionError as error:
-    print(f'{type(error).__name__}: {error}')
-sh = await bash('printf terminal; test -t 1', is_tty=True, wait=3)
-print(sh.result())
-piped = await bash('test -t 0 || printf pipe; read line; printf "<%s>" "$line"', stdin='fed\n', args=['a b', '$HOME'], wait=3)
-print(piped.out)
-raw = await bash('od -An -tx1', stdin=b'\x00\xff', wait=3)
-print(raw.out.split())
-try:
-    open('denied.txt', 'w').write('wrong')
-except PermissionError:
-    print('kernel denied')"#;
+        Started {
+            tools,
+            scope,
+            authority,
+            activities,
+            root_dir,
+            denied,
+            temp,
+        }
+    }
+
+    /// Run one turn: each source is one model block, then a final answer.
+    fn run_blocks(tools: &Session, blocks: &[&str]) -> Script {
         let route = Route {
             provider: "scripted".into(),
             model: "local".into(),
         };
+        let call = |(index, source): (usize, &&str)| FinalResponse {
+            parts: vec![
+                Content::ToolCall(ToolCall {
+                    id: format!("call-{index}"),
+                    name: "py3".into(),
+                    input: json!({"code":source}),
+                })
+                .into(),
+            ],
+            finish: Some(FinishReason::ToolCalls),
+            route: Some(route.clone()),
+            ..FinalResponse::default()
+        };
+        let mut answers: VecDeque<_> = blocks.iter().enumerate().map(call).collect();
+        answers.push_back(FinalResponse {
+            parts: vec![
+                Content::Text {
+                    text: "Done".into(),
+                }
+                .into(),
+            ],
+            finish: Some(FinishReason::Stop),
+            route: Some(route.clone()),
+            ..FinalResponse::default()
+        });
         let script = Script {
-            answers: RefCell::new(VecDeque::from([
-                FinalResponse {
-                    parts: vec![
-                        Content::ToolCall(ToolCall {
-                            id: "call".into(),
-                            name: "py3".into(),
-                            input: json!({"code":source}),
-                        })
-                        .into(),
-                    ],
-                    finish: Some(FinishReason::ToolCalls),
-                    route: Some(route.clone()),
-                    ..FinalResponse::default()
-                },
-                FinalResponse {
-                    parts: vec![
-                        Content::Text {
-                            text: "Done".into(),
-                        }
-                        .into(),
-                    ],
-                    finish: Some(FinishReason::Stop),
-                    route: Some(route.clone()),
-                    ..FinalResponse::default()
-                },
-            ])),
+            answers: RefCell::new(answers),
             ..Script::default()
         };
         let mut turn = SessionQueue::new(SID.into())
@@ -614,7 +622,7 @@ except PermissionError:
         wait(driver::run_turn(
             Ports {
                 provider: &script,
-                tools: &tools,
+                tools,
                 clock: &Wall(Instant::now()),
                 journal: &script,
                 events: &script,
@@ -624,6 +632,45 @@ except PermissionError:
             &Cancel::default(),
         ))
         .unwrap();
+        assert!(script.answers.borrow().is_empty());
+        script
+    }
+
+    #[test]
+    fn pinned_worker_under_seatbelt() {
+        let (Some(resources), Some(package)) = (
+            env::var_os("VIS_JAIL_TEST_RESOURCES"),
+            env::var_os("VIS_TEST_SESSION_PACKAGE"),
+        ) else {
+            eprintln!("Skip: set VIS_JAIL_TEST_RESOURCES and VIS_TEST_SESSION_PACKAGE.");
+            return;
+        };
+        let Started {
+            tools,
+            scope,
+            authority,
+            activities,
+            root_dir,
+            denied,
+            temp: _temp,
+        } = start(&resources, &package, Default::default());
+        let source = r#"print(await show('allow.txt'))
+print(await edit('allow.txt', 'before', 'after'))
+try:
+    await edit('denied.txt', 'protected', 'wrong')
+except PermissionError as error:
+    print(f'{type(error).__name__}: {error}')
+sh = await bash('printf terminal; test -t 1', is_tty=True, wait=3)
+print(sh.result())
+piped = await bash('test -t 0 || printf pipe; read line; printf "<%s>" "$line"', stdin='fed\n', args=['a b', '$HOME'], wait=3)
+print(piped.out)
+raw = await bash('od -An -tx1', stdin=b'\x00\xff', wait=3)
+print(raw.out.split())
+try:
+    open('denied.txt', 'w').write('wrong')
+except PermissionError:
+    print('kernel denied')"#;
+        let script = run_blocks(&tools, &[source]);
         assert!(script.answers.borrow().is_empty());
         let records = script.records.borrow();
         let step = records
@@ -703,5 +750,61 @@ except PermissionError:
         let tools = Rc::new(tools);
         check_routes(Rc::clone(&tools), scope, authority);
         wait(tools.worker().stop()).unwrap();
+    }
+
+    /// User report (session ed78881f): a block past its time limit failed the
+    /// turn. A block that stops keeps its worker, its names and its shells, and
+    /// the turn goes on.
+    #[test]
+    fn a_block_past_its_time_limit_is_model_input() {
+        let (Some(resources), Some(package)) = (
+            env::var_os("VIS_JAIL_TEST_RESOURCES"),
+            env::var_os("VIS_TEST_SESSION_PACKAGE"),
+        ) else {
+            eprintln!("Skip: set VIS_JAIL_TEST_RESOURCES and VIS_TEST_SESSION_PACKAGE.");
+            return;
+        };
+        let limits = serde_json::Map::from_iter([("timeout_ms".into(), 2000.into())]);
+        let started = start(&resources, &package, limits);
+        let script = run_blocks(
+            &started.tools,
+            &[
+                "kept = 41\nsh = await bash('sleep 20', background=True)\nprint('started')\nwhile True:\n    pass",
+                "print(kept + 1)\nprint(sh.snapshot().status)",
+            ],
+        );
+        assert!(script.answers.borrow().is_empty(), "the turn went on");
+        let records = script.records.borrow();
+        let forms: Vec<_> = records
+            .iter()
+            .filter_map(|r| match r {
+                Record::Step(step) if !step.forms.is_empty() => Some(&step.forms[0].result),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(forms.len(), 2, "{forms:?}");
+        let late = forms[0];
+        assert!(late.is_timeout && !late.fatal, "{late:?}");
+        assert!(
+            late.error
+                .as_deref()
+                .is_some_and(|e| e.contains("time limit")),
+            "{late:?}"
+        );
+        assert!(
+            late.stdout
+                .as_deref()
+                .is_some_and(|s| s.contains("started")),
+            "{late:?}"
+        );
+        let next = forms[1];
+        assert_eq!(next.error, None, "{next:?}");
+        let stdout = next.stdout.as_deref().unwrap();
+        assert!(
+            stdout.contains("42") && stdout.contains("running"),
+            "{stdout}"
+        );
+        assert!(!started.tools.is_stopped());
+        wait(started.tools.worker().stop()).unwrap();
     }
 }

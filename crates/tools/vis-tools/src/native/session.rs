@@ -746,12 +746,7 @@ impl driver::Tools for Session {
                     };
                 }
                 Ok((result, None)) => return unsettled(result),
-                Err(error) => {
-                    return ToolResult {
-                        is_timeout: error.code == "deadline",
-                        ..failed(error.message, true)
-                    };
-                }
+                Err(error) => return eval_failed(error),
             };
             guard.finished = true;
             drop(guard);
@@ -833,6 +828,24 @@ fn unsettled(result: Evaluation) -> ToolResult {
     }
 }
 
+/// A block whose worker did not stop after its deadline. The worker is gone, so
+/// the next block starts a new one from the last saved state. The turn goes on.
+const WORKER_TIMEOUT: &str = "The block passed its time limit and did not stop, so Vis \
+     stopped its session worker. The next block starts a new worker from the state saved \
+     after the last finished block: names set since then are gone, and the shells of the \
+     stopped worker were stopped. Start long work in the background and wait for it in a \
+     later block.";
+
+fn eval_failed(error: Fault) -> ToolResult {
+    if matches!(error.code.as_str(), "runtime-timeout" | "deadline") {
+        return ToolResult {
+            is_timeout: true,
+            ..failed(WORKER_TIMEOUT.into(), false)
+        };
+    }
+    failed(error.message, true)
+}
+
 fn failed(error: String, fatal: bool) -> ToolResult {
     ToolResult {
         error: Some(error),
@@ -864,6 +877,23 @@ mod evaluation_tests {
             repair_note("x = (1", "x = 1"),
             "Vis repaired this block before running it.\n"
         );
+    }
+
+    #[test]
+    fn a_worker_timeout_is_model_input_and_other_faults_end_the_turn() {
+        let fault = |code: &str| Fault {
+            code: code.into(),
+            message: "Guest fault".into(),
+            data: None,
+        };
+        let result = eval_failed(fault("runtime-timeout"));
+        assert!(result.is_timeout);
+        assert!(!result.fatal, "a timeout must not end the turn");
+        assert_eq!(result.error.as_deref(), Some(WORKER_TIMEOUT));
+        let other = eval_failed(fault("runtime-stopped"));
+        assert!(other.fatal);
+        assert!(!other.is_timeout);
+        assert_eq!(other.error.as_deref(), Some("Guest fault"));
     }
 
     #[test]

@@ -543,8 +543,10 @@ impl Live {
                         .pending
                         .contains_key(&id)
                     {
-                        if eval {
-                            self.unwind_timed_out(id, &wait);
+                        // A block that stops on the cancel keeps its worker,
+                        // its names and its shells. The model reads the cause.
+                        if eval && let Some(answer) = self.unwind_timed_out(id, &wait) {
+                            return Ok(past_deadline(answer));
                         }
                         if self.sharing.is_lane() {
                             self.abort_package();
@@ -567,30 +569,36 @@ impl Live {
         Ok(wait)
     }
 
-    /// Ask a timed-out block to unwind. A worker that does not unwind leaves
-    /// hang evidence before the caller retires it.
-    fn unwind_timed_out(&self, eval: FrameId, wait: &mpsc::Receiver<Answer>) {
-        let Some((block, calls)) = self
+    /// Ask a timed-out block to unwind. Return its reply when the block and the
+    /// cancel both answer in time; the worker then stays. A worker that does not
+    /// unwind leaves hang evidence before the caller retires it.
+    fn unwind_timed_out(&self, eval: FrameId, wait: &mpsc::Receiver<Answer>) -> Option<Value> {
+        let (block, calls) = self
             .state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .active
             .as_ref()
-            .map(|active| (active.block.clone(), active.callbacks > 0))
-        else {
-            return;
-        };
-        let unwound = self
+            .map(|active| (active.block.clone(), active.callbacks > 0))?;
+        let grace = if calls { CANCEL_CALLS } else { CANCEL };
+        let cancel = self
             .post(Operation::Cancel {
                 call: block,
                 package: None,
             })
-            .is_ok_and(|_| {
-                wait.recv_timeout(if calls { CANCEL_CALLS } else { CANCEL })
-                    .is_ok()
-            });
-        if !unwound {
-            self.capture_hang(eval);
+            .ok();
+        let reply = cancel.as_ref().and_then(|_| wait.recv_timeout(grace).ok());
+        // The next block needs an idle worker: the cancel must answer too.
+        let idle = |cancel: Option<&mpsc::Receiver<Answer>>| {
+            cancel.is_some_and(|c| c.recv_timeout(grace).is_ok_and(|a| a.is_ok()))
+        };
+        match reply {
+            Some(Ok(value)) if idle(cancel.as_ref()) => Some(value),
+            Some(_) => None,
+            None => {
+                self.capture_hang(eval);
+                None
+            }
         }
     }
 
@@ -1448,6 +1456,29 @@ fn start_process_fault(role: Role, error: Error, message: &str) -> Fault {
         fault("runtime-start", message)
     }
 }
+/// The reply of a block that stopped on the cancel after its deadline.
+/// A block that ended on its own in the same moment keeps its result.
+fn past_deadline(mut value: Value) -> Value {
+    let failed = value.get("error").is_some_and(|e| !e.is_null());
+    let settled = value.get("settled").and_then(Value::as_bool) == Some(true);
+    if (failed || !settled)
+        && let Some(map) = value.as_object_mut()
+    {
+        map.insert("settled".into(), true.into());
+        map.insert(
+            "error".into(),
+            serde_json::json!({"code": "deadline", "message": DEADLINE_NOTE}),
+        );
+    }
+    value
+}
+
+/// What the model reads when its block passed the time limit.
+const DEADLINE_NOTE: &str = "The block passed its time limit and was stopped. \
+     The session keeps the names it set before the stop. Running shells keep running: \
+     see session[\"shells\"]. Start long work in the background and wait for it \
+     in a later block.";
+
 fn timeout() -> Fault {
     fault(
         "runtime-timeout",
@@ -1707,16 +1738,43 @@ mod tests {
         let logs = std::env::temp_dir().join(format!("vis-unwound-{}", std::process::id()));
         let (live, mut guest) = socket_pair_evidence(&logs);
         session_hello(&live, &mut guest, STACK_DIAGNOSTICS);
-        let eval = request(&live, timed_eval(50));
+        let late = request(&live, timed_eval(50));
         assert_eq!(wire_read(&mut guest)["op"], "eval");
         let cancel = wire_read(&mut guest);
         assert_eq!(cancel["op"], "cancel");
+        wire_send(&mut guest, json!({"id":cancel["id"],"value":{}}));
         wire_send(
             &mut guest,
-            json!({"id":2,"value":{"stdout":"","settled":false}}),
+            json!({"id":2,"value":{"stdout":"part","settled":true,
+                "error":{"code":"cancelled","message":"The block was cancelled."}}}),
         );
-        assert_eq!(eval.join().unwrap().unwrap_err().code, "runtime-timeout");
+        let reply = late.join().unwrap().unwrap();
+        assert_eq!(reply["error"]["code"], "deadline");
+        assert_eq!(reply["error"]["message"], DEADLINE_NOTE);
+        assert_eq!(reply["stdout"], "part");
+        assert_eq!(reply["settled"], true);
         assert!(!logs.exists());
+        // The worker stays: the next block runs in it with its names.
+        let next = request(&live, eval());
+        let frame = wire_read(&mut guest);
+        assert_eq!(frame["op"], "eval");
+        let id = frame["id"].clone();
+        wire_send(
+            &mut guest,
+            json!({"id":id,"value":{"stdout":"kept","settled":true}}),
+        );
+        assert_eq!(next.join().unwrap().unwrap()["stdout"], "kept");
+    }
+
+    #[test]
+    fn a_block_that_ends_with_the_cancel_keeps_its_result() {
+        assert_eq!(
+            past_deadline(json!({"stdout":"done","settled":true})),
+            json!({"stdout":"done","settled":true})
+        );
+        let stopped = past_deadline(json!({"stdout":"","settled":false}));
+        assert_eq!(stopped["error"]["code"], "deadline");
+        assert_eq!(stopped["settled"], true);
     }
 
     pub(super) fn handshake(live: &Arc<Live>, guest: &mut BufReader<UnixStream>) {
