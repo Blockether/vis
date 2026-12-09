@@ -23,6 +23,8 @@ jobs:
           AFTER: ${{ github.event.after }}
         shell: bash
         run: |
+          # A force push leaves BEFORE off every branch, so fetch it by its id.
+          git cat-file -e "$BEFORE^{commit}" 2>/dev/null || git fetch -q --no-tags origin "$BEFORE"
           commits=$(git rev-list --no-merges "$BEFORE..$AFTER")
           [[ -n "$commits" ]] || exit 0
           while IFS= read -r commit; do
