@@ -18,6 +18,7 @@ pub const HEIGHT: u16 = 2;
 #[serde(default, rename_all = "kebab-case")]
 pub struct Footer {
     pub provider: Option<String>,
+    pub configure_provider: Option<String>,
     pub model: Option<String>,
     pub cycle: Option<[usize; 2]>,
     pub reasoning: Option<String>,
@@ -341,6 +342,18 @@ fn grouped_label<'a>(rows: &[(&'a Value, &'a Value)]) -> Option<&'a str> {
 }
 
 fn reported_limits(s: &Footer, now: u64) -> Vec<Span> {
+    if let Some(key) = &s.configure_provider {
+        let hint = if key.is_empty() {
+            "Open Settings > Providers".into()
+        } else {
+            format!("Press {key}")
+        };
+        return vec![Span::new(
+            format!("No provider configured. {hint} to add one."),
+            Lane::Left,
+            Rank::Name,
+        )];
+    }
     let cells = s
         .limits
         .as_ref()
@@ -420,13 +433,13 @@ fn reported_limits(s: &Footer, now: u64) -> Vec<Span> {
         }
     }
     let label = match s.limits.as_ref() {
-        None if s.provider.is_some() => "Limits: loading… ".into(),
+        None => "Loading limits… ".into(),
         Some(report) if report["status"] == "error" => format!(
             "Limits: error ({}) ",
             report["error"]["message"].as_str().unwrap_or("unavailable")
         ),
         Some(report) if report["status"] == "unauthenticated" => "Limits: sign in required ".into(),
-        _ => "Limits ".into(),
+        _ => "Limits unavailable ".into(),
     };
     vec![Span::new(label, Lane::Left, Rank::Name)]
 }
@@ -723,6 +736,23 @@ mod tests {
                 .map(|x| buf[(x, y)].symbol().to_owned())
                 .collect::<String>()
         })
+    }
+
+    #[test]
+    fn missing_provider_overrides_the_last_reading_and_shows_the_configured_shortcut() {
+        let mut footer = Footer::default();
+        assert_eq!(
+            reported_limits(&footer, 0)[0].label.trim(),
+            "Loading limits…"
+        );
+        footer.limits = Some(
+            json!({"dynamic":{"limits":[{"kind":"rate","label":"old","used":20,"limit":100}]}}),
+        );
+        footer.configure_provider = Some("C-x m p".into());
+        assert_eq!(
+            reported_limits(&footer, 0)[0].label,
+            "No provider configured. Press C-x m p to add one."
+        );
     }
 
     #[test]

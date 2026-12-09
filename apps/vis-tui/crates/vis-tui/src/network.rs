@@ -1493,7 +1493,16 @@ async fn read_or_write(
             .await
         }
         SessionRequest::RefreshModel { .. } => {
-            crate::diagnostic::timed("session-model", client.state_session_model(id)).await
+            let mut answer =
+                crate::diagnostic::timed("session-model", client.state_session_model(id)).await?;
+            if answer["model"]["provider"].is_null()
+                && answer["default"]["provider"].is_null()
+                && let Ok(fleet) = client.settings_router(Some(id), false).await
+            {
+                answer["no_provider"] =
+                    json!(fleet["providers"].as_array().is_some_and(Vec::is_empty));
+            }
+            Ok(answer)
         }
         SessionRequest::ModelDetails { route, .. } => {
             crate::shell::model_keys::model_details(client, id, route.clone()).await

@@ -29,7 +29,8 @@ struct Reading {
 pub struct LastLimits {
     path: PathBuf,
     context: Option<Context>,
-    reading: Option<Reading>,
+    readings: std::collections::BTreeMap<String, Reading>,
+    latest: Option<String>,
 }
 
 impl LastLimits {
@@ -52,15 +53,58 @@ impl LastLimits {
         let mut key = DefaultHasher::new();
         context.hash(&mut key);
         let path = dir.join(format!("last-limits-{:016x}.json", key.finish()));
-        let reading = fs::read(&path)
+        let legacy = fs::read(path)
             .ok()
-            .and_then(|bytes| serde_json::from_slice::<Reading>(&bytes).ok())
+            .and_then(|b| serde_json::from_slice::<Reading>(&b).ok())
             .filter(|r| r.context == context);
-        Self {
+        let mut key = DefaultHasher::new();
+        (&context.gateway, &context.database).hash(&mut key);
+        let path = dir.join(format!("limits-{:016x}", key.finish()));
+        let mut cache = Self {
             path,
-            context: Some(context),
-            reading,
+            context: Some(context.clone()),
+            ..Self::default()
+        };
+        for file in fs::read_dir(&cache.path).into_iter().flatten().flatten() {
+            if let Some(row) = fs::read(file.path())
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Reading>(&b).ok())
+                && row.context.gateway == context.gateway
+                && row.context.database == context.database
+            {
+                cache.insert(row);
+            }
         }
+        if let Some(row) = legacy
+            && !cache.readings.contains_key(&row.provider)
+        {
+            cache.save(row);
+        }
+        cache
+    }
+
+    fn insert(&mut self, row: Reading) {
+        if self
+            .latest
+            .as_ref()
+            .and_then(|p| self.readings.get(p))
+            .is_none_or(|last| last.fetched <= row.fetched)
+        {
+            self.latest = Some(row.provider.clone());
+        }
+        self.readings.insert(row.provider.clone(), row);
+    }
+
+    fn save(&mut self, row: Reading) {
+        let mut key = DefaultHasher::new();
+        row.provider.hash(&mut key);
+        if fs::create_dir_all(&self.path).is_ok()
+            && let Ok(mut file) = NamedTempFile::new_in(&self.path)
+            && serde_json::to_writer(&mut file, &row).is_ok()
+        {
+            let _ = file.persist(self.path.join(format!("{:016x}.json", key.finish())));
+        }
+        self.insert(row);
     }
 
     pub fn remember(&mut self, provider: &str, report: &Value) {
@@ -73,8 +117,6 @@ impl LastLimits {
                 .as_array()
                 .is_none_or(Vec::is_empty)
         {
-            self.reading = None;
-            let _ = fs::remove_file(&self.path);
             return;
         }
         let row = Reading {
@@ -83,22 +125,11 @@ impl LastLimits {
             fetched,
             cells: report["dynamic"]["limits"].clone(),
         };
-        if let Some(dir) = self.path.parent()
-            && fs::create_dir_all(dir).is_ok()
-            && let Ok(mut file) = NamedTempFile::new_in(dir)
-            && serde_json::to_writer(&mut file, &row).is_ok()
-        {
-            let _ = file.persist(&self.path);
-        }
-        self.reading = Some(row);
+        self.save(row);
     }
 
-    pub fn report(&self, provider: Option<&str>, now: u64) -> Option<Value> {
-        let r = self.reading.as_ref()?;
-        let age = now.checked_sub(r.fetched)?;
-        if age > 15 * 60_000 || provider.is_some_and(|p| p != r.provider) {
-            return None;
-        }
+    pub fn report(&self, provider: Option<&str>) -> Option<Value> {
+        let r = self.readings.get(provider.or(self.latest.as_deref())?)?;
         Some(serde_json::json!({"dynamic":{"limits":r.cells},"last_reading":true}))
     }
 }
@@ -109,7 +140,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn restart_shows_only_a_recent_reading_for_the_same_context_and_provider() {
+    fn last_readings_survive_restart_project_changes_and_failed_refreshes() {
         let root = tempfile::tempdir().unwrap();
         let context = Context {
             directory: root.path().into(),
@@ -118,29 +149,29 @@ mod tests {
         };
         let open = || LastLimits::load(root.path().into(), context.clone());
         let mut cache = open();
-        assert!(cache.report(None, 1000).is_none());
+        assert!(cache.report(None).is_none());
         cache.remember(
             "p",
             &json!({"status":"ok","fetched_at_ms":1000,"dynamic":{"limits":[{"used":42}]}}),
         );
         let cache = open();
         assert_eq!(
-            cache.report(None, 1100).unwrap()["dynamic"]["limits"][0]["used"],
+            cache.report(None).unwrap()["dynamic"]["limits"][0]["used"],
             42
         );
-        assert!(cache.report(Some("other"), 1100).is_none());
-        assert!(cache.report(None, 901001).is_none());
+        assert!(cache.report(Some("other")).is_none());
+
         let mut other = context.clone();
         other.directory = root.path().join("other");
         assert!(
             LastLimits::load(root.path().into(), other)
-                .report(None, 1100)
-                .is_none()
+                .report(None)
+                .is_some()
         );
         open().remember(
             "p",
             &json!({"status":"unauthenticated","fetched_at_ms":1200}),
         );
-        assert!(open().report(None, 1200).is_none());
+        assert!(open().report(None).is_some());
     }
 }

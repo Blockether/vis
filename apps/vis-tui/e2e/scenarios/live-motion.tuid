@@ -34,7 +34,7 @@ wait-text "▸← Plan (next)"
 snap live-motion-first-120
 resize 80 24
 wait-at 5 33 "│ ▾ Sample progress"
-wait-at 24 3 "Limits"
+wait-at 24 3 "No provider configured."
 snap live-motion-first-80
 resize 120 40
 wait-at 1 61 "│ ▾ Sample progress"
@@ -44,12 +44,12 @@ wait-text "▹← Plan (next)"
 snap live-motion-next-120
 resize 80 24
 wait-at 5 33 "│ ▾ Sample progress"
-wait-at 24 3 "Limits"
+wait-at 24 3 "No provider configured."
 snap live-motion-next-80
 release 1
 wait-text "75%  ·  3/4 done"
 snap live-motion-progress-80
 resize 120 40
 wait-at 1 61 "│ ▾ Sample progress"
-wait-at 40 3 "Limits"
+wait-at 40 3 "No provider configured."
 snap live-motion-progress-120

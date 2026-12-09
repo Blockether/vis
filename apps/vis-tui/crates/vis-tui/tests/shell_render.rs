@@ -140,7 +140,7 @@ fn shell_keeps_chrome_in_its_rows() {
                 let expected: &[&str] = match kind {
                     "header" => &["Chat", "Recording", "#123e4567"],
                     "header-long" => &["A current conversation", "#123e4567"],
-                    "footer" => &["reasoning: balanced", "vis (main", "Limits"],
+                    "footer" => &["reasoning: balanced", "vis (main", "Loading limits"],
                     "footer-grouped" => &["Codex 5h", "7d"],
                     "footer-quota" => &["Chat unlimited", "Completions unlimited"],
                     "model-footer" => &["openai/google/gemma-4-12b-qat"],
