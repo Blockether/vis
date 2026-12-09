@@ -81,7 +81,7 @@ mod native {
         cell::{Cell, RefCell},
         collections::BTreeMap,
         path::{Path, PathBuf},
-        rc::Rc,
+        rc::{Rc, Weak},
         sync::{Arc, PoisonError, RwLock},
         time::{Duration, Instant},
     };
@@ -162,6 +162,28 @@ mod native {
         used: Cell<Instant>,
     }
 
+    impl Entry {
+        fn expired(&self, now: Instant) -> bool {
+            now.saturating_duration_since(self.used.get()) >= IDLE
+        }
+
+        async fn work(&self, call: WorkCall) -> Result<Value, ApiError> {
+            let answer = self.actor.work(call).await;
+            if !matches!(&answer, Err(error) if error.status == 404) {
+                self.used.set(Instant::now());
+            }
+            answer
+        }
+    }
+
+    async fn retention_loop(host: Weak<Installed>) {
+        loop {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            let Some(host) = host.upgrade() else { break };
+            host.shells.sweep_idle(Instant::now()).await;
+        }
+    }
+
     /// The session policy plus the paths that an extension declares for its own shell.
     struct Granted {
         inner: Source,
@@ -223,14 +245,7 @@ mod native {
 
     impl Shells {
         pub(crate) fn start_retention(host: &Rc<Installed>) {
-            let host = Rc::downgrade(host);
-            crate::server::spawn_local(Box::pin(async move {
-                loop {
-                    tokio::time::sleep(Duration::from_secs(60)).await;
-                    let Some(host) = host.upgrade() else { break };
-                    host.shells.sweep_idle(Instant::now()).await;
-                }
-            }));
+            crate::server::spawn_local(Box::pin(retention_loop(Rc::downgrade(host))));
         }
 
         fn get(&self, key: &Key) -> Option<Rc<Entry>> {
@@ -240,30 +255,37 @@ mod native {
         }
 
         async fn sweep_idle(&self, now: Instant) {
-            let expired = |entry: &Entry| now.saturating_duration_since(entry.used.get()) >= IDLE;
             let keys: Vec<_> = self.0.borrow().keys().cloned().collect();
             for key in keys {
-                let Some(entry) = self
-                    .0
-                    .borrow()
-                    .get(&key)
-                    .filter(|entry| Rc::strong_count(entry) == 1 && expired(entry))
-                    .cloned()
-                else {
-                    continue;
-                };
-                // A background process can outlive its SDK call. Keep its registry.
-                let result = tokio::time::timeout(
-                    Duration::from_secs(1),
-                    entry.actor.work(WorkCall::Resources),
-                )
-                .await;
-                if matches!(result, Ok(Ok(value)) if value["resources"].as_array().is_some_and(Vec::is_empty))
-                    && expired(&entry)
-                    && Rc::strong_count(&entry) == 2
-                {
-                    self.0.borrow_mut().remove(&key);
-                }
+                self.expire(&key, now).await;
+            }
+        }
+
+        async fn expire(&self, key: &Key, now: Instant) {
+            let Some(entry) = self
+                .0
+                .borrow()
+                .get(key)
+                .filter(|entry| Rc::strong_count(entry) == 1 && entry.expired(now))
+                .cloned()
+            else {
+                return;
+            };
+            // A background process can outlive its SDK call. Keep its registry.
+            let result = tokio::time::timeout(
+                Duration::from_secs(1),
+                entry.actor.work(WorkCall::Resources),
+            )
+            .await;
+            let Ok(Ok(value)) = result else { return };
+            if value
+                .get("resources")
+                .and_then(Value::as_array)
+                .is_some_and(Vec::is_empty)
+                && entry.expired(now)
+                && Rc::strong_count(&entry) == 2
+            {
+                self.0.borrow_mut().remove(key);
             }
         }
 
@@ -315,10 +337,7 @@ mod native {
                     match &call {
                         WorkCall::ResourceLogs(id) | WorkCall::ResourceStop(id) => {
                             match by_alias.remove(id) {
-                                Some((_, entry)) => {
-                                    entry.used.set(Instant::now());
-                                    entry.actor.work(call).await
-                                }
+                                Some((_, entry)) => entry.work(call).await,
                                 None => call.offline(),
                             }
                         }
@@ -329,12 +348,9 @@ mod native {
                 }
                 _ => {
                     for entry in entries {
-                        match entry.actor.work(call.clone()).await {
+                        match entry.work(call.clone()).await {
                             Err(error) if error.status == 404 => (),
-                            answer => {
-                                entry.used.set(Instant::now());
-                                return answer;
-                            }
+                            answer => return answer,
                         }
                     }
                     call.offline()
