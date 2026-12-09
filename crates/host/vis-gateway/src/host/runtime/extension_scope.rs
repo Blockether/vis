@@ -29,6 +29,14 @@ struct ScopeRow {
     used: Instant,
 }
 
+impl ScopeRow {
+    /// Only the machine-wide host scope stays. A project host scope comes from
+    /// a reload, and the next reload of its root replaces it.
+    fn permanent(&self) -> bool {
+        self.key.session.is_empty() && self.key.root.is_none()
+    }
+}
+
 impl Drop for ScopeRow {
     fn drop(&mut self) {
         self.catalog.workers.stop_provider_scope();
@@ -104,45 +112,57 @@ impl Scopes {
         let Ok(_load) = self.loading.try_lock() else {
             return false;
         };
-        let now = Instant::now();
         let mut rows = self.rows.borrow_mut();
         let count = rows.len();
-        let busy = |row: &ScopeRow| {
-            gateway.services().events.working(&row.key.session)
-                || row.catalog.workers.is_busy()
-                || Rc::strong_count(&row.catalog) > 1
-        };
-        for row in rows.iter_mut() {
-            if !row.key.session.is_empty() && busy(row) {
-                row.used = now;
-            }
-        }
-        rows.retain(|row| {
-            row.key.session.is_empty()
-                || ttl.is_zero()
-                || now.duration_since(row.used) < ttl
-                || busy(row)
-                || gateway.views().owns_open_extension_view(&row.key.session)
-        });
-        if max != 0 {
-            while rows
-                .iter()
-                .filter(|row| !row.key.session.is_empty())
-                .count()
-                > max
-            {
-                let Some((index, _)) = rows
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, row)| !row.key.session.is_empty() && !busy(row))
-                    .min_by_key(|(_, row)| row.used)
-                else {
-                    break;
-                };
-                rows.swap_remove(index);
-            }
-        }
+        expire(
+            &mut rows,
+            Instant::now(),
+            ttl,
+            max,
+            |row| {
+                gateway.services().events.working(&row.key.session)
+                    || row.catalog.workers.is_busy()
+                    || Rc::strong_count(&row.catalog) > 1
+            },
+            |row| gateway.views().owns_open_extension_view(&row.key.session),
+        );
         rows.len() != count
+    }
+}
+
+/// Drop the scopes idle for `ttl`, then the oldest idle ones above `max`.
+fn expire(
+    rows: &mut Vec<ScopeRow>,
+    now: Instant,
+    ttl: Duration,
+    max: usize,
+    busy: impl Fn(&ScopeRow) -> bool,
+    viewed: impl Fn(&ScopeRow) -> bool,
+) {
+    for row in rows.iter_mut() {
+        if !row.permanent() && busy(row) {
+            row.used = now;
+        }
+    }
+    rows.retain(|row| {
+        row.permanent()
+            || ttl.is_zero()
+            || now.duration_since(row.used) < ttl
+            || busy(row)
+            || viewed(row)
+    });
+    if max != 0 {
+        while rows.iter().filter(|row| !row.permanent()).count() > max {
+            let Some((index, _)) = rows
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| !row.permanent() && !busy(row))
+                .min_by_key(|(_, row)| row.used)
+            else {
+                break;
+            };
+            rows.swap_remove(index);
+        }
     }
 }
 
@@ -322,5 +342,73 @@ impl Installed {
 impl ViewHost for Installed {
     fn reconnect(&self, call: ViewReload) -> ApiFuture<'_, bool> {
         Box::pin(self.reconnect_extension(call))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(session: &str, root: Option<&str>, used: Instant) -> ScopeRow {
+        ScopeRow {
+            key: Key {
+                session: session.into(),
+                root: root.map(PathBuf::from),
+                runtime: PathBuf::from("/runtime"),
+                sources: ConfigSources::default(),
+            },
+            catalog: Rc::new(Catalog {
+                workers: Rc::default(),
+                declarations: Vec::new(),
+                failed: Vec::new(),
+                attachments: AttachmentOwner::default(),
+                prompts: RefCell::default(),
+                context_digest: Value::Null,
+            }),
+            used,
+        }
+    }
+
+    fn kept(rows: &[ScopeRow]) -> Vec<(&str, Option<&Path>)> {
+        rows.iter()
+            .map(|row| (row.key.session.as_str(), row.key.root.as_deref()))
+            .collect()
+    }
+
+    #[test]
+    fn an_idle_project_host_scope_stops_its_workers() {
+        let ttl = Duration::from_secs(60);
+        let now = Instant::now();
+        let old = now.checked_sub(Duration::from_secs(120)).unwrap();
+        let mut rows = vec![
+            row("", None, old),
+            row("", Some("/tmp/worktree"), old),
+            row("s1", Some("/tmp/worktree"), old),
+            row("s2", Some("/tmp/worktree"), now),
+        ];
+        expire(&mut rows, now, ttl, 0, |_| false, |_| false);
+        assert_eq!(
+            kept(&rows),
+            [("", None), ("s2", Some(Path::new("/tmp/worktree")))]
+        );
+    }
+
+    #[test]
+    fn project_host_scopes_count_against_the_cache_limit() {
+        let now = Instant::now();
+        let ago = |secs| now.checked_sub(Duration::from_secs(secs)).unwrap();
+        let mut rows: Vec<_> = [10, 9, 8, 7]
+            .into_iter()
+            .enumerate()
+            .map(|(n, secs)| row("", Some(&format!("/p{n}")), ago(secs)))
+            .collect();
+        rows.push(row("", None, ago(99)));
+        expire(&mut rows, now, Duration::ZERO, 2, |_| false, |_| false);
+        let mut roots: Vec<_> = kept(&rows).into_iter().map(|(_, root)| root).collect();
+        roots.sort();
+        assert_eq!(
+            roots,
+            [None, Some(Path::new("/p2")), Some(Path::new("/p3"))]
+        );
     }
 }
