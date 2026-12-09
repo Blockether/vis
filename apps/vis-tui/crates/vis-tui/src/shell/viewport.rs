@@ -42,6 +42,7 @@ impl Bar {
     }
 
     pub(crate) fn paint(&self, buf: &mut Buffer, palette: &dyn Palette) {
+        fill(buf, self.track, "│", ink(palette, "dialog-hint-key"));
         fill(
             buf,
             Rect::new(self.track.x, self.thumb, 1, 1),
@@ -167,11 +168,10 @@ mod tests {
         let mut buffer = Buffer::empty(short);
         let bar = Bar::new(short, &state).unwrap();
         bar.paint(&mut buffer, theme);
-        assert!(
-            crate::render_check::rows(&buffer)
-                .iter()
-                .all(|line| !line.contains('│'))
-        );
+        for row in short.y..short.bottom() {
+            let symbol = if bar.is_thumb(row) { "█" } else { "│" };
+            assert_eq!(buffer[(short.right() - 2, row)].symbol(), symbol);
+        }
     }
 
     #[test]

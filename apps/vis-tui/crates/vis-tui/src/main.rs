@@ -183,6 +183,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
         loop {
             let mut action = None;
             let mut features = Vec::new();
+            let mut transcript_scroll = false;
             let mut inputs = Vec::new();
             let mut repaint = false;
             let mut sync_theme = false;
@@ -227,7 +228,10 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 _ = sleep_until(scroll_at), if scrolling && !test_clock => {
                     scroll_at = Instant::now() + Duration::from_millis(32);
                     if let Some(sid) = sid {
-                        runtime.apply_transcript(sid, TranscriptMsg::Tick);
+                        let change = runtime.apply_transcript(sid, TranscriptMsg::Tick);
+                        inputs.extend(change.messages);
+                        features.extend(change.requests);
+                        transcript_scroll = true;
                         repaint = true;
                     }
                     None
@@ -394,6 +398,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                 && matches!(mouse.kind, crossterm::event::MouseEventKind::Drag(_) | crossterm::event::MouseEventKind::Up(_))
                                                 && (host.frame.layout.at(ratatui::layout::Position::new(mouse.column, mouse.row)) != Some(slot))
                                             {
+                                                transcript_scroll = matches!(mouse.kind, crossterm::event::MouseEventKind::Drag(_));
                                                 runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse, wheel_count)
                                             } else if let Some(change) = runtime.dock_event(&app, slot, &event, wheel_count) {
                                                 change
@@ -425,6 +430,8 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                             } else if let Some(change) = sid.and_then(|sid| runtime.find_input(sid, &event)) {
                                                 change
                                             } else if let (Slot::Transcript, Event::Mouse(mouse), Some(sid)) = (slot, &event, sid) {
+                                                use crossterm::event::MouseEventKind;
+                                                transcript_scroll = matches!(mouse.kind, MouseEventKind::ScrollUp | MouseEventKind::ScrollDown | MouseEventKind::Drag(_));
                                                 runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse, wheel_count)
                                             } else if slot == Slot::Composer && let Some(queue) = {
                                                 let (queue, blur) = runtime.queue_event(&app, &event, clock_ms());
@@ -533,6 +540,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             for feature in features {
                 if requests.send(network::Request::Feature(feature, reply_out.clone())).await.is_err() { break; }
             }
+            let scroll_only = transcript_scroll && inputs.is_empty() && message.is_none();
             let old_theme = app.theme().name.as_str();
             for message in inputs.into_iter().chain(message) {
                 let update = app.reduce_at(message, Some(clock_ms()));
@@ -558,7 +566,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             // The state and the terminal must use the same sample for this frame.
             let now = clock_ms();
             repaint |= runtime.team.notifications.has_expired(now as i64);
-            let shell_update = runtime.sync(&app, now);
+            let shell_update = runtime.sync_frame(&app, now, !scroll_only);
             for feature in shell_update.requests {
                 if requests.send(network::Request::Feature(feature, reply_out.clone())).await.is_err() { break; }
             }

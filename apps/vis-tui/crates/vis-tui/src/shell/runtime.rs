@@ -275,6 +275,10 @@ impl Runtime {
     }
 
     pub fn sync(&mut self, app: &App, now: u64) -> Input {
+        self.sync_frame(app, now, true)
+    }
+
+    pub fn sync_frame(&mut self, app: &App, now: u64, project_transcript: bool) -> Input {
         self.sample_clock(now);
         self.prompt.sync(app);
         self.sync_navigator(app, now);
@@ -332,8 +336,10 @@ impl Runtime {
             // Do not store layout in the application reducer.
             let state = self.transcript.entry(session.id.clone()).or_default();
             transcript::update(state, TranscriptMsg::Clock(now));
-            for effect in state.sync(session) {
-                self.transcript_effect(&mut input, &session.id, effect);
+            if project_transcript {
+                for effect in state.sync(session) {
+                    self.transcript_effect(&mut input, &session.id, effect);
+                }
             }
         } else {
             self.team_leader = None;
