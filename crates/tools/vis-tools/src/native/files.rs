@@ -587,7 +587,7 @@ impl FileGrant {
         let text = String::from_utf8_lossy(&data);
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let skip = usize::try_from(first - 1).unwrap_or(usize::MAX);
-        let take = PREVIEW_LINES as usize;
+        let take = usize::try_from(PREVIEW_LINES).unwrap_or(usize::MAX);
         let mut rows = text.lines().skip(skip);
         let lines: Vec<String> = rows
             .by_ref()

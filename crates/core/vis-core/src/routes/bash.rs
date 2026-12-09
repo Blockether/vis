@@ -62,7 +62,7 @@ fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
                 .into_iter()
                 .all(|key| body[key].is_null() || body[key].is_string())
             || body["id"].as_str() == Some("")
-            || !stdin_shape(&body["stdin"])
+            || !stdin_shape(object.get("stdin").unwrap_or(&Value::Null))
             || object.get("is_tty").is_some_and(|v| !v.is_boolean())
             || object.get("args").is_some_and(|v| {
                 !v.as_array()
@@ -95,7 +95,7 @@ fn stdin_shape(value: &Value) -> bool {
         Value::Null => true,
         Value::String(text) => !matches!(text.as_str(), "tty" | "null"),
         Value::Object(map) => map.len() == 1 && map.get("base64").is_some_and(Value::is_string),
-        _ => false,
+        Value::Bool(_) | Value::Number(_) | Value::Array(_) => false,
     }
 }
 

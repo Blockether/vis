@@ -3,8 +3,8 @@
 /// The generation of the vendored `schema.sql`.
 pub(crate) const GENERATION: i64 = 32;
 /// A generation-31 store gets `session_turn_soul.display_request` in place.
-pub const DISPLAY_REQUEST_FROM: i64 = 31;
-pub const DISPLAY_REQUEST_UPGRADE: &str =
+pub(crate) const DISPLAY_REQUEST_FROM: i64 = 31;
+pub(crate) const DISPLAY_REQUEST_UPGRADE: &str =
     "ALTER TABLE session_turn_soul ADD COLUMN display_request TEXT;";
 pub const CHAIN: &str = "WITH RECURSIVE chain(id,parent_state_id,depth) AS (
     SELECT id,parent_state_id,0 FROM session_state WHERE id=(SELECT id FROM session_state WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1)

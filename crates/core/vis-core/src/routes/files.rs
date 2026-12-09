@@ -126,16 +126,23 @@ fn open<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
         let editor = match &body["editor"] {
             Value::Null => None,
             Value::String(id) if is_opener_id(id) => Some(id.clone()),
-            _ => return Err(invalid("editor must be an opener id")),
+            Value::String(_)
+            | Value::Bool(_)
+            | Value::Number(_)
+            | Value::Array(_)
+            | Value::Object(_) => {
+                return Err(invalid("editor must be an opener id"));
+            }
         };
-        let line = match &body["line"] {
-            Value::Null => None,
-            value => Some(
-                value
-                    .as_u64()
+        let line = &body["line"];
+        let line = if line.is_null() {
+            None
+        } else {
+            Some(
+                line.as_u64()
                     .filter(|n| *n > 0)
                     .ok_or_else(|| invalid("line must be a positive whole number"))?,
-            ),
+            )
         };
         root_required(facts.root.is_some())?;
         let call = FileCall::Open { path, editor, line };

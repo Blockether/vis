@@ -163,7 +163,7 @@ pub(crate) fn inflate(mut input: &[u8]) -> Result<Vec<u8>, ApiError> {
     Ok(output)
 }
 
-pub fn gzip(bytes: &[u8]) -> Vec<u8> {
+pub(crate) fn gzip(bytes: &[u8]) -> Vec<u8> {
     let mut result = vec![31, 139, 8, 0, 0, 0, 0, 0, 0, 255];
     result.extend(compress_to_vec(bytes, 5));
     result.extend(crc32(bytes).to_le_bytes());

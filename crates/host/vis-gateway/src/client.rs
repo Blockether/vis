@@ -452,7 +452,7 @@ impl<'a> Target<'a> {
                 return Ok(found);
             }
             thread::sleep(delay);
-            delay = (delay * 2).min(Duration::from_millis(100));
+            delay = delay.saturating_mul(2).min(Duration::from_millis(100));
         }
         Err(io::Error::new(
             io::ErrorKind::TimedOut,

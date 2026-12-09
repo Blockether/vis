@@ -508,14 +508,14 @@ fn grep_page(
             }
         }
     }
-    let names = if !spec.wants_names() {
-        Vec::new()
-    } else {
+    let names = if spec.wants_names() {
         candidates
             .names
             .into_iter()
             .filter(|f| visible(f) && tools.policy.path(caller, Access::Read, &f.path).is_ok())
             .collect()
+    } else {
+        Vec::new()
     };
     Ok(scan.render(tools, names, candidates.hint, &terms))
 }

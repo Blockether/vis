@@ -253,20 +253,20 @@ impl Host {
                     .bundle_cli
                     .map(|cli| app.join(cli))
                     .filter(|cli| cli.is_file());
-                found.push(match cli {
-                    Some(cli) => Found {
-                        id: known.id,
-                        label: known.label,
-                        program: cli,
-                        how: how(known.line),
-                    },
-                    None => Found {
+                found.push(cli.map_or_else(
+                    || Found {
                         id: known.id,
                         label: known.label,
                         program: "/usr/bin/open".into(),
                         how: How::MacApp(app, known.target == Target::Folder),
                     },
-                });
+                    |cli| Found {
+                        id: known.id,
+                        label: known.label,
+                        program: cli,
+                        how: how(known.line),
+                    },
+                ));
             } else if let Some(program) = self.program(known.programs) {
                 found.push(Found {
                     id: known.id,
@@ -338,10 +338,10 @@ impl Found {
             ],
             How::File(Line::Goto) => vec!["-g".into(), at(":")],
             How::File(Line::Colon) => vec![at(":")],
-            How::File(Line::Flag) => match line {
-                Some(line) => vec!["--line".into(), line.to_string().into(), path.into()],
-                None => vec![path.into()],
-            },
+            How::File(Line::Flag) => line.map_or_else(
+                || vec![path.into()],
+                |line| vec!["--line".into(), line.to_string().into(), path.into()],
+            ),
             How::File(Line::Plus) => {
                 let mut args: Vec<OsString> = Vec::new();
                 if self.program.file_stem() == Some(OsStr::new("emacsclient")) {

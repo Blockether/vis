@@ -189,7 +189,9 @@ fn stdin_bytes(value: &Value) -> Option<Vec<u8>> {
             .get("base64")
             .and_then(Value::as_str)
             .and_then(|text| base64::engine::general_purpose::STANDARD.decode(text).ok()),
-        _ => None,
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => {
+            None
+        }
     }
 }
 

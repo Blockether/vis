@@ -18,7 +18,7 @@ impl FileGrant {
         };
         // Do not invoke a shell or run a program supplied by a caller.
         let mut command = match editor {
-            Some(id) => super::openers::command(id, &path, line).ok_or_else(failure)?,
+            Some(id) => openers::command(id, &path, line).ok_or_else(failure)?,
             None => std::process::Command::new(
                 std::env::var_os("VIS_FILE_EDITOR")
                     .map(PathBuf::from)

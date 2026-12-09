@@ -336,7 +336,7 @@ fn write_patiently(input: &mut (dyn Write + Send), mut data: &[u8]) {
     while !data.is_empty() {
         match input.write(data) {
             Ok(0) => return,
-            Ok(n) => data = &data[n..],
+            Ok(n) => data = data.get(n..).unwrap_or_default(),
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(5));
             }

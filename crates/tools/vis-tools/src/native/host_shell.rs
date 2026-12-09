@@ -65,7 +65,7 @@ fn bash(
     let failed = |error: std::io::Error| Error::tool(error.to_string());
     let mut command = Command::new("/bin/bash");
     command
-        .args(crate::native::shell::bash_args(request))
+        .args(shell::bash_args(request))
         .current_dir(cwd)
         .env_clear()
         .envs(env);
@@ -181,18 +181,21 @@ mod pty {
             .stdin(Stdio::from(terminal.try_clone()?))
             .stdout(Stdio::from(terminal.try_clone()?))
             .stderr(Stdio::from(terminal));
+        let hook = || -> io::Result<()> {
+            setsid()?;
+            // SAFETY: descriptor 0 is the terminal set as stdin above, open in the child.
+            let terminal = unsafe { std::os::fd::BorrowedFd::borrow_raw(0) };
+            ioctl_tiocsctty(terminal)?;
+            Ok(())
+        };
         // SAFETY: the hook makes only async-signal-safe system calls.
         unsafe {
-            command.pre_exec(|| {
-                setsid()?;
-                ioctl_tiocsctty(std::os::fd::BorrowedFd::borrow_raw(0))?;
-                Ok(())
-            });
+            command.pre_exec(hook);
         }
         let child = command.spawn()?;
         // Close the parent's copies of the terminal, so the PTY ends with the child.
         drop(command);
-        let Some(group) = Pid::from_raw(child.id() as i32) else {
+        let Some(group) = i32::try_from(child.id()).ok().and_then(Pid::from_raw) else {
             return Err(io::Error::other("The PTY child has no process id."));
         };
         let input = File::from(master.try_clone()?);
@@ -214,36 +217,38 @@ mod pty {
     fn copy(mut source: File, mut sink: File, stop: Arc<AtomicBool>) -> io::Result<JoinHandle<()>> {
         thread::Builder::new()
             .name("vis-bash-pty".into())
-            .spawn(move || {
-                let mut buffer = [0; 8192];
-                let mut idle_after_stop = 0;
-                loop {
-                    let ready = {
-                        let mut fds = [PollFd::new(&source, PollFlags::IN)];
-                        poll(&mut fds, Some(&TICK)).unwrap_or(0)
-                    };
-                    if ready == 0 {
-                        if stop.load(Ordering::Acquire) {
-                            idle_after_stop += 1;
-                            if idle_after_stop > 4 {
-                                return;
-                            }
-                        }
-                        continue;
-                    }
-                    match source.read(&mut buffer) {
-                        Ok(0) => return,
-                        Ok(count) => {
-                            if sink.write_all(&buffer[..count]).is_err() {
-                                return;
-                            }
-                        }
-                        Err(error) if error.raw_os_error() == Some(Errno::INTR.raw_os_error()) => {}
-                        // Linux reports EIO when the last terminal descriptor closes.
-                        Err(_) => return,
-                    }
+            .spawn(move || pump(&mut source, &mut sink, &stop))
+    }
+
+    /// The loop of `copy`.
+    fn pump(source: &mut File, sink: &mut File, stop: &AtomicBool) {
+        let mut buffer = [0; 8192];
+        let mut idle_after_stop: u8 = 0;
+        loop {
+            let ready = {
+                let mut fds = [PollFd::new(&*source, PollFlags::IN)];
+                poll(&mut fds, Some(&TICK)).unwrap_or(0)
+            };
+            if ready == 0 {
+                if stop.load(Ordering::Acquire) {
+                    idle_after_stop = idle_after_stop.saturating_add(1);
                 }
-            })
+                if idle_after_stop > 4 {
+                    return;
+                }
+                continue;
+            }
+            let chunk = match source.read(&mut buffer) {
+                Ok(0) => return,
+                Ok(count) => buffer.get(..count).unwrap_or_default(),
+                Err(error) if error.raw_os_error() == Some(Errno::INTR.raw_os_error()) => continue,
+                // Linux reports EIO when the last terminal descriptor closes.
+                Err(_) => return,
+            };
+            if sink.write_all(chunk).is_err() {
+                return;
+            }
+        }
     }
 }
 

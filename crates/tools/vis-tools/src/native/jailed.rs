@@ -168,7 +168,7 @@ impl crate::native::Launcher for JailedShell {
         )?;
         let mut command = Command::new("/bin/bash");
         command
-            .args(super::shell::bash_args(request))
+            .args(shell::bash_args(request))
             .current_dir(cwd.path)
             .env_clear()
             .envs(env);
