@@ -32,9 +32,6 @@ extensions:
     source: https://github.com/Blockether/vis-lang-clojure
     subdirectory: extension
     version: "2.1.2"
-  vis-graphify:
-    source: https://github.com/Blockether/vis-graphify
-    version: "0.20.0"
   vis-review:
     source: https://github.com/Blockether/vis-review
     revision: 244eb22d6200fb919b20ddaf1702830a496a308a

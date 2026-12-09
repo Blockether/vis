@@ -25,12 +25,6 @@ export const firstPartyExtensions = [
   { repository: 'blockether/vis-decisions', subdirectory: '', name: 'vis-decisions' },
   { repository: 'blockether/vis-everystate', subdirectory: '', name: 'vis-everystate' },
   {
-    repository: 'blockether/vis-graphify',
-    subdirectory: '',
-    name: 'vis-graphify',
-    official: false,
-  },
-  {
     repository: 'blockether/vis-lang-clojure',
     subdirectory: 'extension',
     name: 'vis-lang-clojure',
