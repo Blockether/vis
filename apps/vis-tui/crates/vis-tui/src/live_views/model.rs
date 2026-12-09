@@ -151,11 +151,9 @@ fn prune_selected(node: &mut Value, key: &str) {
     }
 }
 
-fn remove_threads(node: &mut Value, ids: &HashSet<&str>, remove_cards: bool) {
+fn remove_threads(node: &mut Value, ids: &HashSet<&str>) {
     if let Some(threads) = node.get_mut("threads").and_then(Value::as_array_mut) {
-        threads.retain(|v| {
-            !ids.contains(text(&v["id"])) && (!remove_cards || !ids.contains(text(&v["item_id"])))
-        });
+        threads.retain(|v| !ids.contains(text(&v["id"])));
     }
 }
 
@@ -226,7 +224,7 @@ fn apply_node_op(node: &mut Value, op: &Value) -> Result<(), PatchError> {
             if op.get("detail").is_some_and(|v| text(v).trim().is_empty()) {
                 remove_key(node, "detail");
             }
-            if matches!(kind.as_str(), "canvas" | "board") && op["is_selectable"] == false {
+            if kind == "board" && op["is_selectable"] == false {
                 remove_key(node, "selected_ids");
             }
         }
@@ -260,14 +258,11 @@ fn apply_node_op(node: &mut Value, op: &Value) -> Result<(), PatchError> {
                 "remove" => {
                     let ids: HashSet<_> = items(&op["item_ids"]).iter().map(text).collect();
                     if kind == "diff" {
-                        remove_threads(node, &ids, false);
+                        remove_threads(node, &ids);
                     } else {
                         let mut collection = take_array(node, key);
                         collection.retain(|v| !ids.contains(text(&v["id"])));
                         node[key] = collection.into();
-                        if kind == "canvas" {
-                            remove_threads(node, &ids, true);
-                        }
                     }
                 }
                 "clear" => {
@@ -275,9 +270,6 @@ fn apply_node_op(node: &mut Value, op: &Value) -> Result<(), PatchError> {
                     if kind == "log" {
                         node["total_lines"] = 0.into();
                         remove_key(node, "line_tones");
-                    }
-                    if kind == "canvas" && node.get("threads").is_some() {
-                        node["threads"] = Value::Array(Vec::new());
                     }
                 }
                 _ => {

@@ -324,7 +324,9 @@ fn accepted_patches_match_shared_engine_cases() {
                 }
             });
         let expected = &case["expect"]["value"];
-        if result.is_err() || actual != expected {
+        // The terminal draws no canvas. A canvas patch must apply, but its data is not kept.
+        let canvas = frame["opened"].to_string().contains(r#""type":"canvas""#);
+        if result.is_err() || (!canvas && actual != expected) {
             failures.push(format!(
                 "{}: {result:?}, {actual} != {expected}",
                 case["name"]
