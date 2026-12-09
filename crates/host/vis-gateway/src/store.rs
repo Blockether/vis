@@ -480,17 +480,16 @@ fn facts(
         .map(|turn| turn.created_at)
         .max()
         .unwrap_or(scoped.session.created_at);
-    scoped.answer_count = turns
-        .iter()
-        .filter(|turn| turn.status == db::TurnStatus::Done)
-        .count() as i64;
     scoped.turn_count = turns.len() as i64;
-    scoped.was_failed = turns
-        .last()
-        .is_some_and(|t| t.status == db::TurnStatus::Error);
-    scoped.was_interrupted = turns
-        .last()
-        .is_some_and(|t| t.status == db::TurnStatus::Interrupted);
+    let user_turns = turns
+        .iter()
+        .filter(|t| t.request_kind == db::RequestKind::User);
+    let latest = user_turns.clone().next_back().map(|t| t.status);
+    scoped.was_failed = latest == Some(db::TurnStatus::Error);
+    scoped.was_interrupted = latest == Some(db::TurnStatus::Interrupted);
+    scoped.answer_count = user_turns
+        .filter(|t| t.status != db::TurnStatus::Running)
+        .count() as i64;
     Ok(scoped)
 }
 

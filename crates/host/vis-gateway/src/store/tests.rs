@@ -686,14 +686,17 @@ async fn m1_schema_answers_and_store_writes() {
     let projects = format!("/v1/sessions?project_id={pid}&grouped=aside");
     let scoped = format!("{projects}&shelf_limit=0");
     let seed_id = sid.to_owned();
-    let done = move |w: &mut Worker| {
-        w.db.turn_create(&db::NewTurn {
-            session_id: seed_id.clone(),
-            status: Some(db::TurnStatus::Done),
-            ..Default::default()
-        })
+    let seed = |status| {
+        let session_id = seed_id.clone();
+        move |w: &mut Worker| {
+            w.db.turn_create(&db::NewTurn {
+                session_id,
+                status: Some(status),
+                ..Default::default()
+            })
+        }
     };
-    store.call(done.clone()).await.unwrap();
+    store.call(seed(db::TurnStatus::Done)).await.unwrap();
     let first = call(&g, "GET", &scoped, Value::Null, 200, Some("session_list")).await;
     assert_eq!(first["grouped"], json!([]));
     assert_eq!(
@@ -704,8 +707,9 @@ async fn m1_schema_answers_and_store_writes() {
             .get(sid),
         Some(&1)
     );
-    store.call(done).await.unwrap();
+    store.call(seed(db::TurnStatus::Error)).await.unwrap();
     let next = call(&g, "GET", &projects, Value::Null, 200, Some("session_list")).await;
+    assert_eq!(next["grouped"][0]["was_failed"], true);
     assert_eq!(next["grouped"][0]["unread_answers"], 1);
     assert_eq!(next["grouped"][0]["is_unread"], true);
     let marked = call(
