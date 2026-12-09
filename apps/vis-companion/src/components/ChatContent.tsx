@@ -1944,8 +1944,8 @@ const FormTrace = memo(function FormTrace({
     showCode && forms.some((member) => interruptedPython(member) && Boolean(formCode(member)));
   // One result disclosure per execution group, matching the TUI. Keep errors
   // separate so they remain visible even while source and stdout are folded.
+  // A failed call can print output before it fails; keep that output in RESULT.
   const stdout = cards
-    .filter((card) => card.error == null)
     .map((card) => card.stdout?.trimEnd())
     .filter(Boolean)
     .join('\n');

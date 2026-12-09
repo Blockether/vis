@@ -1886,6 +1886,35 @@ describe('steps between progress notes', () => {
     ],
   };
 
+  it('joins code, output and Activity across steps, including output before a failure', () => {
+    const steps = iterations.slice(0, 2).map((iteration, index) => ({
+      ...iteration,
+      forms: [{
+        block_kind: 'code' as const,
+        display_language: 'python',
+        source: `run_${index + 1}()`,
+        stdout: `output ${index + 1}\n`,
+        error: index === 1 ? { message: 'second call failed' } : undefined,
+        activity: structuredClone(read),
+      }],
+    }));
+    const original = structuredClone(steps);
+    const painted = renderOpenSteps(<IterationTrace whole iterations={steps} />);
+    expect(painted.getAllByRole('button', { name: 'Expand code' })).toHaveLength(1);
+    expect(painted.getAllByRole('button', { name: 'Expand Activity' })).toHaveLength(1);
+    fireEvent.click(painted.getByRole('button', { name: 'Expand code' }));
+    expect(painted.container.querySelector('[data-execution-code]')).toHaveTextContent('run_1()');
+    expect(painted.container.querySelector('[data-execution-code]')).toHaveTextContent('run_2()');
+    expect(painted.getAllByRole('button', { name: 'Expand result' })).toHaveLength(1);
+    fireEvent.click(painted.getByRole('button', { name: 'Expand result' }));
+    const output = painted.container.querySelector('[data-code-result]');
+    expect(output).toHaveTextContent('output 1');
+    expect(output).toHaveTextContent('output 2');
+    fireEvent.click(painted.getByRole('button', { name: 'Expand error details' }));
+    expect(painted.getByText('second call failed')).toBeVisible();
+    expect(steps).toEqual(original);
+  });
+
   it('combines the steps between notes into one Activity and one reasoning band', () => {
     const painted = renderOpenSteps(<IterationTrace whole iterations={iterations} />);
     const [first, second] = traces(painted.container);

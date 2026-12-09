@@ -32,7 +32,6 @@ import {
   BookOpen,
   SquareKanban,
   AlignLeft,
-  Braces,
   File,
   FileArchive,
   FileBraces,
