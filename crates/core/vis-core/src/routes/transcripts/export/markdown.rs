@@ -387,14 +387,7 @@ fn form_markdown(out: &mut String, form: &Value) {
     }
     let rows = array(&form["activity"]["rows"]);
     for row in rows {
-        let headline = [
-            &row["presentation"]["headline"],
-            &row["summary"],
-            &row["operation"],
-        ]
-        .into_iter()
-        .find_map(nonblank)
-        .unwrap_or_default();
+        let headline = row_headline(row);
         let _ = write!(out, "- {headline}");
         if let Some(detail) = [&row["error_summary"], &row["presentation"]["summary"]]
             .into_iter()
@@ -422,6 +415,33 @@ fn form_markdown(out: &mut String, form: &Value) {
         );
         fenced(out, &error_text(&form["error"]), "text");
     }
+}
+
+/// The headline of an Activity row. A quiet row, without a presentation, reads `verb · object`.
+fn row_headline(row: &Value) -> String {
+    let fallback = |key: &str| {
+        row.get("fallback")
+            .and_then(|f| f.get(key))
+            .and_then(nonblank)
+    };
+    let quiet = row.get("presentation").is_none_or(Value::is_null).then(|| {
+        let verb = fallback("headline")?;
+        Some(
+            fallback("object")
+                .map_or_else(|| verb.to_owned(), |object| format!("{verb} · {object}")),
+        )
+    });
+    quiet.flatten().unwrap_or_else(|| {
+        [
+            &row["presentation"]["headline"],
+            &row["summary"],
+            &row["operation"],
+        ]
+        .into_iter()
+        .find_map(nonblank)
+        .unwrap_or_default()
+        .to_owned()
+    })
 }
 
 fn run_markdown(out: &mut String, run: &[(&str, &Value)]) {
@@ -600,5 +620,24 @@ fn turn_markdown(out: &mut String, agent: &str, turn: &Value) {
 
 "
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_quiet_activity_row_reads_verb_and_object() {
+        let form = json!({"activity": {"rows": [
+            {"fallback": {"headline": "Read", "object": "src/main.rs"}, "summary": "read_file"},
+            {"fallback": {"headline": "Searched"}, "operation": "grep"},
+            {"presentation": {"headline": "Edited app.rs"}, "fallback": {"headline": "Edit"}},
+        ]}});
+        let mut out = String::new();
+        form_markdown(&mut out, &form);
+        assert!(out.contains("- Read · src/main.rs"), "{out}");
+        assert!(out.contains("- Searched\n"), "{out}");
+        assert!(out.contains("- Edited app.rs"), "{out}");
     }
 }
