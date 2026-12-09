@@ -735,7 +735,7 @@ export function AppSurface({
         {logPanel && (
           <div className={`border-t border-edge-strong ${isPane ? 'flex max-h-[50%] min-h-0 flex-col' : ''}`}>{logPanel}</div>
         )}
-        {/* A pane header is light like the app, so the app meets it without a rule, as in T3 Code. */}
+        {/* A pane header is light like the app, so the app meets it without a rule. */}
         <div
           className={`${isPane && !logPanel ? '' : 'border-t border-edge-strong'} ${isPane ? 'flex min-h-0 flex-1 flex-col' : ''}`}
         >

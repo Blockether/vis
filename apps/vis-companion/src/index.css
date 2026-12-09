@@ -1009,7 +1009,7 @@ ol.markdown-list > li::before {
 }
 
 /* Each file of a review owns its horizontal scroll. */
-/* A review lies on the paper of its panel, like the T3 Code diff panel: no file bands. */
+/* A review lies on the paper of its panel, with no file bands. */
 .app-diff {
   --diff-paper: var(--color-panel);
   --color-diff-hunk: var(--hover);
@@ -1023,7 +1023,7 @@ ol.markdown-list > li::before {
   content-visibility: auto;
   contain-intrinsic-size: auto var(--diff-file-height, 600px);
 }
-/* Code reads at 13/20, one step above the body text, as in T3 Code. */
+/* Code reads at 13/20, one step above the body text. */
 .app-diff .diff-table {
   --text-body: 13px;
   --text-body--line-height: 20px;
@@ -1269,7 +1269,7 @@ header .icon-control:focus-visible::before {
 header .icon-control:focus-visible * {
   color: var(--header-paper);
 }
-/* A pane header draws its verbs as the 28px squares of the T3 Code tab bar, and keeps
+/* A pane header draws its verbs as 28px squares, and keeps
    44px touch targets on a touch screen. */
 .pane-header button:not([data-app-header] button, [data-diff-band] button) {
   align-self: center;
@@ -1671,7 +1671,7 @@ header .icon-control:focus-visible * {
 /* The toolbar stands in a pane of any width. When the scope and the controls do not
    fit one row, the controls take the next row, and the scope keeps its words (user
    report: at 820px the scope read "Uncom"). */
-/* The toolbar stays at the top of the scrolling diff, as in T3 Code. Its place and the
+/* The toolbar stays at the top of the scrolling diff. Its place and the
    gap below it do not change when it sticks: no space above it, and its own padding
    below it in place of the gap before the files. */
 .live-view-panel > ul:has(> li:first-child .app-diff > .diff-toolbar:first-child) {

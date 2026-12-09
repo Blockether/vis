@@ -301,7 +301,7 @@ describe('DiffNodeView', () => {
     }
   });
 
-  // User report 2026-11-09: the review toolbar must work like the T3 Code diff panel.
+  // User report 2026-11-09: the review toolbar must work like a code review diff panel.
   // A nested group opens a submenu, the choice that holds is checked, and a command
   // drawn as a picture keeps its label as its name.
   it('opens a toolbar submenu, checks the choice that holds, and names picture commands', async () => {
@@ -412,7 +412,7 @@ describe('selected line comments', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add comment' }));
     expect(screen.getByRole('textbox', { name: 'Comment on a.txt line 1' })).toBeInTheDocument();
   });
-  // User request: like T3 Code, a pointer adds a comment from the control beside the line.
+  // User request: a pointer adds a comment from the control beside the line.
   it('opens an editor from the control on a line that is not selected', () => {
     const { container } = render(<DiffNodeView node={DIFF} actions={actions()} />);
     const controls = () => container.querySelectorAll('.diff-add-comment[data-hover-only]');

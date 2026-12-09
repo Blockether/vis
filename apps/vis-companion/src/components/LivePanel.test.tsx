@@ -118,7 +118,7 @@ const client = () =>
   }) as unknown as GatewayClient;
 
 describe('the side panel', () => {
-  // User report 2026-11-09: the review sidebar opened 384px wide, so the T3 Code style
+  // User report 2026-11-09: the review sidebar opened 384px wide, so the review
   // toolbar hid its menus; and the first width was stored, so no new default applied.
   it('opens at 42% of the window within 360 to 560 px, and keeps only a width that the person chose', () => {
     expect([800, 1280, 1600].map(initialPanelWidth)).toEqual([360, 538, 560]);

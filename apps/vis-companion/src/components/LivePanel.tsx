@@ -15,8 +15,7 @@ import type { LiveView as LiveViewModel } from '../lib/live-view';
 
 /**
  * The side panel width in CSS pixels, and the step of one arrow key. A new panel
- * takes `share` of the window between `fitMin` and `fitMax`, like the T3 Code diff
- * panel, so a review toolbar fits on one row.
+ * takes `share` of the window between `fitMin` and `fitMax`, so a review toolbar fits on one row.
  */
 export const LIVE_PANEL_WIDTH = { min: 280, max: 1200, step: 16, share: 0.42, fitMin: 360, fitMax: 560 } as const;
 

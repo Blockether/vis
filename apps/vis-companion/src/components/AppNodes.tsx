@@ -445,7 +445,7 @@ interface GutterProps {
   side?: 'old' | 'new';
   /** The line is the last line of the selection. It holds the Add comment control. */
   selected: boolean;
-  /** An editor is open in this diff. Like T3 Code, the hover control then stays away. */
+  /** An editor is open in this diff. The hover control then stays away. */
   isDrafting: boolean;
   onComment: (line: AppDiffLine) => void;
 }
@@ -791,8 +791,8 @@ interface DiffStatProps {
 }
 
 /**
- * The +N and -N of a file or a diff: removals first. A file hides a zero side, like
- * T3 Code. A binary file has no lines to count, so it shows no counts.
+ * The +N and -N of a file or a diff: removals first. A file hides a zero side.
+ * A binary file has no lines to count, so it shows no counts.
  */
 function DiffStat({ additions, deletions, isFile = false }: DiffStatProps) {
   const both = !isFile || additions === deletions || (additions > 0 && deletions > 0);
@@ -909,7 +909,7 @@ interface ContextBandProps {
 
 /**
  * A patch cannot reveal lines that its producer did not include. The mark points to
- * where the left-out lines are, as in T3 Code: up above the first hunk, both ways
+ * where the left-out lines are: up above the first hunk, both ways
  * between two hunks, down after the last.
  */
 function ContextBand({ label, title, reach }: ContextBandProps) {
@@ -1399,7 +1399,7 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
 
   const press = (line: AppDiffLine, kind: LineDrag['kind'], event: ReactPointerEvent) => {
     event.preventDefault();
-    // The control on a line of the selection drags the end of the selection, as in T3 Code.
+    // The control on a line of the selection drags the end of the selection.
     const held = kind === 'comment' && selected && inSpan(selected, line.anchor, orders) ? selected : null;
     const start = held ? startOf(held) : line.anchor;
     const current = held ? { path: held.path, side: held.side, line: held.line } : line.anchor;
@@ -1798,7 +1798,7 @@ interface DiffToolbarProps {
 }
 
 /**
- * The header row of a diff, laid out like the T3 Code review panel: its name, the app's
+ * The header row of a diff, laid out as a review panel: its name, the app's
  * menus, the base it compares against and the line counts on the left; the app's
  * icon commands and the display toggles on the right; the app's icon menus last.
  */
