@@ -190,8 +190,7 @@ mod tests {
 
     #[test]
     fn config_zero_turns_a_limit_off_and_missing_keys_keep_defaults() {
-        let limits =
-            TurnLimits::from_config(&json!({"max_repeated_failures":5}));
+        let limits = TurnLimits::from_config(&json!({"max_repeated_failures":5}));
         assert_eq!(limits.repeated_failures, 5);
         assert_eq!(TurnLimits::from_config(&Value::Null), TurnLimits::default());
     }
