@@ -31,6 +31,9 @@ use std::{
 pub const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 const IDLE: Duration = Duration::from_secs(10 * 60);
 const SLOTS: usize = 24;
+const CONTENT_BYTES: u64 = 8 * 1024 * 1024;
+const CONTENT_FILE_BYTES: u64 = 1024 * 1024;
+const CONTENT_FILES: usize = 4000;
 const REFRESH: Duration = Duration::from_secs(2);
 
 /// Folders that a walk skips when `grep.always_exclude` is not set.
@@ -185,8 +188,10 @@ impl Index {
         let picker = SharedFilePicker::default();
         let pooled = kind == Kind::Pooled;
         let budget = ContentCacheBudget {
-            max_file_size: MAX_FILE_BYTES,
-            ..ContentCacheBudget::unlimited()
+            max_bytes: CONTENT_BYTES,
+            max_files: CONTENT_FILES,
+            max_file_size: CONTENT_FILE_BYTES,
+            ..ContentCacheBudget::zero()
         };
         FilePicker::new_with_shared_state(
             picker.clone(),
@@ -393,6 +398,33 @@ struct Pool {
     settings: HashMap<PathBuf, Settings>,
 }
 
+impl Pool {
+    fn retire(&mut self, now: Instant, slots: usize) -> Vec<(Arc<Index>, Instant)> {
+        let mut idle: Vec<_> = self
+            .slots
+            .iter()
+            .filter(|(_, (index, _))| Arc::strong_count(index) == 1)
+            .map(|(key, (_, used))| (*used, key.clone()))
+            .collect();
+        idle.sort_unstable_by_key(|(used, _)| *used);
+        let mut retired = Vec::new();
+        for (used, key) in idle {
+            if self.slots.len() <= slots && now.saturating_duration_since(used) < IDLE {
+                break;
+            }
+            retired.extend(self.slots.remove(&key));
+        }
+        retired
+    }
+}
+
+/// Retire idle indexes even when no new search roots are opened.
+pub fn sweep_idle() {
+    let retired = pool().retire(Instant::now(), SLOTS);
+    // Dropping an index stops its watcher. Do not hold the pool lock then.
+    drop(retired);
+}
+
 fn pool() -> MutexGuard<'static, Pool> {
     static POOL: OnceLock<Mutex<Pool>> = OnceLock::new();
     POOL.get_or_init(Mutex::default)
@@ -448,7 +480,6 @@ pub fn settings(root: &Path) -> Settings {
 pub fn index(root: &Path, settings: &Settings) -> Result<Arc<Index>, String> {
     let now = Instant::now();
     let key = (root.to_owned(), settings.clone());
-    let mut retired = Vec::new();
     let found = {
         let mut pool = pool();
         if let Some((index, used)) = pool.slots.get_mut(&key) {
@@ -462,39 +493,20 @@ pub fn index(root: &Path, settings: &Settings) -> Result<Arc<Index>, String> {
         return Ok(index);
     }
     let fresh = Arc::new(Index::open(root, settings, Kind::Pooled)?);
-    let index = {
+    let (index, retired) = {
         let mut pool = pool();
-        let index = Arc::clone(
-            &pool
-                .slots
-                .entry(key)
-                .or_insert_with(|| (Arc::clone(&fresh), now))
-                .0,
-        );
-        let idle: Vec<_> = pool
-            .slots
-            .iter()
-            .filter(|(_, (index, used))| {
-                Arc::strong_count(index) == 1 && now.saturating_duration_since(*used) > IDLE
-            })
-            .map(|(key, _)| key.clone())
-            .collect();
-        retired.extend(idle.into_iter().filter_map(|key| pool.slots.remove(&key)));
-        while pool.slots.len() > SLOTS {
-            let Some(oldest) = pool
-                .slots
-                .iter()
-                .filter(|(_, (index, _))| Arc::strong_count(index) == 1)
-                .min_by_key(|(_, (_, used))| *used)
-                .map(|(key, _)| key.clone())
-            else {
-                break;
-            };
-            retired.extend(pool.slots.remove(&oldest));
+        if let Some((existing, used)) = pool.slots.get_mut(&key) {
+            *used = Instant::now();
+            (Arc::clone(existing), Vec::new())
+        } else {
+            let now = Instant::now();
+            let retired = pool.retire(now, SLOTS.saturating_sub(1));
+            if pool.slots.len() < SLOTS {
+                pool.slots.insert(key, (Arc::clone(&fresh), now));
+            }
+            (fresh, retired)
         }
-        index
     };
-    drop(fresh);
     drop(retired);
     Ok(index)
 }
@@ -552,6 +564,42 @@ pub fn changed(paths: &[PathBuf]) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn idle_sweep_without_an_insert_keeps_only_indexes_still_in_use() {
+        let mut pool = Pool::default();
+        let now = Instant::now();
+        let settings = Settings::default();
+        let index = |name| {
+            Arc::new(Index {
+                root: PathBuf::from(name),
+                picker: SharedFilePicker::default(),
+            })
+        };
+        let busy = index("busy");
+        pool.slots
+            .insert((busy.root.clone(), settings.clone()), (busy.clone(), now));
+        pool.slots
+            .insert((PathBuf::from("idle"), settings), (index("idle"), now));
+        let later = now.checked_add(IDLE).unwrap();
+        assert_eq!(pool.retire(later, SLOTS).len(), 1);
+        assert_eq!(pool.slots.len(), 1);
+        drop(busy);
+        assert_eq!(pool.retire(later, SLOTS).len(), 1);
+        assert!(pool.slots.is_empty());
+    }
+
+    #[test]
+    fn content_cache_is_bounded_even_for_large_repositories() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let index = Index::open(root, &Settings::default(), Kind::Snapshot).unwrap();
+        let picker = index.picker.read().unwrap();
+        let budget = picker.as_ref().unwrap().cache_budget();
+        assert_eq!(budget.max_bytes, CONTENT_BYTES);
+        assert_eq!(budget.max_files, CONTENT_FILES);
+        assert_eq!(budget.max_file_size, CONTENT_FILE_BYTES);
+        assert_eq!(MAX_FILE_BYTES, 256 * 1024 * 1024);
+    }
 
     #[test]
     fn settings_read_the_grep_keys() {
