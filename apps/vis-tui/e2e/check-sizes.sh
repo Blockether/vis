@@ -25,7 +25,7 @@ spec() {
     activity) echo "session e2e/worlds/keys-shared-activity.json e2e/scenarios/keys-shared-activity.tuid /tmp/tuidiff-shared-activity/shared-activity-project" ;;
     model) echo "session e2e/worlds/keys-shared-model.json e2e/scenarios/keys-shared-model.tuid /tmp/tuidiff-shared-sessions/project" ;;
     slash) echo "session e2e/worlds/session.json e2e/scenarios/keys-slash-multiple.tuid /tmp/tuidiff-slice/project" ;;
-    form) echo "live-canvas e2e/worlds/error-form.json e2e/scenarios/error-form.tuid /tmp/tuidiff-slice/project" ;;
+    form) echo "live-form e2e/worlds/error-form.json e2e/scenarios/error-form.tuid /tmp/tuidiff-slice/project" ;;
     *) return 1 ;;
   esac
 }

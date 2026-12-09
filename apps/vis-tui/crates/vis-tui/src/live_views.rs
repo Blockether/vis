@@ -1,6 +1,4 @@
 //! Gateway-owned live views, Ask forms, and shell-independent layout.
-#[path = "live_views/canvas_map.rs"]
-pub mod canvas_map;
 #[path = "live_views/form.rs"]
 pub mod form;
 #[path = "live_views/layout.rs"]
@@ -197,7 +195,6 @@ impl Pane {
         fn moving_nodes(pane: &Pane, nodes: &Value) -> bool {
             items(nodes).iter().any(|node| match text(&node["type"]) {
                 "spinner" => flag(&node["is_active"]),
-                "canvas" => canvas_map::has_motion(node),
                 "collapsible" if !pane.disclosure(node) => false,
                 _ => moving_nodes(pane, &node["children"]),
             })

@@ -44,7 +44,6 @@ fn live_views_keep_status_and_form_labels_visible() {
                 ("otp-44", "Confirm the code"),
                 ("panel-44", "Shared SDK"),
                 ("primitives-44", "after"),
-                ("canvas-44", "Shared SDK"),
                 ("picture-44", "Shared SDK"),
                 ("recorded-44", "Completed"),
                 ("inline-44", "Build verification"),
@@ -226,114 +225,22 @@ fn scene_raster_preserves_depth_shading_winding_and_wrap() {
 }
 
 #[test]
-fn canvas_keeps_nested_details_and_moves_marks_without_changing_row_widths() {
-    let mut pane = Pane::opened(json!({"id":"v", "nodes":[{
-        "id":"g","type":"canvas","cards":[
-            {"id":"comment","title":"Review","parent":"frame","caption":"Ready to ship","progress":0.25,
-             "picture":{"alt":"Layout"},"media":{"kind":"audio","url":"https://example.com/a","alt":"Notes"},
-             "edges":[{"from":"frame","line":"none","label":"Hidden"},{"from":"frame","label":"Shown","is_active":true,"animation":"dot"}]},
-            {"id":"frame","title":"Group","kind":"frame"},
-            {"id":"a","title":"Cycle A","kind":"frame","parent":"b"},
-            {"id":"b","title":"Cycle B","kind":"frame","parent":"a"},
-            {"id":"missing","title":"Unknown parent","kind":"note","parent":"absent"}
-        ],
-        "threads":[{"id":"review","item_id":"comment","is_resolved":true,"draft":"Saved text",
-          "messages":[{"author":{"name":"Ada"},"body":"Check the layout"}]}]
-    }]}));
-    let plan = live_views::layout::plan(&pane, 32, 1000);
-    let mut ids = plan
-        .rows
-        .iter()
-        .filter_map(|row| row.anchor.as_ref()?.item_id.as_deref())
-        .collect::<Vec<_>>();
-    ids.dedup();
-    assert_eq!(ids, ["frame", "comment", "a", "b", "missing"]);
-    let comment = plan
-        .rows
-        .iter()
-        .filter(|row| {
-            row.anchor
-                .as_ref()
-                .is_some_and(|a| a.item_id.as_deref() == Some("comment"))
-        })
-        .map(live_views::layout::Row::text)
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(comment.starts_with("  "));
-    for detail in [
-        "Ada",
-        "Resolved thread",
-        "Ready to ship",
-        "Check the layout",
-        "Draft: Saved text",
-        "25%",
-        "Layout",
-        "audio",
-        "https://example.com/a",
-        "Notes",
-        "Shown",
-    ] {
-        assert!(comment.contains(detail), "Missing {detail}");
-    }
-    assert!(!comment.contains("Hidden"));
-    let lines = |p: &Pane, cols, t| {
-        live_views::layout::plan(p, cols, t)
-            .rows
-            .iter()
-            .map(live_views::layout::Row::text)
-            .collect::<Vec<_>>()
-    };
-    for cols in [20, 32, 40, 60, 80, 120, 200] {
-        let at = lines(&pane, cols, 1000);
-        assert_eq!(at, lines(&pane, cols, 1099));
-        let later = lines(&pane, cols, 1200);
-        assert_ne!(at, later);
-        let widths = |ls: &[String]| {
-            ls.iter()
-                .map(|s| vis_tui_width::width(s))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(widths(&at), widths(&later));
-        assert!(widths(&at).iter().all(|w| *w <= cols));
-    }
-    let selected = plan
-        .rows
-        .iter()
-        .position(|row| row.text().contains("Check the layout"))
-        .unwrap();
-    pane.following = false;
-    pane.measured(&plan, selected, 1);
-    pane.view["nodes"][0]["cards"][1]["text"] = json!("A note above the thread.");
-    let revised = live_views::layout::plan(&pane, 32, 1000);
-    let offset = pane.offset_for(&revised, 1);
-    assert_eq!(offset, selected + 1);
-    assert!(revised.rows[offset].text().contains("Check the layout"));
-}
-
-#[test]
-fn accepted_thread_updates_and_canvas_remove() {
+fn accepted_thread_updates() {
     let mut pane = Pane::opened(json!({"id":"v", "seq":0, "nodes":[
         {"id":"diff", "type":"diff"},
-        {"id":"single", "type":"thread", "draft":"old", "is_resolved":true},
-        {"id":"canvas", "type":"canvas", "cards":[{"id":"a"},{"id":"b"}],
-         "threads":[{"id":"discussion-a", "item_id":"a"},{"id":"discussion-b", "item_id":"b"}]}
+        {"id":"single", "type":"thread", "draft":"old", "is_resolved":true}
     ]}));
     let message = json!({"id":"m", "author":{"kind":"agent"}, "body":"Hi", "created_at":5});
     let anchor = json!({"path":"a.py", "side":"new", "start_line":2, "line":4});
     pane.patch(&json!({"view_id":"v", "seq":1, "ops":[
         {"op":"thread", "node_id":"diff", "thread":{"id":"t", "anchor":anchor, "messages":[message]}},
-        {"op":"thread", "node_id":"single", "thread":{"id":"single", "messages":[message]}},
-        {"op":"remove", "node_id":"canvas", "item_ids":["a"]}
+        {"op":"thread", "node_id":"single", "thread":{"id":"single", "messages":[message]}}
     ]})).unwrap();
     let nodes = items(&pane.view["nodes"]);
     assert_eq!(nodes[0]["threads"][0]["anchor"], anchor);
     assert_eq!(
         nodes[1],
         json!({"id":"single", "type":"thread", "messages":[message]})
-    );
-    assert_eq!(
-        nodes[2]["threads"],
-        json!([{"id":"discussion-b", "item_id":"b"}])
     );
     pane.patch(&json!({"view_id":"v", "seq":2, "ops":[
         {"op":"remove", "node_id":"diff", "item_ids":["t"]}

@@ -2,14 +2,14 @@
 set -euo pipefail
 
 usage() {
-  printf 'Usage: %s empty|session|team-dock|team-navigation|live-canvas|live-motion dark|light OUT [GATEWAY_URL [FLAG ...]]\n' "$0" >&2
+  printf 'Usage: %s empty|session|team-dock|team-navigation|live-form|live-motion dark|light OUT [GATEWAY_URL [FLAG ...]]\n' "$0" >&2
   exit 2
 }
 [[ $# -ge 3 ]] || usage
 case "$1" in
   empty) mode=empty; args=() ;;
   session) mode=session; args=(--session-id c55b6250-1526-4b99-88a5-45eb99d89f51) ;;
-  team-dock|team-navigation|live-canvas|live-motion) mode=$1; args=(--session-id a43e2fd6-ecf0-4202-8aca-dbfc0e447496) ;;
+  team-dock|team-navigation|live-form|live-motion) mode=$1; args=(--session-id a43e2fd6-ecf0-4202-8aca-dbfc0e447496) ;;
   *) usage ;;
 esac
 case "$2" in dark|light) theme=$2 ;; *) usage ;; esac

@@ -30,7 +30,6 @@ wait-gone "side panel"
 wait-at 1 61 "│ ▾ Sample progress"
 wait-text "⠸"
 wait-text "25%"
-wait-text "▸← Plan (next)"
 snap live-motion-first-120
 resize 80 24
 wait-at 5 33 "│ ▾ Sample progress"
@@ -40,7 +39,6 @@ resize 120 40
 wait-at 1 61 "│ ▾ Sample progress"
 tick 400
 wait-text "⠧"
-wait-text "▹← Plan (next)"
 snap live-motion-next-120
 resize 80 24
 wait-at 5 33 "│ ▾ Sample progress"

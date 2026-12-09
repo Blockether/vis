@@ -1200,7 +1200,6 @@ fn leaves(
             vec![row]
         }
         "card" => card(pane, node, id, cols),
-        "canvas" => super::canvas_map::layout_rows(pane, node, id, cols, now),
         "list" | "chart" | "board" | "thread" => super::primitives::layout(pane, node, id, cols),
         "scene" => {
             if let Some(motion) = pane

@@ -920,7 +920,7 @@ mod tests {
         let mut runtime = Runtime::default();
         let pane = live_views::Pane::opened(json!({
             "id":"v", "placement":"panel", "extension":"sample", "nodes":[
-                {"id":"board", "type":"canvas", "cards":[{"id":"card", "animation":"pulse"}]}
+                {"id":"busy", "type":"spinner", "text":"Working", "is_active":true}
             ]
         }));
         runtime.live.entry("s".into()).or_default().panes.push(pane);

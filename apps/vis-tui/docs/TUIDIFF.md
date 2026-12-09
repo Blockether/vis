@@ -155,7 +155,7 @@ From the repository root:
 ```sh
 CARGO_INCREMENTAL=0 cargo build --locked -j2 -p tuidiff -p vis-tui
 for theme in dark light; do
-  for scene in team-dock live-canvas live-motion; do
+  for scene in team-dock live-motion; do
     apps/vis-tui/e2e/candidate.sh "$scene" "$theme" "target/candidate-$scene-$theme"
   done
   for size in 120x40 80x24; do
@@ -169,11 +169,10 @@ done
 |---|---|
 | `team-dock` | 42 saved sessions, four children, one open child question, and two background tasks. The parent gets the question and the dock keeps that child running. |
 | `team-navigation` | Dialogs at each initial size, page-up, filter, and transcript search. |
-| `live-canvas` | A canvas panel and two patches on the subscribed session stream. |
-| `live-motion` | A running agent at 0 and 2 seconds. A spinner, canvas card, and edge at two phases of the same clock. A gateway patch moves progress from 25% to 75%. |
+| `live-motion` | A running agent at 0 and 2 seconds. A spinner at two phases of the same clock. A gateway patch moves progress from 25% to 75%. |
 
 The scenarios capture both sizes. For each live recording, use a fresh
-[test gateway](#gateway-worlds) so the canvas opens at the start of the
+[test gateway](#gateway-worlds) so the live view opens at the start of the
 session feed. Keep the recorded SSE delays.
 
 Use the normal clock to check that the quiet panel's spinner moves without

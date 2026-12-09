@@ -494,8 +494,8 @@ canvas = app["board"]
 canvas.text("approval", "Approval required", parent="checks")
 ```
 
-The terminal shows a canvas as a list. A locked board blocks pan and zoom. Companion and the
-terminal list render item `text` as session Markdown.
+The terminal does not show a canvas. A locked board blocks pan and zoom. Companion renders
+item `text` as session Markdown.
 
 ### Add a picture or recording to a canvas
 
