@@ -31,6 +31,7 @@ import {
   dirtySessionIds,
   draftMessageKey,
   flushDraftMessages,
+  holdSending,
   hydrateDraftMessages,
 } from './draft-messages';
 import { approxBytes, registerMemoryOwner, registerMemorySource, type MemoryCell } from './perf';
@@ -6259,35 +6260,43 @@ export class GatewayClient {
   ): Promise<SubmittedTurn> {
     const clientId = options.idempotencyKey ?? `companion:${randomUuid()}`;
     this.submissionKeys.set(sid, clientId);
-    const files = options.attachments ?? [];
-    if (!files.length) return this.postTurn(sid, request, options, clientId, []);
-    for (const listener of turnSendingListeners) listener(sid, this.base, true);
+    // Send clears the draft at once, but the gateway may not count the turn until
+    // this POST answers. Keep an untitled session in the list overlay until then,
+    // or its row drops out and comes back.
+    const releaseSending = holdSending(draftMessageKey(this.base, sid));
     try {
-      for (let attempt = 0; ; attempt += 1) {
-        const batch = await this.uploadTurnAttachments(sid, files, options.onUploadProgress);
-        try {
-          const rows = batch.map(({ row }) => row);
-          const submitted = await this.postTurn(sid, request, options, clientId, rows);
-          for (const { upload } of batch) upload.discard();
-          return submitted;
-        } catch (cause) {
-          const error = cause instanceof GatewayError && cause.status === 400
-            ? (cause.body as { error?: { type?: string; upload_ids?: string[] } } | null)?.error
-            : undefined;
-          if (error?.type !== 'invalid-upload') {
-            // A retry can still use the uploads that the gateway accepted.
-            throw cause;
+      const files = options.attachments ?? [];
+      if (!files.length) return await this.postTurn(sid, request, options, clientId, []);
+      for (const listener of turnSendingListeners) listener(sid, this.base, true);
+      try {
+        for (let attempt = 0; ; attempt += 1) {
+          const batch = await this.uploadTurnAttachments(sid, files, options.onUploadProgress);
+          try {
+            const rows = batch.map(({ row }) => row);
+            const submitted = await this.postTurn(sid, request, options, clientId, rows);
+            for (const { upload } of batch) upload.discard();
+            return submitted;
+          } catch (cause) {
+            const error = cause instanceof GatewayError && cause.status === 400
+              ? (cause.body as { error?: { type?: string; upload_ids?: string[] } } | null)?.error
+              : undefined;
+            if (error?.type !== 'invalid-upload') {
+              // A retry can still use the uploads that the gateway accepted.
+              throw cause;
+            }
+            const ids = Array.isArray(error.upload_ids) ? new Set(error.upload_ids) : undefined;
+            const missing = ids ? batch.filter(({ row }) => ids.has(row.upload_id)) : [];
+            // Older gateways do not identify the files. Refresh all IDs in that case.
+            for (const { upload } of missing.length ? missing : batch) upload.discard();
+            if (attempt > 0) throw cause;
           }
-          const ids = Array.isArray(error.upload_ids) ? new Set(error.upload_ids) : undefined;
-          const missing = ids ? batch.filter(({ row }) => ids.has(row.upload_id)) : [];
-          // Older gateways do not identify the files. Refresh all IDs in that case.
-          for (const { upload } of missing.length ? missing : batch) upload.discard();
-          if (attempt > 0) throw cause;
         }
+      } catch (cause) {
+        for (const listener of turnSendingListeners) listener(sid, this.base, false);
+        throw cause;
       }
-    } catch (cause) {
-      for (const listener of turnSendingListeners) listener(sid, this.base, false);
-      throw cause;
+    } finally {
+      releaseSending();
     }
   }
 

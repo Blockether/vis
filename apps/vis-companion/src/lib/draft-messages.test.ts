@@ -32,6 +32,7 @@ import {
   draftMessageHasUnsent,
   draftMessageKey,
   flushDraftMessages,
+  holdSending,
   hydrateDraftMessages,
   peekDraftMessage,
   type DraftMessage,
@@ -247,5 +248,20 @@ describe('the overlay a device sends the gateway', () => {
     writeDraftMessage(mine[0], { text: 'first' });
 
     expect(dirtySessionIds(home).join(',')).toBe('abc,bbb');
+  });
+
+  it('keeps a session whose message is still on its way, after its draft is cleared', () => {
+    // Send clears the draft before the gateway counts the turn. Without the hold,
+    // an untitled new session drops out of the list and comes back a moment later.
+    const release = holdSending(mine[1]);
+    clearDraftMessage(mine[1]);
+    expect(dirtySessionIds(home)).toEqual(['aaa']);
+
+    const second = holdSending(mine[1]);
+    release();
+    release();
+    expect(dirtySessionIds(home)).toEqual(['aaa']);
+    second();
+    expect(dirtySessionIds(home)).toEqual([]);
   });
 });

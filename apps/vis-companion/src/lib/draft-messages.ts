@@ -316,12 +316,34 @@ export function draftMessageHasUnsent(message: DraftMessage | undefined): boolea
  */
 export function dirtySessionIds(gatewayBase: string): string[] {
   const prefix = `${gatewayBase}\u0000`;
-  const ids: string[] = [];
+  const ids = new Set<string>();
   for (const [key, message] of Object.entries(store ?? {})) {
     if (!key.startsWith(prefix)) continue;
-    if (draftMessageHasUnsent(message)) ids.push(key.slice(prefix.length));
+    if (draftMessageHasUnsent(message)) ids.add(key.slice(prefix.length));
   }
-  return ids.sort();
+  for (const key of sending.keys()) {
+    if (key.startsWith(prefix)) ids.add(key.slice(prefix.length));
+  }
+  return [...ids].sort();
+}
+
+// Messages on their way to the gateway, by draft key. Send clears the draft at
+// once, but until the POST answers, the gateway may not yet count the turn. An
+// untitled new session would then drop out of the list and come back a moment
+// later. So a send in flight keeps the session in the overlay, like a draft.
+const sending = new Map<string, number>();
+
+/** Keep the session listed while its message is sent. Call the result when the POST settles. */
+export function holdSending(key: string): () => void {
+  sending.set(key, (sending.get(key) ?? 0) + 1);
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    const left = (sending.get(key) ?? 1) - 1;
+    if (left > 0) sending.set(key, left);
+    else sending.delete(key);
+  };
 }
 function prune(current: DraftMessageStore): DraftMessageStore {
   const keys = Object.keys(current);
