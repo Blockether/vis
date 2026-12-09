@@ -415,6 +415,38 @@ fn grep_refuses_is_regex_and_names_is_literal() {
 }
 
 #[test]
+fn grep_doc_names_every_key_that_the_search_reads() {
+    let source = include_str!("search.rs");
+    let doc = vis_guest::runtime::services::GREP_DOC;
+    let named = |key: &str| {
+        doc.split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|word| word == key)
+    };
+    for key in [
+        "query",
+        "paths",
+        "include",
+        "exclude",
+        "is_literal",
+        "is_files_only",
+        "context",
+        "before",
+        "after",
+        "limit",
+        "offset",
+        "is_hidden",
+        "is_ignored",
+        "max_pages",
+    ] {
+        assert!(
+            source.contains(&format!("\"{key}\"")),
+            "{key} is no longer read"
+        );
+        assert!(named(key), "doc(\"grep\") does not name {key}");
+    }
+}
+
+#[test]
 fn ls_reopens_parent_on_next_page_and_preserves_input_root_for_paths() {
     let file = TestFile(RefCell::new(Vec::new()), None);
     let ids = Ids::default();
