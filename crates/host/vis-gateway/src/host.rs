@@ -141,7 +141,10 @@ pub(crate) async fn join(
         ),
         all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
-    settings.extensions.replace(Rc::downgrade(&runtime));
+    {
+        settings.extensions.replace(Rc::downgrade(&runtime));
+        runtime.start_shell_retention();
+    }
     let providers = providers::start(
         configuration.clone(),
         store.clone(),

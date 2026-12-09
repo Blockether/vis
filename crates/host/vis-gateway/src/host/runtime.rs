@@ -169,9 +169,14 @@ impl Installed {
         ]
     }
 
+    pub(crate) fn start_shell_retention(self: &Rc<Self>) {
+        sdk_shell::Shells::start_retention(self);
+    }
+
     pub(crate) fn release_session(&self, id: &str) {
         self.retained.release(id);
         self.prompt_cache.release(id);
+        self.skill_gates.borrow_mut().remove(id);
         self.shells.release(|(_, session)| session == id);
         super::extensions::release_worker_views(id);
     }
