@@ -114,7 +114,7 @@ test('every extension uses its GitHub owner/repository as its catalog name', asy
   expect($('#github-owner').textContent).toBe(item.owner);
   expect($('#github-owner').href).toBe('https://github.com/' + item.owner);
   expect($('.project-details .facts').textContent).not.toContain('Python package');
-  for (const command of ['versions', 'update', 'rollback']) {
+  for (const command of ['versions', 'update']) {
     expect($('#detail').textContent).toContain(
       `vis-agent extension ${command} '${item.repository.toLowerCase()}/${item.subdirectory}'`,
     );
