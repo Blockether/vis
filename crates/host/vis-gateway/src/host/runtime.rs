@@ -16,6 +16,7 @@ mod prompt_inspector;
 mod proof;
 pub(super) mod provider_scope;
 mod retained;
+pub(crate) mod scratch;
 mod sdk_shell;
 mod session_facts;
 pub(super) mod setting_owner;
@@ -947,6 +948,7 @@ fn discover_at_startup(home: &Path) -> (Vec<Package>, Result<PathBuf, String>, O
     {
         store_cleanup::at_startup(home, bundle);
     }
+    scratch::sweep_at_startup();
     let locked = match store_cleanup::hold(home) {
         Ok(lock) => lock,
         Err(error) => {
@@ -2072,11 +2074,7 @@ pub(super) fn prepare(
 }
 
 fn turn_scratch() -> io::Result<(Namespace, PathBuf)> {
-    let id = NativeRandom
-        .uuid()
-        .ok_or_else(|| io::Error::other("Cannot generate a worker directory ID."))?;
-    let scratch = canonicalize(env::temp_dir())?.join(format!("vis-turn-{id}"));
-    fs::DirBuilder::new().mode(0o700).create(&scratch)?;
+    let (id, scratch) = scratch::create("vis-turn-")?;
     Ok((Namespace(id), scratch))
 }
 

@@ -127,11 +127,7 @@ pub(super) fn restricted_profile(
 }
 
 fn staged(source: scan::Source, session_root: Option<&Path>) -> io::Result<Snapshot> {
-    let id = crate::server::NativeRandom
-        .uuid()
-        .ok_or_else(|| bad("Cannot generate a worker directory ID."))?;
-    let path = env::temp_dir().canonical()?.join(format!("vis-ext-{id}"));
-    fs::DirBuilder::new().mode(0o700).create(&path)?;
+    let (id, path) = crate::host::runtime::scratch::create("vis-ext-")?;
     let scratch = Scratch(path);
     let root = scratch.0.join("snapshot");
     fs::create_dir(&root)?;

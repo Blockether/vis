@@ -468,7 +468,6 @@ fn pick(
     let mut failed = Vec::new();
     let mut issues = Vec::<SettingIssue>::new();
     let mut digest = None;
-    let temp = env::temp_dir().canonical()?;
     for (layer, directory) in scopes {
         let base = directory.join(".runtimes").join(id);
         let rows = match installed(&base) {
@@ -502,11 +501,7 @@ fn pick(
                 let receipt = approval::review_row(&catalog, &key)
                     .map_err(|error| approval_gap(error, id))?;
                 legacy::check_receipt(&receipt, &catalog, &directory, &name, id)?;
-                let id = crate::server::NativeRandom
-                    .uuid()
-                    .ok_or_else(|| bad("Cannot generate a worker directory ID."))?;
-                let path = temp.join(format!("vis-ext-{id}"));
-                fs::DirBuilder::new().mode(0o700).create(&path)?;
+                let (id, path) = crate::host::runtime::scratch::create("vis-ext-")?;
                 let scratch = Scratch(path);
                 let frozen = scratch.0.join("snapshot");
                 // The session root can change before the worker starts. Admit only the copy it reads.

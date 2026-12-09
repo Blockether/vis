@@ -163,6 +163,7 @@ struct World {
 
 impl World {
     fn new(name: &str) -> Self {
+        sweep_old_worlds();
         let root = env::temp_dir().join(format!("vis-agent-life-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("home")).unwrap();
@@ -282,6 +283,28 @@ impl World {
             .unwrap()
             .trim()
             .to_owned()
+    }
+}
+
+/// Remove the worlds of runs that were stopped a day ago or more. `Drop` cannot run then.
+fn sweep_old_worlds() {
+    let day = std::time::Duration::from_secs(24 * 60 * 60);
+    let Ok(entries) = fs::read_dir(env::temp_dir()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|time| time.elapsed().is_ok_and(|age| age > day));
+        if old
+            && entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("vis-agent-life-")
+        {
+            let _ = fs::remove_dir_all(entry.path());
+        }
     }
 }
 
