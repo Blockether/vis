@@ -34,8 +34,6 @@ pub mod voice_session;
 
 pub use http::{ApiError, Body, Headers, Peer, Request, Response, byte_range};
 // The generator uses the same gzip encoder as the gateway.
-#[doc(hidden)]
-pub use coding::gzip as gzip_for_generation;
 pub use protocol::Verdict;
 pub use vis_contract::{Method, routes::Params};
 

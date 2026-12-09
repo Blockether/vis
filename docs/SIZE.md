@@ -34,5 +34,5 @@ bin/size-link-map target/vis.map target/vis \
 head -201 target/vis-text.tsv
 ```
 
-Both tools take `--llvm-prefix` to locate LLVM tools and repeatable `--asset` paths for embedded files such as `.zst` and `.json.gz`. The map tool requires `--image` with assets or `--require-owned`.
+Both tools take `--llvm-prefix` to locate LLVM tools and repeatable `--asset` paths for embedded files such as `.zst`. The map tool requires `--image` with assets or `--require-owned`.
 To attribute more bytes, pass matching `--assembly` (from `--emit=asm,link`) and `--archive-dir`. Save `-modules.json` for `--module-map` in place of the archives to reproduce `-text.tsv`, `-const.tsv` and `-owners.tsv`. `--require-owned` fails on unowned text or constants.

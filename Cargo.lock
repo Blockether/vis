@@ -5639,7 +5639,6 @@ dependencies = [
  "serde_json",
  "syn 2.0.119",
  "vis-codec",
- "vis-core",
  "zstd",
 ]
 

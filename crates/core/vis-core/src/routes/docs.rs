@@ -59,8 +59,7 @@ fn embedded(compressed: bool) -> Result<Vec<u8>, ApiError> {
 
 #[cfg(test)]
 #[test]
-fn native_openapi_matches_the_generated_gzip() {
+fn gzip_openapi_inflates_to_the_embedded_document() {
     let gzip = embedded(true).unwrap();
-    assert_eq!(gzip, include_bytes!("openapi.gen.json.gz"));
     assert_eq!(embedded(false).unwrap(), coding::inflate(&gzip).unwrap());
 }

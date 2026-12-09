@@ -31,7 +31,8 @@ mod view_rules;
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = workspace_root(&std::env::current_dir().expect("current directory"))
+        .expect("run xtask inside the Vis checkout");
     let result = match args.as_slice() {
         ["runtime-names"] => runtime_names::check(&root, false),
         ["runtime-names", "--lower"] => runtime_names::check(&root, true),
@@ -66,6 +67,16 @@ fn contract_documents(root: &Path) -> Vec<u8> {
         })
         .collect();
     serde_json::to_vec(&documents).expect("encode contract schemas")
+}
+
+/// The nearest directory at or above `dir` whose `Cargo.toml` declares the workspace.
+fn workspace_root(dir: &Path) -> Option<PathBuf> {
+    dir.ancestors()
+        .find(|dir| {
+            std::fs::read_to_string(dir.join("Cargo.toml"))
+                .is_ok_and(|text| text.lines().any(|line| line.trim() == "[workspace]"))
+        })
+        .map(Path::to_path_buf)
 }
 
 fn fail(error: &std::io::Error) -> ExitCode {
@@ -103,10 +114,6 @@ fn run(root: &Path, check: bool) -> ExitCode {
         (
             root.join("crates/core/vis-core/src/contract_data.rs"),
             contract_data(&schema, &openapi::read_schema(root, "voice")).into_bytes(),
-        ),
-        (
-            root.join("crates/core/vis-core/src/routes/openapi.gen.json.gz"),
-            vis_core::gzip_for_generation(openapi.as_bytes()),
         ),
         (
             root.join("crates/core/vis-core/src/routes/openapi.gen.json.zst"),
@@ -345,4 +352,12 @@ fn contract_data(schema: &Value, voice: &Value) -> String {
     )
     .unwrap();
     out
+}
+
+#[cfg(test)]
+#[test]
+fn workspace_root_is_found_from_a_nested_directory() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let found = workspace_root(&root.join("crates/xtask/src")).unwrap();
+    assert_eq!(found.canonicalize().unwrap(), root.canonicalize().unwrap());
 }
