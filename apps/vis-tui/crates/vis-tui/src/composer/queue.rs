@@ -180,7 +180,7 @@ pub fn height(tray: Tray<'_>) -> usize {
     if tray.rows.is_empty() && tray.pause.is_none() {
         return 0;
     }
-    // Header, two rules and a blank row before the prompt.
+    // Frame, header and a blank row before the prompt.
     tray.rows.len()
         + 4
         + usize::from(!tray.under_team)
@@ -242,8 +242,9 @@ pub fn preview(row: &Row) -> String {
     )
 }
 
-/// The accent mark of a row that goes into the running turn at its next step.
-const NEXT: &str = "next ▸";
+const BUTTON: usize = " Unsend (C-x q 9) ".len();
+const MARKED: &str = "next iter";
+const WIDE: usize = 70;
 
 struct TrayPaint<'a, 'b> {
     p: Paint<'a>,
@@ -252,11 +253,9 @@ struct TrayPaint<'a, 'b> {
     secondary: ratatui::style::Color,
     hits: Vec<Hit>,
     inner: usize,
-    /// Rows can go into the running turn: the row number sends now.
+    /// Row buttons can send into the running turn.
     buttons: bool,
     send_all: bool,
-    /// Width of the widest row number or mark, so the words of all rows line up.
-    prefix: usize,
 }
 
 impl TrayPaint<'_, '_> {
@@ -265,66 +264,75 @@ impl TrayPaint<'_, '_> {
             self.hits.push(Hit { bounds, action });
         }
     }
-    fn session(&self) -> String {
-        self.tray.session_id.to_owned()
-    }
-    fn stroke(&self) -> Style {
-        self.p.style("dialog-border", "terminal-bg")
-    }
-    fn rule(&mut self, y: usize) {
-        self.p.put(1, y, &"─".repeat(self.inner + 4), self.stroke());
-    }
-    fn band(&mut self, y: usize, left: &str, right: &[(String, Control)]) {
-        let style = self.p.style("dialog-title-fg", "dialog-title-bg");
-        self.p.fill(1, y, self.inner + 4, style);
-        let label = ellipsize(left, self.inner);
-        self.p.put(3, y, &label, style.add_modifier(Modifier::BOLD));
-        let mut end = self.inner + 3;
-        for (text, action) in right.iter().rev() {
-            let len = width(text);
-            if end < 3 + width(&label) + 2 + len {
-                break;
-            }
-            let x = end - len;
-            self.p.put(x, y, text, style);
-            self.hit(x, y, text, action.clone());
-            end = x.saturating_sub(3);
+    fn border(&mut self, y: usize, cases: Option<(&str, &str)>) {
+        let stroke = self.p.style("dialog-border", "terminal-bg");
+        if let Some((l, r)) = cases {
+            self.p.put(
+                1,
+                y,
+                &format!("{l}{}{r}", "─".repeat(self.inner + 2)),
+                stroke,
+            );
+        } else {
+            self.p.put(1, y, "│", stroke);
+            self.p.put(self.inner + 4, y, "│", stroke);
         }
     }
-    fn top(&mut self, y: usize) {
+    fn band(&mut self, y: usize) {
+        let mono = self.p.style("dialog-title-fg", "dialog-title-bg");
+        let bold = mono.add_modifier(Modifier::BOLD);
+        self.p.fill(2, y, self.inner + 2, mono);
+        self.border(y, None);
         let suffix = if self.tray.pause.is_some() {
             " · paused"
         } else {
             ""
         };
         let title = format!("QUEUED · {}{suffix}", self.tray.rows.len());
-        let mut right = Vec::new();
+        let title = ellipsize(&title, self.inner);
+        self.p.put(3, y, &title, bold);
+        let rule = (self.inner + 2).saturating_sub(BUTTON);
         if self.send_all
             && let Some(chord) = self.keymap.chord("queue-send-all-now")
         {
-            right.push((
-                format!("{chord} send all"),
-                Control::SendAll {
-                    session_id: self.session(),
-                },
-            ));
+            let end = rule.saturating_sub(1);
+            let room = end.saturating_sub(3 + width(&title) + 2);
+            for label in ["send all now", "all now", "all", ""] {
+                let tail = if label.is_empty() {
+                    format!("({chord}) ")
+                } else {
+                    format!(" ({chord}) ")
+                };
+                let len = width(label) + width(&tail);
+                if len <= room {
+                    let x = end - len;
+                    self.p.put(x, y, label, bold);
+                    self.p.put(x + width(label), y, &tail, mono);
+                    self.hit(
+                        x,
+                        y,
+                        &format!("{label}{tail}"),
+                        Control::SendAll {
+                            session_id: self.tray.session_id.to_owned(),
+                        },
+                    );
+                    self.p.put(rule, y, "│", mono);
+                    break;
+                }
+            }
         }
-        if self.tray.focus.is_none()
-            && !self.tray.rows.is_empty()
-            && let Some(chord) = self.keymap.chord("queue-edit")
-        {
-            right.push((format!("{chord} edit"), Control::Edit));
-        }
-        self.band(y, &title, &right);
-    }
-    fn bottom(&mut self, y: usize) {
-        self.rule(y);
-        if let Some(focus) = self.tray.focus {
-            let note = format!(
-                "Esc back · ↑↓ select · Shift+↑↓ move · Space mark · l send later{}",
-                if focus.undo { " · u undo" } else { "" }
-            );
-            self.note(y + 1, &note);
+        if self.tray.focus.is_none() {
+            let label = "edit";
+            let tail = self
+                .keymap
+                .chord("queue-edit")
+                .map_or(String::new(), |chord| format!(" ({chord})"));
+            let x = (self.inner + 3).saturating_sub(width(label) + width(&tail));
+            if x >= 3 + width(&title) + 2 {
+                self.p.put(x, y, label, bold);
+                self.p.put(x + width(label), y, &tail, mono);
+                self.hit(x, y, &format!("{label}{tail}"), Control::Edit);
+            }
         }
     }
     fn row(&mut self, y: usize, i: usize, row: &Row) {
@@ -336,163 +344,79 @@ impl TrayPaint<'_, '_> {
         let bg = if selected { "dialog-fg" } else { "terminal-bg" };
         let pane = self.p.style("code-block-fg", bg);
         self.p.fill(2, y, self.inner + 2, pane);
-        let marked = row.deliver == Delivery::NextIteration && row.markable();
-        let sendable = self.buttons && row.markable();
-        // The row number is its key (C-x q N). A row sent into the running turn shows
-        // the accent mark in its place.
-        let (prefix, prefix_style) = if marked {
-            (
-                NEXT.to_owned(),
-                self.p
-                    .style("header-active-tab-accent", bg)
-                    .add_modifier(Modifier::BOLD),
-            )
-        } else {
-            let style = self.p.style(
-                if selected {
-                    "terminal-bg"
-                } else {
-                    "dialog-hint"
-                },
-                bg,
-            );
-            (
-                (i + 1).to_string(),
-                if sendable {
-                    style.add_modifier(Modifier::BOLD)
-                } else {
-                    style
-                },
-            )
-        };
-        self.p.put(3, y, &prefix, prefix_style);
-        let session_id = self.session();
-        let text_x = 3 + self.prefix.max(width(&prefix)) + 2;
-        let end = self.inner + 3;
-        // Send, edit and remove show only on the focused row of a focused queue.
-        let mut controls: Vec<(String, Control)> = Vec::new();
-        if selected {
-            if let Some(id) = row.turn_id.as_ref().filter(|_| sendable) {
-                controls.push((
-                    if marked {
-                        " l send later "
-                    } else {
-                        " s send now "
-                    }
-                    .to_owned(),
-                    Control::Send {
-                        session_id: session_id.clone(),
-                        turn_id: id.clone(),
-                        deliver: if marked {
-                            Delivery::TurnEnd
-                        } else {
-                            Delivery::NextIteration
-                        },
-                    },
-                ));
-            }
-            if let Some(key) = row.identity().filter(|_| !row.unsent) {
-                controls.push((
-                    " Enter edit ".into(),
-                    Control::EditRow {
-                        session_id: session_id.clone(),
-                        key: key.to_owned(),
-                    },
-                ));
-                controls.push((
-                    " Del remove ".into(),
-                    Control::Remove {
-                        session_id: session_id.clone(),
-                        key: key.to_owned(),
-                    },
-                ));
-            }
-        }
-        if !selected
-            && let Some(id) = row.turn_id.as_ref().filter(|_| sendable)
-            && let Some(chord) = self.keymap.row_chord("queue", i + 1)
-        {
-            controls.push((
-                format!("{chord} {}", if marked { "send later" } else { "send now" }),
-                Control::Send {
-                    session_id: session_id.clone(),
-                    turn_id: id.clone(),
-                    deliver: if marked {
-                        Delivery::TurnEnd
-                    } else {
-                        Delivery::NextIteration
-                    },
-                },
-            ));
-        }
-        let controls_w: usize = controls.iter().map(|(c, _)| width(c)).sum();
-        if end < text_x + controls_w + 4 {
-            controls.clear();
-        }
-        let controls_w: usize = controls.iter().map(|(c, _)| width(c)).sum();
-        // A narrow terminal keeps the number as the send button.
-        if controls.is_empty()
-            && let Some(id) = row.turn_id.as_ref().filter(|_| sendable)
-        {
-            self.hit(
-                3,
-                y,
-                &prefix,
-                Control::Send {
-                    session_id: session_id.clone(),
-                    turn_id: id.clone(),
-                    deliver: if marked {
-                        Delivery::TurnEnd
-                    } else {
-                        Delivery::NextIteration
-                    },
-                },
-            );
-        }
-        let text_w = end
-            .saturating_sub(text_x)
-            .saturating_sub(controls_w + usize::from(controls_w > 0));
+        self.border(y, None);
+        let state = self.buttons && self.inner > WIDE;
+        let text_w = (self.inner + usize::from(self.buttons))
+            .saturating_sub(if self.buttons { BUTTON + 3 } else { 0 })
+            .saturating_sub(if state { MARKED.len() + 3 } else { 0 })
+            .max(1);
         let text = format!("{}{}", if checked { "✓ " } else { "" }, preview(row));
         let text_style = if selected {
             self.p.style("terminal-bg", bg).add_modifier(Modifier::BOLD)
         } else {
             pane
         };
-        if text_w > 0 {
-            self.p.put(text_x, y, &ellipsize(&text, text_w), text_style);
-            if let Some(index) = row.identity().map(|_| i).filter(|_| !selected) {
-                // A click on the words focuses the row and shows its controls.
-                self.hit(
-                    text_x,
+        self.p.put(3, y, &ellipsize(&text, text_w), text_style);
+        if !selected && row.identity().is_some() {
+            self.hit(
+                3,
+                y,
+                &" ".repeat(text_w),
+                Control::Focus {
+                    session_id: self.tray.session_id.to_owned(),
+                    index: i,
+                },
+            );
+        }
+        if !self.buttons {
+            return;
+        }
+        let edge = self.p.style("dialog-border", bg);
+        self.p.put(4 + text_w, y, "│", edge);
+        let mut start = 6 + text_w;
+        let marked = row.deliver == Delivery::NextIteration && row.markable();
+        if state {
+            if marked {
+                self.p.put(
+                    start,
                     y,
-                    &" ".repeat(text_w),
-                    Control::Focus {
-                        session_id: session_id.clone(),
-                        index,
-                    },
+                    MARKED,
+                    self.p.style("header-active-tab-accent", bg),
                 );
             }
+            self.p.put(start + MARKED.len() + 1, y, "│", edge);
+            start += MARKED.len() + 3;
         }
-        let mut x = end - controls_w;
-        for (label, action) in controls {
-            let style = if !selected {
-                self.p.style("dialog-hint", bg)
+        if let Some(id) = row.turn_id.as_ref().filter(|_| row.markable()) {
+            let label = if marked { "Unsend" } else { "Send" };
+            let tail = self
+                .keymap
+                .row_chord("queue", i + 1)
+                .map_or(String::new(), |c| format!(" ({c})"));
+            let cap = format!(" {label}{tail} ");
+            let x = start + BUTTON.saturating_sub(width(&cap));
+            let style = if marked {
+                self.p.style("terminal-bg", "header-active-tab-accent")
             } else {
-                match action {
-                    Control::Send {
-                        deliver: Delivery::TurnEnd,
-                        ..
-                    } => self.p.style("terminal-bg", "header-active-tab-accent"),
-                    Control::Send { .. } => self
-                        .p
-                        .style("code-block-fg", "terminal-bg")
-                        .bg(self.secondary),
-                    _ => self.p.style("terminal-bg", bg),
-                }
+                self.p
+                    .style("code-block-fg", "terminal-bg")
+                    .bg(self.secondary)
             };
-            self.p.put(x, y, &label, style.add_modifier(Modifier::BOLD));
-            self.hit(x, y, &label, action);
-            x += width(&label);
+            self.p.put(x, y, &cap, style.add_modifier(Modifier::BOLD));
+            self.hit(
+                x,
+                y,
+                &cap,
+                Control::Send {
+                    session_id: self.tray.session_id.to_owned(),
+                    turn_id: id.clone(),
+                    deliver: if marked {
+                        Delivery::TurnEnd
+                    } else {
+                        Delivery::NextIteration
+                    },
+                },
+            );
         }
     }
     /// Mirror the Companion hold banner: the held count, the reason and Continue queue.
@@ -509,6 +433,7 @@ impl TrayPaint<'_, '_> {
             " Continue queue "
         };
         let room = self.inner.saturating_sub(width(cap) + 1);
+        self.border(y, None);
         self.p.put(
             3,
             y,
@@ -528,12 +453,13 @@ impl TrayPaint<'_, '_> {
                 y,
                 cap,
                 Control::Resume {
-                    session_id: self.session(),
+                    session_id: self.tray.session_id.to_owned(),
                 },
             );
         }
     }
     fn note(&mut self, y: usize, note: &str) {
+        self.border(y, None);
         self.p.put(
             3,
             y,
@@ -557,7 +483,8 @@ pub fn render(
     }
     let inner = usize::from(area.width).saturating_sub(6).max(1);
     let markable = || tray.rows.iter().filter(|r| r.markable());
-    let buttons = tray.running && markable().next().is_some();
+    let buttons =
+        tray.running && tray.focus.is_none() && inner >= BUTTON + 11 && markable().next().is_some();
     let send_all = buttons
         && tray.focus.is_none()
         && markable().count() >= 2
@@ -571,19 +498,6 @@ pub fn render(
         inner,
         buttons,
         send_all,
-        prefix: tray
-            .rows
-            .iter()
-            .enumerate()
-            .map(|(i, r)| {
-                if r.deliver == Delivery::NextIteration && r.markable() {
-                    width(NEXT)
-                } else {
-                    width(&(i + 1).to_string())
-                }
-            })
-            .max()
-            .unwrap_or(1),
     };
     let empty: Style = ui.p.style("code-block-fg", "terminal-bg");
     for y in 0..height {
@@ -594,11 +508,11 @@ pub fn render(
     // row, and count the rest, so a queued message never leaves the screen in silence.
     let room = height.saturating_sub(self::height(tray) - tray.rows.len());
     if room == 0 && !tray.rows.is_empty() {
-        ui.top(height - 1);
+        ui.band(height - 1);
         return ui.hits;
     }
-    ui.top(y);
-    ui.rule(y + 1);
+    ui.border(y, Some(("┌", "┐")));
+    ui.band(y + 1);
     y += 2;
     let shown = if room < tray.rows.len() {
         room.saturating_sub(1).max(1).min(room)
@@ -624,6 +538,10 @@ pub fn render(
         ui.pause(y, pause);
         y += 1;
     }
-    ui.bottom(y);
+    if let Some(focus) = tray.focus {
+        ui.note(y, &format!("↑↓ select · Shift+↑↓ move · Space mark · Enter edit · s send now · l send later · Del remove{} · Esc back", if focus.undo { " · u undo" } else { "" }));
+        y += 1;
+    }
+    ui.border(y, Some(("└", "┘")));
     ui.hits
 }

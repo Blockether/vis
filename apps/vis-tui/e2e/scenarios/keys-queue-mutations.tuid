@@ -5,13 +5,13 @@ wait-text "Scratch pad" 120000
 keys "Wait for a stop" Enter
 wait-text "THINKING" 60000
 keys "First queued report" Enter
-wait-text "C-x q 1 send now" 15000
+wait-text "Send (C-x q 1)" 15000
 keys "Second queued report" Enter
 wait-text "QUEUED · 2" 15000
 keys C-x q
 wait-text "send row 1-9" 15000
 keys 2
-wait-text "next ▸  Second queued report" 15000
+wait-at 32 89 "next iter" 15000
 tick 100
 snap queue-number
 keys C-x q
@@ -19,17 +19,17 @@ wait-text "send row 1-9" 15000
 keys e
 wait-text "Space mark" 5000
 keys 2 K
-wait-text "2       First queued report" 15000
+wait-at 31 4 "First queued report" 15000
 tick 100
 snap queue-reorder
 keys " "
 wait-text "✓ Second queued report" 15000
 keys l
-wait-text "1  Second queued report" 15000
+wait-at 30 4 "Second queued report" 15000
 tick 100
 snap queue-deliver-later
 keys s
-wait-text "l send later" 15000
+wait-idle 500
 tick 100
 snap queue-deliver-next
 keys Delete
@@ -39,12 +39,12 @@ tick 100
 snap queue-remove
 keys u
 wait-text "QUEUED · 2" 15000
-wait-text "2  Second queued report" 15000
+wait-at 31 4 "Second queued report" 15000
 tick 100
 snap queue-undo
 wait-text "Space mark" 15000
 keys 2 Enter
-wait-text "C-x q e edit" 15000
+wait-text "edit (C-x q e)" 15000
 wait-text "QUEUED · 1" 15000
 # The edit request goes to the gateway. Wait until the screen is quiet before the end.
 wait-idle 500

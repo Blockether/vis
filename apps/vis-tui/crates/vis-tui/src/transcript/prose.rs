@@ -87,6 +87,7 @@ pub(super) fn rows_with_images(
         .saturating_sub(match kind {
             LayoutKind::Activity => inset + 5,
             LayoutKind::TracedAnswer => 7,
+            LayoutKind::Thinking => 7,
             _ => 4,
         })
         .max(1);
@@ -107,6 +108,7 @@ fn plain_rows(text: &str, cols: usize, inset: usize, kind: LayoutKind, room: usi
         diagram: Some(&Mermaid),
         opaque_fences: &["vis-image", "vis-table"],
         code_spacing: kind != LayoutKind::Activity,
+        hard_soft_breaks: kind == LayoutKind::Thinking,
         ..Options::default()
     };
     let source = if kind == LayoutKind::Council {

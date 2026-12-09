@@ -13,7 +13,7 @@ wait-text "QUEUED · 2" 15000
 keys C-x q
 wait-text "send row 1-9" 15000
 keys 2
-wait-text "next ▸  Second queued report" 15000
+wait-at 32 89 "next iter" 15000
 sleep 500
 tick 100
 snap queue-number

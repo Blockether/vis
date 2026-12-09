@@ -796,9 +796,14 @@ fn iteration(
         return;
     }
     if !thinking.is_empty() {
-        rows.extend(prose::rows(&thinking, cols, 2, LayoutKind::Thinking));
+        rows.extend(super::thinking::rows(
+            &thinking,
+            cols,
+            folds,
+            &format!("{}:{}:thinking", bubble.id, head + 1),
+        ));
     }
-    if !forms.is_empty() {
+    if !forms.is_empty() && thinking.is_empty() {
         rows.push(Row::new());
     }
     // The gateway's run stays one execution when all its forms are raw code.

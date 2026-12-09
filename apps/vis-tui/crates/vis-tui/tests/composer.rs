@@ -859,68 +859,41 @@ fn a_paused_queue_with_no_rows_still_offers_continue() {
     );
 }
 
-// Row controls expand when focused; the idle queue keeps only its send shortcut.
+// The Java queue uses row buttons at rest and keyboard controls while focused.
 #[test]
-fn only_the_focused_row_shows_edit_and_remove() {
-    let rows = [
-        queue::Row {
-            text: "check the logs".into(),
-            turn_id: Some("t1".into()),
-            ..Default::default()
-        },
-        queue::Row {
-            text: "then the README".into(),
-            turn_id: Some("t2".into()),
-            deliver: queue::Delivery::NextIteration,
-            ..Default::default()
-        },
-    ];
+fn queue_focus_keeps_edit_remove_and_delivery_keys() {
+    let rows = [queue::Row {
+        text: "check the logs".into(),
+        turn_id: Some("t1".into()),
+        ..Default::default()
+    }];
+    let focus = queue::Focus::default();
     let tray = |focus| queue::Tray {
         rows: &rows,
-        session_id: "s1",
-        running: true,
         focus,
+        running: true,
+        session_id: "s1",
         ..Default::default()
     };
     let (text, hits) = tray_text(tray(None), 100);
+    assert!(text.contains("Send (C-x q 1)"), "{text}");
     assert!(
-        !text.contains("Enter edit") && !text.contains("Del remove") && !text.contains("next iter"),
-        "{text}"
+        hits.iter()
+            .any(|h| matches!(h.action, queue::Control::Focus { index: 0, .. }))
     );
-    // The words of all rows start in one column, after the widest number or mark.
-    assert!(text.contains("1       check the logs"), "{text}");
-    assert!(text.contains("next ▸  then the README"), "{text}");
-    assert!(text.contains("C-x q 1 send now"), "{text}");
-    let focus_row = hits
-        .iter()
-        .find(|h| matches!(h.action, queue::Control::Focus { index: 0, .. }))
-        .expect("a click on the row focuses it");
-    assert!(focus_row.bounds.x > 3);
-    let focus = queue::Focus::default();
-    let (text, hits) = tray_text(tray(Some(&focus)), 100);
-    let line = text.lines().find(|l| l.contains("check the logs")).unwrap();
-    assert!(
-        line.contains("s send now") && line.contains("Enter edit") && line.contains("Del remove"),
-        "{line}"
-    );
-    let other = text
-        .lines()
-        .find(|l| l.contains("then the README"))
-        .unwrap();
-    assert!(!other.contains("Enter edit"), "{other}");
-    let edit = hits
-        .iter()
-        .find(|h| matches!(&h.action, queue::Control::EditRow { key, .. } if key == "t1"))
-        .expect("edit control");
-    let remove = hits
-        .iter()
-        .find(|h| matches!(&h.action, queue::Control::Remove { key, .. } if key == "t1"))
-        .expect("remove control");
-    assert_eq!(edit.bounds.y, remove.bounds.y);
-    assert!(edit.bounds.x < remove.bounds.x);
+    let (text, _) = tray_text(tray(Some(&focus)), 130);
+    for key in [
+        "Enter edit",
+        "Del remove",
+        "s send now",
+        "l send later",
+        "Esc back",
+    ] {
+        assert!(text.contains(key), "{text}");
+    }
 }
 
-// The queue header stands above its rule; a blank row separates it from the prompt.
+// The Java frame keeps square corners and a blank row before the prompt.
 #[test]
 fn queue_band_rules_and_prompt_gap_survive_themes_and_focus() {
     let rows = [queue::Row {
@@ -955,15 +928,82 @@ fn queue_band_rules_and_prompt_gap_survive_themes_and_focus() {
                     palette,
                 );
                 let text = render_check::rows(&buf);
-                assert!(text[1].contains("QUEUED · 1"));
-                assert_eq!(buf[(3, 1)].bg, palette.color("dialog-title-bg"));
-                assert_eq!(buf[(3, 1)].fg, palette.color("dialog-title-fg"));
-                assert!(text[2].trim().chars().all(|c| c == '─'));
+                assert!(text[2].contains("QUEUED · 1"));
+                assert_eq!(buf[(3, 2)].bg, palette.color("dialog-title-bg"));
+                assert_eq!(buf[(3, 2)].fg, palette.color("dialog-title-fg"));
+                assert!(text[1].trim().starts_with("┌─"));
                 assert!(text[3].contains("queued"));
-                assert!(text[4].trim().chars().all(|c| c == '─'));
+                assert!(text[usize::from(h - 2)].trim().starts_with("└─"));
                 assert!(text[usize::from(h - 1)].trim().is_empty());
                 assert!(text[usize::from(h)].contains("──"));
-                assert!(!text.iter().any(|r| r.contains(['╭', '╮', '╰', '╯', '│'])));
+                assert!(!text.iter().any(|r| r.contains(['╭', '╮', '╰', '╯'])));
+            }
+        }
+    }
+}
+
+#[test]
+fn java_queue_reference_frames() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/java-reference");
+    for name in [
+        "queue-running",
+        "queue-marked",
+        "queue-focus",
+        "queue-single",
+    ] {
+        let input: Value = serde_json::from_slice(
+            &std::fs::read(root.join(format!("inputs/{name}.json"))).unwrap(),
+        )
+        .unwrap();
+        let q = &input["queue"];
+        let rows: Vec<_> = values(&q["pending"])
+            .iter()
+            .map(|r| queue::Row::from_wire(&renamed(r)))
+            .collect();
+        let focus = q["focus"].is_object().then(|| queue::Focus {
+            index: q["focus"]["index"].as_u64().unwrap() as usize,
+            marked: values(&q["focus"]["marked"])
+                .iter()
+                .filter_map(|s| s.as_str().map(str::to_owned))
+                .collect(),
+            undo: q["focus"]["undo?"] == true,
+        });
+        for cols in [130] {
+            for id in ["vis-light", "vis-dark"] {
+                let palette = Theme::by_id(id).unwrap();
+                let area = Rect::new(0, 0, cols, 14);
+                let mut buf = ratatui::buffer::Buffer::empty(area);
+                for cell in &mut buf.content {
+                    cell.set_style(
+                        Style::default()
+                            .fg(palette.color("text-fg"))
+                            .bg(palette.color("terminal-bg")),
+                    );
+                }
+                queue::render(
+                    area,
+                    &mut buf,
+                    queue::Tray {
+                        rows: &rows,
+                        focus: focus.as_ref(),
+                        running: q["running?"] == true,
+                        session_id: "s1",
+                        ..Default::default()
+                    },
+                    palette,
+                    &BUILTIN,
+                    palette.zebra_bg(palette.zebra_bg(palette.color("terminal-bg"))),
+                );
+                let grid = vis_tui_grid::Grid::from_buffer(&buf, id);
+                let file = format!("{name}-{cols}-{id}.json");
+                let expected: vis_tui_grid::Grid =
+                    serde_json::from_slice(&std::fs::read(root.join(&file)).unwrap()).unwrap();
+                let diff = vis_tui_grid::compare(&expected, &grid);
+                assert!(
+                    diff.is_empty(),
+                    "{file}: {:?}",
+                    &diff.cells[..diff.cells.len().min(5)]
+                );
             }
         }
     }

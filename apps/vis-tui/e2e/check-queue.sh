@@ -27,6 +27,10 @@ has() {
   grep -Fq -- "$2" "$1" || { printf '%s does not show: %s\n' "$1" "$2" >&2; exit 1; }
 }
 
+marked() {
+  grep -F -- "$2" "$1" | grep -Fq 'next iter' || { printf '%s: row not marked: %s\n' "$1" "$2" >&2; exit 1; }
+}
+
 for theme in "${themes[@]}"; do
   # The scenes do not share state, so they run in parallel. Each one has its own replay gateway.
   pids=()
@@ -59,10 +63,10 @@ for theme in "${themes[@]}"; do
   done
   [[ ${#bad[@]} -eq 0 ]] || exit 1
   has "$out/$theme/mouse/queue-edit-pointer.txt" "Space mark"
-  has "$out/$theme/mouse/queue-send-pointer.txt" "next ▸  Second queued report"
-  has "$out/$theme/mouse/queue-all-pointer.txt" "next ▸  First queued report"
-  has "$out/$theme/direct/queue-number.txt" "next ▸  Second queued report"
-  has "$out/$theme/send-all/send-all-now.txt" "next ▸  Save this for later"
+  marked "$out/$theme/mouse/queue-send-pointer.txt" "Second queued report"
+  marked "$out/$theme/mouse/queue-all-pointer.txt" "First queued report"
+  marked "$out/$theme/direct/queue-number.txt" "Second queued report"
+  marked "$out/$theme/send-all/send-all-now.txt" "Save this for later"
   for log in "$out/$theme"/*/replay-*.log; do
     if grep -Eq 'not recorded: (PATCH .*turns/|POST .*queue/send-now)' "$log"; then
       printf '%s has a queue request that the world did not record\n' "$log" >&2

@@ -1149,3 +1149,103 @@ fn notes_digests_and_queued_messages_keep_one_blank_row_between_them() {
         }
     }
 }
+
+#[test]
+fn java_digest_reference_frames() {
+    let out = std::env::var_os("VIS_JAVA_COMPARE_OUT");
+    if let Some(out) = &out {
+        fs::create_dir_all(out).unwrap();
+    }
+    let thinking = (1..=8)
+        .map(|i| format!("Reasoning paragraph {i}: inspect the code and verify the result."))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    for theme in ["vis-light", "vis-dark"] {
+        let palette = Theme::by_id(theme).unwrap();
+        for cols in [36, 96] {
+            for state in ["closed", "digest", "open"] {
+                let mut bubble = Bubble::assistant("reference", "");
+                bubble.iterations = vec![
+                    json!({"thinking":thinking,"forms":[{"code":"print(2 + 2)","stdout":"4","duration_ms":1200}]}),
+                ];
+                let mut folds = Disclosure::default();
+                if state == "open" {
+                    folds.set_all(true);
+                } else if state == "digest" {
+                    folds.set("reference:1:digest", true);
+                }
+                let area = Rect::new(0, 0, cols as u16 + 4, 35);
+                let mut buf = Buffer::empty(area);
+                let mut p = Painter::new(area, &mut buf, palette);
+                for y in 0..35 {
+                    p.fill(0, y, cols + 4, PAPER);
+                }
+                let rows = bubble::layout(&bubble, cols, &folds, false, false);
+                for (i, row) in rows.iter().enumerate() {
+                    p.row_at_time(1, i + 2, row, 0);
+                }
+                let grid = vis_tui_grid::Grid::from_buffer(&buf, theme);
+                let name = format!("{theme}-{cols}-{state}.json");
+                let expected: vis_tui_grid::Grid = serde_json::from_slice(
+                    &fs::read(path(&format!("../../fixtures/java-reference/{name}"))).unwrap(),
+                )
+                .unwrap();
+                let diff = vis_tui_grid::compare(&expected, &grid);
+                assert!(
+                    diff.is_empty(),
+                    "{name}: {:?}",
+                    &diff.cells[..diff.cells.len().min(5)]
+                );
+                if let Some(out) = &out {
+                    fs::write(
+                        Path::new(out).join(name),
+                        serde_json::to_vec_pretty(&grid).unwrap(),
+                    )
+                    .unwrap();
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn thinking_fold_is_independent_and_preserves_heading_breaks() {
+    let mut bubble = Bubble::assistant("thought", "");
+    bubble.iterations = vec![
+        json!({"thinking":"**Plan**\nInspect source.\nVerify the tests.\nCheck the queue.\nCompare both themes.\nFinish the work."}),
+    ];
+    let mut folds = Disclosure::default();
+    folds.set("thought:1:digest", true);
+    let rows = bubble::layout(&bubble, 80, &folds, false, false);
+    let header = rows
+        .iter()
+        .find(|r| r.text().contains("THINKING ▸"))
+        .unwrap();
+    assert!(
+        header
+            .runs
+            .iter()
+            .any(|(_, r)| r.text == "THINKING" && r.style.bold && r.style.italic)
+    );
+    assert!(
+        header
+            .hits
+            .iter()
+            .any(|(_, _, t)| matches!(t, Target::Toggle(id) if id == "thought:1:thinking"))
+    );
+    assert!(rows.iter().any(|r| r.text().trim() == "Plan"));
+    assert!(!rows.iter().any(|r| r.text().contains("Finish the work")));
+    folds.set("thought:1:thinking", true);
+    folds.set("thought:1:digest", false);
+    assert!(
+        !bubble::layout(&bubble, 80, &folds, false, false)
+            .iter()
+            .any(|r| r.text().contains("Finish the work"))
+    );
+    folds.set("thought:1:digest", true);
+    assert!(
+        bubble::layout(&bubble, 80, &folds, false, false)
+            .iter()
+            .any(|r| r.text().contains("Finish the work"))
+    );
+}

@@ -13,7 +13,7 @@ release 3
 wait-text "QUEUED · 2" 15000
 sleep 550
 snap queue-two
-mouse click 29 114
+mouse click 30 114
 wait-text "Space mark" 8000
 sleep 550
 snap queue-edit-pointer
@@ -22,12 +22,12 @@ sleep 500
 mouse click 32 110
 sleep 450
 release 4
-wait-text "next ▸  Second queued report" 10000
+wait-at 32 89 "next iter" 10000
 sleep 550
 snap queue-send-pointer
-mouse click 29 95
+mouse click 30 95
 sleep 450
 release 5
-wait-text "next ▸  First queued report" 10000
+wait-at 31 89 "next iter" 10000
 sleep 550
 snap queue-all-pointer

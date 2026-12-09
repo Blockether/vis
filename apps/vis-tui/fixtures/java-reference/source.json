@@ -1,0 +1,6 @@
+{
+  "commit": "b300b6221b5b0376515b8cca38e6f85f9dc3dda2",
+  "renderer": "Clojure/JVM, com.blockether.vis.tui.golden.transcript and composer",
+  "reasoning": "Eight paragraphs: Reasoning paragraph N: inspect the code and verify the result.",
+  "note": "Captured from the Java renderer. Do not regenerate with the Rust renderer."
+}

@@ -9,7 +9,7 @@ keys Enter
 wait-text "THINKING" 60000
 keys "Save this for later" Enter
 wait-text "QUEUED · 1" 60000
-wait-text "C-x q 1 send now" 60000
+wait-text "Send (C-x q 1)" 60000
 tick 654
 keys C-x q e
 wait-text "Space mark" 5000
@@ -20,5 +20,5 @@ snap queue-mark
 keys Up Down 1
 sleep 250
 keys Esc
-wait-text "C-x q e edit" 5000
+wait-text "edit (C-x q e)" 5000
 snap queue-blur

@@ -18,6 +18,7 @@ mod scroll;
 mod selection;
 mod status;
 mod team;
+mod thinking;
 
 use crate::media::saved_picture;
 
