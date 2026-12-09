@@ -80,6 +80,8 @@ import { useVisitState } from '../lib/review-memory';
 import { APP_REVEAL_WAIT_MS, pickedSessionApp, revealedApp, sessionApps, type AppReveal } from '../lib/app-surfaces';
 import { canOpenApp } from '../lib/app-view';
 import { FilePreview } from '../components/FilePreview';
+import { FilePanel } from '../components/FilePanel';
+import { nextActiveFile, withOpenFile, type OpenFile } from '../lib/open-files';
 import { HumanInputPrompt } from '../components/HumanInputPrompt';
 import { TranscriptOutline } from '../components/TranscriptOutline';
 import { PasteEditor } from '../components/PasteEditor';
@@ -5696,11 +5698,23 @@ export function SessionScreen({
   // itself — the gateway reads a bounded window and the sheet stands at the line the
   // press named. The editor on the machine that ran the step is one band button
   // further in, where it helps whoever is sitting at that machine.
+  // A wide screen opens the file in a tab of the side panel, beside the transcript.
   const [previewed, setPreviewed] = useState<{ path: string; line?: number } | null>(null);
+  const [openFiles, setOpenFiles] = useState<OpenFile[]>([]);
+  const [activeFile, setActiveFile] = useState<string | null>(null);
   const openPath = useCallback((path: string, line?: number) => {
     setError(null);
-    setPreviewed({ path, line });
-  }, [setPreviewed]);
+    if (!docksPanel) {
+      setPreviewed({ path, line });
+      return;
+    }
+    setOpenFiles((files) => withOpenFile(files, { path, line }));
+    setActiveFile(path);
+  }, [docksPanel, setPreviewed, setOpenFiles, setActiveFile]);
+  const closeFile = (path: string) => {
+    setActiveFile(nextActiveFile(openFiles, path, activeFile));
+    setOpenFiles(openFiles.filter((file) => file.path !== path));
+  };
   // Every live view is now a view. Protocol 7 gave Activity to the form that
   // produced it, so no picture below the transcript is a Python slot's twin and
   // nothing has to be held back from the rail to avoid painting it twice.
@@ -7007,7 +7021,20 @@ export function SessionScreen({
           {pickedApp?.slot === 'sidebar' && (
             <SessionAppSlot client={client} sid={sid} view={pickedApp.view} slot="sidebar" onClose={closeApp} />
           )}
-          {isPanelOpen && docksPanel && (
+          {docksPanel && openFiles.length > 0 && (
+            <ResizablePanel>
+              <FilePanel
+                client={client}
+                sid={sid}
+                files={openFiles}
+                active={activeFile}
+                onSelect={setActiveFile}
+                onCloseFile={closeFile}
+                onClose={() => setOpenFiles([])}
+              />
+            </ResizablePanel>
+          )}
+          {isPanelOpen && docksPanel && openFiles.length === 0 && (
             <ResizablePanel>
               <LivePanel
                 key={backgroundPanel?.press}

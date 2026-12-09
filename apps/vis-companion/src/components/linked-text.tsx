@@ -1,9 +1,47 @@
-import type { ReactNode } from 'react';
+import type { ReactNode } from "react";
 
-import { filePathOfUrl, messageLinkParts } from '../lib/message-links';
+import { filePathOfUrl, messageLinkParts } from "../lib/message-links";
+import { gitHubLabel, isGitHubUrl, repeatsUrl } from "../lib/web-links";
+import { FileTypeIcon, GitHubMark } from "./icons";
 
-/** The look of a link in running text. */
-export const TEXT_LINK = 'font-medium text-link underline underline-offset-3 break-all hover:text-link-hover';
+/** The colour and underline of every link in running text. */
+const LINK_LOOK =
+  "font-medium text-link underline underline-offset-3 hover:text-link-hover";
+
+/** The look of a link in running text. A URL breaks at any character. */
+export const TEXT_LINK =
+  "font-medium text-link underline underline-offset-3 hover:text-link-hover break-all";
+
+/** A mark before the words of a link sits on their line and is as tall as their type. */
+const LINK_MARK = "mr-[0.3em] inline-block size-[1em] align-[-0.125em]";
+
+/**
+ * A browser may break a line right after an inline-block mark. So the mark and the first
+ * character of the label share a span that does not wrap, and the mark never ends a line alone.
+ */
+function withMark(mark: ReactNode, label: ReactNode): ReactNode {
+  if (typeof label !== "string" || !label) return [mark, label];
+  const first = Array.from(label)[0];
+  // Justified prose stretches spaces, but not the ones inside an inline block.
+  const at = label.lastIndexOf(" · ");
+  const name =
+    at > 0 ? label.slice(first.length, at) : label.slice(first.length);
+  return [
+    <span key="mark" className="whitespace-nowrap">
+      {mark}
+      {first}
+    </span>,
+    name,
+    at > 0 && (
+      <span
+        key="line"
+        className="inline-block whitespace-pre underline underline-offset-3"
+      >
+        {label.slice(at)}
+      </span>
+    ),
+  ];
+}
 
 export type OpenPath = (path: string, line?: number) => void;
 
@@ -12,9 +50,17 @@ export type OpenPath = (path: string, line?: number) => void;
  * the press shows that file in the preview of the app, not in a browser (#449). It is an
  * inline span, so `JustifiedProse` measures it as text. Without an opener it stays text.
  */
-export function fileUrlLink(path: string, label: ReactNode, openPath: OpenPath | null, key?: number) {
+export function fileUrlLink(
+  path: string,
+  label: ReactNode,
+  openPath: OpenPath | null,
+  key?: number,
+) {
   if (!openPath) return <span key={key}>{label}</span>;
-  const press = (event: { preventDefault: () => void; stopPropagation: () => void }) => {
+  const press = (event: {
+    preventDefault: () => void;
+    stopPropagation: () => void;
+  }) => {
     event.preventDefault();
     event.stopPropagation();
     openPath(path);
@@ -25,16 +71,74 @@ export function fileUrlLink(path: string, label: ReactNode, openPath: OpenPath |
       role="button"
       tabIndex={0}
       title={path}
-      className={`${TEXT_LINK} cursor-pointer`}
+      aria-label={typeof label === "string" ? label : undefined}
+      // A file name moves to the next line whole. It breaks inside only when it is wider than a line.
+      className={`${LINK_LOOK} cursor-pointer hyphens-none [overflow-wrap:anywhere]`}
       onPointerDown={(event) => event.stopPropagation()}
       onPointerUp={(event) => event.stopPropagation()}
       onClick={press}
       onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') press(event);
+        if (event.key === "Enter" || event.key === " ") press(event);
       }}
     >
-      {label}
+      {withMark(<FileTypeIcon path={path} className={LINK_MARK} />, label)}
     </span>
+  );
+}
+
+/**
+ * A link that opens outside the app. A link to GitHub carries the GitHub mark. In
+ * markdown, a label that only repeats the URL becomes the short name, such as
+ * `owner/repo#12`. Plain text keeps every character, so a copy stays the same.
+ */
+export function WebLink({
+  href,
+  label,
+  title,
+  isShortened = true,
+}: {
+  href: string;
+  label: ReactNode;
+  title?: string;
+  isShortened?: boolean;
+}) {
+  return webAnchor(href, label, title, isShortened);
+}
+
+/** The element of `WebLink`, a plain `a`, so `JustifiedProse` measures it as text. */
+function webAnchor(
+  href: string,
+  label: ReactNode,
+  title?: string,
+  isShortened = true,
+  key?: number,
+) {
+  const isGitHub = isGitHubUrl(href);
+  const short =
+    isShortened &&
+    isGitHub &&
+    typeof label === "string" &&
+    repeatsUrl(label, href)
+      ? gitHubLabel(href)
+      : null;
+  return (
+    <a
+      key={key}
+      href={href}
+      title={title ?? (short ? href : undefined)}
+      className={TEXT_LINK}
+      aria-label={
+        typeof (short ?? label) === "string"
+          ? ((short ?? label) as string)
+          : undefined
+      }
+      target="_blank"
+      rel="noreferrer"
+    >
+      {isGitHub
+        ? withMark(<GitHubMark className={LINK_MARK} />, short ?? label)
+        : label}
+    </a>
   );
 }
 
@@ -43,18 +147,19 @@ export function fileUrlLink(path: string, label: ReactNode, openPath: OpenPath |
  * plain `a` elements, so `JustifiedProse` still measures the line. A `file:///` URL opens
  * the file preview of the app instead (#449).
  */
-export function linkedText(text: string, openPath: OpenPath | null): ReactNode[] {
+export function linkedText(
+  text: string,
+  openPath: OpenPath | null,
+): ReactNode[] {
   return messageLinkParts(text).map((part, index) => {
-    if (typeof part === 'string') return part;
+    if (typeof part === "string") return part;
     // A file URL is never a browser link, also when its encoding does not decode.
     if (/^file:/i.test(part.url)) {
       const filePath = filePathOfUrl(part.url);
-      return filePath ? fileUrlLink(filePath, part.url, openPath, index) : part.url;
+      return filePath
+        ? fileUrlLink(filePath, part.url, openPath, index)
+        : part.url;
     }
-    return (
-      <a key={index} href={part.url} className={TEXT_LINK} target="_blank" rel="noreferrer">
-        {part.url}
-      </a>
-    );
+    return webAnchor(part.url, part.url, undefined, false, index);
   });
 }

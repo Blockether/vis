@@ -15,7 +15,7 @@ import {
 } from '../lib/reference-open';
 import type { FileMedia, IterationAttachment } from '../lib/types';
 import { OverlayScreen } from './DocArtifact';
-import { MediaPreview } from './FilePreview';
+import { MediaPreview } from './FileView';
 import { PdfReader } from './PdfArtifact';
 import { ArrowOutIcon } from './icons';
 import { Button } from '@/components/ui/button';

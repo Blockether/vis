@@ -46,7 +46,11 @@ type MarkdownNode = {
   url?: string;
   children?: MarkdownNode[];
   position?: { start: { offset?: number }; end: { offset?: number } };
+  data?: { hProperties?: Record<string, unknown> };
 };
+
+/** A bare link says so in the page, `data-bare`, so it can keep the words of its URL. */
+const BARE_DATA = { hProperties: { dataBare: true } };
 
 /** Cut each bare link below `parent` to `bareUrlAt` and give the rest back as text and links. */
 function trimBareLinks(parent: MarkdownNode): void {
@@ -62,6 +66,7 @@ function trimBareLinks(parent: MarkdownNode): void {
       trimBareLinks(node);
       continue;
     }
+    node.data = BARE_DATA;
     const kept = bareUrlAt(label.value);
     const rest = label.value.slice(kept.length);
     if (!rest) continue;
@@ -71,7 +76,7 @@ function trimBareLinks(parent: MarkdownNode): void {
     const tail = messageLinkParts(rest).map((part) =>
       typeof part === 'string'
         ? { type: 'text', value: part }
-        : { type: 'link', url: part.url, children: [{ type: 'text', value: part.url }] },
+        : { type: 'link', url: part.url, data: BARE_DATA, children: [{ type: 'text', value: part.url }] },
     );
     nodes.splice(i + 1, 0, ...tail);
   }

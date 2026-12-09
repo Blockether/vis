@@ -124,3 +124,26 @@ it('shows a model link to a file as its name and line, and opens the same file',
   fireEvent.click(screen.getByRole('button', { name: 'host.ts · L230' }));
   expect(openPath).toHaveBeenCalledWith('/Users/me/vis/apps/x/host.ts');
 });
+
+it('marks a GitHub link and shortens one that only repeats its URL', () => {
+  const view = render(
+    <Markdown>
+      {'See <https://github.com/blockether/vis/pull/412>, [the repo](https://github.com/blockether/vis) and https://github.com/a/b.'}
+    </Markdown>,
+  );
+  const [pull, repo, bare] = view.container.querySelectorAll('a');
+  expect(pull.textContent).toBe('blockether/vis#412');
+  expect(bare.textContent).toBe('https://github.com/a/b');
+  expect(bare.querySelector('svg')).not.toBeNull();
+  expect(pull.getAttribute('href')).toBe('https://github.com/blockether/vis/pull/412');
+  expect(pull.querySelector('svg')).not.toBeNull();
+  expect(repo.textContent).toBe('the repo');
+  expect(repo.querySelector('svg')).not.toBeNull();
+});
+
+it('keeps a GitHub URL whole in a sent message, with the mark', () => {
+  const view = render(<UserMessage>{'https://github.com/a/b/pull/1'}</UserMessage>);
+  const link = view.container.querySelector('a');
+  expect(link?.textContent).toBe('https://github.com/a/b/pull/1');
+  expect(link?.querySelector('svg')).not.toBeNull();
+});

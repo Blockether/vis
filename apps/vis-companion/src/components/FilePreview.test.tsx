@@ -63,28 +63,23 @@ const PNG_BYTES = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff];
 
 // #432: a PNG linked from Activity opened a text sheet that said "that file is not text".
 it('shows a picture in the image viewer when the file is an image', async () => {
-  const createObjectURL = vi.fn((_: Blob) => 'blob:shot');
-  const revokeObjectURL = vi.fn();
-  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL }));
+  const data = btoa(String.fromCharCode(...PNG_BYTES));
   const client = gateway({
     readPath: vi.fn().mockResolvedValue({
       kind: 'image',
       path: '/tmp/shot.png',
       media_type: 'image/png',
-      data: btoa(String.fromCharCode(...PNG_BYTES)),
+      data,
       size_bytes: PNG_BYTES.length,
     }),
   });
   render(<FilePreview client={client} sid="session-1" path="/tmp/shot.png" onClose={vi.fn()} />);
 
   const picture = await screen.findByRole('img', { name: 'shot.png' });
-  expect(picture).toHaveAttribute('src', 'blob:shot');
-  const blob = createObjectURL.mock.calls[0][0];
-  expect(blob.type).toBe('image/png');
-  expect([...new Uint8Array(await blob.arrayBuffer())]).toEqual(PNG_BYTES);
-  cleanup();
-  expect(revokeObjectURL).toHaveBeenCalledWith('blob:shot');
-  vi.unstubAllGlobals();
+  const src = picture.getAttribute('src') ?? '';
+  expect(src).toBe(`data:image/png;base64,${data}`);
+  const bytes = atob(src.slice(src.indexOf(',') + 1));
+  expect([...bytes].map((char) => char.charCodeAt(0))).toEqual(PNG_BYTES);
 });
 
 it('offers the editor for a binary file that is not a picture', async () => {

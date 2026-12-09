@@ -12,22 +12,39 @@ import 'prismjs/components/prism-typescript';
 import 'prismjs/components/prism-jsx';
 import 'prismjs/components/prism-tsx';
 import 'prismjs/components/prism-yaml';
+import 'prismjs/components/prism-c';
+import 'prismjs/components/prism-cpp';
+import 'prismjs/components/prism-docker';
+import 'prismjs/components/prism-go';
+import 'prismjs/components/prism-kotlin';
+import 'prismjs/components/prism-lua';
+import 'prismjs/components/prism-ruby';
+import 'prismjs/components/prism-sql';
+import 'prismjs/components/prism-swift';
+import 'prismjs/components/prism-toml';
 
 // The code colours of the transcript and of a review: one Prism pass, one class per token.
 
 const languageAliases: Record<string, string> = {
+  cc: 'cpp',
   cjs: 'javascript',
   clj: 'clojure',
   cljc: 'clojure',
   cljs: 'clojure',
   cts: 'typescript',
+  dockerfile: 'docker',
+  h: 'c',
+  hpp: 'cpp',
   edn: 'clojure',
   js: 'javascript',
+  kt: 'kotlin',
+  kts: 'kotlin',
   jsx: 'jsx',
   md: 'markdown',
   mjs: 'javascript',
   mts: 'typescript',
   py: 'python',
+  rb: 'ruby',
   rs: 'rust',
   sh: 'bash',
   shell: 'bash',
@@ -102,6 +119,7 @@ export function highlightSegments(value: string, language: string): SyntaxSegmen
 /** The Prism language of a file, from the end of its name; '' when no grammar knows it. */
 export function languageOfPath(path: string): string {
   const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
+  if (name === 'dockerfile') return 'docker';
   const dot = name.lastIndexOf('.');
   if (dot <= 0) return '';
   const extension = name.slice(dot + 1);

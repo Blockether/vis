@@ -106,7 +106,8 @@ import { councilMarkdown } from '../lib/council-markdown';
 import { copyWithPastes, parseUserMessage, type UserMessagePart } from '../lib/paste';
 import { filePathOfUrl, remarkBareLinks } from '../lib/message-links';
 import { fileLinkLabel } from '../lib/file-links';
-import { TEXT_LINK as MARKDOWN_LINK, fileUrlLink, linkedText, type OpenPath } from './linked-text';
+import { TEXT_LINK as MARKDOWN_LINK, fileUrlLink, linkedText, WebLink, type OpenPath } from './linked-text';
+import { repeatsUrl } from '../lib/web-links';
 import { useOpenPath } from '../lib/open-path';
 import { formatCost, formatTokens, turnUsage } from '../lib/usage';
 import { isViewportRotating, onViewportRotation } from '../lib/viewport';
@@ -673,7 +674,8 @@ const MarkdownPiece = memo(function MarkdownPiece({
       components={{
         a: ({ children, href, title, node }) => {
           // A link to a file shows `name · L12`, as the TUI does (contract file-links.json).
-          const label = (href && fileLinkLabel(href, hastText(node))) || children;
+          const text = hastText(node);
+          const label = (href && fileLinkLabel(href, text)) || children;
           const local = href && isLocalHref(href);
           const attachmentId =
             attachmentIdFromHref(href ?? '') ||
@@ -688,17 +690,10 @@ const MarkdownPiece = memo(function MarkdownPiece({
           if (isAbsolutePath) return <span>{label}</span>;
           // Unknown local targets cannot be loaded as routes in this application.
           if (!href || local) return <span>{label}</span>;
-          return (
-            <a
-              href={href}
-              title={title}
-              className={MARKDOWN_LINK}
-              target="_blank"
-              rel="noreferrer"
-            >
-              {label}
-            </a>
-          );
+          // A link to GitHub shows its mark. A bare URL keeps every character of the
+          // answer; one that the author marked, `<url>` or `[url](url)`, gets its short name.
+          const isMarked = !node?.properties?.dataBare;
+          return <WebLink href={href} label={isMarked && repeatsUrl(text, href) ? text : label} title={title} isShortened={isMarked} />;
         },
         // A model names the image it attached by the path it wrote, which is on the
         // gateway host. Only a web image loads here; a session artifact opens in the reader.
