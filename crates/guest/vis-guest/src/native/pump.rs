@@ -1023,6 +1023,10 @@ impl Live {
             return Err(protocol());
         }
         state.accept_reverse(id)?;
+        let service = match (self.role, service.as_str()) {
+            (Role::Session, "session.bash") => "session.shell".into(),
+            _ => service,
+        };
         let bound = match self.role {
             Role::Session => state.bound.contains(&service),
             Role::Extension => self.host.allows_extension_service(&service),
@@ -2134,6 +2138,42 @@ mod tests {
             drop(guest);
             assert_eq!(close.recv_timeout(REQUEST).unwrap(), None);
         }
+    }
+
+    #[test]
+    fn legacy_shell_callback_uses_the_canonical_binding() {
+        let (live, mut guest, calls) = socket_pair();
+        handshake(&live, &mut guest);
+        let bind = request(
+            &live,
+            Operation::BindTools {
+                add: vec![crate::runtime::ToolBinding {
+                    tool: "session.shell".into(),
+                    contract: Default::default(),
+                    summary: "Run a shell command.".into(),
+                    public_contract: None,
+                }],
+                remove: vec![],
+            },
+        );
+        assert_eq!(wire_read(&mut guest)["op"], "bind_tools");
+        wire_send(&mut guest, json!({"id":2,"value":null}));
+        bind.join().unwrap().unwrap();
+        let eval = request(&live, eval());
+        assert_eq!(wire_read(&mut guest)["op"], "eval");
+        wire_send(
+            &mut guest,
+            json!({"id":1,"op":"host_call","call":"block-1",
+            "service":"session.bash","payload":{"command":"true"}}),
+        );
+        assert_eq!(wire_read(&mut guest), json!({"id":1,"value":42}));
+        assert_eq!(calls.try_recv().unwrap(), "session.shell");
+        wire_send(
+            &mut guest,
+            json!({"id":3,"value":{"stdout":"","settled":true}}),
+        );
+        eval.join().unwrap().unwrap();
+        live.close(stopped());
     }
 
     #[test]

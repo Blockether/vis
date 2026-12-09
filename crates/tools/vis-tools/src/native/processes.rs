@@ -595,7 +595,7 @@ impl Processes for NativeProcesses<'_> {
             .ok_or_else(missing)?
             .stdin
             .clone()
-            .ok_or_else(|| Error::tool("Bash process does not have a terminal stdin."))?;
+            .ok_or_else(|| Error::tool("Shell process does not have a terminal stdin."))?;
         let mut input = input.lock().map_err(|_| unavailable())?;
         input
             .write_all(data)

@@ -28,7 +28,7 @@ After edits, run `/reload`. Active sessions apply changes on the next message.
 | `py3` | When enabled, CPython guards for files, processes, and sockets. HTTP uses gateway policy. |
 | Trusted Python extensions and ordinary `subprocess` calls | Host code outside this jail. Review extensions like build scripts. |
 
-Extensions can start `Bash(command, is_jailed=True)`. Each child gets the merged policy at launch.
+Extensions can start `Shell(command, is_jailed=True)`. Each child gets the merged policy at launch.
 [`ext.grant(...)`](extension-api.md#toolchain-grants) adds fixed paths such as JDKs or caches only
 to that extension's jailed children.
 

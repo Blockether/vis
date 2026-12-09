@@ -1,6 +1,7 @@
 [
   {
     "command": "git status --short | head -12",
+    "wire_input": "legacy bash-handle resource",
     "name": "Git status",
     "projection": 
     {
@@ -86,6 +87,7 @@
   },
   {
     "command": "git log --oneline -5",
+    "wire_input": "legacy bash-handle resource",
     "name": "Git log",
     "projection": 
     {
@@ -167,6 +169,7 @@
   },
   {
     "command": "cd apps/vis-companion && npx tsc --noEmit --ignoreConfig --strict bad.ts 2>&1 | tail -15; echo EXIT=${PIPESTATUS[0]}",
+    "wire_input": "legacy bash-handle resource",
     "name": "Type check that echoes its exit code",
     "projection": 
     {
@@ -242,6 +245,7 @@
   },
   {
     "command": "lsof -nP -iTCP:7999 -sTCP:LISTEN",
+    "wire_input": "legacy bash-handle resource",
     "name": "Port with no listener",
     "projection": 
     {
@@ -304,6 +308,7 @@
   },
   {
     "command": "GH_PAGER=cat gh run list --limit 5 --json databaseId,conclusion,name --jq '.[]|[.databaseId,.conclusion,.name]|@tsv'",
+    "wire_input": "legacy bash-handle resource",
     "name": "GitHub runs",
     "projection": 
     {
@@ -385,6 +390,7 @@
   },
   {
     "command": "wc -l crates/core/vis-engine/src/activity/view/*.rs ",
+    "wire_input": "legacy bash-handle resource",
     "name": "Line count",
     "projection": 
     {
@@ -466,6 +472,7 @@
   },
   {
     "command": "grep -rn 'shell-presentation' src | head -5",
+    "wire_input": "legacy bash-handle resource",
     "name": "Search",
     "projection": 
     {
@@ -539,6 +546,7 @@
   },
   {
     "command": "git push --dry-run origin refs/heads/no-such-branch-xyz",
+    "wire_input": "legacy bash-handle resource",
     "name": "Failed push",
     "projection": 
     {
@@ -609,6 +617,7 @@
   },
   {
     "command": "python3 -m http.server 8123 --bind 127.0.0.1",
+    "wire_input": "legacy bash-handle resource",
     "name": "Server left running",
     "projection": 
     {
@@ -669,6 +678,7 @@
   },
   {
     "command": "cd apps/vis-companion && npx vite --port 5199 --strictPort",
+    "wire_input": "legacy bash-handle resource",
     "name": "Log read in a later block",
     "operation": "_shell_logs",
     "projection": 

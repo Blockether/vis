@@ -941,7 +941,7 @@
         "answer = sh.type('x') is sh and sh.status == 'running'"
       ],
       "expect": {
-        "error": "Bash process '<id>' has no terminal, and its stdin is closed. To type into it, start the command with is_tty=True.",
+        "error": "Shell process '<id>' has no terminal, and its stdin is closed. To type into it, start the command with is_tty=True.",
         "is_runtime_error": true
       },
       "args": [
@@ -1193,7 +1193,7 @@
         "sh.type('x')"
       ],
       "expect": {
-        "error": "Bash process '<id>' has exited — nothing to send to. Read its output with sh.logs(offset=0).",
+        "error": "Shell process '<id>' has exited — nothing to send to. Read its output with sh.logs(offset=0).",
         "is_runtime_error": true
       },
       "args": [
@@ -1207,7 +1207,7 @@
         "sh.type('x')"
       ],
       "expect": {
-        "error": "Bash process '<id>' has exited — nothing to send to. Read its output with sh.logs(offset=0).",
+        "error": "Shell process '<id>' has exited — nothing to send to. Read its output with sh.logs(offset=0).",
         "is_runtime_error": true
       },
       "args": [
@@ -1320,7 +1320,7 @@
       ],
       "expect": [
         true,
-        "Bash process '<id>' is already running and it is running a different command (sleep 30) — nothing was started. Cancel it first with sh.cancel(), or start this command under a different id."
+        "Shell process '<id>' is already running and it is running a different command (sleep 30) — nothing was started. Cancel it first with sh.cancel(), or start this command under a different id."
       ],
       "args": [
         "sleep 30"
@@ -1340,7 +1340,7 @@
       ],
       "expect": [
         true,
-        "Bash process '<id>' is already running and it is running in a different directory"
+        "Shell process '<id>' is already running and it is running in a different directory"
       ],
       "args": [
         "sleep 30"
@@ -1655,7 +1655,7 @@
         "door(op=\"attach\", id=sh[\"id\"])"
       ],
       "expect": {
-        "error": "No running bash process '<id>' in this session.",
+        "error": "No running Shell process '<id>' in this session.",
         "is_runtime_error": true
       },
       "args": [
@@ -1671,7 +1671,7 @@
         "    other_door(op=\"attach\", id=sh[\"id\"])"
       ],
       "expect": {
-        "error": "Bash process '<id>' was started by a different trust origin.",
+        "error": "Shell process '<id>' was started by a different trust origin.",
         "is_runtime_error": true
       },
       "outside": {

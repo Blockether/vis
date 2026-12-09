@@ -18,9 +18,10 @@ afterEach(cleanup);
 // Regression from session 8c5ed98b-851a-4e65-91c1-14fbdc04f1eb: a fast Bash call
 // finishes before wait; the shared projection reconciles its output into ONE receipt.
 // One handle is one command: its summary carries the exit code, its output opens on request.
-it('shows one Bash command as one row with its exit code in the summary', () => {
+it('shows legacy Bash activity as one row with its exit code in the summary', () => {
   const activity = activityProjection();
   const command = 'git status --short --branch';
+  // Saved projections used bash-handle resources and _bash_wait polls.
   const handle = [{ type: 'bash-handle', id: 'git' }];
   const outputSection = {
     headline: 'Output',
@@ -138,7 +139,7 @@ it('does not render technical resource IDs as expandable files', () => {
   activity.rows[0].presentation!.content = [];
   activity.rows[0].resources = [
     { type: 'council-thread', id: 'technical-thread-258' },
-    { type: 'bash-handle', id: 'technical-bash' },
+    { type: 'bash-handle', id: 'technical-bash' }, // Legacy saved resource.
     { type: 'task', id: 't18' },
     { type: 'subagent', id: 'technical-child-session' },
   ];

@@ -439,7 +439,7 @@ if row["state"] == "running":
 |---|---|
 | `tasks`, `task` | List and single read, respectively |
 | `id`, `name`, `view_ids` | Task ID, name, live view IDs |
-| `kind` | `tool`, `bash`, `mcp`, or `subagent` |
+| `kind` | `tool`, `shell`, `mcp`, or `subagent` |
 | `state` | `running`, `done`, `failed`, or `cancelled` |
 | `label` | Optional one-line Bash command or full tool name |
 | `requested` | True if the gateway accepted a stop with reason `person`. The Task may still run. |

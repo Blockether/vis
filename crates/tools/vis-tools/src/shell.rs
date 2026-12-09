@@ -185,12 +185,12 @@ impl Tasks {
             ) {
                 if task.request.door != door {
                     return Err(Error::tool(format!(
-                        "Bash process '{alias}' was started by a different trust origin."
+                        "Shell process '{alias}' was started by a different trust origin."
                     )));
                 }
                 if task.cancel.is_some() {
                     return Err(Error::tool(format!(
-                        "Bash process '{alias}' is stopping. Wait for it to finish or use a different id."
+                        "Shell process '{alias}' is stopping. Wait for it to finish or use a different id."
                     )));
                 }
                 return Ok(Some(task));
@@ -539,7 +539,7 @@ fn start(
                 .alias(caller, alias, door, adapter)?
                 .ok_or_else(|| {
                     Error::tool(format!(
-                        "No running bash process '{alias}' in this session."
+                        "No running Shell process '{alias}' in this session."
                     ))
                 })?,
             true,
@@ -586,14 +586,14 @@ fn start(
         if let Some(active) = active {
             if active.request.command != command {
                 return Err(Error::tool(format!(
-                    "Bash process '{}' is already running and it is running a different command ({}) — nothing was started. Cancel it first with sh.cancel(), or start this command under a different id.",
+                    "Shell process '{}' is already running and it is running a different command ({}) — nothing was started. Cancel it first with sh.cancel(), or start this command under a different id.",
                     active.alias,
                     command_label(&active.request.command, 60)
                 )));
             }
             if active.request.cwd.path != grant.path {
                 return Err(Error::tool(format!(
-                    "Bash process '{}' is already running and it is running in a different directory ({}) — nothing was started. Cancel it first with sh.cancel(), or start this command under a different id.",
+                    "Shell process '{}' is already running and it is running in a different directory ({}) — nothing was started. Cancel it first with sh.cancel(), or start this command under a different id.",
                     active.alias, active.request.cwd.path
                 )));
             }
@@ -662,7 +662,7 @@ fn start(
                 |reserve| reserve(&caller.session),
             ) else {
                 adapter.retire(&started.process);
-                return Err(Error::tool("No bash Task id is available."));
+                return Err(Error::tool("No Shell task id is available."));
             };
             let task = Task {
                 alias: request.id.clone(),
@@ -721,7 +721,7 @@ fn start(
                 .into()
         } else {
             format!(
-                "Spawned: the bash process runs under id '{}' — read it with sh.logs(offset=0), type at it with sh.type(text), wait for it with wait(sh, timeout=seconds), and stop it with sh.cancel().",
+                "Spawned: the Shell process runs under id '{}' — read it with sh.logs(offset=0), type at it with sh.type(text), wait for it with wait(sh, timeout=seconds), and stop it with sh.cancel().",
                 task.alias
             )
         });
@@ -990,7 +990,7 @@ fn handle_operation(
             let snap = adapter.snapshot(&task.started.process)?;
             if !matches!(snap.state, ProcessState::Running) {
                 return Err(Error::tool(format!(
-                    "Bash process '{}' has exited — nothing to send to. Read its output with sh.logs(offset=0).",
+                    "Shell process '{}' has exited — nothing to send to. Read its output with sh.logs(offset=0).",
                     task.alias
                 )));
             }
@@ -1020,7 +1020,7 @@ fn handle_operation(
             }
             if !task.request.tty {
                 return Err(Error::tool(format!(
-                    "Bash process '{}' has no terminal, and its stdin is closed. To type into it, start the command with is_tty=True.",
+                    "Shell process '{}' has no terminal, and its stdin is closed. To type into it, start the command with is_tty=True.",
                     task.alias
                 )));
             }
@@ -1372,7 +1372,7 @@ pub(crate) fn invoke(
                     .arg(0)
                     .as_str()
                     .and_then(|token| find_token(tools, caller, token))
-                    .ok_or_else(|| Error::tool("This extension does not own that bash Task."))?;
+                    .ok_or_else(|| Error::tool("This extension does not own that Shell task."))?;
                 handle_operation(
                     tools,
                     caller,

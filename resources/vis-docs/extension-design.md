@@ -163,7 +163,7 @@ python -m pytest tests
 ```
 
 Test normal results, omission, overrides, bad inputs, and side effects without a gateway. Install the
-extension into Vis separately. Use `testing.LocalBackend` for `state.set` or `Bash(...)`. Set
+extension into Vis separately. Use `testing.LocalBackend` for `state.set` or `Shell(...)`. Set
 `backend.answer_with({...})` before `hitl.ask`. [Testing a view](live-views.md#testing-a-view)
 
 ### Test the registered tool

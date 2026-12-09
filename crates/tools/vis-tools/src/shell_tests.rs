@@ -372,7 +372,7 @@ fn shell_sdk_uses_the_admitted_generation_and_different_origin_does_not_attach()
     assert_eq!(
         refusal,
         Some(HostResult::Error {
-            error: "Bash process 'demo' was started by a different trust origin.".into(),
+            error: "Shell process 'demo' was started by a different trust origin.".into(),
             error_data: None,
             cancelled: None
         })

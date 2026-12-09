@@ -662,7 +662,7 @@ describe('a card gives stdout one stable band and no op badge', () => {
     expect(view.queryByText('Permission denied')).toBeNull();
   });
 
-  it('never paints a private transport op a handle method answered', () => {
+  it('hides a legacy private handle transport op', () => {
     const rendered = card({ op: '_bash_wait', stdout: 'exit 0\n' });
     expect(rendered).toContain('RESULT');
     expect(rendered).not.toContain('_BASH_WAIT');
