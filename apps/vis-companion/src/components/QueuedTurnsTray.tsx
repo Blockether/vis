@@ -208,7 +208,7 @@ export function QueuedTurnsTray({
                         size="icon"
                         aria-label={`Edit queued message ${index + 1}`}
                         title="Edit in the composer"
-                        variant="ghost"
+                        variant="outline"
                         disabled={actionsDisabled}
                         onClick={() => {
                           markBusy(item.turnId, true);

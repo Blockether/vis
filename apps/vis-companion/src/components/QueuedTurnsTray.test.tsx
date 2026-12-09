@@ -104,6 +104,28 @@ describe('queued turns tray', () => {
     expect(screen.getByText('Inspect the release manifest')).toBeVisible();
   });
 
+  // User report: the pencil was dimmer than the trash and Send beside it.
+  it('gives the row actions one rest ink', () => {
+    render(
+      <QueuedTurnsTray
+        client={gateway()}
+        sid="session-1"
+        queued={queued}
+        paused={null}
+        running
+        onMove={() => {}}
+        onEdit={noEdit}
+        onError={() => {}}
+      />,
+    );
+
+    for (const name of ['Remove queued message 1', 'Edit queued message 1', 'Send queued message 1 now']) {
+      const action = screen.getByRole('button', { name });
+      expect(action).toHaveClass('text-white');
+      expect(action).not.toHaveClass('text-dialog-hint');
+    }
+  });
+
   it('owns removal and paused-queue recovery, including failures', async () => {
     const failure = new Error('queue changed first');
     const client = gateway({
