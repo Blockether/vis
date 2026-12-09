@@ -110,6 +110,7 @@ export function OpenInMenu({
       <DropdownMenu
         variant="band"
         label="Open in"
+        align="end"
         className="w-6 border-l border-current/25 opacity-75 enabled:hover:bg-current/10 enabled:hover:opacity-100 mouse:w-5"
         icon={<ChevronIcon open className="size-2.5" />}
         disabled={isOpening}

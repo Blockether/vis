@@ -195,6 +195,8 @@ type DropdownMenuWithItemsProps = {
   variant?: 'outline' | 'band';
   /** Classes of the trigger that belong to the call site. */
   className?: string;
+  /** `end` ends the panel under the trigger's right edge. */
+  align?: 'start' | 'end';
   items: readonly DropdownMenuEntry[];
   disabled?: boolean;
   onSelect: (id: string) => void;
@@ -215,7 +217,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
 
 /** A command menu with nested levels and keyboard focus. */
 function DropdownMenuWithItems({
-  label, icon, items, disabled, onSelect, nodeId, variant = 'outline', className,
+  label, icon, items, disabled, onSelect, nodeId, variant = 'outline', className, align = 'start',
 }: DropdownMenuWithItemsProps) {
   const menuId = useId();
   const [open, setOpen] = useState(false);
@@ -246,6 +248,7 @@ function DropdownMenuWithItems({
     triggerRef: trigger,
     maxHeight: 320,
     isTriggerWide: false,
+    align,
     onOpen: (menu) => (menu.querySelector<HTMLButtonElement>('button:not(:disabled)') ?? menu).focus({ preventScroll: true }),
     onOutsidePress: () => dismiss(false),
     onClose: (button) => { if (restoreFocus.current) button.focus({ preventScroll: true }); },

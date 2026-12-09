@@ -1,10 +1,9 @@
 import type { GatewayClient } from '../lib/gateway';
-import { homeifyPath } from '../lib/path';
 import { fileName, useSessionFile } from '../lib/session-file';
 import { FileBody } from './FileView';
 import { ImageViewer } from './ImageViewer';
-import { OpenInMenu } from './OpenInMenu';
-import { DialogContent, Dialog } from '@/components/ui/dialog';
+import { FilePathBar } from './FilePanel';
+import { Dialog } from '@/components/ui/dialog';
 
 /**
  * THE FILE A PRESS NAMED, READ WHERE THE SESSION IS READ.
@@ -44,18 +43,33 @@ export function FilePreview({
 
   return (
     <Dialog within="session" onOpenChange={onClose}>
-      <DialogContent
-        title={name}
-        subtitle={homeifyPath(path)}
-        isTitleHidden
-        closeLabel={`Close ${name}`}
-        onClose={onClose}
-        actions={<OpenInMenu client={client} sid={sid} path={path} line={line} onFailure={read.setFailure} />}
+      {/* The same file view as the side panel: the path row, then the lines. */}
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-label={name}
+        data-slot="dialog-content"
+        className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border-t border-edge-strong bg-panel pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:border sm:border-dialog-edge sm:pt-0 sm:pb-0 sm:shadow-float"
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || event.defaultPrevented) return;
+          event.preventDefault();
+          event.stopPropagation();
+          onClose();
+        }}
       >
-        <div className="min-h-0 flex-1 overflow-auto py-1 font-mono text-chip">
+        <FilePathBar
+          client={client}
+          sid={sid}
+          path={path}
+          line={line}
+          onFailure={read.setFailure}
+          onClose={onClose}
+          closeLabel={`Close ${name}`}
+        />
+        <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-code py-1 font-mono text-chip">
           <FileBody client={client} path={path} line={line} read={read} />
         </div>
-      </DialogContent>
+      </section>
     </Dialog>
   );
 }

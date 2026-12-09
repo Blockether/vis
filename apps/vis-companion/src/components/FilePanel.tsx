@@ -28,6 +28,63 @@ function splitPath(path: string): [string, string] {
     : [path.slice(0, slash + 1), path.slice(slash + 1)];
 }
 
+/**
+ * The row above a file: its folder and name, the line, Copy path and Open in. The side
+ * panel and the phone sheet share it, so a file looks the same in both.
+ */
+export function FilePathBar({
+  client,
+  sid,
+  path,
+  line,
+  onFailure,
+  onClose,
+  closeLabel,
+}: {
+  client: GatewayClient;
+  sid: string;
+  path: string;
+  line?: number;
+  onFailure: (failure: string | null) => void;
+  /** A close control at the end, for a sheet without its own band. */
+  onClose?: () => void;
+  closeLabel?: string;
+}) {
+  // The home folder shows as `~`, as in the TUI. Copy keeps the full path.
+  const [folder, name] = splitPath(homeifyPath(path));
+  return (
+    <div className="flex min-h-8 shrink-0 items-center gap-2 border-b border-edge pl-3 pr-2 font-mono text-chip mouse:min-h-7">
+      {/* The folder gives way first, so the name stays readable in a narrow panel. */}
+      <p className="flex min-w-0 flex-1 items-baseline" title={homeifyPath(path)}>
+        <span className="min-w-0 truncate text-dialog-hint [direction:rtl]">
+          <bdi>{folder}</bdi>
+        </span>
+        <span className="shrink-0 font-semibold text-white">{name}</span>
+        {line !== undefined && (
+          <span className="ml-2 shrink-0 tabular-nums text-accent-ink">
+            L{line}
+          </span>
+        )}
+      </p>
+      <CopyButton value={path} label="Copy path" />
+      <OpenInMenu
+        client={client}
+        sid={sid}
+        path={path}
+        line={line}
+        onFailure={onFailure}
+      />
+      {onClose && (
+        <CloseButton
+          size="sm"
+          aria-label={closeLabel ?? `Close ${name}`}
+          onClick={onClose}
+        />
+      )}
+    </div>
+  );
+}
+
 function OpenFileView({
   client,
   sid,
@@ -40,35 +97,15 @@ function OpenFileView({
   notes: LineComments;
 }) {
   const read = useSessionFile(client, sid, file.path, file.line);
-  // The home folder shows as `~`, as in the TUI. Copy keeps the full path.
-  const [folder, name] = splitPath(homeifyPath(file.path));
   return (
     <>
-      <div className="flex min-h-8 shrink-0 items-center gap-2 border-b border-edge pl-3 font-mono text-chip mouse:min-h-7">
-        {/* The folder gives way first, so the name stays readable in a narrow panel. */}
-        <p
-          className="flex min-w-0 flex-1 items-baseline"
-          title={homeifyPath(file.path)}
-        >
-          <span className="min-w-0 truncate text-dialog-hint [direction:rtl]">
-            <bdi>{folder}</bdi>
-          </span>
-          <span className="shrink-0 font-semibold text-white">{name}</span>
-          {file.line !== undefined && (
-            <span className="ml-2 shrink-0 tabular-nums text-accent-ink">
-              L{file.line}
-            </span>
-          )}
-        </p>
-        <CopyButton value={file.path} label="Copy path" />
-        <OpenInMenu
-          client={client}
-          sid={sid}
-          path={file.path}
-          line={file.line}
-          onFailure={read.setFailure}
-        />
-      </div>
+      <FilePathBar
+        client={client}
+        sid={sid}
+        path={file.path}
+        line={file.line}
+        onFailure={read.setFailure}
+      />
       <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-code py-1 font-mono text-chip">
         <FileBody
           client={client}

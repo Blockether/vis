@@ -49,6 +49,8 @@ type AnchoredLayer = {
   maxHeight: number;
   /** Make the panel at least as wide as its trigger. */
   isTriggerWide: boolean;
+  /** `end` lines the right edges up, for a trigger at the right end of a bar. */
+  align?: 'start' | 'end';
   /** Move the focus into the panel. This runs after the first placement, before the paint. */
   onOpen: (panel: HTMLElement) => void;
   /** A press outside the layer and the trigger closed the panel. Close it in the owner's state. */
@@ -85,7 +87,7 @@ export function useAnchoredLayer(options: AnchoredLayer) {
       const bottom = visible && visible.height > 0 ? Math.min(box.bottom, visible.offsetTop + visible.height) : box.bottom;
       const frame = { left: box.left, top, width: box.width, height: Math.max(bottom - top, 0) };
       const anchor = trigger.getBoundingClientRect();
-      const { maxHeight, isTriggerWide } = latest.current;
+      const { maxHeight, isTriggerWide, align = 'start' } = latest.current;
       const cap = frame.height > 0 ? Math.min(maxHeight, Math.floor(frame.height * PANEL_SHARE)) : maxHeight;
       if (isTriggerWide) {
         const room = frame.width > 0 ? frame.width - 2 * EDGE_MARGIN : anchor.width;
@@ -93,9 +95,11 @@ export function useAnchoredLayer(options: AnchoredLayer) {
       }
       panel.style.maxHeight = `${cap}px`;
       const width = panel.offsetWidth;
-      // `menuPosition` aligns right edges. This right edge starts the panel where its trigger starts.
+      // `menuPosition` aligns right edges. At `start` this right edge starts the panel where
+      // its trigger starts; at `end` the panel ends where its trigger ends.
+      const right = align === 'end' ? anchor.right - frame.left : anchor.left - frame.left + width;
       const at = menuPosition(
-        { top: anchor.top - frame.top, bottom: anchor.bottom - frame.top, right: anchor.left - frame.left + width },
+        { top: anchor.top - frame.top, bottom: anchor.bottom - frame.top, right },
         width,
         { width: frame.width, height: frame.height },
         panel.offsetHeight,
