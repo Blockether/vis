@@ -1024,7 +1024,7 @@ def _login(hostname="github.com") -> Account:
     process = _Bash(
         "GH_BROWSER=true gh auth login "
         f"--hostname {quoted} --git-protocol https --web --skip-ssh-key",
-        stdin="tty",
+        is_tty=True,
     )
     completed = False
     try:

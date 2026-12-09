@@ -47,7 +47,7 @@ def first_frame(stream):
 
 def check_bridge(host, project_dir, binary, path, lease):
     body = {"command": "printf 'ready\\n'; read a; printf 'answer:%s\\n' \"$a\"; read b",
-            "is_jailed": True, "stdin": "tty", "id": "operator"}
+            "is_jailed": True, "is_tty": True, "id": "operator"}
     live = host.send(path, body, lease=lease)
     assert live["id"] == "t3" and live["attach"] == "vis-agent extension bash attach operator", live
     log = Path(live["log_path"])

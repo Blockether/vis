@@ -1549,7 +1549,7 @@ def test_device_login_keeps_the_oauth_code_inside_human_input(monkeypatch):
         "gh --version",
         "gh auth status --hostname github.com",
     ]
-    assert started[0]["stdin"] == "tty"
+    assert started[0]["is_tty"] is True
     assert started[0]["command"] == (
         "GH_BROWSER=true gh auth login --hostname github.com "
         "--git-protocol https --web --skip-ssh-key"
