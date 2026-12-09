@@ -4800,7 +4800,6 @@ dependencies = [
  "vis-cli",
  "vis-codec",
  "vis-config",
- "vis-contract",
  "vis-core",
  "vis-engine",
  "vis-events",

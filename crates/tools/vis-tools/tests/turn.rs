@@ -60,7 +60,10 @@ mod mac {
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let path = PathBuf::from(format!("/tmp/vis-tj-{}-{nonce}", std::process::id()));
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = PathBuf::from(format!("/tmp/vis-tj-{}-{nonce}-{id}", std::process::id()));
             fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
             Self(path.canonicalize().unwrap())
         }
@@ -525,7 +528,7 @@ mod mac {
                 skills: None,
             },
             factory,
-            descriptor,
+            descriptor.clone(),
             "py3".into(),
             limits,
             move |run, activity| output.borrow_mut().push((run.clone(), activity)),
@@ -539,7 +542,7 @@ mod mac {
         .unwrap();
         tools.use_package(caps);
         let mut add = vis_guest::native::file_bindings();
-        add.extend(vis_tools::Tools::session_shell_bindings());
+        add.extend(vis_tools::Tools::session_shell_bindings(&descriptor));
         wait(tools.worker().request(Operation::BindTools {
             add,
             remove: vec![],
@@ -647,13 +650,43 @@ mod mac {
         script
     }
 
+    fn staged_paths() -> Option<(std::ffi::OsString, std::ffi::OsString)> {
+        let paths =
+            env::var_os("VIS_JAIL_TEST_RESOURCES").zip(env::var_os("VIS_TEST_SESSION_PACKAGE"));
+        if paths.is_none() {
+            eprintln!("Skip: set VIS_JAIL_TEST_RESOURCES and VIS_TEST_SESSION_PACKAGE.");
+        }
+        paths
+    }
+
+    #[test]
+    fn worker_binds_one_shell_verb() {
+        let Some((resources, package)) = staged_paths() else {
+            return;
+        };
+        let started = start(&resources, &package, Default::default());
+        let script = run_blocks(
+            &started.tools,
+            &[r#"sh = await bash('printf shell-wire', wait=3)
+print(sh.out)
+assert 'session_bash' not in globals() and 'session_shell' not in globals()"#],
+        );
+        let records = script.records.borrow();
+        let result = records
+            .iter()
+            .find_map(|r| match r {
+                Record::Step(step) => step.forms.first().map(|form| &form.result),
+                _ => None,
+            })
+            .expect("stored shell call");
+        assert_eq!(result.error, None);
+        assert_eq!(result.stdout.as_deref(), Some("shell-wire\n"));
+        wait(started.tools.worker().stop()).unwrap();
+    }
+
     #[test]
     fn pinned_worker_under_seatbelt() {
-        let (Some(resources), Some(package)) = (
-            env::var_os("VIS_JAIL_TEST_RESOURCES"),
-            env::var_os("VIS_TEST_SESSION_PACKAGE"),
-        ) else {
-            eprintln!("Skip: set VIS_JAIL_TEST_RESOURCES and VIS_TEST_SESSION_PACKAGE.");
+        let Some((resources, package)) = staged_paths() else {
             return;
         };
         let Started {
@@ -768,11 +801,7 @@ except PermissionError:
     /// the turn goes on.
     #[test]
     fn a_block_past_its_time_limit_is_model_input() {
-        let (Some(resources), Some(package)) = (
-            env::var_os("VIS_JAIL_TEST_RESOURCES"),
-            env::var_os("VIS_TEST_SESSION_PACKAGE"),
-        ) else {
-            eprintln!("Skip: set VIS_JAIL_TEST_RESOURCES and VIS_TEST_SESSION_PACKAGE.");
+        let Some((resources, package)) = staged_paths() else {
             return;
         };
         let limits = serde_json::Map::from_iter([("timeout_ms".into(), 2000.into())]);

@@ -840,45 +840,6 @@ impl Stop {
     }
 }
 
-#[cfg(test)]
-mod stop_tests {
-    use super::*;
-    use std::time::{Duration, Instant};
-
-    #[test]
-    fn an_idle_pump_sleeps_until_data_or_stop() {
-        let (mut read, mut write) = {
-            let mut fds = [0; 2];
-            // SAFETY: fds is writable for two descriptors.
-            assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
-            use std::os::fd::FromRawFd;
-            // SAFETY: the pipe just returned this descriptor.
-            let read = unsafe { File::from_raw_fd(fds[0]) };
-            // SAFETY: the pipe just returned this descriptor.
-            (read, unsafe { File::from_raw_fd(fds[1]) })
-        };
-        let stop = Stop::new().unwrap();
-        // Data wakes the pump.
-        write.write_all(b"x").unwrap();
-        assert!(wait_io(read.as_raw_fd(), libc::POLLIN, &stop));
-        let mut byte = [0];
-        read.read_exact(&mut byte).unwrap();
-        // With no data, the pump sleeps until stop, not for a short tick.
-        let setter = Arc::clone(&stop);
-        let started = Instant::now();
-        let thread = thread::spawn(move || {
-            thread::sleep(Duration::from_millis(200));
-            setter.set();
-        });
-        assert!(!wait_io(read.as_raw_fd(), libc::POLLIN, &stop));
-        assert!(started.elapsed() >= Duration::from_millis(150));
-        thread.join().unwrap();
-        // A set stop stays ready for every later wait.
-        assert!(!wait_io(read.as_raw_fd(), libc::POLLIN, &stop));
-        assert!(stop.is_set());
-    }
-}
-
 /// Wait until `fd` is ready or `stop` is set. True when `fd` is ready.
 fn wait_io(fd: libc::c_int, events: libc::c_short, stop: &Stop) -> bool {
     let mut entries = [
@@ -941,4 +902,43 @@ fn pump_input(
             }
             Ok(())
         })
+}
+
+#[cfg(test)]
+mod stop_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn an_idle_pump_sleeps_until_data_or_stop() {
+        let (mut read, mut write) = {
+            let mut fds = [0; 2];
+            // SAFETY: fds is writable for two descriptors.
+            assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+            use std::os::fd::FromRawFd;
+            // SAFETY: the pipe just returned this descriptor.
+            let read = unsafe { File::from_raw_fd(fds[0]) };
+            // SAFETY: the pipe just returned this descriptor.
+            (read, unsafe { File::from_raw_fd(fds[1]) })
+        };
+        let stop = Stop::new().unwrap();
+        // Data wakes the pump.
+        write.write_all(b"x").unwrap();
+        assert!(wait_io(read.as_raw_fd(), libc::POLLIN, &stop));
+        let mut byte = [0];
+        read.read_exact(&mut byte).unwrap();
+        // With no data, the pump sleeps until stop, not for a short tick.
+        let setter = Arc::clone(&stop);
+        let started = Instant::now();
+        let thread = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            setter.set();
+        });
+        assert!(!wait_io(read.as_raw_fd(), libc::POLLIN, &stop));
+        assert!(started.elapsed() >= Duration::from_millis(150));
+        thread.join().unwrap();
+        // A set stop stays ready for every later wait.
+        assert!(!wait_io(read.as_raw_fd(), libc::POLLIN, &stop));
+        assert!(stop.is_set());
+    }
 }

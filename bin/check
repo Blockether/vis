@@ -72,11 +72,11 @@ if printf '%s\n' "$full_graph" | grep -Eq 'ort(-sys)? feature "(download-binarie
 fi
 # build-std needs an explicit target.
 host_target=
-native_release=target/release
+native_release=${CARGO_TARGET_DIR:-target}/release
 if [ "${VIS_RELEASE_STD:-stable}" = small ]; then
     host_target=$(rustc -vV | sed -n 's/^host: //p')
     test -n "$host_target"
-    native_release=target/$host_target/release
+    native_release=${CARGO_TARGET_DIR:-target}/$host_target/release
 fi
 build_native() {
     if [ -n "$host_target" ]; then set -- --target "$host_target" "$@"; fi

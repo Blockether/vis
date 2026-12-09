@@ -344,7 +344,7 @@ fn serve(
             if settle {
                 processes.settle();
             }
-            context.record(crate::shell::context::collect(dispatcher, &scope.session));
+            context.record(|| crate::shell::context::collect(dispatcher, &scope.session));
         }
     };
     while let Ok(command) = input.recv() {
@@ -477,7 +477,7 @@ impl Session {
         let context = ports
             .shell_context
             .as_ref()
-            .map(|view| view.register(&session, &commands));
+            .map(|view| view.register(&session, &commands, true));
         let thread = thread::Builder::new()
             .name("vis-tools-session".into())
             .spawn(move || serve(scope, ports, input, context))
@@ -648,7 +648,7 @@ impl ShellActor {
         let context = ports
             .shell_context
             .as_ref()
-            .map(|view| view.register(&scope.session, &commands));
+            .map(|view| view.register(&scope.session, &commands, false));
         let thread = thread::Builder::new()
             .name("vis-sdk-shell".into())
             .spawn(move || {

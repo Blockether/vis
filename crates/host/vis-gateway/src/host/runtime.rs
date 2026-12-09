@@ -1918,7 +1918,7 @@ impl LazyWorker {
             scope,
             ports,
             factory,
-            descriptor,
+            descriptor.clone(),
             self.tool_name.clone(),
             Object::from_iter([("timeout_ms".into(), 300_000.into())]),
             |_, _| {},
@@ -1967,7 +1967,7 @@ impl LazyWorker {
         if cap.supports(runtime::SESSION_SERVICES) {
             add.extend(file_bindings());
             if has_shell {
-                add.extend(vis_tools::Tools::session_shell_bindings());
+                add.extend(vis_tools::Tools::session_shell_bindings(&descriptor));
             }
             add.push(super::input::binding());
         }

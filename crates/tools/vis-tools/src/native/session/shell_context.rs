@@ -32,21 +32,26 @@ struct Session {
 #[derive(Clone, Debug, Default)]
 pub struct ShellContext(Arc<Mutex<Sessions>>);
 
-pub(super) struct Registration(ShellContext, String, u64);
+pub(super) struct Registration(ShellContext, String, u64, bool);
 
 impl ShellContext {
     fn sessions(&self) -> MutexGuard<'_, Sessions> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(super) fn register(&self, session: &str, sender: &mpsc::Sender<Command>) -> Registration {
+    pub(super) fn register(
+        &self,
+        session: &str,
+        sender: &mpsc::Sender<Command>,
+        model: bool,
+    ) -> Registration {
         let id = OWNERS.fetch_add(1, Ordering::Relaxed);
         self.sessions()
             .entry(session.into())
             .or_default()
             .owners
             .insert(id, Owner(sender.clone(), Vec::new()));
-        Registration(self.clone(), session.into(), id)
+        Registration(self.clone(), session.into(), id, model)
     }
 
     fn owners(&self, session: &str) -> Vec<mpsc::Sender<Command>> {
@@ -121,7 +126,12 @@ impl ShellContext {
 }
 
 impl Registration {
-    pub(super) fn record(&self, samples: Samples) {
+    pub(super) fn record(&self, collect: impl FnOnce() -> Samples) {
+        // Extension actors register for cleanup, not for model context.
+        if !self.3 {
+            return;
+        }
+        let samples = collect();
         self.0.change(&self.1, |state| {
             state.finished.extend(samples.finished);
             if let Some(owner) = state.owners.get_mut(&self.2) {
@@ -191,9 +201,9 @@ mod tests {
     fn shutdown_wins_over_a_stale_sample_and_delivery_keeps_later_exits() {
         let registry = ShellContext::default();
         let (sender, _) = mpsc::channel();
-        let running = registry.register("s", &sender);
-        let closing = registry.register("s", &sender);
-        running.record(Samples {
+        let running = registry.register("s", &sender, true);
+        let closing = registry.register("s", &sender, true);
+        running.record(|| Samples {
             running: vec![live(1)],
             ..Samples::default()
         });
@@ -202,7 +212,7 @@ mod tests {
             finished: [(format!("t{id}"), json!({"exit": 7}))].into(),
             ..Samples::default()
         };
-        closing.record(finish(1));
+        closing.record(|| finish(1));
         drop(closing);
         let draft = registry.update("s");
         assert!(draft.shells.is_empty());
@@ -210,7 +220,7 @@ mod tests {
         assert!(draft.finished.contains_key("t1"));
         assert_eq!(registry.update("s").finished, draft.finished);
         assert!(registry.update("other").finished.is_empty());
-        running.record(finish(2));
+        running.record(|| finish(2));
         registry.sent("s", draft);
         let next = registry.update("s");
         assert!(!next.finished.contains_key("t1"));
@@ -221,12 +231,33 @@ mod tests {
     }
 
     #[test]
+    fn extension_shells_stay_private_even_after_a_long_exit() {
+        let registry = ShellContext::default();
+        let (sender, _) = mpsc::channel();
+        let extension = registry.register("s", &sender, false);
+        extension.record(|| Samples {
+            running: vec![Live {
+                row: json!({"command":"private command","uptime_s":30}),
+                ..live(1)
+            }],
+            ..Samples::default()
+        });
+        assert_eq!(registry.current("s"), json!({}));
+        extension.record(|| Samples {
+            finished: [("t1".into(), json!({"tail":"private output"}))].into(),
+            ..Samples::default()
+        });
+        assert!(registry.update("s").finished.is_empty());
+        assert_eq!(registry.owners("s").len(), 1);
+    }
+
+    #[test]
     fn owner_end_calls_every_actor_after_an_error() {
         let registry = ShellContext::default();
         let (first, failed) = mpsc::channel();
         let (second, stopped) = mpsc::channel();
-        let _first = registry.register("s", &first);
-        let _second = registry.register("s", &second);
+        let _first = registry.register("s", &first, true);
+        let _second = registry.register("s", &second, false);
         let mut stop = pin!(registry.owner_ended("s"));
         let mut cx = Context::from_waker(Waker::noop());
         assert!(stop.as_mut().poll(&mut cx).is_pending());
@@ -253,8 +284,8 @@ mod tests {
     fn newest_sixteen_survive_and_overflow_is_small() {
         let registry = ShellContext::default();
         let (sender, _) = mpsc::channel();
-        let owner = registry.register("s", &sender);
-        owner.record(Samples {
+        let owner = registry.register("s", &sender, true);
+        owner.record(|| Samples {
             running: (1..=18).map(live).collect(),
             ..Samples::default()
         });
@@ -266,7 +297,7 @@ mod tests {
             view["_more"],
             json!({"count":2,"items":[{"id":"t2","log_path":"log"},{"id":"t1","log_path":"log"}]})
         );
-        owner.record(Samples {
+        owner.record(|| Samples {
             running: (1..=17).map(live).collect(),
             ..Samples::default()
         });

@@ -46,8 +46,8 @@
   },
   "vis-guest": {
     "files": 44,
-    "loc": 10244,
-    "branches": 1887
+    "loc": 10247,
+    "branches": 1889
   },
   "vis-inference": {
     "files": 20,
@@ -100,9 +100,9 @@
     "branches": 44
   },
   "vis-tools": {
-    "files": 40,
-    "loc": 13466,
-    "branches": 2460
+    "files": 42,
+    "loc": 13498,
+    "branches": 2468
   },
   "xtask": {
     "files": 19,

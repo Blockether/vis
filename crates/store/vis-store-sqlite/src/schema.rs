@@ -12,11 +12,8 @@ pub(crate) fn schema() -> crate::Result<String> {
 #[cfg(test)]
 #[test]
 fn embedded_schema_has_the_original_bytes() {
-    for (name, load, expected) in [(
-        "schema",
-        schema as fn() -> crate::Result<String>,
+    assert_eq!(
+        schema().unwrap(),
         include_str!("../../../../contract/engine/resources/db/sqlite/schema.sql"),
-    )] {
-        assert_eq!(load().unwrap(), expected, "{name}");
-    }
+    );
 }

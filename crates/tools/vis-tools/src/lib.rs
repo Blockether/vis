@@ -351,7 +351,26 @@ impl<'a> Tools<'a> {
     }
 
     /// Describe the session shell services. Bind only when a shell launcher is available.
-    pub fn session_shell_bindings() -> Vec<vis_guest::runtime::ToolBinding> {
+    pub fn session_shell_bindings(
+        descriptor: &vis_guest::runtime::Descriptor,
+    ) -> Vec<vis_guest::runtime::ToolBinding> {
+        let legacy = descriptor.session.as_ref().is_some_and(|session| {
+            let at_most = |prefix, patch| {
+                descriptor
+                    .version
+                    .strip_prefix(prefix)
+                    .and_then(|version| version.parse::<u32>().ok())
+                    .is_some_and(|version| version <= patch)
+            };
+            match session.tool.name.as_str() {
+                // The Shell preview reused an old version. Its prompt names both shell verbs.
+                "py3" => {
+                    at_most("0.5.", 91) && !session.prompts.capabilities.contains("`powershell`")
+                }
+                "bb" => at_most("1.12.", 234),
+                _ => false,
+            }
+        });
         shell::SESSION_SERVICES
             .iter()
             .map(|(name, fields, summary)| {
@@ -360,7 +379,14 @@ impl<'a> Tools<'a> {
                     .map(|name| json!({"name":name,"required":true}))
                     .collect();
                 vis_guest::runtime::ToolBinding {
-                    tool: (*name).into(),
+                    // Bind one name so the worker cannot install a second verb.
+                    // Remove the legacy name once the pins name Shell runtimes.
+                    tool: if legacy && *name == "session.shell" {
+                        "session.bash"
+                    } else {
+                        name
+                    }
+                    .into(),
                     contract: vis_guest::runtime::Object::from_iter([(
                         "parameters".into(),
                         Value::Array(parameters),

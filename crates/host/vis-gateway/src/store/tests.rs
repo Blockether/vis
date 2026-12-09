@@ -1299,7 +1299,7 @@ async fn archived_and_deleted_sessions_give_back_their_host_resources() {
     let one = create(None).await;
     let path = format!("/v1/sessions/{one}");
     call(&g, "PATCH", &path, json!({"archived": true}), 200, None).await;
-    assert_eq!(taken(), [one.clone()]);
+    assert_eq!(taken(), [one]);
     call(&g, "PATCH", &path, json!({"archived": false}), 200, None).await;
     assert!(taken().is_empty());
 
