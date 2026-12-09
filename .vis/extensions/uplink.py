@@ -1,37 +1,10 @@
-"""Uplink — one SSH door to a machine you administer.
+"""Run SSH operations on a selected host.
 
-The flagship object-first extension: every operation returns a typed, frozen
-domain object (CommandResult, ServiceStatus, HealthCheck, HostInfo,
-TransferResult). Nothing hands the model a formatted string, a JSON blob or
-a shapeless dict to parse back into structure.
-
-Configuration uses three environment variables, declared through env=. So
-every `environment:` source works: {literal: ...}, {env: ...}, a keychain
-item, or a helper command whose trimmed stdout is the value.
-
-    UPLINK_HOST      user@host. Without a user part, ssh picks its own
-                     default, which is rarely what you want.
-    UPLINK_PORT      SSH port. The default is 22.
-    UPLINK_PASSWORD  Optional. Without it, only key or agent auth works.
-
-The environment wins over vis.state. `/uplink-host user@host [port]` saves
-the non-secret part to vis.state, for ad-hoc use without a config file.
-
-The transport is the local ssh binary. A password goes to ssh through an
-SSH_ASKPASS helper (OpenSSH >= 8.4, SSH_ASKPASS_REQUIRE=force). So it never
-appears in an argv, a result object or a log line. The helper file is 0700
-in the temp dir, and it prints a private environment variable back to ssh.
-Without a password, the connection is BatchMode: key or agent only, nothing
-to hang on.
-
-Trust: this file runs in a trusted extension context. It executes ANY
-command as the configured remote user. Configure it only for a machine where
-that is what you want. Read the model's run() and put() calls as that user
-doing work on the server.
+Declare a target with /uplink-host add NAME user@host [port].
+Select a saved target with /uplink-host use NAME. SSH uses key authentication.
 """
 
 import contextlib
-import hashlib
 import os
 import shlex
 import signal
@@ -39,7 +12,7 @@ import stat
 import subprocess
 import tempfile
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import BinaryIO
 
 from blockether import vis
@@ -47,8 +20,6 @@ from blockether import vis
 _CONNECT_TIMEOUT_S = 15
 _MAX_CAPTURE_BYTES = 256 * 1024
 _MAX_TRANSFER_BYTES = 16 * 1024 * 1024 * 1024
-_SECRET_ENV = "UPLINK_SECRET"
-_ASKPASS_BODY = '#!/bin/sh\nexec printf %s "$' + _SECRET_ENV + '"\n'
 
 
 @dataclass(frozen=True)
@@ -145,19 +116,8 @@ class TransferResult:
 
 @dataclass(frozen=True)
 class _Endpoint:
-    """Where to connect and how, for one round trip.
-
-    `destination` is user@host or a bare host. `password` is excluded
-    from the repr so a debug print of an endpoint cannot leak it.
-    """
-
     destination: str
     port: int
-    password: str | None = field(repr=False, default=None)
-
-
-def _env(name: str) -> str | None:
-    return os.environ.get(name) or None
 
 
 def _state(key: str) -> object:
@@ -167,41 +127,19 @@ def _state(key: str) -> object:
 
 
 def _endpoint() -> _Endpoint:
-    """Resolve the connection target; environment wins over vis.state."""
-    host = _env("UPLINK_HOST") or _state("host")
-    if not host:
-        raise ValueError(
-            "no remote server configured — set UPLINK_HOST "
-            "(user@host) or run /uplink-host user@host [port]"
-        )
-    user, _, hostname = str(host).partition("@")
-    destination = f"{user}@{hostname}" if hostname else user
-    port_raw = _env("UPLINK_PORT") or _state("port") or 22
-    port = int(str(port_raw).strip())
-    password = _env("UPLINK_PASSWORD") or _state("password") or None
-    return _Endpoint(destination=destination, port=port, password=password)
-
-
-def _askpass_path(password: str) -> str:
-    """Materialize the 0700 askpass helper for this password, once."""
-    digest = hashlib.sha256(password.encode()).hexdigest()[:16]
-    path = os.path.join(tempfile.gettempdir(), f"uplink-askpass-{digest}")
-    if not os.path.exists(path):
-        handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o700)
-        with os.fdopen(handle, "w") as helper:
-            helper.write(_ASKPASS_BODY)
-    else:
-        # An earlier revision wrote 0600; ssh must EXEC this helper.
-        os.chmod(path, 0o700)
-    return path
+    registry = _state("targets") or {}
+    active = registry.get("active")
+    if active:
+        target = registry["hosts"][active]
+        return _Endpoint(target["destination"], target["port"])
+    # Keep targets saved by the original /uplink-host command.
+    host = _state("host")
+    if host:
+        return _Endpoint(host, int(_state("port") or 22))
+    raise ValueError("Declare a host with /uplink-host add NAME user@host [port]")
 
 
 def _ssh_argv(endpoint: _Endpoint, command: str) -> tuple[list[str], dict[str, str]]:
-    """Build the ssh argv plus any extra environment it needs.
-
-    The password, when present, crosses only through the askpass helper
-    and its private environment variable — never through argv.
-    """
     host = endpoint.destination.rsplit("@", 1)[-1]
     if ":" in host and not host.startswith("["):
         host = f"[{host}]"
@@ -218,18 +156,8 @@ def _ssh_argv(endpoint: _Endpoint, command: str) -> tuple[list[str], dict[str, s
         "-o",
         "NumberOfPasswordPrompts=1",
     ]
-    extra: dict[str, str] = {}
-    if endpoint.password:
-        extra = {
-            "SSH_ASKPASS": _askpass_path(endpoint.password),
-            "SSH_ASKPASS_REQUIRE": "force",
-            "DISPLAY": ":0",
-            _SECRET_ENV: endpoint.password,
-        }
-    else:
-        argv += ["-o", "BatchMode=yes"]
-    argv += ["--", endpoint.destination, command]
-    return argv, extra
+    argv += ["-o", "BatchMode=yes", "--", endpoint.destination, command]
+    return argv, {}
 
 
 def _spawn(
@@ -468,7 +396,7 @@ def _download_activity(**kwargs):
     return _transfer_activity("Download file", **kwargs)
 
 
-PROMPT = """uplink surface active — one administered server over SSH:
+PROMPT = """SSH operations on the selected host. Declare hosts with /uplink-host add NAME user@host [port] and switch with /uplink-host use NAME:
   uplink.run(command, timeout_s=60)        run a remote shell command
   uplink.service(unit)                     systemd unit state
   uplink.health(port, path="/healthz")     loopback HTTP from the server itself
@@ -484,7 +412,6 @@ ext = vis.Extension(
     kind="integration",
     alias="uplink",
     prompt=PROMPT,
-    env=["UPLINK_HOST", "UPLINK_PORT", "UPLINK_PASSWORD"],
 )
 
 
@@ -733,27 +660,42 @@ uplink = Uplink()
 
 @ext.slash(
     "uplink-host",
-    description="Set or show the administered server.",
-    usage="/uplink-host user@host [port]",
+    description="Declare, list or select SSH hosts.",
+    usage="/uplink-host [add NAME user@host [port] | use NAME]",
 )
 def _slash_host(ctx: dict) -> dict:
     args = ctx.get("args") or []
+    registry = _state("targets") or {}
+    hosts = dict(registry.get("hosts", {}))
     if not args:
-        host = vis.state.get("host")
-        return vis.slash.ok(
-            f"remote server: {host}"
-            if host
-            else "no host set — /uplink-host user@host [port]"
-        )
-    target = args[0]
-    if "@" not in target:
-        return vis.slash.error("host must be user@host, e.g. root@10.0.0.5")
-    port = args[1] if len(args) > 1 else vis.state.get("port") or 22
-    if not str(port).isdigit():
-        return vis.slash.error(f"port must be numeric, got {port!r}")
-    vis.state.set("host", target)
-    vis.state.set("port", int(port))
-    return vis.slash.ok(f"remote server set: {target} port {port}")
+        if hosts:
+            return vis.slash.ok("\n".join(
+                f"{name}: {row['destination']}:{row['port']}" +
+                (" (selected)" if name == registry.get("active") else "")
+                for name, row in sorted(hosts.items())
+            ))
+        current = _state("host")
+        return vis.slash.ok(current or "No hosts declared.")
+    if args[0] == "use" and len(args) == 2:
+        name = args[1]
+        if name not in hosts:
+            return vis.slash.error(f"Unknown host: {name}")
+    else:
+        if args[0] == "add" and len(args) in (3, 4):
+            _, name, destination, *port = args
+        elif len(args) in (1, 2) and "@" in args[0]:
+            destination, *port = args
+            name = destination
+        else:
+            return vis.slash.error("Use /uplink-host add NAME user@host [port] or /uplink-host use NAME")
+        if not destination or destination.startswith("-") or any(c.isspace() for c in destination):
+            return vis.slash.error("Invalid SSH destination")
+        value = port[0] if port else "22"
+        if not value.isascii() or not value.isdecimal() or len(value) > 5 or not 1 <= int(value) <= 65535:
+            return vis.slash.error("Port must be between 1 and 65535")
+        hosts[name] = {"destination": destination, "port": int(value)}
+    vis.state.set("targets", {"hosts": hosts, "active": name})
+    return vis.slash.ok(f"Selected SSH host: {name}")
 
 
 ext.expose(uplink, name="uplink")

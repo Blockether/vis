@@ -17,17 +17,8 @@ uplink = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(uplink)
 
 
-def configure(monkeypatch, host="root@10.0.0.5", port="2222", password=None):
-    """Point the module at a fake endpoint and a blank state store."""
-    for name in ("UPLINK_HOST", "UPLINK_PORT", "UPLINK_PASSWORD"):
-        monkeypatch.delenv(name, raising=False)
-    if host is not None:
-        monkeypatch.setenv("UPLINK_HOST", host)
-    if port is not None:
-        monkeypatch.setenv("UPLINK_PORT", port)
-    if password is not None:
-        monkeypatch.setenv("UPLINK_PASSWORD", password)
-    monkeypatch.setattr(uplink, "_state", lambda key: None)
+def configure(monkeypatch, host="root@10.0.0.5", port="2222"):
+    monkeypatch.setattr(uplink, "_state", {"host": host, "port": port}.get)
 
 
 def fake_spawn(codes):
@@ -78,7 +69,6 @@ def test_endpoint_parses_user_host_and_port(monkeypatch):
     endpoint = uplink._endpoint()
     assert endpoint.destination == "root@10.0.0.5"
     assert endpoint.port == 2222
-    assert endpoint.password is None
 
 
 def test_endpoint_defaults_port_to_22(monkeypatch):
@@ -86,9 +76,16 @@ def test_endpoint_defaults_port_to_22(monkeypatch):
     assert uplink._endpoint().port == 22
 
 
-def test_endpoint_repr_never_carries_the_password(monkeypatch):
-    configure(monkeypatch, password="s3cret-value")
-    assert "s3cret-value" not in repr(uplink._endpoint())
+def test_declared_hosts_can_be_selected_without_environment(monkeypatch):
+    state = {}
+    monkeypatch.setattr(uplink, "_state", state.get)
+    monkeypatch.setattr(uplink.vis.state, "set", state.__setitem__)
+    monkeypatch.setattr(uplink.vis.slash, "ok", str)
+    monkeypatch.setenv("UPLINK_HOST", "ignored")
+    for args in (["add", "lab", "ops@lab", "2222"], ["add", "build", "ops@build"], ["use", "lab"]):
+        uplink._slash_host({"args": args})
+    assert uplink._endpoint() == uplink._Endpoint("ops@lab", 2222)
+    assert state["targets"]["hosts"]["build"]["port"] == 22
 
 
 # -- argv construction -------------------------------------------------------
@@ -121,23 +118,6 @@ def test_argv_without_password_is_batchmode(monkeypatch):
     assert "BatchMode=yes" in argv
     assert argv[-2:] == ["root@10.0.0.5", "echo hi"]
     assert extra == {}
-
-
-def test_argv_with_password_uses_askpass_not_argv(monkeypatch, tmp_path):
-    monkeypatch.setattr(uplink.tempfile, "gettempdir", lambda: str(tmp_path))
-    configure(monkeypatch, password="s3cret-value")
-    argv, extra = uplink._ssh_argv(uplink._endpoint(), "echo hi")
-    joined = " ".join(argv)
-    assert "s3cret-value" not in joined
-    assert "BatchMode=yes" not in joined
-    assert extra["SSH_ASKPASS_REQUIRE"] == "force"
-    helper = extra["SSH_ASKPASS"]
-    assert os.path.basename(helper).startswith("uplink-askpass-")
-    mode = os.stat(helper).st_mode & 0o777
-    assert mode == 0o700
-    body = open(helper).read()
-    assert "s3cret-value" not in body
-    assert uplink._SECRET_ENV in body
 
 
 # -- run() -------------------------------------------------------------------
@@ -456,17 +436,6 @@ def test_get_timeout_removes_partial_download(monkeypatch, tmp_path):
         uplink.uplink.get("/srv/partial", str(target), timeout_s=1)
     assert target.read_bytes() == b"original"
     assert not list(tmp_path.glob(".uplink-*"))
-
-
-# -- the password never travels in a result ----------------------------------
-
-
-def test_run_never_echoes_the_password(monkeypatch):
-    configure(monkeypatch, password="s3cret-value")
-    spawn, _ = fake_spawn([(0, b"ok", b"", False)])
-    monkeypatch.setattr(uplink, "_spawn", spawn)
-    result = uplink.uplink.run("true")
-    assert "s3cret-value" not in repr(result)
 
 
 def test_prompt_calls_use_the_registered_alias():
