@@ -34,10 +34,17 @@ pub fn model_request(
         CatalogSource::LmStudio => format!("{root}/api/v0/models"),
         _ => format!("{base}/models"),
     };
+    let mut headers = facts.headers.clone();
+    if preset.style == ApiStyle::Messages {
+        // Anthropic answers 400 without it, and the probe then calls the account degraded.
+        headers
+            .entry("anthropic-version".into())
+            .or_insert_with(|| "2023-06-01".into());
+    }
     Some(HttpRequest {
         method: Method::Get,
         url,
-        headers: facts.headers.clone(),
+        headers,
         body: Vec::new(),
     })
 }

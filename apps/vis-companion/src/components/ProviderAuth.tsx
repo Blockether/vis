@@ -135,7 +135,7 @@ export function providerStatusLine(provider: RouterProvider): string {
   }
   if (authState === 'degraded') {
     return (
-      status?.warning ?? status?.error ?? limitsMessage ?? 'Limits are temporarily unavailable.'
+      status?.warning ?? status?.error ?? limitsMessage ?? 'Live check failed; the credential still works.'
     );
   }
   if (!status?.is_authenticated) return status?.detail ?? 'Not signed in';

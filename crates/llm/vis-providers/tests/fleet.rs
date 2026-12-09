@@ -103,6 +103,19 @@ fn listing_uses_vendor_path_and_live_caps() {
     );
 }
 
+// Reported: the Anthropic subscription showed "Limits are temporarily unavailable."
+// The model probe had no anthropic-version header, so Anthropic answered 400.
+#[test]
+fn anthropic_model_probe_sends_api_version() {
+    for id in ["anthropic", "anthropic-coding-plan"] {
+        let p = *preset(id).unwrap();
+        let facts = p.facts(None, p.style, Some("sk-ant-oat-test"), None);
+        let request = model_request(p, &facts, None).unwrap();
+        assert_eq!(request.url, "https://api.anthropic.com/v1/models");
+        assert_eq!(request.headers["anthropic-version"], "2023-06-01");
+    }
+}
+
 fn provider(id: &str, models: &[&str]) -> Provider {
     Provider {
         id: id.into(),
