@@ -139,6 +139,56 @@ impl OpHook {
     }
 }
 
+/// The reviewed installed and loose snapshots of a scope. An installed
+/// package hides a loose one with the same name.
+async fn review(
+    home: PathBuf,
+    root: Option<PathBuf>,
+    resources: &Path,
+    realm: ConfigSources,
+    runtime: &Arc<Package>,
+) -> io::Result<(Vec<Snapshot>, Vec<LoadFailure>, PathBuf, PathBuf)> {
+    let session_root = root.clone();
+    let reviewed = runtime.clone();
+    let (
+        Review {
+            mut snapshots,
+            mut failed,
+            ..
+        },
+        home,
+        user,
+    ) = crate::host::spawn_blocking(move || {
+        let (home, user) = crate::host::runtime::host_roots(&home)?;
+        Ok::<_, io::Error>((
+            pick(
+                &home,
+                &user,
+                session_root.as_deref(),
+                realm,
+                &reviewed,
+                false,
+            )?,
+            home,
+            user,
+        ))
+    })
+    .await
+    .map_err(io::Error::other)??;
+    if runtime.descriptor().discovery.is_some() {
+        let (mut loose, failures) =
+            loose::pick(&home, &user, root.as_deref(), realm, runtime, resources).await?;
+        failed.extend(failures);
+        loose.retain(|row| {
+            !snapshots
+                .iter()
+                .any(|manifest| manifest.declaration["name"] == row.declaration["name"])
+        });
+        snapshots.extend(loose);
+    }
+    Ok((snapshots, failed, home, user))
+}
+
 /// A package has no approval for the selected runtime: its files changed after the
 /// review, or it was installed for another runtime. Tell the person what to do.
 fn approval_gap(error: io::Error, runtime: &str) -> io::Error {
@@ -1479,6 +1529,24 @@ impl Extensions {
             .map_or_else(|_| Self::default(), |(extensions, _, _)| extensions)
     }
 
+    /// Whether a scope would offer a provider, read from the reviewed
+    /// declarations without starting a worker.
+    pub(in crate::host) async fn declares_providers(
+        home: PathBuf,
+        root: Option<PathBuf>,
+        resources: &Path,
+        realm: ConfigSources,
+        runtime: Arc<Package>,
+    ) -> io::Result<bool> {
+        if !can_extend(&runtime) {
+            return Ok(false);
+        }
+        let (snapshots, _, _, _) = review(home, root, resources, realm, &runtime).await?;
+        Ok(snapshots
+            .iter()
+            .any(|item| providers::declared(&item.declaration).next().is_some()))
+    }
+
     pub(in crate::host) fn load_report<'a>(
         home: PathBuf,
         root: Option<PathBuf>,
@@ -1491,44 +1559,8 @@ impl Extensions {
             if !can_extend(&runtime) {
                 return Ok((Self::default(), vec![], vec![]));
             }
-            let session_root = root.clone();
-            let reviewed = runtime.clone();
-            let (
-                Review {
-                    mut snapshots,
-                    mut failed,
-                    ..
-                },
-                home,
-                user,
-            ) = crate::host::spawn_blocking(move || {
-                let (home, user) = crate::host::runtime::host_roots(&home)?;
-                Ok::<_, io::Error>((
-                    pick(
-                        &home,
-                        &user,
-                        session_root.as_deref(),
-                        realm,
-                        &reviewed,
-                        false,
-                    )?,
-                    home,
-                    user,
-                ))
-            })
-            .await
-            .map_err(io::Error::other)??;
-            if runtime.descriptor().discovery.is_some() {
-                let (mut loose, failures) =
-                    loose::pick(&home, &user, root.as_deref(), realm, &runtime, resources).await?;
-                failed.extend(failures);
-                loose.retain(|row| {
-                    !snapshots
-                        .iter()
-                        .any(|manifest| manifest.declaration["name"] == row.declaration["name"])
-                });
-                snapshots.extend(loose);
-            }
+            let (snapshots, mut failed, home, user) =
+                review(home, root.clone(), resources, realm, &runtime).await?;
             let worker_settings =
                 hello_settings(&home, root.as_deref(), realm, &runtime.descriptor().id).await;
             let mut result = Self {

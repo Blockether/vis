@@ -378,10 +378,34 @@ impl Installed {
             };
             package
         };
-        let catalog = self
-            .extension_scope(session, root.clone(), sources, package)
+        // Listing providers must not start every extension worker of a session
+        // that someone only looks at. Reuse a live scope, or start one only when
+        // a reviewed declaration has a provider.
+        let admitted =
+            self.extension_scopes
+                .admitted(session, root.as_deref(), sources, package.root());
+        if admitted.is_none() {
+            let resources = self.resources.as_deref().ok_or_else(config_error)?;
+            let declares = crate::host::extensions::Installed::declares_providers(
+                self.home.clone(),
+                root.clone(),
+                resources,
+                sources,
+                package.clone(),
+            )
             .await
-            .map_err(|_| revoked())?;
+            .unwrap_or(true);
+            if !declares {
+                return Ok(None);
+            }
+        }
+        let catalog = match admitted {
+            Some(catalog) => catalog,
+            None => self
+                .extension_scope(session, root.clone(), sources, package)
+                .await
+                .map_err(|_| revoked())?,
+        };
         if generation != scopes.generation.get() || !catalog.workers.is_active() {
             return Err(revoked());
         }

@@ -194,6 +194,22 @@ async fn restored_session_loads_providers_from_its_new_root() {
     let package = installed_package(&path("VIS_TEST_SESSION_PACKAGE"), &home);
     let extensions = project.join(".vis/extensions");
     fs::create_dir_all(&extensions).unwrap();
+    // A project whose extensions offer no provider.
+    let plain = temp.0.join("plain");
+    fs::create_dir_all(plain.join(".vis/extensions")).unwrap();
+    fs::write(
+        plain.join(".vis/extensions/plain.py"),
+        r#"from blockether.vis import Extension
+ext = Extension("plain-proof", description="No provider.")
+
+def hello() -> str:
+    """Say hello."""
+    return "hello"
+
+ext.expose(hello, name="hello")
+"#,
+    )
+    .unwrap();
     fs::write(extensions.join("provider.py"), r#"from blockether.vis import Extension
 from blockether.vis.providers import ProviderPreset
 ext = Extension("restore-proof", description="Restore proof.")
@@ -274,6 +290,19 @@ def token():
                 .unwrap()
                 .expect("Bind the restored session root");
             assert_eq!(lease.ids().collect::<Vec<_>>(), ["restore-proof"]);
+            assert_eq!(host.extension_scopes.counts().0, 1);
+            // Listing providers of a session without one starts no worker.
+            let plain = store
+                .session_create(NewSession {
+                    runtime_id: Some(package.descriptor().id.clone()),
+                    root: Some(plain.to_string_lossy().into_owned()),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            let none = host.provider_scope(&plain.facts.session.id).await.unwrap();
+            assert!(none.is_none());
+            assert_eq!(host.extension_scopes.counts().0, 1);
         })
         .await;
     drop(host);
