@@ -2,7 +2,7 @@
   "contract_version": 2,
   "name": "package-namespace",
   "version": "1.0.0",
-  "description": "Give two tools in one namespace.",
+  "description": "Call package tools in one namespace.",
   "category": "tools",
   "alias": "py",
   "implementations": {"fixture-runtime": "extension.py"},
@@ -11,6 +11,18 @@
     {
       "namespace": "py",
       "methods": [
+        {
+          "id": "test_result",
+          "doc": "Return a test result.",
+          "parameters": [],
+          "result": {"type": "object"}
+        },
+        {
+          "id": "passed_count",
+          "doc": "Read the count of passing tests.",
+          "parameters": [{"name": "result", "type": "object", "required": true}],
+          "result": {"type": "integer"}
+        },
         {
           "id": "shout_text",
           "doc": "Return the text in capital letters.\n\nThe second line is for doc only.",

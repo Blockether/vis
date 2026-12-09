@@ -38,6 +38,8 @@ check("watch", lambda: gh.watch(run="42"))
 check("shout", lambda: py.shout_text("hello"))
 check("shout_mark", lambda: py.shout_text("hi", mark="?"))
 check("count", lambda: py.count_words(text="one two three"))
+result = await py.test_result()
+seen["result"] = [type(result).__name__, str(result), result.passed, await py.passed_count(result)]
 print("NAMESPACE " + json.dumps(seen))
 '''
 LOOSE = '''from blockether import vis
@@ -111,7 +113,8 @@ def check(host, args, session_root, tool):
     line = next((row for row in stdout.splitlines() if row.startswith("NAMESPACE ")), None)
     assert line, trace
     called = json.loads(line.removeprefix("NAMESPACE "))
-    assert called == {"runs": "fixture/repo:12", "watch": "42", "shout": "HELLO!", "shout_mark": "HI?", "count": 3}, called
+    assert called == {"runs": "fixture/repo:12", "watch": "42", "shout": "HELLO!", "shout_mark": "HI?", "count": 3,
+                      "result": ["TestResult", "37 tests passed", 37, 37]}, called
     print(seen["apropos"])
     print(seen["doc"])
 
