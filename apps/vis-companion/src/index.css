@@ -382,7 +382,7 @@
      rather than one more depth step — and so the leading edge stays the GROUP's, which
      already owns a colour rail there. Opaque, because the touch drawer's own slab has
      to be able to wear it. */
-  --color-standing: color-mix(in oklab, var(--primary) 14%, var(--surface));
+  --color-standing: var(--standing, color-mix(in oklab, var(--primary) 14%, var(--surface)));
   /* Both set surfaces stay opaque when their headers stick over scrolling rows.
      Tinted upper rules distinguish the sets; a shared neutral lower rule closes them. */
   --color-set-groups: var(--set-groups, color-mix(in oklab, var(--primary) 8%, var(--surface)));
@@ -450,6 +450,13 @@
   --project-header: var(--surface);
   --project-header-active: var(--surface);
   --project-header-border: var(--line2);
+}
+
+/* Amber mixed into the dark paper reads as brown. Dark marks the open project, the
+   open session and the chosen machine with a cool blue wash instead. */
+[data-theme='blockether-dark'] {
+  --project-header-active: color-mix(in oklab, var(--code-syntax-number) 12%, var(--surface));
+  --standing: color-mix(in oklab, var(--code-syntax-number) 10%, var(--surface));
 }
 
 /* Stable categorical hues still used by artifact chips (`src/components/ArtifactsSheet.tsx`).

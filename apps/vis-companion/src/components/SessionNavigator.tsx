@@ -760,7 +760,7 @@ export function MachineTab({
         isDown
           ? 'text-err-ink focus-visible:outline-err-ink'
           : isOn
-            ? 'bg-accent/15 font-bold text-white focus-visible:outline-white'
+            ? 'bg-standing font-bold text-white focus-visible:outline-white'
             : 'text-dialog-hint hover:border-accent hover:text-white focus-visible:outline-white',
       )}
       type="button"

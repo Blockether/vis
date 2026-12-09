@@ -2302,11 +2302,11 @@ export function SessionsScreen({
       {/* The switch stays visible even for a fleet of one: it names the machine
           that owns the projects below. A borderless folder icon stands at the trailing
           edge. */}
-      {/* The strip is as tall as the session header (min-h-13), so on a split its rule
-          meets the header's rule beside it. */}
+      {/* The strip is as tall as the session header (min-h-13) and wears its paper, so on a
+          split the two read as one bar. */}
       {showStrip && (
         <div
-          className="relative z-10 flex min-h-13 flex-wrap items-center gap-x-2 gap-y-2 py-2.5 pl-4 pr-2 mouse:pr-2.5"
+          className="relative z-10 flex min-h-13 flex-wrap items-center gap-x-2 gap-y-2 bg-panel-2 py-2.5 pl-4 pr-2 mouse:pr-2.5"
         >
           {machineSwitch}
           <div className="flex shrink-0 items-center gap-2">
