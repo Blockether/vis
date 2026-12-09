@@ -838,8 +838,10 @@ fn user_message_starts_at_the_edge_and_has_no_surface() {
     let source = "Keep this picture and make a note\n\n````vis-image\n[Image #1: saved.png]\n/tmp/saved.png\nimage/png\n3x2\n72B\n````";
     let bubble = Bubble::user("user", source);
     let rows = bubble::layout(&bubble, 60, &Disclosure::default(), false, false);
+    assert_eq!(rows[0].text(), "You");
+    assert!(rows[1].is_padding());
     assert!(
-        rows[1]
+        rows[2]
             .text()
             .starts_with("Keep this picture and make a note")
     );
