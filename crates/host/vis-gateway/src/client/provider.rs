@@ -466,12 +466,30 @@ fn login(endpoint: &Endpoint, id: &str, label: &str) -> io::Result<Output> {
         } else {
             "api_key"
         };
-        if call(
-            "auth/complete",
-            json!({"flow_id":key,(field):value.trim_end()}),
-        )?["status"]
-            == "ok"
-        {
+        let mut body = serde_json::Map::new();
+        body.insert("flow_id".into(), json!(key));
+        body.insert(field.into(), json!(value.trim_end()));
+        // An api-key flow can ask for more inputs, such as an optional AccessKey pair.
+        let fields = flow.get("fields").and_then(Value::as_array);
+        for extra in fields.into_iter().flatten() {
+            let name = extra.get("id").and_then(Value::as_str);
+            let label = extra.get("label").and_then(Value::as_str);
+            let (Some(name), Some(label)) = (name, label) else {
+                continue;
+            };
+            let optional = extra.get("optional").and_then(Value::as_bool) == Some(true);
+            let prompt = if optional {
+                format!("Enter the {label} (optional, Enter skips): ")
+            } else {
+                format!("Enter the {label}: ")
+            };
+            let value = secret_input(&prompt)?;
+            if !value.trim().is_empty() {
+                body.insert(name.into(), json!(value.trim()));
+            }
+        }
+        let answer = call("auth/complete", Value::Object(body))?;
+        if answer.get("status").and_then(Value::as_str) == Some("ok") {
             Ok(())
         } else {
             Err(argument("Provider sign-in failed."))

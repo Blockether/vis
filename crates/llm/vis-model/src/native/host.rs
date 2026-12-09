@@ -80,6 +80,8 @@ pub enum ConfigChange {
     Add(ConfiguredProvider),
     Remove(String),
     Key(String, Option<String>),
+    /// One more secret of a provider entry, such as an Alibaba AccessKey half.
+    Secret(String, &'static str, Option<String>),
     Tags(TagsOwned),
     Reasoning(String, String, Option<String>),
 }

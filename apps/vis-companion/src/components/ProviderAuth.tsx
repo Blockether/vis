@@ -366,6 +366,9 @@ export interface ProviderAuth extends ProviderFleet {
   setRedirectUrl: (value: string) => void;
   apiKey: string;
   setApiKey: (value: string) => void;
+  /** Values of the flow's extra `fields`, by field id. */
+  fieldValues: Record<string, string>;
+  setFieldValue: (id: string, value: string) => void;
   signIn: (provider: RouterProvider) => Promise<void>;
   recheck: (providerId: string) => Promise<void>;
   resetLimits: (providerId: string, accountId: string) => Promise<ProviderResetOutcome>;
@@ -558,7 +561,24 @@ export function useProviderAuth(
   const { setProviders, setErr, setNote, setPending, reload } = fleet;
   const [flow, setFlow] = useState<AuthFlow | null>(null);
   const [redirectUrl, setRedirectUrl] = useState('');
-  const [apiKey, setApiKey] = useState('');
+  const [apiKey, setApiKeyValue] = useState('');
+  const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
+  const fieldValuesRef = useRef(fieldValues);
+  // Clearing the key also clears the extra fields: both belong to one flow.
+  const setApiKey = useCallback((value: string) => {
+    setApiKeyValue(value);
+    if (!value) {
+      fieldValuesRef.current = {};
+      setFieldValues({});
+    }
+  }, []);
+  const setFieldValue = useCallback((id: string, value: string) => {
+    setFieldValues((current) => {
+      const next = { ...current, [id]: value };
+      fieldValuesRef.current = next;
+      return next;
+    });
+  }, []);
   const [presets, setPresets] = useState<ProviderPreset[] | null>(null);
   const watchRef = useRef<AuthWatch | null>(null);
   const startGeneration = useRef(0);
@@ -592,7 +612,12 @@ export function useProviderAuth(
         {
           complete: (input) =>
             started.kind === 'api-key'
-              ? clientRef.current.submitProviderKey(started.provider_id, started.flow_id, input)
+              ? clientRef.current.submitProviderKey(
+                  started.provider_id,
+                  started.flow_id,
+                  input,
+                  filledFields(fieldValuesRef.current),
+                )
               : clientRef.current.completeProviderAuth(started.provider_id, started.flow_id, input),
           poll: async () => {
             const verdict = await clientRef.current.pollProviderAuth(
@@ -912,6 +937,8 @@ export function useProviderAuth(
     setRedirectUrl,
     apiKey,
     setApiKey,
+    fieldValues,
+    setFieldValue,
     signIn,
     recheck,
     resetLimits,
@@ -977,6 +1004,15 @@ function InstructionLine({ line }: { line: string }) {
  * Manual redirect input remains available as a fallback. Only rendered by
  * `ProviderNotice`, INSIDE the card of the provider the flow belongs to.
  */
+/** The extra field values that are not blank, as `auth/complete` takes them. */
+function filledFields(values: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(values)
+      .map(([id, value]) => [id, value.trim()] as const)
+      .filter(([, value]) => value !== ''),
+  );
+}
+
 function ProviderFlowPanel({ auth }: { auth: ProviderAuth }) {
   const [manual, setManual] = useState(false);
   const { flow } = auth;
@@ -1062,6 +1098,29 @@ function ProviderFlowPanel({ auth }: { auth: ProviderAuth }) {
             placeholder="sk-…"
             onChange={(event) => auth.setApiKey(event.target.value)}
           />
+          {flow.fields?.map((field) => (
+            <div key={field.id} className="space-y-2">
+              <label className="block" htmlFor={`provider-field-${field.id}`}>
+                <Text variant="label">
+                  {field.optional ? `${field.label} (optional)` : field.label}
+                </Text>
+              </label>
+              <Input
+                id={`provider-field-${field.id}`}
+                type={field.secret ? 'password' : 'text'}
+                value={auth.fieldValues[field.id] ?? ''}
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                onChange={(event) => auth.setFieldValue(field.id, event.target.value)}
+              />
+            </div>
+          ))}
+          {flow.fields?.length && flow.instructions?.[1] ? (
+            <Text as="p" variant="description" className="break-words">
+              {flow.instructions[1]}
+            </Text>
+          ) : null}
         </div>
       )}
 

@@ -700,6 +700,187 @@ async fn native_routes_validate_with_the_same_fleet_and_credential_state() {
 }
 
 #[tokio::test]
+async fn alibaba_access_key_reads_the_plan_quota_from_the_console() {
+    use std::{
+        collections::BTreeMap,
+        pin::Pin,
+        task::{Context, Poll},
+    };
+    use vis_model::native::native_providers_with_http;
+    use vis_providers::ports::{Abort, ByteStream, HttpPort, HttpRequest, HttpResponse, PortError};
+
+    struct Bytes(Option<Vec<u8>>);
+    impl ByteStream for Bytes {
+        fn poll_chunk(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Option<Result<Vec<u8>, PortError>>> {
+            Poll::Ready(self.0.take().map(Ok))
+        }
+    }
+    struct Close;
+    impl Abort for Close {
+        fn abort(&self) {}
+    }
+    #[derive(Default)]
+    struct Console(RefCell<Vec<HttpRequest>>);
+    impl HttpPort for Console {
+        fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+            let fixture: Value = serde_json::from_str(include_str!(
+                "../../../../contract/fixtures/alibaba-console.json"
+            ))
+            .unwrap();
+            let (status, reply) = if request.url.contains("/generateAccessToken") {
+                (200, json!({"cliAccessToken":"opaque-token"}))
+            } else if request.url.contains("/cli/api.json") {
+                (200, fixture["usage"][0]["reply"].clone())
+            } else {
+                (404, json!({}))
+            };
+            self.0.borrow_mut().push(request);
+            Box::pin(async move {
+                Ok(HttpResponse {
+                    status,
+                    headers: BTreeMap::from([("content-type".into(), "application/json".into())]),
+                    chunks: Box::pin(Bytes(Some(reply.to_string().into_bytes()))),
+                    abort: Box::new(Close),
+                })
+            })
+        }
+    }
+
+    let home = tempfile::tempdir().unwrap();
+    let id = "alibaba-coding-plan";
+    let changes = Rc::new(Changes::default());
+    let http = Rc::new(Console::default());
+    let mut options = NativeOptions::new(home.path().to_owned());
+    options.hooks = changes.clone();
+    let hub = native_providers_with_http(
+        ProviderConfig {
+            providers: vec![ConfiguredProvider {
+                id: id.into(),
+                ..ConfiguredProvider::default()
+            }],
+            suppressed: PRESETS
+                .iter()
+                .filter(|p| p.id != id)
+                .map(|p| p.id.into())
+                .collect(),
+            ..ProviderConfig::default()
+        },
+        options,
+        http.clone(),
+    );
+    let routes = &hub.routes;
+    let start = routes
+        .provider(ProviderOp::AuthStart, Some(id.into()), None, Value::Null)
+        .await
+        .unwrap();
+    assert_schema("gateway", "provider_auth", &start);
+    assert_eq!(start["kind"], "api-key");
+    assert_eq!(start["fields"][1]["id"], "access_key_secret");
+    assert_eq!(start["fields"][1]["secret"], true);
+    let half = routes
+        .provider(
+            ProviderOp::AuthComplete,
+            Some(id.into()),
+            None,
+            json!({"flow_id":start["flow_id"],"input":"sk-test","access_key_id":"LTAI-test"}),
+        )
+        .await;
+    assert!(half.is_err(), "one AccessKey half must be refused");
+    routes
+        .provider(
+            ProviderOp::AuthComplete,
+            Some(id.into()),
+            None,
+            json!({"flow_id":start["flow_id"],"input":"sk-test",
+                   "access_key_id":"LTAI-test","access_key_secret":"secret-value"}),
+        )
+        .await
+        .unwrap();
+    let limits = routes
+        .provider(ProviderOp::Limits, Some(id.into()), None, Value::Null)
+        .await
+        .unwrap();
+    assert_schema("gateway", "provider_limits", &limits);
+    assert_eq!(limits["report"]["status"], "ok");
+    // The shared presentation ranks the rows; their set is the console's.
+    let mut ids: Vec<_> = limits["report"]["dynamic"]["limits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_str().unwrap().to_owned())
+        .collect();
+    ids.sort();
+    assert_eq!(
+        ids,
+        [
+            "alibaba-coding-plan-5h",
+            "alibaba-coding-plan-7d",
+            "alibaba-coding-plan-month"
+        ]
+    );
+    {
+        let seen = http.0.borrow();
+        let token = seen
+            .iter()
+            .position(|r| r.url.contains("/generateAccessToken"))
+            .unwrap();
+        let console = seen
+            .iter()
+            .position(|r| r.url.contains("/cli/api.json"))
+            .unwrap();
+        assert!(token < console);
+        assert!(
+            seen[token]
+                .url
+                .starts_with("https://modelstudio.ap-southeast-1.aliyuncs.com/")
+        );
+        assert!(
+            seen[token].headers["authorization"]
+                .starts_with("ACS3-HMAC-SHA256 Credential=LTAI-test,")
+        );
+        assert!(
+            seen[console]
+                .url
+                .starts_with("https://bailian-singapore-cs.alibabacloud.com/")
+        );
+        assert_eq!(
+            seen[console].headers["authorization"],
+            "Bearer opaque-token"
+        );
+    }
+    let fleet = hub.routing.snapshot(Probe::None).await.unwrap();
+    assert!(!fleet.to_string().contains("secret-value"));
+    routes
+        .provider(ProviderOp::Logout, Some(id.into()), None, Value::Null)
+        .await
+        .unwrap();
+    let saved: Vec<_> = changes
+        .0
+        .borrow()
+        .iter()
+        .filter_map(|change| match change {
+            ConfigChange::Key(_, key) => Some(("api_key", key.is_some())),
+            ConfigChange::Secret(_, field, value) => Some((*field, value.is_some())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        saved,
+        [
+            ("api_key", true),
+            ("access_key_id", true),
+            ("access_key_secret", true),
+            ("api_key", false),
+            ("access_key_id", false),
+            ("access_key_secret", false),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn provider_metadata_keeps_the_registry_and_picker_orders_separate() {
     let home = tempfile::tempdir().unwrap();
     let hub = native_providers(

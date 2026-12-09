@@ -256,10 +256,12 @@ providers:
 
 | Level | Keys |
 | --- | --- |
-| Provider | `compatibility`, `base_url`, `api_key`, `api_key_command`, `responses_path`, `api_style`, `llm_headers`, `extra_body`, `is_stateless`, `is_vision_supported`, `cloud_project` |
+| Provider | `compatibility`, `base_url`, `api_key`, `api_key_command`, `responses_path`, `api_style`, `llm_headers`, `extra_body`, `is_stateless`, `is_vision_supported`, `cloud_project`, `access_key_id`, `access_key_secret` |
 | Model | `context`, `input_limit`, `output_limit`, `is_tools_supported`, `is_reasoning_supported`, `is_vision_supported`, `is_parallel_tool_calls_supported`, `api_style` |
 
 For Gemini Code Assist, `cloud_project` defaults to the account's project from Google.
+`access_key_id` and `access_key_secret` are an optional Alibaba Cloud AccessKey pair for `alibaba-coding-plan` and `alibaba-token-plan`.
+With both set, Vis reads the plan quota from the Model Studio console. Sign-in can save them.
 Omit `api_key` for managed sign-in. Set model limits for context checks and output caps.
 
 | Older key | New key |

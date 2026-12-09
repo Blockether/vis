@@ -1,5 +1,6 @@
 //! Provider quota adapters and the shared presentation boundary.
 use crate::{
+    alibaba_console,
     catalog::cloud_model_enabled,
     codec::ProviderFacts,
     error::{date_ms, duration_ms, epoch_or_iso_ms, iso_ms},
@@ -590,6 +591,54 @@ pub fn key_plan_report(
     let mut report = empty_report(provider, verdict, now);
     report["dynamic"]["note"] = json!(note);
     Some(report)
+}
+
+/// The report of one Alibaba console read. The rows come from
+/// [`alibaba_console::parse_usage`]; a refusal keeps its HTTP status, so
+/// [`settle`] backs off from a throttled console.
+pub fn console_report(provider: &str, answer: alibaba_console::Answer, now: i64) -> Value {
+    use alibaba_console::Answer;
+    let label = crate::presets::preset(provider).map_or(provider, |p| p.label);
+    let (verdict, note, status) = match answer {
+        Answer::Rows(rows, note) => {
+            let dynamic = note.map_or_else(
+                || json!({"limits":rows}),
+                |note| json!({"limits":rows,"note":note}),
+            );
+            return json!({"provider_id":provider,"status":"ok","fetched_at_ms":now,"static":{},"dynamic":dynamic});
+        }
+        Answer::SignedOut => (
+            "unauthenticated",
+            format!("The Alibaba console signed out the {label} AccessKey token."),
+            401,
+        ),
+        Answer::Rejected(status @ (200..=299 | 400 | 401 | 403 | 404)) => (
+            "unauthenticated",
+            format!("Alibaba rejected the {label} AccessKey pair."),
+            status,
+        ),
+        Answer::Rejected(status) => (
+            "error",
+            format!("{label} AccessKey sign-in failed: HTTP {status}."),
+            status,
+        ),
+        Answer::Failed(status, code) => (
+            "error",
+            code.map_or_else(
+                || format!("The Alibaba console quota read failed: HTTP {status}."),
+                |code| format!("The Alibaba console refused the {label} quota read: {code}."),
+            ),
+            status,
+        ),
+    };
+    json!({
+        "provider_id": provider,
+        "status": verdict,
+        "fetched_at_ms": now,
+        "static": {},
+        "dynamic": {"limits": [], "note": note},
+        "error": {"type": "provider/limits-request-failed", "message": note, "data": {"status": status}},
+    })
 }
 
 pub fn parse_usage(

@@ -921,6 +921,16 @@ export interface SignInFlow {
   interval_ms?: number;
   expires_at?: number;
   instructions?: string[];
+  /** More inputs of an `api-key` flow, such as an optional AccessKey pair. */
+  fields?: AuthField[];
+}
+
+/** One more input of an `api-key` flow. `auth/complete` takes it by `id`. */
+export interface AuthField {
+  id: string;
+  label: string;
+  secret: boolean;
+  optional: boolean;
 }
 
 export interface AuthFlow extends SignInFlow {

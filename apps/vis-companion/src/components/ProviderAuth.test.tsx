@@ -73,8 +73,10 @@ const state = (fields: Partial<ProviderAuth>): ProviderAuth =>
     flow: null,
     pending: null,
     apiKey: '',
+    fieldValues: {},
     redirectUrl: '',
     setApiKey: () => {},
+    setFieldValue: () => {},
     setRedirectUrl: () => {},
     finishApiKey: async () => {},
     finishPkce: async () => {},
@@ -148,6 +150,32 @@ describe('ProviderNotice', () => {
     );
     expect(html).toContain('Finish sign-in');
     expect(html).toContain('API key');
+  });
+
+  it('asks for the extra fields of an api-key flow and keeps each value by id', () => {
+    const typed: [string, string][] = [];
+    render(
+      <ProviderNotice
+        auth={state({
+          flow: {
+            ...apiKeyFlow('alibaba-coding-plan'),
+            instructions: ['Enter the API key.', 'Optional: an AccessKey pair reads the quota.'],
+            fields: [
+              { id: 'access_key_id', label: 'AccessKey ID', secret: false, optional: true },
+              { id: 'access_key_secret', label: 'AccessKey Secret', secret: true, optional: true },
+            ],
+          },
+          setFieldValue: (id: string, value: string) => typed.push([id, value]),
+        })}
+        provider={provider('alibaba-coding-plan')}
+      />,
+    );
+    expect(screen.getByLabelText('AccessKey Secret (optional)').getAttribute('type')).toBe('password');
+    expect(screen.getByText('Optional: an AccessKey pair reads the quota.')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('AccessKey ID (optional)'), {
+      target: { value: 'LTAI-test' },
+    });
+    expect(typed).toEqual([['access_key_id', 'LTAI-test']]);
   });
 
   it('says nothing in the other providers while one of them is signing in', () => {

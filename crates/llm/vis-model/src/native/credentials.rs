@@ -634,6 +634,19 @@ impl NativeCredentials {
             ..Resolved::default()
         })
     }
+    /// The Alibaba AccessKey pair of `id`, when both halves are saved.
+    pub(crate) fn access_key(&self, id: &str) -> Option<(String, String)> {
+        let entry = self.entry(id);
+        let field = |key: &str| {
+            entry
+                .options
+                .get(key)
+                .and_then(Value::as_str)
+                .and_then(clean)
+                .map(str::to_owned)
+        };
+        Some((field("access_key_id")?, field("access_key_secret")?))
+    }
     async fn cloud_project(
         &self,
         entry: &ConfiguredProvider,

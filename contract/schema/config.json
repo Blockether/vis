@@ -196,6 +196,14 @@
         "api_key": {
           "type": "string"
         },
+        "access_key_id": {
+          "type": "string",
+          "pattern": ".*\\S.*"
+        },
+        "access_key_secret": {
+          "type": "string",
+          "pattern": ".*\\S.*"
+        },
         "api_key_command": {
           "$ref": "#/$defs/command"
         },

@@ -1,0 +1,262 @@
+{
+  "description": "Alibaba Model Studio console answers, as bailian-cli 2.21.0 reads them. vis-providers/src/alibaba_console.rs parses each case.",
+  "sites": [
+    {
+      "base_url": "https://coding-intl.dashscope.aliyuncs.com/v1",
+      "site": {
+        "region": "ap-southeast-1",
+        "international": true
+      }
+    },
+    {
+      "base_url": "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+      "site": {
+        "region": "ap-southeast-1",
+        "international": true
+      }
+    },
+    {
+      "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "site": {
+        "region": "cn-beijing",
+        "international": false
+      }
+    },
+    {
+      "base_url": "https://coding.dashscope.aliyuncs.com/v1",
+      "site": {
+        "region": "cn-beijing",
+        "international": false
+      }
+    },
+    {
+      "base_url": "https://dashscope.aliyuncs.com.example.com/v1",
+      "site": null
+    },
+    {
+      "base_url": "http://coding-intl.dashscope.aliyuncs.com/v1",
+      "site": null
+    },
+    {
+      "base_url": "https://proxy.example.com/v1",
+      "site": null
+    }
+  ],
+  "tokens": [
+    {
+      "name": "jwt keeps its own expiry, less one minute",
+      "status": 200,
+      "now_ms": 1796811630456,
+      "reply": {
+        "cliAccessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJmaXh0dXJlIiwiZXhwIjoxNzk2ODEzNDMwfQ.c2ln",
+        "RequestId": "fixture"
+      },
+      "expires_at_ms": 1796813370000
+    },
+    {
+      "name": "opaque token lives thirty minutes",
+      "status": 200,
+      "now_ms": 1796811630456,
+      "reply": {
+        "cliAccessToken": "opaque-token"
+      },
+      "expires_at_ms": 1796813430456
+    },
+    {
+      "name": "refused AccessKey",
+      "status": 404,
+      "now_ms": 1796811630456,
+      "reply": {
+        "Code": "InvalidAccessKeyId.NotFound",
+        "Message": "Specified access key is not found."
+      },
+      "expires_at_ms": null
+    }
+  ],
+  "usage": [
+    {
+      "name": "coding plan windows",
+      "provider": "alibaba-coding-plan",
+      "status": 200,
+      "reply": {
+        "code": "200",
+        "successResponse": true,
+        "data": {
+          "success": true,
+          "DataV2": {
+            "data": {
+              "data": {
+                "codingPlanInstanceInfos": [
+                  {
+                    "instanceId": "old",
+                    "status": "EXPIRED",
+                    "codingPlanQuotaInfo": {
+                      "per5HourUsedQuota": 1,
+                      "per5HourTotalQuota": 1
+                    }
+                  },
+                  {
+                    "instanceId": "cp-fixture",
+                    "instanceType": "pro",
+                    "status": "VALID",
+                    "codingPlanQuotaInfo": {
+                      "per5HourUsedQuota": 312,
+                      "per5HourTotalQuota": 1200,
+                      "per5HourQuotaNextRefreshTime": 1796815230000,
+                      "perWeekUsedQuota": 4100,
+                      "perWeekTotalQuota": 9000,
+                      "perWeekQuotaNextRefreshTime": 1797292800000,
+                      "perBillMonthUsedQuota": 8200,
+                      "perBillMonthTotalQuota": 18000,
+                      "perBillMonthQuotaNextRefreshTime": 1798761600000
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "answer": "rows",
+      "note": null,
+      "rows": [
+        {
+          "id": "alibaba-coding-plan-5h",
+          "used": 312.0,
+          "limit": 1200.0,
+          "remaining": 888.0,
+          "unit": "hour",
+          "size": 5,
+          "resets_at_ms": 1796815230000
+        },
+        {
+          "id": "alibaba-coding-plan-7d",
+          "used": 4100.0,
+          "limit": 9000.0,
+          "remaining": 4900.0,
+          "unit": "day",
+          "size": 7,
+          "resets_at_ms": 1797292800000
+        },
+        {
+          "id": "alibaba-coding-plan-month",
+          "used": 8200.0,
+          "limit": 18000.0,
+          "remaining": 9800.0,
+          "unit": "month",
+          "size": 1,
+          "resets_at_ms": 1798761600000
+        }
+      ]
+    },
+    {
+      "name": "coding plan without a subscription",
+      "provider": "alibaba-coding-plan",
+      "status": 200,
+      "reply": {
+        "data": {
+          "success": true,
+          "DataV2": {
+            "data": {
+              "data": {
+                "codingPlanInstanceInfos": []
+              }
+            }
+          }
+        }
+      },
+      "answer": "rows",
+      "note": "No active Alibaba Coding Plan subscription found.",
+      "rows": []
+    },
+    {
+      "name": "token plan percentages",
+      "provider": "alibaba-token-plan",
+      "status": 200,
+      "reply": {
+        "data": {
+          "success": true,
+          "DataV2": {
+            "data": {
+              "data": {
+                "per1MonthPercentage": 0.4,
+                "per1MonthResetTime": 1798761600000,
+                "per5HourPercentage": 0.255,
+                "per5HourResetTime": 1796815230000,
+                "per1WeekPercentage": 0.1,
+                "per1WeekResetTime": 1797292800000,
+                "hasQuotaData": true
+              }
+            }
+          }
+        }
+      },
+      "answer": "rows",
+      "note": null,
+      "rows": [
+        {
+          "id": "alibaba-token-plan-5h",
+          "used": 25.5,
+          "limit": 100.0,
+          "remaining": 74.5,
+          "unit": "hour",
+          "size": 5,
+          "resets_at_ms": 1796815230000
+        },
+        {
+          "id": "alibaba-token-plan-7d",
+          "used": 10.0,
+          "limit": 100.0,
+          "remaining": 90.0,
+          "unit": "day",
+          "size": 7,
+          "resets_at_ms": 1797292800000
+        },
+        {
+          "id": "alibaba-token-plan-month",
+          "used": 40.0,
+          "limit": 100.0,
+          "remaining": 60.0,
+          "unit": "month",
+          "size": 1,
+          "resets_at_ms": 1798761600000
+        }
+      ]
+    },
+    {
+      "name": "expired console token",
+      "provider": "alibaba-coding-plan",
+      "status": 200,
+      "reply": {
+        "code": "ConsoleNeedLogin",
+        "data": {
+          "success": false,
+          "errorCode": "ConsoleNotLogined",
+          "errorMsg": "not login"
+        }
+      },
+      "answer": "signed-out"
+    },
+    {
+      "name": "other console refusal",
+      "provider": "alibaba-token-plan",
+      "status": 200,
+      "reply": {
+        "data": {
+          "success": false,
+          "errorCode": "Throttling.User"
+        }
+      },
+      "answer": "failed",
+      "code": "Throttling.User"
+    },
+    {
+      "name": "throttled gateway",
+      "provider": "alibaba-token-plan",
+      "status": 429,
+      "reply": {},
+      "answer": "failed",
+      "code": null
+    }
+  ]
+}

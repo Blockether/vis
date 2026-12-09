@@ -3866,11 +3866,12 @@ export class GatewayClient {
     providerId: string,
     flowId: string,
     apiKey: string,
+    fields: Record<string, string> = {},
   ): Promise<AuthVerdict> {
     const verdict = await this.request<AuthVerdict>(
       'POST',
       `/v1/providers/${encodeURIComponent(providerId)}/auth/complete`,
-      { flow_id: flowId, api_key: apiKey },
+      { ...fields, flow_id: flowId, api_key: apiKey },
     );
     this.invalidateRouter();
     return verdict;

@@ -182,7 +182,7 @@ fn numeric(value: &Value) -> Option<i64> {
         .or_else(|| value.as_f64().filter(|v| v.is_finite()).map(|v| v as i64))
 }
 
-fn encoded(input: &str) -> String {
+pub(crate) fn encoded(input: &str) -> String {
     let mut result = String::new();
     for &byte in input.as_bytes() {
         match byte {
@@ -197,7 +197,7 @@ fn encoded(input: &str) -> String {
     result
 }
 
-fn form(fields: &[(&str, &str)]) -> String {
+pub(crate) fn form(fields: &[(&str, &str)]) -> String {
     fields
         .iter()
         .map(|(k, v)| format!("{}={}", encoded(k), encoded(v)))

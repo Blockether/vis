@@ -35,6 +35,66 @@ fn flow_error() -> ApiError {
         "Unknown or completed authorization flow.",
     )
 }
+/// The optional AccessKey pair that reads an Alibaba plan quota from the console.
+const ACCESS_KEY: [&str; 2] = ["access_key_id", "access_key_secret"];
+
+fn access_key_provider(id: &str) -> bool {
+    matches!(id, "alibaba-coding-plan" | "alibaba-token-plan")
+}
+
+/// Add the api-key prompt to a flow: its instructions, and for Alibaba the
+/// optional AccessKey fields.
+fn api_key_prompt(id: &str, result: &mut Value) {
+    let Some(map) = result.as_object_mut() else {
+        return;
+    };
+    if !access_key_provider(id) {
+        map.insert(
+            "instructions".into(),
+            json!(["Enter the API key for this provider."]),
+        );
+        return;
+    }
+    map.insert(
+        "instructions".into(),
+        json!([
+            "Enter the API key for this provider.",
+            "Optional: an Alibaba Cloud AccessKey pair lets Vis read the plan quota from the Model Studio console."
+        ]),
+    );
+    map.insert(
+        "fields".into(),
+        json!([
+            {"id":"access_key_id","label":"AccessKey ID","secret":false,"optional":true},
+            {"id":"access_key_secret","label":"AccessKey Secret","secret":true,"optional":true}
+        ]),
+    );
+}
+
+/// The AccessKey pair of an API key completion. Both halves or neither.
+fn access_key_input(owner: &str, input: &Value) -> Result<Option<[String; 2]>, ApiError> {
+    let [id, secret] = ACCESS_KEY.map(|field| text(&input[field]));
+    let invalid = || {
+        sdk_error(
+            "invalid-input",
+            "Enter both the AccessKey ID and the AccessKey Secret, or neither.",
+        )
+    };
+    match (id, secret) {
+        (None, None) => Ok(None),
+        (Some(id), Some(secret)) if access_key_provider(owner) => {
+            if [id, secret]
+                .iter()
+                .any(|s| s.len() > 256 || s.contains(char::is_whitespace))
+            {
+                return Err(invalid());
+            }
+            Ok(Some([id.into(), secret.into()]))
+        }
+        _ => Err(invalid()),
+    }
+}
+
 const AUTH_FAILURE: &str = "Could not authorize the provider. Try signing in again.";
 
 fn failed() -> ApiError {
@@ -163,7 +223,7 @@ impl Routes {
             }
         } else {
             result["kind"] = json!("api-key");
-            result["instructions"] = json!(["Enter the API key for this provider."]);
+            api_key_prompt(id, &mut result);
             Kind::ApiKey
         };
         let end = self
@@ -217,6 +277,42 @@ impl Routes {
         }
         Ok(saved)
     }
+    /// Save or clear the AccessKey pair of `id`. Clearing a missing pair writes nothing.
+    async fn save_access_key(&self, id: &str, pair: Option<[String; 2]>) -> Result<(), ApiError> {
+        let mut config = self.current();
+        let saved = config.providers.iter().any(|p| {
+            p.id == id
+                && ACCESS_KEY
+                    .iter()
+                    .any(|field| p.options.contains_key(*field))
+        });
+        if pair.is_none() && !saved {
+            return Ok(());
+        }
+        let values = pair.map_or([None, None], |pair| pair.map(Some));
+        for (field, value) in ACCESS_KEY.into_iter().zip(values.clone()) {
+            self.hooks
+                .change(ConfigChange::Secret(id.into(), field, value))
+                .await?;
+        }
+        if !config.providers.iter().any(|p| p.id == id) {
+            config.providers.push(ConfiguredProvider {
+                id: id.into(),
+                ..ConfiguredProvider::default()
+            });
+        }
+        if let Some(entry) = config.providers.iter_mut().find(|p| p.id == id) {
+            for (field, value) in ACCESS_KEY.into_iter().zip(values) {
+                match value {
+                    Some(value) => entry.options.insert(field.into(), json!(value)),
+                    None => entry.options.remove(field),
+                };
+            }
+        }
+        self.configure(config);
+        self.flush(id);
+        Ok(())
+    }
     pub(super) async fn complete_manual(&self, input: &Value) -> Result<Value, ApiError> {
         let result = self.complete(input).await?;
         if let Some(id) = text(&input["flow_id"])
@@ -242,7 +338,11 @@ impl Routes {
         }
         match &kind {
             Kind::ApiKey => {
+                let pair = access_key_input(&owner, input)?;
                 self.save_key(&owner, Some(value.into())).await?;
+                if pair.is_some() {
+                    self.save_access_key(&owner, pair).await?;
+                }
             }
             Kind::Pkce(a, challenge) => {
                 let expected = challenge.redirect_uri(*a).map_err(|_| failed())?;
@@ -377,7 +477,9 @@ impl Routes {
                 .map_err(|_| upstream("logout-failed", "Could not remove the provider sign-in."))?;
             true
         } else {
-            self.save_key(id, None).await?
+            let cleared = self.save_key(id, None).await?;
+            self.save_access_key(id, None).await?;
+            cleared
         };
         self.configure(self.current());
         self.flush(id);

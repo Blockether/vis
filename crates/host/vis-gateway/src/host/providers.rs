@@ -473,6 +473,7 @@ fn update(state: &mut Value, raw: &Value, change: ConfigChange) {
             }
         }
         ConfigChange::Key(id, key) => set_provider(&mut providers, &id, "api_key", key),
+        ConfigChange::Secret(id, field, value) => set_provider(&mut providers, &id, field, value),
         ConfigChange::Reasoning(id, field, value) => {
             let field = if field == "reasoning-level" {
                 "reasoning_level"
@@ -657,6 +658,36 @@ mod tests {
             }),
         );
         assert_eq!(state[REMOVED], json!([]));
+    }
+
+    #[test]
+    fn an_access_key_pair_is_saved_next_to_the_api_key_and_cleared() {
+        let id = "alibaba-coding-plan";
+        let mut state = json!({});
+        for change in [
+            ConfigChange::Key(id.into(), Some("sk-test".into())),
+            ConfigChange::Secret(id.into(), "access_key_id", Some("LTAI-test".into())),
+            ConfigChange::Secret(id.into(), "access_key_secret", Some("secret".into())),
+        ] {
+            let raw = state.clone();
+            update(&mut state, &raw, change);
+        }
+        assert_eq!(
+            state["providers"],
+            json!([{"id":id,"api_key":"sk-test","access_key_id":"LTAI-test","access_key_secret":"secret"}])
+        );
+        assert!(vis_config::validate(&state).is_ok());
+        let read = vis_config::ProviderConfig::read(&state);
+        assert_eq!(read.providers[0].options["access_key_secret"], "secret");
+        for field in ["access_key_id", "access_key_secret"] {
+            let raw = state.clone();
+            update(
+                &mut state,
+                &raw,
+                ConfigChange::Secret(id.into(), field, None),
+            );
+        }
+        assert_eq!(state["providers"], json!([{"id":id,"api_key":"sk-test"}]));
     }
 
     #[test]

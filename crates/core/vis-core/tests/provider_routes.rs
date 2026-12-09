@@ -237,6 +237,12 @@ fn fleet_routes_dispatch_and_write_contract_values() {
             json!({"role":" FALLBACK "}),
             "router_patch",
         ),
+        (
+            "POST",
+            "/v1/providers/p/auth/complete",
+            json!({"flow_id":"f","api_key":"sample","access_key_id":"id","access_key_secret":"secret"}),
+            "provider_auth",
+        ),
     ] {
         success(&g, request(method, path, body), schema);
     }
@@ -257,6 +263,13 @@ fn fleet_routes_dispatch_and_write_contract_values() {
     );
     assert_eq!(calls[9], (ProviderOp::Models, json!({"show_all":true})));
     assert_eq!(calls[13].1["role"], "fallback");
+    assert_eq!(
+        calls[14],
+        (
+            ProviderOp::AuthComplete,
+            json!({"flow_id":"f","input":"sample","access_key_id":"id","access_key_secret":"secret"})
+        )
+    );
 }
 
 #[test]

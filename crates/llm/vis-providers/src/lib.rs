@@ -1,4 +1,5 @@
 //! Pure model provider protocols. The host supplies I/O.
+pub mod alibaba_console;
 pub mod auth;
 pub mod canonical;
 pub mod catalog;
