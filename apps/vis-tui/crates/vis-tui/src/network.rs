@@ -114,6 +114,10 @@ pub enum Feature {
         revision: Option<u64>,
         query: Option<String>,
     },
+    ExportActivities {
+        sid: String,
+        parts: Vec<crate::transcript::ActivityCopyPart>,
+    },
     ExportActivity {
         sid: String,
         id: String,
@@ -549,6 +553,34 @@ impl Feature {
             Self::CancelTask { sid, id } => {
                 let reply = client.state_cancel_task(&sid, &id).await.map_err(error);
                 FeatureReply::TaskStopped { sid, id, reply }
+            }
+            Self::ExportActivities { sid, parts } => {
+                use crate::transcript::ActivityCopyPart;
+                use vis_tui_wire::ActivityExport;
+                let mut texts = Vec::new();
+                let mut failure = None;
+                for part in parts {
+                    match part {
+                        ActivityCopyPart::Inline(text) => texts.push(text),
+                        ActivityCopyPart::History { id, revision } => {
+                            match client.state_activity_export(&sid, &id, revision).await {
+                                Ok(ActivityExport::Complete(text)) => texts.push(text),
+                                _ => {
+                                    failure = Some("Could not copy every Activity history — press copy again to retry".into());
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                FeatureReply::ActivityExport(match failure {
+                    Some(error) => Err(error),
+                    None => Ok(texts
+                        .into_iter()
+                        .filter(|s| !s.trim().is_empty())
+                        .collect::<Vec<_>>()
+                        .join("\n\n")),
+                })
             }
             Self::ExportActivity { sid, id, revision } => {
                 use vis_tui_wire::ActivityExport;
@@ -1527,5 +1559,76 @@ mod launch_tests {
         ];
         assert_eq!(recent_session(&rows), Some("historical"));
         assert_eq!(recent_session(&rows[..1]), None);
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn joined_activity_copy_exports_every_source_or_copies_nothing() {
+    use crate::transcript::ActivityCopyPart;
+    use tiny_http::{Response, Server};
+    use vis_tui_wire::model::{MIN_CLIENT_PROTOCOL, MIN_GATEWAY_PROTOCOL, PROTOCOL};
+    for changed in [false, true] {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let target = vis_tui_wire::Target::resolve(
+            Some(&server.server_addr().to_string()),
+            None,
+            None,
+            std::path::PathBuf::new(),
+        )
+        .unwrap();
+        let task = std::thread::spawn(move || {
+            let fixture: Value = serde_json::from_str(include_str!(
+                "../../../../../contract/fixtures/gateway-answers.json"
+            ))
+            .unwrap();
+            let replies = [
+                ("/healthz", 200, json!({"status":"ok","id":"test","protocol":{
+                    "protocol":PROTOCOL,"min_client":MIN_CLIENT_PROTOCOL,"min_gateway":MIN_GATEWAY_PROTOCOL,"version":null,"build":null
+                }}).to_string()),
+                ("/v1/clients",200,fixture["answers"]["POST /v1/clients"].to_string()),
+                ("/v1/sessions/s/activity/a/export?revision=1",200,"first history".into()),
+                ("/v1/sessions/s/activity/b/export?revision=2",if changed {409} else {200},"second history".into()),
+            ];
+            for (url, status, body) in replies {
+                let request = server
+                    .recv_timeout(std::time::Duration::from_secs(8))
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(request.url(), url);
+                request
+                    .respond(Response::from_string(body).with_status_code(status))
+                    .unwrap();
+            }
+        });
+        let client = Client::connect(target, "dev").await.unwrap();
+        let result = Feature::ExportActivities {
+            sid: "s".into(),
+            parts: vec![
+                ActivityCopyPart::History {
+                    id: "a".into(),
+                    revision: Some(1),
+                },
+                ActivityCopyPart::Inline("inline evidence".into()),
+                ActivityCopyPart::History {
+                    id: "b".into(),
+                    revision: Some(2),
+                },
+            ],
+        }
+        .run(&client, &Launch::default())
+        .await;
+        let FeatureReply::ActivityExport(result) = result else {
+            panic!("wrong reply")
+        };
+        if changed {
+            assert!(result.is_err());
+        } else {
+            assert_eq!(
+                result.unwrap(),
+                "first history\n\ninline evidence\n\nsecond history"
+            );
+        }
+        task.join().unwrap();
     }
 }

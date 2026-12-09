@@ -864,6 +864,12 @@ impl Runtime {
                 action: SessionMsg::ReadOlder,
             }),
             TranscriptEffect::Copy(text) => input.copy = Some(text),
+            TranscriptEffect::ExportActivities(parts) => {
+                input.requests.push(Feature::ExportActivities {
+                    sid: sid.into(),
+                    parts,
+                });
+            }
             TranscriptEffect::ExportActivity { id, revision } => {
                 input.requests.push(Feature::ExportActivity {
                     sid: sid.into(),

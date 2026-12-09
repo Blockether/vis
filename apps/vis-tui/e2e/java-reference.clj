@@ -28,4 +28,17 @@
               frame (first (:frames (grid/capture! {:cols 130 :rows 14
                         :paint! #(#'composer/paint! (:g %) case 130)} opts)))]]
   (grid/write-grid! (io/file out (str name ".json")) frame))
+(doseq [t ["vis-light" "vis-dark"] state [:digest :open]
+        :let [forms (mapv (fn [n] {:code (str "run_" n "()") :stdout (str "output " n)
+                                  :duration-ms 10 :success? true
+                                  :activity {:state "succeeded"
+                                             :rows [{:id "same" :sequence 0 :state "succeeded"
+                                                     :operation "custom" :fallback {:headline (str "operation " n)}}]}}) [1 2])
+              case {:id "joined" :role :assistant :text ""
+                    :iterations [{:forms forms}] :open (= state :open) :digest-open (= state :digest)}
+              _ (theme/apply-theme! t)
+              name (str "joined-" t "-" (name state))
+              opts {:id name :theme t :source {:renderer "Java/Clojure b300b622" :input "joined"}
+                    :palette (#'gallery/palette (theme/apply-theme! t))}]]
+  (grid/write-grid! (io/file out (str name ".json")) (#'transcript/paint case 96 opts)))
 (shutdown-agents)

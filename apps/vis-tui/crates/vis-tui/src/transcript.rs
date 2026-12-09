@@ -6,6 +6,7 @@ mod activity_pages;
 mod artifact;
 mod bubble;
 mod document;
+mod execution;
 mod find;
 mod images;
 use crate::media::native::InlineImage;
@@ -293,12 +294,19 @@ pub enum TranscriptMsg {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ActivityCopyPart {
+    Inline(String),
+    History { id: String, revision: Option<u64> },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
     OpenSession(String),
     ReadBefore {
         first: String,
     },
     Copy(String),
+    ExportActivities(Vec<ActivityCopyPart>),
     ExportActivity {
         id: String,
         revision: Option<u64>,
@@ -744,23 +752,68 @@ impl TranscriptState {
         let (bubble, iteration) = position.rsplit_once(':')?;
         let ordinal = |s: &str| s.parse::<usize>().ok()?.checked_sub(1);
         let entry = self.messages.iter().find(|msg| msg.id == bubble)?;
-        let step = entry.iterations.get(ordinal(iteration)?)?;
-        let form = list(step, "forms").get(ordinal(form)?)?;
-        let activity = &form["activity"];
-        let history = &activity["history"];
+        let index = ordinal(iteration)?;
+        let form_index = ordinal(form)?;
+        let step = entry.iterations.get(index)?;
+        let head = bubble::run_head(step, index);
+        let run: Vec<_> = entry
+            .iterations
+            .iter()
+            .enumerate()
+            .filter(|(i, s)| bubble::run_head(s, *i) == head)
+            .collect();
+        let groups = execution::groups(&run);
+        let group = groups
+            .iter()
+            .find(|g| g.step == index && g.form == form_index)?;
+        let activity = &group.value["activity"];
+        let sources = activity["sources"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_else(|| std::slice::from_ref(activity));
+        let parts: Vec<_> = sources
+            .iter()
+            .filter(|a| !a.is_null())
+            .map(|a| {
+                let history = &a["history"];
+                if let Some(id) = history["id"].as_str().filter(|id| !id.is_empty()) {
+                    ActivityCopyPart::History {
+                        id: id.into(),
+                        revision: history["revision"].as_u64(),
+                    }
+                } else {
+                    ActivityCopyPart::Inline(clean_copied_text(&activity_copy::copy_text(list(
+                        a, "rows",
+                    ))))
+                }
+            })
+            .collect();
         Some(
-            if let Some(id) = history["id"].as_str().filter(|id| !id.is_empty()) {
+            if parts
+                .iter()
+                .all(|p| matches!(p, ActivityCopyPart::Inline(_)))
+            {
+                Effect::Copy(
+                    parts
+                        .iter()
+                        .filter_map(|p| match p {
+                            ActivityCopyPart::Inline(s) => Some(s.as_str()),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n\n"),
+                )
+            } else if let [ActivityCopyPart::History { id, revision }] = parts.as_slice() {
                 Effect::ExportActivity {
-                    id: id.into(),
-                    revision: history["revision"].as_u64(),
+                    id: id.clone(),
+                    revision: *revision,
                 }
             } else {
-                Effect::Copy(clean_copied_text(&activity_copy::copy_text(list(
-                    activity, "rows",
-                ))))
+                Effect::ExportActivities(parts)
             },
         )
     }
+
     fn find_move(&mut self, action: FindAction) {
         match action {
             FindAction::Close => self.find = Find::default(),

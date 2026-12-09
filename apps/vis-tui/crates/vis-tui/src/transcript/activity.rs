@@ -186,14 +186,9 @@ fn groups(rows: &[Value]) -> Vec<Value> {
         .collect();
         if nested.len() > 1 {
             for (i, r) in nested.iter_mut().enumerate() {
-                if !is_bash(r) && !headline(r).is_empty() {
-                    // A row without a presentation keeps it so: its object stays shown.
-                    let slot = if r["presentation"].is_null() {
-                        "fallback"
-                    } else {
-                        "presentation"
-                    };
-                    r[slot]["headline"] = Value::String(format!("{}: {}", i + 1, headline(r)));
+                if !is_bash(r) && nonblank(text(&r["presentation"], "headline")).is_some() {
+                    r["presentation"]["headline"] =
+                        Value::String(format!("{}: {}", i + 1, headline(r)));
                 }
             }
         }
@@ -861,9 +856,11 @@ pub(super) fn band(
     node: &str,
 ) {
     let receipts = list(activity, "rows");
-    let history = &activity["history"];
-    let searched = activity["query"].as_str().is_some_and(|q| !q.is_empty());
-    if receipts.is_empty() && history.is_null() {
+    let sources = activity["sources"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_else(|| std::slice::from_ref(activity));
+    if receipts.is_empty() && sources.iter().all(|a| a["history"].is_null()) {
         return;
     }
     let node_id = format!("{node}:#band");
@@ -872,7 +869,15 @@ pub(super) fn band(
     let mut head = Row::band(cols, CODE);
     let prefix = if open { "ACTIVITY ▾" } else { "ACTIVITY ▸" };
     let shown = receipts.iter().map(leaf_count).sum::<usize>();
-    let retained = history["total"].as_u64().unwrap_or_default() as usize;
+    let retained = sources
+        .iter()
+        .map(|a| {
+            a["history"]["total"]
+                .as_u64()
+                .unwrap_or_else(|| list(a, "rows").iter().map(leaf_count).sum::<usize>() as u64)
+                as usize
+        })
+        .sum::<usize>();
     let mut tail = if shown < retained {
         format!("{shown} of {retained} operations")
     } else {
@@ -899,7 +904,6 @@ pub(super) fn band(
     rows.push(head);
     if open {
         rows.push(Row::band(cols, CODE));
-        let activity_value = activity;
         let mut activity = Activity {
             rows,
             cols,
@@ -916,87 +920,94 @@ pub(super) fn band(
                 activity.rows.push(Row::band(cols, CODE));
             }
         }
-        let id = || text(history, "id").to_owned();
-        let next = history["next_after"].as_u64();
-        let after = history["after"].as_u64().unwrap_or_default();
-        let mut page_rule = |label: &str, target| {
-            let mut row = Row::band(cols, CODE);
-            let rule = rule(label, cols.saturating_sub(7));
-            let hint = ink(CODE, "dialog-hint");
-            if let Some((before, after)) = rule.split_once(label) {
-                let col = row.push(2, before, CODE);
-                let col = row.push(col, label, hint);
-                row.push(col, after, CODE);
-            } else {
-                row.push(2, rule, hint);
-            }
-            if let Some(target) = target {
-                row.hit(2, cols.saturating_sub(2), target);
-            }
-            rows.push(row);
-        };
-        if let Some(status) = activity_value["read_status"].as_str() {
-            page_rule(
-                if status == "search" {
-                    "searching every operation"
+        for activity_value in sources {
+            let history = &activity_value["history"];
+            let retained = history["total"].as_u64().unwrap_or_default() as usize;
+            let searched = activity_value["query"]
+                .as_str()
+                .is_some_and(|q| !q.is_empty());
+            let id = || text(history, "id").to_owned();
+            let next = history["next_after"].as_u64();
+            let after = history["after"].as_u64().unwrap_or_default();
+            let mut page_rule = |label: &str, target| {
+                let mut row = Row::band(cols, CODE);
+                let rule = rule(label, cols.saturating_sub(7));
+                let hint = ink(CODE, "dialog-hint");
+                if let Some((before, after)) = rule.split_once(label) {
+                    let col = row.push(2, before, CODE);
+                    let col = row.push(col, label, hint);
+                    row.push(col, after, CODE);
                 } else {
-                    "loading more operations"
-                },
-                None,
-            );
-            rows.push(Row::band(cols, CODE));
-            return;
-        }
-        if let Some(after) = activity_value["read_failure"].as_u64() {
-            page_rule(
-                "could not load · show again",
-                Some(Target::ActivityPage {
-                    id: id(),
-                    after,
-                    revision: history["revision"].as_u64(),
-                }),
-            );
-            rows.push(Row::band(cols, CODE));
-            return;
-        }
-        if let Some(next) = next {
-            let count = retained.saturating_sub(next as usize);
-            let noun = if count == 1 {
-                "operation"
-            } else {
-                "operations"
+                    row.push(2, rule, hint);
+                }
+                if let Some(target) = target {
+                    row.hit(2, cols.saturating_sub(2), target);
+                }
+                rows.push(row);
             };
-            let label = if searched {
-                "show more matching operations".into()
-            } else {
-                format!("show {count} more {noun}")
-            };
-            page_rule(
-                &label,
-                Some(Target::ActivityPage {
-                    id: id(),
-                    after: next,
-                    revision: history["revision"].as_u64(),
-                }),
-            );
-        }
-        if after > 0 {
-            page_rule(
-                "show the earliest operations again",
-                Some(Target::ActivityPage {
-                    id: id(),
-                    after: 0,
-                    revision: None,
-                }),
-            );
-        }
-        if searched {
-            page_rule(
-                "clear search · show every operation",
-                Some(Target::ClearActivitySearch(id())),
-            );
-        } else if next.is_some() || after > 0 {
-            page_rule("search every operation", Some(Target::ActivitySearch(id())));
+            if let Some(status) = activity_value["read_status"].as_str() {
+                page_rule(
+                    if status == "search" {
+                        "searching every operation"
+                    } else {
+                        "loading more operations"
+                    },
+                    None,
+                );
+                rows.push(Row::band(cols, CODE));
+                continue;
+            }
+            if let Some(after) = activity_value["read_failure"].as_u64() {
+                page_rule(
+                    "could not load · show again",
+                    Some(Target::ActivityPage {
+                        id: id(),
+                        after,
+                        revision: history["revision"].as_u64(),
+                    }),
+                );
+                rows.push(Row::band(cols, CODE));
+                continue;
+            }
+            if let Some(next) = next {
+                let count = retained.saturating_sub(next as usize);
+                let noun = if count == 1 {
+                    "operation"
+                } else {
+                    "operations"
+                };
+                let label = if searched {
+                    "show more matching operations".into()
+                } else {
+                    format!("show {count} more {noun}")
+                };
+                page_rule(
+                    &label,
+                    Some(Target::ActivityPage {
+                        id: id(),
+                        after: next,
+                        revision: history["revision"].as_u64(),
+                    }),
+                );
+            }
+            if after > 0 {
+                page_rule(
+                    "show the earliest operations again",
+                    Some(Target::ActivityPage {
+                        id: id(),
+                        after: 0,
+                        revision: None,
+                    }),
+                );
+            }
+            if searched {
+                page_rule(
+                    "clear search · show every operation",
+                    Some(Target::ClearActivitySearch(id())),
+                );
+            } else if next.is_some() || after > 0 {
+                page_rule("search every operation", Some(Target::ActivitySearch(id())));
+            }
         }
     }
     rows.push(Row::band(cols, CODE));

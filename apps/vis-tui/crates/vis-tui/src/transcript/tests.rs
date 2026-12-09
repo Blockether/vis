@@ -920,7 +920,7 @@ fn steps_between_two_notes_share_one_digest() {
         .join("\n");
     let (first, second) = open.split_once("Second note.").unwrap();
     assert!(first.contains("Inspect the second path."));
-    assert_eq!(first.matches("CODE").count(), 4);
+    assert_eq!(first.matches("CODE").count(), 1);
     assert_eq!(second.matches("CODE").count(), 0);
 }
 
@@ -1248,4 +1248,184 @@ fn thinking_fold_is_independent_and_preserves_heading_breaks() {
             .iter()
             .any(|r| r.text().contains("Finish the work"))
     );
+}
+
+// A bash receipt used to disable joining for the entire execution run.
+#[test]
+fn execution_with_activity_has_one_code_result_and_activity_band() {
+    let mut bubble = Bubble::assistant("joined", "");
+    let step = |n: u64| {
+        json!({"run":{"head":1,"kind":"steps"}, "forms":[{
+            "code":format!("run_{n}()"), "stdout":format!("output {n}"), "duration_ms":10,
+            "activity":{"rows":[{"id":"same", "sequence":0, "state":"succeeded",
+                "operation":"custom", "fallback":{"headline":format!("operation {n}")},
+                "children":[{"id":"child", "state":"succeeded", "operation":"custom",
+                    "fallback":{"headline":format!("child {n}")}}]}],
+                "history":{"id":format!("history-{n}"), "total":10,"next_after":1,"revision":n}}
+        }]})
+    };
+    bubble.iterations = vec![step(1), step(2)];
+    let original = bubble.iterations.clone();
+    let mut folds = Disclosure::default();
+    folds.set_all(true);
+    for cols in [36, 96, 160] {
+        let rows = bubble::layout(&bubble, cols, &folds, false, false);
+        let lines: Vec<_> = rows.iter().map(Row::text).collect();
+        for label in ["CODE", "RESULT", "ACTIVITY"] {
+            assert_eq!(
+                lines
+                    .iter()
+                    .filter(|s| s.trim_start().starts_with(label))
+                    .count(),
+                1,
+                "{label}: {lines:#?}"
+            );
+        }
+        for text in [
+            "run_1()",
+            "run_2()",
+            "output 1",
+            "output 2",
+            "operation 1",
+            "operation 2",
+        ] {
+            assert!(lines.iter().any(|s| s.contains(text)), "{text}: {lines:#?}");
+        }
+        for n in [1, 2] {
+            assert!(rows.iter().flat_map(|r| &r.hits).any(|h| h.2
+                == Target::ActivityPage {
+                    id: format!("history-{n}"),
+                    after: 1,
+                    revision: Some(n)
+                }));
+        }
+    }
+    let run: Vec<_> = bubble.iterations.iter().enumerate().collect();
+    let groups = execution::groups(&run);
+    let receipts = model::list(&groups[0].value["activity"], "rows");
+    assert_ne!(receipts[0]["id"], receipts[1]["id"]);
+    assert_ne!(
+        receipts[0]["children"][0]["id"],
+        receipts[1]["children"][0]["id"]
+    );
+    let mut state = TranscriptState::default();
+    update(
+        &mut state,
+        TranscriptMsg::Replace {
+            bubbles: vec![bubble.clone()],
+            has_older: false,
+        },
+    );
+    assert_eq!(
+        state.activity_copy("joined:1:1"),
+        Some(Effect::ExportActivities(vec![
+            ActivityCopyPart::History {
+                id: "history-1".into(),
+                revision: Some(1)
+            },
+            ActivityCopyPart::History {
+                id: "history-2".into(),
+                revision: Some(2)
+            },
+        ]))
+    );
+    assert_eq!(bubble.iterations, original);
+}
+
+#[test]
+fn execution_groups_keep_comments_errors_and_inline_copy() {
+    let mut bubble = Bubble::assistant("comments", "");
+    bubble.iterations = vec![json!({"forms":[
+        {"code":"first()", "stdout":"one", "error":{"message":"first failed"}},
+        {"code":"second()", "stdout":"two", "error":{"message":"second failed"}},
+        {"code":"third()", "comment":"New explanation.", "activity":{"rows":[
+            {"id":"a", "operation":"custom", "summary":"third operation", "fallback":{"headline":"third operation"}}]}},
+        {"code":"fourth()", "activity":{"rows":[
+            {"id":"a", "operation":"custom", "summary":"fourth operation", "fallback":{"headline":"fourth operation"}}]}}
+    ]})];
+    let mut folds = Disclosure::default();
+    folds.set_all(true);
+    let lines = bubble::layout(&bubble, 96, &folds, false, false)
+        .iter()
+        .map(Row::text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(lines.matches("CODE ▾").count(), 2);
+    for text in [
+        "first failed",
+        "second failed",
+        "New explanation.",
+        "one",
+        "two",
+    ] {
+        assert!(lines.contains(text), "{text}: {lines}");
+    }
+    let mut state = TranscriptState::default();
+    update(
+        &mut state,
+        TranscriptMsg::Replace {
+            bubbles: vec![bubble],
+            has_older: false,
+        },
+    );
+    let Some(Effect::Copy(copy)) = state.activity_copy("comments:1:3") else {
+        panic!("missing group copy")
+    };
+    assert!(
+        copy.contains("third operation") && copy.contains("fourth operation"),
+        "{copy}"
+    );
+}
+
+#[test]
+fn java_joined_execution_reference_frames() {
+    for theme in ["vis-light", "vis-dark"] {
+        for state in ["digest", "open"] {
+            let mut bubble = Bubble::assistant("joined", "");
+            bubble.iterations = vec![json!({"forms": (1..=2).map(|n| json!({
+                "code":format!("run_{n}()"), "stdout":format!("output {n}"),
+                "duration_ms":10, "is_success":true,
+                "activity":{"state":"succeeded","rows":[{"id":"same","sequence":0,
+                    "state":"succeeded","operation":"custom","fallback":{"headline":format!("operation {n}")}}]}
+            })).collect::<Vec<_>>()})];
+            let mut folds = Disclosure::default();
+            if state == "open" {
+                folds.set_all(true);
+            } else {
+                folds.set("joined:1:digest", true);
+            }
+            let area = Rect::new(0, 0, 100, 35);
+            let mut buf = Buffer::empty(area);
+            let mut painter = Painter::new(area, &mut buf, Theme::by_id(theme).unwrap());
+            for y in 0..35 {
+                painter.fill(0, y, 100, PAPER);
+            }
+            for (i, row) in bubble::layout(&bubble, 96, &folds, false, false)
+                .iter()
+                .enumerate()
+            {
+                painter.row_at_time(1, i + 2, row, 0);
+            }
+            let actual = vis_tui_grid::Grid::from_buffer(&buf, theme);
+            let name = format!("joined-{theme}-{state}.json");
+            let expected: vis_tui_grid::Grid = serde_json::from_slice(
+                &fs::read(path(&format!("../../fixtures/java-reference/{name}"))).unwrap(),
+            )
+            .unwrap();
+            if let Some(out) = std::env::var_os("VIS_JAVA_COMPARE_OUT") {
+                fs::create_dir_all(&out).unwrap();
+                fs::write(
+                    Path::new(&out).join(&name),
+                    serde_json::to_vec_pretty(&actual).unwrap(),
+                )
+                .unwrap();
+            }
+            let diff = vis_tui_grid::compare(&expected, &actual);
+            assert!(
+                diff.is_empty(),
+                "{name}: {:?}",
+                &diff.cells[..diff.cells.len().min(8)]
+            );
+        }
+    }
 }

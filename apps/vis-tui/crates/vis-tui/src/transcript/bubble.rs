@@ -479,7 +479,7 @@ fn trace_rows(rows: &mut Vec<Row>, bubble: &Bubble, cols: usize, folds: &Disclos
 }
 
 /// The position of the step that opens the run of `step`. A step without `run` is alone.
-fn run_head(step: &Value, index: usize) -> u64 {
+pub(super) fn run_head(step: &Value, index: usize) -> u64 {
     step["run"]["head"]
         .as_u64()
         .unwrap_or(u64::MAX - index as u64)
@@ -806,95 +806,17 @@ fn iteration(
     if !forms.is_empty() && thinking.is_empty() {
         rows.push(Row::new());
     }
-    // The gateway's run stays one execution when all its forms are raw code.
-    if run.len() > 1
-        && errors.is_empty()
-        && let [first, _, ..] = forms.as_slice()
-        && forms.iter().all(|form| {
-            !source(form).is_empty()
-                && language(form) == language(first)
-                && form["error"].is_null()
-                && nonblank(text(form, "comment")).is_none()
-                && list(&form["activity"], "rows").is_empty()
-                && form["activity"]["history"].is_null()
-        })
-    {
-        combined_form_rows(
-            rows,
-            forms.iter().copied(),
-            cols,
-            folds,
-            &format!("{}:{}:1", bubble.id, head + 1),
-        );
-        for &(index, step) in run {
-            artifact::recorded_rows(rows, step, cols);
-            artifact::files(rows, bubble, step, index, cols, folds);
-        }
-        return;
+    for group in super::execution::groups(run) {
+        let node = format!("{}:{}:{}", bubble.id, group.step + 1, group.form + 1);
+        form_rows(rows, &group.value, cols, folds, &node);
     }
     for &(index, step) in run {
-        step_rows(rows, bubble, step, index, cols, folds);
-    }
-}
-
-/// The code, errors and files of one step inside an open digest.
-fn step_rows(
-    rows: &mut Vec<Row>,
-    bubble: &Bubble,
-    step: &Value,
-    index: usize,
-    cols: usize,
-    folds: &Disclosure,
-) {
-    let forms = list(step, "forms");
-    let receipts = forms
-        .iter()
-        .any(|f| !list(&f["activity"], "rows").is_empty());
-    if forms.len() > 1 && !receipts && forms.iter().all(|f| f["error"].is_null()) {
-        combined_form_rows(
-            rows,
-            forms.iter(),
-            cols,
-            folds,
-            &format!("{}:{}:1", bubble.id, index + 1),
-        );
-    } else {
-        for (number, form) in forms.iter().enumerate() {
-            let node = format!("{}:{}:{}", bubble.id, index + 1, number + 1);
-            form_rows(rows, form, cols, folds, &node);
+        for error in list(step, "errors") {
+            trace_error(rows, error, 1, cols);
         }
+        artifact::recorded_rows(rows, step, cols);
+        artifact::files(rows, bubble, step, index, cols, folds);
     }
-    for error in list(step, "errors") {
-        trace_error(rows, error, 1, cols);
-    }
-    artifact::recorded_rows(rows, step, cols);
-    artifact::files(rows, bubble, step, index, cols, folds);
-}
-
-fn combined_form_rows<'a>(
-    rows: &mut Vec<Row>,
-    forms: impl Iterator<Item = &'a Value>,
-    cols: usize,
-    folds: &Disclosure,
-    node: &str,
-) {
-    let mut forms = forms.peekable();
-    let lang = forms.peek().map_or("", |form| language(form));
-    let (mut code, mut stdout, mut stamp) = (Vec::new(), Vec::new(), 0_u64);
-    for form in forms {
-        if let Some(src) = nonblank(source(form)) {
-            code.push(src);
-        }
-        if let Some(output) = nonblank(text(form, "stdout").trim_end()) {
-            stdout.push(output);
-        }
-        stamp = stamp.saturating_add(form["duration_ms"].as_u64().unwrap_or(0));
-    }
-    let combined = serde_json::json!({
-        "code": code.join("\n\n"), "stdout": stdout.join("\n"),
-        "duration_ms": stamp, "display_language": lang
-    });
-    form_rows(rows, &combined, cols, folds, node);
 }
 
 fn form_rows(rows: &mut Vec<Row>, form: &Value, cols: usize, folds: &Disclosure, node: &str) {
@@ -957,11 +879,16 @@ fn form_rows(rows: &mut Vec<Row>, form: &Value, cols: usize, folds: &Disclosure,
         }
     }
     let failed = !form["error"].is_null();
-    if failed {
+    let errors = if let Some(errors) = form["group_errors"].as_array() {
+        errors.clone()
+    } else {
+        vec![form["error"].clone()]
+    };
+    for error in errors.iter().filter(|error| !error.is_null()) {
         let style = Style::new("code-error-result-fg", "code-err-bg");
         result_band(
             rows,
-            &error_message(&form["error"]),
+            &error_message(error),
             cols,
             folds,
             node,
