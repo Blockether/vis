@@ -13,25 +13,48 @@ Only what the code does not tell you.
 - The Companion relay keeps no device tokens and takes no OAuth callbacks.
 - Companion control -> `apps/vis-companion/src/components/ui/` (shadcn/ui style, one family per file).
 - Runtimes, `vis-jail` and the SDK live in their own repos, pinned in `contract/engine/runtimes.lock`.
-  Runtime-specific text stays in the runtime. Finish a sibling repo change there, then bump the pin.
-- A new dependency needs a row in `docs/deps/<crate>.md`: why, and what it costs in size.
+  Runtime-specific text stays in the runtime.
 - Manual: `resources/vis-docs/` (`site.json` owns titles and navigation). Read
   `.agents/skills/vis-docs/SKILL.md` before you change it. `apps/vis-docs/` is the public site.
 
 ## Work
-- Commit only when asked to change files. A feature is done when its checks pass and its commits
-  are pushed straight to `main`. Push without asking again, including changes in sibling repos
-  before pushing their pins. Release or deploy only when asked.
-- A bug someone could see gets a test that fails without the fix. Never edit a snapshot just to pass a test.
-- Commit as the human: `type(scope): summary` under 72 characters, trailer `Vis-Session: <uuid>`,
-  no Claude or Anthropic trailers. Stage by path, never `git add -A`. A deleted test that names an
-  issue or fixture needs a `Drops-Test:` trailer.
-- A failing check or hook gets fixed, never bypassed. Build with 2 jobs at most (`-j2`, `VIS_BUILD_JOBS=2`).
-- Write docs, comments and commits plainly: short words, short sentences, nothing the reader does not need.
-- Answers to the user: terse technical English. Facts, paths, decisions; no filler, no recap.
+Each line: situation -> what to do. Commands run from the repo root with 2 jobs at most.
 
-## Commands
-- Quick: `cargo check --locked -j2 -p vis-gateway`. Terminal client: `cargo test --locked -j2 -p vis-tui`.
-- Everything: `VIS_BUILD_JOBS=2 bin/check`. Lint counts must not rise: `cargo run -p xtask -- lint-ratchet`.
-- Companion: `npm ci && npm run typecheck` in `apps/vis-companion`. Release: `docs/RELEASE.md`.
-- macOS arm64 CI runs on the local Mac. Each job gets its own home and never touches the user's Vis state.
+- Asked to change files -> commit; done = checks pass and pushed straight to `main`, without asking
+  again. Release or deploy only when asked (`docs/RELEASE.md`).
+- Sibling repo change (runtime, `vis-jail`, SDK) -> commit and push it there first, then bump its pin in
+  `contract/engine/runtimes.lock`.
+- Bug a person could see -> first a test that fails without the fix.
+- Snapshot test fails -> fix the code, never the snapshot.
+- Rust edit -> `cargo check --locked -j2 -p <crate>`, then `cargo test --locked -j2 -p <crate>`.
+- Terminal client edit -> `cargo test --locked -j2 -p vis-tui`.
+- Companion edit -> `npm ci && npm run typecheck` in `apps/vis-companion`.
+- Edit in `contract/schema/`, `contract/engine/` or a file that `xtask gen` reads ->
+  `cargo run -q --locked -j2 -p xtask -- gen`; commit its outputs in the same commit.
+- `*.gen.*` conflict in a merge or rebase -> take either side, run `xtask gen`; never merge by hand.
+- Other sessions' uncommitted changes in files you regenerate -> `git worktree add` a clean checkout of
+  `origin/main`, make the change and generate there; delete the worktree after the push.
+- Lint exception -> `#[expect(lint, reason = "...")]`; the reason names the invariant
+  (`xtask -- reasons` refuses `fix`, `ok`, `temp`).
+- Repo path needed at run time -> look up from the current directory to the workspace `Cargo.toml`; never
+  `env!("CARGO_MANIFEST_DIR")` (a shared target dir keeps a path from another worktree).
+- New dependency -> a row in `docs/deps/<crate>.md`: why, and its size cost.
+- Before the push -> `VIS_BUILD_JOBS=2 bin/check`. Fast subset:
+  `cargo run -q --locked -j2 -p xtask -- check-layout`, `... -- gen --check`, `... -- runtime-names`,
+  `... -- reasons`, `... -- complexity`, `... -- lint-ratchet`.
+- Lint or complexity count went down -> `xtask -- lint-ratchet --lower` or `xtask -- complexity --lower`
+  in the same commit. Higher complexity cap -> edit its row in `tools/complexity.json`; say why in
+  the commit body.
+- `bin/check` ends with `NOT RUN: ...` -> say which checks did not run; never report "all checks pass".
+- Check or hook fails -> fix the cause; never `--no-verify`. Fails in code you did not touch -> name the
+  file and the check in the answer; leave it to its owner.
+- Commit -> `type(scope): summary` under 72 characters, trailer `Vis-Session: <full session uuid>`, no
+  Claude or Anthropic trailers. Stage by path, never `git add -A`. Deleted test that names an issue or
+  fixture -> trailer `Drops-Test:`.
+- `git pull` refuses an untracked file -> compare `git show origin/main:<path> | cmp - <path>`;
+  same: delete it and pull; different: ask the person.
+- Your push moves or deletes a file that another session edits -> `council.publish` with the path and
+  the step it needs, `ping="all"`.
+- Writing docs, comments, commits -> short words, short sentences, nothing the reader does not need.
+- Answer to the user -> terse technical English: facts, paths, decisions; no filler, no recap.
+- macOS arm64 CI runs on the local Mac. Each job gets its own home, never the user's Vis state.
