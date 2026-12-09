@@ -8,6 +8,11 @@ import shellGallery from '../../../../contract/fixtures/activity-shell.json';
 
 const projections = shellGallery.map(({ projection }) => activityProjectionFromWire(projection)!);
 
+/** Whether the terminal box carries an exit code: the command ended. */
+function ended(row: (typeof projections)[number]['rows'][number]) {
+  return Boolean(row.presentation?.content.some((block) => block.type === 'terminal' && block.exit !== undefined));
+}
+
 function rows() {
   render(<ActivityPanel activity={projections} />);
   fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
@@ -27,7 +32,13 @@ describe('Bash rows of the engine fixture', () => {
     for (const { row, element } of rows()) {
       const verdict = row.presentation?.verdict;
       const tone =
-        row.state === 'running' ? 'running' : verdict === 'failed' ? 'error' : verdict === 'passed' ? 'ok' : 'idle';
+        row.state === 'running'
+          ? 'running'
+          : verdict === 'failed'
+            ? 'error'
+            : verdict === 'passed' || ended(row)
+              ? 'ok'
+              : 'idle';
       expect(element.querySelector('.sr-only')?.textContent, row.presentation?.headline).toBe(`, ${TONE_WORD[tone]}`);
     }
   });
@@ -35,10 +46,22 @@ describe('Bash rows of the engine fixture', () => {
   // User report: a green check beside every passed command and read was noise.
   it('draws a mark only for a command that asks for attention', () => {
     for (const { row, element } of rows()) {
-      const passed = row.state === 'succeeded' && row.presentation?.verdict === 'passed';
+      const verdict = row.presentation?.verdict;
+      const passed = row.state === 'succeeded' && (verdict === 'passed' || (verdict === undefined && ended(row)));
       const mark = element.querySelector('svg.text-ok, svg.text-err, svg.text-warn, svg.text-accent-ink, svg.text-dialog-hint');
       expect(mark == null, row.presentation?.headline).toBe(passed);
     }
+  });
+
+  // User report: a finished `rg` with no match (exit 1) still drew a grey mark.
+  it('draws no mark for a command that ended without a verdict', () => {
+    const projection = structuredClone(shellGallery[3].projection);
+    const row = projection.rows[0] as { presentation: Record<string, unknown> };
+    delete row.presentation.verdict;
+    delete row.presentation.outcome;
+    render(<ActivityPanel activity={[activityProjectionFromWire(projection)!]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
+    expect(document.querySelector('svg.text-err, svg.text-dialog-hint')).toBeNull();
   });
 
   it('writes the reason of a failed command on its own line, and no reason for a passed one', () => {

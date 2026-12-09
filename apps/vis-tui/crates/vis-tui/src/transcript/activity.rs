@@ -74,6 +74,13 @@ fn is_bash(row: &Value) -> bool {
     text(row, "presenter") == "bash"
 }
 
+/// Whether a command row carries its exit code, so it ended.
+fn has_exit(row: &Value) -> bool {
+    list(&row["presentation"], "content")
+        .iter()
+        .any(|block| block["exit"].is_i64())
+}
+
 fn group_row(label: &str, members: &[Value], nested: Vec<Value>, id: String) -> Value {
     let [running, failed, cancelled] = counts(members);
     let files: BTreeSet<_> = members
@@ -219,7 +226,8 @@ impl Tone {
             "cancelled" => Self::Cancelled,
             "succeeded" => match text(&row["presentation"], "verdict") {
                 "failed" => Self::Error,
-                "" if is_bash(row) => Self::Idle,
+                // A command with an exit code ended, whatever the code: no mark.
+                "" if is_bash(row) && !has_exit(row) => Self::Idle,
                 _ => Self::Ok,
             },
             _ => Self::Idle,

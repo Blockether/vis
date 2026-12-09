@@ -183,6 +183,43 @@ fn a_passed_command_draws_no_mark() {
     assert!(screen.contains('✗'), "a failed command lost its mark");
 }
 
+// User report: a finished `rg` with no match (exit 1) still drew a grey mark.
+#[test]
+fn an_ended_command_without_a_verdict_draws_no_mark() {
+    let mut input = json!([gallery_fixture("activity-shell")[3].clone()]);
+    let presentation = input[0]["projection"]["rows"][0]["presentation"]
+        .as_object_mut()
+        .unwrap();
+    presentation.remove("verdict");
+    presentation.remove("outcome");
+    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    let theme = Theme::by_id("blockether-dark").unwrap();
+    terminal
+        .draw(|frame| {
+            let area = frame.area();
+            gallery_body(
+                "shell",
+                "shell-open",
+                &input,
+                area,
+                frame.buffer_mut(),
+                theme,
+            );
+        })
+        .unwrap();
+    let screen: String = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(
+        !screen.contains('◌') && !screen.contains('✗'),
+        "an ended command drew a mark"
+    );
+}
+
 #[test]
 fn shell_can_place_its_own_latest_control() {
     let area = Rect::new(0, 0, 50, 5);

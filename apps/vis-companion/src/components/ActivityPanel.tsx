@@ -856,8 +856,9 @@ function stepTone(row: ActivityRow): 'running' | 'error' | 'warn' | 'ok' | 'idle
   // A stop is not a failure: the work did not end, so it has no verdict to show.
   if (row.state === 'cancelled') return 'warn';
   if (row.state === 'failed' || verdict === 'failed') return 'error';
-  // A command without a verdict did not pass: it was stopped or still runs.
-  const settled = row.presenter !== 'bash' || verdict === 'passed';
+  // A command with an exit code ended, whatever the code. One without it was stopped or still runs.
+  const ended = row.presentation?.content.some((block) => block.type === 'terminal' && block.exit !== undefined);
+  const settled = row.presenter !== 'bash' || verdict === 'passed' || ended;
   return row.state === 'succeeded' && settled ? 'ok' : 'idle';
 }
 
