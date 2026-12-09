@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
 import type { GatewayClient } from '../lib/gateway';
+import { homeifyPath } from '../lib/path';
 import { fileName, useSessionFile } from '../lib/session-file';
 import { FileBody } from './FileView';
 import { ArrowOutIcon } from './icons';
@@ -58,7 +59,7 @@ export function FilePreview({
     <Dialog within="session" onOpenChange={onClose}>
       <DialogContent
         title={name}
-        subtitle={path}
+        subtitle={homeifyPath(path)}
         isTitleHidden
         closeLabel={`Close ${name}`}
         onClose={onClose}

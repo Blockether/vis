@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 
 import { filePathOfUrl, messageLinkParts } from "../lib/message-links";
+import { homeifyPath } from "../lib/path";
 import { gitHubLabel, isGitHubUrl, repeatsUrl } from "../lib/web-links";
-import { FileTypeIcon, GitHubMark } from "./icons";
+import { FileTypeIcon, GitHubMark, WebLinkIcon } from "./icons";
 
 /** The colour and underline of every link in running text. */
 const LINK_LOOK =
@@ -70,7 +71,7 @@ export function fileUrlLink(
       key={key}
       role="button"
       tabIndex={0}
-      title={path}
+      title={homeifyPath(path)}
       aria-label={typeof label === "string" ? label : undefined}
       // A file name moves to the next line whole. It breaks inside only when it is wider than a line.
       className={`${LINK_LOOK} cursor-pointer hyphens-none [overflow-wrap:anywhere]`}
@@ -135,9 +136,14 @@ function webAnchor(
       target="_blank"
       rel="noreferrer"
     >
-      {isGitHub
-        ? withMark(<GitHubMark className={LINK_MARK} />, short ?? label)
-        : label}
+      {withMark(
+        isGitHub ? (
+          <GitHubMark className={LINK_MARK} />
+        ) : (
+          <WebLinkIcon className={LINK_MARK} />
+        ),
+        short ?? label,
+      )}
     </a>
   );
 }

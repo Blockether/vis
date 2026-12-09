@@ -708,6 +708,7 @@ export function TestFilesIcon({ className }: { className?: string }) {
 
 /** The mark of a file type, from the end of its name. */
 function fileTypeMark(path: string): LucideIcon {
+  if (path.endsWith('/')) return Folder;
   if (/\.(png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i.test(path)) return Image;
   if (/\.(md|mdx|txt|rst|adoc)$/i.test(path)) return FileText;
   if (/\.(json|jsonc|edn|ya?ml|toml|ini|lock)$/i.test(path)) return Braces;
@@ -726,6 +727,11 @@ export function ReviewFileIcon({ path, className }: { path: string; className?: 
 /** The type of a file in a link, a tab or a path. */
 export function FileTypeIcon({ path, className }: { path: string; className?: string }) {
   return <Mark icon={fileTypeMark(path)} className={className} />;
+}
+
+/** A link to a web page that is not on GitHub. */
+export function WebLinkIcon({ className }: { className?: string }) {
+  return <Mark icon={Globe} className={className} />;
 }
 
 /**

@@ -30,6 +30,7 @@ const LINKS = `The fix is in [file_link.rs](file:///Users/ana/vis/apps/vis-tui/c
 - Pull request: <https://github.com/blockether/vis/pull/412>
 - Commit: <https://github.com/blockether/vis/commit/bf1256e8b0c1>
 - The [repository](https://github.com/blockether/vis), and the [docs](https://example.com/docs).
+- The [look folder](file:///Users/ana/vis/apps/vis-companion/look/).
 - Bare: https://github.com/blockether/vis/issues/9`;
 
 /** A fake gateway that reads every path as the same Rust file. */

@@ -10,6 +10,7 @@ import { useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 
 import type { GatewayClient } from '../lib/gateway';
 import type { OpenFile } from '../lib/open-files';
+import { homeifyPath } from '../lib/path';
 import { fileName, useSessionFile } from '../lib/session-file';
 import { FileBody } from './FileView';
 import { ArrowOutIcon, FileTypeIcon } from './icons';
@@ -26,7 +27,8 @@ function splitPath(path: string): [string, string] {
 function OpenFileView({ client, sid, file }: { client: GatewayClient; sid: string; file: OpenFile }) {
   const read = useSessionFile(client, sid, file.path, file.line);
   const [isOpening, setIsOpening] = useState(false);
-  const [folder, name] = splitPath(file.path);
+  // The home folder shows as `~`, as in the TUI. Copy keeps the full path.
+  const [folder, name] = splitPath(homeifyPath(file.path));
   const openThere = () => {
     setIsOpening(true);
     read.setFailure(null);
@@ -39,7 +41,7 @@ function OpenFileView({ client, sid, file }: { client: GatewayClient; sid: strin
     <>
       <div className="flex min-h-9 shrink-0 items-center gap-2 border-b border-edge pl-3 font-mono text-meta mouse:min-h-8">
         {/* The folder gives way first, so the name stays readable in a narrow panel. */}
-        <p className="flex min-w-0 flex-1 items-baseline" title={file.path}>
+        <p className="flex min-w-0 flex-1 items-baseline" title={homeifyPath(file.path)}>
           <span className="min-w-0 truncate text-dialog-hint [direction:rtl]">
             <bdi>{folder}</bdi>
           </span>
@@ -108,7 +110,7 @@ export function FilePanel({
                   data-file-tab={file.path}
                   aria-selected={isSelected}
                   tabIndex={isSelected ? 0 : -1}
-                  title={file.path}
+                  title={homeifyPath(file.path)}
                   className="flex h-full min-w-0 items-center gap-1.5 pl-3 font-mono text-meta focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
                   onClick={() => onSelect(file.path)}
                 >
