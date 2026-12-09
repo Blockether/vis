@@ -342,12 +342,13 @@ export function useFileActions(source: ArtifactShareSource | null): {
         variant={isPrimary && !isFailed ? 'band-primary' : 'band'}
         disabled={isBusy}
         aria-busy={isPressed && isBusy}
-        className={`${isPrimary ? 'sm:min-w-32' : ''} ${isFailed ? 'bg-warn-surface' : ''}`}
+        title={text}
+        className={isFailed ? 'bg-warn-surface' : undefined}
         onClick={() => run(verb)}
       >
         <span className="flex items-center gap-2">
           {isFailed ? <CircleXIcon /> : verbIcon(verb)}
-          <span className="max-sm:sr-only">{text}</span>
+          <span className="sr-only">{text}</span>
         </span>
       </Button>
     );
