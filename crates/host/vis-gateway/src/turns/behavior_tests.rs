@@ -800,6 +800,52 @@ fn queue_routes_edit_delete_resume_drain_and_send_now() {
 }
 
 #[test]
+fn a_released_session_answers_turn_retries_from_durable_receipts() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        script.reply("Saved reply.");
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "{}",
+        )
+        .await;
+        let sid = h.session(Some("Receipts")).await;
+        let request = json!({"request":"remember this", "idempotency_key":"receipt"});
+        let first = h.submit(&sid, request.clone()).await;
+        let tid = first["turn_id"].as_str().unwrap();
+        h.until(async || {
+            status(&h, &sid, tid).await == "completed" && h.turns.running_count() == 0
+        })
+        .await;
+        h.turns.release_session(&sid).await;
+        assert!(!h.turns.0.sessions.borrow().contains_key(&sid));
+        let again = h.submit(&sid, request).await;
+        assert_eq!(again["turn_id"], tid);
+        assert_eq!(again["status"], "completed");
+        assert_eq!(script.calls.borrow().len(), 1);
+        let path = format!("/v1/sessions/{sid}/turns/{tid}");
+        for (verb, body) in [
+            ("DELETE", Value::Null),
+            ("PATCH", json!({"request":"edit"})),
+        ] {
+            let (code, answer) = h.call(verb, &path, body).await;
+            assert_eq!(code, 409, "{answer}");
+            assert_eq!(answer["error"]["turn_status"], "completed");
+        }
+        let (code, answer) = h.call("POST", &format!("{path}/cancel"), Value::Null).await;
+        assert_eq!(code, 200, "{answer}");
+        assert_eq!(answer["turn_status"], "completed");
+        h.stop().await;
+    });
+}
+
+#[test]
 fn produced_images_reach_later_turns_without_the_four_image_cutoff() {
     run(async {
         for count in [7, 20] {

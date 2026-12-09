@@ -355,15 +355,16 @@ impl NativeTurns {
     }
 
     pub(crate) fn start_retention(&self) {
-        let inner = Rc::downgrade(&self.0);
-        crate::server::spawn_local(Box::pin(async move {
-            loop {
-                tokio::time::sleep(Duration::from_secs(60)).await;
-                let Some(inner) = inner.upgrade() else { break };
-                Self(inner).sweep_idle();
-                let _ = tokio::task::spawn_blocking(vis_tools::native::index::sweep_idle).await;
-            }
-        }));
+        crate::server::spawn_local(Box::pin(Self::retention_loop(Rc::downgrade(&self.0))));
+    }
+
+    async fn retention_loop(inner: Weak<Inner>) {
+        loop {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            let Some(inner) = inner.upgrade() else { break };
+            Self(inner).sweep_idle();
+            let _ = tokio::task::spawn_blocking(vis_tools::native::index::sweep_idle).await;
+        }
     }
 
     pub(crate) fn warmer(&self, sid: &str) -> CacheWarmer {
@@ -1307,6 +1308,56 @@ impl NativeTurns {
         }
     }
 
+    async fn stored_turn_status(&self, sid: &str, tid: &str) -> Result<Option<Status>, ApiError> {
+        let status = if let Some(row) = self
+            .0
+            .store
+            .turn_receipt(sid.into(), tid.into(), false)
+            .await?
+        {
+            row.get("status")
+                .cloned()
+                .and_then(|status| serde_json::from_value(status).ok())
+        } else {
+            use vis_store::TurnStatus as Stored;
+            self.0
+                .store
+                .saved_turn(sid.into(), tid.into())
+                .await?
+                .map(|row| match row.meta.status {
+                    Stored::Done => Status::Completed,
+                    Stored::Error => Status::Failed,
+                    Stored::Interrupted => Status::Cancelled,
+                    Stored::Running => Status::Streaming,
+                })
+        };
+        Ok(
+            if status == Some(Status::Completed) && self.is_suspended(sid, tid) {
+                Some(Status::Suspended)
+            } else {
+                status
+            },
+        )
+    }
+
+    async fn queue_result<T>(
+        &self,
+        sid: &str,
+        tid: &str,
+        result: Result<T, QueueError>,
+    ) -> Result<T, ApiError> {
+        match result {
+            Err(QueueError::Missing) => {
+                let error = self
+                    .stored_turn_status(sid, tid)
+                    .await?
+                    .map_or(QueueError::Missing, QueueError::NotQueued);
+                Err(error.api_error(tid))
+            }
+            result => result.map_err(|error| error.api_error(tid)),
+        }
+    }
+
     async fn execute(&self, call: Call) -> Result<Response, ApiError> {
         let Call {
             op,
@@ -1505,17 +1556,14 @@ impl NativeTurns {
                         .cancel_current(body["idempotency_key"].as_str().unwrap_or_default(), now),
                 };
                 let result = match result {
-                    Err(QueueError::Missing)
-                        if self
-                            .0
-                            .store
-                            .saved_turn(sid.clone(), tid.clone())
+                    Err(QueueError::Missing) => {
+                        let status = self
+                            .stored_turn_status(&sid, &tid)
                             .await?
-                            .is_some() =>
-                    {
+                            .ok_or_else(|| QueueError::Missing.api_error(&actual))?;
                         return Ok(Response::json(
                             200,
-                            &json!({"accepted":false,"reason":"not_running","turn_id":tid}),
+                            &json!({"accepted":false,"reason":"not_running","turn_id":tid,"turn_status":status}),
                         ));
                     }
                     r => r.map_err(|e| e.api_error(&actual))?,
@@ -1548,13 +1596,15 @@ impl NativeTurns {
                         })
                         .unwrap_or_default();
                 }
-                effects.events = queue.edit(&tid, edit).map_err(|e| e.api_error(&tid))?;
+                effects.events = self
+                    .queue_result(&sid, &tid, queue.edit(&tid, edit))
+                    .await?;
                 queue.get(&tid).map_or(Value::Null, live)
             }
             Operation::Delete => {
                 effects
                     .events
-                    .push(queue.delete(&tid).map_err(|e| e.api_error(&tid))?);
+                    .push(self.queue_result(&sid, &tid, queue.delete(&tid)).await?);
                 json!({"status":"deleted"})
             }
             Operation::Drain | Operation::Resume => {
