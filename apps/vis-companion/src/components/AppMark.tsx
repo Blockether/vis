@@ -26,7 +26,7 @@ const DOING = { finder: Folder, explorer: Folder, files: Folder, terminal: Squar
 
 /** The mark of the opener `id`. An unknown id gets the editor mark. */
 export function AppMark({ id, className }: { id: string; className?: string }) {
-  const box = cn('size-3.5 shrink-0', className);
+  const box = cn('size-3 shrink-0', className);
   const path = BRANDS[id];
   if (path) {
     return (

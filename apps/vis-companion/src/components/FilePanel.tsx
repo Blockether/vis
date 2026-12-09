@@ -217,13 +217,13 @@ export function FilePanel({
       )}
       {/* The comments wait at the foot, so the tabs keep the bar. */}
       {onPrompt && comments.length > 0 && (
-        <div className="flex min-h-11 shrink-0 items-center gap-3 border-t border-edge-strong pl-3 pr-[max(0.75rem,env(safe-area-inset-right))] pb-[env(safe-area-inset-bottom)] mouse:min-h-9">
+        <div className="flex min-h-9 shrink-0 items-center gap-3 border-t border-edge-strong pl-3 pr-[max(0.75rem,env(safe-area-inset-right))] pb-[env(safe-area-inset-bottom)] mouse:min-h-8">
           <p className="min-w-0 flex-1 truncate font-mono text-meta text-dialog-hint">
             {comments.length === 1 ? "1 comment" : `${comments.length} comments`}
           </p>
           <Button
             variant="default"
-            size="sm"
+            size="inline"
             title="Put every comment into the message box"
             onClick={() => onPrompt(fileCommentsPrompt(comments))}
           >

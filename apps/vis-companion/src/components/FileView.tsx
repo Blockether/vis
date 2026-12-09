@@ -17,9 +17,8 @@ import {
 import { fileName, type SessionFileRead } from "../lib/session-file";
 import type { FileMedia, FileWindow, TranscriptionSegment } from "../lib/types";
 import { commentLines, type FileComment } from "../lib/file-comments";
-import { MessageIcon } from "./icons";
 import { MediaRecording, mediaMeta, RecordingPlayer } from "./Media";
-import { Button, CloseButton } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Alert } from "@/components/ui/alert";
 import { Spinner } from "@/components/ui/spinner";
@@ -55,24 +54,30 @@ function CommentNote({
   onDrop: (id: string) => void;
 }) {
   return (
-    <div
-      data-comment={comment.id}
-      className="mx-3 my-1 flex items-start gap-2 border-l border-accent bg-panel py-1.5 pl-2 pr-1 font-sans text-ui"
-    >
-      <MessageIcon className="mt-0.5 shrink-0 text-accent-ink" />
-      <div className="min-w-0 flex-1">
-        <p className="font-mono text-chip text-dialog-hint">
-          {commentLines(comment)}
-        </p>
-        <p className="whitespace-pre-wrap break-words text-white">
-          {comment.body}
-        </p>
-      </div>
-      <CloseButton
-        size="sm"
-        aria-label={`Remove the comment on ${commentLines(comment)}`}
-        onClick={() => onDrop(comment.id)}
-      />
+    // The same block as a thread in Review.
+    <div className="px-2 py-2">
+      <section
+        data-comment={comment.id}
+        aria-label={`Comment on ${commentLines(comment)}`}
+        className="min-w-0 space-y-2 border-l border-edge-strong bg-panel-2 px-3 py-2"
+      >
+        <div className="min-w-0">
+          <span className="block font-mono text-ui text-dialog-hint">
+            {commentLines(comment)} · in the prompt
+          </span>
+          <p className="whitespace-pre-wrap font-mono text-body text-dialog-foreground [overflow-wrap:anywhere]">
+            {comment.body}
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          aria-label={`Remove the comment on ${commentLines(comment)}`}
+          onClick={() => onDrop(comment.id)}
+        >
+          Remove
+        </Button>
+      </section>
     </div>
   );
 }
@@ -92,13 +97,15 @@ function CommentForm({
     if (body.trim()) onSave(body.trim());
   };
   return (
-    <div className="mx-3 my-1 flex flex-col gap-1.5 border-l border-accent bg-panel p-2 font-sans">
+    // The same editor as a new comment in Review.
+    <div className="space-y-2 px-2 py-2">
       <Textarea
         autoFocus
+        rows={3}
         aria-label={`Comment on ${lines}`}
-        placeholder={`Comment on ${lines}`}
+        placeholder="Add a comment…"
         value={body}
-        className="min-h-16"
+        className="min-h-0 px-2.5 py-1 font-mono text-body"
         onChange={(event) => setBody(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Escape") onCancel();
@@ -108,13 +115,15 @@ function CommentForm({
           }
         }}
       />
-      <div className="flex justify-end gap-1.5">
-        <Button variant="ghost" size="sm" onClick={onCancel}>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="flex-1 font-mono text-chip text-dialog-hint">
+          ⌘/Ctrl Enter to save
+        </span>
+        <Button variant="outline" onClick={onCancel}>
           Cancel
         </Button>
         <Button
           variant="default"
-          size="sm"
           disabled={!body.trim()}
           onClick={save}
         >

@@ -94,13 +94,13 @@ export function OpenInMenu({
 
   return (
     // One control: the chosen app opens the file, the arrow picks another.
-    <div className="flex h-7 shrink-0 items-stretch self-center border border-field-edge mouse:h-6">
+    <div className="flex h-6 shrink-0 items-stretch self-center border border-edge mouse:h-5">
       <Button
         variant="plain"
         title={`Open in ${chosen.label}`}
         aria-label={`Open in ${chosen.label}`}
         disabled={isOpening}
-        className="flex items-center gap-1.5 px-2 font-mono text-meta text-white transition-colors duration-150 enabled:hover:bg-white/5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent disabled:opacity-60 motion-reduce:transition-none"
+        className="flex items-center gap-1.5 px-1.5 font-mono text-chip text-dialog-hint enabled:hover:text-white transition-colors duration-150 enabled:hover:bg-white/5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent disabled:opacity-60 motion-reduce:transition-none"
         onClick={() => open(chosen)}
       >
         <AppMark id={chosen.id} />
@@ -109,8 +109,8 @@ export function OpenInMenu({
       <DropdownMenu
         variant="band"
         label="Open in"
-        className="w-7 border-l border-field-edge text-dialog-hint enabled:hover:bg-white/5 enabled:hover:text-white mouse:w-6"
-        icon={<ChevronIcon open className="size-3" />}
+        className="w-6 border-l border-edge text-dialog-hint enabled:hover:bg-white/5 enabled:hover:text-white mouse:w-5"
+        icon={<ChevronIcon open className="size-2.5" />}
         disabled={isOpening}
         items={openers.map((opener) => ({
           id: opener.id,
