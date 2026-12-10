@@ -115,7 +115,8 @@ Update with `view[id].set(lane_id, label, start, end=None, tone="running")`.
 
 `ui.table(id, columns=[...], rows=[...])` uses `ui.table.column`, `ui.table.row`, and `ui.table.group`.
 Rows have IDs. With `is_selectable=True`, `selected_ids` holds the selection. Clients show `●` for
-selected rows and `○` for other rows.
+selected rows and `○` for other rows. `is_sortable=True` sorts by a header in the client.
+`is_reorderable=True` lets a person move a row and sends `reorder` with `item_id` and `before_id`.
 
 ### Choose one value for each item
 
@@ -313,6 +314,8 @@ handlers. Forms supply submit and cancel.
 | `is_disabled=True` | Refuses presses. Re-enable with `view[id].set(is_disabled=False)`. |
 | `is_selected=True` | Marks the button as pressed or the current choice in a [menu](#menu). For joined choices, use [Toggle](#toggle). |
 | `variant` | `secondary` by default. Use `variant="primary"` for the main action and `variant="destructive"` for deletion or discard. |
+| `on=[...]` | Runs [client actions](live-views.md#client-state) first, such as `{"$sort": ["/order", "name"]}`. |
+| `is_local=True` | Runs only `on` in the client. Your code gets no event. |
 
 The terminal fills primary buttons. An unknown variant returns an error listing allowed values.
 
@@ -439,5 +442,7 @@ ui.tabs("views",
 
 `ui.each(id, items, key, *children)` repeats its children for each item of a list in the
 [client state](live-views.md#client-state). See that section for IDs and limits.
+`sort=` orders the copies by a state value. `is_reorderable=True` lets a person move them and
+sends `reorder` to your code.
 
 - [Extension API](extension-api.md#asking-the-human-and-showing-live-work)

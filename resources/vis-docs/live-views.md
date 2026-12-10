@@ -425,6 +425,8 @@ view["chats"].replace([ui.table.row(chat.id, [chat.title, chat.category])
 | Setting or call | Behavior |
 |---|---|
 | `order` | `order="insertion"` by default. Also accepts `"newest-first"` or a map such as `{"by": "duration", "dir": "desc"}`. |
+| `is_sortable` | `True` lets a person sort by a column header. The sort stays in the client. |
+| `is_reorderable` | `True` lets a person move a row. Your code gets a `reorder` event and calls `.replace(rows)` in the new order. |
 | `ui.table.group("tests", label="Tests", tone="error", order=0)` | Sets name, color, and order. To update, call `view["jobs"].group("tests", tone="error")`. Groups merge by ID and supplied keys. Renames keep open or closed state. |
 | Undeclared groups | Use their IDs as names and follow declared groups in first row arrival order. Empty groups stay hidden. |
 | `is_selectable=True` | Read selection in `view.state()`. |
@@ -657,6 +659,10 @@ Every node takes three more fields:
 
 A button also takes `on`: 1 to 8 actions that run on a press, in order, before the press goes to
 your code. `{"$set": ["/path", expr]}` writes a value. `{"$toggle": "/path"}` flips a value.
+`{"$sort": ["/order", "name"]}` writes the sort of a `ui.each`: `{"by": "name", "dir": "asc"}`,
+and `desc` when the list already sorts up by `name`. With `is_local=True` the press stays in the
+client and your code gets no event. An action that would grow the state over 64 KiB or 16 levels, or write
+below a value that is not a map, changes nothing.
 
 An expression is a JSON value, or a map with one operator:
 
@@ -673,8 +679,21 @@ An expression is a JSON value, or a map with one operator:
 | `{"$contains": [hay, needle]}` | True when the list holds the value, or the text holds the text without case |
 
 `ui.each` makes one copy of its children for each item. `key` is a path in the item, like `/id`.
-A copy of child `name` gets the ID `jobs/<key>/name`; a press on it sends that ID. `ui.each` shows
-at most 500 items, and one `ui.each` cannot sit inside another.
+A copy of child `name` gets the ID `jobs/<key>/name`. A press on a copy sends the template ID
+`name` and `copy={"each_id": "jobs", "key": "<key>"}`. Only buttons and cards act in a copy; the
+gateway refuses form inputs there. `ui.each` shows at most 500 items, and one `ui.each` cannot sit
+inside another.
+
+`sort={"state": "/order", "keys": {"name": {"path": "/name"}, "size": {"path": "/size",
+"kind": "number"}}}` sorts the copies by the value at `/order`: null for the source order, or
+`{"by": "name", "dir": "asc"}`. The sort is stable, and items without the key go last. `$index`
+keeps the source place. A table takes `is_sortable=True` to sort by a header in the client.
+
+`is_reorderable=True` lets a person drag a copy, or move it with the keyboard. It needs a literal
+list: `items={"$lit": [...]}`. The move does not change the view. Your code gets a `reorder` event
+with `item_id` and `before_id` (null for the end), and publishes the new order with `set` on
+`items`. A table with `is_reorderable=True` works the same way, and your code replaces `rows`.
+A move against an old `seq` is refused.
 
 `ui.tabs` keeps the open tab in the client. Give `state="/tab"` to keep it in the state, so that
 other nodes can read it. `default` names the child that opens first.
