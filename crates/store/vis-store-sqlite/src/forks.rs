@@ -58,8 +58,8 @@ fn copy_turn(
     let old_state = latest_turn(db, old)?.ok_or(Error::Invalid("Missing source turn"))?;
     db.execute("INSERT INTO session_turn_council_entry(session_turn_soul_id,position,council_entry_id)
         SELECT ?2,position,council_entry_id FROM session_turn_council_entry WHERE session_turn_soul_id=?1",params![old,id])?;
-    db.execute("INSERT INTO session_turn_soul(id,session_state_id,position,user_request,request_kind,council_entry_id,created_at,display_request)
-        SELECT ?2,?3,?4,user_request,request_kind,council_entry_id,min(created_at,?5-1),display_request FROM session_turn_soul WHERE id=?1",params![old,id,new_state,position,now])?;
+    db.execute("INSERT INTO session_turn_soul(id,session_state_id,position,user_request,request_kind,council_entry_id,created_at,display_request,checkpoint_pruned)
+        SELECT ?2,?3,?4,user_request,request_kind,council_entry_id,min(created_at,?5-1),display_request,checkpoint_pruned FROM session_turn_soul WHERE id=?1",params![old,id,new_state,position,now])?;
     let mut state_changes = vec![
         ("id", state.clone().into()),
         ("session_turn_soul_id", id.clone().into()),

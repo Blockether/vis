@@ -245,6 +245,86 @@ fn fork_at_turn_copies_a_prefix_with_fresh_ids_and_settings() {
 }
 
 #[test]
+fn fork_before_first_checkpoint_stays_empty_even_after_pruning() {
+    let db = SqliteStore::memory().unwrap();
+    let parent = db
+        .session_create(&NewSession {
+            root: "/work".into(),
+            runtime_id: Some("toy".into()),
+            runtime_artifact_digest: Some("peer".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let text = turn(&db, &parent, "text only");
+    let first = turn(&db, &parent, "first capture");
+    let mut row = RuntimeCheckpoint {
+        identity: CheckpointIdentity {
+            owner: "local".into(),
+            session: parent.clone(),
+            runtime: "toy".into(),
+        },
+        turn: first.clone(),
+        generation: "writer".into(),
+        pin: "peer".into(),
+        codec: CheckpointCodec {
+            id: "toy-data".into(),
+            version: 1,
+        },
+        bytes: 42,
+        sha256: "a".repeat(64),
+        artifact: "first".into(),
+        provenance: CheckpointProvenance::LocalCapture,
+    };
+    db.session_claim_checkpoint(&row.identity, &row.generation, Some("peer"))
+        .unwrap()
+        .unwrap();
+    let mut capture = |turn: String, artifact: String, previous: Option<&str>| {
+        row.turn = turn;
+        row.artifact = artifact;
+        db.session_commit_checkpoint(Some("peer"), previous, &row)
+            .unwrap()
+            .unwrap()
+    };
+    let fork = |session: &str, through: &str, expected: usize| {
+        db.session_fork_with_state(session, through, "/fork", &mut |_, _, _, checkpoints| {
+            assert_eq!(checkpoints.len(), expected);
+            Ok(())
+        })
+    };
+    capture(first.clone(), "first".into(), None);
+    capture(first.clone(), "replacement".into(), Some("first"));
+    assert!(fork(&parent, &text, 0).unwrap().is_some());
+    assert!(fork(&parent, &first, 1).unwrap().is_some());
+
+    let mut previous = "replacement".to_owned();
+    let mut last = String::new();
+    for i in 0..8 {
+        last = turn(&db, &parent, "later capture");
+        let artifact = format!("later-{i}");
+        capture(last.clone(), artifact.clone(), Some(&previous));
+        previous = artifact;
+    }
+    assert!(matches!(fork(&parent, &first, 0), Err(Error::Invalid(_))));
+    assert!(fork(&parent, &text, 0).unwrap().is_some());
+
+    let child = fork(&parent, &last, 8).unwrap().unwrap();
+    let child_turns = db.session_turns(&child).unwrap();
+    let id = |request| {
+        &child_turns
+            .iter()
+            .find(|turn| turn.user_request.as_deref() == Some(request))
+            .unwrap()
+            .meta
+            .id
+    };
+    assert!(fork(&child, id("text only"), 0).unwrap().is_some());
+    assert!(matches!(
+        fork(&child, id("first capture"), 0),
+        Err(Error::Invalid(_))
+    ));
+}
+
+#[test]
 fn state_stage_error_rolls_back_the_fork_and_its_root() {
     let db = SqliteStore::memory().unwrap();
     let parent = session(&db, "parent");

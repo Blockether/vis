@@ -1446,3 +1446,7 @@ CREATE TABLE runtime_checkpoint (
          (provenance = 'local-conversion' AND source_pin IS NOT NULL AND source_pin <> pin))
 );
 CREATE INDEX idx_runtime_checkpoint_session ON runtime_checkpoint(session_id, sequence DESC);
+
+-- Runtime checkpoint pruning (generation 34).
+ALTER TABLE session_turn_soul ADD COLUMN checkpoint_pruned INTEGER NOT NULL DEFAULT 0
+  CHECK (checkpoint_pruned IN (0, 1));

@@ -182,6 +182,7 @@ fn upgrades_generation_31_with_display_request() {
     conn.execute_batch(
         "DROP TABLE runtime_checkpoint;
          DROP TABLE runtime_checkpoint_writer;
+         ALTER TABLE session_turn_soul DROP COLUMN checkpoint_pruned;
          ALTER TABLE session_turn_soul DROP COLUMN display_request;
          UPDATE vis_schema SET generation=31 WHERE id=1;",
     )
@@ -196,6 +197,43 @@ fn upgrades_generation_31_with_display_request() {
                 GENERATION
             );
             db.prepare("SELECT display_request FROM session_turn_soul")?;
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn upgrades_generation_33_without_inventing_pruned_history() {
+    let temp = Temp::new();
+    let mut store = SqliteStore::open(&temp.0).unwrap();
+    let session = store
+        .session_create(&vis_store::NewSession {
+            root: "/work".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let id = store
+        .turn_create(&vis_store::NewTurn {
+            session_id: session,
+            ..Default::default()
+        })
+        .unwrap();
+    store.close();
+    let conn = Connection::open(temp.0.join("store.db")).unwrap();
+    conn.execute_batch(
+        "ALTER TABLE session_turn_soul DROP COLUMN checkpoint_pruned;
+         UPDATE vis_schema SET generation=33 WHERE id=1;",
+    )
+    .unwrap();
+    drop(conn);
+    let store = SqliteStore::open(&temp.0).unwrap();
+    store
+        .read(|db| {
+            assert!(!db.query_row(
+                "SELECT checkpoint_pruned FROM session_turn_soul WHERE id=?1",
+                [&id],
+                |r| r.get::<_, bool>(0),
+            )?);
             Ok(())
         })
         .unwrap();

@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
-/// The native store generation. Generation 33 records the runtime checkpoint ledger.
-pub const GENERATION: i64 = 33;
+/// The native store generation. Generation 34 tracks pruned checkpoints.
+pub const GENERATION: i64 = 34;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
 static NEXT_POOL: AtomicU64 = AtomicU64::new(1);
@@ -335,14 +335,19 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         crate::sql::DISPLAY_REQUEST_FROM => {
             db.execute_batch(crate::sql::DISPLAY_REQUEST_UPGRADE)?
         }
-        32 => (),
+        32 | 33 => (),
         _ => return Err(SchemaError::mismatch(Some(stored))),
     }
     let schema = schema()?;
-    let (_, ledger) = schema
-        .split_once("-- Runtime checkpoint ledger (generation 33).")
+    let marker = if stored == 33 {
+        "-- Runtime checkpoint pruning (generation 34)."
+    } else {
+        "-- Runtime checkpoint ledger (generation 33)."
+    };
+    let (_, upgrade) = schema
+        .split_once(marker)
         .ok_or(Error::Invalid("Missing checkpoint schema."))?;
-    db.execute_batch(ledger)?;
+    db.execute_batch(upgrade)?;
     db.execute(
         "UPDATE vis_schema SET generation=?1,updated_at=?2 WHERE id=1",
         (GENERATION, now_ms()),

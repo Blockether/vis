@@ -1,7 +1,7 @@
 //! SQL statements of the SQLite store.
 
 /// The generation of the vendored `schema.sql`.
-pub(crate) const GENERATION: i64 = 33;
+pub(crate) const GENERATION: i64 = 34;
 /// A generation-31 store gets `session_turn_soul.display_request` in place.
 pub(crate) const DISPLAY_REQUEST_FROM: i64 = 31;
 pub(crate) const DISPLAY_REQUEST_UPGRADE: &str =

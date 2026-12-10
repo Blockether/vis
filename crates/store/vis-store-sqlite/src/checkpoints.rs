@@ -104,7 +104,7 @@ pub(super) fn commit(
 /// Keep the latest capture per recent transcript turn and the live head (which
 /// may be a manual run without a turn). Return only artifacts no row needs.
 fn prune(db: &Connection, session: &str) -> Result<Vec<String>> {
-    rows(
+    let pruned = rows(
         db,
         "DELETE FROM runtime_checkpoint WHERE session_id=?1 AND sequence NOT IN (
             SELECT max(sequence) FROM runtime_checkpoint WHERE session_id=?1
@@ -112,10 +112,22 @@ fn prune(db: &Connection, session: &str) -> Result<Vec<String>> {
                 SELECT max(sequence) AS sequence FROM runtime_checkpoint
                  WHERE session_id=?1 AND turn_id<>'' GROUP BY turn_id
                  ORDER BY sequence DESC LIMIT ?2
-            )) RETURNING artifact",
+            )) RETURNING artifact,turn_id",
         params![session, KEEP_TURNS],
-        |row| row.get(0),
-    )
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )?;
+    for (_, turn) in &pruned {
+        // Replacing a capture in the same turn does not leave a gap.
+        if !turn.is_empty() {
+            db.execute(
+                "UPDATE session_turn_soul SET checkpoint_pruned=1 WHERE id=?2 AND NOT EXISTS (
+                     SELECT 1 FROM runtime_checkpoint WHERE session_id=?1 AND turn_id=?2
+                 )",
+                params![session, turn],
+            )?;
+        }
+    }
+    Ok(pruned.into_iter().map(|(artifact, _)| artifact).collect())
 }
 
 pub(super) fn reap(db: &Connection, session: &str) -> Result<Vec<String>> {
@@ -143,7 +155,6 @@ pub(super) fn fork(
     whole: bool,
 ) -> Result<Vec<(RuntimeCheckpoint, RuntimeCheckpoint)>> {
     let history = history(db, session, KEEP_TURNS + 1)?;
-    let has_peer_state = !history.is_empty();
     let mut copies = Vec::new();
     for source in history.into_iter().rev() {
         let turn = if source.turn.is_empty() && whole {
@@ -161,12 +172,36 @@ pub(super) fn fork(
         insert(db, &row)?;
         copies.push((source, row));
     }
-    if copies.is_empty() && has_peer_state {
+    if pruned_after(
+        db,
+        turns,
+        copies.last().map(|(source, _)| source.turn.as_str()),
+    )? {
         return Err(Error::Invalid(
             "No peer checkpoint is retained for the selected turn.",
         ));
     }
     Ok(copies)
+}
+
+/// Only a missing capture newer than the selected state makes that state stale.
+/// A selected manual head is already live and includes all past captures.
+fn pruned_after(db: &Connection, turns: &[(String, String)], kept: Option<&str>) -> Result<bool> {
+    if kept == Some("") {
+        return Ok(false);
+    }
+    let mut statement =
+        db.prepare_cached("SELECT checkpoint_pruned FROM session_turn_soul WHERE id=?1")?;
+    for (old, _) in turns
+        .iter()
+        .rev()
+        .take_while(|(old, _)| Some(old.as_str()) != kept)
+    {
+        if statement.query_row([old], |row| row.get::<_, bool>(0))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn insert(db: &Connection, row: &RuntimeCheckpoint) -> Result<()> {
