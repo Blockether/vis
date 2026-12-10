@@ -15,13 +15,19 @@ use serde_json::{Value, json};
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 use std::{
+    collections::BTreeSet,
     ffi::{OsStr, OsString},
     fs::File,
     io::{self, Read, Write},
     path::{Component, Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
     task::{Poll, Waker},
     thread,
+    time::{Duration, Instant},
 };
 use vis_core::{
     ApiError, Request, Response,
@@ -528,19 +534,30 @@ impl FileGrant {
     }
 
     fn browse(&self, path: &str) -> FileResult {
+        self.browse_within(path, BROWSE_WAIT, probe_entry)
+    }
+
+    /// List `path`. A child that does not answer within `wait` comes back as
+    /// `access: "pending"`: macOS holds the open of a protected folder until a
+    /// person answers its privacy prompt, and one such folder must not hold the list.
+    fn browse_within(&self, path: &str, wait: Duration, probe: Probe) -> FileResult {
         let path = self.picker_spelling(path)?;
         let (dir, real) = self.picker_dir(&path)?;
         let mut names = entries(&dir)?;
         names.sort_by_key(|name| name.to_string_lossy().to_lowercase());
-        let items: Vec<_> = names
+        let jobs: Vec<_> = names
             .into_iter()
             .filter(|name| !name.to_string_lossy().starts_with('.'))
-            .filter_map(|name| {
-                let shown = path.join(&name);
-                self.authorize(&lexical(&shown), Access::Read, None).ok()?;
-                let (dir, target) = self.picker_dir(&real.join(name)).ok()?;
-                self.picker_entry(&shown, &target, &dir).ok()
-            })
+            .map(|name| (path.join(&name), real.join(name)))
+            .filter(|(shown, _)| self.authorize(&lexical(shown), Access::Read, None).is_ok())
+            .collect();
+        let grant = Arc::new(FileGrant {
+            scope: self.scope.clone(),
+            live: Arc::clone(&self.live),
+        });
+        let items: Vec<_> = probe_all(&grant, jobs, wait, probe)
+            .into_iter()
+            .flatten()
             .take(401)
             .collect();
         Ok(
@@ -684,6 +701,118 @@ fn entry_name(entry: &fs::DirEntry) -> OsString {
 fn entry_name(entry: &fs::DirEntry) -> OsString {
     entry.os_name()
 }
+/// How long a listing waits for its slowest folder.
+const BROWSE_WAIT: Duration = Duration::from_millis(1500);
+/// Folders read at once. A held folder blocks its reader, so the others go on.
+const BROWSE_READERS: usize = 8;
+/// Folders whose read still waits, so a new listing does not start a second read.
+static PROBING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+type Probe = fn(&FileGrant, &Path, &Path) -> Option<Value>;
+
+/// One folder row, or `None` when the child is no folder the picker may show.
+fn probe_entry(grant: &FileGrant, shown: &Path, real: &Path) -> Option<Value> {
+    let (dir, target) = grant.picker_dir(real).ok()?;
+    grant.picker_entry(shown, &target, &dir).ok()
+}
+
+/// A folder row whose read has not answered yet.
+fn pending_entry(shown: &Path) -> Value {
+    json!({"name":shown.file_name().unwrap_or_default().to_string_lossy(),"path":shown,"entry_count":null,"is_repo":false,"access":"pending"})
+}
+
+/// A folder row as a reader answers it.
+#[derive(Clone)]
+enum Row {
+    /// No answer yet, or an earlier listing still waits on this folder.
+    Pending,
+    /// The row, or `None` when the child is no folder the picker may show.
+    Read(Option<Value>),
+}
+
+/// Read one folder, unless an earlier listing still waits on it.
+fn read_folder(grant: &FileGrant, shown: &Path, real: &Path, probe: Probe) -> Row {
+    let lock = || {
+        PROBING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    if !lock().insert(real.to_owned()) {
+        return Row::Pending;
+    }
+    let row = probe(grant, shown, real);
+    lock().remove(real);
+    Row::Read(row)
+}
+
+/// Take the next folder until none is left, and send each answer.
+fn read_folders(
+    grant: &FileGrant,
+    jobs: &[(PathBuf, PathBuf)],
+    next: &AtomicUsize,
+    sender: &mpsc::Sender<(usize, Row)>,
+    probe: Probe,
+) {
+    loop {
+        let index = next.fetch_add(1, Ordering::Relaxed);
+        let Some((shown, real)) = jobs.get(index) else {
+            return;
+        };
+        if sender
+            .send((index, read_folder(grant, shown, real, probe)))
+            .is_err()
+        {
+            return;
+        }
+    }
+}
+
+/// Probe each `(shown, real)` pair on a few readers; rows keep their order.
+fn probe_all(
+    grant: &Arc<FileGrant>,
+    jobs: Vec<(PathBuf, PathBuf)>,
+    wait: Duration,
+    probe: Probe,
+) -> Vec<Option<Value>> {
+    let now = Instant::now();
+    let deadline = now.checked_add(wait).unwrap_or(now);
+    let jobs = Arc::new(jobs);
+    let next = Arc::new(AtomicUsize::new(0));
+    let (sender, answers) = mpsc::channel::<(usize, Row)>();
+    for _ in 0..BROWSE_READERS.min(jobs.len()) {
+        let (grant, jobs, next, sender) = (
+            Arc::clone(grant),
+            Arc::clone(&jobs),
+            Arc::clone(&next),
+            sender.clone(),
+        );
+        let reader = thread::Builder::new()
+            .name("vis-gateway-browse".into())
+            .spawn(move || read_folders(&grant, &jobs, &next, &sender, probe));
+        // A reader that cannot start leaves its folders to the others or pending.
+        if reader.is_err() {
+            break;
+        }
+    }
+    drop(sender);
+    let mut rows = vec![Row::Pending; jobs.len()];
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        let Ok((index, answer)) = answers.recv_timeout(left) else {
+            break;
+        };
+        if let Some(slot) = rows.get_mut(index) {
+            *slot = answer;
+        }
+    }
+    rows.into_iter()
+        .zip(jobs.iter())
+        .map(|(row, (shown, _))| match row {
+            Row::Read(row) => row,
+            Row::Pending => Some(pending_entry(shown)),
+        })
+        .collect()
+}
+
 fn directory(path: &Path) -> Result<OwnedFd, Errno> {
     let mut parts = path.components();
     let mut dir = root(&mut parts)?;
@@ -848,6 +977,55 @@ mod preview_tests {
         let end = grant.preview(&path("long.rs"), PREVIEW_LINES + 10).unwrap();
         assert_eq!(end["first_line"], PREVIEW_LINES / 2 + 10);
         assert_eq!(end["is_truncated"], true);
+        std::fs::remove_dir_all(&temp).unwrap();
+    }
+
+    fn held(grant: &FileGrant, shown: &Path, real: &Path) -> Option<Value> {
+        if shown.ends_with("held") {
+            thread::sleep(Duration::from_secs(3));
+        }
+        probe_entry(grant, shown, real)
+    }
+
+    // Regression: one folder that macOS held for a privacy prompt kept the
+    // whole picker on "Reading folders..." until a person answered on the Mac.
+    #[test]
+    fn a_held_folder_is_pending_and_the_rest_list_at_once() {
+        let temp = std::env::temp_dir().join(format!("vis-browse-{}", std::process::id()));
+        std::fs::remove_dir_all(&temp).ok();
+        for name in ["alpha", "held", "omega/inside"] {
+            std::fs::create_dir_all(temp.join(name)).unwrap();
+        }
+        let temp = temp.canonicalize().unwrap();
+        let grant = FileGrant {
+            scope: Scope {
+                session: "s".into(),
+                namespace: vis_guest::Namespace("s".into()),
+                root: temp.clone(),
+                scratch: None,
+                home: temp.clone(),
+            },
+            live: Arc::new(Open),
+        };
+        let at = temp.to_string_lossy().into_owned();
+        for _ in 0..2 {
+            // The second listing finds the first read still held and does not wait again.
+            let started = Instant::now();
+            let listing = grant
+                .browse_within(&at, Duration::from_millis(300), held)
+                .unwrap();
+            assert!(started.elapsed() < Duration::from_secs(2));
+            let rows = listing["entries"].as_array().unwrap();
+            let names: Vec<_> = rows
+                .iter()
+                .map(|row| row["name"].as_str().unwrap())
+                .collect();
+            assert_eq!(names, ["alpha", "held", "omega"]);
+            assert_eq!(rows[1]["access"], "pending");
+            assert_eq!(rows[1]["entry_count"], Value::Null);
+            assert_eq!(rows[2]["entry_count"], 1);
+            assert!(rows[2].get("access").is_none());
+        }
         std::fs::remove_dir_all(&temp).unwrap();
     }
 }

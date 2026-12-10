@@ -17709,6 +17709,12 @@
               "type": "null"
             }
           ]
+        },
+        "access": {
+          "description": "pending: the folder did not answer in time, for example while macOS waits for a person to allow access. entry_count is null then.",
+          "enum": [
+            "pending"
+          ]
         }
       },
       "required": [

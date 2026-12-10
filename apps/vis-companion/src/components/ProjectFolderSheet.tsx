@@ -27,6 +27,7 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { Text } from '@/components/ui/text';
 import { Toggle } from '@/components/ui/toggle';
+import { Alert } from '@/components/ui/alert';
 import { DropdownMenuLabel, DropdownMenuItem, DropdownMenuNote } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent } from '@/components/ui/popover';
 import type { MenuPosition } from '../lib/anchored-menu';
@@ -131,7 +132,31 @@ export function startingDir(startAt: string | null): string | null {
 
 
 /** The fact beside a folder's name: only that it is empty. */
+/** The folder did not answer in time, as while macOS waits for a person to allow access. */
+function isHeld(entry: BrowseEntry): boolean {
+  return entry.access === 'pending';
+}
+
+/** A folder known to hold nothing; a held folder is not known empty. */
+function isEmpty(entry: BrowseEntry): boolean {
+  return !isHeld(entry) && entry.entry_count === 0;
+}
+
+/** Names the folders that macOS holds, and the two ways to let the gateway read them. */
+function PendingNotice({ entries, label }: { entries: BrowseEntry[]; label: string }) {
+  const held = entries.filter(isHeld);
+  if (held.length === 0) return null;
+  return (
+    <Alert variant="warning" className={`border-x-0 border-t-0 ${SHEET_EDGE}`}>
+      <span className="block font-bold">macOS asks for access on {label}</span>
+      {held.map((entry) => entry.name).join(', ')} wait for Allow on that Mac. Or grant vis-agent Full Disk
+      Access in System Settings.
+    </Alert>
+  );
+}
+
 function entryMeta(entry: BrowseEntry): string | undefined {
+  if (isHeld(entry)) return 'waiting for macOS';
   return entry.entry_count === 0 ? 'empty' : undefined;
 }
 
@@ -157,6 +182,9 @@ export function projectPlaces(knownRoots: Set<string>, here: string): [string, n
  * replaces them quietly. Before this, every open waited on `GET /v1/fs` again.
  */
 const LISTINGS = new WeakMap<GatewayClient, Map<string, BrowseListing>>();
+
+/** How soon a listing with folders still waiting for macOS is read again. */
+export const PENDING_RETRY_MS = 3000;
 
 /** The remembered listing for a folder as asked (`~/code`) or as resolved. */
 function cachedListing(client: GatewayClient, path: string): BrowseListing | null {
@@ -217,6 +245,14 @@ function useFolderListing(client: GatewayClient, wanted: string, isTyping: boole
       controller.abort();
     };
   }, [client, wanted, isFresh, delay]);
+  // A folder that macOS holds for a privacy prompt answers once a person allows it,
+  // so a listing with pending rows is read again until none is left.
+  const isPending = isFresh && !!listing?.entries.some((entry) => entry.access === 'pending');
+  useEffect(() => {
+    if (!isPending) return;
+    const timer = window.setTimeout(() => setFreshFor(null), PENDING_RETRY_MS);
+    return () => window.clearTimeout(timer);
+  }, [isPending]);
   return { listing, settled, busy, error };
 }
 
@@ -285,7 +321,7 @@ export function ProjectFolderSheet({
       (!pathLeaf || entry.name.toLowerCase().startsWith(pathLeaf)) &&
       (!needle || entry.name.toLowerCase().includes(needle)) &&
       (!isGitOnly || entry.is_repo) &&
-      (!isEmptyHidden || entry.entry_count > 0),
+      (!isEmptyHidden || !isEmpty(entry)),
   );
   const repos = rows.filter((entry) => entry.is_repo);
   const others = rows.filter((entry) => !entry.is_repo);
@@ -390,7 +426,9 @@ export function ProjectFolderSheet({
       title={`${entry.name}/`}
       meta={entryMeta(entry)}
       badge={knownRoots.has(entry.path) ? 'project' : undefined}
-      isNavigation
+      isNavigation={!isHeld(entry)}
+      // Opening a held folder would wait on the same prompt.
+      disabled={isHeld(entry)}
       onSelect={() => enter(entry.path)}
     />
   );
@@ -509,6 +547,7 @@ export function ProjectFolderSheet({
           </DropdownMenuNote>
         ) : (
           <div>
+            <PendingNotice entries={listing?.entries ?? []} label={label} />
             {isPlacesShown && (
               <>
                 <DropdownMenuLabel variant="muted">Places</DropdownMenuLabel>

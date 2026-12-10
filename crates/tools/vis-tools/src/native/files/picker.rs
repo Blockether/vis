@@ -97,7 +97,7 @@ impl FileGrant {
 }
 
 /// How long a picker request waits for the first scan of a cold index.
-const READY: std::time::Duration = std::time::Duration::from_secs(5);
+const READY: Duration = Duration::from_secs(5);
 
 fn size(size: u64) -> String {
     if size < 1024 {

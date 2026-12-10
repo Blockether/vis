@@ -295,12 +295,14 @@ export interface Session {
 export interface BrowseEntry {
   name: string;
   path: string;
-  /** Visible children — enough to tell a full project from an empty shell. */
-  entry_count: number;
+  /** Visible children — enough to tell a full project from an empty shell. `null` while pending. */
+  entry_count: number | null;
   /** It is a git working tree, so it is a project and not a place that holds them. */
   is_repo: boolean;
   /** The checked-out branch, when it has one. */
   branch?: string | null;
+  /** `pending`: the folder did not answer in time, as while macOS waits for a person to allow access. */
+  access?: 'pending';
 }
 
 /** One directory of a machine's filesystem, as the browse sheet reads it. */
