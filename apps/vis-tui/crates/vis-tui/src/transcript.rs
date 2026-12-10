@@ -829,9 +829,10 @@ impl TranscriptState {
         }
         self.measure_view();
         if estimate && first_width {
-            // An immediate Find or scrollbar jump must not lay out the entire
-            // history on input. Keep packed text here, not off-screen paint rows.
+            // Cold Find already needs the exact wrapped rows. Commit their heights
+            // now so the first wheel frame or scrollbar jump doesn't reindex them.
             self.pack_search();
+            self.finish_measurements();
         }
         if self.find.active {
             self.recompute_find();

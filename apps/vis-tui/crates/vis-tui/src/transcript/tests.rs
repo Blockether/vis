@@ -1899,6 +1899,25 @@ fn windowed_history_matches_full_layout_through_navigation_and_live_updates() {
     }
 }
 
+// Cold open commits the complete index; explicitly exercise the estimated
+// layout that is still used after a width change.
+fn estimate_test_history(state: &mut TranscriptState) {
+    state.lines = Document::default();
+    state.lines.rebuild(
+        &[],
+        &state.messages,
+        RowLayout {
+            cols: state.cols,
+            folds: &state.folds,
+            answer_band: state.answer_band,
+            native: state.native,
+        },
+        true,
+    );
+    state.pack_search();
+    state.measure_view();
+}
+
 #[test]
 fn estimated_history_paints_exactly_and_keeps_the_reading_row_when_it_refines() {
     fn same_visible(approx: &TranscriptState, exact: &TranscriptState, area: Rect) {
@@ -1951,6 +1970,7 @@ fn estimated_history_paints_exactly_and_keeps_the_reading_row_when_it_refines() 
                 },
             );
         }
+        estimate_test_history(&mut approx);
         assert!(approx.measuring());
         let area = Rect::new(0, 0, 80, rows as u16);
         same_visible(&approx, &exact, area);
@@ -2047,6 +2067,33 @@ fn estimated_history_paints_exactly_and_keeps_the_reading_row_when_it_refines() 
 }
 
 #[test]
+fn cold_history_uses_the_heights_already_packed_for_find() {
+    let mut state = TranscriptState {
+        session: Some(("cold".into(), 1)),
+        ..Default::default()
+    };
+    update(
+        &mut state,
+        TranscriptMsg::Resize {
+            columns: 80,
+            rows: 24,
+            answer_band: false,
+        },
+    );
+    let bubbles = (0..256)
+        .map(|i| Bubble::assistant(i.to_string(), "A **wrapped** reply. ".repeat(i % 20)))
+        .collect();
+    update(
+        &mut state,
+        TranscriptMsg::Replace {
+            bubbles,
+            has_older: false,
+        },
+    );
+    assert!(!state.measuring(), "cold layout already knows all heights");
+}
+
+#[test]
 fn cold_history_pages_to_the_top_and_finds_the_same_rows() {
     for (seed, cols, rows) in [(7, 80, 19), (17, 200, 30), (23, 39, 13)] {
         let bubbles: Vec<_> = (0..145)
@@ -2104,6 +2151,7 @@ fn cold_history_pages_to_the_top_and_finds_the_same_rows() {
             state
         };
         let (mut lazy, mut exact) = (init(true), init(false));
+        estimate_test_history(&mut lazy);
         assert!(lazy.measuring());
         same_visible(&lazy, &exact);
         while exact.scroll.desired(exact.bottom()) > 0 {
@@ -2129,6 +2177,7 @@ fn cold_history_pages_to_the_top_and_finds_the_same_rows() {
             "find 72",
         ] {
             let (mut lazy, mut exact) = (init(true), init(false));
+            estimate_test_history(&mut lazy);
             assert!(lazy.measuring());
             same_visible(&lazy, &exact);
             for state in [&mut lazy, &mut exact] {
@@ -2216,6 +2265,9 @@ fn parked_height_round_trips_during_warmup() {
                     has_older: false,
                 },
             );
+            if state.session.is_some() {
+                estimate_test_history(state);
+            }
             update(state, TranscriptMsg::ScrollUp(3));
             while state.scroll.animating(state.bottom()) {
                 update(state, TranscriptMsg::Tick);
