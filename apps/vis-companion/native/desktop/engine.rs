@@ -11,8 +11,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+#[cfg(not(windows))]
 const INSTALLER: &str =
     "https://github.com/Blockether/vis/releases/download/installer/install-vis-agent";
+/// Each release publishes the Windows installer next to its archives.
+#[cfg(windows)]
+const INSTALLER: &str = "https://github.com/Blockether/vis/releases/latest/download/install.ps1";
 const LATEST: &str = "https://github.com/Blockether/vis/releases/latest";
 /// The file that names the newest published beta: `beta-<commit>`.
 const LATEST_BETA: &str =
@@ -28,24 +32,45 @@ const GATEWAY_LOG_LINES: usize = 20;
 /// The process id of the gateway that `engine_gateway_start` started, while it runs.
 static GATEWAY_PID: AtomicU32 = AtomicU32::new(0);
 
-/// The engine has no build for Windows or for an Intel Mac.
+/// The engine has no build for an Intel Mac. Windows on Arm runs the x64 engine,
+/// as `install.ps1` chooses it.
 const SUPPORTED: bool = cfg!(any(
     all(target_os = "macos", target_arch = "aarch64"),
     all(
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
-    )
+    ),
+    target_os = "windows"
 ));
 
 /// The installer without the terminal client. `desktop` makes each later update
 /// refresh this app too.
+#[cfg(not(windows))]
 const INSTALL: &str = r#"exec 2>&1
 set -o pipefail
 curl -fsSL "$VIS_INSTALLER" | bash -s -- --components web,desktop
 "#;
 
+/// `install.ps1` stops at its first error; its exit code is the task's.
+#[cfg(windows)]
+const INSTALL: &str = r#"$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$installer = Join-Path ([IO.Path]::GetTempPath()) ("install-vis-" + [Guid]::NewGuid() + ".ps1")
+try {
+  Invoke-WebRequest -UseBasicParsing -Uri $env:VIS_INSTALLER -OutFile $installer
+  & $installer --components web,desktop
+} catch {
+  Write-Output $_.Exception.Message
+  exit 1
+} finally {
+  Remove-Item -Force -ErrorAction SilentlyContinue $installer
+}
+exit 0
+"#;
+
 /// Update the saved track. A plain update selects the release track. Then stop the
 /// gateway that this app started, so that the page starts the new one.
+#[cfg(not(windows))]
 const UPDATE: &str = r#"exec 2>&1
 set -e
 "$VIS_AGENT" update --track "$VIS_TRACK" --components "$VIS_COMPONENTS"
@@ -55,28 +80,67 @@ if [ -n "$pid" ] && ps -p "$pid" -o command= 2>/dev/null | grep -q 'gateway star
 fi
 "#;
 
+#[cfg(windows)]
+const UPDATE: &str = r#"$ProgressPreference = 'SilentlyContinue'
+& $env:VIS_AGENT update --track $env:VIS_TRACK --components $env:VIS_COMPONENTS
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$id = Get-Content -ErrorAction SilentlyContinue $env:VIS_GATEWAY_PID | Select-Object -First 1
+if ($id) {
+  $gateway = Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction SilentlyContinue
+  if ($gateway -and $gateway.CommandLine -match 'gateway start') { & $env:VIS_AGENT gateway stop }
+}
+exit 0
+"#;
+
+/// Windows: no console window for a task, and its own group, so that a stop ends it all.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(windows)]
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+
 fn env_dir(name: &str) -> Option<PathBuf> {
     std::env::var_os(name)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
 }
 
+#[cfg(not(windows))]
 fn home() -> PathBuf {
     env_dir("HOME").unwrap_or_default()
 }
 
+#[cfg(windows)]
+fn home() -> PathBuf {
+    env_dir("USERPROFILE").or_else(|| env_dir("HOME")).unwrap_or_default()
+}
+
 /// The state directory of Vis, as the `vis-agent` command reads it.
+#[cfg(not(windows))]
 fn vis_home() -> PathBuf {
     env_dir("VIS_HOME").unwrap_or_else(|| home().join(".vis"))
 }
 
+/// `%LOCALAPPDATA%\Vis`, as `vis-agent` chooses it on Windows.
+#[cfg(windows)]
+fn vis_home() -> PathBuf {
+    env_dir("VIS_HOME")
+        .or_else(|| env_dir("LOCALAPPDATA").map(|local| local.join("Vis")))
+        .unwrap_or_else(|| home().join("AppData").join("Local").join("Vis"))
+}
+
 /// The directory of the `vis-agent` command, as the installer chooses it.
+#[cfg(not(windows))]
 fn bin_dir() -> PathBuf {
     env_dir("VIS_INSTALL_DIR").unwrap_or_else(|| home().join(".local").join("bin"))
 }
 
+#[cfg(windows)]
+fn bin_dir() -> PathBuf {
+    env_dir("VIS_INSTALL_DIR").unwrap_or_else(|| vis_home().join("bin"))
+}
+
 fn launcher() -> PathBuf {
-    bin_dir().join("vis-agent")
+    bin_dir().join(if cfg!(windows) { "vis-agent.exe" } else { "vis-agent" })
 }
 
 fn gateway_pid_file() -> PathBuf {
@@ -143,11 +207,11 @@ fn components() -> String {
 /// PATH. Add the directory of the command and the usual directories of local tools
 /// to the PATH of the login shell.
 fn path_env() -> OsString {
-    let mut dirs = vec![
-        bin_dir(),
-        PathBuf::from("/opt/homebrew/bin"),
-        PathBuf::from("/usr/local/bin"),
-    ];
+    let mut dirs = vec![bin_dir()];
+    if cfg!(unix) {
+        dirs.push(PathBuf::from("/opt/homebrew/bin"));
+        dirs.push(PathBuf::from("/usr/local/bin"));
+    }
     let path = login_env()
         .iter()
         .find(|(name, _)| name == "PATH")
@@ -159,10 +223,12 @@ fn path_env() -> OsString {
 }
 
 /// The mark before the variables that the login shell prints.
+#[cfg(unix)]
 const LOGIN_ENV_MARK: &str = "__VIS_LOGIN_ENV__";
 /// The longest time that the profiles of the login shell can take.
 const LOGIN_ENV_TIMEOUT: Duration = Duration::from_secs(10);
 /// The variables that describe the shell that reads them, not the person.
+#[cfg(unix)]
 const SHELL_STATE: [&str; 4] = ["_", "PWD", "OLDPWD", "SHLVL"];
 
 /// The variables of the person's login shell. An app that Finder or a desktop entry
@@ -255,8 +321,66 @@ fn own_group(command: &mut Command) {
     command.process_group(0);
 }
 
-#[cfg(not(unix))]
-fn own_group(_command: &mut Command) {}
+#[cfg(windows)]
+fn own_group(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+}
+
+/// A console program that the app runs opens no window.
+#[cfg(windows)]
+fn hidden(command: &mut Command) -> &mut Command {
+    use std::os::windows::process::CommandExt;
+    command.creation_flags(CREATE_NO_WINDOW)
+}
+
+#[cfg(not(windows))]
+fn hidden(command: &mut Command) -> &mut Command {
+    command
+}
+
+/// The shell that runs the script of a task.
+#[cfg(not(windows))]
+fn task_shell(script: &str) -> Command {
+    let mut command = Command::new("/bin/bash");
+    command.args(["-c", script]);
+    command
+}
+
+#[cfg(windows)]
+fn task_shell(script: &str) -> Command {
+    let mut command = Command::new("powershell.exe");
+    command.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        script,
+    ]);
+    command
+}
+
+/// Keep the newest lines of a task's output in its log.
+fn keep_lines(output: impl std::io::Read + Send + 'static) {
+    std::thread::spawn(move || {
+        for line in BufReader::new(output).split(b'\n').map_while(Result::ok) {
+            // A progress line rewrites itself with carriage returns: keep its last state.
+            let text = String::from_utf8_lossy(&line);
+            let text = text.trim_end_matches('\r');
+            let text = text.rsplit('\r').next().unwrap_or(text).trim_end();
+            if text.is_empty() {
+                continue;
+            }
+            if let Ok(mut state) = job().lock() {
+                if state.log.len() == LOG_LINES {
+                    state.log.remove(0);
+                }
+                state.log.push(text.to_string());
+            }
+        }
+    });
+}
 
 #[derive(Default)]
 struct Job {
@@ -316,9 +440,8 @@ pub async fn engine_run(task: String) -> Result<(), String> {
     if state.running {
         return Err("Another task is in progress".into());
     }
-    let mut command = Command::new("/bin/bash");
+    let mut command = task_shell(script);
     with_login_env(&mut command)
-        .args(["-c", script])
         .current_dir(home())
         .env("VIS_INSTALLER", INSTALLER)
         .env("VIS_AGENT", launcher())
@@ -327,10 +450,11 @@ pub async fn engine_run(task: String) -> Result<(), String> {
         .env("VIS_GATEWAY_PID", gateway_pid_file())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     own_group(&mut command);
     let mut child = command.spawn().map_err(|e| e.to_string())?;
     let output = child.stdout.take();
+    let errors = child.stderr.take();
     *state = Job {
         task,
         running: true,
@@ -340,23 +464,10 @@ pub async fn engine_run(task: String) -> Result<(), String> {
     };
     drop(state);
     if let Some(output) = output {
-        std::thread::spawn(move || {
-            for line in BufReader::new(output).split(b'\n').map_while(Result::ok) {
-                // A progress line rewrites itself with carriage returns: keep its last state.
-                let text = String::from_utf8_lossy(&line);
-                let text = text.trim_end_matches('\r');
-                let text = text.rsplit('\r').next().unwrap_or(text).trim_end();
-                if text.is_empty() {
-                    continue;
-                }
-                if let Ok(mut state) = job().lock() {
-                    if state.log.len() == LOG_LINES {
-                        state.log.remove(0);
-                    }
-                    state.log.push(text.to_string());
-                }
-            }
-        });
+        keep_lines(output);
+    }
+    if let Some(errors) = errors {
+        keep_lines(errors);
     }
     // The task ends with its process, not with its output: a process that it leaves
     // behind can hold the output open.
@@ -402,8 +513,23 @@ pub async fn engine_stop() -> Result<(), String> {
         }
         state.pid
     };
+    stop_group(pid)
+}
+
+#[cfg(not(windows))]
+fn stop_group(pid: u32) -> Result<(), String> {
     Command::new("/bin/sh")
         .args(["-c", &format!("kill -TERM -{pid}")])
+        .status()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// Windows has no process groups to signal: end the process tree.
+#[cfg(windows)]
+fn stop_group(pid: u32) -> Result<(), String> {
+    hidden(&mut Command::new("taskkill"))
+        .args(["/T", "/F", "/PID", &pid.to_string()])
         .status()
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -470,7 +596,7 @@ pub async fn engine_gateway_token() -> Option<String> {
 
 /// What `curl` prints for `arguments`, within ten seconds.
 fn fetch(arguments: &[&str]) -> Option<String> {
-    let output = Command::new("curl")
+    let output = hidden(&mut Command::new("curl"))
         .args(["--silent", "--max-time", "10"])
         .args(arguments)
         .env("PATH", path_env())
