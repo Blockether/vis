@@ -299,6 +299,9 @@ struct Driver {
     /// Tokens and cost of the accepted responses of this process, for `router.budget`.
     /// Shared with the project-scoped drivers, so the budget covers the process.
     spend: Rc<RefCell<(u64, f64)>>,
+    /// Input tokens per byte-estimate unit of each route, learned from usage.
+    /// Shared with the project-scoped drivers, like `spend`.
+    calibration: Rc<RefCell<vis_engine::request_health::Calibration>>,
 }
 
 /// The options of a driver that is not shared yet. Only `ModelDriverBuilder::build` makes a
@@ -391,6 +394,7 @@ impl ModelDriver {
             timeouts: Timeouts::default(),
             retry: RetryPolicy::default(),
             spend: Rc::new(RefCell::new((0, 0.0))),
+            calibration: Rc::default(),
         })
     }
 
@@ -425,6 +429,7 @@ impl ModelDriver {
             driver = driver.with_thread_cursors(store);
         }
         driver.0.spend = self.0.spend.clone();
+        driver.0.calibration = self.0.calibration.clone();
         driver.build()
     }
 
@@ -1229,6 +1234,8 @@ impl ModelDriver {
         let mut repaired = false;
         let mut needs_preflight = true;
         let mut exact_count = None;
+        let mut estimate = 0;
+        let route = format!("{id}/{}", model.name);
         loop {
             if id == "opencode-go" && !call.run.session_id.is_empty() {
                 facts
@@ -1258,8 +1265,10 @@ impl ModelDriver {
                 .as_ref()
                 .filter(|_| std::ptr::eq(sent, &request));
             if needs_preflight {
-                let estimate = history.map(|history| &history.estimate);
-                exact_count = self.preflight(sent, &facts, style, model, estimate).await?;
+                let span = history.map(|history| &history.estimate);
+                (exact_count, estimate) = self
+                    .preflight(sent, &facts, style, model, span, &route)
+                    .await?;
                 needs_preflight = false;
             }
             #[cfg(any(test, feature = "websocket"))]
@@ -1289,6 +1298,11 @@ impl ModelDriver {
             };
             let failed = match result {
                 Ok((mut reply, can_replay)) => {
+                    let input = reply.usage.as_ref().map_or(0, |usage| usage.input);
+                    self.0
+                        .calibration
+                        .borrow_mut()
+                        .observe(&route, sent, estimate, input);
                     reply.continuation.exact_input_count = exact_count;
                     self.0.health.borrow_mut().accepted(id);
                     if can_replay {

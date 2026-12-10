@@ -165,10 +165,12 @@ Tests prove the listed dialect behavior offline. `Open` marks missing proof and 
 | Prefix tests | `carries_the_pinned_writer_row_only_for_an_exact_request` uses a saved frame and synthetic turn, rejecting changed key, origin, workspace key or tool description. `tools/e2e/prompt-cache.py` checks the saved row and exact system and message prefix with marks on the next request after a staged tool turn and restart. SQLite decodes fields and expiry from a raw frame. |
 | Decode and schemas | `StreamCodec::ended` reads one flag per chunk. Build `FinalResponse` once at terminal. A 4.2 MB Chat reply in 2048-byte chunks took 9.6 ms on macOS arm64 (`--release`, best of five). Keep caller property names. Remove `strict` and `additionalProperties` only at keyword positions, including nested schemas under `properties`, `patternProperties`, `$defs`, `definitions` and `dependentSchemas`. |
 
-Below 85% of the routed input limit, use the byte estimate alone. At or above 85%, take the first count that succeeds:
+The estimate is bytes/4 times a factor that each provider and model learn from usage (`request_health::Calibration`). Before the first reply, assume 2.5 bytes per token. Each reply's input tokens, and each exact count, move the factor 30% toward the sample. Requests under 256 units or with images give no sample. The factor lives in memory for the gateway process, shared by the project drivers.
+
+Below 85% of the routed input limit, use the calibrated estimate alone. At or above 85%, take the first count that succeeds:
 
 1. Direct Anthropic Messages only: `POST /v1/messages/count_tokens` with prepared system, messages and tools, matching auth and beta headers and no generation options. The 10-second limit covers headers and body. Request health labels this full-input count `anthropic-count-tokens` on `prepared-request`.
-2. The byte estimate.
+2. The calibrated estimate.
 
 Above the input limit, return the count and limit for emergency folding before generation. Same-request retries reuse the check.
 

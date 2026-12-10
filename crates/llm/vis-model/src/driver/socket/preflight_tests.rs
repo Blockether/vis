@@ -227,9 +227,11 @@ fn overflow_stops_before_generation_and_reports_fold_inputs() {
 
 #[test]
 fn small_or_compatible_requests_do_not_call_the_counter() {
+    // 184 bytes and the framing are 58 byte units; before usage, 2.5 bytes
+    // per token makes them 93 tokens, inside the 85% band of the limit.
     for (provider, chars, url) in [
         ("anthropic", 32, MESSAGE_URL),
-        ("compatible", 320, "https://example.invalid/v1/messages"),
+        ("compatible", 184, "https://example.invalid/v1/messages"),
     ] {
         let (driver, input, transport, _) = fixture(provider, 100, chars, None, true, None);
         assert!(
@@ -250,7 +252,7 @@ fn failed_count_falls_back_to_the_estimate() {
         (429, &br#"{"input_tokens":101}"#[..]),
         (200, &b"not JSON"[..]),
     ] {
-        let (driver, input, transport, _) = fixture("anthropic", 100, 320, Some(count), true, None);
+        let (driver, input, transport, _) = fixture("anthropic", 100, 184, Some(count), true, None);
         assert!(
             scripted_reply(&driver, input)
                 .continuation
@@ -271,7 +273,7 @@ fn failed_count_falls_back_to_the_estimate() {
 fn ten_second_cap_includes_body_and_aborts_the_count() {
     let aborted = Rc::new(Cell::new(0));
     let (driver, input, transport, timer) =
-        fixture("anthropic", 100, 320, None, true, Some(aborted.clone()));
+        fixture("anthropic", 100, 184, None, true, Some(aborted.clone()));
     assert!(
         scripted_reply(&driver, input)
             .continuation

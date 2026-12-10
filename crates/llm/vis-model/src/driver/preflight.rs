@@ -10,23 +10,32 @@ impl ModelDriver {
         style: ApiStyle,
         model: &Model,
         history: Option<&vis_engine::request_health::EstimateSpan>,
-    ) -> Result<Option<ExactInputCount>, Failed> {
+        route: &str,
+    ) -> Result<(Option<ExactInputCount>, u64), Failed> {
         let estimate = vis_engine::request_health::estimate_input_with_history(request, history);
+        let tokens = self.0.calibration.borrow().tokens(route, estimate);
         // This check does not reserve output tokens by default.
         let limit = model.input_budget(0);
         let direct =
             style == ApiStyle::Messages && facts.base_url == "https://api.anthropic.com/v1";
         let count = context::check(
-            estimate,
+            tokens,
             limit,
             direct.then(|| self.count_tokens(request, facts)),
         )
         .await
         .map_err(|overflow| self.context_overflow(request, overflow))?;
-        Ok(count.exact.then(|| ExactInputCount {
+        let exact = count.exact.then(|| ExactInputCount {
             model: request.model.clone(),
             tokens: count.tokens,
-        }))
+        });
+        if let Some(exact) = &exact {
+            self.0
+                .calibration
+                .borrow_mut()
+                .observe(route, request, estimate, exact.tokens);
+        }
+        Ok((exact, estimate))
     }
 
     /// Count a system prompt with the provider's own counter, as the model sees it.

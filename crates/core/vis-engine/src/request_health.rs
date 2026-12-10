@@ -292,6 +292,53 @@ fn estimate(bytes: usize) -> u64 {
     bytes.div_ceil(4) as u64
 }
 
+/// Tokens per byte-estimate unit, in thousandths, before a route has usage:
+/// 2.5 bytes per token. Newer Claude models measure about 2.45, GPT about 4.
+const PRIOR_PERMILLE: u64 = 1600;
+
+/// Learn the tokens of each byte-estimate unit from the input usage of each
+/// provider and model. Each sample moves the factor 30% toward it.
+#[derive(Clone, Debug, Default)]
+pub struct Calibration(std::collections::BTreeMap<String, u64>);
+
+impl Calibration {
+    /// The provider's input tokens for this byte estimate on `route`.
+    pub fn tokens(&self, route: &str, estimate: u64) -> u64 {
+        let permille = self.0.get(route).copied().unwrap_or(PRIOR_PERMILLE);
+        let tokens = u128::from(estimate)
+            .saturating_mul(u128::from(permille))
+            .div_ceil(1000);
+        u64::try_from(tokens).unwrap_or(u64::MAX)
+    }
+
+    /// Take a sample from a reply. Short requests and images give poor ratios.
+    pub fn observe(&mut self, route: &str, request: &CanonicalRequest, estimate: u64, input: u64) {
+        if estimate < 256 || input == 0 || has_images(request) {
+            return;
+        }
+        let ratio = u128::from(input)
+            .saturating_mul(1000)
+            .checked_div(u128::from(estimate))
+            .unwrap_or_default();
+        let sample = u64::try_from(ratio).unwrap_or(u64::MAX).clamp(500, 4000);
+        let next = self.0.get(route).map_or(sample, |old| {
+            old.saturating_mul(7)
+                .saturating_add(sample.saturating_mul(3))
+                .checked_div(10)
+                .unwrap_or(sample)
+        });
+        self.0.insert(route.into(), next);
+    }
+}
+
+fn has_images(request: &CanonicalRequest) -> bool {
+    request
+        .messages
+        .iter()
+        .flat_map(|message| &message.parts)
+        .any(|part| matches!(part.content, Content::Image { .. }))
+}
+
 /// The byte estimate of one text that is not sent, such as root guidance on disk.
 pub fn estimate_text(text: &str) -> u64 {
     estimate(text.len())
@@ -490,6 +537,43 @@ pub fn utilization(health: &Value, input: u64, total: u64) -> Value {
 mod tests {
     use super::*;
     use crate::{prompt::Section, transcript::text_message};
+
+    #[test]
+    fn calibration_learns_each_route_from_its_input_usage() {
+        let request = CanonicalRequest::default();
+        let mut calibration = Calibration::default();
+        // Before usage: 2.5 bytes per token, so 1000 units of 4 bytes are 1600.
+        assert_eq!(calibration.tokens("anthropic/opus", 1000), 1600);
+        calibration.observe("anthropic/opus", &request, 1000, 1640);
+        assert_eq!(calibration.tokens("anthropic/opus", 1000), 1640);
+        calibration.observe("anthropic/opus", &request, 1000, 1740);
+        assert_eq!(calibration.tokens("anthropic/opus", 1000), 1670);
+        assert_eq!(calibration.tokens("openai/gpt", 1000), 1600);
+        calibration.observe("openai/gpt", &request, 1000, 1010);
+        assert_eq!(calibration.tokens("openai/gpt", 1000), 1010);
+        // Short requests, no usage and absurd ratios teach little or nothing.
+        calibration.observe("openai/gpt", &request, 100, 900);
+        calibration.observe("openai/gpt", &request, 1000, 0);
+        assert_eq!(calibration.tokens("openai/gpt", 1000), 1010);
+        calibration.observe("x/y", &request, 1000, 90_000);
+        assert_eq!(calibration.tokens("x/y", 1000), 4000);
+    }
+
+    #[test]
+    fn calibration_skips_requests_with_images() {
+        let mut request = CanonicalRequest::default();
+        let mut message = text_message(Role::User, "see");
+        let mut image = message.parts[0].clone();
+        image.content = Content::Image {
+            url: "data:image/png;base64,".into(),
+            detail: None,
+        };
+        message.parts.push(image);
+        request.messages.push(message);
+        let mut calibration = Calibration::default();
+        calibration.observe("r/m", &request, 1000, 3000);
+        assert_eq!(calibration.tokens("r/m", 1000), 1600);
+    }
 
     #[test]
     fn settled_history_keeps_named_breakdown_order() {
