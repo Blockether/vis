@@ -56,8 +56,8 @@
   },
   "vis-inference": {
     "files": 20,
-    "loc": 5557,
-    "branches": 1186
+    "loc": 5563,
+    "branches": 1187
   },
   "vis-inference-ffi": {
     "files": 7,
