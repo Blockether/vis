@@ -2448,14 +2448,6 @@ export function SessionScreen({
     const handleViewportScroll = () => {
       if (frame === null) frame = window.requestAnimationFrame(recapture);
     };
-    const handleBeforeMatch = () => {
-      // Find is a reader jump, not a clamp from changing the transcript's size.
-      // Give the browser the scroll before the matching turn mounts.
-      followingRef.current = false;
-      scrollAnchorRef.current = null;
-      correctedTopRef.current = -1;
-      noteReaderGesture();
-    };
     const noteLayoutChange = () => {
       layoutChangedRef.current = true;
     };
@@ -2514,7 +2506,6 @@ export function SessionScreen({
     });
     observer.observe(transcript);
     mutations?.observe(transcript, { childList: true, characterData: true, subtree: true });
-    viewport.addEventListener('beforematch', handleBeforeMatch, true);
     viewport.addEventListener('scroll', handleViewportScroll, {
       passive: true,
     });
@@ -2522,7 +2513,6 @@ export function SessionScreen({
     return () => {
       observer.disconnect();
       mutations?.disconnect();
-      viewport.removeEventListener('beforematch', handleBeforeMatch, true);
       viewport.removeEventListener('scroll', handleViewportScroll);
       if (frame !== null) window.cancelAnimationFrame(frame);
     };
@@ -5647,8 +5637,6 @@ export function SessionScreen({
         <StoredTurnRow
           key={turn.turn_id}
           turn={turn}
-          // Opt-in until the measured rows have been checked across hosts.
-          measuredHistory={import.meta.env.VITE_MEASURED_HISTORY === '1'}
           agentName={sessionAgentName}
           onFork={turn.turn_id ? () => void forkThrough(turn.turn_id) : undefined}
           isForking={forkingTurnId === turn.turn_id}

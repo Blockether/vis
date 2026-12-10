@@ -1,6 +1,6 @@
-import { Capacitor } from '@capacitor/core';
 import type { ComponentProps } from 'react';
-import { AssistantMessage, MeasuredHistoryRow, UserMessage } from './ChatContent';
+import { AssistantMessage, UserMessage } from './ChatContent';
+import type { TranscriptTurn } from '../lib/types';
 
 /**
  * The scroller of a transcript. The session screen and the HTML export share it, so an exported
@@ -34,40 +34,20 @@ export const OUTLINE_MIN_TURNS = 2;
 export const OUTLINE_RAIL_CLASS =
   'pointer-events-none absolute inset-0 z-10 mx-auto flex max-w-3xl items-center justify-end pr-[env(safe-area-inset-right)] mouse:max-w-6xl';
 
-type StoredTurnProps = ComponentProps<typeof AssistantMessage>;
-
-/** Park finished prose only, not stateful traces, media or live content. */
-function isParkableTurn({ turn, whole, isForking, team }: StoredTurnProps): boolean {
-  const step = turn.iterations?.length === 1 ? turn.iterations[0] : null;
-  return !!step?.assistant_prose && turn.status === 'completed' && !whole && !isForking && !team &&
-    !turn.attachments?.length && !turn.content?.length && !turn.iterations_offset &&
-    !step.forms?.length && !step.attachments?.length && !step.user_input?.length;
-}
-
-/** A persisted request and answer. The HTML export draws the same row. */
-export function StoredTurnRow({ measuredHistory, ...row }: StoredTurnProps) {
-  const { turn } = row;
-  if (measuredHistory && isParkableTurn(row)) {
-    const findable = typeof document !== 'undefined' && !!document.body && 'onbeforematch' in document.body;
-    // Native mobile has no browser find UI. Web browsers without beforematch
-    // must keep the original subtree so their own Find can still see it.
-    if (findable || Capacitor.isNativePlatform()) {
-      return (
-        <MeasuredHistoryRow turn={turn} findable={findable}>
-          {storedTurnBody({ ...row, measuredHistory: true })}
-        </MeasuredHistoryRow>
-      );
-    }
-  }
-  return <div data-turn-id={turn.turn_id}>{storedTurnBody(row)}</div>;
-}
-
-function storedTurnBody({ turn, ...answer }: StoredTurnProps) {
+/**
+ * One persisted turn of a transcript: the request, then the answer. The HTML export draws the same row.
+ */
+export function StoredTurnRow({
+  turn,
+  ...answer
+}: Omit<ComponentProps<typeof AssistantMessage>, 'turn'> & {
+  turn: TranscriptTurn;
+}) {
   const request = turn.display_request || turn.request || '';
   // A turn skips its own paint, in `AssistantMessage` (`useMeasuredPaintSkip`), never from
   // this wrapper: the size a skip stands in for has to be the one that turn MEASURED.
   return (
-    <>
+    <div data-turn-id={turn.turn_id}>
       {(turn.request_kind === 'council' || request || (turn.attachments?.length ?? 0) > 0) && (
         <UserMessage
           position={turn.position}
@@ -83,6 +63,6 @@ function storedTurnBody({ turn, ...answer }: StoredTurnProps) {
         </UserMessage>
       )}
       <AssistantMessage turn={turn} {...answer} />
-    </>
+    </div>
   );
 }

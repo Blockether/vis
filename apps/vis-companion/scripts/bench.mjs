@@ -1,6 +1,6 @@
 // Run from apps/vis-companion after npm ci, playwright install chromium and npm run build:web.
 // Compare builds on the same host, without other benchmarks or builds running.
-// --check-find needs a build with VITE_MEASURED_HISTORY=1.
+// Run --check-history --runs 1 separately: its Find, AX and frame checks affect timings.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
@@ -11,6 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { chromium } from 'playwright';
+import { checkHistory, watchHistoryAnchor } from './bench-history.mjs';
 
 // BENCH_OBSERVERS=1 counts registrations by target, outside comparison runs.
 
@@ -292,7 +293,6 @@ async function returnToTail(transcript) {
   });
 }
 
-<<<<<<< HEAD
 function workMetrics(before, after) {
   return {
     script_ms: (after.ScriptDuration - before.ScriptDuration) * 1_000,
@@ -302,46 +302,7 @@ function workMetrics(before, after) {
   };
 }
 
-async function measure(browser, gateway, origin, files, { startupOnly, historyIdleMs }) {
-=======
-/** Check the browser's beforematch event after timing, without using browser chrome. */
-async function checkHistoryFind(page, transcript, turn) {
-  const row = transcript.locator(`[data-turn-id="${turn.turn_id}"]`);
-  const target = row.locator('[hidden="until-found"]');
-  await target.waitFor({ state: 'attached' });
-  await target.evaluate((node, request) => {
-    const row = node.parentElement;
-    const height = row.getBoundingClientRect().height;
-    node.addEventListener('beforematch', (event) => {
-      window.bench.historyFind = {
-        trusted: event.isTrusted,
-        mounted: !!row.querySelector('article'),
-        sameHeight: height === row.getBoundingClientRect().height,
-        connected: node.isConnected,
-      };
-    }, { once: true });
-    const link = document.createElement('a');
-    link.href = `${location.hash || '#'}:~:text=${encodeURIComponent(request)}`;
-    link.textContent = 'Check history find';
-    link.style.cssText = 'position:fixed;top:0;left:0;z-index:2147483647;background:white';
-    document.body.append(link);
-  }, turn.request);
-  await page.getByRole('link', { name: 'Check history find' }).click();
-  await page.waitForFunction(() => window.bench.historyFind, null, { timeout: 10_000 });
-  assert.deepEqual(await page.evaluate(() => window.bench.historyFind), {
-    trusted: true, mounted: true, sameHeight: true, connected: true,
-  });
-  await row.locator('article[aria-busy]').waitFor();
-  await page.waitForFunction((id) => {
-    const row = document.querySelector(`[data-turn-id="${id}"]`);
-    const viewport = row.closest('[data-keeps-reading-position]').getBoundingClientRect();
-    const bounds = row.getBoundingClientRect();
-    return bounds.bottom > viewport.top && bounds.top < viewport.bottom;
-  }, turn.turn_id, { timeout: 10_000 });
-}
-
-async function measure(browser, gateway, origin, files) {
->>>>>>> ef007ffb2 (fix(companion): make parked history findable)
+async function measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, checkHistoryParity }) {
   const context = await browser.newContext({ viewport: VIEWPORT, serviceWorkers: 'block' });
   const errors = [];
   try {
@@ -483,6 +444,7 @@ async function measure(browser, gateway, origin, files) {
     // Let history layout and paint settle outside the timed interval.
     await sleep(1_000);
     const history_heap = await heap(cdp, page);
+    const history = checkHistoryParity ? await checkHistory(page, cdp, transcript, gateway.turns) : null;
 
     let historyIdle = {};
     if (historyIdleMs > 0) {
@@ -506,6 +468,7 @@ async function measure(browser, gateway, origin, files) {
       await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
       await cdp.send('Profiler.start');
     }
+    if (history) await watchHistoryAnchor(transcript);
     const before = await metrics(cdp);
     const started = await page.evaluate(() => performance.now());
     await gateway.replay();
@@ -537,12 +500,13 @@ async function measure(browser, gateway, origin, files) {
       printHotspots(profile);
     }
     const stream_heap = await heap(cdp, page);
-    if (CHECK_FIND) await checkHistoryFind(page, transcript, gateway.turns[0]);
+    if (history) Object.assign(history, await watchHistoryAnchor(transcript, 'stop'));
     assert.deepEqual(errors, [], 'Uncaught browser errors');
     assert.deepEqual([...gateway.unknown], [], 'Unmocked gateway routes');
     return {
       ...timing, initial_js, idle_heap, history_heap, ...historyIdle,
       ...ready,
+      ...(history && { history_parity: history }),
       stream: { ...perf, history_rows, deltas: rendered.length,
         ...workMetrics(before, after), heap: stream_heap },
     };
@@ -551,7 +515,6 @@ async function measure(browser, gateway, origin, files) {
   }
 }
 
-let CHECK_FIND = false;
 let PROFILE = '';
 let TRACE = '';
 /** Print the trace events of the renderer main thread with the most self time, by name. */
@@ -612,21 +575,21 @@ function summarize(samples) {
 
 async function main() {
   const { values } = parseArgs({ options: {
-    'check-find': { type: 'boolean', default: false },
     dir: { type: 'string', default: 'dist-web' }, runs: { type: 'string', default: '5' },
+    'check-history': { type: 'boolean', default: false },
     'startup-only': { type: 'boolean', default: false },
     'history-idle-ms': { type: 'string', default: '0' },
     out: { type: 'string', default: 'bench.json' }, profile: { type: 'string', default: '' }, trace: { type: 'string', default: '' },
   } });
-  CHECK_FIND = values['check-find'];
   PROFILE = values.profile;
   TRACE = values.trace;
   const runs = Number(values.runs);
   assert(Number.isSafeInteger(runs) && runs >= 1, '--runs must be a positive integer');
   const startupOnly = values['startup-only'];
+  const checkHistoryParity = values['check-history'];
   const historyIdleMs = Number(values['history-idle-ms']);
   assert(Number.isSafeInteger(historyIdleMs) && historyIdleMs >= 0, '--history-idle-ms must be a nonnegative integer');
-  assert(!startupOnly || !(historyIdleMs || PROFILE || TRACE), '--startup-only does not run the history or stream');
+  assert(!startupOnly || !(checkHistoryParity || historyIdleMs || PROFILE || TRACE), '--startup-only does not run the history or stream');
   const [files, schema, attach, gatewayAnswers] = await Promise.all([
     readBuild(resolve(values.dir)), contractJson('schema/gateway.json'),
     contractJson('fixtures/attach-stream.json'), contractJson('fixtures/gateway-answers.json'),
@@ -643,16 +606,19 @@ async function main() {
       const samples = [];
       for (let run = 1; run <= runs; run++) {
         console.error(`Companion benchmark: run ${run}/${runs}`);
-        samples.push(await measure(browser, gateway, origin, files, { startupOnly, historyIdleMs }));
+        samples.push(await measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, checkHistoryParity }));
       }
       const bundle = scriptSizes(files, files.keys());
       const result = {
         environment: { platform: platform(), release: release(), arch: arch(), cpu: cpus()[0]?.model,
           node: process.version, chromium: browser.version(), viewport: VIEWPORT },
         workload: { dir: values.dir, runs, startup_only: startupOnly, idle_ms: IDLE_MS,
-          history_idle_ms: historyIdleMs, history_rows: TURNS, deltas: DELTAS, delta_ms: DELTA_MS },
+          history_idle_ms: historyIdleMs, check_history: checkHistoryParity,
+          history_rows: TURNS, deltas: DELTAS, delta_ms: DELTA_MS },
         // External JS only: the standalone HTML export embeds its own code.
-        total_js: summarize([bundle]), metrics: summarize(samples), samples,
+        total_js: summarize([bundle]),
+        metrics: summarize(samples.map(({ history_parity: _historyParity, ...timing }) => timing)),
+        samples,
       };
       const json = `${JSON.stringify(result, null, 2)}\n`;
       await writeFile(values.out, json);

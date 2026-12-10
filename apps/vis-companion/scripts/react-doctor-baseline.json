@@ -120,7 +120,7 @@
   "src/components/SearchMessages.tsx react-doctor/no-array-index-as-key c456b52de9d3f7caadd118661e89d8aa744425addf520a33feac76b16ab9207a": 1,
   "src/components/SearchMessages.tsx react-doctor/no-high-complexity-react-function 4731580d900e335e96e0f005553728f3f86c842f6cf493a67458b0748b27bd51": 1,
   "src/components/SessionHeader.tsx react-doctor/no-high-complexity-react-function 5a9302b22b088f2ad3484b25ee426b67c120ce53b1bfe5bedf89a047d1f941de": 1,
-  "src/components/SessionHealth.tsx react-doctor/no-high-complexity-react-function 4b8a5f3293b07bb1f0d90e13683fa8a23c2b5c0c6b4156428712e73c469948e7": 1,
+  "src/components/SessionHealth.tsx react-doctor/no-high-complexity-react-function 65df7008ac0cd45e833e0d1243e744ef9820b10d79209927a0d4ae12013eef57": 1,
   "src/components/SessionList.tsx react-doctor/no-giant-component ba2d22f8067ab2e1370905cb2b9c85bda06147bc1c71833d58fb28bbf3f0a815": 1,
   "src/components/SessionList.tsx react-doctor/no-high-complexity-react-function 0ae684b988ffc0456119de4ab65fe8537d21806e1841bc473fbc472fb5168ee2": 1,
   "src/components/SessionList.tsx react-doctor/no-high-complexity-react-function 6ce20d9475cb2f5335a05ac4b95b4758e93afa1f20e27b362bab9956ba062016": 1,

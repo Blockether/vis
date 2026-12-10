@@ -17,7 +17,6 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react';
-import { flushSync } from 'react-dom';
 import { CODE_DEFAULT_CLASS, highlightSegments, type SyntaxSegment } from '../lib/syntax';
 import { fetchArtifact } from '../lib/artifact-fetch';
 import { useClock } from '../lib/clock';
@@ -4286,8 +4285,6 @@ function TurnPhaseLine({
 // a 24-turn transcript that really stands 443 315 px measured 100 701 px.
 const PAINT_SKIP_QUIET_MS = 400;
 
-type ParkedTurn = { height: number; text: string; matched?: boolean };
-
 // Keep the observed turn and one neighbor on each side warm; IntersectionObserver avoids
 // forced layout on the scroll path.
 const PAINT_SKIP_NEAR_MARGIN = '100%';
@@ -4439,14 +4436,8 @@ function observeNear(box: Element, onNear: (near: boolean) => void): () => void 
  * loads or size mismatches disarm it before remeasurement. `flow-root` keeps geometry
  * identical across the switch, and nearby turns remain warm before reveal.
  */
-function useMeasuredPaintSkip<Box extends HTMLElement = HTMLElement>(
-  live: boolean,
-  /** Opt-in spike: replace the body instead of skipping its paint. */
-  park?: (placeholder: ParkedTurn | null) => void,
-  revision?: TranscriptTurn,
-  findable = false,
-) {
-  const ref = useRef<Box | null>(null);
+function useMeasuredPaintSkip(live: boolean) {
+  const ref = useRef<HTMLElement | null>(null);
 
   useLayoutEffect(() => {
     const box = ref.current;
@@ -4465,7 +4456,6 @@ function useMeasuredPaintSkip<Box extends HTMLElement = HTMLElement>(
 
     /** True while this turn is within a screenful of what the reader sees. */
     let near = false;
-    let reported = false;
 
     const same = (a: Size, b: Size) =>
       Math.abs(a.width - b.width) < 0.5 && Math.abs(a.height - b.height) < 0.5;
@@ -4487,7 +4477,6 @@ function useMeasuredPaintSkip<Box extends HTMLElement = HTMLElement>(
 
     const drop = () => {
       unwatch();
-      if (park && armed) park(null);
       armed = null;
       seen = null;
       moving = null;
@@ -4523,7 +4512,6 @@ function useMeasuredPaintSkip<Box extends HTMLElement = HTMLElement>(
     }
 
     const measure = () => {
-      if (park && !reported) return;
       const width = box.offsetWidth;
 
       // The reader's own neighbourhood is never skipped, and a turn that walked
@@ -4534,7 +4522,7 @@ function useMeasuredPaintSkip<Box extends HTMLElement = HTMLElement>(
         return drop;
       }
 
-      if ((park && armed) || isPaintSkipped(box)) {
+      if (isPaintSkipped(box)) {
         // Everything a skipped turn reports is the placeholder it was given —
         // except the WIDTH, which is still the layout's own answer.
         if (!armed || Math.abs(width - armed.width) < 0.5) {
@@ -4584,16 +4572,6 @@ function useMeasuredPaintSkip<Box extends HTMLElement = HTMLElement>(
         soon();
         return;
       }
-      if (park) {
-        if (box.contains(document.activeElement) || document.getSelection()?.containsNode(box, true)) return;
-        // Read beside the geometry, before the batch writes. Take the rendered
-        // text, including formatted prose and labels, not the Markdown source.
-        const text = findable ? (box.innerText ?? box.textContent ?? '') : '';
-        return () => {
-          armed = size;
-          park({ height, text });
-        };
-      }
       return () => {
         armed = size;
         // The one-size shorthand applies the tall turn's HEIGHT to both axes. An
@@ -4606,9 +4584,8 @@ function useMeasuredPaintSkip<Box extends HTMLElement = HTMLElement>(
     };
 
     const unwatchNear = observeNear(box, (isNear) => {
-      if (isNear === near && (!park || reported)) return;
+      if (isNear === near) return;
       near = isNear;
-      reported = true;
       scheduleBoxes([box]);
     });
 
@@ -4620,49 +4597,9 @@ function useMeasuredPaintSkip<Box extends HTMLElement = HTMLElement>(
       unwatchNear();
       drop();
     };
-  }, [findable, live, park, revision]);
+  }, [live]);
 
   return ref;
-}
-
-/** Hold the measured height and the browser's search target while the turn is parked. */
-export function MeasuredHistoryRow({ turn, findable, children }: {
-  turn: TranscriptTurn;
-  findable: boolean;
-  children: ReactNode;
-}) {
-  const [parked, setParked] = useState<ParkedTurn | null>(null);
-  const measure = useMeasuredPaintSkip<HTMLDivElement>(false, setParked, turn, findable);
-  const findTarget = useCallback((target: HTMLDivElement | null) => {
-    if (!target) return;
-    // React treats `hidden` as boolean. This mode needs the string attribute.
-    target.setAttribute('hidden', 'until-found');
-    const reveal = () => {
-      // Keep the text node connected and the height fixed while the browser
-      // reveals and scrolls to it. The near observer then drops the placeholder.
-      flushSync(() => setParked((saved) => saved && { ...saved, matched: true }));
-    };
-    target.addEventListener('beforematch', reveal);
-    return () => target.removeEventListener('beforematch', reveal);
-  }, []);
-  const showTurn = !parked || parked.matched;
-  return (
-    <div
-      ref={measure}
-      data-turn-id={turn.turn_id}
-      data-history-placeholder={showTurn ? undefined : ''}
-      className={parked?.text ? 'relative' : undefined}
-      style={{ height: parked?.height }}
-    >
-      {showTurn && children}
-      {parked?.text && (
-        <div ref={findTarget} aria-hidden="true"
-          className="pointer-events-none absolute inset-0 whitespace-pre-line opacity-0 [overflow-wrap:anywhere]">
-          {parked.text}
-        </div>
-      )}
-    </div>
-  );
 }
 
 function TurnStamp({ position, createdAt }: { position?: number; createdAt?: number }) {
@@ -4810,7 +4747,6 @@ export const AssistantMessage = memo(function AssistantMessage({
   onFork,
   isForking = false,
   team,
-  measuredHistory = false,
 }: {
   turn: TranscriptTurn;
   agentName?: string;
@@ -4843,8 +4779,6 @@ export const AssistantMessage = memo(function AssistantMessage({
   /** Fork through this persisted turn, including its answer. Absent before persistence. */
   onFork?: () => void;
   isForking?: boolean;
-  /** The whole row measures its own height in the history spike. */
-  measuredHistory?: boolean;
   /** The subagents that this turn started, under its activity and above its answer. */
   team?: ReactNode;
 }) {
@@ -4889,7 +4823,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   // from its own measured height. The running turn is never skipped: it is the row
   // being read, and its height is still moving. The box is a `flow-root` so that
   // arming it cannot change the height it was armed with.
-  const paintSkip = useMeasuredPaintSkip(streaming || measuredHistory);
+  const paintSkip = useMeasuredPaintSkip(streaming);
 
   return (
     <article
@@ -5376,12 +5310,15 @@ function UserRequestText({ text, openPath }: { text: string; openPath: OpenPath 
   });
 }
 
+const NO_USER_PICTURES: TranscriptAttachment[] = [];
+const NO_UNMARKED_PICTURES: ReturnType<typeof unmarkedPictures> = [];
+
 /**
  * The parts of one user message: prose, image chips and collapsed pastes. The request
  * bubble and a queued message that a running turn received paint them the same way.
  */
 function UserMessageParts({
-  parts, pictures = [], stored, sid, turnId,
+  parts, pictures = NO_USER_PICTURES, stored, sid, turnId,
 }: {
   parts: UserMessagePart[];
   /** The pictures the person sent, in order: the nth image chip opens the nth picture. */
@@ -5391,10 +5328,15 @@ function UserMessageParts({
   turnId?: string;
 }) {
   const openPath = useOpenPath();
-  let imageAt = 0;
-  const imageCount = parts.filter((part) => part.type === 'image').length;
+  // Match authored image markers to the stored pictures in order.
+  const markers = pictures.length ? parts.filter((part) => part.type === 'image') : null;
+  const imageCount = markers?.length ?? 0;
+  const attachmentByPart = markers?.length
+    ? new Map(markers.map((part, ordinal) => [part.key, pictures[ordinal]]))
+    : null;
   // A picture with no `[Image #N]` in the text still becomes a chip, after the words.
-  const extra = pictures.slice(imageCount);
+  const extra = pictures.length > imageCount ? unmarkedPictures(pictures.slice(imageCount)) : NO_UNMARKED_PICTURES;
+  const separateChips = extra.length > 0 && parts.some((part) => part.type !== 'text' || part.text.trim());
   // Image and paste chips stay in their authored position within the text.
   const hasInlineChip = parts.some((part) => part.type !== 'text');
   return (
@@ -5410,7 +5352,7 @@ function UserMessageParts({
           <StoredImageChip
             key={part.key}
             summary={part.summary}
-            attachment={pictures[imageAt++]}
+            attachment={attachmentByPart?.get(part.key)}
             stored={stored}
             sid={sid}
             turnId={turnId}
@@ -5419,11 +5361,11 @@ function UserMessageParts({
           <PasteChip key={part.key} summary={part.summary} content={part.content} />
         ),
       )}
-      {extra.map((attachment, index) => (
-        <Fragment key={attachment.id ?? `extra-${index}`}>
-          {parts.some((part) => part.type !== 'text' || part.text.trim()) ? ' ' : null}
+      {extra.map(({ attachment, key, ordinal }) => (
+        <Fragment key={key}>
+          {separateChips ? ' ' : null}
           <StoredImageChip
-            summary={`Image #${imageCount + index + 1}: ${attachment.filename || 'image'}`}
+            summary={`Image #${imageCount + ordinal}: ${attachment.filename || 'image'}`}
             attachment={attachment}
             stored={stored}
             sid={sid}
@@ -5433,6 +5375,19 @@ function UserMessageParts({
       ))}
     </div>
   );
+}
+
+/** Legacy pictures can lack IDs. Count copies of each descriptor, not positions in the list. */
+function unmarkedPictures(pictures: TranscriptAttachment[]) {
+  const copies = new Map<string, number>();
+  return pictures.map((attachment, index) => {
+    const descriptor = attachment.id ? `id:${attachment.id}` : JSON.stringify([
+      attachment.reference, attachment.filename, attachment.media_type, attachment.size,
+    ]);
+    const copy = copies.get(descriptor) ?? 0;
+    copies.set(descriptor, copy + 1);
+    return { attachment, key: `${descriptor}:${copy}`, ordinal: index + 1 };
+  });
 }
 
 /**
@@ -5461,7 +5416,7 @@ function InlineChip({
     if (at) panelRef.current?.focus({ preventScroll: true });
   }, [at]);
   return (
-    <span {...{ [`data-${kind}`]: '' }} className="inline">
+    <span data-paste={kind === 'paste' ? '' : undefined} data-image={kind === 'image' ? '' : undefined} className="inline">
       <button
         ref={chipRef}
         type="button"
