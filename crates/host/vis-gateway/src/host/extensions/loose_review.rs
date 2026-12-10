@@ -30,6 +30,7 @@ pub(super) struct Identity {
     pub runtime_id: String,
     pub runtime_digest: String,
     pub python_abi: Option<String>,
+    pub bb_version: Option<String>,
     pub extension: String,
 }
 
@@ -58,10 +59,15 @@ impl Identity {
     fn json(&self) -> Value {
         let mut row = json!({"path":self.path, "source_digest":self.source_digest,
             "runtime_id":self.runtime_id, "runtime_digest":self.runtime_digest, "extension":self.extension});
-        if let Some(abi) = &self.python_abi
-            && let Some(fields) = row.as_object_mut()
-        {
-            fields.insert("python_abi".into(), json!(abi));
+        for (key, value) in [
+            ("python_abi", &self.python_abi),
+            ("bb_version", &self.bb_version),
+        ] {
+            if let Some(value) = value
+                && let Some(fields) = row.as_object_mut()
+            {
+                fields.insert(key.into(), json!(value));
+            }
         }
         row
     }
@@ -74,6 +80,10 @@ impl Identity {
             runtime_digest: value["runtime_digest"].as_str()?.into(),
             python_abi: value
                 .get("python_abi")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            bb_version: value
+                .get("bb_version")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             extension: value["extension"].as_str()?.into(),

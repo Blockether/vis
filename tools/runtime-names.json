@@ -16,7 +16,6 @@
     "apps/vis-tui/fixtures/syntax/inputs/python/strings.py",
     "apps/vis-tui/fixtures/transcript/inputs/code-python-36.json",
     "crates/guest/vis-guest/src/babashka.rs",
-    "crates/host/vis-gateway/src/host/runtime/python.rs",
     "resources/vis-docs/python-sandbox.md",
     "resources/vis-docs/python-sdk.md"
   ],
@@ -104,6 +103,7 @@
       "4ec9d98a0e510cb67e558caa0b32f98e451ca6acaa0e62493e2f15afe112c309": 1
     },
     "contract/schema/config.json": {
+      "581517f02bfc83a91689063d0e55394563ae17ca211ab5207f99e0139d752f21": 1,
       "7249b34102c7bf1db6da5f667cbbca8e91b544e05c70e9f06c93bd8b79354710": 1,
       "a02ccb0e02cf86d9cd50dc0e7269f9e266f3a8c403e55a3d24a5b85778afee47": 1
     },
@@ -116,8 +116,8 @@
       "be285c84d03c1c0b7ef7297124bee9dc23c32a01fc0346976793bfeccecd7b39": 1
     },
     "contract/schema/runtime-package.json": {
-      "2ecb6fafac3867464088c3527e9da598d69f6f8836e3214446fe32763022625a": 1,
-      "a575e6ef43876a8361fe9ead2eb6cea4a011e99e4305c90307e131d2ea2ed9f3": 1
+      "7b7a54eca0e7fab4254770bea5245fb39f997e5e4c457b8c2cb07deaeb5a0fae": 1,
+      "fc8cd33519d1dafeb19db0af93f7c0d8d4c8eb107bd4b84f5abc2fe8b6d7f2a9": 1
     },
     "contract/schema/runtime.json": {
       "45c82baa3d7c2f059262478a3755a125b2a9594dff4707a36cdc160f96f6d6d1": 1,
@@ -200,52 +200,40 @@
       "d8ab0b731daa7ff7e67c0b589aae5a890497dbbb8eb46839bb6a225505608f6a": 1
     },
     "crates/guest/vis-guest/src/native.rs": {
-      "513fe10fb48d43d715902468f3e7dc2edc8daab3be42bc5cb72110d5cf22424a": 1,
+      "33799222047efa433038c6ad370b60ee65d07089a4f7878338e97590152f0bdc": 1,
       "9b239fb3a63290c1b546bdf61d611f63317c6ae5c8d5e90141c7317398684f57": 1
     },
     "crates/guest/vis-guest/src/native/environment.rs": {
       "3e3c57f456cc76292ce16cac8f93ba5f5a551d07422049d357d1b2e2da31c339": 1
     },
     "crates/guest/vis-guest/src/native/package.rs": {
+      "0a7c57d1727673e53557eead6ba5ed039bdd992f13577e2e9ce115ccacc8e604": 1,
       "12b71839ce10355c6a678279a83c97a271c185e8297b393d85bcdbc9e3ca2c69": 1,
-      "15bb35b08b48d6ab937765e2b732b13617680fe1f77a30ef9848e6ce8b843f15": 1,
-      "1b32f4b9f3d0b74cce7247c0897980a9d5bfb71a149ebca03bdde48aa962e09c": 1,
       "1c2c51707be422c7e591bbe013770b90724e0abaa09219d22e809ff0cfed6431": 1,
-      "25172e0d82e30fb3a66493426c4eed725eeaa1780e7da06a65064ef3db5337af": 1,
-      "274b3e71910b00aee4b43565fe1744dc2253a0f0268bd1c8d6e97a593a2d0b88": 1,
-      "328e96c32cc1080c3b5f7d776b7707d7d52bab7d7f932a3b86ea42f36033a9cc": 1,
-      "382cfc7ea1eaeae53dfd6b8baccf0775b87ee1ebb088d0f1eaaf88958851754d": 1,
+      "27bb37e67d7d78565c028b7e0adb9f91675979f376aab0e86ad81f59e2cfda75": 1,
+      "2c4dd678c632acbd7bee15b0328abc47f576b89173a80edaa7dc52a24b947673": 1,
+      "2ee45f38cf9cd4edcf38076bd4b1ce63eddee614df4fb9c165fc26e024fb8786": 1,
       "40fa6a1e14ba8677fd9a1a7b3fee858b9dac9f451d1a9cf7c18925681826626e": 1,
       "493ed92cb20ce4473f37889f601d36425aafdaeb86d5753d145d0812752c0fde": 1,
-      "5adb25b8afaa238f18456c4ecd05b5cc04ea4dbb2f34ad3e624a204cacbd877c": 1,
-      "5ce5b51c9ae5b72afab0555214d529ae6996daf1c5b36beb02bc58715c007a66": 1,
-      "5d33609076e8629c80b4e63584016bbb4927155603f7dccbd8b56a473d5fa8d6": 1,
-      "67eb23cef5148bf41c121eae8483879da5fe6afa2cb019afe994f59bbab5f00f": 1,
-      "6fa40743d7a280062adac546d45f764747c5e4d2199e9b3f3b5dd2f9cfd70daa": 1,
-      "78a3df21bc6942180a7db26b76dd8ac0f9fd7e8558ab5a6ad5924a44bf6685c9": 1,
+      "540918d858531cc179be6cb65eee5f77848262d3a715198ffc3fe4d25dde0b9b": 1,
+      "6d15da960dd491342c1826db6e62f2299f3fafa5ce9c131011b5e7764b9021eb": 1,
+      "7baf280be67945bbffedb755c080ca18e57464d7f200b007568f336d24bf9c9a": 1,
       "9051c4a86db98fcf63f54047e07076574ce1718e19ea1aa3fdf0c5eb77732491": 1,
+      "9ad3a57cc524c2971e896424c6bf5f2de0eeb56ee7a16abb8c09cd92fca71892": 1,
       "a65c3e641a447701670a1432e0f63c601d91681e66e92ca87025fd992855a7fc": 1,
       "a931873552d4572410a4c2a590ac678caf141851379255a09eff3ffe907e274f": 1,
-      "b446fed17f1fc0c518bc9af6b4e1432e733f9d4e55e4864ee77719413348209a": 1,
       "b48d72b3a19e7ff505c8e55da1ed1ea0e54bcb7b7ad7b8fa3c314b326a90d4da": 1,
-      "b8817fc3f722b3d9267df0a9aebd778f4cc15cbc77468dc9f02999d3b849dd4e": 1,
-      "b9f9e38ad2f80d5e4394cd8e1b3fa89ec4140c77d6b81ec35d240da9f53f5657": 1,
-      "c2b14e1d8223dfacf7880eec96184598d857b82799315f04edde13b01e294938": 1,
-      "c7a4964e3098ac831c19869adf93879d81d3d0751bbb2b9e67eb5febf1b2470a": 1,
-      "c835f047fe896660e49802db59ebf1e949739cb62cc33536859c3d40bb4997ec": 1,
+      "bd038daef9dda35061a9983b95ca1cb1821100e7c569f5e8487093c6a8bef11f": 1,
       "d043ad478d1641c568f62e64233f044590dea06ecac819c85543f00455b4c2b0": 1,
-      "deeb1a5a4ad97577af38622605a78131d063a8948ee8a9224cfa478142764901": 1,
-      "e92a633a65e105e0bf5f0b07dd64d9a26cb53b5e29b1c91647aa62b74b04fd8a": 1,
-      "fcd2105e7b3a921e3c31fc4d5f7b7b6e0e4526056382e22662226135885fe02b": 1,
-      "fd2334efc67ea326c688fc0ac1b2117e621e450abc778d42c8fc7df56ce00872": 1,
-      "ff715d00c6dd01cefe4997b1639786fbc9b24d67e4e06a57fdee38c63f4344f0": 1,
-      "ff8e013e6e3ec849458d7879fadf4604423c5afa929bce73f6bb37d3374a6ece": 1
+      "d269ce8cb06fcc6ae2b2a5e1711e3fa423b57a4ed3034f4e12c1e80862e4b82f": 1,
+      "fab9d67baa60527c054da6ef7389fc3a7d9aa87345625d472a2f1aec4f9e4183": 1,
+      "fcd2105e7b3a921e3c31fc4d5f7b7b6e0e4526056382e22662226135885fe02b": 1
     },
     "crates/guest/vis-guest/src/native/pump.rs": {
       "3d7ba0025e4d901ad13e5bb6f5a8d596c7746f870cf03df53364188fb9b93368": 1
     },
     "crates/guest/vis-guest/src/runtime/package.rs": {
-      "10c92f321bb01d815fdbeaa304685739c445bc10ec0145abd9fe4af90843e67f": 1
+      "bc4cfa7e8efd0ed8145429c8a5114853df5b53e4754794d99d0afe4732599471": 1
     },
     "crates/guest/vis-guest/tests/fixtures.rs": {
       "14cac30ac201bad04893d5ce7bfe1c00437678b067cfd1efd6a7ba86d8b3a205": 1,
@@ -269,6 +257,7 @@
       "13afd986cd7eb829d2ee6a099b640b2fff7f6563af31033473ff0a57207c0e81": 1,
       "1509326f7d3980b7601a6203487c462dcca8006f2520159553058846488f6ccd": 1,
       "1eaf0b72cc92bb0c1d117a3912de52288f71dc8675bd8b8a555bf0873cb4b21d": 1,
+      "33799222047efa433038c6ad370b60ee65d07089a4f7878338e97590152f0bdc": 1,
       "445b8dd1237d26f1420423259cc50304a7bfa6d4ef34b7bb9261ec786ec94ad8": 1,
       "4a8f0f57222aed9366ac482793205e272fef478e0f1a811accbc21b4e295595c": 1,
       "7cf28c548c65848602cf72afb11870a7c463082ff34774377102474a4d5dc74b": 1,
@@ -276,11 +265,11 @@
       "822ba772b0182f7495147bac9da0fe13567fe6015e75d6e4bcae18cba5313e4c": 1,
       "92f985706a2840a47e7471dca62f8e162609e7f8e7bd0a9c3fe9be16889c477b": 1,
       "93a39b7ee1a4845a869e444d9d77e199906952598be6a5f3e7877064e0105c30": 1,
-      "a1d3114d26d28911b73c33ab38cc2309a94009c057ce0762bc78676f6963f2b1": 1,
       "ad0132fda481c1511bed8f5902fbf2462937adcda422df0db26640048ca6cb5b": 1,
       "b305bbaccdf16ffff7138eaa924c881acc485172c8c791fa403839a4eb350907": 1,
       "c03b60d71c76273eb2f674d1ece8bebdbeca496cfde09fe8cba73451f5ccc250": 1,
-      "c4e7cf88711c1b3cc190639138d451c7818edba600b6b80101c6ff9c15c616be": 1
+      "c4e7cf88711c1b3cc190639138d451c7818edba600b6b80101c6ff9c15c616be": 1,
+      "f38ef2f6b9f03b50259cf9d86a2588dc384e0298e27693fe75518d90a45f6cb8": 1
     },
     "crates/tools/vis-tools/src/attachments.rs": {
       "4b1a00f71cd4eb96b4a08aa37823adcac6a665c100dfb0f60a6dc873e0dcb154": 1,
@@ -388,7 +377,7 @@
     "apps/vis-tui/e2e/check-standalone.py": 1,
     "apps/vis-tui/e2e/worlds/empty.json": 1,
     "apps/vis-tui/e2e/worlds/error-form.json": 3,
-    "apps/vis-tui/e2e/worlds/fleet-global-app.json": 20,
+    "apps/vis-tui/e2e/worlds/fleet-global-app.json": 19,
     "apps/vis-tui/e2e/worlds/keys-ask.json": 5,
     "apps/vis-tui/e2e/worlds/keys-mouse-queue.json": 5,
     "apps/vis-tui/e2e/worlds/keys-queue-direct.json": 5,
@@ -397,7 +386,7 @@
     "apps/vis-tui/e2e/worlds/keys-shared-model.json": 7,
     "apps/vis-tui/e2e/worlds/keys-shared-queue.json": 7,
     "apps/vis-tui/e2e/worlds/live-motion.json": 3,
-    "apps/vis-tui/e2e/worlds/session.json": 22,
+    "apps/vis-tui/e2e/worlds/session.json": 21,
     "apps/vis-tui/e2e/worlds/team-dock.json": 134,
     "apps/vis-tui/e2e/worlds/team-navigation.json": 132,
     "apps/vis-tui/e2e/worlds/turn-queued.json": 8,
@@ -448,19 +437,14 @@
     "crates/host/vis-cli/src/specs.rs": 3,
     "crates/host/vis-cli/tests/cli.rs": 6,
     "crates/host/vis-gateway/src/host/extensions/loose_review.rs": 5,
-    "crates/host/vis-gateway/src/host/extensions/loose_review/cli.rs": 5,
+    "crates/host/vis-gateway/src/host/extensions/loose_review/cli.rs": 2,
     "crates/host/vis-gateway/src/host/extensions/loose_review/tests.rs": 4,
-    "crates/host/vis-gateway/src/host/extensions/package.rs": 6,
-    "crates/host/vis-gateway/src/host/extensions/package/session.rs": 5,
-    "crates/host/vis-gateway/src/host/extensions/package/session/loose.rs": 11,
-    "crates/host/vis-gateway/src/host/extensions/package/session/loose/managed.rs": 1,
-    "crates/host/vis-gateway/src/host/extensions/package/sync.rs": 1,
+    "crates/host/vis-gateway/src/host/extensions/package/session/loose.rs": 6,
     "crates/host/vis-gateway/src/host/mcp/catalogs.rs": 1,
-    "crates/host/vis-gateway/src/host/runtime.rs": 10,
-    "crates/host/vis-gateway/src/host/runtime/cli.rs": 9,
-    "crates/host/vis-gateway/src/host/runtime/doctor.rs": 3,
-    "crates/host/vis-gateway/src/host/runtime/format.rs": 1,
-    "crates/host/vis-gateway/src/host/runtime/python.rs": 55,
+    "crates/host/vis-gateway/src/host/runtime.rs": 5,
+    "crates/host/vis-gateway/src/host/runtime/cli.rs": 4,
+    "crates/host/vis-gateway/src/host/runtime/doctor.rs": 5,
+    "crates/host/vis-gateway/src/host/runtime/interpreter.rs": 75,
     "crates/host/vis-gateway/src/store/tests.rs": 2,
     "crates/host/vis-gateway/src/turns/fixture.rs": 1,
     "crates/host/vis-gateway/tests/extension_cli.rs": 1,
@@ -490,7 +474,7 @@
     "resources/vis-docs/automations.md": 2,
     "resources/vis-docs/components.md": 20,
     "resources/vis-docs/configuration-api.md": 12,
-    "resources/vis-docs/configuration.md": 53,
+    "resources/vis-docs/configuration.md": 62,
     "resources/vis-docs/context-management-api.md": 4,
     "resources/vis-docs/context-management.md": 4,
     "resources/vis-docs/council-api.md": 6,
@@ -542,7 +526,7 @@
     "tools/e2e/extension-services.py": 1,
     "tools/e2e/extension-settings.py": 1,
     "tools/e2e/extension-views.py": 1,
-    "tools/e2e/extensions.py": 1,
+    "tools/e2e/extensions.py": 5,
     "tools/e2e/files.py": 4,
     "tools/e2e/fork-state.py": 1,
     "tools/e2e/hitl.py": 2,

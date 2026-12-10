@@ -42,8 +42,6 @@ pub struct CommandPaths<'a> {
     pub package_dir: Option<&'a Path>,
 }
 
-const PYTHON: &str = "${python}";
-
 /// The host probed this interpreter. A descriptor can name the token, not a path.
 #[derive(Clone, Debug)]
 pub struct PythonInterpreter {
@@ -53,6 +51,39 @@ pub struct PythonInterpreter {
     pub version: [u32; 3],
     pub gil: bool,
     pub probe_json: String,
+}
+
+/// Host-probed executable and the metadata needed to launch it.
+#[derive(Clone, Debug)]
+pub enum SystemInterpreter {
+    Python(PythonInterpreter),
+    Bb {
+        executable: PathBuf,
+        version: [u32; 3],
+    },
+}
+
+impl SystemInterpreter {
+    pub fn token(&self) -> &'static str {
+        match self {
+            Self::Python(_) => "python",
+            Self::Bb { .. } => "bb",
+        }
+    }
+
+    pub fn executable(&self) -> &Path {
+        match self {
+            Self::Python(info) => &info.executable,
+            Self::Bb { executable, .. } => executable,
+        }
+    }
+
+    pub fn version(&self) -> [u32; 3] {
+        match self {
+            Self::Python(info) => info.version,
+            Self::Bb { version, .. } => *version,
+        }
+    }
 }
 
 /// A Windows jail failure while granting or starting the selected interpreter.
@@ -99,7 +130,7 @@ pub struct Package {
     root: PathBuf,
     descriptor: Descriptor,
     commands: Commands,
-    python: Option<Arc<PythonInterpreter>>,
+    interpreter: Option<Arc<SystemInterpreter>>,
     target: Target,
     pub(crate) manifest_sha256: String,
     pub(crate) sha256: PackageSha256,
@@ -226,16 +257,21 @@ impl Package {
             root,
             descriptor,
             commands,
-            python: None,
+            interpreter: None,
             target,
             manifest_sha256,
             sha256: portable_sha256,
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             verified: Default::default(),
         };
+        let interpreter = package
+            .descriptor
+            .interpreter
+            .as_ref()
+            .map(|spec| (spec.token.as_str(), package.root()));
         for argv in command_lists(&package.commands).into_iter().flatten() {
             let program = argv.first().ok_or_else(empty_command)?;
-            if program != PYTHON {
+            if interpreter_arg(program, interpreter).is_none() {
                 package.executable(&expand(
                     program,
                     &package.root,
@@ -265,23 +301,38 @@ impl Package {
     }
 
     /// Bind the host selection without changing the package under review.
-    pub fn with_python(mut self, python: Arc<PythonInterpreter>) -> Self {
-        self.python = Some(python);
+    pub fn with_interpreter(mut self, interpreter: Arc<SystemInterpreter>) -> Self {
+        self.interpreter = Some(interpreter);
         self
     }
 
-    pub fn python(&self) -> Option<&Arc<PythonInterpreter>> {
-        self.python.as_ref()
+    pub fn with_python(self, python: Arc<PythonInterpreter>) -> Self {
+        self.with_interpreter(Arc::new(SystemInterpreter::Python(Arc::unwrap_or_clone(
+            python,
+        ))))
+    }
+
+    pub fn interpreter(&self) -> Option<&Arc<SystemInterpreter>> {
+        self.interpreter.as_ref()
+    }
+
+    pub fn interpreter_executable(&self) -> Option<&Path> {
+        self.interpreter().map(|info| info.executable())
+    }
+
+    pub fn python(&self) -> Option<&PythonInterpreter> {
+        match self.interpreter.as_deref()? {
+            SystemInterpreter::Python(info) => Some(info),
+            SystemInterpreter::Bb { .. } => None,
+        }
     }
 
     pub fn interpreter_paths(&self) -> impl Iterator<Item = &Path> {
-        self.python.iter().flat_map(|info| {
-            [
-                info.executable.as_path(),
-                info.base_prefix.as_path(),
-                info.prefix.as_path(),
-            ]
-        })
+        self.interpreter_executable().into_iter().chain(
+            self.python()
+                .into_iter()
+                .flat_map(|info| [info.base_prefix.as_path(), info.prefix.as_path()]),
+        )
     }
 
     pub fn boot_paths(&self) -> Vec<PathBuf> {
@@ -323,28 +374,32 @@ impl Package {
             ));
         };
         let (program, args) = argv.split_first().ok_or_else(empty_command)?;
-        let python = self.python.as_ref().map(|info| info.executable.as_path());
-        if self.descriptor.interpreter.is_some() && python.is_none() {
-            return Err(bad(
-                "Resolve the runtime's Python interpreter before launch.",
-            ));
-        }
-        let program = if program == PYTHON {
-            python
-                .ok_or_else(|| bad("Resolve the runtime's Python interpreter before launch."))?
-                .to_owned()
+        let interpreter = self.command_interpreter()?;
+        let program = if let Some(path) = interpreter_arg(program, interpreter) {
+            path.to_owned()
         } else {
             self.executable(&expand(program, &self.root, CommandPaths::default(), None)?)?
         };
         let mut command = Command::new(program);
         command.env_clear();
-        if let Some(info) = &self.python {
+        if let Some(info) = self.python() {
             command.env("VIS_PYTHON_INFO", &info.probe_json);
         }
         for arg in args {
-            command.arg(expand(arg, &self.root, paths, python)?);
+            command.arg(expand(arg, &self.root, paths, interpreter)?);
         }
         Ok(command)
+    }
+
+    fn command_interpreter(&self) -> io::Result<Option<(&str, &Path)>> {
+        let Some(spec) = &self.descriptor.interpreter else {
+            return Ok(None);
+        };
+        self.interpreter
+            .as_deref()
+            .filter(|info| info.token() == spec.token)
+            .map(|info| Some((info.token(), info.executable())))
+            .ok_or_else(|| bad("Resolve the runtime's system interpreter before launch."))
     }
 
     /// Select a one-shot operation. The host still owns the request, jail and reply limits.
@@ -588,8 +643,11 @@ fn check_descriptor(d: &Descriptor) -> io::Result<()> {
     let preview = Path::new(".");
     for argv in lists.flat_map(command_lists).flatten() {
         let (program, args) = argv.split_first().ok_or_else(empty_command)?;
-        let python = d.interpreter.as_ref().map(|_| preview);
-        if program != PYTHON || python.is_none() {
+        let interpreter = d
+            .interpreter
+            .as_ref()
+            .map(|spec| (spec.token.as_str(), preview));
+        if interpreter_arg(program, interpreter).is_none() {
             expand(program, preview, CommandPaths::default(), None)?;
         }
         for arg in args {
@@ -601,27 +659,29 @@ fn check_descriptor(d: &Descriptor) -> io::Result<()> {
                     scratch_dir: Some(preview),
                     package_dir: Some(preview),
                 },
-                python,
+                interpreter,
             )?;
         }
     }
     Ok(())
 }
 
+fn interpreter_arg<'a>(arg: &str, interpreter: Option<(&str, &'a Path)>) -> Option<&'a Path> {
+    let (token, path) = interpreter?;
+    (arg.strip_prefix("${")?.strip_suffix('}')? == token).then_some(path)
+}
+
 fn expand(
     mut arg: &str,
     root: &Path,
     paths: CommandPaths<'_>,
-    python: Option<&Path>,
+    interpreter: Option<(&str, &Path)>,
 ) -> io::Result<OsString> {
     if arg.contains('\0') {
         return Err(bad("Runtime command contains a zero byte"));
     }
-    if arg == PYTHON {
-        return python
-            .map(Path::as_os_str)
-            .map(OsString::from)
-            .ok_or_else(|| bad("Supply a value for the runtime command placeholder"));
+    if let Some(path) = interpreter_arg(arg, interpreter) {
+        return Ok(path.as_os_str().to_owned());
     }
     let mut value = OsString::new();
     let mut after_path = false;

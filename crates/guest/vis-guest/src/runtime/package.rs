@@ -118,14 +118,21 @@ pub struct Interpreter {
 }
 
 impl Interpreter {
-    pub fn minimum(&self) -> Option<(u32, u32)> {
-        let (major, minor) = self.min_version.split_once('.')?;
+    pub fn minimum(&self) -> Option<[u32; 3]> {
+        let mut parts = self.min_version.split('.');
         let part = |value: &str| {
             (value.len() <= 9 && value.bytes().all(|b| b.is_ascii_digit()))
                 .then(|| value.parse::<u32>().ok())
                 .flatten()
         };
-        Some((part(major)?, part(minor)?))
+        let major = part(parts.next()?)?;
+        let minor = part(parts.next()?)?;
+        let patch = match (self.token.as_str(), parts.next()) {
+            ("python", None) => 0,
+            ("bb", Some(patch)) => part(patch)?,
+            _ => return None,
+        };
+        parts.next().is_none().then_some([major, minor, patch])
     }
 }
 
@@ -154,7 +161,7 @@ pub fn parse_descriptor(bytes: &[u8]) -> Result<Descriptor, DescriptorError> {
         _ => return Err(DescriptorError::Version),
     }
     let interpreter = descriptor.interpreter.as_ref();
-    if interpreter.is_some_and(|spec| spec.token != "python" || spec.minimum().is_none()) {
+    if interpreter.is_some_and(|spec| spec.minimum().is_none()) {
         return Err(DescriptorError::Fields);
     }
     validate::descriptor(&descriptor)

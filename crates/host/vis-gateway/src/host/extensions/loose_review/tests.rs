@@ -29,6 +29,7 @@ pub(super) fn world() -> (World, PathBuf, Identity) {
             runtime_id: "toy".into(),
             runtime_digest: "original release".into(),
             python_abi: None,
+            bb_version: None,
             extension: "greeter".into(),
         },
     )
@@ -67,6 +68,7 @@ fn review_survives_restart_but_changed_inputs_need_a_new_review() {
     assert!(other_runtime.receipt(&home).is_none());
     let new_python = Identity {
         python_abi: Some("3.13-gil-true".into()),
+        bb_version: None,
         ..identity.clone()
     };
     assert!(new_python.receipt(&home).is_none());
@@ -79,6 +81,28 @@ fn review_survives_restart_but_changed_inputs_need_a_new_review() {
     };
     assert!(changed.receipt(&home).is_none());
     assert!(changed.record(&home, []).unwrap().approval.is_none());
+}
+
+#[test]
+fn a_bb_upgrade_requires_a_new_loose_extension_review() {
+    let (_world, home, identity) = world();
+    let installed = Identity {
+        bb_version: Some("1.12.214".into()),
+        ..identity
+    };
+    let requests = [("env".into(), "DEMO".into())];
+    let old = installed.record(&home, requests.clone()).unwrap();
+    old.approve(&home, false, || true).unwrap();
+    assert!(installed.receipt(&home).is_some());
+
+    let upgraded = Identity {
+        bb_version: Some("1.12.215".into()),
+        ..installed
+    };
+    assert!(upgraded.receipt(&home).is_none());
+    let new = upgraded.record(&home, requests).unwrap();
+    assert_ne!(old.id, new.id);
+    assert!(new.pending());
 }
 
 #[test]

@@ -20,7 +20,7 @@ async fn start(
     if !session_v2::available(package.descriptor()) {
         return None;
     }
-    let package = python::bind_scope(package, home).await.ok()?;
+    let package = interpreter::bind_scope(package, home).await.ok()?;
     let (jail, scope, authority, scratch) = prepare(
         home,
         None,

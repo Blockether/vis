@@ -77,7 +77,7 @@ impl Sync<'_> {
         let digest = &*self.digest.insert(digest);
         let runtime = self.host.runtime.descriptor();
         let root = container.join(version);
-        let version = python::approval_version(&self.host.runtime);
+        let version = interpreter::approval_version(&self.host.runtime);
         let identity = approval::identity(&root, &runtime.id, &version, digest)?;
         approval::check_current(&root)?;
         approval::verify(self.host.catalog, &identity, &root)?;

@@ -5,8 +5,8 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 use vis_guest::native::{
-    CommandKind, CommandPaths, Package, PackageOperation, PythonInterpreter, Target,
-    discover_installed,
+    CommandKind, CommandPaths, Package, PackageOperation, PythonInterpreter, SystemInterpreter,
+    Target, discover_installed,
 };
 use vis_testkit::{load_fixture, validate_root_schema};
 
@@ -494,6 +494,69 @@ fn python_commands_use_only_the_interpreter_bound_by_the_host() {
     value.as_object_mut().unwrap().remove("interpreter");
     write_descriptor(&home.0, &value);
     assert!(Package::read_at(&home.0, Target::LinuxArm64).is_err());
+}
+
+#[test]
+fn babashka_descriptor_can_use_a_system_executable_or_keep_its_bundled_one() {
+    let home = Temp::new();
+    let mut value = load_fixture("runtime-package")["valid"]
+        ["Both roles with platform overrides and unavailable operations"]["value"].clone();
+    value.as_object_mut().unwrap().remove("platforms");
+    value["commands"] = serde_json::json!({"session":["bin/example"], "extension":["bin/example"], "package":["bin/example"]});
+    write_descriptor(&home.0, &value);
+    let target = Target::LinuxArm64;
+    let paths = CommandPaths::default();
+    let old = Package::read_at(&home.0, target).unwrap();
+    assert_eq!(
+        old.command(CommandKind::Session, paths)
+            .unwrap()
+            .get_program(),
+        home.0.join("bin/example")
+    );
+    assert_eq!(old.boot_paths(), std::slice::from_ref(&home.0));
+
+    value["interpreter"] = serde_json::json!({"token":"bb", "min_version":"1.12.214"});
+    value["commands"] = serde_json::json!({"session":["${bb}", "${runtime_dir}/peer.clj"],
+        "extension":["bin/example", "${bb}"], "package":["${bb}", "${runtime_dir}/package.clj"]});
+    assert_eq!(validate_root_schema("runtime-package", &value), Ok(()));
+    write_descriptor(&home.0, &value);
+    let package = Package::read_at(&home.0, target).unwrap();
+    assert!(package.command(CommandKind::Session, paths).is_err());
+
+    let binary = home.0.join("system bb");
+    let package = package.with_interpreter(std::sync::Arc::new(SystemInterpreter::Bb {
+        executable: binary.clone(),
+        version: [1, 12, 214],
+    }));
+    assert_eq!(package.boot_paths(), [home.0.clone(), binary.clone()]);
+    assert_eq!(
+        package.interpreter_paths().collect::<Vec<_>>(),
+        [binary.as_path()]
+    );
+    assert_eq!(
+        package
+            .command(CommandKind::Session, paths)
+            .unwrap()
+            .get_program(),
+        &binary
+    );
+    assert_eq!(
+        package
+            .package_command(PackageOperation::Prepare, paths)
+            .unwrap()
+            .get_program(),
+        &binary
+    );
+    let extension = package.command(CommandKind::Extension, paths).unwrap();
+    assert_eq!(extension.get_args().next(), Some(binary.as_os_str()));
+
+    value["interpreter"]["min_version"] = "1.12".into();
+    assert!(validate_root_schema("runtime-package", &value).is_err());
+    write_descriptor(&home.0, &value);
+    assert!(Package::read_at(&home.0, target).is_err());
+    value.as_object_mut().unwrap().remove("interpreter");
+    write_descriptor(&home.0, &value);
+    assert!(Package::read_at(&home.0, target).is_err());
 }
 
 #[test]

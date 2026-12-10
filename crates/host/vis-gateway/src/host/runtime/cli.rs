@@ -130,7 +130,7 @@ pub(crate) fn run(home: &Path, args: &[String]) -> io::Result<Output> {
         return Err(io::Error::other("This runtime has no command-line tool."));
     }
     let grants = request.filter(|_| approved).cloned().unwrap_or_default();
-    let package = super::python::bind_local(package.clone(), home)?;
+    let package = super::interpreter::bind_local(package.clone(), home)?;
     #[cfg(windows)]
     return run_windows(
         &package,
@@ -308,8 +308,8 @@ fn run_windows(
             .map_err(refusal)?;
         let staged = jail.stage(package.root(), "runtime").map_err(confine)?;
         let mut staged = Package::read_at(&staged, target)?;
-        if let Some(python) = package.python() {
-            staged = staged.with_python(python.clone());
+        if let Some(interpreter) = package.interpreter() {
+            staged = staged.with_interpreter(interpreter.clone());
         }
         if staged.digest()? != digest {
             return Err(io::Error::other(

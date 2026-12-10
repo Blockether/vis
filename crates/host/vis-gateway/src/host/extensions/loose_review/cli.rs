@@ -1,7 +1,7 @@
 //! List and approve reviews without starting a gateway or running source code.
 
 use super::*;
-use crate::{host::runtime::python, server::Canonical};
+use crate::{host::runtime::interpreter, server::Canonical};
 use std::fmt::Write;
 use vis_cli::Arguments;
 use vis_guest::native::{Package, discover_installed};
@@ -12,8 +12,10 @@ fn current(home: &Path, packages: &[Package], identity: &Identity) -> bool {
         .find(|p| p.descriptor().id == identity.runtime_id)
         .is_some_and(|p| {
             p.digest().is_ok_and(|hash| hash == identity.runtime_digest)
-                && python::bind_local(p.clone(), home)
-                    .is_ok_and(|package| python::abi(&package) == identity.python_abi)
+                && interpreter::bind_local(p.clone(), home).is_ok_and(|package| {
+                    interpreter::abi(&package) == identity.python_abi
+                        && interpreter::bb_version(&package) == identity.bb_version
+                })
         })
 }
 
@@ -129,6 +131,7 @@ mod tests {
                 runtime_id: "toy-extension".into(),
                 runtime_digest: "runtime".into(),
                 python_abi: None,
+                bb_version: None,
             },
             id: "review-id".into(),
             requests: [("network".into(), "example.test:22".into())].into(),

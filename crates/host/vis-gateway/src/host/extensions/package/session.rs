@@ -455,7 +455,7 @@ fn pick(
     let canonical_root = session_root.map(Path::canonical).transpose()?;
     let session_root = canonical_root.as_deref();
     let id = &runtime.descriptor().id;
-    let version = &python::approval_version(runtime);
+    let version = &interpreter::approval_version(runtime);
     let scopes = directories(home, user, session_root).filter(|(layer, _)| {
         if *layer == "global" {
             scope.global
@@ -664,7 +664,7 @@ fn scan_reviewed(
             .iter()
             .any(|runtime| runtime.descriptor().interpreter.is_some())
         {
-            python::machine_config(&home).await?
+            interpreter::machine_config(&home).await?
         } else {
             Value::Null
         };
@@ -689,7 +689,7 @@ fn review_runtime(
     raw: &Value,
     pick: impl FnOnce(&Package) -> io::Result<Review>,
 ) -> (Arc<Package>, io::Result<Review>) {
-    match python::bind(runtime.as_ref().clone(), raw).map(Arc::new) {
+    match interpreter::bind(runtime.as_ref().clone(), raw).map(Arc::new) {
         Ok(runtime) => {
             let packages = pick(&runtime);
             (runtime, packages)
@@ -1580,7 +1580,7 @@ impl Extensions {
         if !can_extend(&runtime) {
             return Ok(false);
         }
-        let Ok(runtime) = python::bind_scope(runtime, &home).await else {
+        let Ok(runtime) = interpreter::bind_scope(runtime, &home).await else {
             return Ok(false);
         };
         let (snapshots, _, _, _) = review(home, root, resources, realm, &runtime).await?;
@@ -1602,7 +1602,7 @@ impl Extensions {
                 return Ok((Self::default(), vec![], vec![]));
             }
             let id = runtime.descriptor().id.clone();
-            let runtime = match python::bind_scope(runtime, &home).await {
+            let runtime = match interpreter::bind_scope(runtime, &home).await {
                 Ok(runtime) => runtime,
                 Err(error) => {
                     return Ok((

@@ -656,6 +656,25 @@ candidates it found.
 Run `vis-agent doctor` with the Python runtime selected to see the interpreter. Restart the gateway
 after installing or replacing Python so it runs the check again.
 
+## Babashka interpreter
+
+A Babashka runtime that does not bundle `bb` needs it on the gateway machine. On macOS, install
+it with `brew install borkdude/brew/babashka`. On Windows, use `scoop install babashka` or
+`winget install Babashka.Babashka`. On Linux, see [Babashka](https://babashka.org).
+To choose a specific executable, set its absolute path in `~/.vis/config.yml`:
+
+```yaml
+runtime_settings:
+  bb:
+    interpreter: /opt/homebrew/bin/bb
+```
+
+This setting is machine-only. Without it, Vis tries `PATH` first. On macOS and Linux it then
+tries `/opt/homebrew/bin`, `/usr/local/bin` and `~/.local/bin`. On Windows it checks the Scoop and
+WinGet install locations. Vis skips versions older than the runtime package requires. Run
+`vis-agent doctor` with the Babashka runtime selected to see the version and path. Replacing
+`bb` with a different version requires a new approval for extensions that use it.
+
 ## Python TLS validation
 
 Python defaults to strict TLS. Set `runtime_settings.python.tls_strict` in

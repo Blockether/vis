@@ -12,7 +12,7 @@ mod sync;
 
 use super::approval::{self, SOURCE_LIMIT, document, real_dir, tree_digest};
 use crate::{
-    host::runtime::{bundle_resources, python},
+    host::runtime::{bundle_resources, interpreter},
     server::Canonical,
 };
 
@@ -137,7 +137,7 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
         }
         let catalog = home.join("extension-approvals");
         if op == "sync" {
-            let runtime = python::bind(runtime, &config.global_raw())?;
+            let runtime = interpreter::bind(runtime, &config.global_raw())?;
             let resources = bundle_resources(&bundle)?;
             sync_output = Some(sync::run(
                 InstallHost {
@@ -235,7 +235,7 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
             return Err(bad("Use a full lowercase Git commit SHA."));
         }
         let resources = bundle_resources(&bundle)?;
-        let runtime = python::bind(runtime, &config.global_raw())?;
+        let runtime = interpreter::bind(runtime, &config.global_raw())?;
         let runtime_home = InstallHost {
             home: &home,
             user: &user,
@@ -705,7 +705,7 @@ pub(crate) fn rebuild_carried(
         .ok_or_else(|| {
             io::Error::other(format!("Runtime {id:?} is not available for extensions."))
         })?;
-    let runtime = python::bind_local(runtime, home)?;
+    let runtime = interpreter::bind_local(runtime, home)?;
     let catalog = home.join("extension-approvals");
     let bundle = env::current_exe()?
         .parent()
@@ -721,7 +721,7 @@ pub(crate) fn rebuild_carried(
         runtime,
         artifact_limit: artifact_limit(&Value::Null)?,
     };
-    let version = python::approval_version(&host.runtime);
+    let version = interpreter::approval_version(&host.runtime);
     let mut lines = Vec::new();
     for store in stores {
         for (name, installed_version) in installed(store)? {
@@ -1143,7 +1143,7 @@ impl InstallHost<'_> {
         let runtime = &self.runtime;
         let descriptor = runtime.descriptor();
         let id = &descriptor.id;
-        let version_runtime = &python::approval_version(runtime);
+        let version_runtime = &interpreter::approval_version(runtime);
         let runtime_digest = runtime.review(&self.home.join("runtimes"))?;
         let declaration = document(&source.join("vis-extension.json"), 128 * 1024)?;
         let name = declaration["name"]

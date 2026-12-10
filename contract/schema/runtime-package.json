@@ -27,9 +27,12 @@
       "additionalProperties": false,
       "required": ["token", "min_version"],
       "properties": {
-        "token": {"const": "python"},
-        "min_version": {"type": "string", "pattern": "^[0-9]{1,9}\\.[0-9]{1,9}$(?![\\s\\S])"}
-      }
+        "token": {"enum": ["python", "bb"]},
+        "min_version": {"type": "string"}
+      },
+      "if": {"properties": {"token": {"const": "bb"}}},
+      "then": {"properties": {"min_version": {"pattern": "^[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}$(?![\\s\\S])"}}},
+      "else": {"properties": {"min_version": {"pattern": "^[0-9]{1,9}\\.[0-9]{1,9}$(?![\\s\\S])"}}}
     },
     "browser": {"$ref": "#/$defs/browser"},
     "platforms": {
@@ -282,7 +285,7 @@
       "description": "Use a path relative to the package root. Use forward slashes and no parent directory segments."
     },
     "argv": {
-      "description": "Start the command without a shell. The host can replace ${runtime_dir}, ${control_socket}, ${scratch_dir}, ${package_dir}, and ${python}. Use ${python} only with an interpreter declaration.",
+      "description": "Start the command without a shell. The host can replace ${runtime_dir}, ${control_socket}, ${scratch_dir}, ${package_dir}, and the declared interpreter token (${python} or ${bb}). Use an interpreter token as a whole argument.",
       "type": "array",
       "maxItems": 64,
       "items": {"type": "string", "maxLength": 1024},

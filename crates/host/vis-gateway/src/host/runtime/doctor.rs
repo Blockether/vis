@@ -196,7 +196,7 @@ async fn inspect(home: &Path, root: &Path, config: Option<&Config>) -> io::Resul
     let Some(package) = packages.into_iter().find(|row| row.descriptor().id == id) else {
         return Ok(out);
     };
-    let package = match super::python::bind_scope(Arc::new(package), home).await {
+    let package = match super::interpreter::bind_scope(Arc::new(package), home).await {
         Ok(package) => package,
         Err(error) => {
             return Ok(vec![Message::new(
@@ -240,16 +240,25 @@ async fn inspect(home: &Path, root: &Path, config: Option<&Config>) -> io::Resul
 }
 
 fn interpreter_message(package: &Package, id: &str) -> Option<Message> {
-    let info = package.python()?;
-    let [major, minor, patch] = info.version;
-    let gil = if info.gil { "GIL on" } else { "GIL off" };
+    let info = package.interpreter()?;
+    let [major, minor, patch] = info.version();
+    let (name, suffix) = package.python().map_or(("Babashka", ""), |python| {
+        (
+            "Python",
+            if python.gil {
+                " (GIL on)"
+            } else {
+                " (GIL off)"
+            },
+        )
+    });
     Some(Message::new(
         Level::Info,
         id,
         Some("interpreter"),
         format!(
-            "Python {major}.{minor}.{patch} at {} ({gil}).",
-            info.executable.display()
+            "{name} {major}.{minor}.{patch} at {}{suffix}.",
+            info.executable().display()
         ),
     ))
 }

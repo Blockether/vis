@@ -9,13 +9,13 @@ pub(crate) mod doctor;
 mod egress;
 mod extension_scope;
 mod format;
+pub(in crate::host) mod interpreter;
 mod migration;
 mod prompt_cache;
 mod prompt_inspector;
 #[cfg(test)]
 mod proof;
 pub(super) mod provider_scope;
-pub(in crate::host) mod python;
 mod retained;
 pub(crate) mod scratch;
 mod sdk_shell;
@@ -342,7 +342,7 @@ impl Installed {
             )
             .extra("runtime_id", id));
         };
-        let package = python::bind_scope(package, &self.home)
+        let package = interpreter::bind_scope(package, &self.home)
             .await
             .map_err(|error| {
                 ApiError::new(400, "runtime-unavailable", error.to_string())
@@ -1415,7 +1415,7 @@ fn failed_start(error: &io::Error) -> ToolResult {
 fn worker_start_failure(error: &io::Error) -> ToolResult {
     if error
         .get_ref()
-        .is_some_and(|cause| cause.is::<python::Unavailable>())
+        .is_some_and(|cause| cause.is::<interpreter::Unavailable>())
     {
         return ToolResult {
             fatal: true,
@@ -1725,8 +1725,8 @@ impl LazyWorker {
         .map_err(io::Error::other)?;
         let global = config.global_raw();
         let raw = config.raw();
-        let package = python::bind_scope(self.package.clone(), &self.home).await?;
-        let interpreter = package.python().map(|info| info.executable.clone());
+        let package = interpreter::bind_scope(self.package.clone(), &self.home).await?;
+        let interpreter = package.interpreter_executable().map(Path::to_owned);
         let mut limits = Object::new();
         worker_settings(&raw, &self.facts.session.runtime_id, &mut limits);
         let resources = self.resources.clone();

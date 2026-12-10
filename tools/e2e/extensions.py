@@ -2,21 +2,21 @@
 """Check local package installs and SDK tool calls with released runtimes."""
 
 import argparse
-from contextlib import contextmanager
-import http.server
 import hashlib
+import http.server
 import importlib
 import json
 import os
-from pathlib import Path
 import runpy
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
+from contextlib import contextmanager
+from pathlib import Path
 from urllib.parse import urlsplit
-
 
 FIXTURE = Path(__file__).with_name("fixtures") / "extension"
 SDK_BASH = Path(__file__).with_name("fixtures") / "sdk-bash"
@@ -45,6 +45,31 @@ def digest(root, *, runtime=False):
                 for data in iter(lambda: stream.read(65536), b""):
                     sha.update(data)
     return sha.hexdigest()
+
+
+def approval_version(runtime, state, env):
+    """Pin the test interpreter so the expected approval identity is reproducible."""
+    version = runtime["version"]
+    if "interpreter" not in runtime:
+        return version
+    token = runtime["interpreter"]["token"]
+    if token == "python":
+        path = Path(sys.executable).absolute()
+        probe = "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}-gil-{getattr(sys, \"_is_gil_enabled\", lambda: True)()}'.lower())"
+        args = ["-I", "-S", "-c", probe]
+    else:
+        assert token == "bb", token
+        binary = shutil.which("bb")
+        assert binary, "Put bb on PATH for the system Babashka extension test."
+        path = Path(binary).absolute()
+        args = ["--version"]
+    output = subprocess.check_output([path, *args], env=env, text=True, timeout=5).strip()
+    if token == "bb":
+        assert output.startswith("babashka v"), output
+        output = output.removeprefix("babashka v")
+    config = {"runtime_settings": {token: {"interpreter": str(path)}}}
+    (state / "config.yml").write_text(json.dumps(config))
+    return f"{version}+{token}-{output}"
 
 
 def check_sdk(args, fixture, runtime, *, bash=False):
@@ -298,6 +323,7 @@ def main():
                 parser.error("--git-fixture needs --worker-test.")
             check_git(root, worker_test, worker_env, args.git_fixture.resolve(strict=True))
             return
+        expected_version = approval_version(runtime, state, env)
         source = project_dir / "fixture"
         shutil.copytree(FIXTURE, source)
         manifest_path = source / "vis-extension.json"
@@ -324,7 +350,7 @@ def main():
         assert os.readlink(package / "current") == version
         assert (snapshot / "prepared.json").is_file()
         receipt, = (state / "extension-approvals").glob("*.json")
-        identity = {"runtime_id": runtime_id, "runtime_version": runtime_version,
+        identity = {"runtime_id": runtime_id, "runtime_version": expected_version,
                     "path": str(snapshot), "runtime_digest": digest(installed, runtime=True)}
         data = json.loads(receipt.read_text())
         actual = {k: data[k] for k in identity}
