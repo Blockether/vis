@@ -13,33 +13,43 @@ export function censusHistoryFibers(transcript) {
       for (let dep = fiber.dependencies?.firstContext; dep; dep = dep.next) count++;
       return count;
     }
-    const rows = [...root.querySelectorAll('[data-turn-id]')];
+    const rows = new Set(root.querySelectorAll('[data-turn-id]'));
     const totals = {};
-    for (const row of rows) {
-      const key = Object.keys(row).find((key) => key.startsWith('__reactFiber$'));
-      if (!key) throw new Error('Cannot find a React fiber on the transcript row');
-      const host = row[key];
-      const current = host.alternate?.child && host.alternate.stateNode === row ? host.alternate : host;
-      function visit(fiber, owner) {
-        const type = fiber.type;
-        let name = typeof type === 'function' ? type.displayName ?? type.name : type?.displayName ?? type?.render?.name;
-        if (fiber.tag === 11 || fiber.tag === 0 || fiber.tag === 14 || fiber.tag === 15) {
-          name ||= type?.type?.name || 'Anonymous';
-        }
-        const label = name ? name : owner;
-        const stat = totals[label] ??= { components: 0, owned_fibers: 0, hooks: 0, context_reads: 0, compiler_slots: 0, alternates: 0 };
-        if (name) stat.components++;
-        else stat.owned_fibers++;
-        stat.hooks += hookCount(fiber);
-        stat.context_reads += contextCount(fiber);
-        stat.compiler_slots += slotsOf(fiber);
-        if (fiber.alternate) stat.alternates++;
-        for (let child = fiber.child; child; child = child.sibling) visit(child, label);
+    const first = rows.values().next().value;
+    const key = first && Object.keys(first).find((key) => key.startsWith('__reactFiber$'));
+    if (!key) throw new Error('Cannot find a React fiber on the transcript row');
+    let hostRoot = first[key];
+    while (hostRoot.return) hostRoot = hostRoot.return;
+    let counted = 0;
+    function search(fiber, parent) {
+      if (rows.has(fiber.stateNode)) {
+        counted++;
+        visit(parent, '(row)', fiber);
+        return;
       }
-      visit(current.return, '(row)');
+      for (let child = fiber.child; child; child = child.sibling) search(child, fiber);
     }
+    function visit(fiber, owner, onlyChild) {
+      const type = fiber.type;
+      let name = typeof type === 'function' ? type.displayName ?? type.name : type?.displayName ?? type?.render?.name;
+      if (fiber.tag === 11 || fiber.tag === 0 || fiber.tag === 14 || fiber.tag === 15) {
+        name ||= type?.type?.name || 'Anonymous';
+      }
+      const label = name ? name : owner;
+      const stat = totals[label] ??= { components: 0, owned_fibers: 0, hooks: 0, context_reads: 0, compiler_slots: 0, alternates: 0 };
+      if (name) stat.components++;
+      else stat.owned_fibers++;
+      stat.hooks += hookCount(fiber);
+      stat.context_reads += contextCount(fiber);
+      stat.compiler_slots += slotsOf(fiber);
+      if (fiber.alternate) stat.alternates++;
+      if (onlyChild) visit(onlyChild, label);
+      else for (let child = fiber.child; child; child = child.sibling) visit(child, label);
+    }
+    search(hostRoot.stateNode.current, null);
+    if (counted !== rows.size) throw new Error(`Counted ${counted} of ${rows.size} React rows`);
     const components = Object.entries(totals).sort(([, a], [, b]) =>
       (b.hooks + b.compiler_slots) - (a.hooks + a.compiler_slots));
-    return { rows: rows.length, components: Object.fromEntries(components) };
+    return { rows: rows.size, components: Object.fromEntries(components) };
   });
 }
