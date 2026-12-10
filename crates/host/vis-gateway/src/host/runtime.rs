@@ -685,11 +685,13 @@ impl Installed {
         let (mut definition, source_key, language, mut prompt) =
             package_tool(package.descriptor()).ok_or_else(|| runtime_unavailable(id))?;
         let gateway = self.gateway.borrow().clone();
-        if !shell_on(&gateway, &facts.session.id).await
-            && let Some(session) = &package.descriptor().session
-        {
-            prompt.sandbox_body = sandbox_body(&session.prompts.capabilities, false);
-        }
+        shell_rules(
+            &gateway,
+            &facts.session.id,
+            package.descriptor(),
+            &mut prompt,
+        )
+        .await;
         let base = self.prompt_base(facts).await?;
         let (lease, prior) = self.retained.checkout(&facts.session.id);
         // A block run without a turn uses the kept worker too. Each run saves the state.
@@ -844,6 +846,20 @@ fn sandbox_body(text: &str, shell_on: bool) -> String {
         "Shell commands are off: `{verb}` is not bound; `subprocess`, `os.system` and `os.popen` raise. Turn on '{setting}' in settings."
     ));
     lines.join("\n")
+}
+
+/// Static sandbox rules that say shell commands are off, when the session turned them off.
+async fn shell_rules(
+    gateway: &Weak<vis_core::Gateway>,
+    sid: &str,
+    desc: &Descriptor,
+    prompt: &mut prompt::Runtime,
+) {
+    if let Some(session) = &desc.session
+        && !shell_on(gateway, sid).await
+    {
+        prompt.sandbox_body = sandbox_body(&session.prompts.capabilities, false);
+    }
 }
 
 /// Whether the session setting `bash` lets the model run shell commands. Unknown means on.
