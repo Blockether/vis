@@ -2,7 +2,8 @@
 // Compare builds on the same host, without other benchmarks or builds running.
 // Use --check-history or --check-first-press in a separate parity run, not for timings.
 // Compare with the control report using --history-baseline <json> --check-history --runs 1.
-// Use --transcript-dom <json> to save markup digests; --transcript-dom-baseline compares them.
+// Use --transcript-dom <json> to save raw markup; --transcript-dom-baseline compares it.
+// --transcript-dom-warm-all pins paint-skip to its warm state for a stable markup comparison.
 // Capture idle and history heap snapshots with --heap-snapshot <path prefix> --runs 1.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -336,7 +337,7 @@ function workMetrics(before, after) {
   };
 }
 
-async function measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, snapshotPrefix, checkHistoryParity, checkFirstPress, captureDOM }) {
+async function measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, snapshotPrefix, checkHistoryParity, checkFirstPress, captureDOM, warmDOM }) {
   const context = await browser.newContext({ viewport: VIEWPORT, serviceWorkers: 'block' });
   const errors = [];
   try {
@@ -346,6 +347,27 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
     page.setDefaultTimeout(WAIT_MS);
     page.on('pageerror', (error) => { errors.push(error.message); console.error(error); });
     if (process.env.BENCH_DEBUG) page.on('console', (message) => console.error(`Browser ${message.type()}:`, message.text()));
+    if (warmDOM) {
+      await page.addInitScript(() => {
+        // Scroll can warm different nested boxes between two runs of the same
+        // build. Leave page loading and the prose observer native; only the
+        // paint-skip observer sees all of its measured boxes as warm.
+        const NativeObserver = window.IntersectionObserver;
+        window.IntersectionObserver = class extends NativeObserver {
+          constructor(callback, options) {
+            super(callback, options);
+            this.reportWarm = options?.rootMargin === '100%' ? callback : null;
+          }
+          observe(target) {
+            if (this.reportWarm && target.matches('article[aria-busy], section[data-transcript-part]')) {
+              this.reportWarm([{ target, isIntersecting: true }], this);
+              return;
+            }
+            super.observe(target);
+          }
+        };
+      });
+    }
     if (process.env.BENCH_OBSERVERS) {
       await page.addInitScript(() => {
         const nativeObserve = IntersectionObserver.prototype.observe;
@@ -652,6 +674,7 @@ async function main() {
   const { values } = parseArgs({ options: {
     dir: { type: 'string', default: 'dist-web' }, runs: { type: 'string', default: '5' },
     'transcript-dom': { type: 'string' },
+    'transcript-dom-warm-all': { type: 'boolean', default: false },
     'transcript-dom-baseline': { type: 'string' },
     'heap-snapshot': { type: 'string' },
     'check-history': { type: 'boolean', default: false },
@@ -670,6 +693,8 @@ async function main() {
   const domFile = values['transcript-dom'];
   const domBaselineFile = values['transcript-dom-baseline'];
   const checkDOM = Boolean(domFile);
+  const warmDOM = values['transcript-dom-warm-all'];
+  assert(!warmDOM || checkDOM, '--transcript-dom-warm-all needs --transcript-dom');
   const captureDOM = checkDOM ? (state, position, html) =>
     writeFile(domArtifact(domFile, state, position), gzipSync(html)) : null;
   assert(!domBaselineFile || checkDOM, '--transcript-dom-baseline needs --transcript-dom');
@@ -705,14 +730,14 @@ async function main() {
       const samples = [];
       for (let run = 1; run <= runs; run++) {
         console.error(`Companion benchmark: run ${run}/${runs}`);
-        samples.push(await measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, snapshotPrefix, checkHistoryParity, checkFirstPress, captureDOM }));
+        samples.push(await measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, snapshotPrefix, checkHistoryParity, checkFirstPress, captureDOM, warmDOM }));
       }
       const bundle = scriptSizes(files, files.keys());
       const result = {
         environment: { platform: platform(), release: release(), arch: arch(), cpu: cpus()[0]?.model,
           node: process.version, chromium: browser.version(), viewport: VIEWPORT },
         workload: { dir: values.dir, runs, startup_only: startupOnly, idle_ms: IDLE_MS,
-          history_idle_ms: historyIdleMs, check_history: checkHistoryParity, check_first_press: checkFirstPress,
+          history_idle_ms: historyIdleMs, check_history: checkHistoryParity, check_first_press: checkFirstPress, transcript_dom_warm_all: warmDOM,
           history_rows: TURNS, deltas: snapshotPrefix || checkFirstPress || checkDOM ? 0 : DELTAS, delta_ms: DELTA_MS },
         // External JS only: the standalone HTML export embeds its own code.
         total_js: summarize([bundle]),
