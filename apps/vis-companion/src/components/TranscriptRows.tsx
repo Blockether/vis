@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import type { ComponentProps } from 'react';
 import { AssistantMessage, MeasuredHistoryRow, UserMessage } from './ChatContent';
 
@@ -35,15 +36,28 @@ export const OUTLINE_RAIL_CLASS =
 
 type StoredTurnProps = ComponentProps<typeof AssistantMessage>;
 
+/** Park finished prose only, not stateful traces, media or live content. */
+function isParkableTurn({ turn, whole, isForking, team }: StoredTurnProps): boolean {
+  const step = turn.iterations?.length === 1 ? turn.iterations[0] : null;
+  return !!step?.assistant_prose && turn.status === 'completed' && !whole && !isForking && !team &&
+    !turn.attachments?.length && !turn.content?.length && !turn.iterations_offset &&
+    !step.forms?.length && !step.attachments?.length && !step.user_input?.length;
+}
+
 /** A persisted request and answer. The HTML export draws the same row. */
 export function StoredTurnRow({ measuredHistory, ...row }: StoredTurnProps) {
   const { turn } = row;
-  // The spike covers finished prose, not stateful traces, media or live content.
-  const step = measuredHistory && turn.iterations?.length === 1 ? turn.iterations[0] : null;
-  if (step?.assistant_prose && turn.status === 'completed' && !row.whole && !row.isForking && !row.team &&
-      !turn.attachments?.length && !turn.content?.length && !turn.iterations_offset &&
-      !step.forms?.length && !step.attachments?.length && !step.user_input?.length) {
-    return <MeasuredHistoryRow turn={turn}>{storedTurnBody({ ...row, measuredHistory: true })}</MeasuredHistoryRow>;
+  if (measuredHistory && isParkableTurn(row)) {
+    const findable = typeof document !== 'undefined' && !!document.body && 'onbeforematch' in document.body;
+    // Native mobile has no browser find UI. Web browsers without beforematch
+    // must keep the original subtree so their own Find can still see it.
+    if (findable || Capacitor.isNativePlatform()) {
+      return (
+        <MeasuredHistoryRow turn={turn} findable={findable}>
+          {storedTurnBody({ ...row, measuredHistory: true })}
+        </MeasuredHistoryRow>
+      );
+    }
   }
   return <div data-turn-id={turn.turn_id}>{storedTurnBody(row)}</div>;
 }

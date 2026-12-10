@@ -1,5 +1,6 @@
 // Run from apps/vis-companion after npm ci, playwright install chromium and npm run build:web.
 // Compare builds on the same host, without other benchmarks or builds running.
+// --check-find needs a build with VITE_MEASURED_HISTORY=1.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
@@ -291,6 +292,7 @@ async function returnToTail(transcript) {
   });
 }
 
+<<<<<<< HEAD
 function workMetrics(before, after) {
   return {
     script_ms: (after.ScriptDuration - before.ScriptDuration) * 1_000,
@@ -301,6 +303,45 @@ function workMetrics(before, after) {
 }
 
 async function measure(browser, gateway, origin, files, { startupOnly, historyIdleMs }) {
+=======
+/** Check the browser's beforematch event after timing, without using browser chrome. */
+async function checkHistoryFind(page, transcript, turn) {
+  const row = transcript.locator(`[data-turn-id="${turn.turn_id}"]`);
+  const target = row.locator('[hidden="until-found"]');
+  await target.waitFor({ state: 'attached' });
+  await target.evaluate((node, request) => {
+    const row = node.parentElement;
+    const height = row.getBoundingClientRect().height;
+    node.addEventListener('beforematch', (event) => {
+      window.bench.historyFind = {
+        trusted: event.isTrusted,
+        mounted: !!row.querySelector('article'),
+        sameHeight: height === row.getBoundingClientRect().height,
+        connected: node.isConnected,
+      };
+    }, { once: true });
+    const link = document.createElement('a');
+    link.href = `${location.hash || '#'}:~:text=${encodeURIComponent(request)}`;
+    link.textContent = 'Check history find';
+    link.style.cssText = 'position:fixed;top:0;left:0;z-index:2147483647;background:white';
+    document.body.append(link);
+  }, turn.request);
+  await page.getByRole('link', { name: 'Check history find' }).click();
+  await page.waitForFunction(() => window.bench.historyFind, null, { timeout: 10_000 });
+  assert.deepEqual(await page.evaluate(() => window.bench.historyFind), {
+    trusted: true, mounted: true, sameHeight: true, connected: true,
+  });
+  await row.locator('article[aria-busy]').waitFor();
+  await page.waitForFunction((id) => {
+    const row = document.querySelector(`[data-turn-id="${id}"]`);
+    const viewport = row.closest('[data-keeps-reading-position]').getBoundingClientRect();
+    const bounds = row.getBoundingClientRect();
+    return bounds.bottom > viewport.top && bounds.top < viewport.bottom;
+  }, turn.turn_id, { timeout: 10_000 });
+}
+
+async function measure(browser, gateway, origin, files) {
+>>>>>>> ef007ffb2 (fix(companion): make parked history findable)
   const context = await browser.newContext({ viewport: VIEWPORT, serviceWorkers: 'block' });
   const errors = [];
   try {
@@ -496,6 +537,7 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
       printHotspots(profile);
     }
     const stream_heap = await heap(cdp, page);
+    if (CHECK_FIND) await checkHistoryFind(page, transcript, gateway.turns[0]);
     assert.deepEqual(errors, [], 'Uncaught browser errors');
     assert.deepEqual([...gateway.unknown], [], 'Unmocked gateway routes');
     return {
@@ -509,6 +551,7 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
   }
 }
 
+let CHECK_FIND = false;
 let PROFILE = '';
 let TRACE = '';
 /** Print the trace events of the renderer main thread with the most self time, by name. */
@@ -569,11 +612,13 @@ function summarize(samples) {
 
 async function main() {
   const { values } = parseArgs({ options: {
+    'check-find': { type: 'boolean', default: false },
     dir: { type: 'string', default: 'dist-web' }, runs: { type: 'string', default: '5' },
     'startup-only': { type: 'boolean', default: false },
     'history-idle-ms': { type: 'string', default: '0' },
     out: { type: 'string', default: 'bench.json' }, profile: { type: 'string', default: '' }, trace: { type: 'string', default: '' },
   } });
+  CHECK_FIND = values['check-find'];
   PROFILE = values.profile;
   TRACE = values.trace;
   const runs = Number(values.runs);

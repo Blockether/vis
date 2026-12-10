@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { Capacitor } from '@capacitor/core';
 import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AssistantMessage } from './ChatContent';
@@ -528,7 +529,15 @@ describe('the turn beside the one being read is never skipped', () => {
 });
 
 describe('measured history placeholders', () => {
-  const proseTurn = { ...turn, request: 'Reader request', iterations: [{ assistant_prose: 'Reader answer' }] };
+  const proseTurn = { ...turn, request: 'Reader request', iterations: [{ assistant_prose: 'Reader **bold** answer' }] };
+
+  beforeEach(() => {
+    Object.defineProperty(document.body, 'onbeforematch', { value: null, configurable: true });
+  });
+
+  afterEach(() => {
+    Reflect.deleteProperty(document.body, 'onbeforematch');
+  });
 
   it('keeps the measured shell while far and restores the same row near the reader', () => {
     const view = render(<StoredTurnRow turn={proseTurn} measuredHistory />);
@@ -539,7 +548,10 @@ describe('measured history placeholders', () => {
     nearby(row, false);
     waitOut();
 
-    expect(view.queryByText('Reader request')).toBeNull();
+    expect(row.querySelector('article')).toBeNull();
+    const text = row.querySelector('[hidden="until-found"]');
+    expect(text).toHaveTextContent('Reader request');
+    expect(text).toHaveTextContent('Reader bold answer');
     expect(row.style.height).toBe('432.25px');
 
     nearby(row, true);
@@ -547,6 +559,49 @@ describe('measured history placeholders', () => {
     expect(view.getByText('Reader request')).toBeTruthy();
     expect(view.container.querySelector('[data-turn-id]')).toBe(row);
     expect(row.style.height).toBe('');
+  });
+
+  it('mounts the rich turn before find scrolls without changing its measured height', () => {
+    const view = render(<StoredTurnRow turn={proseTurn} measuredHistory />);
+    const row = view.container.querySelector<HTMLElement>('[data-turn-id]')!;
+    layout(row, 390, 432.25);
+    nearby(row, false);
+    waitOut();
+    const text = row.querySelector('[hidden="until-found"]')!;
+
+    act(() => text.dispatchEvent(new Event('beforematch', { bubbles: true })));
+
+    expect(row.querySelector('article strong')?.textContent).toBe('bold');
+    expect(text.isConnected).toBe(true);
+    expect(row.style.height).toBe('432.25px');
+
+    nearby(row, true);
+
+    expect(row.querySelector('[hidden="until-found"]')).toBeNull();
+    expect(row.style.height).toBe('');
+  });
+
+  it.each([false, true])('parks a row without beforematch only in the native shell (native=%s)', (native) => {
+    Reflect.deleteProperty(document.body, 'onbeforematch');
+    let owner = Object.getPrototypeOf(document.body);
+    while (owner && !Object.hasOwn(owner, 'onbeforematch')) owner = Object.getPrototypeOf(owner);
+    const descriptor = owner && Object.getOwnPropertyDescriptor(owner, 'onbeforematch');
+    if (descriptor) Reflect.deleteProperty(owner, 'onbeforematch');
+    const isNative = vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(native);
+    try {
+      const view = render(<StoredTurnRow turn={proseTurn} measuredHistory />);
+      const row = view.container.querySelector<HTMLElement>('[data-turn-id]')!;
+      layout(row, 390, 432.25);
+      nearby(row, false);
+      waitOut();
+
+      expect(!!row.querySelector('article')).toBe(!native);
+      expect(row.hasAttribute('data-history-placeholder')).toBe(native);
+      expect(row.querySelector('[hidden="until-found"]')).toBeNull();
+    } finally {
+      if (descriptor) Object.defineProperty(owner, 'onbeforematch', descriptor);
+      isNative.mockRestore();
+    }
   });
 
   it('restores a parked row before measuring at a new width', () => {
