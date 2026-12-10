@@ -59,7 +59,7 @@ use vis_engine::{
 use vis_guest::jail::files::{Authority, Identity};
 #[cfg(unix)]
 use vis_guest::jail::{Jail, Launcher};
-use vis_guest::native::{Package, PackageRuntime, Target, discover_installed, file_bindings};
+use vis_guest::native::{Package, PackageRuntime, Target, file_bindings};
 use vis_guest::{
     Namespace,
     runtime::{self, Descriptor, Object, Operation, Role, StateFormat, package},

@@ -40,17 +40,27 @@ pub(super) fn reviewed_wire(
     migrate: bool,
     gate: Gate,
 ) -> io::Result<Wire> {
-    // Review checks the digest of the package including the descriptor read by
-    // Package::read_at. A failed pin never falls back to another wire or role.
-    if let Some(pin) = pin {
-        admit_pin(package, store, pin, migrate)?;
-    } else {
-        package.review(store)?;
-    }
-    match (package.descriptor().protocol_for(Role::Session), gate) {
-        (Some(PROTOCOL_VERSION), _) => Ok(Wire::V1),
+    let descriptor = package.descriptor();
+    match (descriptor.protocol_for(Role::Session), gate) {
+        (Some(PROTOCOL_VERSION), _) => {
+            if let Some(pin) = pin {
+                admit_pin(package, store, pin, migrate)?;
+            } else {
+                package.review(store)?;
+            }
+            Ok(Wire::V1)
+        }
         #[cfg(test)]
-        (Some(2), Gate::FakePeer) => Ok(Wire::V2),
+        (Some(2), Gate::FakePeer) => {
+            let digest = package.reviewed_digest(store)?;
+            let expected = (descriptor.version.as_str(), digest.as_str());
+            if pin.is_some_and(|pin| pin.split_once('/') != Some(expected)) {
+                return Err(io::Error::other(
+                    "Session v2 pin does not match the reviewed release.",
+                ));
+            }
+            Ok(Wire::V2)
+        }
         _ => Err(disabled()),
     }
 }
@@ -62,6 +72,18 @@ fn disabled() -> io::Error {
     )
 }
 
+/// Check both the JSON shape and the byte limits of a decoded v2 frame.
+#[cfg(test)]
+fn validate_frame(definition: Option<&str>, frame: &serde_json::Value) -> Result<(), String> {
+    const SCHEMA: &str = "runtime-session-v2";
+    if let Some(definition) = definition {
+        vis_testkit::validate_schema(SCHEMA, definition, frame)?;
+    } else {
+        vis_testkit::validate_root_schema(SCHEMA, frame)?;
+    }
+    vis_guest::runtime::session_v2::validate_frame_limits(frame).map_err(str::to_owned)
+}
+
 /// Admit an already decoded hello reply. Phase 1 will own framing and the real transport.
 #[cfg(test)]
 fn negotiate(
@@ -70,7 +92,6 @@ fn negotiate(
     peer: impl FnOnce(&serde_json::Value) -> serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     use vis_guest::runtime::package::State;
-    use vis_testkit::validate_schema;
 
     let session = descriptor.session.as_ref().ok_or("Missing session role.")?;
     let State::Stored {
@@ -81,17 +102,27 @@ fn negotiate(
     else {
         return Err("Missing reviewed codec.".into());
     };
-    validate_schema("runtime-session-v2", "hello", offer)?;
+    validate_frame(Some("hello"), offer)?;
     let reply = peer(offer);
-    validate_schema("runtime-session-v2", "hello_reply", &reply)?;
+    if reply["id"] != offer["id"] {
+        return Err("The session v2 hello reply ID does not match the offer.".into());
+    }
+    if let Some(error) = reply.get("error") {
+        validate_frame(Some("error_reply"), &reply)?;
+        let code = error["code"].as_str().ok_or("Missing refusal code.")?;
+        let message = error["message"]
+            .as_str()
+            .ok_or("Missing refusal message.")?;
+        return Err(format!("Session v2 hello refused ({code}): {message}"));
+    }
+    validate_frame(Some("hello_reply"), &reply)?;
     let selected = &reply["value"];
     let features = selected["features"].as_array().ok_or("Missing features.")?;
     let offered = offer["features"]
         .as_array()
         .ok_or("Missing offered features.")?;
     let limits = selected["limits"].as_object().ok_or("Missing limits.")?;
-    if reply["id"] != offer["id"]
-        || selected["codec"]["id"] != format_id.as_str()
+    if selected["codec"]["id"] != format_id.as_str()
         || selected["codec"]["version"] != *format_version
         || !features.iter().all(|feature| offered.contains(feature))
         || !session

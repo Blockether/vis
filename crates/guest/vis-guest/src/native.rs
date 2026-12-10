@@ -18,7 +18,7 @@ mod target;
 pub mod transfer;
 
 pub use environment::{PackageEnvironment, blocked_env, requestable_cli_env};
-pub use installed::discover_installed;
+pub use installed::{discover_installed, discover_installed_where};
 pub use package::{
     CommandKind, CommandPaths, Package, PackageOperation, PythonInterpreter,
     windows_python_jail_error,

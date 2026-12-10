@@ -66,6 +66,14 @@ impl Package {
         Ok(digest)
     }
 
+    /// Check that the existing review marker matches these package bytes.
+    pub fn reviewed_digest(&self, store: &Path) -> io::Result<String> {
+        let marker = input(&self.marker(store, ".sha256")?)?;
+        let digest = self.digest()?;
+        check_marker(marker, &digest)?;
+        Ok(digest)
+    }
+
     /// Review and pin the same release from one complete digest.
     pub fn review_and_pin(&self, store: &Path) -> io::Result<String> {
         let digest = self.review(store)?;

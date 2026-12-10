@@ -120,9 +120,7 @@ impl PackageRuntime {
     }
 
     fn spawn(self, role: Role, sharing: Sharing) -> Result<Worker, Fault> {
-        if self.package.descriptor().protocol_for(role) != Some(PROTOCOL_VERSION) {
-            return Err(protocol());
-        }
+        check_worker_protocol(role, self.package.descriptor().protocol_for(role))?;
         let (command, wait) = match role {
             Role::Session => (CommandKind::Session, START),
             Role::Extension => (CommandKind::Extension, EXTENSION_START),
@@ -1458,6 +1456,21 @@ fn fault(code: &str, message: &str) -> Fault {
         data: None,
     }
 }
+fn check_worker_protocol(role: Role, version: Option<u8>) -> Result<(), Fault> {
+    if version == Some(PROTOCOL_VERSION) {
+        return Ok(());
+    }
+    let name = match role {
+        Role::Session => "session",
+        Role::Extension => "extension",
+    };
+    let message = version.map_or_else(
+        || format!("The runtime does not declare a native {name} worker protocol."),
+        |v| format!("The native {name} worker protocol v{v} is not supported by this pump."),
+    );
+    Err(fault("runtime-protocol", &message))
+}
+
 fn protocol() -> Fault {
     fault(
         "runtime-protocol",

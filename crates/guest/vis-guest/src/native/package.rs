@@ -121,63 +121,86 @@ impl Package {
 
     /// Select the newest installed revision per ID, without running any code.
     pub fn discover_at(home: &Path, target: Target) -> io::Result<Vec<Self>> {
+        Self::discover_at_where(home, target, |_| true)
+    }
+
+    /// Select the newest revision per ID that the host can use.
+    pub(crate) fn discover_at_where(
+        home: &Path,
+        target: Target,
+        accepts: impl Fn(&Descriptor) -> bool,
+    ) -> io::Result<Vec<Self>> {
         let store = directory(&home.join("runtimes"))?;
         let mut packages = Vec::new();
         for id_dir in directories(&store, 64)? {
             let id = name(&id_dir)?;
-            if !valid_id(id) {
-                continue;
-            }
-            let mut best: Option<String> = None;
-            for version_dir in directories(&id_dir, 256)? {
-                match fs::symlink_metadata(version_dir.join(NAME)) {
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                    result => {
-                        result?;
-                    }
-                }
-                let version = name(&version_dir)?;
-                if best
-                    .as_ref()
-                    .is_none_or(|current| !newer_release(current, version))
-                {
-                    best = Some(version.to_owned());
-                }
-            }
-            if let Some(version) = best {
-                packages.push(Self::installed(&id_dir, id, &version, target)?);
+            if valid_id(id)
+                && let Some(package) = Self::newest_installed(&id_dir, id, target, &accepts)?
+            {
+                packages.push(package);
             }
         }
         Ok(packages)
     }
 
+    fn newest_installed(
+        id_dir: &Path,
+        id: &str,
+        target: Target,
+        accepts: &impl Fn(&Descriptor) -> bool,
+    ) -> io::Result<Option<Self>> {
+        let dirs = directories(id_dir, 256)?;
+        let mut versions = Vec::new();
+        for dir in &dirs {
+            match fs::symlink_metadata(dir.join(NAME)) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                result => {
+                    result?;
+                }
+            }
+            versions.push(name(dir)?);
+        }
+        while let Some(index) = newest_version(&versions) {
+            let version = versions.remove(index);
+            let root = directory(&id_dir.join(version))?;
+            let (descriptor, digest) = read_descriptor(&root)?;
+            if accepts(&descriptor) {
+                let package = Self::from_descriptor(root, descriptor, digest, target)?;
+                package.check_location(id, version)?;
+                return Ok(Some(package));
+            }
+        }
+        Ok(None)
+    }
+
     fn installed(id_dir: &Path, id: &str, version: &str, target: Target) -> io::Result<Self> {
         let result = Self::read_at(&id_dir.join(version), target)?;
-        if result.descriptor.id != id || result.descriptor.version != version {
+        result.check_location(id, version)?;
+        Ok(result)
+    }
+
+    fn check_location(&self, id: &str, version: &str) -> io::Result<()> {
+        if self.descriptor.id != id || self.descriptor.version != version {
             return Err(bad(
                 "Match the id and version in vis-runtime.json to the directory names",
             ));
         }
-        Ok(result)
+        Ok(())
     }
 
     /// Check a package chosen explicitly by the host. This does not install it.
     pub fn read_at(dir: &Path, target: Target) -> io::Result<Self> {
         let root = directory(dir)?;
-        let path = root.join(NAME);
-        let mut bytes = Vec::new();
-        open_descriptor(&path)?
-            .take(MAX_DESCRIPTOR_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)?;
-        let descriptor = parse_descriptor(&bytes).map_err(|error| match error {
-            DescriptorError::TooLarge => bad("Reduce vis-runtime.json to its version byte limit"),
-            DescriptorError::InvalidJson => {
-                bad("Write one valid UTF-8 descriptor in vis-runtime.json")
-            }
-            DescriptorError::Version | DescriptorError::Fields => {
-                bad("Correct the version, name, roles and commands in vis-runtime.json")
-            }
-        })?;
+        let (descriptor, digest) = read_descriptor(&root)?;
+        Self::from_descriptor(root, descriptor, digest, target)
+    }
+
+    fn from_descriptor(
+        root: PathBuf,
+        descriptor: Descriptor,
+        manifest_sha256: String,
+        target: Target,
+    ) -> io::Result<Self> {
         check_descriptor(&descriptor)?;
         let mut commands = descriptor.commands.clone().unwrap_or_default();
         let platform = descriptor
@@ -205,7 +228,7 @@ impl Package {
             commands,
             python: None,
             target,
-            manifest_sha256: vis_codec::etag::sha256_hex(&bytes),
+            manifest_sha256,
             sha256: portable_sha256,
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             verified: Default::default(),
@@ -412,6 +435,22 @@ fn linked(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
+fn read_descriptor(root: &Path) -> io::Result<(Descriptor, String)> {
+    let path = root.join(NAME);
+    let mut bytes = Vec::new();
+    open_descriptor(&path)?
+        .take(MAX_DESCRIPTOR_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    let descriptor = parse_descriptor(&bytes).map_err(|error| match error {
+        DescriptorError::TooLarge => bad("Reduce vis-runtime.json to its version byte limit"),
+        DescriptorError::InvalidJson => bad("Write one valid UTF-8 descriptor in vis-runtime.json"),
+        DescriptorError::Version | DescriptorError::Fields => {
+            bad("Correct the version, name, roles and commands in vis-runtime.json")
+        }
+    })?;
+    Ok((descriptor, vis_codec::etag::sha256_hex(&bytes)))
+}
+
 fn open_descriptor(path: &Path) -> io::Result<File> {
     let error = || bad("Add vis-runtime.json as a regular file, not a link");
     if !regular_file(path)? {
@@ -475,6 +514,20 @@ fn name(path: &Path) -> io::Result<&str> {
     path.file_name()
         .and_then(|x| x.to_str())
         .ok_or_else(|| bad("Use UTF-8 runtime package names"))
+}
+
+fn newest_version(versions: &[&str]) -> Option<usize> {
+    versions
+        .iter()
+        .enumerate()
+        .reduce(|best, candidate| {
+            if newer_release(best.1, candidate.1) {
+                best
+            } else {
+                candidate
+            }
+        })
+        .map(|(index, _)| index)
 }
 
 fn newer_release(a: &str, b: &str) -> bool {

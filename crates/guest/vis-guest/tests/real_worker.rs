@@ -125,6 +125,41 @@ impl HostCalls for Host {
 }
 
 #[test]
+fn v1_pump_refuses_a_v2_session_before_spawn() {
+    let root = env::temp_dir().join(format!("vis-guest-v2-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let temp = Temp(root);
+    let mut d =
+        vis_testkit::load_fixture("runtime-package")["valid"]["Session role only"]["value"].clone();
+    d["descriptor_version"] = json!(3);
+    d.as_object_mut().unwrap().remove("protocol_version");
+    d["protocols"] = json!({"session": 2});
+    d["session"]["state"] = json!({"format_id": "fixture", "format_version": 1});
+    fs::create_dir(temp.0.join("bin")).unwrap();
+    fs::write(temp.0.join("bin/toy"), b"not an executable").unwrap();
+    fs::write(temp.0.join("vis-runtime.json"), d.to_string()).unwrap();
+    let package = Arc::new(Package::read_at(&temp.0, Target::host().unwrap()).unwrap());
+    let descriptor = package.descriptor().clone();
+    let (notify, _) = mpsc::sync_channel(1);
+    let runtime = PackageRuntime::new(
+        package,
+        temp.0.clone(),
+        temp.0.clone(),
+        Arc::new(TestLauncher(Arc::default(), Arc::default())),
+        Arc::new(Host(notify)),
+        Namespace("test-session".into()),
+    );
+    let Err(fault) = wait(runtime.start(descriptor, Role::Session)) else {
+        panic!("the v1 pump accepted a v2 worker");
+    };
+    assert_eq!(fault.code, "runtime-protocol");
+    assert_eq!(
+        fault.message,
+        "The native session worker protocol v2 is not supported by this pump."
+    );
+}
+
+#[test]
 fn real_session_package_reaps_the_worker_after_cancel_and_stop() {
     let Some(path) = env::var_os("VIS_TEST_SESSION_PACKAGE") else {
         eprintln!("Skip: set VIS_TEST_SESSION_PACKAGE to a native session package.");

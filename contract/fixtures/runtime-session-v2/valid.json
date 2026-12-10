@@ -114,6 +114,13 @@
   },
   "interrupt": {"frame": {"id": 5, "op": "interrupt", "eval": 4, "reason": "user"}},
   "interrupt reply": {"definition": "cancel_reply", "frame": {"id": 5, "value": "accepted"}},
+  "interrupted eval reply": {
+    "definition": "eval_reply",
+    "frame": {
+      "id": 4,
+      "value": {"status": "interrupted", "reusable": true, "last_seq": 0, "truncated": false}
+    }
+  },
   "eval fault": {
     "definition": "eval_reply",
     "frame": {

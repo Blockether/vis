@@ -9,6 +9,7 @@ pub mod file_text;
 pub mod package;
 pub mod package_tool;
 pub mod services;
+pub mod session_v2;
 mod transfer;
 pub use package::{Descriptor, Role};
 pub use transfer::*;

@@ -1,8 +1,6 @@
 use super::*;
 use serde_json::{Value, json};
 
-const SCHEMA: &str = "runtime-session-v2";
-
 fn valid_frames() -> Value {
     serde_json::from_str(include_str!(
         "../../../../../../../contract/fixtures/runtime-session-v2/valid.json"
@@ -34,14 +32,17 @@ fn frame_fixtures_match_the_contract() {
     for (frames, valid) in [(valid_frames(), true), (invalid, false)] {
         for (case, frame) in frames.as_object().unwrap() {
             let value = &frame["frame"];
-            let result = if let Some(def) = frame["definition"].as_str() {
-                vis_testkit::validate_schema(SCHEMA, def, value)
-            } else {
-                vis_testkit::validate_root_schema(SCHEMA, value)
-            };
+            let result = validate_frame(frame["definition"].as_str(), value);
             assert_eq!(result.is_ok(), valid, "{case}: {result:?}");
         }
     }
+}
+
+#[test]
+fn exact_output_byte_limit_is_allowed() {
+    let mut output = valid_frames()["standard output"]["frame"].clone();
+    output["text"] = json!("é".repeat(8192));
+    assert!(validate_frame(None, &output).is_ok());
 }
 
 #[test]
@@ -85,7 +86,19 @@ fn v2_wire_is_selected_only_from_the_admitted_session_package() {
     let v2 = read(&v2_descriptor());
     assert!(reviewed_wire(&v2, store, None, false, Gate::Off).is_err());
     assert!(reviewed_wire(&v2, store, Some(&pin), false, Gate::FakePeer).is_err());
+    let digest = v2.digest().unwrap();
+    let v2_pin = format!("{}/{digest}", v2.descriptor().version);
+    assert!(reviewed_wire(&v2, store, None, false, Gate::FakePeer).is_err());
+    assert!(reviewed_wire(&v2, store, Some(&v2_pin), false, Gate::FakePeer).is_err());
+    assert!(reviewed_wire(&v2, store, None, false, Gate::FakePeer).is_err());
+    assert_eq!(v2.review(store).unwrap(), digest);
     let selected = reviewed_wire(&v2, store, None, false, Gate::FakePeer).unwrap();
+    assert_eq!(
+        reviewed_wire(&v2, store, Some(&v2_pin), false, Gate::FakePeer).unwrap(),
+        Wire::V2
+    );
+    std::fs::write(v2.root().join("bin/toy"), b"changed after review").unwrap();
+    assert!(reviewed_wire(&v2, store, None, false, Gate::FakePeer).is_err());
     assert_eq!(selected, Wire::V2);
     assert!(selected.require_v1().is_err());
 }
@@ -106,6 +119,17 @@ fn fake_peer_negotiates_exact_role_version_and_codec() {
         })
     };
     assert_eq!(exchange(good).unwrap(), good["value"]);
+    let mut refusal =
+        json!({"id": 1, "error": {"code": "unsupported", "message": "No common limits"}});
+    assert_eq!(
+        exchange(&refusal).unwrap_err(),
+        "Session v2 hello refused (unsupported): No common limits"
+    );
+    refusal["id"] = json!(2);
+    assert_ne!(
+        exchange(&refusal).unwrap_err(),
+        "Session v2 hello refused (unsupported): No common limits"
+    );
     let mut equal = good.clone();
     equal["value"]["limits"] = offer["limits"].clone();
     assert!(exchange(&equal).is_ok());

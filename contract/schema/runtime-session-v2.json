@@ -309,7 +309,7 @@
         "text": {"type": "string", "minLength": 0, "maxLength": 16384, "x-vis-max-bytes": 16384}
       },
       "required": ["event", "eval", "seq", "stream", "text"],
-      "description": "One sequence across streams starting at 1. The eval reply fences admitted output."
+      "description": "One sequence across streams starting at 1. The eval reply fences admitted output. The frame validator enforces the UTF-8 byte limit after decoding text."
     },
     "invoke": {
       "type": "object",

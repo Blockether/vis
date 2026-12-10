@@ -1,8 +1,6 @@
 //! Retire runtime bytes without losing the exact pins they used to serve.
 
-use super::{
-    Package, Target, can_run, digest, discover_installed, migration, package, stage_bundled,
-};
+use super::{Package, Target, can_run, digest, migration, package, session_v2, stage_bundled};
 use crate::discovery;
 use serde_json::{Value, json};
 use std::{
@@ -12,7 +10,10 @@ use std::{
     path::{Path, PathBuf},
 };
 use vis_core::ports::Random;
-use vis_guest::runtime::Sha256;
+use vis_guest::{
+    native::discover_installed_where,
+    runtime::{Descriptor, Role, Sha256},
+};
 
 const CHOICE: &str = ".vis-agent-selection";
 const PRUNED: &str = ".pruned-runtime-";
@@ -110,6 +111,10 @@ fn bundle_field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
         })
 }
 
+fn wire_available(descriptor: &Descriptor) -> bool {
+    !descriptor.roles.contains(&Role::Session) || session_v2::available(descriptor)
+}
+
 fn bundled(bundle: &Path) -> io::Result<Vec<Package>> {
     let selection = match fs::read_to_string(bundle.join(CHOICE)) {
         Ok(choice) => choice
@@ -123,14 +128,14 @@ fn bundled(bundle: &Path) -> io::Result<Vec<Package>> {
     if selection == "none" {
         return Ok(Vec::new());
     }
-    let mut bundled = discover_installed(bundle)?;
+    let mut bundled = discover_installed_where(bundle, wire_available)?;
     bundled
         .retain(|p| selection == "all" || selection.split(',').any(|id| id == p.descriptor().id));
     Ok(bundled)
 }
 
 pub(super) fn selected_packages(home: &Path, bundle: Option<&Path>) -> io::Result<Vec<Package>> {
-    let mut installed = discover_installed(home)?;
+    let mut installed = discover_installed_where(home, wire_available)?;
     let Some(target) = Target::host() else {
         return Ok(installed);
     };
@@ -148,6 +153,9 @@ pub(super) fn selected_packages(home: &Path, bundle: Option<&Path>) -> io::Resul
             let Ok(selected) = Package::resolve_at(home, &d.id, &d.version, target) else {
                 continue;
             };
+            if !wire_available(selected.descriptor()) {
+                continue;
+            }
             installed.retain(|p| p.descriptor().id != d.id);
             installed.push(selected);
         }
@@ -552,6 +560,42 @@ mod tests {
         assert_eq!(pin.unwrap().new, kept);
         drop(host);
         worker.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn disabled_session_wire_does_not_shadow_an_installed_or_pinned_release() {
+        let home = Home::new();
+        let pinned = write_package(&home.0, "1.0.0", 2, &[]);
+        write_package(&home.0, "1.9.0", 1, &[]);
+        write_package(&home.0, "1.10.0", 1, &[]);
+        let newest = write_package(&home.0, "99.0.0", 1, &[]);
+        let manifest = newest.root().join("vis-runtime.json");
+        let mut d: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+        d["descriptor_version"] = json!(3);
+        d.as_object_mut().unwrap().remove("protocol_version");
+        d["protocols"] = json!({"session": 2});
+        fs::write(&manifest, d.to_string()).unwrap();
+        let (store, opened, worker) =
+            crate::store::NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        let host =
+            super::super::Installed::discover(home.0.clone(), Default::default(), store).await;
+        let package = host.package("toy").unwrap();
+        assert!(can_run(&package));
+        assert_eq!(package.descriptor().version, "1.10.0");
+        let pin = format!("1.0.0/{}", pinned.digest().unwrap());
+        let (package, migration) = host.select_pin("toy", &pin).await.unwrap();
+        assert_eq!(package.descriptor().version, "1.0.0");
+        assert!(migration.is_none());
+        drop(host);
+        worker.join().unwrap();
+
+        let bundle = home.select("v2-only", "");
+        let staged = write_package(&bundle, "99.0.0", 1, &[]);
+        fs::copy(&manifest, staged.root().join("vis-runtime.json")).unwrap();
+        fs::remove_file(newest.root().join("bin/toy")).unwrap();
+        let selected = selected_packages(&home.0, Some(&bundle)).unwrap();
+        assert_eq!(selected[0].descriptor().version, "1.10.0");
     }
 
     #[test]
