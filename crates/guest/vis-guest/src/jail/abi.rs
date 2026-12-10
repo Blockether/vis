@@ -19,8 +19,8 @@ use std::{
 };
 use crate::native::blocked_env;
 
-pub const RELEASE_TAG: &str = "v0.2.4";
-pub const RELEASE_COMMIT: &str = "629eebfbe477e897a8e2f09050e469c1ce588e36";
+pub const RELEASE_TAG: &str = "v0.2.5";
+pub const RELEASE_COMMIT: &str = "a8bd7211061a8f376161b2dedb6656ad68e1306c";
 #[cfg(target_os = "macos")]
 const LIBRARY: &str = "libvisjail.dylib";
 #[cfg(target_os = "linux")]
@@ -43,12 +43,12 @@ const PLATFORM: (&str, &str) = (
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 const PLATFORM: (&str, &str) = (
     "linux-arm64",
-    "200dbfb1c85db3e520d96d46a133d9db07425a4eb66fd2090671d8b0f5a641b9",
+    "03d6fff12a3ef7a390c90346edd25ffd93ab92cd4ef0bf6c4081ab26a6ed0215",
 );
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const PLATFORM: (&str, &str) = (
     "linux-x64",
-    "077279a366566de3f151ffebddd6225215699ea71807a0b72464a3c41adc7861",
+    "ed8b62488e523a1658c2b4a7a0c2087114e63552223246d34904059ed39f9a69",
 );
 
 #[derive(Default)]
