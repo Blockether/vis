@@ -1345,7 +1345,6 @@ impl InstallHost<'_> {
                 paths: CommandPaths {
                     scratch_dir: Some(&scratch.0),
                     package_dir: Some(read),
-                    ..CommandPaths::default()
                 },
                 request: request
                     .as_object()
