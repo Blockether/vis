@@ -1,18 +1,19 @@
 import shlex
 
-from blockether.vis import Bash, Extension
+from blockether.vis import Extension
+from blockether.vis.aio import Shell as Process
 
 
 class Shell:
     async def run(self, directory):
         target = shlex.quote(f"{directory}/written.txt")
-        result = Bash(
+        result = await Process(
             f"printf granted > {target} && cat {target}",
             is_jailed=True,
             allow_read_write=[directory],
-        ).wait(60)
+        )
         try:
-            Bash("true", is_jailed=True, allow_read_write=["/etc"]).wait(60)
+            await Process("true", is_jailed=True, allow_read_write=["/etc"])
             refused = "The outside path was not refused."
         except Exception as error:
             refused = f"{type(error).__name__}: {error}"

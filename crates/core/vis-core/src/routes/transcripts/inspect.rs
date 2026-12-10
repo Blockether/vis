@@ -163,8 +163,8 @@ fn checked_view(fields: &Selectors) -> Result<String, ApiError> {
         .get("view")
         .map(|v| v.trim().to_owned())
         .unwrap_or_else(|| "index".into());
-    let allowed =
-        selectors(&view).ok_or_else(|| bad("Unknown session view. See doc(read_session)."))?;
+    let allowed = selectors(&view)
+        .ok_or_else(|| bad("Unknown session view. See `await doc(\"read_session\")`."))?;
     let extra: Vec<_> = fields
         .keys()
         .filter(|k| *k != "view" && !allowed.contains(&k.as_str()))

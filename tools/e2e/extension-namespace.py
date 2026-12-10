@@ -18,26 +18,29 @@ FIXTURE = Path(__file__).with_name("fixtures") / "namespace"
 CHECK = r'''
 import json
 seen = {}
-def check(name, call):
+async def check(name, call):
     try:
-        seen[name] = call()
+        value = call()
+        seen[name] = (await value) if hasattr(value, "__await__") else value
     except BaseException as error:
         seen[name] = f"FAILED {type(error).__name__}: {error}"
 '''
 # Discovery needs no turn.
 DISCOVER = CHECK + r'''
-check("flat", lambda: "py_shout_text" in globals())
-check("apropos", lambda: repr(apropos("py")))
-check("doc", lambda: doc("py.shout_text"))
+await check("flat", lambda: "py_shout_text" in globals())
+async def shown(call):
+    return repr(await call)
+await check("apropos", lambda: shown(apropos("py")))
+await check("doc", lambda: doc("py.shout_text"))
 print(json.dumps(seen))
 '''
 # The scripted model calls the session tool with this block.
 CALL = CHECK + r'''
-check("runs", lambda: gh.runs(repo="fixture/repo", limit=12))
-check("watch", lambda: gh.watch(run="42"))
-check("shout", lambda: py.shout_text("hello"))
-check("shout_mark", lambda: py.shout_text("hi", mark="?"))
-check("count", lambda: py.count_words(text="one two three"))
+await check("runs", lambda: gh.runs(repo="fixture/repo", limit=12))
+await check("watch", lambda: gh.watch(run="42"))
+await check("shout", lambda: py.shout_text("hello"))
+await check("shout_mark", lambda: py.shout_text("hi", mark="?"))
+await check("count", lambda: py.count_words(text="one two three"))
 result = await py.test_result()
 seen["result"] = [type(result).__name__, str(result), result.passed, await py.passed_count(result)]
 print("NAMESPACE " + json.dumps(seen))
@@ -50,12 +53,12 @@ class Gh:
     """Workflow tools."""
 
     @ext.method()
-    def runs(self, repo: str, limit: int = 10) -> str:
+    async def runs(self, repo: str, limit: int = 10) -> str:
         """List runs for a repository."""
         return f"{repo}:{limit}"
 
     @ext.method()
-    def watch(self, run: str) -> str:
+    async def watch(self, run: str) -> str:
         """Watch one workflow run."""
         return run
 
@@ -92,7 +95,7 @@ def check(host, args, session_root, tool):
     loose.write_text(LOOSE)
     sid = host.send("/v1/sessions", {"root": str(session_root), "runtime_id": runtime_id}, timeout=60)["id"]
     report = host.send("/v1/extensions/reload", {"scope": "session", "target_id": sid}, timeout=60)
-    assert report["loaded"] == 2 and report["failed"] == 0, report
+    assert report["loaded"] == 2 and report["failed"] == 0, (report, host.send(f"/v1/sessions/{sid}/events-since"))
     reply = host.send(f"/v1/sessions/{sid}/run", {"code": DISCOVER}, timeout=120)
     assert not reply.get("is_error"), reply
     seen = json.loads(reply["result"].strip().splitlines()[-1])

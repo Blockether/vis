@@ -19,13 +19,13 @@ TIMED = "Bash latency timed."
 # The model block of the timed turn. A top-level call must give the result,
 # not a running handle that the model must wait for in a second block.
 CODE = {
-    WARM: 'print(bash("echo warm").out, end="")',
+    WARM: 'print((await bash("echo warm")).out, end="")',
     TIMED: r"""
 import json, time
 rows = []
 for _ in range(RUNS):
     start = time.perf_counter()
-    result = bash("echo hi")
+    result = await bash("echo hi")
     rows.append({"ms": (time.perf_counter() - start) * 1000,
                  "out": getattr(result, "out", None),
                  "status": getattr(result, "status", None)})
@@ -33,7 +33,7 @@ print(json.dumps(rows))
 """.replace("RUNS", str(RUNS)),
 }
 for index in range(RUNS):
-    CODE[f"Bash latency single {index}."] = 'print(bash("echo hi").out, end="")'
+    CODE[f"Bash latency single {index}."] = 'print((await bash("echo hi")).out, end="")'
 
 
 def chat(body):
@@ -85,7 +85,7 @@ def check(host, project_dir):
     )["id"]
     # Start the worker and the first shell. Only warm calls count.
     warm = turn(host, sid, WARM)
-    assert warm["stdout"] == "warm\n", f"bash did not give its result: {warm}"
+    assert warm["stdout"].rstrip("\n") == "warm", f"bash did not give its result: {warm}"
     rows = json.loads(turn(host, sid, TIMED)["stdout"].strip().splitlines()[-1])
     assert all(row["out"] == "hi\n" and row["status"] == "exited" for row in rows), rows
     inner = [row["ms"] for row in rows]
@@ -93,7 +93,7 @@ def check(host, project_dir):
     for key in CODE:
         if key.startswith("Bash latency single"):
             form = turn(host, sid, key)
-            assert form["stdout"] == "hi\n", form
+            assert form["stdout"].rstrip("\n") == "hi", form
             outer.append(form["duration_ms"])
     print("bash call in the worker (ms):", [round(ms, 1) for ms in inner])
     print("tool call with one bash (ms):", outer)

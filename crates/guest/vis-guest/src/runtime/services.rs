@@ -88,7 +88,7 @@ pub const SESSION_GREP: &str = "session.grep";
 /// The page of `doc("grep")`. Each key that the search reads is listed.
 pub const GREP_DOC: &str = "Search text in the session root.
 
-grep({\"query\": [r\"def \\w+\"], \"paths\": [\"src\"], \"include\": [\"*.py\"]})
+await grep({\"query\": [r\"def \\w+\"], \"paths\": [\"src\"], \"include\": [\"*.py\"]})
 query: regex or list; any match wins. Lowercase query ignores case.
 is_literal: match plain text, not a regex.
 paths: files or directories (default \".\").
@@ -112,17 +112,35 @@ pub fn grep_binding() -> ToolBinding {
     }
 }
 
+/// The page that `doc(name)` shows for a file service. Each call returns an awaitable.
+fn file_summary(service: &str) -> &'static str {
+    match service {
+        "session.ls" => "List files and folders. `await ls(path)`.",
+        "session.show" => {
+            "Read a file with line numbers. `await show(path, start, end)`; lines are 1-based and inclusive."
+        }
+        "session.edit" => {
+            "Replace text that occurs once, or write a new file. `await edit(path, old, new)` or `await edit(path, [(old, new), ...])`."
+        }
+        "session.doc" => {
+            "Print the page of a tool, guide or skill. `await doc(name)`; no name lists the tools."
+        }
+        "session.apropos" => "Search tools, guides and skills by regex. `await apropos(pattern)`.",
+        "session.attach" => "Attach a file, bytes or a figure to the reply.",
+        "session.list_attachments" => "List the attachments of this session.",
+        "session.get_attachment" => "Read the metadata of one attachment.",
+        "session.read_attachment" => "Read the bytes of one attachment.",
+        "session.show_attachment" => "Read the id, name, media type and size of one attachment.",
+        _ => "Read one page of a paged result.",
+    }
+}
+
 /// Bind only services backed by the local dispatcher.
 pub fn file_bindings() -> Vec<ToolBinding> {
     FILES
         .iter()
         .map(|(service, _, required, optional)| {
-            binding(
-                service,
-                required,
-                optional,
-                "Use an admitted session file service.",
-            )
+            binding(service, required, optional, file_summary(service))
         })
         .chain([grep_binding()])
         .collect()

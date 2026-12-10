@@ -1381,9 +1381,8 @@ impl State {
             Effect::Eval => {
                 let active = self.active.take().ok_or_else(protocol)?;
                 active.cancel.cancel();
-                if active.park.is_some() && answer.is_ok() {
-                    return Err(protocol());
-                }
+                // An async block can end while a call it started is parked. The
+                // cancel above ends that call, so its park ends with the block.
                 if let Ok(value) = &mut answer
                     && !active.stdout.is_empty()
                     && value["stdout"].as_str() == Some("")
@@ -2281,6 +2280,72 @@ mod tests {
             json!({"id":3,"value":{"stdout":"ok","settled":true}}),
         );
         assert_eq!(eval.join().unwrap().unwrap()["stdout"], "ok");
+        live.close(stopped());
+    }
+
+    #[test]
+    fn eval_that_ends_during_a_parked_callback_cancels_it() {
+        // An async guest can end its block while a started call still runs:
+        // the eval answer cancels that call instead of failing the worker.
+        struct Slow(mpsc::Sender<&'static str>);
+        impl HostCalls for Slow {
+            fn parks_session_eval(&self, _: &HostRequest) -> bool {
+                true
+            }
+
+            fn call(
+                &self,
+                _: HostRequest,
+                cancel: CallbackCancel,
+            ) -> Result<HostResult, crate::native::HostFailure> {
+                self.0.send("started").unwrap();
+                let until = Instant::now() + REQUEST;
+                while !cancel.is_cancelled() && Instant::now() < until {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                self.0
+                    .send(if cancel.is_cancelled() {
+                        "cancelled"
+                    } else {
+                        "late"
+                    })
+                    .unwrap();
+                Err(crate::native::HostFailure)
+            }
+        }
+        let (calls, seen) = mpsc::channel();
+        let (live, mut guest) = socket_pair_with(Role::Session, Arc::new(Slow(calls)));
+        handshake(&live, &mut guest);
+        let bind = request(
+            &live,
+            Operation::BindTools {
+                add: super::super::file_bindings(),
+                remove: vec![],
+            },
+        );
+        assert_eq!(wire_read(&mut guest)["op"], "bind_tools");
+        wire_send(&mut guest, json!({"id":2,"value":null}));
+        bind.join().unwrap().unwrap();
+        let eval = request(&live, eval());
+        assert_eq!(wire_read(&mut guest)["op"], "eval");
+        wire_send(
+            &mut guest,
+            json!({"id":1,"op":"host_call","call":"block-1",
+            "service":"session.show","payload":{"path":"test"}}),
+        );
+        let park = wire_read(&mut guest);
+        assert_eq!(park["op"], "park_eval");
+        wire_send(
+            &mut guest,
+            json!({"id":park["id"],"value":{"park":park["id"]}}),
+        );
+        assert_eq!(seen.recv_timeout(REQUEST).unwrap(), "started");
+        wire_send(
+            &mut guest,
+            json!({"id":3,"value":{"stdout":"not awaited","settled":true}}),
+        );
+        assert_eq!(eval.join().unwrap().unwrap()["stdout"], "not awaited");
+        assert_eq!(seen.recv_timeout(REQUEST).unwrap(), "cancelled");
         live.close(stopped());
     }
 

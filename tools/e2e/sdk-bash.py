@@ -52,7 +52,7 @@ def check_bridge(host, project_dir, binary, path, lease):
     assert live["id"] == "t3" and live["attach"] == "vis-agent extension bash attach operator", live
     log = Path(live["log_path"])
     date = datetime.fromtimestamp(live["started_at"] / 1000, tz=timezone.utc).date()
-    assert log == host.home / "logs" / str(date) / "shell" / live["session_id"] / "operator.log", log
+    assert log == host.home / "tool-output" / str(date) / "shell" / live["session_id"] / "operator.log", log
     assert log.stat().st_mode & 0o777 == 0o600
     assert isinstance(live["cpu_ms"], int) and live["cpu_ms"] >= 0, live
     assert isinstance(live["cpu_percent"], (int, float)) and live["cpu_percent"] >= 0, live
@@ -99,7 +99,7 @@ def check(host, project_dir, binary, outside):
     first = host.send("/v1/clients", {"name": "first-sdk"})["client_id"]
     other = host.send("/v1/clients", {"name": "other-sdk"})["client_id"]
     refused(lambda: host.send(path), 403, "live named SDK client lease")
-    assert host.send(path, lease=first) == {"bash": []}
+    assert host.send(path, lease=first) == {"shell": []}
     body = {"command": "printf '%s' confined-sdk", "is_jailed": True}
     refused(lambda: host.send(path, {**body, "allow_read_write": [str(outside)]}, lease=first),
             403, "does not have permission for this operation")
@@ -115,10 +115,10 @@ def check(host, project_dir, binary, outside):
     assert row["session_id"] == sid
     ended = host.send(f"{handle}?wait_ms=3000", lease=first)
     assert ended["exit"] == 0 and ended["out"] == "confined-sdk", ended
-    listed = host.send(path, lease=first)["bash"]
+    listed = host.send(path, lease=first)["shell"]
     assert [item["id"] for item in listed] == [row["id"]], listed
-    assert [item["id"] for item in host.send(path, lease=other)["bash"]] == [denied["id"]]
-    refused(lambda: host.send(handle, lease=other), 404, "No such Bash process")
+    assert [item["id"] for item in host.send(path, lease=other)["shell"]] == [denied["id"]]
+    refused(lambda: host.send(handle, lease=other), 404, "No such Shell process")
     tasks = f"/v1/sessions/{sid}/tasks"
     task = f"{tasks}/{row['id']}"
     denied_task = f"{tasks}/{denied['id']}"

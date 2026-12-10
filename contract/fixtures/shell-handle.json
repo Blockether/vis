@@ -1193,7 +1193,7 @@
         "sh.type('x')"
       ],
       "expect": {
-        "error": "Shell process '<id>' has exited — nothing to send to. Read its output with sh.logs(offset=0).",
+        "error": "Shell process '<id>' has exited — nothing to send to. Read its output with await sh.logs(offset=0).",
         "is_runtime_error": true
       },
       "args": [
@@ -1207,7 +1207,7 @@
         "sh.type('x')"
       ],
       "expect": {
-        "error": "Shell process '<id>' has exited — nothing to send to. Read its output with sh.logs(offset=0).",
+        "error": "Shell process '<id>' has exited — nothing to send to. Read its output with await sh.logs(offset=0).",
         "is_runtime_error": true
       },
       "args": [

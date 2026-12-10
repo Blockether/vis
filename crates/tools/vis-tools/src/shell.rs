@@ -549,7 +549,7 @@ fn start(
             .get("command")
             .and_then(Value::as_str)
             .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| Error::tool("bash: command required; use bash(command)."))?;
+            .ok_or_else(|| Error::tool("bash: command required; use await bash(command)."))?;
         let cwd = opts
             .get("cwd")
             .and_then(Value::as_str)
@@ -711,11 +711,11 @@ fn start(
             0
         });
         snapshot["note"] = json!(if existing {
-            "This process is ALREADY running. Read it with sh.logs() or wait(sh, timeout=seconds)."
+            "This process is ALREADY running. Read it with await sh.logs() or await wait(sh, timeout=seconds)."
                 .into()
         } else {
             format!(
-                "Spawned: the Shell process runs under id '{}' — read it with sh.logs(offset=0), type at it with sh.type(text), wait for it with wait(sh, timeout=seconds), and stop it with sh.cancel().",
+                "Spawned: the Shell process runs under id '{}' — read it with await sh.logs(offset=0), type at it with await sh.type(text), wait for it with await wait(sh, timeout=seconds), and stop it with await sh.cancel().",
                 task.alias
             )
         });
@@ -986,7 +986,7 @@ fn handle_operation(
             let snap = adapter.snapshot(&task.started.process)?;
             if !matches!(snap.state, ProcessState::Running) {
                 return Err(Error::tool(format!(
-                    "Shell process '{}' has exited — nothing to send to. Read its output with sh.logs(offset=0).",
+                    "Shell process '{}' has exited — nothing to send to. Read its output with await sh.logs(offset=0).",
                     task.alias
                 )));
             }

@@ -17,7 +17,7 @@ import tempfile
 
 LIVE = runpy.run_path(str(Path(__file__).with_name("live-providers.py")))
 FIXTURE = Path(__file__).with_name("fixtures") / "hooks"
-CALL = 'import json\nprint("PROBE " + json.dumps(probe.environment()))\n'
+CALL = 'import json\nprint("PROBE " + json.dumps(await probe.environment()))\n'
 REQUEST = "Call the probe."
 
 

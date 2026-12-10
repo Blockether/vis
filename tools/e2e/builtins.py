@@ -13,33 +13,35 @@ LIVE = runpy.run_path(str(Path(__file__).with_name("live-providers.py")))
 CODE = r'''
 import json
 seen = {}
-def check(name, call):
+async def check(name, call):
     try:
-        seen[name] = call()
+        seen[name] = await call()
     except BaseException as error:
         seen[name] = f"FAILED {type(error).__name__}: {error}"
-check("ls", lambda: str(ls()))
-check("show", lambda: str(show("note.txt")))
-check("edit", lambda: str(edit("note.txt", "alpha", "beta")))
-check("grep", lambda: str(grep({"query": "beta"})))
-check("grep_named", lambda: str(grep(pattern="beta")))
-check("apropos", lambda: repr(apropos("file")))
-check("doc", lambda: doc("show"))
-check("defs", lambda: str(defs()))
-check("skill", lambda: repr(apropos("e2e-review")))
-check("skill_doc", lambda: doc("e2e-review"))
-check("guide", lambda: repr(apropos("network access")))
-check("guide_doc", lambda: doc("jail"))
-# A top-level shell call gives its result, not a task to wait for.
-task = bash("printf built-in")
-check("bash", lambda: task.out)
+async def text(call):
+    return str(await call)
+await check("ls", lambda: text(ls()))
+await check("show", lambda: text(show("note.txt")))
+await check("edit", lambda: text(edit("note.txt", "alpha", "beta")))
+await check("grep", lambda: text(grep({"query": "beta"})))
+await check("grep_named", lambda: text(grep(pattern="beta")))
+await check("apropos", lambda: text(apropos("file")))
+await check("doc", lambda: doc("show"))
+async def local_defs():
+    return str(defs())
+await check("defs", local_defs)
+await check("skill", lambda: text(apropos("e2e-review")))
+await check("skill_doc", lambda: doc("e2e-review"))
+await check("guide", lambda: text(apropos("network access")))
+await check("guide_doc", lambda: doc("jail"))
+# A foreground shell call gives its result when awaited.
 awaited = await bash("printf awaited")
-check("bash_await", lambda: awaited.out)
-def nested():
-    return bash("printf nested").out
-check("bash_nested", nested)
-behind = bash("sleep 2", background=True)
-check("bash_background", lambda: behind.status)
+seen["bash_await"] = awaited.out
+async def nested():
+    return (await bash("printf nested")).out
+await check("bash_nested", nested)
+behind = await bash("sleep 2", background=True)
+seen["bash_background"] = behind.status
 print(json.dumps(seen))
 '''
 
@@ -58,7 +60,6 @@ def check(host, project_dir, manual):
     assert "show" in seen["apropos"] and "ls" in seen["apropos"], seen["apropos"]
     assert seen["doc"].startswith("show(") and "Read a file" in seen["doc"], seen["doc"]
     assert "beta" in seen["grep"] and "beta" in seen["grep_named"], seen
-    assert seen["bash"] == "built-in", seen
     assert (seen["bash_await"], seen["bash_nested"]) == ("awaited", "nested"), seen
     assert seen["bash_background"] == "running", seen
     assert (project_dir / "note.txt").read_text() == "beta\n"
@@ -69,12 +70,52 @@ def check(host, project_dir, manual):
         assert seen["guide_doc"].startswith("# "), seen["guide_doc"]
 
 
+# Every bound tool returns an awaitable. Independent calls run at the same time,
+# and a call that the block never awaits fails the block with its line.
+ASYNC_BLOCKS = [
+    r"""import json, time
+start = time.monotonic()
+done = await gather(bash("sleep 1"), bash("sleep 1"), bash("sleep 1"), show("note.txt"), grep({"query": "beta"}))
+print(json.dumps({"seconds": time.monotonic() - start, "count": len(done)}))""",
+    'kept = show("note.txt")\nprint("ran")',
+    r"""import json
+page = await grep({"query": "hit", "limit": 2})
+following = await anext(page, None)
+print(json.dumps({"defs": str(defs()), "next": str(following)}))""",
+]
+
+
+def check_async(host, project_dir):
+    for index in range(6):
+        (project_dir / f"page{index}.txt").write_text("hit\n")
+    sid = host.send("/v1/sessions", {"root": str(project_dir), "runtime_id": host.runtime_id})["id"]
+
+    def run(code):
+        return host.send(f"/v1/sessions/{sid}/run", {"code": code}, timeout=120)
+
+    reply = run(ASYNC_BLOCKS[0])
+    assert not reply.get("is_error"), reply
+    seen = json.loads(reply["result"].strip().splitlines()[-1])
+    # Three one-second shells in one gather take about one second, not three.
+    assert seen["count"] == 5 and seen["seconds"] < 2.0, seen
+    reply = run(ASYNC_BLOCKS[1])
+    assert reply.get("is_error"), reply
+    assert "show(...) at line 1 was not awaited; write await show(...)" in reply["result"], reply
+    reply = run(ASYNC_BLOCKS[2])
+    assert not reply.get("is_error"), reply
+    seen = json.loads(reply["result"].strip().splitlines()[-1])
+    # The failed block leaves no pending call behind.
+    assert "kept" not in seen["defs"] and "_RpcTask" not in seen["defs"], seen["defs"]
+    assert "hit" in seen["next"], seen
+    print("Bound calls ran concurrently, and a missing await failed its block.")
+
+
 # The worker binds each allowed root as a Path: by its alias, or by its folder name.
 ROOTS = r'''
 import json
 print(json.dumps({"reference": str(reference_path), "datasets": str(datasets_path),
                   "project": str(project_root_path),
-                  "book": str(show(str(reference_path / "book.txt")))}))
+                  "book": str(await show(str(reference_path / "book.txt")))}))
 '''
 
 
@@ -178,6 +219,7 @@ def main():
         extra = {"VIS_DOCS_DIR": str(args.manual.resolve(strict=True))} if args.manual else None
         with LIVE["gateway"](args, root / "state", root / "user", extra_env=extra) as host:
             check(host, project_dir, args.manual)
+            check_async(host, project_dir)
             check_roots(host, project_dir, reference, datasets)
             check_first_call(host, project_dir, tool)
     print("Each built-in verb answered through the session worker.")

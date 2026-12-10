@@ -444,7 +444,7 @@ pub(crate) fn ls(
             let start = if batch {
                 String::new()
             } else {
-                format!("ls(..., offset={first}), ")
+                format!("await ls(..., offset={first}), ")
             };
             text.push_str(&format!("\n… stopped after {n} pages — more entries remain: {start}a higher max_pages, or limit=None."));
         }
