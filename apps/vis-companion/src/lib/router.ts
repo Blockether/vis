@@ -1,3 +1,5 @@
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, type RouterHistory } from '@tanstack/react-router';
+
 // Hash-based routing so a session is a shareable URL.
 //
 // Hash routing (not path routing) is deliberate: it needs no server rewrite
@@ -21,23 +23,39 @@ export type Route =
   | { name: 'connect' }
   | { name: 'session'; sid: string; gw?: string; app?: string };
 
-/** Parse `window.location.hash` into a Route. Unknown hashes → sessions. */
-export function parseRoute(hash: string): Route {
-  const raw = (hash || '').replace(/^#/, '');
-  if (!raw || raw === '/' || raw === '') return { name: 'sessions' };
-  const [pathPart, queryPart = ''] = raw.split('?');
-  const segs = pathPart.split('/').filter(Boolean);
-  if (segs[0] === 'connect') return { name: 'connect' };
-  if (segs[0] === 's' && segs[1]) {
-    const params = new URLSearchParams(queryPart);
-    const gw = params.get('gw');
-    const app = params.get('app');
-    return {
-      name: 'session',
-      sid: decodeURIComponent(segs[1]),
-      gw: gw ? decodeURIComponent(gw) : undefined,
-      ...(app ? { app } : {}),
-    };
+/** The route selects a destination inside the persistent shell, not a new shell mount. */
+export function createCompanionRouter(root = createRootRoute(), history?: RouterHistory) {
+  const routeTree = root.addChildren([
+    createRoute({ getParentRoute: () => root, path: '/' }),
+    createRoute({ getParentRoute: () => root, path: '/connect' }),
+    createRoute({ getParentRoute: () => root, path: '/connect/$' }),
+    createRoute({ getParentRoute: () => root, path: '/s/$sid' }),
+    createRoute({ getParentRoute: () => root, path: '/s/$sid/$' }),
+    createRoute({ getParentRoute: () => root, path: '$' }),
+  ]);
+  return createRouter({ routeTree, caseSensitive: true, history: history ?? createMemoryHistory({ initialEntries: ['/'] }) });
+}
+
+export type RouteMatcher = Pick<ReturnType<typeof createCompanionRouter>, 'getMatchedRoutes'>;
+let defaultMatcher: RouteMatcher | undefined;
+
+/** Parse the fragment alone: outer query keys (e.g. ?perf=1) do not belong to a route. */
+export function parseRoute(hash: string, router?: RouteMatcher): Route {
+  const [path = '', query = ''] = hash.replace(/^#/, '').split('?');
+  // Old links can omit the leading slash or leave extra separators in the path.
+  const pathname = '/' + path.split('/').filter(Boolean).join('/');
+  const matcher = router ?? (defaultMatcher ??= createCompanionRouter());
+  try {
+    const [, { sid }, match] = matcher.getMatchedRoutes(pathname);
+    if (match?.id === '/connect' || match?.id === '/connect/$') return { name: 'connect' };
+    if ((match?.id === '/s/$sid' || match?.id === '/s/$sid/$') && sid) {
+      const params = new URLSearchParams(query);
+      const gw = params.get('gw');
+      const app = params.get('app');
+      return { name: 'session', sid, gw: gw ? decodeURIComponent(gw) : undefined, ...(app ? { app } : {}) };
+    }
+  } catch (error) {
+    console.warn('[vis] Invalid route encoding:', error);
   }
   return { name: 'sessions' };
 }

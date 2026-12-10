@@ -321,6 +321,7 @@
     "apps/vis-companion-relay/README.md": 1,
     "apps/vis-companion-relay/package-lock.json": 1,
     "apps/vis-companion/native/shortcuts/scripts/sdk_contract.py": 2,
+    "apps/vis-companion/package-lock.json": 1,
     "apps/vis-companion/scripts/session-bundle.test.mjs": 1,
     "apps/vis-companion/src/components/ActivityPanel.test.tsx": 2,
     "apps/vis-companion/src/components/AgentTeam.test.tsx": 1,

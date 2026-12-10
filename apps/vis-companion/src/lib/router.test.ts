@@ -1,6 +1,27 @@
 import { describe, expect, it } from 'vitest';
 
-import { isSessionEntered, screenKey } from './router';
+import { isSessionEntered, parseRoute, parseSessionDeepLink, screenKey, sessionHash } from './router';
+
+describe('Companion routes', () => {
+  it.each(['', '#/', '#/unknown', '#/s', '#/CONNECT'])('uses the navigator for %j', (hash) => {
+    expect(parseRoute(hash)).toEqual({ name: 'sessions' });
+  });
+
+  it('routes Machines without changing the address format', () => {
+    expect(parseRoute('#/connect')).toEqual({ name: 'connect' });
+    expect(parseRoute('#connect/legacy')).toEqual({ name: 'connect' });
+  });
+
+  it('preserves escaped session ids, the gateway id, and MCP app targets', () => {
+    const hash = sessionHash('run/id %', 'gateway id');
+    expect(parseRoute(`${hash}&app=iter-1/2`)).toEqual({
+      name: 'session', sid: 'run/id %', gw: 'gateway id', app: 'iter-1/2',
+    });
+    expect(parseRoute(parseSessionDeepLink('vis://s/run%2Fid%20%25?gw=gateway%20id')!)).toEqual({
+      name: 'session', sid: 'run/id %', gw: 'gateway id',
+    });
+  });
+});
 
 const gw = (url: string) => ({ conn: { url }, sid: 's1' });
 

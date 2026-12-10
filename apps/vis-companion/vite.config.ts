@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { constants, deflateRawSync } from 'node:zlib';
 import tailwindcss from '@tailwindcss/vite';
 import babel from '@rolldown/plugin-babel';
 import react, { reactCompilerPreset } from '@vitejs/plugin-react';
+import { tanstackStart } from '@tanstack/react-start/plugin/vite';
 import { defineConfig, type Plugin, type PreviewServer } from 'vite';
 import pkg from './package.json' with { type: 'json' };
 import {
@@ -90,13 +91,19 @@ const DEV_BLANK_PAGE_RECOVERY = [
   '});',
 ].join('\n');
 // https://vite.dev/config/
-export default defineConfig(async ({ command, mode }) => {
+export default defineConfig(async ({ command, mode: viteMode }) => {
+  // Start opens a new Vite preview with the default mode to prerender its shell.
+  const prerender = process.env.TSS_PRERENDERING === 'true';
+  const prerenderMode: Record<string, string> = { dist: 'native', 'dist-web': 'web', 'dist-perf': 'perf' };
+  const mode = prerender ? (prerenderMode[basename(process.env.TSS_CLIENT_OUTPUT_DIR ?? '')] ?? viteMode) : viteMode;
   // `npm run look` (scripts/look.mjs) sets VIS_LOOK=1: it opens look.html, never the app.
   const look = process.env.VIS_LOOK === '1';
+  const start = prerender || (command === 'build' && ['native', 'web', 'perf'].includes(mode));
+  const outDir = mode === 'perf' ? 'dist-perf' : mode === 'web' ? 'dist-web' : 'dist';
   // The transcript export is a document of a session, not the app: it keeps the Vis look.
   const brand = mode === 'export' ? null : buildBrand();
-  const devGateways = command === 'serve' ? await discoverDevGatewayConnections() : [];
-  if (command === 'serve') {
+  const devGateways = command === 'serve' && !prerender ? await discoverDevGatewayConnections() : [];
+  if (command === 'serve' && !prerender) {
     console.info(
       devGateways.length > 0
         ? `[vis] auto-connecting ${devGateways.length} local gateway${devGateways.length === 1 ? '' : 's'}`
@@ -114,6 +121,12 @@ export default defineConfig(async ({ command, mode }) => {
       __VIS_APP_VERSION__: JSON.stringify(pkg.version),
       __VIS_APP_BUILD_NUMBER__: JSON.stringify(buildInfo.buildNumber),
       __VIS_APP_BUILD_COMMIT__: JSON.stringify(buildInfo.commit),
+      __VIS_START_HEAD_SCRIPT__: JSON.stringify([
+        brand ? `window.__VIS_BRAND__ = ${scriptLiteral(brand)};` : '',
+        mode === 'web' ? sameOriginConnectionStorageScript() : '',
+      ].filter(Boolean).join('\n')),
+      __VIS_START_FAVICON__: JSON.stringify(brand?.logo ?? '/vis-logo.png'),
+      __VIS_START_TITLE__: JSON.stringify(brand?.name ?? 'Vis'),
     },
     // `@/` is `src/`, the alias that `components.json` gives to shadcn/ui.
     resolve: { alias: { '@': resolve(import.meta.dirname, 'src') } },
@@ -140,11 +153,22 @@ export default defineConfig(async ({ command, mode }) => {
                 output: { codeSplitting: false },
               },
             }
-          : { outDir: mode === 'web' ? 'dist-web' : 'dist' },
+          : { outDir },
+    ...(start ? { environments: {
+      client: { build: { outDir } },
+      // A server runs only during prerender. Neither the gateway nor Capacitor ships it.
+      ssr: { build: { outDir: `dist-ssr/${mode}` } },
+    } } : {}),
     ...(mode === 'export' ? { base: './' } : {}),
     // The preview page carries the same bearer tokens as the dev page: loopback only.
     preview: { host: '127.0.0.1', port: 5274 },
     plugins: [
+      ...(start ? tanstackStart({
+        router: { entry: 'start-router.tsx', generatedRouteTree: '../dist-ssr/routeTree.gen.ts' },
+        client: { entry: 'start-client.tsx' },
+        prerender: { concurrency: 2 },
+        spa: { enabled: true, prerender: { outputPath: '/index.html' } },
+      }) : []),
       {
         // Every edit to a module without a hot boundary reloads the dev page. A reload
         // that lands mid-edit (a syntax error, an import of an export that is not

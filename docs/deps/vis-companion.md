@@ -11,3 +11,11 @@ The rows are the npm packages that the shadcn/ui component registry
 | `@radix-ui/react-slot` | `asChild`: a component gives its props and classes to its child element. | About 1 KB. |
 | `@radix-ui/react-switch` | `Switch`: the switch role, keyboard and form value. | About 2 KB, with Radix parts that the other Radix packages share. |
 | `@radix-ui/react-checkbox` | `Checkbox`: the checkbox role, the mixed state, keyboard and form value. | About 2 KB, with shared Radix parts. |
+
+## Routing spike
+
+| Name | Reason | Size cost |
+| --- | --- | --- |
+| `@tanstack/react-router` | Match Companion's existing hash routes without remounting its shell. | Measured with Start. |
+| `@tanstack/history` | Keep document query keys separate from the route fragment. | Already in Router's dependency tree. |
+| `@tanstack/react-start` | Prerender a static SPA shell for the gateway and Capacitor. | Together with Router: +135,357 B minified, +46,266 B gzipped across all web JavaScript chunks. |

@@ -102,6 +102,7 @@ import { IncompatibleScreen } from './screens/IncompatibleScreen';
 import {
   isSessionEntered,
   parseRoute,
+  type RouteMatcher,
   parseSessionDeepLink,
   screenKey,
   sessionHash,
@@ -374,9 +375,10 @@ function SessionPane({ paneRef, className, isHeld, isBackground = false, childre
 
 interface AppProps {
   launch?: WebLaunch | null;
+  router?: RouteMatcher;
 }
 
-export function App({ launch = null }: AppProps = {}) {
+export function App({ launch = null, router }: AppProps = {}) {
   // Warm the split screens once the shell is up — off the critical path, so the
   // launch frame stays the list and the first tap still opens instantly.
   useEffect(() => {
@@ -717,13 +719,13 @@ export function App({ launch = null }: AppProps = {}) {
     };
   }, []);
 
-  // Hash routing: a session is a shareable URL (#/s/<sid>?gw=<gateway-url>).
+  // Hash routing: a session is a shareable URL (#/s/<sid>?gw=<gateway-id>).
   // Apply the current hash to view state, and follow browser back/forward and
   // pasted links via `hashchange`. Opening still needs the gateway paired
   // locally (its bearer token is never in the link).
   const applyRoute = useCallback(
     (hash: string) => {
-      const route = parseRoute(hash);
+      const route = parseRoute(hash, router);
       if (route.name === 'session') {
         if (route.app) requestMcpAppOpen(route.sid, route.app);
         const conn = (route.gw && conns.find((c) => c.id === route.gw)) || active;
@@ -738,7 +740,7 @@ export function App({ launch = null }: AppProps = {}) {
       setOpenTarget(null);
       setTab(route.name === 'connect' ? 'connect' : 'sessions');
     },
-    [conns, active, openGatewaySession],
+    [conns, active, openGatewaySession, router],
   );
 
   // Apply the initial hash once connections are loaded, then track hashchange.
@@ -778,12 +780,12 @@ export function App({ launch = null }: AppProps = {}) {
     const onHash = () => {
       // Any arrival at a non-session URL (our own pop, browser back, a pasted
       // link) means our pushed entry is gone from the top.
-      if (parseRoute(window.location.hash).name !== 'session') pushedSessionRef.current = false;
+      if (parseRoute(window.location.hash, router).name !== 'session') pushedSessionRef.current = false;
       applyRoute(window.location.hash);
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
-  }, [ready, routeApplied, applyRoute, active, conns, openGatewaySession]);
+  }, [ready, routeApplied, applyRoute, active, conns, openGatewaySession, router]);
 
   // Reflect view state back into the URL so the address bar is always shareable.
   useEffect(() => {
@@ -802,13 +804,13 @@ export function App({ launch = null }: AppProps = {}) {
     // session instead of returning to the list. Everything else — tab switches,
     // the gateway id backfilled into an already-open session — still rewrites
     // the current entry, so back never walks through cosmetic URL repairs.
-    if (openTarget && parseRoute(current).name !== 'session') {
+    if (openTarget && parseRoute(current, router).name !== 'session') {
       history.pushState(null, '', desired);
       pushedSessionRef.current = true;
       return;
     }
     history.replaceState(null, '', desired);
-  }, [openTarget, tab, ready, routeApplied, conns]);
+  }, [openTarget, tab, ready, routeApplied, conns, router]);
 
   // Leaving a session is a history STEP, not a state reset: entering pushed an
   // entry, so popping it is what keeps the address bar, the back gesture and the
