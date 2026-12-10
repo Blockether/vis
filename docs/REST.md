@@ -8,7 +8,7 @@ Gateway routes use host ports for runtime, file, event, site and snapshot operat
 | --- | --- |
 | `SessionHost::runtimes`, `SessionHost::run_block` | Need an active runtime. Defaults list nothing and run no code. A session root change calls `release_session` to discard the worker. |
 | `FileHost::files` | `Content`, `Preview`, `Open` and `Suggest` use the session read grant. A media link authorizes one GET target within that policy. |
-| `events::Sources` | Supplies legacy topic streams and can replace the SDK event source. Built-in SDK subscriptions stay within one named lease and skip extension callbacks and the internal bus. |
+| `events::Sources` | Supplies topic streams and can replace the SDK event source. Built-in SDK topic streams use one named lease and skip extension callbacks and the internal bus. |
 | `SiteHost` | Supplies installed docs, brand data and proxy status. Native starts without a proxy listener. `/metrics` reports real lease and event counts. Some host counters and the auth breaker retain initial values. |
 | `Snapshots` | Export, import and trajectory use the [session store](subsystems/store.md). |
 

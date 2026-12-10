@@ -15,6 +15,10 @@ const CALL: &str = "00000000-0000-4000-8000-000000000034";
 
 struct Sessions;
 impl Store for Sessions {
+    fn agent_get(&self, _: String) -> StoreFuture<'_, Option<Value>> {
+        Box::pin(async { Ok(None) })
+    }
+
     fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
         Box::pin(async move {
             Ok((id == SID).then(|| SessionFacts {
@@ -125,7 +129,7 @@ fn call(g: &Gateway, method: &str, path: &str, lease: &str, body: Value, status:
     if !body.is_null() {
         r = r.with_body(serde_json::to_vec(&body).unwrap());
     }
-    r.headers.insert("x-vis-protocol", "24");
+    r.headers.insert("x-vis-protocol", "25");
     r.headers.insert("authorization", "Bearer test-token");
     if !lease.is_empty() {
         r.headers.insert("x-vis-client-id", lease);
@@ -140,6 +144,28 @@ fn call(g: &Gateway, method: &str, path: &str, lease: &str, body: Value, status:
         assert_schema("gateway", "error_response", &payload);
     }
     payload
+}
+
+#[test]
+fn session_open_combines_queue_and_extension_catalogs() {
+    let gateway = setup();
+    let session = call(
+        &gateway,
+        "GET",
+        &format!("/v1/sessions/{SID}?include=queued,slashes,keybindings,input_views&channel=tui"),
+        "",
+        Value::Null,
+        200,
+    );
+    assert_eq!(session["queued_turns"], json!([]));
+    assert_eq!(session["input_views"], json!({"requests":[]}));
+    assert_eq!(session["attach"]["cursor"], 0);
+    assert!(session["attach"]["epoch"].is_string());
+    let commands = session["slashes"]["commands"].as_array().unwrap();
+    for name in ["/echo", "/skill:fixture/browse"] {
+        assert!(commands.iter().any(|command| command["name"] == name));
+    }
+    assert_eq!(session["keybindings"], json!({"keybindings": []}));
 }
 
 fn lease(g: &Gateway, name: &str) -> String {
@@ -326,12 +352,13 @@ fn catalogs_use_open_runtime_id_and_reload_returns_event_id() {
     let commands = call(
         &g,
         "GET",
-        &format!("/v1/sessions/{SID}/slashes?channel=tui"),
+        &format!("/v1/sessions/{SID}?include=slashes&channel=tui"),
         "",
         Value::Null,
         200,
     );
-    assert_schema("gateway", "session_slashes", &commands);
+    let commands = &commands["slashes"];
+    assert_schema("gateway", "session_slashes", commands);
     assert_eq!(
         commands["commands"],
         json!([{"name":"/skill:fixture/browse","doc":"Use to browse a page."},
@@ -346,6 +373,15 @@ fn catalogs_use_open_runtime_id_and_reload_returns_event_id() {
         400,
     );
     assert_eq!(unknown["error"]["type"], "skill-unavailable");
+    let keys = call(
+        &g,
+        "GET",
+        &format!("/v1/sessions/{SID}?include=keybindings"),
+        "",
+        Value::Null,
+        200,
+    );
+    assert_eq!(keys["keybindings"], json!({"keybindings": []}));
     let route = format!("/v1/sessions/{SID}/keybindings");
     let key = call(
         &g,
@@ -379,8 +415,7 @@ const CALLBACK_CASES: &str = r#"[
     ["PUT", "/v1/sessions/${session}/client-extensions", "a", {"extensions": [{"alias": "fixture", "description": "A fixture.", "grants": [], "name": "fixture-client", "symbols": [{"activity": {"label": "Echo", "presenter": "observation", "show_start": false}, "contract": {"description": "Return text.", "name": "fixture.echo", "parameters": [], "returns": {"kind": "any", "name": "Any"}, "signature": "(*args, **kwargs)", "tag": "observation", "version": 1}, "doc": "Return text.", "hidden": false, "name": "fixture.echo", "params": [], "tag": "observation", "varargs": true}]}]}, 400, {"error": {"is_public": true, "manifest_field": "grants", "message": "A client extension cannot declare grants.", "type": "invalid_client_extension"}}],
     ["DELETE", "/v1/sessions/${session}/client-extensions", "b", null, 403, {"error": {"is_public": true, "message": "The client does not own these session extensions", "type": "client_extension_owner"}}],
     ["DELETE", "/v1/sessions/${session}/client-extensions", "a", null, 200, {}],
-    ["GET", "/v1/sessions/${session}/slashes?channel=invalid", "", null, 400, {"error": {"message": "channel must be web or tui", "type": "invalid-request"}}],
-    ["GET", "/v1/sessions/${session}/keybindings", "", null, 200, {"keybindings": []}],
+    ["GET", "/v1/sessions/${session}?include=slashes&channel=invalid", "", null, 400, {"error": {"message": "channel must be web or tui", "type": "invalid-request"}}],
     ["POST", "/v1/sessions/${session}/keybindings/run", "", {"extension": "fixture-client", "key": "x"}, 404, {"error": {"extension": "fixture-client", "key": "x", "message": "no such run key binding", "type": "keybinding-not-found"}}],
     ["POST", "/v1/extensions/reload", "", {"scope": "unknown"}, 400, {"error": {"field_errors": null, "id": null, "message": "Supply a valid settings target", "type": "invalid-setting"}}]
 ]"#;

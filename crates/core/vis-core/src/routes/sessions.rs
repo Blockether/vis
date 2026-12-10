@@ -46,16 +46,6 @@ pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/sessions/:sid/context", context),
     (Method::Get, "/v1/sessions/:sid/prompt", prompt),
     (Method::Get, "/v1/sessions/:sid/vc", working_tree::vc),
-    (
-        Method::Get,
-        "/v1/sessions/:sid/vc/branches",
-        working_tree::branches,
-    ),
-    (
-        Method::Patch,
-        "/v1/sessions/:sid/vc/branch",
-        working_tree::switch,
-    ),
     (Method::Post, "/v1/sessions/:sid/release", release),
     (Method::Put, "/v1/sessions/:sid/read", read),
 ];
@@ -70,7 +60,7 @@ pub(super) async fn lookup(g: &Gateway, id: &str) -> Result<Option<SessionFacts>
         .await?)
 }
 
-pub(super) fn soul(g: &Gateway, facts: &SessionFacts, include: Option<&str>) -> Value {
+pub(super) fn soul(g: &Gateway, facts: &SessionFacts) -> Value {
     let s = &facts.session;
     let sid = &s.id;
     let events = &g.services().events;
@@ -116,13 +106,6 @@ pub(super) fn soul(g: &Gateway, facts: &SessionFacts, include: Option<&str>) -> 
     }
     if facts.turn_count > 0 {
         payload["modified_at"] = json!(facts.last_activity_ms);
-    }
-    if include == Some("resume") {
-        payload["resume"] = json!({"cursor":events.cursor(sid),"queued_turns":events.queued(sid), "running_client_id":events.running_client(sid),"queue_paused":events.queue_paused(sid)});
-    }
-    if include == Some("queued") {
-        payload["queued_turns"] = events.queued(sid);
-        payload["queue_paused"] = events.queue_paused(sid);
     }
     payload
 }
@@ -186,18 +169,148 @@ fn run_block<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a,
 
 fn get<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
+        let include = OpenSections::parse(req)?;
         let id = path_id(p, "sid");
+        if !valid_uuid(&id) {
+            return Err(not_found("session", &id));
+        }
+        let attach = snapshot_cursor(g, Some(&id.to_ascii_lowercase()), &include).await?;
         let s = lookup(g, &id)
             .await?
             .ok_or_else(|| not_found("session", &id))?;
-        let include = req.query_raw("include");
-        let mut payload = soul(g, &s, include.as_deref());
-        agent_context(g, &mut payload).await?;
-        if include.as_deref() == Some("resume") {
-            payload["resume"]["root"] = json!(s.root);
-        }
-        Ok(Response::json(200, &payload))
+        answer(200, open_session(g, req, &s, &include, attach).await?)
     })
+}
+
+#[derive(Default)]
+struct OpenSections(BTreeSet<String>);
+
+impl OpenSections {
+    fn parse(req: &Request) -> Result<Self, ApiError> {
+        let Some(raw) = req.query_raw("include") else {
+            return Ok(Self::default());
+        };
+        let sections = raw
+            .split(',')
+            .map(str::trim)
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>();
+        if sections.iter().any(|key| {
+            !matches!(
+                key.as_str(),
+                "queued"
+                    | "resume"
+                    | "transcript"
+                    | "live_views"
+                    | "input_views"
+                    | "model"
+                    | "slashes"
+                    | "keybindings"
+            )
+        }) {
+            return Err(invalid("Unknown session include section"));
+        }
+        Ok(Self(sections))
+    }
+
+    fn has(&self, key: &str) -> bool {
+        self.0.contains(key)
+    }
+}
+
+async fn snapshot_cursor(
+    g: &Gateway,
+    sid: Option<&str>,
+    include: &OpenSections,
+) -> Result<Option<Value>, ApiError> {
+    if include.0.is_empty() {
+        return Ok(None);
+    }
+    let fresh = g
+        .ports()
+        .random
+        .uuid()
+        .ok_or_else(|| ApiError::new(500, "internal-error", "Cannot generate event epoch"))?;
+    let epoch = g.events().snapshot_epoch(fresh.into());
+    // Capture before reads. Creation receipts keep the original facts.
+    let cursor = match sid {
+        Some(sid) => g.services().events.snapshot_cursor(sid).await?,
+        None => 0,
+    };
+    Ok(Some(json!({"epoch":&*epoch,"cursor":cursor})))
+}
+
+fn queue_sections(
+    g: &Gateway,
+    s: &SessionFacts,
+    include: &OpenSections,
+    attach: Option<Value>,
+) -> serde_json::Map<String, Value> {
+    let mut fields = serde_json::Map::new();
+    if let Some(attach) = attach {
+        fields.insert("attach".into(), attach);
+    }
+    if include.has("queued") || include.has("resume") {
+        let sid = &s.session.id;
+        let events = &g.services().events;
+        let queued = events.queued(sid);
+        let paused = events.queue_paused(sid);
+        if include.has("resume") {
+            let cursor = fields.get("attach").and_then(|row| row.get("cursor"));
+            let running = events.running_client(sid);
+            let resume = json!({"root":s.root,"cursor":cursor,"queued_turns":queued,"running_client_id":running,"queue_paused":paused});
+            fields.insert("resume".into(), resume);
+        }
+        if include.has("queued") {
+            fields.insert("queued_turns".into(), json!(queued));
+            fields.insert("queue_paused".into(), json!(paused));
+        }
+    }
+    fields
+}
+
+async fn open_session(
+    g: &Gateway,
+    req: &Request,
+    s: &SessionFacts,
+    include: &OpenSections,
+    attach: Option<Value>,
+) -> Result<Value, ApiError> {
+    let sid = &s.session.id;
+    let mut payload = soul(g, s);
+    let mut fields = queue_sections(g, s, include, attach);
+    agent_context(g, &mut payload).await?;
+    if include.has("transcript") {
+        let page = super::transcripts::transcript_page(g, req, sid, Some(20)).await?;
+        fields.insert("transcript".into(), page);
+    }
+    if include.has("live_views") {
+        let views = super::views::live_list(g, req, Some(sid)).await?;
+        fields.insert("live_views".into(), views);
+    }
+    if include.has("model") {
+        let model = super::models::model_snapshot(g, s).await?;
+        fields.insert("model_settings".into(), model);
+    }
+    if include.has("slashes") {
+        let channel = super::extensions::slash_channel(req)?;
+        let slashes = crate::turns::slashes::catalog(g, s, channel).await?;
+        fields.insert("slashes".into(), slashes);
+    }
+    if include.has("keybindings") {
+        let keys = g.services().extensions.keybindings(s).await?;
+        fields.insert("keybindings".into(), json!({"keybindings":keys}));
+    }
+    if include.has("input_views") {
+        fields.insert(
+            "input_views".into(),
+            json!({"requests":g.views().inputs(sid)}),
+        );
+    }
+    if let Some(object) = payload.as_object_mut() {
+        object.append(&mut fields);
+    }
+    Ok(payload)
 }
 
 /// A child session names its parent, leader and team, so its header leads back.
@@ -282,6 +395,16 @@ fn runtime_id(value: &Value) -> Result<Option<String>, ApiError> {
 
 fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
+        let include = OpenSections::parse(req)?;
+        if include.has("slashes") {
+            super::extensions::slash_channel(req)?;
+        }
+        if include.has("transcript") {
+            super::transcripts::transcript_window(req, Some(20))?;
+        }
+        if include.has("live_views") {
+            super::views::live_filters(req, true)?;
+        }
         let b = req.body_json().await?;
         if b.get("is_child").is_some_and(|v| !v.is_boolean()) {
             return Err(create_error("is_child must be a boolean"));
@@ -295,17 +418,32 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         if !b["group_id"].is_null() && !b["group_id"].is_string() {
             return Err(create_error("group_id must be a session group id"));
         }
+        let project = match &b["project_id"] {
+            Value::Null => None,
+            Value::String(id) if valid_uuid(id) => Some(id.to_ascii_lowercase()),
+            Value::String(_)
+            | Value::Bool(_)
+            | Value::Number(_)
+            | Value::Array(_)
+            | Value::Object(_) => return Err(create_error("project_id must be a project id")),
+        };
+        if let Some(id) = &project
+            && g.services().store.project_get(id.clone()).await?.is_none()
+        {
+            return Err(not_found("project", id));
+        }
         if let Some(id) = &group {
             if !valid_uuid(id) {
                 return Err(create_error("group_id must be a session group id"));
             }
-            if g.services()
+            let found = g
+                .services()
                 .store
                 .group_get(id.to_ascii_lowercase())
                 .await?
-                .is_none()
-            {
-                return Err(not_found("group", id));
+                .ok_or_else(|| not_found("group", id))?;
+            if project.as_ref().is_some_and(|id| id != &found.project_id) {
+                return Err(create_error("group_id must belong to project_id"));
             }
         }
         let sources = list_of(
@@ -418,6 +556,7 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
                 .prepare(NewSession {
                     model_pref: pin.clone(),
                     root,
+                    project_id: project,
                     group_id: group.map(|id| id.to_ascii_lowercase()),
                     channel: Some(b["channel"].as_str().unwrap_or("api").to_owned()),
                     title: b["title"].as_str().map(str::to_owned),
@@ -449,20 +588,25 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
             g.services().sessions.warm_prompt(&s);
             prewarm(g, &s);
         }
+        let mut s = s;
         if let Some(pin) = pin {
             g.services()
                 .store
-                .session_pin_model(s.session.id.clone(), pin)
+                .session_pin_model(s.session.id.clone(), pin.clone())
                 .await?;
+            s.session.model_pref = Some(json!(pin));
         }
         let session = &s.session;
-        let mut payload = json!({"id":session.id, "channel":session.channel, "runtime_id":session.runtime_id,
-            "title":session.title,"goal":session.goal,"external_id":session.external_id,
-            "group_id":session.group_id,"origin":session.origin});
-        if req.query_raw("include").as_deref() == Some("resume") {
-            let fresh = g.services().store.session_get(session.id.clone()).await?;
-            payload["resume"] = json!({"root":fresh.and_then(|f| f.root),"cursor":g.services().events.cursor(&session.id)});
-        }
+        let payload = if include.0.is_empty() {
+            json!({"id":session.id, "channel":session.channel, "runtime_id":session.runtime_id,
+                "title":session.title,"goal":session.goal,"external_id":session.external_id,
+                "project_id":session.project_id,"group_id":session.group_id,"origin":session.origin})
+        } else {
+            let attach = snapshot_cursor(g, None, &include).await?;
+            let mut payload = open_session(g, req, &s, &include, attach).await?;
+            payload["external_id"] = json!(session.external_id);
+            payload
+        };
         Ok(Response::json(201, &payload))
     })
 }
@@ -499,7 +643,7 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
                 .filter(|path| !path.is_empty())
                 .ok_or_else(|| invalid("root must be a non-blank string"))?;
             let updated = working_tree::change_root(g, s, path).await?;
-            return Ok(Response::json(200, &soul(g, &updated, None)));
+            return Ok(Response::json(200, &soul(g, &updated)));
         } else if let Some(v) = b.get("tools") {
             if s.session.archived_at.is_some() {
                 return Err(ApiError::new(
@@ -515,7 +659,7 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
             let updated = lookup(g, &raw)
                 .await?
                 .ok_or_else(|| not_found("session", &raw))?;
-            return Ok(Response::json(200, &soul(g, &updated, None)));
+            return Ok(Response::json(200, &soul(g, &updated)));
         } else {
             SessionPatch::Title(text(&b["title"]).ok_or_else(|| {
                 let message = "title must be a non-blank string";
@@ -539,7 +683,7 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
         if archiving {
             release_held(g, updated.session.id.clone()).await;
         }
-        Ok(Response::json(200, &soul(g, &updated, None)))
+        Ok(Response::json(200, &soul(g, &updated)))
     })
 }
 
@@ -791,7 +935,7 @@ fn rows(g: &Gateway, facts: &[&SessionFacts], marks: &BTreeMap<String, i64>) -> 
     facts
         .iter()
         .map(|s| {
-            let mut row = soul(g, s, None);
+            let mut row = soul(g, s);
             let unread = marks
                 .get(&s.session.id)
                 .map_or(0, |mark| (s.answer_count - mark).max(0));

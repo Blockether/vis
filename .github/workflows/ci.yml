@@ -274,7 +274,7 @@ jobs:
           wc -c target/release/vis
       - name: Install the SDK that the runtime pin selects
         run: |
-          # The SDK must use protocol 24. Build it from the pinned runtime and this contract.
+          # The SDK must use protocol 25. Build it from the pinned runtime and this contract.
           sdk=$(bin/sdk-source)
           pip install "$sdk"
           echo "VIS_SDK_SOURCE=$sdk" >> "$GITHUB_ENV"

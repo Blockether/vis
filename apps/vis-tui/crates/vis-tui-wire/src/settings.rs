@@ -266,8 +266,21 @@ impl Client {
     }
 
     pub async fn setting(&self, scope: Scope<'_>, id: &str) -> Result<Value, Error> {
-        let req = scope.query(self.request(Method::GET, &format!("/v1/settings/{}", encoded(id))));
-        self.settings_json(req, READ).await
+        let mut items = self.setting_items(scope, &[id]).await?;
+        setting_item(items[id].take())
+    }
+
+    pub async fn setting_items(&self, scope: Scope<'_>, ids: &[&str]) -> Result<Value, Error> {
+        let req = scope.query(
+            self.request(Method::GET, "/v1/settings")
+                .query(&[("ids", ids.join(","))]),
+        );
+        let mut answer = self.settings_json(req, READ).await?;
+        answer
+            .get_mut("items")
+            .filter(|items| items.is_object())
+            .map(Value::take)
+            .ok_or(Error::Decode)
     }
 
     pub async fn change_setting(
@@ -306,11 +319,7 @@ impl Client {
     }
 
     pub async fn session_model(&self, session: &str) -> Result<Value, Error> {
-        let req = self.request(
-            Method::GET,
-            &format!("/v1/sessions/{}/model", encoded(session)),
-        );
-        self.settings_json(req, READ).await
+        self.state_session_model(session).await
     }
 
     pub async fn change_session_model(
@@ -585,6 +594,27 @@ impl Client {
         };
         self.settings_json(req, MUTATE).await
     }
+}
+
+/// The setting of one batch item, or its error.
+pub fn setting_item(mut item: Value) -> Result<Value, Error> {
+    if let Some(status) = item["status"]
+        .as_u64()
+        .and_then(|s| u16::try_from(s).ok())
+        .and_then(|s| reqwest::StatusCode::from_u16(s).ok())
+    {
+        return Err(Error::Status {
+            status,
+            code: item["error"]["type"].as_str().map(str::to_owned),
+            message: item["error"]["message"]
+                .as_str()
+                .unwrap_or("Cannot read setting")
+                .to_owned(),
+        });
+    }
+    item.get_mut("setting")
+        .map(Value::take)
+        .ok_or(Error::Decode)
 }
 
 #[cfg(test)]

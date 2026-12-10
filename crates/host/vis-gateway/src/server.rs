@@ -299,18 +299,6 @@ impl SessionHost for NativeSessionHost {
         })
     }
 
-    fn branches(&self, root: String, branch: Option<String>) -> ApiFuture<'_, Value> {
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || {
-                working_tree::branches(root.as_ref(), branch.as_deref())
-            })
-            .await
-            .map_err(|_| {
-                vis_core::ApiError::new(500, "internal-error", "Cannot read local branches.")
-            })?
-        })
-    }
-
     fn resolve_root(&self, current: Option<String>, path: String) -> ApiFuture<'_, String> {
         Box::pin(async move {
             let resolved = root_path(&path);

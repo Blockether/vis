@@ -71,6 +71,9 @@ describe('the primary machine owns the first sessions scope', () => {
     // Startup can sync once for each connections change; count after it settles.
     await act(() => vi.advanceTimersByTimeAsync(60_000));
     const started = orderSyncs();
+    expect(started).toBe(1);
+    window.dispatchEvent(new Event('pagehide'));
+    window.dispatchEvent(new Event('pageshow'));
     await act(() => vi.advanceTimersByTimeAsync(120_000));
     expect(orderSyncs()).toBe(started);
   });

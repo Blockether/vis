@@ -6,7 +6,7 @@ use vis_core::{
 };
 
 #[test]
-fn default_settings_nest_their_toggles_and_answer_one_by_one() {
+fn default_settings_nest_their_toggles_and_answer_in_batches() {
     let gateway = Gateway::new(
         Config::default(),
         Ports {
@@ -18,8 +18,8 @@ fn default_settings_nest_their_toggles_and_answer_one_by_one() {
     );
     let get = |path| {
         let mut req = Request::new("GET", path);
-        req.headers.insert("x-vis-protocol", "24");
-        req.headers.insert("x-vis-min-gateway-protocol", "24");
+        req.headers.insert("x-vis-protocol", "25");
+        req.headers.insert("x-vis-min-gateway-protocol", "25");
         req.headers.insert("x-vis-client", "vis-tui");
         let answer = ready(gateway.handle(req));
         assert_eq!(answer.status, 200);
@@ -28,6 +28,11 @@ fn default_settings_nest_their_toggles_and_answer_one_by_one() {
         };
         serde_json::from_slice::<Value>(&bytes).unwrap()
     };
+    let batch = get("/v1/settings?ids=subagent_models,unknown,Invalid&global_ids=agent_name");
+    assert_eq!(batch["items"]["agent_name"]["setting"]["value"], "Vis");
+    vis_testkit::assert_schema("gateway", "settings_read", &batch);
+    assert_eq!(batch["items"]["unknown"]["status"], 404);
+    assert_eq!(batch["items"]["Invalid"]["status"], 400);
     let settings = get("/v1/settings");
     let revision = settings["revision"].as_str().unwrap();
     assert_eq!(revision.len(), 64);
@@ -62,5 +67,5 @@ fn default_settings_nest_their_toggles_and_answer_one_by_one() {
     let subagents = toggle("subagent_models");
     assert_eq!(subagents["value"], serde_json::json!([]));
     assert_eq!(subagents["parent"], "subagents");
-    assert_eq!(&get("/v1/settings/subagent_models"), subagents);
+    assert_eq!(&batch["items"]["subagent_models"]["setting"], subagents);
 }

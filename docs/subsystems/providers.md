@@ -242,7 +242,7 @@ printf 'Probe home: %s\n' "$VIS_HOME"
 "$binary" gateway start --host 127.0.0.1 --port 0 --require-token
 ```
 
-In another shell, set `VIS_PROBE_URL` to the printed loopback address and `VIS_PROBE_HOME` to `$probe/vis`. Keep `$probe/vis/gateway.token` private. The example passes it to curl over stdin. Set keys in the test TUI and choose a preset ID. For the current gateway, use `x-vis-protocol: 24` when copying the example. [Attach protocol](../ATTACH.md)
+In another shell, set `VIS_PROBE_URL` to the printed loopback address and `VIS_PROBE_HOME` to `$probe/vis`. Keep `$probe/vis/gateway.token` private. The example passes it to curl over stdin. Set keys in the test TUI and choose a preset ID. [Attach protocol](../ATTACH.md)
 
 ```sh
 id=openai
@@ -251,12 +251,12 @@ probe_api() {
   shift 2
   printf 'header = "Authorization: Bearer %s"\n' "$(cat "$VIS_PROBE_HOME/gateway.token")" |
     curl --config - --silent --show-error --fail-with-body -X "$method" \
-      -H 'x-vis-protocol: 23' -H 'accept: application/json' "$@" "$VIS_PROBE_URL/$route"
+      -H 'x-vis-protocol: 25' -H 'accept: application/json' "$@" "$VIS_PROBE_URL/$route"
 }
 probe_provider() {
   id=$1
   probe_api GET "v1/providers/$id/status" &&
-  probe_api GET "v1/providers/$id/models?show_all=true" &&
+  probe_api GET v1/models | jq --arg id "$id" '.models | map(select(.provider == $id))' &&
   probe_api GET "v1/providers/$id/limits"
 }
 ```
@@ -292,7 +292,7 @@ sid=$(probe_api POST v1/sessions --json "$(jq -nc \
 tid=$(probe_api POST "v1/sessions/$sid/turns" \
   --json '{"request":"Reply with one word: ready."}' | jq -er .turn_id)
 probe_api GET "v1/sessions/$sid/turns/$tid"
-probe_api GET "v1/sessions/$sid/turns/$tid/trace"
+probe_api GET "v1/sessions/$sid/turns/$tid?include=trace"
 ```
 
 | Preset | Live checks |

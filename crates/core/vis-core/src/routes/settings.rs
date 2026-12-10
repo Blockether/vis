@@ -16,7 +16,6 @@ pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/settings", list),
     (Method::Post, "/v1/settings", set),
     (Method::Patch, "/v1/settings", batch),
-    (Method::Get, "/v1/settings/:id", get),
     (Method::Post, "/v1/settings/:id/preview", preview),
 ];
 
@@ -890,8 +889,85 @@ fn context<'a>(
     })
 }
 
+async fn read_items(
+    g: &Gateway,
+    req: &Request,
+    ids: Option<&str>,
+    global_ids: Option<&str>,
+) -> Result<Response, ApiError> {
+    let mut keys = BTreeMap::new();
+    let lists = ids
+        .map(|s| (s, false))
+        .into_iter()
+        .chain(global_ids.map(|s| (s, true)));
+    for (list, global) in lists {
+        for id in list.split(',') {
+            if id.is_empty()
+                || id.len() > 128
+                || keys.insert(id, global).is_some()
+                || keys.len() > 32
+            {
+                return Err(invalid("Give up to 32 distinct setting ids"));
+            }
+        }
+    }
+    let context = context(g, req.query_str("context_session_id").as_deref(), false).await?;
+    let global_scope = req.query_str("target_id").is_none()
+        && req.query_raw("scope").is_none_or(|scope| scope == "global");
+    let global = if global_ids.is_some() || (ids.is_some() && global_scope) {
+        let t = target(g, "global", None).await?;
+        Some(Resolved::read(g, t).await?)
+    } else {
+        None
+    };
+    let scoped = if ids.is_some() && !global_scope {
+        Some(
+            async {
+                let t = request_target(g, req, &Value::Null).await?;
+                Resolved::read(g, t).await
+            }
+            .await,
+        )
+    } else {
+        None
+    };
+    let items: serde_json::Map<String, Value> = keys
+        .into_iter()
+        .map(|(id, is_global)| {
+            let resolved = if is_global || global_scope {
+                Ok(global.as_ref())
+            } else {
+                scoped.as_ref().map(Result::as_ref).transpose()
+            };
+            let item = if settings::setting_id(id) {
+                resolved.map_err(ApiError::clone).and_then(|row| {
+                    row.and_then(|row| row.get(g, id, context.as_ref()))
+                        .ok_or_else(|| unknown(id))
+                })
+            } else {
+                Err(ApiError::new(
+                    400,
+                    "invalid-setting-id",
+                    "Setting id must be lower-case snake_case",
+                ))
+            };
+            let row = match item {
+                Ok(row) => json!({"setting":row}),
+                Err(error) => json!({"status":error.status,"error":error.envelope().get("error")}),
+            };
+            (id.to_owned(), row)
+        })
+        .collect();
+    answer(200, json!({"items":items}))
+}
+
 fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
+        let ids = req.query_raw("ids");
+        let global_ids = req.query_raw("global_ids");
+        if ids.is_some() || global_ids.is_some() {
+            return read_items(g, req, ids.as_deref(), global_ids.as_deref()).await;
+        }
         let context = context(g, req.query_str("context_session_id").as_deref(), false).await?;
         let r = Resolved::read(g, request_target(g, req, &Value::Null).await?).await?;
         answer(
@@ -902,27 +978,6 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
                 context.as_ref(),
                 &BTreeMap::new(),
             ),
-        )
-    })
-}
-
-fn get<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    Box::pin(async move {
-        let target = request_target(g, req, &Value::Null).await?;
-        let id = path_id(p, "id");
-        if !settings::setting_id(&id) {
-            return Err(ApiError::new(
-                400,
-                "invalid-setting-id",
-                "Setting id must be lower-case snake_case",
-            ));
-        }
-        let context = context(g, req.query_str("context_session_id").as_deref(), false).await?;
-        let r = Resolved::read(g, target).await?;
-        answer(
-            200,
-            r.get(g, &id, context.as_ref())
-                .ok_or_else(|| unknown(&id))?,
         )
     })
 }

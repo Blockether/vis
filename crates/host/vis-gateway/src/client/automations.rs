@@ -139,9 +139,7 @@ pub(super) fn call(endpoint: &Endpoint, command: &str, args: &Arguments) -> io::
             let name = label(&a);
             let path = format!("{PATH}/{}", text(&a, "id"));
             match command {
-                "show" if args.flag("json") => {
-                    format!("{}\n", endpoint.request(Method::GET, &path, None)?)
-                }
+                "show" if args.flag("json") => format!("{a}\n"),
                 "show" => {
                     let triggers = a["triggers"]
                         .as_array()

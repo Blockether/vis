@@ -111,6 +111,7 @@ export function useLiveViews(
   /** Read the record of a closed view; answer true once the transcript shows it. */
   onRecordFiled?: ReadFiledRecord,
   onRead?: () => void,
+  withSessionOpen = false,
 ): LiveViewModel[] {
   const [picture, setPicture] = useState<{ client: GatewayClient; sid: string; views: LiveViewModel[] }>();
   const views = picture?.client === client && picture.sid === sid ? picture.views : NO_SESSION_VIEWS;
@@ -204,6 +205,10 @@ export function useLiveViews(
       }
     };
     const snapshot = watchViewSnapshot({ hub: subscriptions, sid, read: (signal) => client.liveViews(sid, signal),
+      readReset: withSessionOpen ? async (event, signal) => {
+        const opened = await client.sessionOpen(sid, event, signal);
+        return { rows: opened.liveViews, floor: opened.attach };
+      } : undefined,
       provesView: (rows, id, type) => rows.some((row) => row.id === id && !row.is_summary &&
         (type !== VIEW_CLOSE_EVENT || row.is_closed === true)),
       reset: () => {
@@ -244,7 +249,7 @@ export function useLiveViews(
       pendingPatches = [];
       for (const timer of recordRefreshTimers) clearTimeout(timer);
     };
-  }, [client, sid, subscriptions, onRecordFiled, onRead, setViews]);
+  }, [client, sid, subscriptions, onRecordFiled, onRead, setViews, withSessionOpen]);
 
   // A patch frame that skipped a seq means frames were LOST — the coalescing
   // window states the range it stands for precisely so this is knowable. The
@@ -259,12 +264,12 @@ export function useLiveViews(
 }
 
 /** One session snapshot provides both the active Views and the app menu. */
-export function useSessionViews(client: GatewayClient, sid: string, hub: SessionSubscriptionHub, onRecordFiled: Parameters<typeof useLiveViews>[3]) {
+export function useSessionViews(client: GatewayClient, sid: string, hub: SessionSubscriptionHub, onRecordFiled: Parameters<typeof useLiveViews>[3], withSessionOpen = false) {
   const key = JSON.stringify([client.base, sid]);
   const [readKey, setReadKey] = useState('');
   const isAppsRead = readKey === key;
   const onRead = useCallback(() => setReadKey(key), [key]);
-  const views = useLiveViews(client, hub, sid, onRecordFiled, onRead);
+  const views = useLiveViews(client, hub, sid, onRecordFiled, onRead, withSessionOpen);
   return {
     isAppsRead,
     sessionLiveViews: useMemo(() => views.filter((view) => !view.is_closed), [views]),

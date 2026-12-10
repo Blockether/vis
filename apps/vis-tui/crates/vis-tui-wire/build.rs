@@ -70,7 +70,6 @@ const MODELS: &[(&str, &str, &[&str])] = &[
         "stream_ready_payload",
         &["stream_id", "epoch", "server_time_ms", "max_sessions"],
     ),
-    ("gateway.json", "session_seq", &["seq"]),
     (
         "gateway.json",
         "session_create_request",
@@ -81,6 +80,7 @@ const MODELS: &[(&str, &str, &[&str])] = &[
             "title",
             "idempotency_key",
             "group_id",
+            "project_id",
             "sources",
             "extensions",
             "tools",
@@ -88,7 +88,7 @@ const MODELS: &[(&str, &str, &[&str])] = &[
     ),
     (
         "gateway.json",
-        "session_created",
+        "session_created_minimal",
         &["id", "channel", "title", "runtime_id"],
     ),
     ("gateway.json", "runtime_list", &["runtimes"]),
@@ -329,7 +329,6 @@ fn main() {
             "session_created",
         ),
         ("/v1/sessions/:sid", "get", None, "session"),
-        ("/v1/sessions/:sid/seq", "get", None, "session_seq"),
         ("/v1/runtimes", "get", None, "runtime_list"),
     ] {
         let route = routes

@@ -1,12 +1,12 @@
 # Session attach protocol
 
-Attach streams session events alongside the raw session log, SDK topics and Task polling. See `contract/schema/gateway.json` and `contract/fixtures/attach-stream.json`. Current protocol and both minimums are 24.
+Attach streams session events alongside the raw session log, SDK topics and Task polling. See `contract/schema/gateway.json` and `contract/fixtures/attach-stream.json`. Current protocol and both minimums are 25.
 
 ## Check a contract change
 
 1. Check the runtime lock, distribution, attach schema and fixture, protocol and OpenAPI control 413. After a contract change, run `cargo run -p xtask -- gen`.
 2. Run `bin/test-env stage` and `bin/test-env stage-docs`. Verify the installed session worker.
-3. Run `VIS_BUILD_JOBS=2 bin/check`, the SDK suite and native socket check. Verify recovery by ID with protocol 24 clients.
+3. Run `VIS_BUILD_JOBS=2 bin/check`, the SDK suite and native socket check. Verify recovery by ID with protocol 25 clients.
 
 ## Capture and tests
 
@@ -24,13 +24,13 @@ Each stream gets at most two workers, with a two-second deadline per wait. Detac
 | R6-7, R7-5, R7-6 | `projects_live_and_missed_app_frames_before_measuring`, `resets_a_resume_that_exceeds_the_missed_budget`, `a_queued_capture_does_not_keep_evicted_frames_alive`, and the fixture |
 | N4 | `oversized_block_output_elides_and_recovers_full_stdout_by_turn_id` sends an oversized projected frame through attach, then reads the stored turn and exact stdout by ID. Normal tool stdout is projected before the stream checks the frame size. |
 | R6-9, R7-7 | `starts_live_activity_diffs_from_the_snapshot_receipt`, `mirrored_delete_removes_sink`, `forgetting_one_session_keeps_only_the_sibling_activity_baseline` |
-| R6-11; raw log | `raw_cursor_requires_one_sid_and_a_nonnegative_cursor`, `raw_log_reports_gap_at_head_then_the_next_event`; protocol 24 checks raw route refusals; `live_close_loses_only_the_picture_on_attach_and_raw_sockets` checks live and replay output |
+| R6-11; raw log | `raw_cursor_requires_one_sid_and_a_nonnegative_cursor`, `raw_log_reports_gap_at_head_then_the_next_event`; protocol 25 checks raw route refusals; `live_close_loses_only_the_picture_on_attach_and_raw_sockets` checks live and replay output |
 | R7-1, R8-2, R9-2 | `delete_tree_fences_descendants_and_failed_delete_releases_fence`, `fenced_scope_reports_missing_without_closing_other_watches`, `delete_or_close_wins_while_capture_is_loading` |
 | R7-8 | `body_cap_stream_secret_and_disconnect`, generator check; OpenAPI lists 413 |
 | R8-1, R9-1, R9-4 | `seed_preserves_maximum_length_identity_and_correlation`; `rejects_oversized_start_fields_but_accepts_long_prompt_text` checks HTTP admission and validates the start from a test host and the seed against the payload schema |
 | Stream cleanup | `slow_reader_is_closed_without_affecting_other_streams`, `body_cap_stream_secret_and_disconnect`, `tools/e2e/attach.py` |
 
-Measure K1 under load. Run K4 and K5 with protocol 24 clients. The native host joins `gateway_pending_turn` before clients capture mirrored turns. The socket check verifies restart with a new epoch.
+Measure K1 under load. Run K4 and K5 with protocol 25 clients. The native host joins `gateway_pending_turn` before clients capture mirrored turns. The socket check verifies restart with a new epoch.
 
 ## Size limits
 

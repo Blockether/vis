@@ -113,9 +113,12 @@ it('keeps a global app that opens while a fleet read is in flight', async () => 
     subscribeFleet(listener: typeof receive) { receive = listener; return () => {}; },
   } as unknown as SessionSubscriptionHub;
   const { result } = renderHook(() => useGlobalApps(client, hub));
+  expect(globalApps).not.toHaveBeenCalled();
+  act(() => receive(ready));
   act(() => receive(open('New app')));
   await act(async () => replies[0]([global('Old app')]));
   expect(result.current.map((view) => view.id)).toEqual(['Old app', 'New app']);
+  expect(globalApps).toHaveBeenCalledOnce();
   act(() => receive(ready));
   await act(async () => replies[1]([global('New app')]));
   expect(result.current.map((view) => view.id)).toEqual(['New app']);

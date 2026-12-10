@@ -156,7 +156,7 @@ describe('Council transcript requests', () => {
 });
 
 // A transcript row is durable content, not a liveness lease. If the canonical
-// session read fails, the client must not invent a running turn from stale SQL.
+// attach has no live turn, the client must not invent one from stale SQL.
 describe('a running transcript row without canonical session state', () => {
   const runningRow = {
     turn_id: 't1',
@@ -169,7 +169,6 @@ describe('a running transcript row without canonical session state', () => {
   it('renders the row as history without creating live work', async () => {
     renderSessionScreen({
       client: {
-        session: () => Promise.reject(new Error('network down')),
         transcript: () => Promise.resolve([runningRow]),
       },
       subscriptions: {

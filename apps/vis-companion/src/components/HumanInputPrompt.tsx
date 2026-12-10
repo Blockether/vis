@@ -93,6 +93,7 @@ type InputPromptProps = {
   client: GatewayClient;
   subscriptions: SessionSubscriptionHub;
   sid: string;
+  withSessionOpen?: boolean;
 };
 
 export function HumanInputPrompt(props: InputPromptProps) {
@@ -101,7 +102,7 @@ export function HumanInputPrompt(props: InputPromptProps) {
 }
 
 /** List snapshots recover missed frames. Live changes also apply to an in-flight snapshot. */
-function HumanInputQueue({ client, subscriptions, sid, sessionKey }: InputPromptProps & { sessionKey: string }) {
+function HumanInputQueue({ client, subscriptions, sid, sessionKey, withSessionOpen }: InputPromptProps & { sessionKey: string }) {
   const [pending, setPending] = useState<HumanInputRequest[]>([]);
   const [isLoaded, setLoaded] = useState(false);
   const note = useRef<(event: SseEvent) => void>(() => undefined);
@@ -113,6 +114,10 @@ function HumanInputQueue({ client, subscriptions, sid, sessionKey }: InputPrompt
 
   useEffect(() => {
     const snapshot = watchViewSnapshot({ hub: subscriptions, sid, read: (signal) => client.inputViews(sid, signal),
+      readReset: withSessionOpen ? async (event, signal) => {
+        const opened = await client.sessionOpen(sid, event, signal);
+        return { rows: opened.inputViews, floor: opened.attach };
+      } : undefined,
       reset: () => { setLoaded(false); setPending([]); },
       provesView: (rows, id, type) => type !== 'view.close' && rows.some((row) => row.id === id),
       apply: applyInputViewEvent, receive: (event) => {
@@ -128,7 +133,7 @@ function HumanInputQueue({ client, subscriptions, sid, sessionKey }: InputPrompt
       snapshot.stop();
       note.current = () => undefined;
     };
-  }, [apply, client, sid, subscriptions]);
+  }, [apply, client, sid, subscriptions, withSessionOpen]);
 
   useEffect(() => {
     if (isLoaded) forgetClosedHumanInputDrafts(sessionKey, pending);

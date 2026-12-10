@@ -1000,10 +1000,14 @@ impl Store for NativeStore {
                 });
             }
             let root = input.root.or_else(|| {
-                let group = w.db.group_get(input.group_id.as_deref()?).ok()??;
-                w.db.project_get(&group.project_id).ok()??.root
+                let project = match input.group_id.as_deref() {
+                    Some(group) => w.db.group_get(group).ok()??.project_id,
+                    None => input.project_id.clone()?,
+                };
+                w.db.project_get(&project).ok()??.root
             });
-            let should_file = input.group_id.is_none() && root.is_some();
+            let should_file =
+                input.group_id.is_none() && input.project_id.is_none() && root.is_some();
             let root = root.unwrap_or_else(current_dir);
             let id = w.db.session_create(&db::NewSession {
                 root: root.clone(),
@@ -1028,8 +1032,12 @@ impl Store for NativeStore {
                     )?;
                 }
             }
+            let has_group = input.group_id.is_some();
             if let Some(gid) = input.group_id {
                 w.db.session_set_group(&id, Some(&gid))?;
+            }
+            if let Some(project) = input.project_id.filter(|_| !has_group) {
+                w.db.session_set_project(&id, Some(&project))?;
             }
             if should_file && std::path::Path::new(&root).is_dir() {
                 let owner = Some("local");

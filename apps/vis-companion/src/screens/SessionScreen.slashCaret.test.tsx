@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
+import { GatewayClient } from '../lib/gateway';
 import { renderSessionScreen, sessionFixture } from './session-screen-harness';
 
 // Regression, iOS keyboard on slash-command tap: completing a command set the
@@ -55,4 +56,29 @@ describe('skill slash search', () => {
     await user.type(composer, '/');
     expect(await screen.findByText('/skill:create-extension')).toBeVisible();
   });
+});
+
+it('reads commands on slash intent, not on session open', async () => {
+  const slashes = vi.fn(async () => [{ name: '/from-gateway', doc: 'Remote command' }]);
+  renderSessionScreen({ session: sessionFixture({ id: 'slash-intent' }), client: { slashes } });
+  const composer = screen.getByLabelText('Message Vis');
+  expect(slashes).not.toHaveBeenCalled();
+  await userEvent.type(composer, '/');
+  expect(await screen.findByText('/from-gateway')).toBeVisible();
+  expect(slashes).toHaveBeenCalledOnce();
+});
+
+it('refreshes commands on an extension reload without waiting for slash intent', async () => {
+  const base = 'http://slash-reload.example.com';
+  const client = new GatewayClient({ url: base });
+  const router = vi.spyOn(client, 'router').mockResolvedValue([]);
+  const slashes = vi.fn(async () => [{ name: '/from-reload', doc: 'Remote command' }]);
+  renderSessionScreen({ session: sessionFixture({ id: 'slash-reload' }), client: { base, slashes } });
+  expect(slashes).not.toHaveBeenCalled();
+  await act(async () => {
+    client.extensionsReloaded('slash-reload');
+    client.extensionsReloaded('slash-reload');
+  });
+  expect(slashes).toHaveBeenCalledOnce();
+  router.mockRestore();
 });

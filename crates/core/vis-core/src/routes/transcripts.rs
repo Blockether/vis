@@ -72,7 +72,6 @@ pub(super) const ROUTES: super::Area = &[
         attachments::agent_note,
     ),
     // Trace reads only persisted iterations, including for a live or missing turn.
-    (Method::Get, "/v1/sessions/:sid/turns/:tid/trace", trace),
 ];
 
 const PAGE_BYTES: usize = 2 * 1024 * 1024;
@@ -104,66 +103,81 @@ fn keep_steps(mut steps: Vec<Value>, limit: Option<usize>) -> (Vec<Value>, usize
 fn transcript<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let id = path_id(p, "sid");
-        if !valid_uuid(&id) {
-            return Err(not_found("session", &id));
-        }
-        let bad = || {
-            ApiError::new(
-                400,
-                "invalid-window",
-                "limit and offset must be integers; iteration_limit must be positive",
-            )
-        };
-        let parse = |k| {
-            req.query_raw(k)
-                .map(|s| s.trim().parse::<i64>().map_err(|_| bad()))
-                .transpose()
-        };
-        let limit = parse("limit")?;
-        let offset = parse("offset")?;
-        let iteration_limit = parse("iteration_limit")?;
-        if iteration_limit.is_some_and(|n| n <= 0) {
-            return Err(bad());
-        }
-        let iteration_limit = iteration_limit.map(|n| n as usize);
-        let cap = if iteration_limit.is_some() {
-            COMPACT_PAGE_BYTES
-        } else {
-            PAGE_BYTES
-        };
-        let query = TranscriptQuery {
-            limit,
-            offset,
-            attachments: if req.query_raw("attachments").as_deref() == Some("descriptors") {
-                TranscriptAttachments::Descriptors
-            } else {
-                TranscriptAttachments::InlineSmall
-            },
-        };
-        let page = g
-            .services()
-            .store
-            .transcript(id.to_ascii_lowercase(), query)
-            .await?;
-        let total = page.total;
-        let mut start = page.offset;
-        let mut bytes = 0;
-        let mut turns = VecDeque::new();
-        let count = page.rows.len();
-        for row in page.rows.into_iter().rev() {
-            let fields = hydrate(row, iteration_limit);
-            bytes += size(&fields) + 1;
-            if limit.is_some() && bytes > cap && !turns.is_empty() {
-                break;
-            }
-            turns.push_front(fields);
-        }
-        start += (count - turns.len()) as i64;
-        answer(
-            200,
-            json!({"turns":turns,"total":total,"offset":start,"has_more":start>0}),
-        )
+        answer(200, transcript_page(g, req, &id, None).await?)
     })
+}
+
+pub(super) async fn transcript_page(
+    g: &Gateway,
+    req: &Request,
+    id: &str,
+    default_limit: Option<i64>,
+) -> Result<Value, ApiError> {
+    if !valid_uuid(id) {
+        return Err(not_found("session", id));
+    }
+    let (query, iteration_limit) = transcript_window(req, default_limit)?;
+    let cap = if iteration_limit.is_some() {
+        COMPACT_PAGE_BYTES
+    } else {
+        PAGE_BYTES
+    };
+    let limit = query.limit;
+    let page = g
+        .services()
+        .store
+        .transcript(id.to_ascii_lowercase(), query)
+        .await?;
+    let total = page.total;
+    let mut start = page.offset;
+    let mut bytes = 0;
+    let mut turns = VecDeque::new();
+    let count = page.rows.len();
+    for row in page.rows.into_iter().rev() {
+        let fields = hydrate(row, iteration_limit);
+        bytes += size(&fields) + 1;
+        if limit.is_some() && bytes > cap && !turns.is_empty() {
+            break;
+        }
+        turns.push_front(fields);
+    }
+    start += (count - turns.len()) as i64;
+    Ok(json!({"turns":turns,"total":total,"offset":start,"has_more":start>0}))
+}
+
+pub(super) fn transcript_window(
+    req: &Request,
+    default_limit: Option<i64>,
+) -> Result<(TranscriptQuery, Option<usize>), ApiError> {
+    let bad = || {
+        ApiError::new(
+            400,
+            "invalid-window",
+            "limit and offset must be integers; iteration_limit must be positive",
+        )
+    };
+    let parse = |k| {
+        req.query_raw(k)
+            .map(|s| s.trim().parse::<i64>().map_err(|_| bad()))
+            .transpose()
+    };
+    let limit = parse("limit")?.or(default_limit);
+    let offset = parse("offset")?;
+    let iteration_limit = parse("iteration_limit")?;
+    if iteration_limit.is_some_and(|n| n <= 0) {
+        return Err(bad());
+    }
+    let iteration_limit = iteration_limit.map(|n| n as usize);
+    let query = TranscriptQuery {
+        limit,
+        offset,
+        attachments: if req.query_raw("attachments").as_deref() == Some("descriptors") {
+            TranscriptAttachments::Descriptors
+        } else {
+            TranscriptAttachments::InlineSmall
+        },
+    };
+    Ok((query, iteration_limit))
 }
 
 pub(super) fn list_turns<'a>(
@@ -234,38 +248,36 @@ pub(super) fn get_turn<'a>(
         {
             return answer(200, row);
         }
-        if wait.is_some() {
+        if wait.is_some() && req.query_raw("include").as_deref() != Some("trace") {
             return Ok(Response::empty(204));
         }
         Err(ApiError::turn_not_found(&turn))
     })
 }
 
-fn trace<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    Box::pin(async move {
-        let raw = path_id(p.clone(), "sid");
-        if !valid_uuid(&raw) {
-            return Err(not_found("session", &raw));
-        }
-        let turn = path_id(p, "tid");
-        if !valid_uuid(&turn) {
-            return answer(200, json!({"iterations":null}));
-        }
-        let before = req.query_raw("before").and_then(|v| v.parse().ok());
-        let revision = req.query_raw("trace_revision");
-        answer(
-            200,
-            g.services()
-                .store
-                .turn_trace(
-                    raw.to_ascii_lowercase(),
-                    turn.to_ascii_lowercase(),
-                    before,
-                    revision,
-                )
-                .await?,
+pub(super) async fn turn_trace(
+    g: &Gateway,
+    req: &Request,
+    sid: &str,
+    tid: &str,
+) -> Result<Value, ApiError> {
+    if !valid_uuid(sid) {
+        return Err(not_found("session", sid));
+    }
+    if !valid_uuid(tid) {
+        return Ok(json!({"iterations":null}));
+    }
+    let before = req.query_raw("before").and_then(|v| v.parse().ok());
+    let revision = req.query_raw("trace_revision");
+    Ok(g.services()
+        .store
+        .turn_trace(
+            sid.to_ascii_lowercase(),
+            tid.to_ascii_lowercase(),
+            before,
+            revision,
         )
-    })
+        .await?)
 }
 
 pub(super) fn fork_points<'a>(
@@ -405,9 +417,7 @@ pub(super) fn fork<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFu
             .await
             .map_err(|_| fail())?
         {
-            ForkOutcome::Created(facts) => {
-                answer(200, json!({"session":sessions::soul(g,&facts,None)}))
-            }
+            ForkOutcome::Created(facts) => answer(200, json!({"session":sessions::soul(g,&facts)})),
             ForkOutcome::RuntimeUnavailable => Err(ApiError::new(
                 503,
                 "runtime-unavailable",

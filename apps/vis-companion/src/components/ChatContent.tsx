@@ -642,8 +642,8 @@ const MarkdownPiece = memo(function MarkdownPiece({
   const heading = (nestedClass: string, compactClass: string, fullClass: string) =>
     nested ? nestedClass : compact ? compactClass : fullClass;
   // An artifact named in prose opens in the reader instead of navigating to an app URL.
-  const artifactButton = (attachmentId: string, label: ReactNode, title?: string, local = false) => {
-    const open = onOpenAttachment ?? artifactLinks?.open;
+  const artifactButton = (attachmentId: string, label: ReactNode, title?: string, local = false, lookup?: () => void) => {
+    const open = lookup ?? onOpenAttachment ?? artifactLinks?.open;
     if (!open) return <span className={MARKDOWN_LINK}>{label}</span>;
     return (
       <Button
@@ -680,7 +680,14 @@ const MarkdownPiece = memo(function MarkdownPiece({
             (local ? artifactLinks?.byName.get(href) : undefined);
           if (attachmentId) return artifactButton(attachmentId, label, title, Boolean(local));
           const location = href && fileLocation(href);
-          if (location) return fileUrlLink(location.path, label, openPath, undefined, location.line);
+          if (location) {
+            if (local && artifactLinks?.openByName && !location.line && !location.path.includes('/')) {
+              return fileUrlLink(location.path, label, (path) => {
+                artifactLinks.openByName?.(path, () => openPath?.(path));
+              });
+            }
+            return fileUrlLink(location.path, label, openPath, undefined, location.line);
+          }
           if (!href || local || /^\/(?!\/)/.test(href)) return <span>{label}</span>;
           // A link to GitHub shows its mark. A short bare URL stays whole; one that the author
           // marked, `<url>` or `[url](url)`, gets its short name. A long URL is always short.
@@ -712,6 +719,9 @@ const MarkdownPiece = memo(function MarkdownPiece({
             (name ? artifactLinks?.byName.get(name) : undefined);
           const label = alt || name || 'image';
           if (attachmentId) return artifactButton(attachmentId, label, title, true);
+          if (name && artifactLinks?.openByName && (isLocalHref(source) || /^\/(?!\/)/.test(source))) {
+            return artifactButton('', label, title, true, () => artifactLinks.openByName?.(name));
+          }
           return <span className="text-dialog-hint">{label}</span>;
         },
         blockquote: ({ children: quote }) => (
@@ -4696,14 +4706,18 @@ function WindowedTurnTrace({ turn, ...props }: TurnTraceProps) {
   useEffect(() => {
     const mark = markRef.current;
     if (!isArmed || !mark) return;
+    let watching = true;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) void reach.current();
+        if (watching && entries.some((entry) => entry.isIntersecting)) void reach.current();
       },
       { root: scrollerOf(mark) },
     );
     observer.observe(mark);
-    return () => observer.disconnect();
+    return () => {
+      watching = false;
+      observer.disconnect();
+    };
   }, [isArmed]);
   return (
     <>

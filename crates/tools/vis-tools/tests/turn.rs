@@ -332,7 +332,7 @@ mod mac {
                 request.headers.insert("x-vis-client-id", id.as_str());
             }
             for (key, value) in [
-                ("x-vis-protocol", "24"),
+                ("x-vis-protocol", "25"),
                 ("x-test-lease", "private"),
                 ("content-type", "application/json"),
             ] {

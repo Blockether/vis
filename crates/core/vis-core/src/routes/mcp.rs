@@ -15,7 +15,6 @@ use serde_json::{Value, json};
 pub(super) const ROUTES: Area = &[
     (Method::Get, "/v1/mcp/servers", inventory),
     (Method::Post, "/v1/mcp/servers", manage),
-    (Method::Put, "/v1/mcp/servers/:name", manage),
     (Method::Delete, "/v1/mcp/servers/:name", manage),
     (Method::Post, "/v1/mcp/servers/actions/test", manage),
     (Method::Post, "/v1/mcp/servers/:name/actions/enable", manage),

@@ -3,7 +3,7 @@ import type { GatewayStreamReason } from './diagnostics';
 import {
   applyAgentChanges, ATTACH_RETRY_MS, GatewayError, isAttachAccessError, mergeAgents, nextAttachRetryDelay, queuedTurnFromWire, REQUEST_TIMEOUT_MS,
   taskFromWire, teamChangesFromWire, teamClocksFromWire, teamRowsFromWire, TURN_STREAM_EVENT_TYPES, TURN_TERMINAL_EVENT_TYPES,
-  type AgentChange, type AttachControl, type BackgroundTask, type GatewayClient, type StreamReady,
+  type AgentChange, type AttachControl, type AttachFloor, type BackgroundTask, type GatewayClient, type StreamReady,
 } from './gateway';
 import { registerMemoryOwner, type MemoryCell } from './perf';
 import type { SessionAttached, SseEvent, Subagent, TeamClock } from './types';
@@ -23,7 +23,7 @@ type Elision = {
 };
 type Receipt = { kind: 'receipt'; tid: string; due?: number };
 type Unresolved = Elision | Receipt;
-type ColdWindow = { held: ReadonlySet<string>; drop: (tid: string) => void };
+type ColdWindow = { floor?: AttachFloor; held: ReadonlySet<string>; drop: (tid: string) => void };
 type ColdReads = {
   seq: number; epoch: string; openTid?: string; gaps: Set<number | undefined>; window?: ColdWindow;
   accepting: boolean; hasScreen: boolean; pending: number; failed: boolean;
@@ -331,8 +331,10 @@ export class SessionRecovery {
     this.incomplete = false;
     if (!cold.hasScreen) return;
     const { window } = cold;
+    const floor = window?.floor;
+    const through = floor?.epoch === cold.epoch ? Math.min(floor.cursor, cold.seq) : cold.seq;
     this.proveElisions((item) => {
-      if (item.epoch === cold.epoch && (item.seq > cold.seq || cold.gaps.has(item.seq))) return false;
+      if (item.epoch === cold.epoch && (item.seq > through || cold.gaps.has(item.seq))) return false;
       if (item.type === 'turn.started') return false;
       if (!item.tid || !byIdEvent(item.type)) return true;
       if (!window || item.tid === cold.openTid) return false;
@@ -479,7 +481,7 @@ export class SessionSubscriptionHub {
     };
   }
 
-  subscribeSession(sid: string, listener: SessionListener): () => void {
+  subscribeSession(sid: string, listener: SessionListener, initialSnapshot = true): () => void {
     if (this.deleted.has(sid)) {
       listener({ type: 'session.deleted', session_id: sid });
       return () => {};
@@ -487,7 +489,7 @@ export class SessionSubscriptionHub {
     const entry = this.retain(sid);
     entry.listeners.add(listener);
     const state = entry.state;
-    if (state.kind === 'attached') {
+    if (initialSnapshot && state.kind === 'attached') {
       // A new reader of a View or input needs its own cold read.
       listener({ type: 'session.attached', session_id: sid, attach_id: state.id,
         epoch: state.epoch, seq: state.orderSeq, reset: true, is_live: state.isLive });

@@ -3,7 +3,7 @@
 mod activity;
 mod attach;
 
-pub use attach::{Ack, ResumeStatus, Signal, Stamp, Watch, run};
+pub use attach::{Ack, ReplayFloor, ResumeStatus, Signal, Stamp, Watch, run};
 
 use crate::model::SSE_FRAME_MAX_BYTES;
 use serde_json::Value;

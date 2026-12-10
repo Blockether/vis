@@ -116,7 +116,7 @@ class Session:
         self.client = client
         self.sid = sid
         self.path = f"/v1/sessions/{sid}"
-        self.cursor = client.call(self.path + "/seq")["seq"]
+        self.cursor = client.call(self.path + "?include=resume")["attach"]["cursor"]
         self.terminals = {}
 
     @classmethod
@@ -146,7 +146,7 @@ class Session:
     def check_replay(self):
         cursor = self.cursor
         # Query through the head after the turn is saved and its terminal was streamed.
-        head = self.client.call(self.path + "/seq")["seq"]
+        head = self.client.call(self.path + "?include=resume")["attach"]["cursor"]
         seen = []
         while cursor < head:
             page = self.client.call(f"{self.path}/events-since?cursor={cursor}&replay=full")
@@ -260,7 +260,7 @@ def play(session, live, kind, model):
     session.expect(tid, status, answer)
     elapsed = 1000 * (time.monotonic() - began)
     if kind == "tool":
-        trace = session.client.call(session.turn_path(tid) + "/trace")["iterations"]
+        trace = session.client.call(session.turn_path(tid) + "?include=trace")["trace"]["iterations"]
         forms = trace[0]["forms"] if trace else []
         if (len(trace) != 2 or len(forms) != 1 or forms[0]["tool_name"] != model.runtime.tool
                 or (forms[0].get("stdout") or "").strip() != "42"):
@@ -357,9 +357,9 @@ def extension(host, command, env, root, project, runtime, *, install):
 def park(host, work):
     session = Session.create(host, work)
     tid = session.submit(PARK)
-    path = session.path + "/views/input"
-    form, = watch.until("the parked input View", lambda: host.call(path)["requests"], seconds=REQUEST_SECONDS)
-    if len(host.call(session.turn_path(tid) + "/trace")["iterations"]) != 1:
+    path = session.path + "?include=input_views"
+    form, = watch.until("the parked input View", lambda: host.call(path)["input_views"]["requests"], seconds=REQUEST_SECONDS)
+    if len(host.call(session.turn_path(tid) + "?include=trace")["trace"]["iterations"]) != 1:
         raise RuntimeError("The first iteration was not saved before parking.")
     row = host.call("/v1/admin/drain", {"timeout_ms": 0, "grace_ms": 2_000})
     if row != {"parked": 1, "forced": 1, "running": 0} or session.status(tid)["status"] != "streaming":
@@ -372,8 +372,8 @@ def resume(host, receipt, state):
     session = Session(host, sid)
     session.cursor = cursor
     with session.stream() as live:
-        path = session.path + "/views/input"
-        forms = watch.until("the restored input View", lambda: host.call(path)["requests"], seconds=REQUEST_SECONDS)
+        path = session.path + "?include=input_views"
+        forms = watch.until("the restored input View", lambda: host.call(path)["input_views"]["requests"], seconds=REQUEST_SECONDS)
         form, = forms
         if form["id"] == prior:
             raise RuntimeError("Restart reused a dead worker's input View.")
@@ -383,7 +383,7 @@ def resume(host, receipt, state):
         terminal(live, tid, "turn.completed")
         session.expect(tid, "completed", PARKED_ANSWER)
         session.flush_streams(live)
-    trace = host.call(session.turn_path(tid) + "/trace")["iterations"]
+    trace = host.call(session.turn_path(tid) + "?include=trace")["trace"]["iterations"]
     if len(trace) != 3 or trace[0]["forms"][0]["stdout"].strip() != "settled-before-input":
         raise RuntimeError(f"Restart lost the iteration checkpoint: {trace}.")
     session.check_replay()

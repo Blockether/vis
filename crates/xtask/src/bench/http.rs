@@ -44,7 +44,7 @@ pub(crate) struct Client {
 impl Client {
     pub(crate) fn new(addr: SocketAddr, token: Option<&str>) -> Self {
         let mut headers = String::from(
-            "Host: 127.0.0.1\r\nX-Vis-Protocol: 24\r\nX-Vis-Min-Gateway-Protocol: 24\r\nX-Vis-Client: vis-bench\r\n",
+            "Host: 127.0.0.1\r\nX-Vis-Protocol: 25\r\nX-Vis-Min-Gateway-Protocol: 25\r\nX-Vis-Client: vis-bench\r\n",
         );
         if let Some(token) = token {
             headers.push_str(&format!("Authorization: Bearer {token}\r\n"));

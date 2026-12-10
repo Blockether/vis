@@ -135,7 +135,7 @@ def exercise(case, *, create_through_tui, expect_fold_gap, receipt, args):
         print("TUI screen: scripted text reply", flush=True)
         tool = turn(TOOL, "completed")
         screen(terminal, "The result is 42")
-        form, = case.gateway.send(tool + "/trace")["iterations"][0]["forms"]
+        form, = case.gateway.send(tool + "?include=trace")["trace"]["iterations"][0]["forms"]
         assert form["stdout"].strip() == "42", form
         print("TUI screen: tool reply and trace", flush=True)
         held = turn(HOLD, "streaming")
@@ -151,7 +151,7 @@ def exercise(case, *, create_through_tui, expect_fold_gap, receipt, args):
         case.await_value(terminal, session, lambda row: (row.get("goal") or {}).get("status") == "cleared")
         print("TUI composer: /goal budget and clear persisted", flush=True)
         attach = turn(ATTACH, "completed")
-        iteration = case.gateway.send(attach + "/trace")["iterations"][0]
+        iteration = case.gateway.send(attach + "?include=trace")["trace"]["iterations"][0]
         artifact, = case.gateway.send(session + "/artifacts")["artifacts"]
         assert artifact["filename"] == FILE and artifact["turn_id"] == attach.rsplit("/", 1)[-1], artifact
         assert FILE in json.dumps(iteration["forms"]), iteration
@@ -172,15 +172,15 @@ def exercise(case, *, create_through_tui, expect_fold_gap, receipt, args):
         print("TUI attachment inspector: opened the exact guest bytes", flush=True)
         if not expect_fold_gap:
             terminal.prompt(VIEW)
-            inputs = session + "/views/input"
+            inputs = session + "?include=input_views"
             def pending_view():
                 terminal.drain()
-                rows = case.gateway.send(inputs)["requests"]
+                rows = case.gateway.send(inputs)["input_views"]["requests"]
                 if rows:
                     return rows
                 for row in case.gateway.send(turns)["turns"]:
                     if row["request"] == VIEW and row["status"] != "streaming":
-                        trace = case.gateway.send(f"{turns}/{row['turn_id']}/trace")
+                        trace = case.gateway.send(f"{turns}/{row['turn_id']}?include=trace")["trace"]
                         raise AssertionError(f"Guest completed without opening a View: {trace['iterations']!r}")
                 return None
 
@@ -190,10 +190,10 @@ def exercise(case, *, create_through_tui, expect_fold_gap, receipt, args):
             terminal.send(b"Robin\t\r")
             view = turn(VIEW, "completed", send=False)
             assert "Answered the guest view." in json.dumps(case.gateway.send(view)["content"])
-            assert case.gateway.send(inputs) == {"requests": []}
+            assert case.gateway.send(inputs)["input_views"] == {"requests": []}
             print("TUI guest View: submitted the answer and closed the request", flush=True)
         fold = turn(FOLD, "completed")
-        trace = case.gateway.send(fold + "/trace")
+        trace = case.gateway.send(fold + "?include=trace")["trace"]
         form, = trace["iterations"][0]["forms"]
         # A reported error does not prove a fold. A fold must change the next model input.
         fold_output = json.dumps(form)

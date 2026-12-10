@@ -287,7 +287,7 @@ impl Harness {
 
     pub(super) async fn call(&self, method: &str, path: &str, body: Value) -> (u16, Value) {
         let mut request = Request::new(method, path).with_body(serde_json::to_vec(&body).unwrap());
-        request.headers.insert("x-vis-protocol", "24");
+        request.headers.insert("x-vis-protocol", "25");
         let response = self.gateway.handle(request).await;
         let data = match response.body {
             Body::Bytes(bytes) if bytes.is_empty() => Value::Null,
@@ -703,6 +703,90 @@ fn a_queued_turn_keeps_numbers_above_i64() {
             .await;
         assert_eq!(list["turns"][0]["request"], "later", "{list}");
         script.release.notify_one();
+        h.stop().await;
+    });
+}
+
+#[test]
+fn a_created_session_can_be_filed_and_opened_in_one_call() {
+    run(async {
+        let home = Home::new();
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script: Rc::new(Script::default()),
+                titles: false,
+            },
+            "{}",
+        )
+        .await;
+        let (code, project) = h
+            .call("POST", "/v1/projects", json!({"name":"Example"}))
+            .await;
+        assert_eq!(code, 201, "{project}");
+        let (code, session) = h.call("POST", "/v1/sessions?include=resume,queued,transcript,live_views,input_views,model,slashes,keybindings&channel=tui", json!({"project_id":project["id"],"root":h.root,"channel":"tui"})).await;
+        assert_eq!(code, 201, "{session}");
+        assert_eq!(session["project_id"], project["id"]);
+        assert_eq!(session["resume"]["cursor"], session["attach"]["cursor"]);
+        assert!(session["resume"]["root"].is_string());
+        assert_eq!(session["queued_turns"], json!([]));
+        assert_eq!(session["transcript"]["turns"], json!([]));
+        assert_eq!(session["live_views"], json!({"views":[]}));
+        assert_eq!(session["input_views"], json!({"requests":[]}));
+        vis_testkit::assert_schema("gateway", "session_created", &session);
+        h.stop().await;
+    });
+}
+
+#[test]
+fn a_turn_read_waits_for_settlement_and_includes_trace() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        script.hold_then_fail();
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            r#"{"titling":{"mode":"disabled"}}"#,
+        )
+        .await;
+        let sid = h.session(Some("Wait")).await;
+        let receipt = h.submit(&sid, json!({"request":"work"})).await;
+        let tid = receipt["turn_id"].as_str().unwrap();
+        let floor = receipt["seq"].as_u64().unwrap();
+        let path = format!("/v1/sessions/{sid}/turns/{tid}");
+        let (code, pending) = h
+            .call("GET", &format!("{path}?wait_ms=1"), Value::Null)
+            .await;
+        assert_eq!(code, 200);
+        assert_eq!(pending["status"], "streaming");
+        assert!(pending["event_start_seq"].as_u64().unwrap() > floor);
+        let wait_path = format!("{path}?wait_ms=1000&include=trace");
+        let (code, row) = {
+            let mut read = std::pin::pin!(h.call("GET", &wait_path, Value::Null));
+            assert!(
+                tokio::time::timeout(Duration::from_millis(5), &mut read)
+                    .await
+                    .is_err()
+            );
+            script.release.notify_one();
+            read.await
+        };
+        assert_eq!(code, 200);
+        assert_eq!(row["status"], "failed");
+        let (_, trace) = h
+            .call("GET", &format!("{path}?include=trace"), Value::Null)
+            .await;
+        assert_eq!(row["trace"], trace["trace"]);
+        let (code, _) = h
+            .call("GET", &format!("{path}?wait_ms=30001"), Value::Null)
+            .await;
+        assert_eq!(code, 400);
         h.stop().await;
     });
 }

@@ -7,7 +7,7 @@ use vis_core::{
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
 
-const VERSION: &str = "24";
+const VERSION: &str = "25";
 const TOKEN: &str = "sekret";
 
 fn fixture(config: Config, readiness: Readiness) -> (Gateway, Rc<ManualClock>) {
@@ -112,6 +112,50 @@ fn removed_evaluation_routes_do_not_dispatch() {
 }
 
 #[test]
+fn superseded_protocol_25_operations_are_not_in_the_catalog() {
+    for (method, path) in [
+        (Method::Get, "/v1/automations/:automation-id"),
+        (Method::Put, "/v1/mcp/servers/:name"),
+        (Method::Get, "/v1/projects/:pid"),
+        (Method::Get, "/v1/providers/:provider-id/models"),
+        (Method::Get, "/v1/sessions/:sid/keybindings"),
+        (Method::Get, "/v1/sessions/:sid/model"),
+        (Method::Get, "/v1/sessions/:sid/resources/logs"),
+        (Method::Get, "/v1/sessions/:sid/seq"),
+        (Method::Get, "/v1/sessions/:sid/slashes"),
+        (Method::Delete, "/v1/sessions/:sid/speech/jobs/:job-id"),
+        (Method::Get, "/v1/sessions/:sid/speech/jobs/:job-id"),
+        (Method::Get, "/v1/sessions/:sid/speech/jobs/:job-id/audio"),
+        (Method::Get, "/v1/sessions/:sid/speech/jobs/:job-id/events"),
+        (Method::Get, "/v1/sessions/:sid/turns/:tid/trace"),
+        (Method::Get, "/v1/sessions/:sid/vc/branches"),
+        (Method::Get, "/v1/sessions/:sid/views/input"),
+        (Method::Get, "/v1/sessions/:sid/views/live"),
+        (Method::Delete, "/v1/sessions/:sid/voice/jobs/:job-id"),
+        (Method::Get, "/v1/sessions/:sid/voice/jobs/:job-id"),
+        (Method::Get, "/v1/sessions/:sid/voice/jobs/:job-id/events"),
+        (Method::Get, "/v1/settings/:id"),
+    ] {
+        assert!(
+            !ROUTES
+                .iter()
+                .any(|route| route.method == method && route.path == path),
+            "{} {path} still in the route catalog",
+            method.as_str(),
+        );
+    }
+}
+
+#[test]
+fn a_missing_turn_with_trace_include_is_not_found() {
+    let (gateway, _) = open();
+    let path = "/v1/sessions/00000000-0000-4000-8000-000000000033/turns/unknown?include=trace";
+    let response = ready(gateway.handle(call("GET", path)));
+    assert_eq!(response.status, 404);
+    assert_eq!(data(&response)["error"]["type"], "turn-not-found");
+}
+
+#[test]
 fn lifecycle_handler_answers_match_their_contracts() {
     let (gateway, _) = open();
     let registry = schema_registry();
@@ -170,11 +214,7 @@ fn capabilities_match_pinned_feature_negotiation() {
     ))
     .unwrap();
     let known = &fixture["answers"]["GET /v1/capabilities"];
-    // The static contract example predates the protocol 24 capture.
-    let mut compatibility = known["compatibility"].clone();
-    compatibility["gateway_protocol"] = json!(24);
-    compatibility["gateway_min_client"] = json!(24);
-    assert_eq!(caps["compatibility"], compatibility);
+    assert_eq!(caps["compatibility"], known["compatibility"]);
     assert_eq!(caps["owner_turn_wait"], known["owner_turn_wait"]);
     assert_eq!(
         caps["features"]["attachments"],
@@ -461,13 +501,13 @@ fn protocol_verdict_reports_both_versions_and_release_order() {
         Readiness::Ready,
     );
     for key in ["protocol", "min_client", "min_gateway"] {
-        assert_eq!(gateway.protocol()[key], 24, "{key}");
+        assert_eq!(gateway.protocol()[key], 25, "{key}");
     }
     for (protocol, minimum, reason, upgrade, status) in [
-        ("", "24", "unknown", "client", 426),
-        ("23", "99", "client-too-old", "client", 426),
-        ("25", "", "gateway-too-old", "gateway", 426),
-        ("24", " 24 ", "ok", "", 200),
+        ("", "25", "unknown", "client", 426),
+        ("24", "99", "client-too-old", "client", 426),
+        ("26", "", "gateway-too-old", "gateway", 426),
+        ("25", " 25 ", "ok", "", 200),
     ] {
         let mut request = Request::new("GET", "/v1/admin/status");
         for (k, v) in [
@@ -831,7 +871,8 @@ fn settings_batch_is_atomic_and_uses_a_checked_revision() {
     let (code, updated) = send("PATCH", "/v1/settings", valid.clone());
     assert_eq!(code, 200, "{updated}");
     assert_ne!(updated["revision"], before["revision"]);
-    let (_, sound) = send("GET", "/v1/settings/sounds", Value::Null);
+    let (_, batch) = send("GET", "/v1/settings?ids=sounds", Value::Null);
+    let sound = &batch["items"]["sounds"]["setting"];
     assert_eq!(sound["enabled"], true);
     assert_eq!(sound["own_value"], true);
     let (code, error) = send("PATCH", "/v1/settings", valid);

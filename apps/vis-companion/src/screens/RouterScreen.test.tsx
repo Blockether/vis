@@ -133,3 +133,10 @@ describe('the model search crosses every signed-in provider', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 });
+
+it('uses the session pin supplied by the open transcript without another read', () => {
+  const sessionModel = vi.fn(async () => null);
+  const client = Object.assign(Object.create(STORY_FLEET_CLIENT) as typeof STORY_FLEET_CLIENT, { sessionModel });
+  render(<ProviderRouterDialog client={client} sid={STORY_SESSION.id} onClose={noop} pin={null} />);
+  expect(sessionModel).not.toHaveBeenCalled();
+});

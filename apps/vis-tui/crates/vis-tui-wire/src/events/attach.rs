@@ -22,6 +22,24 @@ const OPEN_WAIT: Duration = Duration::from_secs(30);
 pub struct Watch {
     pub session: String,
     pub token: u64,
+    pub floor: Option<ReplayFloor>,
+}
+
+/// Epoch and cursor captured before the session baseline was read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplayFloor {
+    pub epoch: String,
+    pub cursor: u64,
+}
+
+impl ReplayFloor {
+    pub fn from_snapshot(data: &Value) -> Option<Self> {
+        let attach = &data["attach"];
+        Some(Self {
+            epoch: attach["epoch"].as_str()?.into(),
+            cursor: attach["cursor"].as_u64()?,
+        })
+    }
 }
 
 /// A local subscription generation. It does not contain the stream capability.
@@ -134,6 +152,7 @@ impl Remote {
         Signal::NotLive(Watch {
             session: sid.into(),
             token: self.token,
+            floor: None,
         })
     }
 
@@ -213,6 +232,15 @@ impl Feed {
             true
         });
         for w in wanted {
+            if let Some(floor) = &w.floor {
+                held.entry((w.session.clone(), w.token))
+                    .or_insert_with(|| Resume {
+                        epoch: floor.epoch.clone(),
+                        seq: Some(floor.cursor),
+                        ready: true,
+                        ..Resume::default()
+                    });
+            }
             let remote = self.remote.entry(w.session.clone()).or_default();
             if !remote.wanted || remote.token != w.token {
                 remote.wanted = true;
@@ -384,6 +412,7 @@ impl Feed {
                     signals.push(Signal::Missing(Watch {
                         session: sid.clone(),
                         token: remote.token,
+                        floor: None,
                     }));
                 }
                 Control::Failed(failure) => {
@@ -891,7 +920,24 @@ mod tests {
         Watch {
             session: id.into(),
             token,
+            floor: None,
         }
+    }
+
+    #[test]
+    fn first_attach_uses_the_pre_read_floor() {
+        let mut feed = Feed::new(1, 1);
+        let mut held = Held::new();
+        let tab = Watch {
+            floor: Some(ReplayFloor {
+                epoch: "e".into(),
+                cursor: 7,
+            }),
+            ..tab(SID, 1)
+        };
+        let plan = feed.plan(&[tab], &mut held).attach.unwrap();
+        assert_eq!(plan[0].after, Some(7));
+        assert_eq!(plan[0].epoch.as_deref(), Some("e"));
     }
 
     #[tokio::test]

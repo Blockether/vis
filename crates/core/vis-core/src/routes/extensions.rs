@@ -36,13 +36,11 @@ pub(super) const ROUTES: Area = &[
         "/v1/sessions/:sid/client-extensions",
         client_api,
     ),
-    (Method::Get, "/v1/sessions/:sid/keybindings", keybindings),
     (
         Method::Post,
         "/v1/sessions/:sid/keybindings/run",
         keybindings,
     ),
-    (Method::Get, "/v1/sessions/:sid/slashes", slashes),
 ];
 
 fn ok(v: Value) -> Response {
@@ -127,33 +125,22 @@ fn client_api<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a
     })
 }
 
-fn slashes<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    Box::pin(async move {
-        let facts = session(g, p).await?;
-        let channel = match r.query_str("channel").as_deref() {
-            None | Some("web") => Channel::Web,
-            Some("tui") => Channel::Tui,
-            _ => {
-                return Err(ApiError::new(
-                    400,
-                    "invalid-request",
-                    "channel must be web or tui",
-                ));
-            }
-        };
-        crate::turns::slashes::catalog(g, &facts, channel)
-            .await
-            .map(ok)
-    })
+pub(super) fn slash_channel(r: &Request) -> Result<Channel, ApiError> {
+    match r.query_str("channel").as_deref() {
+        None | Some("web") => Ok(Channel::Web),
+        Some("tui") => Ok(Channel::Tui),
+        _ => Err(ApiError::new(
+            400,
+            "invalid-request",
+            "channel must be web or tui",
+        )),
+    }
 }
 
 fn keybindings<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let facts = session(g, p).await?;
         let host = &g.services().extensions;
-        if r.method == "GET" {
-            return Ok(ok(json!({"keybindings":host.keybindings(&facts).await?})));
-        }
         let b = r.body_json().await?;
         let invalid = || ApiError::new(400, "invalid-request", "Supply a valid keybinding run");
         if b.as_object().is_none_or(|m| {

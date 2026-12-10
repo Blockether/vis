@@ -146,7 +146,7 @@ async fn sdk_notices_wait_for_a_live_stream_and_never_replay() {
     );
     let req = |method, path, body| {
         let mut r = Request::new(method, path).owned_stdio().with_body(body);
-        r.headers.insert("x-vis-protocol", "24");
+        r.headers.insert("x-vis-protocol", "25");
         r
     };
     let register = g
@@ -176,7 +176,7 @@ async fn sdk_notices_wait_for_a_live_stream_and_never_replay() {
     let path = format!("/v1/events?sids={sid}&replay=full");
     let open = || {
         let mut r = Request::new("GET", &path);
-        r.headers.insert("x-vis-protocol", "24");
+        r.headers.insert("x-vis-protocol", "25");
         r.headers.insert("x-vis-client-id", lease);
         g.handle(r)
     };

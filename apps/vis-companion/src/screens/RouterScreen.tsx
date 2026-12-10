@@ -33,6 +33,7 @@ interface Props {
    * Resolves true when the choice is saved.
    */
   onChoose?: (pref: ModelPref) => Promise<boolean>;
+  pin?: ModelPref | null;
 }
 
 /**
@@ -70,12 +71,13 @@ export function ProviderRouterDialog({
   onClose,
   onPicked,
   onChoose,
+  pin,
 }: Props) {
   // The session's project decides the providers that only projects register (#410).
   const fleet = useProviderFleet(client, sid);
   const { providers, err, note } = fleet;
   const [pinned, setPref] = useState<ModelPref | null>(null);
-  const pref = onChoose ? null : pinned;
+  const pref = onChoose ? null : pin === undefined ? pinned : pin;
   const canPick = Boolean(sid || onChoose);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [picking, setPicking] = useState<string | null>(null);
@@ -101,10 +103,11 @@ export function ProviderRouterDialog({
   );
 
   useEffect(() => {
+    if (pin !== undefined) return;
     const controller = new AbortController();
     void loadPref(controller.signal);
     return () => controller.abort();
-  }, [loadPref]);
+  }, [loadPref, pin]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

@@ -11,6 +11,7 @@ import { render } from '@testing-library/react';
 import { SessionScreen } from './SessionScreen';
 import { attachmentCapabilities } from '../lib/attachment-fixtures';
 import { attached } from '../lib/attach-test-fixture';
+import { retryColdRead } from '../lib/subscriptions';
 import type { RunningTurn } from '../lib/running-turn';
 import type { Session, SessionAttached, SseEvent } from '../lib/types';
 
@@ -103,6 +104,36 @@ export function renderSessionScreen({
   // `transcript` read, so a test that stages `transcript` stages the open as well.
   known.openingTranscript ??= (...args: unknown[]) =>
     (known.transcript as (...read: unknown[]) => unknown)(...args);
+  const call = (name: string, ...args: unknown[]) => (known[name] as ((...args: unknown[]) => unknown) | undefined)?.(...args);
+  known.settingsItems ??= async (ids: string[], globals: string[], target: unknown, signal: AbortSignal) => Object.fromEntries(
+    await Promise.all([
+      ...ids.map(async (id) => [id, await call('setting', id, signal, target)]),
+      ...globals.map(async (id) => [id, await call('setting', id, signal)]),
+    ]),
+  );
+  const readOpen = async (sid: string, event: SessionAttached, signal: AbortSignal) => {
+    const row = await call('session', sid, signal, true);
+    const held = await call('transcriptIfMoved', sid, row, signal);
+    const transcript = held ?? await call('cachedTranscript', sid) ?? await call('openingTranscript', sid, signal);
+    return { session: row, transcript, attach: { epoch: event.epoch, cursor: event.seq },
+      liveViews: await call('liveViews', sid, signal) ?? [], inputViews: await call('inputViews', sid, signal) ?? [],
+      model: { model: await call('sessionModel', sid, signal), default: await call('defaultModel', signal, sid) },
+    };
+  };
+  const opened = new WeakMap<SessionAttached, ReturnType<typeof readOpen>>();
+  known.sessionOpen ??= (sid: string, event: SessionAttached, signal: AbortSignal) => {
+    const pending = opened.get(event);
+    if (pending) return pending;
+    const read = retryColdRead(signal, () => readOpen(sid, event, signal)).then((result) => {
+      if (!result) throw new Error('Could not read the session snapshot');
+      return result;
+    });
+    opened.set(event, read);
+    return read;
+  };
+  known.noteSessionDefaultModel ??= (_sid: string, model: unknown) => model;
+  known.turnForSettle ??= async () => null;
+  known.rememberSettledTurn ??= () => null;
   // Anything else the screen or one of its children reaches for answers the way
   // an empty gateway does: a cache knows nothing, a request resolves to nothing.
   // Naming every member instead would make this harness a second, staler copy
@@ -114,12 +145,14 @@ export function renderSessionScreen({
     },
     has: () => true,
   });
+  const viewListeners = new Set<(event: SseEvent) => void>();
   const subscriptions: Fake = {
     recovery: () => undefined,
     tasks: () => undefined,
-    subscribeSession: (sid: string, listener: (event: SseEvent) => void) => {
-      listener(attached(sid));
-      return () => {};
+    subscribeSession: (sid: string, listener: (event: SseEvent) => void, initial = true) => {
+      if (initial) listener(attached(sid));
+      else viewListeners.add(listener);
+      return () => { viewListeners.delete(listener); };
     },
     subscribeConnection: () => () => {},
     ...hubOverrides,
@@ -142,7 +175,9 @@ export function renderSessionScreen({
     return attached(sid, { turn: { turn_id: tid, iteration, is_truncated: false, frames: frames.concat(attachFrames) } });
   };
   subscriptions.subscribeOpenSession ??= (sid: string, listener: (event: SseEvent) => void) => {
-    listener(opening(sid));
+    const snapshot = opening(sid);
+    listener(snapshot);
+    for (const viewListener of viewListeners) viewListener(snapshot);
     return hubOverrides.subscribeSession ? subscribe(sid, listener) : () => {};
   };
   subscriptions.refreshSession ??= (sid: string) => {

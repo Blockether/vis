@@ -102,7 +102,7 @@ export type SessionHeaderModel = Readonly<{
   sessionId: string;
   connected: boolean;
   goal?: SessionGoal | null;
-  artifacts: Readonly<{ count: number; isOpen: boolean }>;
+  artifacts: Readonly<{ count: number; hasHistory?: boolean; isOpen: boolean }>;
 }>;
 
 export type SessionHeaderCommands = Readonly<{
@@ -337,12 +337,12 @@ export function SessionHeader({
               />
             );
           })}
-          {model.artifacts.count > 0 && (
+          {(model.artifacts.count > 0 || model.artifacts.hasHistory || model.artifacts.isOpen) && (
             <DropdownMenuItem
               // The row NAMES what pressing it does, and the count rides that name
               // rather than a badge: "Artifacts" with a bare "3" welded to it is what a
               // screen reader would have read out as one token.
-              title={`${model.artifacts.isOpen ? 'Hide' : 'Open'} artifacts (${model.artifacts.count})`}
+              title={`${model.artifacts.isOpen ? 'Hide' : 'Open'} artifacts${produced ? ` (${produced})` : ''}`}
               icon={<ClipIcon className="size-3.5" />}
               onSelect={() => {
                 closeMenu();

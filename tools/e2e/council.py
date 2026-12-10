@@ -371,11 +371,11 @@ def completed(host, turn, text):
     try:
         end = host.await_value(turn, lambda v: v["status"] in {"completed", "failed", "cancelled", "suspended"}, timeout=120)
     except RuntimeError as error:
-        trace = host.send(turn + "/trace")["iterations"]
+        trace = host.send(turn + "?include=trace")["trace"]["iterations"]
         entries = host.send(turn.split("/turns/")[0] + "/council/entries")["entries"]
         raise AssertionError(([(it.get("error"), it.get("stdout")) for it in trace],
                               [e["content"] for e in entries])) from error
-    trace = host.send(turn + "/trace")["iterations"]
+    trace = host.send(turn + "?include=trace")["trace"]["iterations"]
     assert end["status"] == "completed" and text in json.dumps(end["content"]), (
         end["status"], end["content"], [form for it in trace for form in it.get("forms", [])],
     )
@@ -412,7 +412,7 @@ def package_files(host, project_dir, started, file_requests):
             if value["task"]["state"] != "running":
                 turns = f"/v1/sessions/{sid}/turns"
                 history = host.send(turns)["turns"]
-                trace = host.send(f"{turns}/{history[0]['turn_id']}/trace") if history else None
+                trace = host.send(f"{turns}/{history[0]['turn_id']}?include=trace")["trace"] if history else None
                 raise AssertionError((value, trace))
             return value
 

@@ -142,6 +142,7 @@ struct Session {
     live: Option<(String, Rc<Cancel>)>,
     goal: Option<Rc<RefCell<goals::Active>>>,
     settling: Option<Rc<Notify>>,
+    changed: Rc<Notify>,
     observations: HashMap<String, Observation>,
     cache: vis_engine::cache::Samples,
     cache_meter: usage::CacheMeter,
@@ -190,6 +191,7 @@ impl Session {
             live: None,
             goal: None,
             settling: None,
+            changed: Rc::new(Notify::new()),
             observations: HashMap::new(),
             cache: Default::default(),
             cache_meter: Default::default(),
@@ -918,6 +920,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
         }
         slot.queue = queue;
         slot.keep_committed_receipts();
+        slot.changed.notify_waiters();
         if let Err(error) = self.effects(sid, effects.events).await {
             glog!(session = sid; "Queue publication failed: {error:?}");
         }
@@ -1270,7 +1273,12 @@ impl Turns for NativeTurns {
     }
 
     fn call(&self, call: Call) -> ApiFuture<'_, Response> {
-        Box::pin(self.execute(call))
+        Box::pin(async move {
+            match call.query.wait_ms.filter(|ms| *ms != 0) {
+                Some(ms) if call.op == Operation::Get => self.wait_turn(call, ms).await,
+                _ => self.execute(call).await,
+            }
+        })
     }
 }
 impl NativeTurns {
@@ -1389,6 +1397,54 @@ impl NativeTurns {
         }
     }
 
+    async fn wait_turn(&self, call: Call, ms: u64) -> Result<Response, ApiError> {
+        let deadline = tokio::time::Instant::now()
+            .checked_add(std::time::Duration::from_millis(ms))
+            .ok_or_else(|| ApiError::new(400, "invalid-request", "Wait is too long"))?;
+        let state = self.session(&call.session.session.id);
+        let changed = state.lock().await.changed.clone();
+        loop {
+            let notified = changed.notified();
+            let reply = self.execute(call.clone()).await?;
+            let pending = match &reply.body {
+                vis_core::Body::Bytes(bytes) => serde_json::from_slice::<Value>(bytes)
+                    .ok()
+                    .is_some_and(|row| {
+                        matches!(
+                            row.get("status").and_then(Value::as_str),
+                            Some("queued" | "streaming")
+                        )
+                    }),
+                vis_core::Body::Empty | vis_core::Body::Stream(_) => false,
+            };
+            if !pending {
+                return Ok(reply);
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return self.execute(call).await;
+            }
+        }
+    }
+
+    fn submission_replay(&self, sid: &str, status: u16, mut row: Value) -> Response {
+        let start = row
+            .get("event_start_seq")
+            .and_then(Value::as_u64)
+            .or_else(|| {
+                self.0
+                    .events
+                    .hub()
+                    .turn_start_seq(sid, row.get("turn_id")?.as_str()?)
+            });
+        if let Some(object) = row.as_object_mut() {
+            object.insert(
+                "seq".into(),
+                json!(start.unwrap_or_default().saturating_sub(1)),
+            );
+        }
+        Response::json(status, &row)
+    }
+
     async fn execute(&self, call: Call) -> Result<Response, ApiError> {
         let Call {
             op,
@@ -1412,7 +1468,8 @@ impl NativeTurns {
         let mut effects = QueueEffects::default();
         let mut signal = None;
         let mut status = 200;
-        let value = match op {
+        let submit_seq = (op == Operation::Submit).then(|| self.0.events.cursor(&sid));
+        let mut value = match op {
             Operation::List if query.queued_only => {
                 return Ok(Response::json(
                     200,
@@ -1537,7 +1594,7 @@ impl NativeTurns {
                     .map_err(|e| ApiError::new(e.status, e.code, e.message))?;
                 if let Some(key) = &input.idempotency_key {
                     if let Some(turn) = queue.by_submit_key(key) {
-                        return Ok(Response::json(200, &live(turn)));
+                        return Ok(self.submission_replay(&sid, 200, live(turn)));
                     }
                     if let Some(receipt) = self
                         .0
@@ -1545,7 +1602,7 @@ impl NativeTurns {
                         .turn_receipt(sid.clone(), key.clone(), true)
                         .await?
                     {
-                        return Ok(Response::json(200, &receipt));
+                        return Ok(self.submission_replay(&sid, 200, receipt));
                     }
                 }
                 let turn_id = NativeRandom.uuid().ok_or_else(|| {
@@ -1567,7 +1624,7 @@ impl NativeTurns {
                     .map_err(|e| ApiError::new(e.status, e.code, e.message))?;
                 status = accepted.http_status();
                 if accepted.is_replay {
-                    return Ok(Response::json(status, &live(&accepted.turn)));
+                    return Ok(self.submission_replay(&sid, status, live(&accepted.turn)));
                 }
                 effects = accepted.effects;
                 live(&accepted.turn)
@@ -1674,7 +1731,12 @@ impl NativeTurns {
             && let Some(turn) = value["turn_id"].as_str().and_then(|id| slot.queue.get(id))
             && turn.status == Status::Queued
         {
-            return Ok(Response::json(status, &live(turn)));
+            value = live(turn);
+        }
+        if let Some(seq) = submit_seq
+            && let Some(object) = value.as_object_mut()
+        {
+            object.insert("seq".into(), json!(seq));
         }
         drop(slot);
         // A cancel receipt does not wait for shutdown. The worker's terminal

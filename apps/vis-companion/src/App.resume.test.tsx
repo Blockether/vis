@@ -56,6 +56,14 @@ describe('a cold start reopens only the transcript the app died on', () => {
     expect(await screen.findByLabelText('Message Vis')).toBeVisible();
     // On top of the list, the way a tap on its row would have put it.
     expect(screen.getByRole('button', { name: 'Back to sessions' })).toBeVisible();
+    await waitFor(() => expect(view.requests.map((url) => new URL(url)).filter((url) =>
+      url.pathname === '/v1/sessions/s1' && url.searchParams.has('include'))).toHaveLength(1));
+    const paths = view.requests.map((url) => new URL(url).pathname);
+    expect(view.requests.map((href) => new URL(href)).filter((url) =>
+      url.pathname === '/v1/sessions' && !url.searchParams.has('root'))).toHaveLength(1);
+    expect(paths.filter((path) => path === '/v1/sessions/s1')).toHaveLength(1);
+    expect(paths.filter((path) => path.startsWith('/v1/sessions/s1/') &&
+      ['/transcript', '/views/live', '/views/input', '/model'].some((suffix) => path.endsWith(suffix)))).toEqual([]);
     view.unmount();
   });
 

@@ -70,7 +70,7 @@ def run(home, provider_port):
             assert urlsplit(url).port not in (0, 7890, provider_port)
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             token = (home / "state" / "gateway.token").read_text().strip()
-            ready = urllib.request.Request(url + "/readyz", headers={"X-Vis-Protocol": "23", "Authorization": f"Bearer {token}"})
+            ready = urllib.request.Request(url + "/readyz", headers={"X-Vis-Protocol": "25", "Authorization": f"Bearer {token}"})
             for _ in range(120):
                 try:
                     with opener.open(ready, timeout=1) as response:
@@ -106,7 +106,7 @@ def run(home, provider_port):
             redeem = urllib.request.Request(
                 url + "/v1/web/launches/redeem",
                 data=json.dumps({"code": fields["launch"][0]}).encode(),
-                headers={"Content-Type": "application/json", "X-Vis-Protocol": "23"},
+                headers={"Content-Type": "application/json", "X-Vis-Protocol": "25"},
             )
             with opener.open(redeem, timeout=1) as response:
                 grant = json.load(response)

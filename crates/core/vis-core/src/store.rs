@@ -157,6 +157,7 @@ pub struct SessionCreation {
 #[derive(Clone, Debug, Default)]
 pub struct NewSession {
     pub root: Option<String>,
+    pub project_id: Option<String>,
     pub group_id: Option<String>,
     pub channel: Option<String>,
     pub runtime_id: Option<String>,

@@ -4,4 +4,5 @@ import { createContext } from 'react';
 export const ArtifactLinkContext = createContext<{
   byName: ReadonlyMap<string, string>;
   open: (attachmentId: string) => void;
+  openByName?: (name: string, fallback?: () => void) => void;
 } | null>(null);

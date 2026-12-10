@@ -120,6 +120,11 @@ pub(crate) async fn model_details(
 ) -> Result<Value, Error> {
     let fleet =
         crate::diagnostic::timed("router", client.settings_router(Some(sid), false)).await?;
+    if route.is_null() {
+        return Ok(
+            json!({"no_provider": fleet["providers"].as_array().is_some_and(Vec::is_empty)}),
+        );
+    }
     project_route(&mut route, &fleet);
     if route["controls"]["thinking_summary"] == true {
         let scope = Scope {

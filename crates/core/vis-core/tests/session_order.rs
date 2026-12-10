@@ -106,7 +106,7 @@ fn get(order: Option<&'static str>, path: &str) -> Value {
         },
     );
     let mut req = Request::new("GET", path);
-    req.headers.insert("x-vis-protocol", "24");
+    req.headers.insert("x-vis-protocol", "25");
     let res = ready(g.handle(req));
     let Body::Bytes(bytes) = &res.body else {
         panic!("expected JSON bytes")

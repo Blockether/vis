@@ -15,7 +15,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":24,\"min_client\":24,\"min_gateway\":24,\"version\":\"dev\",\"build\":null},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"secret_match\":false,\"id\":\"413004620dc1da4f\",\"require_token\":false,\"pid\":58016,\"clients\":0,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"ok\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":18467,\"db\":\"/tmp/tuidiff-keys-ask/vis.mdb\",\"client_registrations_total\":0}"
+        "data": "{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":25,\"min_client\":25,\"min_gateway\":25,\"version\":\"dev\",\"build\":null},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"secret_match\":false,\"id\":\"413004620dc1da4f\",\"require_token\":false,\"pid\":58016,\"clients\":0,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"ok\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":18467,\"db\":\"/tmp/tuidiff-keys-ask/vis.mdb\",\"client_registrations_total\":0}"
       }
     },
     {
@@ -33,7 +33,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"client_id\":\"b1d49677-24e9-4864-8176-224438e01cc5\",\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":24,\"min_client\":24,\"min_gateway\":24,\"version\":\"dev\",\"build\":null},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"id\":\"413004620dc1da4f\",\"require_token\":false,\"pid\":58016,\"clients\":1,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":1,\"client_leases_reaped_total\":0,\"port\":18467,\"db\":\"/fixture/vis.mdb\",\"client_registrations_total\":1},\"extensions\":{\"stage\":\"idle\",\"packages\":[]}}"
+        "data": "{\"client_id\":\"b1d49677-24e9-4864-8176-224438e01cc5\",\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":25,\"min_client\":25,\"min_gateway\":25,\"version\":\"dev\",\"build\":null},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"id\":\"413004620dc1da4f\",\"require_token\":false,\"pid\":58016,\"clients\":1,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":1,\"client_leases_reaped_total\":0,\"port\":18467,\"db\":\"/fixture/vis.mdb\",\"client_registrations_total\":1},\"extensions\":{\"stage\":\"idle\",\"packages\":[]}}"
       }
     },
     {
@@ -152,7 +152,7 @@
           {
             "at_ms": 15,
             "after_request": 1,
-            "data": "data: {\"seq\":1,\"epoch\":\"22f2de21-cbb8-47e9-baba-5d210bd97fe4\",\"attach_id\":1,\"reset\":true,\"type\":\"session.attached\",\"server_time_ms\":1796573014083,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"turn\":null,\"is_live\":false}\n"
+            "data": "data: {\"seq\":1,\"epoch\":\"22f2de21-cbb8-47e9-baba-5d210bd97fe4\",\"attach_id\":1,\"reset\":false,\"type\":\"session.attached\",\"server_time_ms\":1796573014083,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"turn\":null,\"is_live\":false,\"missed\":[]}\n"
           },
           {
             "at_ms": 16,
@@ -261,8 +261,24 @@
         "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51",
         "query": [
           [
+            "attachments",
+            "descriptors"
+          ],
+          [
+            "channel",
+            "tui"
+          ],
+          [
             "include",
-            "resume"
+            "resume,queued,transcript,live_views,input_views,model,slashes,keybindings"
+          ],
+          [
+            "limit",
+            "10"
+          ],
+          [
+            "summary",
+            "true"
           ]
         ]
       },
@@ -275,7 +291,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"leader_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"project_position\":1,\"group_id\":null,\"turn_count\":0,\"id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"was_interrupted\":false,\"current_turn_id\":null,\"root\":\"\\/private\\/tmp\\/tuidiff-keys-ask\\/project\",\"status\":\"idle\",\"is_awaiting_input\":true,\"archived_at\":null,\"title\":\"Scratch pad\",\"awaiting_input_count\":1,\"project_id\":\"d6e5bc3f-9d84-4691-b5a8-18b5e865c4ac\",\"server_time_ms\":1796573013794,\"created_at\":1796573001994,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":0,\"live\":false,\"was_failed\":false,\"resume\":{\"cursor\":1,\"root\":\"\\/private\\/tmp\\/tuidiff-keys-ask\\/project\",\"queued_turns\":[],\"running_client_id\":null,\"queue_paused\":null},\"goal\":null}"
+        "data": "{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"leader_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"project_position\":1,\"group_id\":null,\"turn_count\":0,\"id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"was_interrupted\":false,\"current_turn_id\":null,\"root\":\"/private/tmp/tuidiff-keys-ask/project\",\"status\":\"idle\",\"is_awaiting_input\":true,\"archived_at\":null,\"title\":\"Scratch pad\",\"awaiting_input_count\":1,\"project_id\":\"d6e5bc3f-9d84-4691-b5a8-18b5e865c4ac\",\"server_time_ms\":1796573013794,\"created_at\":1796573001994,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":0,\"live\":false,\"was_failed\":false,\"resume\":{\"cursor\":1,\"root\":\"/private/tmp/tuidiff-keys-ask/project\",\"queued_turns\":[],\"running_client_id\":null,\"queue_paused\":null},\"goal\":null,\"attach\":{\"epoch\":\"22f2de21-cbb8-47e9-baba-5d210bd97fe4\",\"cursor\":1},\"queued_turns\":[],\"queue_paused\":null,\"transcript\":{\"turns\":[],\"total\":0,\"offset\":0,\"has_more\":false},\"live_views\":{\"views\":[]},\"input_views\":{\"requests\":[{\"is_cancellable\":true,\"origin\":{\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"title\":\"Scratch pad\"},\"id\":\"require-report\",\"submit_label\":\"Submit\",\"nodes\":[{\"id\":\"subject\",\"name\":\"subject\",\"type\":\"plaintext\",\"label\":\"Subject\",\"is_required\":true},{\"id\":\"notes\",\"name\":\"notes\",\"type\":\"multiline\",\"label\":\"Notes\",\"is_required\":false}],\"cancel_label\":\"Cancel\",\"title\":\"Prepare report\",\"created_at\":1796573002324,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"timeout_ms\":300000}]},\"model_settings\":{\"model\":null,\"default\":null},\"slashes\":{\"commands\":[{\"name\":\"/reload\",\"doc\":\"Reload configuration and context, and the extensions that changed; --all loads every extension again.\"}]},\"keybindings\":{\"keybindings\":[]}}"
       }
     },
     {
@@ -448,11 +464,15 @@
     {
       "request": {
         "method": "GET",
-        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/slashes",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51",
         "query": [
           [
             "channel",
             "tui"
+          ],
+          [
+            "include",
+            "slashes"
           ]
         ]
       },
@@ -465,14 +485,14 @@
           ]
         ],
         "type": "http",
-        "data": "{\"commands\":[{\"name\":\"\\/reload\",\"doc\":\"Reload configuration and context, and the extensions that changed; --all loads every extension again.\"}]}"
+        "data": "{\"slashes\":{\"commands\":[{\"name\":\"/reload\",\"doc\":\"Reload configuration and context, and the extensions that changed; --all loads every extension again.\"}]}}"
       }
     },
     {
       "request": {
         "method": "POST",
         "path": "/v1/attach/fixture-stream-4",
-        "body": "{\"attach\":[{\"attach_id\":1,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\"}],\"detach\":[]}"
+        "body": "{\"attach\":[{\"attach_id\":1,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"after\":1,\"epoch\":\"22f2de21-cbb8-47e9-baba-5d210bd97fe4\"}],\"detach\":[]}"
       },
       "trigger": 1,
       "response": {
@@ -490,7 +510,13 @@
     {
       "request": {
         "method": "GET",
-        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/keybindings"
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51",
+        "query": [
+          [
+            "include",
+            "keybindings"
+          ]
+        ]
       },
       "response": {
         "status": 200,
@@ -501,7 +527,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"keybindings\":[]}"
+        "data": "{\"keybindings\":{\"keybindings\":[]}}"
       }
     },
     {
@@ -530,32 +556,11 @@
     {
       "request": {
         "method": "GET",
-        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/model"
-      },
-      "response": {
-        "status": 200,
-        "headers": [
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "type": "http",
-        "data": "{\"model\":null,\"default\":null}"
-      }
-    },
-    {
-      "request": {
-        "method": "GET",
-        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/live",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51",
         "query": [
           [
-            "placement",
-            "attachment"
-          ],
-          [
-            "summary",
-            "true"
+            "include",
+            "model"
           ]
         ]
       },
@@ -568,24 +573,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"views\":[]}"
-      }
-    },
-    {
-      "request": {
-        "method": "GET",
-        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/input"
-      },
-      "response": {
-        "status": 200,
-        "headers": [
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "type": "http",
-        "data": "{\"requests\":[{\"is_cancellable\":true,\"origin\":{\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"title\":\"Scratch pad\"},\"id\":\"require-report\",\"submit_label\":\"Submit\",\"nodes\":[{\"id\":\"subject\",\"name\":\"subject\",\"type\":\"plaintext\",\"label\":\"Subject\",\"is_required\":true},{\"id\":\"notes\",\"name\":\"notes\",\"type\":\"multiline\",\"label\":\"Notes\",\"is_required\":false}],\"cancel_label\":\"Cancel\",\"title\":\"Prepare report\",\"created_at\":1796573002324,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"timeout_ms\":300000}]}"
+        "data": "{\"model_settings\":{\"model\":null,\"default\":null}}"
       }
     },
     {
@@ -618,31 +606,12 @@
     {
       "request": {
         "method": "GET",
-        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/live",
+        "path": "/v1/settings",
         "query": [
           [
-            "summary",
-            "true"
-          ]
-        ]
-      },
-      "response": {
-        "status": 200,
-        "headers": [
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "type": "http",
-        "data": "{\"views\":[]}"
-      }
-    },
-    {
-      "request": {
-        "method": "GET",
-        "path": "/v1/settings/subagents",
-        "query": [
+            "ids",
+            "subagents"
+          ],
           [
             "scope",
             "session"
@@ -662,7 +631,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"own_value\":null,\"is_override\":false,\"label\":\"Subagents\",\"parent\":\"council\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"subagents\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let an agent start helper agents. Off stops all of them.\",\"editor\":\"switch\"}"
+        "data": "{\"items\":{\"subagents\":{\"setting\":{\"own_value\":null,\"is_override\":false,\"label\":\"Subagents\",\"parent\":\"council\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"subagents\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let an agent start helper agents. Off stops all of them.\",\"editor\":\"switch\"}}}}"
       }
     },
     {
@@ -777,7 +746,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"released\":true,\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":24,\"min_client\":24,\"min_gateway\":24,\"version\":\"dev\",\"build\":null},\"sse_clients\":1,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":1,\"id\":\"413004620dc1da4f\",\"require_token\":false,\"pid\":58016,\"clients\":1,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":18467,\"db\":\"/fixture/vis.mdb\",\"client_registrations_total\":1}}"
+        "data": "{\"released\":true,\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":25,\"min_client\":25,\"min_gateway\":25,\"version\":\"dev\",\"build\":null},\"sse_clients\":1,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":1,\"id\":\"413004620dc1da4f\",\"require_token\":false,\"pid\":58016,\"clients\":1,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":18467,\"db\":\"/fixture/vis.mdb\",\"client_registrations_total\":1}}"
       }
     }
   ]

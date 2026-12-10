@@ -15,7 +15,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":24,\"min_client\":24,\"min_gateway\":24,\"version\":\"dev\",\"build\":\"4a21d371e1d3\"},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"secret_match\":false,\"id\":\"e6bc7e8d6a22b12a\",\"require_token\":false,\"pid\":1492,\"clients\":0,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"ok\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":17451,\"db\":\"\\/private\\/tmp\\/tuidiff-attach\\/target\\/attach-proof\\/engine.bC6V3W\\/vis.mdb\",\"client_registrations_total\":0}"
+        "data": "{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":25,\"min_client\":25,\"min_gateway\":25,\"version\":\"dev\",\"build\":\"4a21d371e1d3\"},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"secret_match\":false,\"id\":\"e6bc7e8d6a22b12a\",\"require_token\":false,\"pid\":1492,\"clients\":0,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"ok\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":17451,\"db\":\"\\/private\\/tmp\\/tuidiff-attach\\/target\\/attach-proof\\/engine.bC6V3W\\/vis.mdb\",\"client_registrations_total\":0}"
       }
     },
     {
@@ -33,7 +33,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"client_id\":\"7f9fa1db-6952-4c3b-9a63-ccffa0461e3a\",\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":24,\"min_client\":24,\"min_gateway\":24,\"version\":\"dev\",\"build\":\"4a21d371e1d3\"},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"id\":\"e6bc7e8d6a22b12a\",\"require_token\":false,\"pid\":1492,\"clients\":1,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":1,\"client_leases_reaped_total\":0,\"port\":17451,\"db\":\"\\/private\\/tmp\\/tuidiff-attach\\/target\\/attach-proof\\/engine.bC6V3W\\/vis.mdb\",\"client_registrations_total\":1},\"extensions\":{\"stage\":\"idle\",\"packages\":[]}}"
+        "data": "{\"client_id\":\"7f9fa1db-6952-4c3b-9a63-ccffa0461e3a\",\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":25,\"min_client\":25,\"min_gateway\":25,\"version\":\"dev\",\"build\":\"4a21d371e1d3\"},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"id\":\"e6bc7e8d6a22b12a\",\"require_token\":false,\"pid\":1492,\"clients\":1,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":1,\"client_leases_reaped_total\":0,\"port\":17451,\"db\":\"\\/private\\/tmp\\/tuidiff-attach\\/target\\/attach-proof\\/engine.bC6V3W\\/vis.mdb\",\"client_registrations_total\":1},\"extensions\":{\"stage\":\"idle\",\"packages\":[]}}"
       }
     },
     {
@@ -294,8 +294,24 @@
         "path": "/v1/sessions",
         "query": [
           [
+            "attachments",
+            "descriptors"
+          ],
+          [
+            "channel",
+            "tui"
+          ],
+          [
             "include",
-            "resume"
+            "resume,queued,transcript,live_views,input_views,model,slashes,keybindings"
+          ],
+          [
+            "limit",
+            "10"
+          ],
+          [
+            "summary",
+            "true"
           ]
         ],
         "body": "{\"channel\":\"tui\",\"idempotency_key\":\"tui:dd749cdc-f91f-42e8-b55d-32d8a473b74b\",\"root\":\"/private/tmp/tuidiff-slice/project\"}"
@@ -318,8 +334,24 @@
         "path": "/v1/sessions",
         "query": [
           [
+            "attachments",
+            "descriptors"
+          ],
+          [
+            "channel",
+            "tui"
+          ],
+          [
             "include",
-            "resume"
+            "resume,queued,transcript,live_views,input_views,model,slashes,keybindings"
+          ],
+          [
+            "limit",
+            "10"
+          ],
+          [
+            "summary",
+            "true"
           ]
         ],
         "body": "{\"channel\":\"tui\",\"idempotency_key\":\"tui:dd749cdc-f91f-42e8-b55d-32d8a473b74b\",\"root\":\"/private/tmp/tuidiff-slice/project\"}"
@@ -390,7 +422,13 @@
     {
       "request": {
         "method": "GET",
-        "path": "/v1/settings/agent_name"
+        "path": "/v1/settings",
+        "query": [
+          [
+            "ids",
+            "agent_name,simplified_thinking_modes"
+          ]
+        ]
       },
       "response": {
         "status": 200,
@@ -401,24 +439,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"own_value\":null,\"is_override\":false,\"label\":\"Agent name\",\"inherited_source\":\"default\",\"id\":\"agent_name\",\"applies\":\"next_turn\",\"value\":\"Vis\",\"max_length\":80,\"inherited_value\":\"Vis\",\"type\":\"string\",\"description\":\"Shared by all clients of this gateway. Overrides project names.\",\"editor\":\"text\"}"
-      }
-    },
-    {
-      "request": {
-        "method": "GET",
-        "path": "/v1/settings/simplified_thinking_modes"
-      },
-      "response": {
-        "status": 200,
-        "headers": [
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "type": "http",
-        "data": "{\"own_value\":null,\"is_override\":false,\"label\":\"Simplified thinking modes\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"simplified_thinking_modes\",\"applies\":\"next_turn\",\"scopes\":[\"global\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Offer quick, balanced and deep. Off offers every thinking level of the model.\",\"editor\":\"switch\"}"
+        "data": "{\"items\":{\"agent_name\":{\"setting\":{\"own_value\":null,\"is_override\":false,\"label\":\"Agent name\",\"inherited_source\":\"default\",\"id\":\"agent_name\",\"applies\":\"next_turn\",\"value\":\"Vis\",\"max_length\":80,\"inherited_value\":\"Vis\",\"type\":\"string\",\"description\":\"Shared by all clients of this gateway. Overrides project names.\",\"editor\":\"text\"}},\"simplified_thinking_modes\":{\"setting\":{\"own_value\":null,\"is_override\":false,\"label\":\"Simplified thinking modes\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"simplified_thinking_modes\",\"applies\":\"next_turn\",\"scopes\":[\"global\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Offer quick, balanced and deep. Off offers every thinking level of the model.\",\"editor\":\"switch\"}}}}"
       }
     },
     {
@@ -458,7 +479,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"released\":true,\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":24,\"min_client\":24,\"min_gateway\":24,\"version\":\"dev\",\"build\":\"4a21d371e1d3\"},\"sse_clients\":1,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":1,\"id\":\"e6bc7e8d6a22b12a\",\"require_token\":false,\"pid\":1492,\"clients\":1,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":17451,\"db\":\"\\/private\\/tmp\\/tuidiff-attach\\/target\\/attach-proof\\/engine.bC6V3W\\/vis.mdb\",\"client_registrations_total\":1}}"
+        "data": "{\"released\":true,\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":25,\"min_client\":25,\"min_gateway\":25,\"version\":\"dev\",\"build\":\"4a21d371e1d3\"},\"sse_clients\":1,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":1,\"id\":\"e6bc7e8d6a22b12a\",\"require_token\":false,\"pid\":1492,\"clients\":1,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":17451,\"db\":\"\\/private\\/tmp\\/tuidiff-attach\\/target\\/attach-proof\\/engine.bC6V3W\\/vis.mdb\",\"client_registrations_total\":1}}"
       }
     }
   ]

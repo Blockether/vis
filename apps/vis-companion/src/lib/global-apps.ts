@@ -97,52 +97,54 @@ export function globalAppStateWord(view: Pick<LiveView, 'is_closed' | 'is_archiv
 export function useGlobalApps(client: GatewayClient | null, hub: SessionSubscriptionHub | null): LiveView[] {
   const [apps, setAppsState] = useState<LiveView[]>([]);
   const held = useRef<LiveView[]>([]);
-  const [generation, setGeneration] = useState(0);
   const setApps = useCallback((next: LiveView[]) => {
     held.current = next;
     setAppsState(next);
   }, []);
-  const reread = useCallback(() => setGeneration((one) => one + 1), []);
 
   useEffect(() => {
     if (!client) return;
-    const controller = new AbortController();
-    const before = new Set(held.current.map((one) => one.id));
-    client
-      .globalApps(controller.signal)
-      .then((views) => {
-        if (controller.signal.aborted) return;
-        // Keep apps that opened and patches that arrived during this read.
+    let controller: AbortController | undefined;
+    let fallback: number | undefined;
+    const read = () => {
+      window.clearTimeout(fallback);
+      controller?.abort();
+      const { signal } = (controller = new AbortController());
+      const before = new Set(held.current.map((one) => one.id));
+      void client.globalApps(signal).then((views) => {
+        if (signal.aborted) return;
+        // Keep apps opened and patched during the read.
         const now = new Map(held.current.map((one) => [one.id, one]));
-        const next = views.map((read) => {
-          const newer = newerAppView(now.get(read.id) ?? null, read);
-          now.delete(read.id);
+        const next = views.map((view) => {
+          const newer = newerAppView(now.get(view.id) ?? null, view);
+          now.delete(view.id);
           return newer;
         });
         setApps([...next, ...[...now.values()].filter((one) => !before.has(one.id))]);
-      })
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted) console.warn('global apps: list failed', error);
+      }).catch((error: unknown) => {
+        if (!signal.aborted) console.warn('global apps: list failed', error);
       });
-    return () => controller.abort();
-  }, [client, generation, setApps]);
+    };
 
-  useEffect(() => {
-    if (!client) return;
-    return onSettingChange(client.base, (updated) => {
-      if (isAppSurfaceSetting(updated.id)) reread();
-    });
-  }, [client, reread]);
-
-  useEffect(() => {
-    if (!hub) return;
-    const offEvents = hub.subscribeFleet((event) => {
+    // Let the first ready frame do the initial read. Fall back to HTTP if
+    // the stream is slow or unavailable; a later ready still closes that gap.
+    if (hub) fallback = window.setTimeout(read, 350);
+    else read();
+    const offEvents = hub?.subscribeFleet((event) => {
       const folded = foldGlobalApps(held.current, event);
       if (folded.apps !== held.current) setApps(folded.apps);
-      if (folded.isReread) reread();
+      if (folded.isReread) read();
     });
-    return offEvents;
-  }, [hub, setApps, reread]);
+    const offSettings = onSettingChange(client.base, (updated) => {
+      if (isAppSurfaceSetting(updated.id)) read();
+    });
+    return () => {
+      window.clearTimeout(fallback);
+      controller?.abort();
+      offEvents?.();
+      offSettings();
+    };
+  }, [client, hub, setApps]);
 
   return client ? apps : [];
 }

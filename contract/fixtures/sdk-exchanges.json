@@ -87,20 +87,20 @@
             "json": {
               "owner_turn_wait": true,
               "protocol": {
-                "protocol": 23,
-                "min_client": 23,
+                "protocol": 25,
+                "min_client": 25,
                 "build": "ac792eeed7b7",
                 "version": "dev",
-                "min_gateway": 22
+                "min_gateway": 25
               },
               "compatibility": {
-                "gateway_min_client": 23,
+                "gateway_min_client": 25,
                 "client_name": "client",
                 "is_compatible": false,
                 "upgrade": "client",
                 "client_version": null,
                 "gateway_version": "dev",
-                "gateway_protocol": 23,
+                "gateway_protocol": 25,
                 "client_protocol": null,
                 "reason": "unknown",
                 "behind": null,
@@ -678,10 +678,10 @@
         }
       }
     ],
-    "GET /v1/sessions/:sid/keybindings": [
+    "GET /v1/sessions/:sid": [
       {
         "request": {
-          "path": "/v1/sessions/e90ac360-aa8d-4304-ae55-00585da64a9f/keybindings",
+          "path": "/v1/sessions/e90ac360-aa8d-4304-ae55-00585da64a9f?include=keybindings",
           "headers": {
             "x-vis-client-id": "fixture",
             "x-vis-min-gateway-protocol": "22",
@@ -695,7 +695,50 @@
           },
           "body": {
             "json": {
-              "keybindings": []
+              "origin": null,
+              "agent": {
+                "role": "leader",
+                "session_id": "e90ac360-aa8d-4304-ae55-00585da64a9f",
+                "leader_id": "e90ac360-aa8d-4304-ae55-00585da64a9f",
+                "interactive": true,
+                "routing_locked": false
+              },
+              "model": "",
+              "project_name": "Sample project",
+              "project_position": 1,
+              "group_id": null,
+              "turn_count": 0,
+              "id": "e90ac360-aa8d-4304-ae55-00585da64a9f",
+              "was_interrupted": false,
+              "current_turn_id": null,
+              "root": "/private/tmp/tuidiff-slice/project",
+              "status": "idle",
+              "is_awaiting_input": false,
+              "archived_at": null,
+              "title": "Scratch pad",
+              "awaiting_input_count": 0,
+              "project_id": "0faed348-2021-4670-90de-866e3b3040b6",
+              "server_time_ms": 1796534386309,
+              "created_at": 1796534322343,
+              "agent_name": "Vis",
+              "favorite_rank": null,
+              "channel": "tui",
+              "runtime_id": "python",
+              "team": {
+                "active": 0,
+                "total": 0
+              },
+              "answer_count": 0,
+              "live": false,
+              "was_failed": false,
+              "goal": null,
+              "attach": {
+                "epoch": "d041d42a-e5ca-4776-83bb-3e242dc07800",
+                "cursor": 0
+              },
+              "keybindings": {
+                "keybindings": []
+              }
             }
           }
         }

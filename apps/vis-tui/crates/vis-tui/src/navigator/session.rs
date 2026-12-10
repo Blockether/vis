@@ -1,7 +1,7 @@
 //! Scoped session and group writes for the navigator.
 
 use crate::cli::Launch;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::atomic::{AtomicU64, Ordering};
 use vis_tui_wire::{
     Client, Error,
@@ -41,7 +41,10 @@ pub struct Create {
 
 impl Create {
     fn request(&self, key: String) -> SessionCreateRequest {
-        create_request(&self.launch, self.root.clone(), self.group.clone(), key)
+        SessionCreateRequest {
+            project_id: self.project.clone(),
+            ..create_request(&self.launch, self.root.clone(), self.group.clone(), key)
+        }
     }
 
     pub async fn run(self, client: &Client) -> Result<Value, Error> {
@@ -53,22 +56,7 @@ impl Create {
             NEXT.fetch_add(1, Ordering::Relaxed)
         );
         let body = self.request(key);
-        let mut created = client.create_session_resuming(&body).await?;
-        let id = created["id"].as_str().ok_or(Error::Decode)?.to_owned();
-        if self.group.is_none()
-            && let Some(project) = &self.project
-        {
-            client
-                .navigator_mutation(&Mutation::EditSession {
-                    id,
-                    edit: json!({"project_id": project}),
-                })
-                .await?;
-        }
-        if created["project_id"].is_null() {
-            created["project_id"] = json!(self.project);
-        }
-        Ok(created)
+        client.create_session_resuming(&body).await
     }
 }
 
@@ -166,6 +154,7 @@ pub async fn create_and_move(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn scoped_create_preserves_launch_options_and_group() {
@@ -184,7 +173,7 @@ mod tests {
             serde_json::to_value(create.request("key".into())).unwrap(),
             json!({
                 "channel": "tui", "idempotency_key": "key", "runtime_id": "babashka",
-                "sources": [], "tools": ["time"], "root": "/tmp/project", "group_id": "group"
+                "sources": [], "tools": ["time"], "root": "/tmp/project", "group_id": "group", "project_id": "project"
             })
         );
     }

@@ -144,46 +144,8 @@ describe('settings panels across a cold start', () => {
   });
 });
 
-// The panel a reader opens has already answered, whichever machine it is: the
-// sweep is fleet-wide, and TTL-stamped so a wake costs nothing.
-describe("warming a machine's settings panels", () => {
-  it('asks each question once, and asks nothing at all on the next sweep', async () => {
-    const asked: string[] = [];
-    const answer = vi.fn((url: string) => {
-      asked.push(new URL(url, conn.url).pathname);
-      return Promise.resolve(json({ servers, providers, devices: [], groups: [] }));
-    });
-    vi.stubGlobal('fetch', answer);
-    const mod = await import('./gateway');
-    const client = new mod.GatewayClient(conn);
-
-    client.prefetchPanels();
-    await vi.waitFor(() => expect(asked).toHaveLength(6));
-    expect(new Set(asked)).toEqual(
-      new Set([
-        '/v1/settings',
-        '/v1/capabilities',
-        '/v1/mcp/servers',
-        '/v1/devices',
-        '/v1/automations',
-        '/v1/router',
-      ]),
-    );
-
-    // Wake, a re-render, another machine added: the sweep runs again and the
-    // fleet is charged nothing for it.
-    client.prefetchPanels();
-    new mod.GatewayClient(conn).prefetchPanels();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(asked).toHaveLength(6);
-  });
-});
-
-// Audit of Companion polls: the sweep ran a full `/v1/router` read for every paired
-// machine every 5 minutes, which is a live upstream auth and limits call per
-// provider, also with Settings never opened. Only the accounts panel asks live.
-describe('warming the provider fleet', () => {
-  it('sweeps with probe=changed and asks live once when the panel opens', async () => {
+describe('reading the provider fleet on demand', () => {
+  it('reuses the live answer after the panel opens', async () => {
     const asked: string[] = [];
     vi.stubGlobal(
       'fetch',
@@ -196,19 +158,12 @@ describe('warming the provider fleet', () => {
     const client = new mod.GatewayClient(conn);
     const routerReads = () => asked.filter((url) => new URL(url).pathname === '/v1/router');
 
-    client.prefetchRouter();
-    await vi.waitFor(() => expect(routerReads()).toHaveLength(1));
-    expect(new URL(routerReads()[0]!).searchParams.get('probe')).toBe('changed');
-
-    // A screen that only paints the fleet takes the warmed rows.
+    expect(routerReads()).toHaveLength(0);
+    await client.router(undefined, { live: true });
+    await client.router(undefined, { live: true });
     await client.router();
     expect(routerReads()).toHaveLength(1);
-
-    // The accounts panel needs a live verdict, once per TTL.
-    await client.router(undefined, { live: true });
-    await client.router(undefined, { live: true });
-    expect(routerReads()).toHaveLength(2);
-    expect(new URL(routerReads()[1]!).searchParams.get('probe')).toBeNull();
+    expect(new URL(routerReads()[0]!).searchParams.get('probe')).toBeNull();
   });
 });
 

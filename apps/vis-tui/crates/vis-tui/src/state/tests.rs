@@ -2670,3 +2670,87 @@ fn an_opened_session_reads_version_control_after_it_opens() {
     reply(&mut app, SessionRequest::Vc, Ok(cold), 3);
     assert_eq!(session(&app).vc["branch"], "main");
 }
+
+#[test]
+fn a_cold_attach_reads_each_catalog_once_until_invalidated() {
+    let mut app = App::new(None);
+    let reads = |update: Update| {
+        update
+            .effects
+            .into_iter()
+            .filter(|effect| {
+                matches!(
+                    effect,
+                    Effect::Session {
+                        request: SessionRequest::RefreshModel { .. }
+                            | SessionRequest::Slashes { .. }
+                            | SessionRequest::Keybindings { .. },
+                        ..
+                    }
+                )
+            })
+            .count()
+    };
+    assert_eq!(reads(app.reduce(Message::Opened(row("s")))), 3);
+    for (stream, epoch, reset, expected) in [
+        (1, "old", true, 0),  // first cold attach
+        (1, "old", true, 0),  // reset on the same stream
+        (2, "old", false, 0), // warm reconnect
+        (3, "old", true, 0),  // cold reset bundles the catalogs
+        (4, "new", true, 0),  // new epoch
+    ] {
+        let frame = json!({"reset":reset,"epoch":epoch,"seq":0});
+        assert_eq!(reads(snapshot(&mut app, stream, frame)), expected);
+    }
+    let reload = Message::fleet(
+        json!({"type":"extensions.reloaded","reload_id":"reload"}),
+        101,
+    )
+    .unwrap();
+    assert_eq!(reads(app.reduce(reload)), 3);
+    let replay = push(
+        &mut app,
+        json!({"type":"extensions.reloaded","reload_id":"reload","seq":1}),
+        102,
+    );
+    assert_eq!(reads(replay), 0);
+}
+
+#[test]
+fn bundled_open_uses_the_snapshot_and_requests_no_cold_reads() {
+    let mut app = App::new(None);
+    let opened = app.reduce(Message::OpenedAt {
+        session: row("s"),
+        data: json!({
+            "attach":{"epoch":"e","cursor":7},
+            "queued_turns":[], "queue_paused":true,
+            "transcript":{"turns":[{"turn_id":"t", "request":"/saved", "status":"completed"}]},
+            "live_views":{"views":[]}, "input_views":{"requests":[]},
+            "model_settings":{"model":null,"default":null},
+            "slashes":{"commands":[{"name":"saved","is_saveable":true}]},
+            "keybindings":{"keybindings":[{"key":"test"}]}
+        }),
+    });
+    assert!(opened.effects.iter().all(|effect| !matches!(
+        effect,
+        Effect::Session {
+            request: SessionRequest::Repair(_)
+                | SessionRequest::RefreshModel { .. }
+                | SessionRequest::Slashes { .. }
+                | SessionRequest::Keybindings { .. },
+            ..
+        }
+    )));
+    assert_eq!(session(&app).cursor, 7);
+    assert_eq!(session(&app).history.entries(), &["/saved"]);
+    assert_eq!(session(&app).queue.paused, Some(json!(true)));
+    assert_eq!(session(&app).keybindings, vec![json!({"key":"test"})]);
+    let warm = snapshot(&mut app, 1, json!({"epoch":"e","reset":false,"seq":8}));
+    assert!(!warm.effects.iter().any(|e| matches!(
+        e,
+        Effect::Session {
+            request: SessionRequest::Repair(_),
+            ..
+        }
+    )));
+}

@@ -852,6 +852,7 @@ impl App {
                 .map(|id| Watch {
                     session: id.clone(),
                     token: self.models[id].epoch,
+                    floor: self.models[id].replay_floor.clone(),
                 })
                 .collect(),
         ));
@@ -918,6 +919,12 @@ impl App {
     }
 
     fn gateway(&mut self, event: Event, now_ms: u64, out: &mut Update) {
+        if event.session_id.is_empty() {
+            if let EventAction::Reload(id) = event.action {
+                self.reload_extensions(id, out);
+            }
+            return;
+        }
         if !self.tabs.contains(&event.session_id) {
             return;
         }
@@ -940,23 +947,25 @@ impl App {
             }
             EventAction::Deleted => self.close(&event.session_id, true, out),
             EventAction::Notice(notice) => out.repaint |= self.push_notice(notice),
-            EventAction::Reload(id) => {
-                if let Some(id) = id {
-                    if self.reload_seen.contains(&id) {
-                        return;
-                    }
-                    if self.reload_seen.len() == 16 {
-                        self.reload_seen.pop_front();
-                    }
-                    self.reload_seen.push_back(id);
-                }
-                for id in &self.tabs {
-                    if let Some(model) = self.models.get_mut(id) {
-                        model.refresh_extensions(out);
-                    }
-                }
-            }
+            EventAction::Reload(id) => self.reload_extensions(id, out),
             action => model.event(action, event.seq, now_ms, out),
+        }
+    }
+
+    fn reload_extensions(&mut self, id: Option<String>, out: &mut Update) {
+        if let Some(id) = id {
+            if self.reload_seen.contains(&id) {
+                return;
+            }
+            if self.reload_seen.len() == 16 {
+                self.reload_seen.pop_front();
+            }
+            self.reload_seen.push_back(id);
+        }
+        for id in &self.tabs {
+            if let Some(model) = self.models.get_mut(id) {
+                model.refresh_extensions(out);
+            }
         }
     }
 }

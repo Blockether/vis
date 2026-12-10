@@ -9,7 +9,7 @@ import type { SseEvent } from '../lib/types';
 import { HumanInputPrompt } from './HumanInputPrompt';
 
 const leader = 'council-leader';
-const inputPath = `/v1/sessions/${leader}/views/input`;
+const sessionPath = `/v1/sessions/${leader}`;
 
 function question(n: number) {
   return {
@@ -53,11 +53,13 @@ function harness() {
   const reads: ReturnType<typeof deferredResponse>[] = [];
   const posts: { path: string; body: unknown; reply: ReturnType<typeof deferredResponse> }[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
-    const path = new URL(url).pathname;
+    const { pathname: path, searchParams } = new URL(url);
     const reply = deferredResponse();
-    if (init.method === 'GET' && path === inputPath) reads.push(reply);
-    else if (init.method === 'GET' && path.endsWith('/views/input')) return Response.json({ requests: [] });
-    else if (init.method === 'POST') posts.push({ path, body: JSON.parse(String(init.body)), reply });
+    if (init.method === 'GET' && searchParams.get('include') === 'live_views,input_views') {
+      const projections = (input_views: unknown) => ({ live_views: { views: [] }, input_views });
+      if (path !== sessionPath) return Response.json(projections({ requests: [] }));
+      reads.push({ ...reply, resolve: (value) => reply.resolve(projections(value)) });
+    } else if (init.method === 'POST') posts.push({ path, body: JSON.parse(String(init.body)), reply });
     else return new Response(null, { status: 404 });
     return reply.promise;
   }));

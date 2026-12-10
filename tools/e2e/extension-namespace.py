@@ -107,7 +107,7 @@ def check(host, args, session_root, tool):
     tid = host.send(turns, {"request": REQUEST}, timeout=60)["turn_id"]
     end = host.await_value(f"{turns}/{tid}", lambda v: v["status"] in {"completed", "failed", "cancelled"},
                            timeout=120)
-    trace = host.send(f"{turns}/{tid}/trace")
+    trace = host.send(f"{turns}/{tid}?include=trace")["trace"]
     assert end["status"] == "completed", (end, trace)
     stdout = trace["iterations"][0]["forms"][0].get("stdout", "")
     line = next((row for row in stdout.splitlines() if row.startswith("NAMESPACE ")), None)

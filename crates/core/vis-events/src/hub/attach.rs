@@ -433,6 +433,15 @@ impl AttachGeneration {
 }
 
 impl Hub {
+    /// Return the epoch shared by attach streams and HTTP snapshots.
+    pub fn snapshot_epoch(&self, fresh: Rc<str>) -> Rc<str> {
+        self.state
+            .borrow_mut()
+            .attach_epoch
+            .get_or_insert(fresh)
+            .clone()
+    }
+
     /// Open with an opaque secret supplied by the host. A collision never replaces a stream.
     pub fn open_attach(
         &self,

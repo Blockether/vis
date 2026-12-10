@@ -76,6 +76,7 @@ fn serve(steps: Vec<Step>) -> (Target, thread::JoinHandle<()>) {
                 .recv_timeout(Duration::from_secs(8))
                 .expect("HTTP request")
                 .expect("no request before timeout");
+            assert_eq!(request.http_version(), &tiny_http::HTTPVersion(1, 1));
             assert_eq!(request.method(), &step.method);
             assert_eq!(request.url(), step.path);
             let header = |name| {
@@ -126,13 +127,13 @@ async fn asr_streams_a_wave_upload_reads_an_elided_job_and_forgets_it() {
     );
     upload.request = Some(("audio/wav", WAV.into()));
     upload.status = 202;
-    let path = "/v1/sessions/one%2Ftwo/voice/jobs/a%20b";
+    let path = "/v1/voice/jobs/a%20b";
     let (target, server) = serve(vec![
         model(Method::Post, "/v1/voice/model?engine=e%26x", "loading"),
         model(Method::Get, "/v1/voice/model?engine=e%26x", "ready"),
         upload,
         Step::sse(
-            "/v1/sessions/one%2Ftwo/voice/jobs/a%20b/events",
+            "/v1/voice/jobs/a%20b/events",
             r#"event: voice.job
 data: {"id":"a b","is_done":false,"phase":"transcribing","progress":70}
 
@@ -185,20 +186,16 @@ async fn synthesis_downloads_job_audio_and_accepts_immediate_audio() {
         model(Method::Post, speech_model, "ready"),
         job,
         Step::sse(
-            "/v1/sessions/speech-test/speech/jobs/j1/events",
+            "/v1/speech/jobs/j1/events",
             r#"event: speech.job
 data: {"id":"j1","is_done":true}
 
 "#,
         ),
-        Step::bytes(
-            Method::Get,
-            "/v1/sessions/speech-test/speech/jobs/j1/audio",
-            WAV,
-        ),
+        Step::bytes(Method::Get, "/v1/speech/jobs/j1/audio", WAV),
         Step::json(
             Method::Delete,
-            "/v1/sessions/speech-test/speech/jobs/j1",
+            "/v1/speech/jobs/j1",
             json!({"forgotten":true}),
         ),
         model(Method::Post, speech_model, "ready"),
@@ -235,14 +232,14 @@ async fn a_failed_job_with_no_audio_still_gets_deleted() {
             )
         },
         Step::sse(
-            "/v1/sessions/sid/speech/jobs/j1/events",
+            "/v1/speech/jobs/j1/events",
             r#"data: {"id":"j1","is_done":true,"error":"gateway unavailable"}
 
 "#,
         ),
         Step::json(
             Method::Delete,
-            "/v1/sessions/sid/speech/jobs/j1",
+            "/v1/speech/jobs/j1",
             json!({"forgotten":true}),
         ),
     ]);

@@ -5,12 +5,25 @@ use crate::{
     client::{READ_WAIT, encoded},
     model::{ACTIVITY_PAGE_ROWS, Session, SessionList},
 };
-use reqwest::{Method, StatusCode};
+use reqwest::{Method, RequestBuilder, StatusCode};
 use serde_json::{Value, json};
 use std::time::Duration;
 
 /// Number of retained log matches per search page.
 pub const VIEW_LOG_SEARCH_PAGE_SIZE: usize = 200;
+
+pub(crate) fn session_snapshot_query(req: RequestBuilder) -> RequestBuilder {
+    req.query(&[
+        (
+            "include",
+            "resume,queued,transcript,live_views,input_views,model,slashes,keybindings",
+        ),
+        ("channel", "tui"),
+        ("limit", "10"),
+        ("attachments", "descriptors"),
+        ("summary", "true"),
+    ])
+}
 
 pub(crate) fn path(session: &str, suffix: &str) -> String {
     format!("/v1/sessions/{}{suffix}", encoded(session))
@@ -71,12 +84,16 @@ impl Client {
     pub async fn session_keybindings(&self, sid: &str) -> Result<Vec<Value>, Error> {
         let result: Result<Value, Error> = self
             .json(
-                self.request(Method::GET, &path(sid, "/keybindings")),
+                self.request(Method::GET, &path(sid, ""))
+                    .query(&[("include", "keybindings")]),
                 READ_WAIT,
             )
             .await;
         match result {
-            Ok(data) => data["keybindings"].as_array().cloned().ok_or(Error::Decode),
+            Ok(data) => data["keybindings"]["keybindings"]
+                .as_array()
+                .cloned()
+                .ok_or(Error::Decode),
             Err(Error::Status {
                 status: StatusCode::NOT_FOUND,
                 ..
@@ -289,15 +306,14 @@ impl Client {
     }
 
     pub async fn session_detail(&self, id: &str) -> Result<(Session, Value), Error> {
-        let data: Value = self
-            .json(
-                self.request(Method::GET, &path(id, ""))
-                    .query(&[("include", "resume")]),
-                READ_WAIT,
-            )
-            .await?;
+        let data = self.session_snapshot(id).await?;
         let summary = serde_json::from_value(data.clone()).map_err(|_| Error::Decode)?;
         Ok((summary, data))
+    }
+
+    pub async fn session_snapshot(&self, id: &str) -> Result<Value, Error> {
+        let req = session_snapshot_query(self.request(Method::GET, &path(id, "")));
+        self.json(req, READ_WAIT).await
     }
 
     pub async fn resolve_saved_session_id(&self, id: &str) -> Result<Option<String>, Error> {
@@ -352,20 +368,6 @@ impl Client {
         self.json(req, READ_WAIT).await
     }
 
-    pub async fn state_views(&self, id: &str, input: bool) -> Result<Value, Error> {
-        let (suffix, field) = if input {
-            ("/views/input", "requests")
-        } else {
-            ("/views/live", "views")
-        };
-        let mut req = self.request(Method::GET, &path(id, suffix));
-        if !input {
-            req = req.query(&[("summary", true)]);
-        }
-        let data: Value = self.json(req, READ_WAIT).await?;
-        Ok(data[field].clone())
-    }
-
     pub async fn state_view(&self, id: &str, view: &str) -> Result<Value, Error> {
         self.json(
             self.request(
@@ -382,12 +384,16 @@ impl Client {
             .await
     }
 
+    pub async fn state_turn_with_trace(&self, id: &str, turn: &str) -> Result<Value, Error> {
+        let req = self
+            .request(Method::GET, &turn_path(id, turn))
+            .query(&[("include", "trace")]);
+        self.json(req, READ_WAIT).await
+    }
+
     pub async fn state_trace(&self, id: &str, turn: &str) -> Result<Value, Error> {
-        self.json(
-            self.request(Method::GET, &format!("{}/trace", turn_path(id, turn))),
-            READ_WAIT,
-        )
-        .await
+        let mut row = self.state_turn_with_trace(id, turn).await?;
+        Ok(row["trace"].take())
     }
 
     pub async fn state_submit(&self, id: &str, body: &Value) -> Result<Value, Error> {
@@ -469,15 +475,19 @@ impl Client {
     }
 
     pub async fn state_session_model(&self, id: &str) -> Result<Value, Error> {
-        self.json(self.request(Method::GET, &path(id, "/model")), READ_WAIT)
-            .await
+        let req = self
+            .request(Method::GET, &path(id, ""))
+            .query(&[("include", "model")]);
+        let mut row: Value = self.json(req, READ_WAIT).await?;
+        Ok(row["model_settings"].take())
     }
 
     pub async fn state_slashes(&self, id: &str) -> Result<Value, Error> {
         let req = self
-            .request(Method::GET, &path(id, "/slashes"))
-            .query(&[("channel", "tui")]);
-        self.json(req, READ_WAIT).await
+            .request(Method::GET, &path(id, ""))
+            .query(&[("include", "slashes"), ("channel", "tui")]);
+        let mut row: Value = self.json(req, READ_WAIT).await?;
+        Ok(row["slashes"].take())
     }
 
     pub async fn state_mark_session_read(&self, id: &str) -> Result<(), Error> {

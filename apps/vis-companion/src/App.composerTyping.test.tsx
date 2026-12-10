@@ -106,9 +106,9 @@ describe('typing in the composer', () => {
     const { view, composer } = await openFirstSession();
     await type(composer, 'keep these words');
     const refreshes = () =>
-      view.requests.filter((request) => new URL(request).pathname.endsWith('/slashes')).length;
+      view.requests.filter((request) => new URL(request).searchParams.get('include') === 'slashes').length;
     const before = refreshes();
-    expect(before).toBeGreaterThan(0);
+    expect(before).toBe(0);
 
     // These signals are spaced beyond wake coalescing, as in the phone diagnostics.
     // The app never left the foreground, so focus must not reload the transcript.

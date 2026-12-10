@@ -455,7 +455,7 @@
     "clippy::as_conversions": {
       "vis-codec": 27,
       "vis-config": 3,
-      "vis-core": 97,
+      "vis-core": 96,
       "vis-engine": 59,
       "vis-events": 11,
       "vis-gateway": 130,
@@ -518,7 +518,7 @@
     },
     "clippy::cast_sign_loss": {
       "vis-codec": 4,
-      "vis-core": 22,
+      "vis-core": 21,
       "vis-engine": 8,
       "vis-events": 1,
       "vis-gateway": 12,
@@ -597,7 +597,7 @@
     },
     "clippy::indexing_slicing_keyed": {
       "vis-config": 35,
-      "vis-core": 687,
+      "vis-core": 684,
       "vis-engine": 83,
       "vis-events": 29,
       "vis-gateway": 489,
@@ -736,7 +736,7 @@
     "clippy::too_many_lines": {
       "vis-cli": 3,
       "vis-config": 2,
-      "vis-core": 75,
+      "vis-core": 74,
       "vis-engine": 13,
       "vis-events": 1,
       "vis-gateway": 104,

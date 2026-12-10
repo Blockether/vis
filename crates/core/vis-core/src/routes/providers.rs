@@ -31,7 +31,6 @@ pub(super) const ROUTES: super::Area = &[
     ),
     (Method::Get, "/v1/providers/:provider-id/limits", limits),
     (Method::Post, "/v1/providers/:provider-id/logout", logout),
-    (Method::Get, "/v1/providers/:provider-id/models", models),
     (
         Method::Post,
         "/v1/providers/:provider-id/reset-credits/consume",
@@ -60,7 +59,6 @@ route!(auth_poll, AuthPoll);
 route!(auth_cancel, AuthCancel);
 route!(limits, Limits);
 route!(logout, Logout);
-route!(models, Models);
 route!(reset, ResetCredits);
 route!(status, Status);
 route!(catalog, Catalog);
@@ -103,9 +101,6 @@ fn dispatch<'a>(
                 } else {
                     json!({"flow_id": flow})
                 }
-            }
-            ProviderOp::Models => {
-                json!({"show_all":req.query_str("show_all").is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))})
             }
             ProviderOp::ResetCredits => {
                 let body = req.body_json().await?;

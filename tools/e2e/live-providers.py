@@ -97,8 +97,8 @@ class Gateway:
             headers.update({
                 "x-vis-client": "vis-tui",
                 "x-vis-client-version": "0.9.2",
-                "x-vis-protocol": "24",
-                "x-vis-min-gateway-protocol": "24",
+                "x-vis-protocol": "25",
+                "x-vis-min-gateway-protocol": "25",
             })
         if lease is not None:
             headers["x-vis-client-id"] = lease
@@ -272,7 +272,7 @@ def check(host, project_dir, style, *, text_only=False, provider_id=None, rates=
         assert abs(total_cost - step_cost * iterations) < 1e-12, end
         assert end["cost"]["cache_read_cost"] == 0, end
         assert end["cost"]["cache_write_cost"] == 0, end
-        actual = host.send(path + "/trace")["iterations"]
+        actual = host.send(path + "?include=trace")["trace"]["iterations"]
         assert len(actual) == iterations, actual
         for step in actual:
             if provider_id is not None:
@@ -431,7 +431,7 @@ def tui(host, project_dir, launcher, explicit=False):
             else:
                 raise RuntimeError(f"The terminal did not show {visible!r}; {len(turns)} turns saved.")
             assert expected in json.dumps(turns[-1]["content"]), turns[-1]
-            trace = host.send(f"{path}/{turns[-1]['turn_id']}/trace")["iterations"]
+            trace = host.send(f"{path}/{turns[-1]['turn_id']}?include=trace")["trace"]["iterations"]
             assert len(trace) == steps, trace
     except BaseException:
         token = (host.home / "gateway.token").read_bytes().strip()
@@ -484,7 +484,7 @@ def restart(args, case, project_dir, port, resume):
         assert "The held request resumed." in json.dumps(past["content"]), past
         same = host.send(path + "/turns", held_request)
         assert same["turn_id"] == past["turn_id"] and same["status"] == "completed", same
-        steps = host.send(held_path + "/trace")["iterations"]
+        steps = host.send(held_path + "?include=trace")["trace"]["iterations"]
         assert len(steps) == 1, steps
         end = host.await_value(path + "/turns/" + later["turn_id"], lambda v: v["status"] == "completed")
         assert "The queued request ran." in json.dumps(end["content"]), end
@@ -520,8 +520,9 @@ def check_presets(args, ids):
                         "flow_id": flow["flow_id"], "api_key": "loopback-fixture",
                     })
                     assert result["status"] == "ok", result
-                models = host.send(api + "/models?show_all=true")
-                assert MODEL in models["models"], models
+                host.send(api + "/status")
+                models = host.send("/v1/models")["models"]
+                assert any(row["provider"] == pid and row["name"] == MODEL for row in models), models
                 selected = host.send("/v1/router", {"provider": pid, "model": MODEL}, method="PATCH")
                 assert (selected["default_provider"], selected["default_model"]) == (pid, MODEL), selected
                 check(host, project_dir, PRESETS[pid], text_only=args.text_only,
@@ -585,7 +586,9 @@ def live_setup(pid, env):
 
 def live_turns(host, project_dir, pid, model, prompts):
     api = f"/v1/providers/{pid}"
-    if model not in host.send(api + "/models?show_all=true")["models"]:
+    host.send(api + "/status")
+    models = host.send("/v1/models")["models"]
+    if not any(row["provider"] == pid and row["name"] == model for row in models):
         return "model not listed"
     selected = host.send("/v1/router", {"provider": pid, "model": model}, method="PATCH")
     if (selected["default_provider"], selected["default_model"]) != (pid, model):
@@ -600,7 +603,7 @@ def live_turns(host, project_dir, pid, model, prompts):
         turn = host.await_value(path, lambda v: v["status"] in {"completed", "failed", "cancelled", "suspended"}, timeout=180)
         if turn["status"] != "completed" or answer.casefold() not in json.dumps(turn["content"]).casefold():
             return f"{key} turn did not complete as expected"
-        steps = host.send(path + "/trace")["iterations"]
+        steps = host.send(path + "?include=trace")["trace"]["iterations"]
         if len(steps) < (2 if key == "tool" else 1) or any(row["provider"] != pid for row in steps):
             return f"{key} turn did not use the expected route and steps"
         if key == "tool" and not any(

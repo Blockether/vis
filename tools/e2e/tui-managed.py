@@ -294,7 +294,7 @@ def exercise(case, *, stress_registry=False):
             turn = case.await_value(terminal, base, lambda row: len(row["turns"]) == count
                                     and row["turns"][-1]["status"] == "completed")["turns"][-1]
             detail = case.gateway.send(f"{base}/{turn['turn_id']}")
-            iterations = case.gateway.send(f"{base}/{turn['turn_id']}/trace")["iterations"]
+            iterations = case.gateway.send(f"{base}/{turn['turn_id']}?include=trace")["trace"]["iterations"]
             assert answer in json.dumps(detail["content"]), (detail, iterations)
             assert len(iterations) == trace_count
             if prompt == TOOL:
@@ -325,7 +325,7 @@ def exercise(case, *, stress_registry=False):
     owner = case.gateway.send("/v1/clients", {"name": "dead-input-owner"})["client_id"]
     path = f"/v1/sessions/{sid}/views/input"
     request = case.gateway.send(path, {"title": "AbandonedFixture", "nodes": INPUT_NODES}, lease=owner)
-    assert case.gateway.send(path)["requests"][0]["id"] == request["request_id"]
+    assert case.gateway.send(f"/v1/sessions/{sid}?include=input_views")["input_views"]["requests"][0]["id"] == request["request_id"]
     case.kill(pid)
     until("SIGKILL closes its port", case.closed)
     assert case.registry() == pid, "SIGKILL must leave a stale registry entry"
@@ -334,7 +334,7 @@ def exercise(case, *, stress_registry=False):
         assert case.registry() == health["pid"]
         case.await_value(terminal, admin, lambda row: row["client_leases"] > 0)
         case.gateway.send("/v1/clients", {"name": "managed-tui-keepalive", "pid": os.getpid()})
-    assert case.gateway.send(path) == {"requests": []}
+    assert case.gateway.send(f"/v1/sessions/{sid}?include=input_views")["input_views"] == {"requests": []}
     assert case.gateway.send(f"/v1/sessions/{sid}")["awaiting_input_count"] == 0
     print("TUI: managed restart after SIGKILL passed; the dead owner has no pending form", flush=True)
     case.stop()
@@ -366,7 +366,7 @@ def check_input(case, sid, pid):
 
             result = until("the input owner receives the TUI answer", answer)
             assert result["is_submitted"] and result["values"] == {"name": "Robin"}, result
-            assert case.gateway.send(path) == {"requests": []}
+            assert case.gateway.send(f"/v1/sessions/{sid}?include=input_views")["input_views"] == {"requests": []}
             case.await_value(terminal, session_path, lambda row:
                              row["is_awaiting_input"] is False and row["awaiting_input_count"] == 0)
             assert sid not in [row["id"] for row in case.gateway.send("/v1/sessions")["awaiting"]]

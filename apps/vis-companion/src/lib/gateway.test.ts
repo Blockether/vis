@@ -1292,17 +1292,17 @@ describe('GatewayClient session slash palette', () => {
       .fn()
       .mockResolvedValue(
         new Response(
-          JSON.stringify({ commands: [{ name: '/impeccable init', doc: 'Initialize' }] }),
+          JSON.stringify({ slashes: { commands: [{ name: '/impeccable init', doc: 'Initialize' }] } }),
         ),
       );
     vi.stubGlobal('fetch', fetchMock);
     const { GatewayClient } = await import('./gateway');
     const client = new GatewayClient(conn);
 
-    await client.slashes('session-1');
-
-    expect(fetchMock).toHaveBeenCalledOnce();
-    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/v1/sessions/session-1/slashes');
+    expect(await client.slashes('session-1')).toEqual([{ name: '/impeccable init', doc: 'Initialize' }]);
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      `${conn.url}/v1/sessions/session-1?include=slashes&channel=web`, expect.anything(),
+    );
   });
 });
 
@@ -2142,9 +2142,9 @@ describe('GatewayClient speakText', () => {
       // The job's own stream pushes the end: no 400 ms reads of the job resource.
       expect(seen).toEqual([
         `POST ${base}`,
-        `GET ${base}/jobs/job-1/events`,
-        `GET ${base}/jobs/job-1/audio`,
-        `DELETE ${base}/jobs/job-1`,
+        'GET /v1/speech/jobs/job-1/events',
+        'GET /v1/speech/jobs/job-1/audio',
+        'DELETE /v1/speech/jobs/job-1',
       ]);
     },
   );
@@ -2179,10 +2179,10 @@ describe('GatewayClient speakText', () => {
     expect(audio.size).toBe(2);
     expect(seen).toEqual([
       'POST /v1/sessions/session-1/speech',
-      'GET /v1/sessions/session-1/speech/jobs/job-1/events',
-      'GET /v1/sessions/session-1/speech/jobs/job-1',
-      'GET /v1/sessions/session-1/speech/jobs/job-1/audio',
-      'DELETE /v1/sessions/session-1/speech/jobs/job-1',
+      'GET /v1/speech/jobs/job-1/events',
+      'GET /v1/speech/jobs/job-1',
+      'GET /v1/speech/jobs/job-1/audio',
+      'DELETE /v1/speech/jobs/job-1',
     ]);
   });
 
@@ -2692,13 +2692,20 @@ describe('mergeQueueBacklog', () => {
 it('reads the views and the apps of a session with one summary request', async () => {
   const app = { id: 'app-1', title: 'Review', placement: 'attachment', icon: 'review', seq: 4, created_at: 1, is_summary: true };
   const run = { id: 'run-1', title: 'CI', seq: 1, created_at: 2, nodes: [{ id: 'n', type: 'paragraph', text: 'Hi' }] };
-  const fetchMock = vi.fn(async (_input: string) => new Response(JSON.stringify({ views: [app, run] })));
+  const fetchMock = vi.fn(async (_input: string) => Response.json({ live_views: { views: [app, run] }, input_views: { requests: [] } }));
   vi.stubGlobal('fetch', fetchMock);
   const { GatewayClient } = await import('./gateway');
   const client = new GatewayClient(conn);
-  const views = await client.liveViews('s1');
-  expect(fetchMock).toHaveBeenCalledTimes(1);
-  expect(new URL(String(fetchMock.mock.calls[0]![0])).searchParams.get('summary')).toBe('true');
+  const aborted = new AbortController();
+  const exiting = client.inputViews('s1', aborted.signal);
+  const reading = Promise.all([client.liveViews('s1'), client.inputViews('s1')]);
+  aborted.abort();
+  await expect(exiting).rejects.toMatchObject({ name: 'AbortError' });
+  const [views, inputs] = await reading;
+  expect(inputs).toEqual([]);
+  expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+    `${conn.url}/v1/sessions/s1?include=live_views,input_views&summary=true`, expect.anything(),
+  );
   expect(views.map((view) => view.id)).toEqual(['app-1', 'run-1']);
   expect(views[0]).toEqual(expect.objectContaining({ id: 'app-1', nodes: [], is_summary: true }));
 });
@@ -2707,14 +2714,25 @@ it('reads the views and the apps of a session with one summary request', async (
 it('reads the trace of the turn that filed the record', async () => {
   const attachment = { index: 0, view_id: 'v1', attachment_id: 'record-1', iteration_id: 'step-1' };
   const trace = [{ id: 'step-1', position: 0, attachments: [attachment] }];
-  const fetchMock = vi.fn(async (_input: string) => Response.json({ iterations: trace }));
+  const fetchMock = vi.fn(async (_input: string) => Response.json({ trace: { iterations: trace } }));
   vi.stubGlobal('fetch', fetchMock);
   const { GatewayClient } = await import('./gateway');
   const client = new GatewayClient(conn);
   expect(await client.filedViewTrace('session-with-views', 'turn-with-record', new AbortController().signal)).toEqual(trace);
   expect(fetchMock).toHaveBeenCalledTimes(1);
-  expect(new URL(String(fetchMock.mock.calls[0]![0])).pathname)
-    .toBe('/v1/sessions/session-with-views/turns/turn-with-record/trace');
+  expect(String(fetchMock.mock.calls[0]![0]))
+    .toBe(`${conn.url}/v1/sessions/session-with-views/turns/turn-with-record?include=trace`);
+});
+
+it('keeps a missing turn as a 404 without a history fallback', async () => {
+  const fetchMock = vi.fn(async (_input: string) => new Response(null, { status: 404 }));
+  vi.stubGlobal('fetch', fetchMock);
+  const { GatewayClient } = await import('./gateway');
+  const client = new GatewayClient(conn);
+  await expect(client.turnTrace('s1', 'missing')).rejects.toMatchObject({ status: 404 });
+  expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+    `${conn.url}/v1/sessions/s1/turns/missing?include=trace`, expect.anything(),
+  );
 });
 
 
@@ -2722,4 +2740,20 @@ it('keeps shell tasks stopped when their subagent ended', async () => {
   const { taskFromWire } = await import('./gateway');
   const { default: task } = await import('../../../../contract/fixtures/task-owner-ended.json');
   expect(taskFromWire(task)).toMatchObject({ id: 't1', state: 'cancelled', cancel_reason: 'owner_ended' });
+});
+
+it('reads one setting through the batch route and keeps its row status', async () => {
+  const row = { id: 'simplified_thinking_modes', type: 'boolean', enabled: false };
+  const fetchMock = vi.fn(async (_input: string) => Response.json({ items: {
+    [row.id]: { setting: row }, missing: { status: 404, error: { message: 'Unknown setting' } },
+  } }));
+  vi.stubGlobal('fetch', fetchMock);
+  const { GatewayClient } = await import('./gateway');
+  const client = new GatewayClient(conn);
+  expect(await client.setting(row.id)).toEqual(row);
+  expect(client.cachedSetting(row.id)).toEqual(row);
+  expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+    `${conn.url}/v1/settings?scope=global&ids=${row.id}`, expect.anything(),
+  );
+  await expect(client.setting('missing')).rejects.toMatchObject({ status: 404, message: 'Unknown setting' });
 });

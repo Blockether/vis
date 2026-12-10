@@ -19,8 +19,8 @@ SUPPORT = runpy.run_path(str(Path(__file__).with_name("live-providers.py")))
 def headers(host):
     return {
         "Authorization": "Bearer " + (host.home / "gateway.token").read_text().strip(),
-        "X-Vis-Protocol": "24",
-        "X-Vis-Min-Gateway-Protocol": "24",
+        "X-Vis-Protocol": "25",
+        "X-Vis-Min-Gateway-Protocol": "25",
         "Content-Type": "application/json",
     }
 

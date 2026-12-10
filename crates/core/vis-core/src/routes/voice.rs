@@ -22,22 +22,7 @@ pub(super) const ROUTES: super::Area = &[
     (Method::Post, "/v1/voice/model", speech::model),
     (Method::Get, "/v1/voice/jobs/:job-id", speech::job),
     (Method::Delete, "/v1/voice/jobs/:job-id", speech::job),
-    (
-        Method::Get,
-        "/v1/sessions/:sid/voice/jobs/:job-id",
-        speech::job,
-    ),
-    (
-        Method::Delete,
-        "/v1/sessions/:sid/voice/jobs/:job-id",
-        speech::job,
-    ),
     (Method::Get, "/v1/voice/jobs/:job-id/events", speech::events),
-    (
-        Method::Get,
-        "/v1/sessions/:sid/voice/jobs/:job-id/events",
-        speech::events,
-    ),
     (Method::Get, "/v1/voice/live/capabilities", capabilities),
     (Method::Post, "/v1/sessions/:sid/voice/live", start),
     (Method::Get, "/v1/sessions/:sid/voice/live/:vid", session),

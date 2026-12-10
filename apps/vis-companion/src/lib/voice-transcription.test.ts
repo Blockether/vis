@@ -217,9 +217,11 @@ describe('transcribeVoice', () => {
     // ONE GET, and it is the job's own stream: the client never asks again.
     expect(calls.filter((call) => call.method === 'GET')).toHaveLength(1);
     expect(calls[0]?.url).toBe(
-      'http://gateway.example.com:7777/v1/sessions/s1/voice/jobs/vj_1/events',
+      'http://gateway.example.com:7777/v1/voice/jobs/vj_1/events',
     );
-    expect(calls.at(-1)?.method).toBe('DELETE');
+    expect(calls.at(-1)).toMatchObject({
+      method: 'DELETE', url: 'http://gateway.example.com:7777/v1/voice/jobs/vj_1',
+    });
   });
 
   it('ignores every frame that is not named `voice.job`', async () => {

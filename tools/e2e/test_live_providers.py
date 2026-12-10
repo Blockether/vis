@@ -84,16 +84,18 @@ class LiveAcceptance(unittest.TestCase):
             def send(self, path, *_args, **_kwargs):
                 if path.endswith("/usage"):
                     return {"usage": {"input_tokens": 0, "output_tokens": 3}}
-                if path.endswith("/trace"):
-                    return {"iterations": [{"provider": "anthropic"}]}
+                if path.endswith("?include=trace"):
+                    return {"trace": {"iterations": [{"provider": "anthropic"}]}}
                 if path.endswith("/turns"):
                     return {"turn_id": "fixture-turn"}
                 if path.endswith("/v1/sessions"):
                     return {"id": "fixture-session"}
                 if path.endswith("/v1/router"):
                     return {"default_provider": "anthropic", "default_model": "fixture"}
-                if path.endswith("/models?show_all=true"):
-                    return {"models": {"fixture": {}}}
+                if path.endswith("/status"):
+                    return {"status": {}}
+                if path == "/v1/models":
+                    return {"models": [{"provider": "anthropic", "name": "fixture"}]}
                 raise AssertionError(path)
 
             def await_value(self, _path, predicate, **_kwargs):

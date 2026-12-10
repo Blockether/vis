@@ -15,7 +15,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":24,\"min_client\":24,\"min_gateway\":24,\"version\":\"dev\",\"build\":null},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"secret_match\":false,\"id\":\"2b7db121b9bf87fd\",\"require_token\":false,\"pid\":72269,\"clients\":0,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"ok\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":18484,\"db\":\"/tmp/tuidiff-fixture/state.sqlite\",\"client_registrations_total\":0}"
+        "data": "{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":25,\"min_client\":25,\"min_gateway\":25,\"version\":\"dev\",\"build\":null},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"secret_match\":false,\"id\":\"2b7db121b9bf87fd\",\"require_token\":false,\"pid\":72269,\"clients\":0,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"ok\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":18484,\"db\":\"/tmp/tuidiff-fixture/state.sqlite\",\"client_registrations_total\":0}"
       }
     },
     {
@@ -33,7 +33,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"client_id\":\"f43b1b0a-a8dc-4c88-8e8e-270eb159984a\",\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":24,\"min_client\":24,\"min_gateway\":24,\"version\":\"dev\",\"build\":null},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"id\":\"2b7db121b9bf87fd\",\"require_token\":false,\"pid\":72269,\"clients\":1,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":1,\"client_leases_reaped_total\":0,\"port\":18484,\"db\":\"/fixture/vis.mdb\",\"client_registrations_total\":1},\"extensions\":{\"stage\":\"idle\",\"packages\":[]}}"
+        "data": "{\"client_id\":\"f43b1b0a-a8dc-4c88-8e8e-270eb159984a\",\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":25,\"min_client\":25,\"min_gateway\":25,\"version\":\"dev\",\"build\":null},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"id\":\"2b7db121b9bf87fd\",\"require_token\":false,\"pid\":72269,\"clients\":1,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":1,\"client_leases_reaped_total\":0,\"port\":18484,\"db\":\"/fixture/vis.mdb\",\"client_registrations_total\":1},\"extensions\":{\"stage\":\"idle\",\"packages\":[]}}"
       }
     },
     {
@@ -140,7 +140,7 @@
           {
             "at_ms": 22,
             "after_request": 1,
-            "data": "data: {\"seq\":0,\"epoch\":\"4181df54-1d14-4ced-8bb6-da3764b3db73\",\"attach_id\":1,\"reset\":true,\"type\":\"session.attached\",\"server_time_ms\":1796573598844,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"turn\":null,\"is_live\":false}\n"
+            "data": "data: {\"seq\":0,\"epoch\":\"4181df54-1d14-4ced-8bb6-da3764b3db73\",\"attach_id\":1,\"reset\":false,\"type\":\"session.attached\",\"server_time_ms\":1796573598844,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"turn\":null,\"is_live\":false,\"missed\":[]}\n"
           },
           {
             "at_ms": 23,
@@ -172,8 +172,24 @@
         "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51",
         "query": [
           [
+            "attachments",
+            "descriptors"
+          ],
+          [
+            "channel",
+            "tui"
+          ],
+          [
             "include",
-            "resume"
+            "resume,queued,transcript,live_views,input_views,model,slashes,keybindings"
+          ],
+          [
+            "limit",
+            "10"
+          ],
+          [
+            "summary",
+            "true"
           ]
         ]
       },
@@ -186,7 +202,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"leader_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"project_position\":1,\"group_id\":\"eb5befc3-ba81-40f5-8e94-e6cf7bc1f7e5\",\"turn_count\":1,\"id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"was_interrupted\":false,\"current_turn_id\":null,\"modified_at\":1796573574237,\"root\":\"\\/private\\/tmp\\/tuidiff-shared-activity\\/shared-activity-project\",\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Scratch pad\",\"awaiting_input_count\":0,\"project_id\":\"db92632a-b116-47cd-98fb-874b37b8ff09\",\"server_time_ms\":1796573598004,\"created_at\":1796573573764,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"resume\":{\"cursor\":0,\"root\":\"\\/private\\/tmp\\/tuidiff-shared-activity\\/shared-activity-project\",\"queued_turns\":[],\"running_client_id\":null,\"queue_paused\":null},\"goal\":null}"
+        "data": "{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"leader_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"project_position\":1,\"group_id\":\"eb5befc3-ba81-40f5-8e94-e6cf7bc1f7e5\",\"turn_count\":1,\"id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"was_interrupted\":false,\"current_turn_id\":null,\"modified_at\":1796573574237,\"root\":\"/private/tmp/tuidiff-shared-activity/shared-activity-project\",\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Scratch pad\",\"awaiting_input_count\":0,\"project_id\":\"db92632a-b116-47cd-98fb-874b37b8ff09\",\"server_time_ms\":1796573598004,\"created_at\":1796573573764,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"resume\":{\"cursor\":0,\"root\":\"/private/tmp/tuidiff-shared-activity/shared-activity-project\",\"queued_turns\":[],\"running_client_id\":null,\"queue_paused\":null},\"goal\":null,\"attach\":{\"epoch\":\"4181df54-1d14-4ced-8bb6-da3764b3db73\",\"cursor\":0},\"queued_turns\":[],\"queue_paused\":null,\"transcript\":{\"turns\":[{\"input_cache_write_tokens\":0,\"total_cost\":0.0,\"session_state_id\":\"db653f65-d9ac-43d3-b947-e8b52f4e915a\",\"input_cache_read_tokens\":0,\"meta_summary\":\"471ms\",\"iterations\":[{\"input_cache_write_tokens\":0,\"cost_usd\":0.0,\"forms\":[{\"activity\":{\"state\":\"succeeded\",\"counts\":{\"running\":0,\"failed\":0,\"cancelled\":0,\"succeeded\":35},\"rows\":[{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"7b46cbd5-2177-481c-944a-eb2612b57e6e\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":1,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 1\",\"content\":[{\"text\":\"Record 1\",\"type\":\"text\"}],\"headline\":\"Read record 1\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"0d66469d-a828-4e70-8e76-5ce21d76e283\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":2,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 2\",\"content\":[{\"text\":\"Record 2\",\"type\":\"text\"}],\"headline\":\"Read record 2\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"d0d58348-634b-4717-aed0-839276cffe57\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":3,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 3\",\"content\":[{\"text\":\"Record 3\",\"type\":\"text\"}],\"headline\":\"Read record 3\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"891f46f3-398a-4321-be90-f475edde92d1\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":4,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 4\",\"content\":[{\"text\":\"Record 4\",\"type\":\"text\"}],\"headline\":\"Read record 4\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"d3905949-74c4-4939-8f50-e9919390dbbc\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":5,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 5\",\"content\":[{\"text\":\"Record 5\",\"type\":\"text\"}],\"headline\":\"Read record 5\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"a74e6fd1-72d3-434d-93ba-3fc961af03b3\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":6,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 6\",\"content\":[{\"text\":\"Record 6\",\"type\":\"text\"}],\"headline\":\"Read record 6\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"d69be9f3-7daf-4762-9fcf-d6277538bcb0\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":7,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 7\",\"content\":[{\"text\":\"Record 7\",\"type\":\"text\"}],\"headline\":\"Read record 7\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"7cbade75-9950-4603-a8fd-f9e7e60630ec\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":8,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 8\",\"content\":[{\"text\":\"Record 8\",\"type\":\"text\"}],\"headline\":\"Read record 8\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"7f2f97b8-9a64-4c35-8010-0eabef846b44\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":9,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 9\",\"content\":[{\"text\":\"Record 9\",\"type\":\"text\"}],\"headline\":\"Read record 9\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"a3f8a927-c1c9-4711-b06d-5347eac478cf\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":10,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 10\",\"content\":[{\"text\":\"Record 10\",\"type\":\"text\"}],\"headline\":\"Read record 10\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"85d39efb-ea52-405e-a5f8-711994f9e20d\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":11,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 11\",\"content\":[{\"text\":\"Record 11\",\"type\":\"text\"}],\"headline\":\"Read record 11\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"c70bea03-4c8f-4886-b92f-d921fec00585\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":12,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 12\",\"content\":[{\"text\":\"Record 12\",\"type\":\"text\"}],\"headline\":\"Read record 12\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"c7950487-eafc-4b13-8262-0f50687b7e2f\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":13,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 13\",\"content\":[{\"text\":\"Record 13\",\"type\":\"text\"}],\"headline\":\"Read record 13\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"7d7d649f-263a-4821-9d50-519968df9281\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":14,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 14\",\"content\":[{\"text\":\"Record 14\",\"type\":\"text\"}],\"headline\":\"Read record 14\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"6339fb66-bdbd-4203-b7b4-9a1948880b7a\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":15,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 15\",\"content\":[{\"text\":\"Record 15\",\"type\":\"text\"}],\"headline\":\"Read record 15\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"8de46178-9376-40de-ab54-473a6007b470\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":16,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 16\",\"content\":[{\"text\":\"Record 16\",\"type\":\"text\"}],\"headline\":\"Read record 16\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"d7d215c5-2183-4eff-801d-5117c2ea8dc6\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":17,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 17\",\"content\":[{\"text\":\"Record 17\",\"type\":\"text\"}],\"headline\":\"Read record 17\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"269913f7-0bad-4107-ab43-d8e7e0aebc8c\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":18,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 18\",\"content\":[{\"text\":\"Record 18\",\"type\":\"text\"}],\"headline\":\"Read record 18\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"946d79b4-5566-43f4-b3a4-cb03d217e56b\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":19,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 19\",\"content\":[{\"text\":\"Record 19\",\"type\":\"text\"}],\"headline\":\"Read record 19\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"9a652adc-fed6-430c-8f02-410ff6ff4537\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":20,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 20\",\"content\":[{\"text\":\"Record 20\",\"type\":\"text\"}],\"headline\":\"Read record 20\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"48590cd1-506d-4208-a852-12784418645c\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":21,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 21\",\"content\":[{\"text\":\"Record 21\",\"type\":\"text\"}],\"headline\":\"Read record 21\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"edd14bee-1970-4dc0-af1a-925d7aac5310\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":22,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 22\",\"content\":[{\"text\":\"Record 22\",\"type\":\"text\"}],\"headline\":\"Read record 22\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"b21311f3-ce67-4c21-98ac-1fd158e65829\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":23,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 23\",\"content\":[{\"text\":\"Record 23\",\"type\":\"text\"}],\"headline\":\"Read record 23\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"ba2a79e7-8b7a-44dd-a815-53033d33f50b\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":24,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 24\",\"content\":[{\"text\":\"Record 24\",\"type\":\"text\"}],\"headline\":\"Read record 24\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"2f506da2-98a8-4e08-9fa3-7eb773f53cd1\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":25,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 25\",\"content\":[{\"text\":\"Record 25\",\"type\":\"text\"}],\"headline\":\"Read record 25\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"c21ef161-ea46-4b2b-add7-f483ebdfdc6a\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":26,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 26\",\"content\":[{\"text\":\"Record 26\",\"type\":\"text\"}],\"headline\":\"Read record 26\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"a393f80b-7914-4c02-b18e-00b2ffb2a130\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":27,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 27\",\"content\":[{\"text\":\"Record 27\",\"type\":\"text\"}],\"headline\":\"Read record 27\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"62d31f01-ba12-4580-b970-3c422cf1258e\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":28,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 28\",\"content\":[{\"text\":\"Record 28\",\"type\":\"text\"}],\"headline\":\"Read record 28\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"3fb3cfd4-a28e-4b65-aef3-ba93ea02841d\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":29,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 29\",\"content\":[{\"text\":\"Record 29\",\"type\":\"text\"}],\"headline\":\"Read record 29\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"3d45a1e7-abd4-45af-b6d3-4539676d2aac\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":30,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 30\",\"content\":[{\"text\":\"Record 30\",\"type\":\"text\"}],\"headline\":\"Read record 30\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"fed457d8-3624-4455-84fd-4992bccd6031\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":31,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 31\",\"content\":[{\"text\":\"Record 31\",\"type\":\"text\"}],\"headline\":\"Read record 31\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"17b98ac8a75b9db1367e7fc13afa64afe5d8f927ec63abda673356c53419e4d0\",\"id\":\"9918b7ec-3e4b-4b23-9680-cd2daa0a3b40\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":32,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 32\",\"content\":[{\"text\":\"Record 32\",\"type\":\"text\"}],\"headline\":\"Read record 32\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]}],\"history\":{\"id\":\"4553b16e-2ee9-44da-8f3c-7176a5d7f5e2\",\"revision\":105,\"total\":35,\"after\":0,\"next_after\":32}},\"tag\":\"observation\",\"src\":\"read_records()\"}],\"id\":\"d2648ad3-909b-49aa-bea5-2fb08e347ebc\",\"input_cache_read_tokens\":0,\"output_reasoning_tokens\":0,\"position\":1,\"output_tokens\":0,\"is_llm_fallback\":false,\"status\":\"done\",\"input_tokens\":0,\"type\":\"iteration\",\"llm_full_duration_ms\":0,\"created_at\":1796573574237,\"input_regular_tokens\":0,\"is_returned_empty_code\":false,\"thinking\":null,\"code\":\"read_records()\",\"finished_at\":1796573574237}],\"output_reasoning_tokens\":0,\"position\":1,\"output_tokens\":0,\"iteration_count\":0,\"status\":\"done\",\"request\":\"Read the records\",\"input_tokens\":0,\"request_kind\":\"user\",\"content\":[{\"type\":\"prose\",\"markdown\":\"Records are ready.\"}],\"duration_ms\":471,\"type\":\"turn\",\"created_at\":1796573573766,\"turn_id\":\"0e4eaf0a-a027-4c72-a9d3-3e6ee51b57c6\",\"input_regular_tokens\":0}],\"total\":1,\"offset\":0,\"has_more\":false},\"live_views\":{\"views\":[]},\"input_views\":{\"requests\":[]},\"model_settings\":{\"model\":null,\"default\":null},\"slashes\":{\"commands\":[{\"name\":\"/reload\",\"doc\":\"Reload configuration and context, and the extensions that changed; --all loads every extension again.\"}]},\"keybindings\":{\"keybindings\":[]}}"
       }
     },
     {
@@ -297,7 +313,7 @@
       "request": {
         "method": "POST",
         "path": "/v1/attach/fixture-stream-4",
-        "body": "{\"attach\":[{\"attach_id\":1,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\"}],\"detach\":[]}"
+        "body": "{\"attach\":[{\"attach_id\":1,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"after\":0,\"epoch\":\"4181df54-1d14-4ced-8bb6-da3764b3db73\"}],\"detach\":[]}"
       },
       "trigger": 1,
       "response": {
@@ -356,15 +372,11 @@
     {
       "request": {
         "method": "GET",
-        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/live",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51",
         "query": [
           [
-            "placement",
-            "attachment"
-          ],
-          [
-            "summary",
-            "true"
+            "include",
+            "model"
           ]
         ]
       },
@@ -377,41 +389,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"views\":[]}"
-      }
-    },
-    {
-      "request": {
-        "method": "GET",
-        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/model"
-      },
-      "response": {
-        "status": 200,
-        "headers": [
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "type": "http",
-        "data": "{\"model\":null,\"default\":null}"
-      }
-    },
-    {
-      "request": {
-        "method": "GET",
-        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/input"
-      },
-      "response": {
-        "status": 200,
-        "headers": [
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "type": "http",
-        "data": "{\"requests\":[]}"
+        "data": "{\"model_settings\":{\"model\":null,\"default\":null}}"
       }
     },
     {
@@ -435,11 +413,15 @@
     {
       "request": {
         "method": "GET",
-        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/slashes",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51",
         "query": [
           [
             "channel",
             "tui"
+          ],
+          [
+            "include",
+            "slashes"
           ]
         ]
       },
@@ -452,7 +434,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"commands\":[{\"name\":\"\\/reload\",\"doc\":\"Reload configuration and context, and the extensions that changed; --all loads every extension again.\"}]}"
+        "data": "{\"slashes\":{\"commands\":[{\"name\":\"/reload\",\"doc\":\"Reload configuration and context, and the extensions that changed; --all loads every extension again.\"}]}}"
       }
     },
     {
@@ -512,28 +494,11 @@
     {
       "request": {
         "method": "GET",
-        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/keybindings"
-      },
-      "response": {
-        "status": 200,
-        "headers": [
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "type": "http",
-        "data": "{\"keybindings\":[]}"
-      }
-    },
-    {
-      "request": {
-        "method": "GET",
-        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/live",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51",
         "query": [
           [
-            "summary",
-            "true"
+            "include",
+            "keybindings"
           ]
         ]
       },
@@ -546,7 +511,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"views\":[]}"
+        "data": "{\"keybindings\":{\"keybindings\":[]}}"
       }
     },
     {
@@ -633,8 +598,12 @@
     {
       "request": {
         "method": "GET",
-        "path": "/v1/settings/subagents",
+        "path": "/v1/settings",
         "query": [
+          [
+            "ids",
+            "subagents"
+          ],
           [
             "scope",
             "session"
@@ -654,7 +623,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"own_value\":null,\"is_override\":false,\"label\":\"Subagents\",\"parent\":\"council\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"subagents\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let an agent start helper agents. Off stops all of them.\",\"editor\":\"switch\"}"
+        "data": "{\"items\":{\"subagents\":{\"setting\":{\"own_value\":null,\"is_override\":false,\"label\":\"Subagents\",\"parent\":\"council\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"subagents\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let an agent start helper agents. Off stops all of them.\",\"editor\":\"switch\"}}}}"
       }
     },
     {
@@ -671,7 +640,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"released\":true,\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":24,\"min_client\":24,\"min_gateway\":24,\"version\":\"dev\",\"build\":null},\"sse_clients\":1,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":1,\"id\":\"2b7db121b9bf87fd\",\"require_token\":false,\"pid\":72269,\"clients\":1,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":18484,\"db\":\"/fixture/vis.mdb\",\"client_registrations_total\":1}}"
+        "data": "{\"released\":true,\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":25,\"min_client\":25,\"min_gateway\":25,\"version\":\"dev\",\"build\":null},\"sse_clients\":1,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":1,\"id\":\"2b7db121b9bf87fd\",\"require_token\":false,\"pid\":72269,\"clients\":1,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":18484,\"db\":\"/fixture/vis.mdb\",\"client_registrations_total\":1}}"
       }
     }
   ]

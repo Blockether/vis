@@ -19,7 +19,6 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
-const IDLE_MS: u64 = 120_000;
 const BACKLOG: usize = 1000;
 const MAX_TOPIC: usize = 200;
 const MAX_DATA: usize = 65_536;
@@ -63,7 +62,6 @@ struct Row {
     topic: String,
     scope: Option<String>,
     session: Option<String>,
-    seen: Option<u64>,
     queue: VecDeque<Rc<Value>>,
     dropped: usize,
     waiters: Vec<Weak<Waiter>>,
@@ -90,13 +88,6 @@ impl Row {
         }
         self.wake();
     }
-    fn read(&mut self, one: bool) -> Value {
-        if one {
-            return json!({"signal": self.queue.pop_front().map(Rc::unwrap_or_clone)});
-        }
-        let events: Vec<_> = self.queue.drain(..).map(Rc::unwrap_or_clone).collect();
-        json!({"events": events, "dropped": std::mem::take(&mut self.dropped)})
-    }
 }
 
 #[derive(Debug, Default)]
@@ -107,13 +98,8 @@ impl Subscriptions {
             .borrow_mut()
             .retain(|_, row| !matches!(&row.owner, Owner::Lease(lease) if ids.contains(lease)));
     }
-    fn sweep(&self, now: u64) {
-        self.0.borrow_mut().retain(|_, row| {
-            !row.owner.closed()
-                && row
-                    .seen
-                    .is_none_or(|seen| now.saturating_sub(seen) < IDLE_MS)
-        });
+    fn sweep(&self) {
+        self.0.borrow_mut().retain(|_, row| !row.owner.closed());
     }
     async fn read(
         &self,
@@ -121,7 +107,6 @@ impl Subscriptions {
         id: &str,
         owned: &dyn Fn(&Row) -> bool,
         ms: u64,
-        one: bool,
     ) -> Result<Value, ApiError> {
         let clock = &g.ports().clock;
         let mut sleep = clock.sleep(ms);
@@ -132,11 +117,10 @@ impl Subscriptions {
             let Some(row) = rows.get_mut(id).filter(|r| owned(r)) else {
                 return Poll::Ready(Err(missing()));
             };
-            if row.seen.is_some() {
-                row.seen = Some(clock.monotonic_ms());
-            }
             if !row.queue.is_empty() || ms == 0 || sleep.as_mut().poll(cx).is_ready() {
-                return Poll::Ready(Ok(row.read(one)));
+                return Poll::Ready(Ok(
+                    json!({"signal":row.queue.pop_front().map(Rc::unwrap_or_clone)}),
+                ));
             }
             *waiter.borrow_mut() = Some(cx.waker().clone());
             if std::mem::take(&mut first) {
@@ -155,7 +139,7 @@ impl Gateway {
         if !topic.starts_with("vis.automation.") || !valid_topic(topic, false) {
             return;
         }
-        self.subscriptions.sweep(self.ports().clock.monotonic_ms());
+        self.subscriptions.sweep();
         let signal = Rc::new(json!({
             "topic": topic, "data": data, "scope": "global",
             "published_at_ms": self.ports().clock.wall_ms(),
@@ -284,7 +268,6 @@ pub(super) async fn stream(
             topic,
             scope,
             session,
-            seen: None,
             queue: VecDeque::new(),
             dropped: 0,
             waiters: vec![Rc::downgrade(&waiter)],
@@ -326,117 +309,35 @@ impl Stream for TopicStream {
     }
 }
 
-pub(super) async fn call(
-    g: &Gateway,
-    request: &Request,
-    params: Params<'_>,
-) -> Result<Response, ApiError> {
+pub(super) async fn call(g: &Gateway, request: &Request) -> Result<Response, ApiError> {
     let lease = lease(g, request)?;
-    let now = g.ports().clock.monotonic_ms();
-    g.subscriptions.sweep(now);
-    if let Some(id) = params.get("subscription-id") {
-        if request.method == "DELETE" {
-            let mut rows = g.subscriptions.0.borrow_mut();
-            if !rows.get(id).is_some_and(|row| row.owner.lease(lease)) {
-                return Err(missing());
-            }
-            rows.remove(id);
-            return Ok(Response::json(200, &json!({})));
-        }
-        if !g
-            .subscriptions
-            .0
-            .borrow()
-            .get(id)
-            .is_some_and(|row| row.owner.lease(lease))
-        {
-            return Err(missing());
-        }
-        let ms = request
-            .query_raw("wait_ms")
-            .map(|raw| {
-                raw.parse::<i64>()
-                    .ok()
-                    .filter(|&n| n >= 0)
-                    .ok_or_else(invalid)
-            })
-            .transpose()?
-            .unwrap_or(0)
-            .min(30_000);
-        let page = g
-            .subscriptions
-            .read(g, id, &|row| row.owner.lease(lease), ms as u64, false)
-            .await?;
-        return Ok(Response::json(200, &page));
-    }
-    let subscribe = request.path == "/v1/events/subscriptions";
+    g.subscriptions.sweep();
     let body = request.body_json().await?;
-    let keys: &[&str] = if subscribe {
-        &["topic", "scope", "session_id"]
-    } else {
-        &["topic", "scope", "session", "data"]
-    };
-    let obj = object(&body, keys)?;
-    if subscribe && !obj.contains_key("topic") {
-        return Err(public(
-            400,
-            "invalid-request",
-            "/ - missing required property \"topic\" (required)",
-        ));
-    }
+    let obj = object(&body, &["topic", "scope", "session", "data"])?;
     let topic = obj
         .get("topic")
         .and_then(Value::as_str)
-        .filter(|s| valid_topic(s, subscribe))
+        .filter(|s| valid_topic(s, false))
         .ok_or_else(invalid)?;
     let scope = obj
         .get("scope")
-        .map(|v| {
-            v.as_str()
-                .filter(|s| matches!(*s, "session" | "global"))
-                .ok_or_else(invalid)
-        })
-        .transpose()?;
-    if !subscribe && scope.is_none() {
-        return Err(invalid());
-    }
-    if !subscribe && topic.split('.').next() == Some("vis") {
+        .and_then(Value::as_str)
+        .filter(|s| matches!(*s, "session" | "global"))
+        .ok_or_else(invalid)?;
+    if topic.split('.').next() == Some("vis") {
         return Err(public(
             403,
             "permission-denied",
             "The SDK caller does not have permission for this operation.",
         ));
     }
-    let raw = optional(
-        obj,
-        if subscribe { "session_id" } else { "session" },
-        usize::MAX,
-    )?;
+    let raw = optional(obj, "session", usize::MAX)?;
     let session = session(g, raw).await?;
-    if session.is_none() && scope == Some("session") {
+    if session.is_none() && scope == "session" {
         return Err(refused());
     }
     if !g.has_named_lease(request) {
         return Err(no_caller());
-    }
-    if subscribe {
-        let id = g.ports().random.uuid().ok_or_else(|| {
-            ApiError::new(500, "internal-error", "Cannot allocate a subscription id.")
-        })?;
-        g.subscriptions.0.borrow_mut().insert(
-            id.clone(),
-            Row {
-                owner: Owner::Lease(lease.into()),
-                topic: topic.into(),
-                scope: scope.map(Into::into),
-                session,
-                seen: Some(now),
-                queue: VecDeque::new(),
-                dropped: 0,
-                waiters: Vec::new(),
-            },
-        );
-        return Ok(Response::json(201, &json!({"subscription_id":id})));
     }
     let data = &body["data"];
     if vis_codec::wire::canonical_json_str(data).len() > MAX_DATA {
@@ -448,8 +349,8 @@ pub(super) async fn call(
     let mut delivered = 0;
     for row in g.subscriptions.0.borrow_mut().values_mut() {
         if row.owner.lease(lease)
-            && row.scope.as_deref().is_none_or(|s| Some(s) == scope)
-            && (scope != Some("session") || row.session == session)
+            && row.scope.as_deref().is_none_or(|s| s == scope)
+            && (scope != "session" || row.session == session)
             && matches(&row.topic, topic)
         {
             row.deliver(signal.clone());

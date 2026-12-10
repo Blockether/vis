@@ -98,6 +98,19 @@ describe('a session list carried by the fleet stream', () => {
     expect(screen.getByText('LIVE')).toBeVisible();
   });
 
+  it('reads the head once when wake and stream ready arrive together', async () => {
+    const fleet = fleetHub();
+    const view = oneRow(fleet);
+    restore = view.restore;
+    await settle(200);
+    const before = listReads(view.requests);
+    window.dispatchEvent(new Event('pagehide'));
+    window.dispatchEvent(new Event('pageshow'));
+    await fleet.emit({ type: 'stream.ready' });
+    await settle(1_000);
+    expect(listReads(view.requests)).toBe(before + 1);
+  });
+
   it('removes a remotely deleted row immediately and keeps its neighbour', async () => {
     const fleet = fleetHub();
     const view = renderSessionsScreen({

@@ -31,20 +31,24 @@ def scripted_client(messages):
     return {"content": DONE if found else "The client did not return the fixture value."}, "stop"
 
 
-def request(host, method, path, body=None, lease=None, expected=200):
+def open_request(host, method, path, body=None, lease=None, *, accept="application/json", timeout=5):
     token = (host.home / "gateway.token").read_text().strip()
     headers = {
-        "authorization": f"Bearer {token}", "accept": "application/json",
+        "authorization": f"Bearer {token}", "accept": accept,
         "content-type": "application/json", "x-vis-client": "vis-tui", "x-vis-client-version": "0.9.2",
-        "x-vis-protocol": "24", "x-vis-min-gateway-protocol": "24",
+        "x-vis-protocol": "25", "x-vis-min-gateway-protocol": "25",
     }
     if lease is not None:
         headers["x-vis-client-id"] = lease
     req = urllib.request.Request(host.url + path, method=method, headers=headers,
                                  data=None if body is None else json.dumps(body).encode())
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    return client.open(req, timeout=timeout)
+
+
+def request(host, method, path, body=None, lease=None, expected=200):
     try:
-        res = client.open(req, timeout=5)
+        res = open_request(host, method, path, body, lease)
     except urllib.error.HTTPError as error:
         res = error
     with res:
@@ -101,7 +105,7 @@ def main():
                     break
                 time.sleep(0.05)
             else:
-                raise AssertionError(host.send(f"{session}/turns/{tid}/trace"))
+                raise AssertionError(host.send(f"{session}/turns/{tid}?include=trace")["trace"])
             call = rows[0]
             assert call["name"] == "fixture.echo" and call["kwargs"] == {"text": "the sample"}, call
             result = {"status": "success", "result": "client fixture: the sample"}
@@ -110,7 +114,7 @@ def main():
             request(host, "POST", reply, result, lease=owner)
             turn = f"{session}/turns/{tid}"
             end = host.await_value(turn, lambda v: v["status"] in {"completed", "failed", "cancelled"})
-            assert end["status"] == "completed" and DONE in json.dumps(end["content"]), (end, host.send(turn + "/trace"))
+            assert end["status"] == "completed" and DONE in json.dumps(end["content"]), (end, host.send(turn + "?include=trace")["trace"])
     print(DONE)
 
 

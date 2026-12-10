@@ -775,6 +775,19 @@ impl Events for NativeEvents {
         })
     }
 
+    fn snapshot_cursor<'a>(&'a self, sid: &'a str) -> ApiFuture<'a, i64> {
+        Box::pin(async move {
+            if self.hub.head(sid).is_some() {
+                return Ok(self.cursor(sid));
+            }
+            let head =
+                self.journal.high_water(sid).await.map_err(|_| {
+                    ApiError::new(500, "internal-error", "Event journal unavailable")
+                })?;
+            Ok(i64::try_from(self.hub.head(sid).unwrap_or(head)).unwrap_or(i64::MAX))
+        })
+    }
+
     fn load_session<'a>(&'a self, sid: &'a str) -> ApiFuture<'a, bool> {
         Box::pin(async move {
             let Some(facts) = self.store.session_scope(sid.to_owned()).await? else {

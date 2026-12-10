@@ -77,8 +77,8 @@ describe('a windowed turn trace', () => {
   it('keeps visible steps and offers a retry when the gateway cannot read the trace', async () => {
     const near = stubNearness();
     const fetchTrace = vi.fn()
-      .mockImplementationOnce(async () => Response.json({ iterations: null }))
-      .mockImplementationOnce(async () => Response.json({ iterations: [earliest, newest] }));
+      .mockImplementationOnce(async () => Response.json({ trace: { iterations: null } }))
+      .mockImplementationOnce(async () => Response.json({ trace: { iterations: [earliest, newest] } }));
     vi.stubGlobal('fetch', fetchTrace);
     const client = new GatewayClient({ url: 'http://trace-failure.example.com' });
     render(<AssistantMessage turn={{ ...turn, trace_revision: 'a' }} client={client} sid="s1" />);
@@ -94,7 +94,7 @@ describe('a windowed turn trace', () => {
     const near = stubNearness();
     const replacement = { ...newest, id: 'ir2', assistant_prose: 'Replacement suffix' };
     const full = [earliest, replacement];
-    const fetchTrace = vi.fn(async () => Response.json({ iterations: full, trace_revision: 'b' }));
+    const fetchTrace = vi.fn(async () => Response.json({ trace: { iterations: full, trace_revision: 'b' } }));
     vi.stubGlobal('fetch', fetchTrace);
     const client = new GatewayClient({ url: 'http://trace-refresh.example.com' });
     const previous = { ...turn, trace_revision: 'a', iterations_offset: 1, iterations_total: 2 };

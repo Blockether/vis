@@ -32,8 +32,8 @@ def open_events(host, sid, *, timeout=5):
         "accept": "text/event-stream",
         "x-vis-client": "vis-tui",
         "x-vis-client-version": "0.9.2",
-        "x-vis-protocol": "24",
-        "x-vis-min-gateway-protocol": "24",
+        "x-vis-protocol": "25",
+        "x-vis-min-gateway-protocol": "25",
     })
     return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=timeout)
 
@@ -126,10 +126,10 @@ def check(host, project_dir, binary, outside):
     assert [item["id"] for item in host.send(tasks)["tasks"]] == [row["id"]]
     saved = host.send(task)["task"]
     assert saved["state"] == "done"
-    # Protocol 24 sends Task rows only on the Task polling page. A negative cursor reads the baseline.
+    # The gateway sends Task rows only on the Task polling page. A negative cursor reads the baseline.
     ready = host.send(f"/v1/sessions/{sid}/events-since?tasks=true&cursor=-1")["events"][0]
     assert ready["type"] == "subscription.ready" and ready["tasks"] == [saved], ready
-    seq = host.send(f"/v1/sessions/{sid}/seq")["seq"]
+    seq = host.send(f"/v1/sessions/{sid}?include=resume")["attach"]["cursor"]
     assert ready["tasks_seq"] == seq, ready
     with open_events(host, sid) as events:
         assert first_frame(events)["type"] == "subscription.ready"

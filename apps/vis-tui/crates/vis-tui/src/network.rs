@@ -1,8 +1,7 @@
 //! Network effects for the first screen. This module never draws to the TTY.
 
 use crate::state::{
-    Effect, Message, QueueCommand, RepairPart, SessionRequest, TurnRead, TurnStatus, ingress,
-    request_body,
+    Effect, Message, QueueCommand, SessionRequest, TurnRead, TurnStatus, ingress, request_body,
 };
 use crate::{
     cli::{Launch, version},
@@ -33,7 +32,6 @@ use vis_tui_wire::{
 pub enum Request {
     Refresh,
     Open(String),
-    OpenCreated(String),
     Effect(Effect),
     Voice(VoiceEffect),
     Feature(Feature, mpsc::Sender<FeatureReply>),
@@ -859,13 +857,13 @@ async fn open_session(
     id: &str,
     tools: &mut Option<Vec<String>>,
 ) -> Result<Message, Error> {
-    let (session, data) =
-        crate::diagnostic::timed("session-detail", client.session_detail(id)).await?;
     if let Some(tools) = tools.take()
-        && let Err(error) = client.set_saved_session_tools(&session.id, &tools).await
+        && let Err(error) = client.set_saved_session_tools(id, &tools).await
     {
         return Ok(Message::LaunchError(format!("--tools: {error}")));
     }
+    let (session, data) =
+        crate::diagnostic::timed("session-detail", client.session_detail(id)).await?;
     Ok(Message::OpenedAt { session, data })
 }
 
@@ -938,8 +936,9 @@ async fn serve(
     let dispatcher = async {
         let voice = VoiceRuntime::default();
         let (voice_out, mut voice_in) = mpsc::unbounded_channel();
-        let mut selected: Option<(String, bool)> = None;
-        let mut refresh = true;
+        let mut selected: Option<String> = None;
+        // Read after stream.ready so changes made during setup are not missed.
+        let mut refresh = false;
         let mut launch = startup.launch;
         let mut tools = launch.open_tools.take();
         let mut initial = Some((startup.open, startup.recent));
@@ -1002,12 +1001,8 @@ async fn serve(
                     break;
                 }
             }
-            if let Some((id, created)) = selected.take() {
-                let result = if created {
-                    open_session(client, &id, &mut None).await
-                } else {
-                    open_session(client, &id, &mut tools).await
-                };
+            if let Some(id) = selected.take() {
+                let result = open_session(client, &id, &mut tools).await;
                 let event = result.unwrap_or_else(|error| Message::GatewayError(error.to_string()));
                 if messages.send(event).await.is_err() {
                     break;
@@ -1078,8 +1073,7 @@ async fn serve(
                 result = writes.next(), if !writes.is_empty() => result.flatten(),
                 request = requests.recv() => match request {
                     Some(Request::Refresh) => { refresh = true; resync.send_modify(|n| *n = n.wrapping_add(1)); None }
-                    Some(Request::Open(id)) => { selected = Some((id, false)); None }
-                    Some(Request::OpenCreated(id)) => { selected = Some((id, true)); None }
+                    Some(Request::Open(id)) => { selected = Some(id); None }
                     Some(Request::Feature(feature, out)) => {
                         features.push(async move { let _ = out.send(feature.run(client, launch).await).await; });
                         None
@@ -1176,15 +1170,21 @@ async fn write_when_attached(
     execute(client, effect).await
 }
 
-async fn read_terminal_trace(client: &Client, session: &str, id: &str, row: &mut Value) {
-    if matches!(
-        row["status"].as_str(),
-        Some("completed" | "failed" | "cancelled")
-    ) && let Ok(trace) = client.state_trace(session, id).await
-        && let Some(entries) = trace.get("iterations")
+async fn read_turn_with_trace(
+    client: &Client,
+    session: &str,
+    id: &str,
+    require_complete: bool,
+) -> Result<Value, Error> {
+    let mut row = client.state_turn_with_trace(session, id).await?;
+    if row["turn_id"] == id
+        && TurnStatus::from_wire(&row["status"]).is_some_and(TurnStatus::is_terminal)
+        && (!require_complete || crate::state::complete_trace(&row, &row["trace"]))
+        && let Some(iterations) = row["trace"].get("iterations")
     {
-        row["iterations"] = entries.clone();
+        row["iterations"] = iterations.clone();
     }
+    Ok(row)
 }
 
 pub(crate) async fn read_effect(
@@ -1279,27 +1279,18 @@ async fn read_or_write(
 ) -> Result<Value, Error> {
     match request {
         SessionRequest::Repair(base) if base.queue_only => client.state_queued_turns(id).await,
-        SessionRequest::Repair(base) => {
-            async fn part(
-                needed: bool,
-                read: impl std::future::Future<Output = Result<Value, Error>>,
-            ) -> Value {
-                if needed {
-                    read.await.unwrap_or_default()
-                } else {
-                    Value::Null
-                }
-            }
-            let (history, queue, live, input) = tokio::join!(
-                part(
-                    base.needs(RepairPart::History),
-                    client.state_transcript(id, None, 10)
-                ),
-                part(base.needs(RepairPart::Queue), client.state_queued_turns(id)),
-                part(base.needs(RepairPart::Live), client.state_views(id, false)),
-                part(base.needs(RepairPart::Input), client.state_views(id, true)),
-            );
-            Ok(json!({"history":history, "queue":queue, "live":live, "input":input}))
+        SessionRequest::Repair(_) => {
+            let data = client.session_snapshot(id).await?;
+            Ok(json!({
+                "history": data["transcript"],
+                "queue": {"turns": data["queued_turns"], "queue_paused": data["queue_paused"]},
+                "live": data["live_views"]["views"],
+                "input": data["input_views"]["requests"],
+                "attach": data["attach"],
+                "model_settings": data["model_settings"],
+                "slashes": data["slashes"],
+                "keybindings": data["keybindings"],
+            }))
         }
         SessionRequest::History { offset, limit } => {
             client.state_transcript(id, Some(*offset), *limit).await
@@ -1372,23 +1363,11 @@ async fn read_or_write(
         SessionRequest::Turn { turn_id, purpose } => match purpose {
             TurnRead::Earlier { .. } => client.state_trace(id, turn_id).await,
             TurnRead::Seed { .. } => client.state_turn(id, turn_id).await,
-            TurnRead::Recovery { trace, .. } => {
-                let mut row = client.state_turn(id, turn_id).await?;
-                if *trace
-                    && row["turn_id"] == turn_id.as_str()
-                    && TurnStatus::from_wire(&row["status"]).is_some_and(TurnStatus::is_terminal)
-                    && let Ok(body) = client.state_trace(id, turn_id).await
-                    && crate::state::complete_trace(&row, &body)
-                {
-                    row["iterations"] = body["iterations"].clone();
-                }
-                Ok(row)
+            TurnRead::Recovery { trace: false, .. } => client.state_turn(id, turn_id).await,
+            TurnRead::Recovery { trace: true, .. } => {
+                read_turn_with_trace(client, id, turn_id, true).await
             }
-            _ => {
-                let mut row = client.state_turn(id, turn_id).await?;
-                read_terminal_trace(client, id, turn_id, &mut row).await;
-                Ok(row)
-            }
+            _ => read_turn_with_trace(client, id, turn_id, false).await,
         },
         SessionRequest::AttachmentWords { turn_id, .. } => {
             client.state_attachment_words(id, turn_id).await
@@ -1503,6 +1482,173 @@ mod launch_tests {
                 "runtime_id":"babashka", "sources":[], "extensions":["clj"], "tools":["-clj.format"]
             })
         );
+    }
+
+    #[tokio::test]
+    async fn bundled_session_flows_send_one_request_each() {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+        use vis_tui_wire::model::{MIN_CLIENT_PROTOCOL, MIN_GATEWAY_PROTOCOL, PROTOCOL};
+
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target = Target::resolve(
+            Some(&server.local_addr().unwrap().to_string()),
+            None,
+            None,
+            std::path::PathBuf::new(),
+        )
+        .unwrap();
+        const BASELINE: &str = "?include=resume%2Cqueued%2Ctranscript%2Clive_views%2Cinput_views%2Cmodel%2Cslashes%2Ckeybindings&channel=tui&limit=10&attachments=descriptors&summary=true";
+        let create = format!("POST /v1/sessions{BASELINE} HTTP/1.1");
+        let detail = format!("GET /v1/sessions/new{BASELINE} HTTP/1.1");
+        let turn = "GET /v1/sessions/new/turns/t?include=trace HTTP/1.1";
+        let expect = [
+            create.clone(),
+            detail.clone(),
+            detail.clone(),
+            create.clone(),
+            turn.into(),
+        ];
+        let (seen, mut paths) = mpsc::unbounded_channel();
+        let mock = tokio::spawn(async move {
+            let fixture: Value = serde_json::from_str(include_str!(
+                "../../../../../contract/fixtures/gateway-answers.json"
+            ))
+            .unwrap();
+            let mut attach = None;
+            loop {
+                let (mut socket, _) = server.accept().await.unwrap();
+                let mut headers = Vec::new();
+                while !headers.ends_with(b"\r\n\r\n") {
+                    headers.push(socket.read_u8().await.unwrap());
+                }
+                let headers = std::str::from_utf8(&headers).unwrap();
+                let request = headers.lines().next().unwrap();
+                let length = headers
+                    .lines()
+                    .find_map(|line| {
+                        let (key, value) = line.split_once(':')?;
+                        key.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse().unwrap())
+                    })
+                    .unwrap_or(0);
+                let mut bytes = vec![0; length];
+                socket.read_exact(&mut bytes).await.unwrap();
+                assert!(request.ends_with(" HTTP/1.1"));
+                seen.send(request.to_owned()).unwrap();
+                let body = match request {
+                    "GET /healthz HTTP/1.1" => json!({"status":"ok","id":"test","protocol":{
+                        "protocol":PROTOCOL,"min_client":MIN_CLIENT_PROTOCOL,"min_gateway":MIN_GATEWAY_PROTOCOL,"version":null,"build":null
+                    }}),
+                    "POST /v1/clients HTTP/1.1" => fixture["answers"]["POST /v1/clients"].clone(),
+                    "GET /v1/sessions/actions/search?q=&limit=50 HTTP/1.1" => json!({"sessions":[]}),
+                    path if path == create || path == detail => {
+                        let body = serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
+                        json!({
+                            "id":"new","channel":"tui","agent_name":"Vis","status":"idle","live":false,"turn_count":0,
+                            "root":"/new", "project_id":body["project_id"], "group_id":body["group_id"],
+                            "attach":{"epoch":"e","cursor":0},
+                            "resume":{"root":"/new","cursor":0}, "queued_turns":[], "queue_paused":null,
+                            "transcript":{"turns":[]},"live_views":{"views":[]},"input_views":{"requests":[]},
+                            "model_settings":{"model":null,"default":null},"slashes":{"commands":[]},
+                            "keybindings":{"keybindings":[]}
+                        })
+                    }
+                    path if path == turn => json!({
+                        "turn_id":"t", "status":"completed", "trace":{"iterations":[{"position":1}]}
+                    }),
+                    _ if request.starts_with("GET /v1/attach") => {
+                        socket.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\ndata: {\"type\":\"stream.ready\",\"epoch\":\"e\",\"stream_id\":\"ready\",\"server_time_ms\":0,\"max_sessions\":32}\n\n").await.unwrap();
+                        assert!(attach.replace(socket).is_none());
+                        continue;
+                    }
+                    _ => panic!("unexpected request {request}"),
+                }.to_string();
+                socket.write_all(format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+            }
+        });
+        let client = Arc::new(Client::connect(target, "dev").await.unwrap());
+        let (messages, mut messages_in) = mpsc::channel(16);
+        let (requests, mut requests_in) = mpsc::channel(16);
+        let connected = Arc::clone(&client);
+        let worker = tokio::spawn(async move {
+            serve(&connected, Startup::default(), &messages, &mut requests_in).await;
+        });
+        let (replies, mut replies_in) = mpsc::channel(1);
+        timeout(Duration::from_secs(8), async {
+            assert!(matches!(
+                messages_in.recv().await,
+                Some(Message::StreamConnected)
+            ));
+            assert!(matches!(
+                messages_in.recv().await,
+                Some(Message::Sessions(_))
+            ));
+            requests
+                .send(Request::Feature(Feature::CreateSession, replies))
+                .await
+                .unwrap();
+            let mut app = crate::state::App::new(None);
+            let mut runtime = crate::shell::runtime::Runtime::default();
+            let input = runtime.feature_reply(&app, replies_in.recv().await.unwrap(), 100);
+            assert!(
+                input.open.is_none(),
+                "create must not request session detail"
+            );
+            assert_eq!(input.messages.len(), 1);
+            for message in input.messages {
+                app.reduce(message);
+            }
+            assert_eq!(app.active_session().unwrap().root.as_deref(), Some("/new"));
+            assert!(matches!(
+                open_session(&client, "new", &mut None).await.unwrap(),
+                Message::OpenedAt { .. }
+            ));
+            let repair = read_or_write(&client, "new", &SessionRequest::Repair(Default::default()))
+                .await
+                .unwrap();
+            assert_eq!(repair["history"]["turns"], json!([]));
+            assert_eq!(repair["attach"]["epoch"], "e");
+            let scoped = navigator::session::Create {
+                launch: Launch::default(),
+                root: None,
+                project: Some("project".into()),
+                group: None,
+            }
+            .run(&client)
+            .await
+            .unwrap();
+            assert_eq!(scoped["project_id"], "project");
+            assert!(scoped["group_id"].is_null());
+            let ended = read_or_write(
+                &client,
+                "new",
+                &SessionRequest::Turn {
+                    turn_id: "t".into(),
+                    purpose: TurnRead::Terminal {
+                        generation: 1,
+                        pending: None,
+                    },
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(ended["iterations"], json!([{"position":1}]));
+        })
+        .await
+        .unwrap();
+        worker.abort();
+        mock.abort();
+        let paths: Vec<_> = std::iter::from_fn(|| paths.try_recv().ok()).collect();
+        assert_eq!(paths.len(), expect.len() + 4, "{paths:?}");
+        assert!(paths[2].starts_with("GET /v1/attach"));
+        assert_eq!(
+            paths[3],
+            "GET /v1/sessions/actions/search?q=&limit=50 HTTP/1.1"
+        );
+        assert_eq!(&paths[4..], &expect);
     }
 
     #[test]

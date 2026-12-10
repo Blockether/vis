@@ -107,6 +107,6 @@ pub(super) fn import<'a>(
         if created {
             g.services().events.created(&facts);
         }
-        Ok(Response::json(201, &soul(g, &facts, None)))
+        Ok(Response::json(201, &soul(g, &facts)))
     })
 }

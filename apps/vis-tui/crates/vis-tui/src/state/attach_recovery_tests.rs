@@ -252,6 +252,7 @@ fn missing_attach_removes_the_cached_session_and_stops_its_watchdog() {
     let tab = Watch {
         session: "s".into(),
         token: session(&app).epoch,
+        floor: None,
     };
     app.reduce(Message::SessionNotLive {
         tab: tab.clone(),

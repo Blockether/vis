@@ -32,8 +32,8 @@ impl VoiceDirection {
         format!("/v1/sessions/{}/{}", encoded(sid), self.route())
     }
 
-    fn job_path(self, sid: &str, id: &str) -> String {
-        format!("{}/jobs/{}", self.session_path(sid), encoded(id))
+    fn job_path(self, id: &str) -> String {
+        format!("/v1/{}/jobs/{}", self.route(), encoded(id))
     }
 }
 
@@ -158,7 +158,7 @@ impl Client {
             .header("Content-Length", len)
             .body(reqwest::Body::wrap_stream(ReaderStream::new(file)));
         let job: Value = self.json(request, COLD_WAIT).await?;
-        let path = direction.job_path(sid, job_id(&job)?);
+        let path = direction.job_path(job_id(&job)?);
         let result = self.await_voice_job(&path, &mut progress).await;
         self.forget_voice_job(&path).await;
         Ok(result?["text"].as_str().unwrap_or_default().into())
@@ -192,7 +192,7 @@ impl Client {
             StatusCode::OK => self.write_audio(response, file).await,
             StatusCode::ACCEPTED => {
                 let job: Value = response.json().await.map_err(|e| self.transport(e))?;
-                let path = direction.job_path(sid, job_id(&job)?);
+                let path = direction.job_path(job_id(&job)?);
                 let result = async {
                     self.await_voice_job(&path, &mut progress).await?;
                     let audio = self

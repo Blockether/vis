@@ -130,7 +130,7 @@ providers:
         assert secret not in path.read_text(), "A receipt or event log exposed the secret."
     saved_log = (root / "gateway.log").read_text()
     with gateway(args, state, user, reuse=True, private=True, extra_env=resources) as host:
-        row = host.send("/v1/settings/fixture_token")
+        row = host.send("/v1/settings?ids=fixture_token")["items"]["fixture_token"]["setting"]
         assert secret not in json.dumps(row) and row["is_set"] is True
 
         def load_state(status):

@@ -601,11 +601,11 @@ describe('composer response controls', () => {
   // Regression, session 75371ea8-06af-4853-9d13-1056672df5db: a failed
   // initial read left Astra's verbosity absent after the connection recovered.
   it.each([
-    ['/v1/settings/verbosity', 'reconnect'],
+    ['/v1/settings', 'reconnect'],
     ['/v1/router', 'reconnect'],
-    ['/v1/settings/verbosity', 'wake'],
+    ['/v1/settings', 'wake'],
     ['/v1/router', 'wake'],
-    ['/v1/settings/verbosity', 'session switch'],
+    ['/v1/settings', 'session switch'],
     ['/v1/router', 'session switch'],
   ])('recovers %s on %s through the real gateway client', async (failedPath, recovery) => {
     const user = userEvent.setup();
@@ -615,15 +615,14 @@ describe('composer response controls', () => {
     let offline = true;
     const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
       const path = new URL(url).pathname;
-      if (offline && path.endsWith(failedPath)) throw new TypeError('Network unavailable');
+      if (offline && init?.method !== 'POST' && path.endsWith(failedPath)) throw new TypeError('Network unavailable');
       if (path.endsWith('/v1/router')) return Response.json({ providers: fleet });
       if (path.endsWith('/v1/settings') && init?.method === 'POST') {
         expect(JSON.parse(String(init.body))).toMatchObject({ id: 'verbosity', action: 'cycle' });
         verbosity = { ...verbosity, value: 'medium' };
+        return Response.json(verbosity);
       }
-      return Response.json(
-        path.endsWith('verbosity') || init?.method === 'POST' ? verbosity : null,
-      );
+      return Response.json({ items: { verbosity: { setting: verbosity } } });
     });
     vi.stubGlobal('fetch', fetcher);
     const gateway = new GatewayClient({
@@ -640,7 +639,7 @@ describe('composer response controls', () => {
         router: gateway.router.bind(gateway),
         defaultModel: gateway.defaultModel.bind(gateway),
         cachedSetting: gateway.cachedSetting.bind(gateway),
-        setting: gateway.setting.bind(gateway),
+        settingsItems: gateway.settingsItems.bind(gateway),
         setSetting: gateway.setSetting.bind(gateway),
         submitTurn,
       },
@@ -652,7 +651,11 @@ describe('composer response controls', () => {
         },
       },
     });
+    const settingsReads = () => fetcher.mock.calls.filter(([url, init]) =>
+      (init?.method ?? 'GET') === 'GET' && /\/v1\/settings(?:\/|$)/.test(new URL(url).pathname));
     await act(async () => {});
+    if (failedPath !== '/v1/settings') expect(settingsReads()).toHaveLength(1);
+    const settingsBeforeRecovery = settingsReads().length;
     expect(fetcher.mock.calls.some(([url]) => new URL(url).pathname.endsWith(failedPath))).toBe(true);
     expect(screen.queryByRole('button', { name: /verbosity/i })).not.toBeInTheDocument();
     offline = false;
@@ -667,6 +670,7 @@ describe('composer response controls', () => {
       }
     });
     const chip = await screen.findByRole('button', { name: /verbosity — low/i });
+    if (recovery === 'wake') expect(settingsReads()).toHaveLength(settingsBeforeRecovery + 1);
     await user.click(chip);
     await screen.findByRole('button', { name: /verbosity — medium/i });
     // A later failed refresh must retain the recovered, chosen value.
@@ -695,12 +699,12 @@ describe('composer response controls', () => {
     const fetcher = vi.fn(async (url: string) => {
       const path = new URL(url).pathname;
       if (path.endsWith('/v1/router')) return Response.json({ providers: fleet });
-      return Response.json(path.endsWith('verbosity') ? verbosity : null);
+      return Response.json({ items: { verbosity: { setting: verbosity } } });
     });
     vi.stubGlobal('fetch', fetcher);
     const gateway = new GatewayClient({ url: 'http://gateway.example.com/first-connect' });
     const verbosityReads = () =>
-      fetcher.mock.calls.filter(([url]) => new URL(url).pathname.endsWith('/v1/settings/verbosity')).length;
+      fetcher.mock.calls.filter(([url]) => new URL(url).pathname.endsWith('/v1/settings')).length;
     const connectionListeners = new Set<(connected: boolean) => void>();
     const emit = (connected: boolean) =>
       act(() => {
@@ -714,7 +718,7 @@ describe('composer response controls', () => {
         router: gateway.router.bind(gateway),
         defaultModel: gateway.defaultModel.bind(gateway),
         cachedSetting: gateway.cachedSetting.bind(gateway),
-        setting: gateway.setting.bind(gateway),
+        settingsItems: gateway.settingsItems.bind(gateway),
         setSetting: gateway.setSetting.bind(gateway),
         submitTurn: turnSubmitter(),
       },
@@ -745,9 +749,11 @@ describe('composer response controls', () => {
       routerProvider('openai-codex', { is_default: false, models: ['gpt-6-astra', 'gpt-6-luna'] }),
     ];
     const fetcher = vi.fn(async (url: string) => {
-      const path = new URL(url).pathname;
-      if (path.endsWith('/v1/router')) return Response.json({ providers: fleet });
-      if (path.endsWith('/v1/sessions/s1/model')) return Response.json({ model: null, default: own });
+      const { pathname, searchParams } = new URL(url);
+      if (pathname.endsWith('/v1/router')) return Response.json({ providers: fleet });
+      if (pathname.endsWith('/v1/sessions/s1') && searchParams.get('include') === 'model') {
+        return Response.json({ model_settings: { model: null, default: own } });
+      }
       return Response.json(null);
     });
     vi.stubGlobal('fetch', fetcher);

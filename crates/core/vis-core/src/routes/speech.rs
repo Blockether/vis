@@ -20,20 +20,8 @@ pub(super) const ROUTES: super::Area = &[
     (Method::Post, "/v1/speech/model", model),
     (Method::Get, "/v1/speech/jobs/:job-id", job),
     (Method::Delete, "/v1/speech/jobs/:job-id", job),
-    (Method::Get, "/v1/sessions/:sid/speech/jobs/:job-id", job),
-    (Method::Delete, "/v1/sessions/:sid/speech/jobs/:job-id", job),
     (Method::Get, "/v1/speech/jobs/:job-id/events", events),
-    (
-        Method::Get,
-        "/v1/sessions/:sid/speech/jobs/:job-id/events",
-        events,
-    ),
     (Method::Get, "/v1/speech/jobs/:job-id/audio", audio),
-    (
-        Method::Get,
-        "/v1/sessions/:sid/speech/jobs/:job-id/audio",
-        audio,
-    ),
     (Method::Get, "/v1/speech/voices", voices),
     (Method::Post, "/v1/speech/voices", voices),
     (Method::Delete, "/v1/speech/voices/:voice-id", voice),
@@ -426,10 +414,9 @@ fn owns(row: &Value, dir: Direction) -> bool {
 
 pub(super) fn job<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p.clone(), "job-id");
+        let id = path_id(p, "job-id");
         let dir = direction(req);
         let row = job_row(g, &id).await?;
-        check_scope(g, p).await?;
         if req.method == "DELETE" && row.as_ref().is_none_or(|row| owns(row, dir)) {
             if let Some(port) = g.services().inference.as_deref() {
                 port.forget_speech_job(id).await?;
@@ -445,10 +432,9 @@ pub(super) fn job<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFut
 
 fn audio<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p.clone(), "job-id");
+        let id = path_id(p, "job-id");
         let dir = Direction::Synthesize;
         let row = job_row(g, &id).await?;
-        check_scope(g, p).await?;
         let row = row
             .filter(|row| owns(row, dir))
             .ok_or_else(|| missing_job(dir, &id))?;
@@ -488,7 +474,6 @@ pub(super) fn events<'a>(
             };
         }
         let row = job_row(g, &id).await?;
-        check_scope(g, p).await?;
         if !row.is_some_and(|row| owns(&row, dir)) {
             return Err(missing_job(dir, &id));
         }

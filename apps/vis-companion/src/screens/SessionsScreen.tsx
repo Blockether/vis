@@ -122,6 +122,8 @@ const STALE_POLL_MS = 20_000;
 // It stays a net — a stream can stop without saying so — just a slack one, and a
 // stream that drops puts the five-second cadence back on the very next tick.
 const STREAMED_POLL_MS = 30_000;
+const QUIET_POLL_MS = 30_000;
+const WAKE_STREAM_WAIT_MS = 100;
 // The fleet head does not report every edit on a deeper project page.
 const PROJECT_PAGE_CHECK_MS = 60_000;
 
@@ -243,10 +245,6 @@ function clientFor(conn: GatewayConn): GatewayClient {
 }
 
 /** Read a session's transcript ahead of the click that is about to open it. */
-function warmTranscript(conn: GatewayConn, session: Session): void {
-  clientFor(conn).warmTranscript(session);
-}
-
 // Keep the current list through one failed read of a machine that previously answered.
 // The durable counter also hides its tab after three consecutive failures.
 const OUTAGE_CONFIRMING_MISSES = 2;
@@ -395,6 +393,8 @@ export function SessionsScreen({
   share = null,
   onDiscardShare,
 }: Props) {
+  const openSessionRef = useRef(openSession);
+  useLayoutEffect(() => { openSessionRef.current = openSession; }, [openSession]);
   const primaryKey = primary ? machineKey(primary) : null;
   // A machine OWNS its projects: every row belongs to exactly one gateway, and a
   // project only exists inside the machine it lives on. The fleet is therefore
@@ -472,11 +472,19 @@ export function SessionsScreen({
   // must not re-run the effect that owns the timer.
   const fleetStreamingRef = useRef(false);
   const lastWindowReadAt = useRef(0);
+  const headRound = useRef(0);
+  const headCadence = useRef(new Map<string, { startedAt: number; round: number; unchanged: number }>());
+  const activeScope = useRef(scope);
+  useLayoutEffect(() => { activeScope.current = scope; }, [scope]);
+  const wakeHeadFallback = useRef<number | undefined>(undefined);
+  const lastReady = useRef<{ gateway: string; at: number } | null>(null);
   // Only in-flight reads retain newer frames; settled snapshots need no overlay cache.
   // null parks a row until the post-terminal read has warmed its transcript.
   const fleetReads = useRef(
     new Set<{
       key: string;
+      signal?: AbortSignal;
+      startedAt: number;
       updates: Map<string, Partial<Session> | null>;
       superseded: boolean;
     }>(),
@@ -630,7 +638,10 @@ export function SessionsScreen({
       const key = machineKey(conn);
       const api = clientFor(conn);
       const updates = new Map<string, Partial<Session> | null>();
-      const flight = { key, updates, superseded: false };
+      const startedAt = Date.now();
+      const cadence = { startedAt, round: ++headRound.current, unchanged: headCadence.current.get(key)?.unchanged ?? 0 };
+      headCadence.current.set(key, cadence);
+      const flight = { key, signal, startedAt, updates, superseded: false };
       fleetReads.current.add(flight);
       // A BOUNDED READ FAILS ON ITS OWN DEADLINE. The outer signal is a cancellation —
       // the screen went away, nobody is owed an answer — and stays one. The deadline is
@@ -664,6 +675,8 @@ export function SessionsScreen({
       const cancelled = () => signal?.aborted || flight.superseded;
       const failureMessage = (cause: unknown) =>
         probe?.signal.aborted && silence !== null ? silence : (cause as Error).message;
+      const open = openSessionRef.current;
+      const skipWarm = open && machineKey(open.conn) === key ? open.sid : undefined;
       return (async () => {
         try {
           // A poll that answers with the rows already on screen is NOT NEWS. Patching
@@ -699,16 +712,11 @@ export function SessionsScreen({
             const countedUnread = servedUnread(rows, held?.countedUnread);
             const countedStopped = servedStopped(rows, held?.countedStopped);
             if (!quiet) setMachineReads((current) => new Map(current).set(key, (current.get(key) ?? 0) + 1));
-            if (
-              held &&
-              held.error === null &&
-              held.answered &&
-              merged === held.sessions &&
-              overview === held.overview &&
-              countedUnread === held.countedUnread &&
-              countedStopped === held.countedStopped
-            )
-              return;
+            const unchanged = held && held.error === null && held.answered &&
+              merged === held.sessions && overview === held.overview &&
+              countedUnread === held.countedUnread && countedStopped === held.countedStopped;
+            cadence.unchanged = unchanged ? Math.min(cadence.unchanged + 1, 3) : 0;
+            if (unchanged) return;
             patchMachine(key, (machine) => ({
               ...machine,
               sessions: merged,
@@ -721,7 +729,7 @@ export function SessionsScreen({
               isHidden: false,
             }));
           };
-          const next = await api.listSessions(requestSignal);
+          const next = await api.listSessions(requestSignal, skipWarm);
           if (cancelled()) return null;
           supersedeOlderReads();
           alive();
@@ -729,6 +737,7 @@ export function SessionsScreen({
           return null;
         } catch (cause) {
           if (cancelled()) return null;
+          cadence.unchanged = 0;
           const failure = failureMessage(cause);
           const held = machinesRef.current.find((machine) => machineKey(machine.conn) === key);
           const misses = rememberMachineOutage(key, failure);
@@ -755,6 +764,7 @@ export function SessionsScreen({
         }
       })().finally(() => {
         fleetReads.current.delete(flight);
+        if (cancelled() && headCadence.current.get(key) === cadence) headCadence.current.delete(key);
         if (giveUp !== undefined) window.clearTimeout(giveUp);
         signal?.removeEventListener('abort', cancel);
       });
@@ -881,6 +891,7 @@ export function SessionsScreen({
       // Which paired machines this load reads. A partial poll skips the streamed one.
       only: (conn: GatewayConn) => boolean = () => true,
       eventGateway?: string,
+      onlyIfIdle = false,
     ) => {
       if (eventGateway !== undefined) gatewayRefreshes.current.add(eventGateway);
       if (background) {
@@ -903,7 +914,14 @@ export function SessionsScreen({
           // Read an event's own gateway, also when the event arrives during a partial poll.
           const queued = background ? new Set(gatewayRefreshes.current) : null;
           if (background) gatewayRefreshes.current.clear();
-          const selected = paired.filter((conn) => only(conn) || queued?.has(clientFor(conn).base));
+          const selected = paired.filter((conn) => {
+            if (queued?.has(clientFor(conn).base)) return true;
+            if (!only(conn)) return false;
+            return !onlyIfIdle || ![...fleetReads.current].some((read) =>
+              read.key === machineKey(conn) && !read.superseded && !read.signal?.aborted &&
+              Date.now() - read.startedAt < STALE_POLL_MS,
+            );
+          });
           only = () => false;
           for (const conn of selected.filter(dark)) reconnectMachine(conn);
           await Promise.all(
@@ -922,6 +940,13 @@ export function SessionsScreen({
     },
     [loadMachine, reconnectMachine],
   );
+
+  const refreshHeads = useCallback((since: number, only: (conn: GatewayConn) => boolean, signal?: AbortSignal) => {
+    void load(signal, false, (conn) => {
+      const last = headCadence.current.get(machineKey(conn));
+      return only(conn) && (!last || last.round <= since);
+    });
+  }, [load]);
 
   // Draft presence changes the gateway-owned order, so reload when it changes.
   const dirtyOverlay = useMemo(
@@ -954,8 +979,7 @@ export function SessionsScreen({
     );
   }, [fleetKey]);
 
-  // Prime the list behind an open transcript once, using cached rows when available;
-  // visible polling remains separate.
+  // Prime the list behind an open transcript once, using cached rows when available.
   const hasRows = machines.some((machine) => machine.sessions !== null);
   useEffect(() => {
     if (isVisible || hasRows) return;
@@ -974,19 +998,17 @@ export function SessionsScreen({
     if (!isVisible) return;
     const controller = new AbortController();
     const refreshLiveStates = () => {
-      // This tick is a REACHABILITY probe, and the fleet stream is a better one:
-      // while it delivers, every transition arrives as a frame and this read is only
-      // the net under a stream that stopped. So keep the tick, slow the READ.
-      // The stream carries ONE gateway only. Every other paired machine has no frames,
-      // so the tick keeps reading those machines at the full cadence.
       const now = Date.now();
-      if (fleetStreamingRef.current && now - lastWindowReadAt.current < STREAMED_POLL_MS) {
-        const streamed = subscriptionsRef.current?.gatewayUrl;
-        void load(controller.signal, true, (conn) => clientFor(conn).base !== streamed);
-        return;
-      }
-      lastWindowReadAt.current = now;
-      void load(controller.signal, true);
+      const streamed = subscriptionsRef.current?.gatewayUrl;
+      const checkStreamed = !fleetStreamingRef.current || now - lastWindowReadAt.current >= STREAMED_POLL_MS;
+      if (checkStreamed) lastWindowReadAt.current = now;
+      void load(controller.signal, true, (conn) => {
+        if (clientFor(conn).base === streamed) return checkStreamed;
+        const key = machineKey(conn);
+        const cadence = headCadence.current.get(key);
+        return key === activeScope.current || !cadence || cadence.unchanged < 3 ||
+          now - cadence.startedAt >= QUIET_POLL_MS;
+      }, undefined, true);
     };
 
     void load(controller.signal);
@@ -994,20 +1016,29 @@ export function SessionsScreen({
     // The session-list request is also the reachability check. Drop overlapping polls
     // and do not trust mobile `visibilityState` as the sole visibility signal.
     const timer = window.setInterval(refreshLiveStates, 5_000);
-    // Waking is the one moment the rows are guaranteed stale, and a suspended
-    // poll may still be latched: drop the latch, then refresh.
     const stopWake = onWake(() => {
-      pollStartedAt.current = null;
-      lastWindowReadAt.current = Date.now();
-      void load(controller.signal, true);
+      // A stream ready after wake can do the active head read. If it never
+      // arrives, HTTP still refreshes that machine without waiting for SSE.
+      const now = Date.now();
+      lastWindowReadAt.current = now;
+      const streamed = subscriptionsRef.current?.gatewayUrl;
+      const isStreamed = (conn: GatewayConn) => clientFor(conn).base === streamed;
+      const since = headRound.current;
+      refreshHeads(since, (conn) => !isStreamed(conn), controller.signal);
+      window.clearTimeout(wakeHeadFallback.current);
+      const ready = lastReady.current;
+      if (ready && ready.gateway === streamed && ready.at >= now - 300) return;
+      wakeHeadFallback.current = streamed ? window.setTimeout(() => {
+        refreshHeads(since, isStreamed, controller.signal);
+      }, WAKE_STREAM_WAIT_MS) : undefined;
     });
     return () => {
       controller.abort();
+      window.clearTimeout(wakeHeadFallback.current);
       window.clearInterval(timer);
       stopWake();
     };
-    // A connection identity change should preserve the existing frame until its data arrives.
-  }, [dirtyOverlay, fleetKey, isVisible, load]);
+  }, [dirtyOverlay, fleetKey, isVisible, load, refreshHeads]);
 
   useEffect(() => {
     if (!isVisible) return;
@@ -1159,6 +1190,7 @@ export function SessionsScreen({
     // row that moves under it.
     if (!subscriptions) return;
     let refreshTimer: number | null = null;
+    let readyTimer: number | undefined;
     const readWindow = () => {
       if (refreshTimer !== null) window.clearTimeout(refreshTimer);
       // Coalesce lifecycle bursts, then ask the gateway for its canonical order.
@@ -1178,7 +1210,17 @@ export function SessionsScreen({
       }
       // Ready is sent after the server registered this subscriber. An HTTP open
       // alone can precede registration, and reconnects carry no replay.
-      if (event.type === 'stream.ready' || event.type === 'event.elided') {
+      if (event.type === 'stream.ready') {
+        const since = headRound.current;
+        lastReady.current = { gateway: subscriptions.gatewayUrl, at: Date.now() };
+        window.clearTimeout(wakeHeadFallback.current);
+        window.clearTimeout(readyTimer);
+        readyTimer = window.setTimeout(() => {
+          refreshHeads(since, (conn) => clientFor(conn).base === subscriptions.gatewayUrl);
+        }, 120);
+        return;
+      }
+      if (event.type === 'event.elided') {
         readWindow();
         return;
       }
@@ -1222,6 +1264,7 @@ export function SessionsScreen({
       stopState();
       fleetStreamingRef.current = false;
       if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      window.clearTimeout(readyTimer);
     };
   }, [
     applyFleetFrame,
@@ -1230,6 +1273,7 @@ export function SessionsScreen({
     loadMachine,
     nudgeProject,
     refreshGateway,
+    refreshHeads,
     rereadOrder,
     subscriptions,
   ]);
@@ -1930,7 +1974,6 @@ export function SessionsScreen({
     () => ({
       open: onOpen,
       read: noteOpenedRead,
-      warm: warmTranscript,
       rename: renameSession,
       fork: forkSession,
       exportSession: exportRow,

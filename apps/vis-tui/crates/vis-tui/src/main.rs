@@ -294,13 +294,12 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                         sync_theme = true;
                         repaint = true;
                     }
-                    let created = matches!(reply, network::FeatureReply::Created(Ok(_), None));
                     let change = runtime.feature_reply(&app, reply, now);
                     if let Some(text) = change.copy { copy_to_terminal(&mut clipboard, tty.backend_mut(), &text, &log).await; }
                     inputs.extend(change.messages);
                     features.extend(change.requests);
                     if let Some(id) = change.open {
-                        action = Some(if created { network::Request::OpenCreated(id) } else { network::Request::Open(id) });
+                        action = Some(network::Request::Open(id));
                     }
                     repaint |= change.repaint;
                     None
@@ -544,7 +543,8 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 },
             };
             if let Some(action) = action { let _ = requests.try_send(action); }
-            let startup_bound = resume_picker && matches!(&message, Some(Message::OpenedAt { .. }));
+            let startup_bound = resume_picker
+                && inputs.iter().chain(&message).any(|msg| matches!(msg, Message::OpenedAt { .. }));
             for feature in features {
                 if requests.send(network::Request::Feature(feature, reply_out.clone())).await.is_err() { break; }
             }

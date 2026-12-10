@@ -67,6 +67,10 @@ impl ProviderRoutes for Host {
 }
 
 impl Store for Host {
+    fn agent_get(&self, _: String) -> StoreFuture<'_, Option<Value>> {
+        Box::pin(async { Ok(None) })
+    }
+
     fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
         Box::pin(async move {
             Ok((id == SID).then(|| SessionFacts {
@@ -139,7 +143,7 @@ fn gateway() -> (Gateway, Rc<Host>) {
 
 fn request(method: &str, path: &str, body: Value) -> Request {
     let mut request = Request::new(method, path).with_body(body.to_string().into_bytes());
-    request.headers.insert("x-vis-protocol", "24");
+    request.headers.insert("x-vis-protocol", "25");
     request
 }
 
@@ -213,12 +217,6 @@ fn fleet_routes_dispatch_and_write_contract_values() {
             "provider_auth",
         ),
         (
-            "GET",
-            "/v1/providers/p/models?show_all=YeS",
-            Value::Null,
-            "provider_models",
-        ),
-        (
             "POST",
             "/v1/providers/p/reset-credits/consume",
             json!({"account_id":"acct","idempotency_key":"once"}),
@@ -273,10 +271,9 @@ fn fleet_routes_dispatch_and_write_contract_values() {
             json!({"flow_id":"f","input":"sample"})
         )
     );
-    assert_eq!(calls[9], (ProviderOp::Models, json!({"show_all":true})));
-    assert_eq!(calls[13].1["role"], "fallback");
+    assert_eq!(calls[12].1["role"], "fallback");
     assert_eq!(
-        calls[14],
+        calls[13],
         (
             ProviderOp::AuthComplete,
             json!({"flow_id":"f","input":"sample","access_key_id":"id","access_key_secret":"secret"})
@@ -285,7 +282,7 @@ fn fleet_routes_dispatch_and_write_contract_values() {
     // Without a purpose the body stays empty; the console sign-in names it.
     assert_eq!(calls[3], (ProviderOp::AuthStart, Value::Null));
     assert_eq!(calls[8], (ProviderOp::Logout, Value::Null));
-    for (call, op) in [(15, ProviderOp::AuthStart), (16, ProviderOp::Logout)] {
+    for (call, op) in [(14, ProviderOp::AuthStart), (15, ProviderOp::Logout)] {
         assert_eq!(calls[call], (op, json!({"purpose":"console"})));
     }
 }
@@ -300,7 +297,15 @@ fn reads_the_pin_and_clears_it_for_the_next_turn() {
         pin
     );
     assert_eq!(
-        success(&g, request("GET", &path, Value::Null), "session_model")["model"],
+        success(
+            &g,
+            request(
+                "GET",
+                &format!("/v1/sessions/{SID}?include=model"),
+                Value::Null
+            ),
+            "session"
+        )["model_settings"]["model"],
         pin
     );
     assert!(
@@ -348,13 +353,11 @@ fn vault_needs_a_live_named_lease_and_refuses_caching() {
 }
 
 #[test]
-fn a_session_id_with_no_record_has_no_model_pair() {
+fn a_missing_session_with_model_include_is_not_found() {
     let (g, _) = gateway();
-    let path = "/v1/sessions/00000000-0000-4000-8000-000000000034/model";
-    assert_eq!(
-        success(&g, request("GET", path, Value::Null), "session_model"),
-        json!({"model": null, "default": null})
-    );
-    let response = ready(g.handle(request("GET", "/v1/sessions/bad/model", Value::Null)));
-    assert_eq!(response.status, 404);
+    for id in ["00000000-0000-4000-8000-000000000034", "bad"] {
+        let path = format!("/v1/sessions/{id}?include=model");
+        let response = ready(g.handle(request("GET", &path, Value::Null)));
+        assert_eq!(response.status, 404);
+    }
 }

@@ -950,6 +950,17 @@ export function onSettingsChanged(base: string, receive: () => void): () => void
 
 /** Mounted provider lists per gateway base URL, given the fleet after an extension reload. */
 const routerRefreshListeners = new Map<string, Set<(rows: RouterProvider[]) => void>>();
+const extensionReloadListeners = new Map<string, Set<() => void>>();
+
+export function onExtensionsReloaded(base: string, receive: () => void): () => void {
+  const listeners = extensionReloadListeners.get(base) ?? new Set();
+  listeners.add(receive);
+  extensionReloadListeners.set(base, listeners);
+  return () => {
+    listeners.delete(receive);
+    if (!listeners.size) extensionReloadListeners.delete(base);
+  };
+}
 /** Recent reload ids per gateway base URL, so each reload refreshes the fleet once. */
 const seenReloads = new Map<string, string[]>();
 const SEEN_RELOADS_LIMIT = 16;
@@ -975,9 +986,6 @@ export function onRouterRefresh(base: string, receive: (rows: RouterProvider[]) 
 const providerResetInflight = new Map<string, Promise<ProviderResetOutcome>>();
 /** In-flight router reads per base URL, so concurrent opens cost one request. */
 const routerInflight = new Map<string, Promise<RouterProvider[]>>();
-
-/** When each gateway's settings panels were last warmed, per base URL. */
-const panelWarmed = new Map<string, number>();
 
 /** When each gateway last answered its stable feature negotiation payload. */
 const capabilityReads = new Map<string, number>();
@@ -1028,6 +1036,46 @@ const deviceFlights = new Map<string, Promise<DevicesState>>();
 const transcriptPrefetches = new Map<string, Promise<boolean>>();
 /** Shared reads finish into the cache even when one reader leaves. */
 const transcriptReads = new Map<string, Promise<TranscriptTurn[]>>();
+const healthReads = new Map<string, { work: Promise<GatewayHealth>; controller: AbortController; readers: number }>();
+const healthAnswers = new Map<string, { at: number; answer: GatewayHealth }>();
+const asrReads = new Map<string, Promise<VoiceModelState>>();
+const asrAnswers = new Map<string, { at: number; state?: VoiceModelState }>();
+const ASR_SHARE_MS = 2_000;
+interface SessionModelAnswer {
+  model?: ModelPref | null;
+  default?: ModelPref | null;
+}
+export type AttachFloor = { epoch: string; cursor: number };
+
+interface SessionViewsAnswer {
+  live_views: { views: unknown[] };
+  input_views: { requests: unknown[] };
+}
+
+interface SessionOpenSnapshot {
+  session: Session;
+  attach: AttachFloor;
+  transcript: TranscriptTurn[];
+  liveViews: LiveView[];
+  inputViews: HumanInputRequest[];
+  model: SessionModelAnswer;
+}
+
+const sessionModelReads = new Map<string, Promise<SessionModelAnswer | null>>();
+
+/** Join a read without letting one caller cancel another. */
+function sharedRead<T>(reads: Map<string, Promise<T>>, key: string, start: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) return Promise.reject(signal.reason);
+  let work = reads.get(key);
+  if (!work) {
+    work = start().finally(() => {
+      if (reads.get(key) === work) reads.delete(key);
+    });
+    reads.set(key, work);
+  }
+  return signal ? raceAbort(work, signal) : work;
+}
+
 
 /** References from unread rows near the viewport, shared across client instances. */
 const retainedTranscripts = new Map<string, number>();
@@ -2263,12 +2311,7 @@ export class GatewayClient {
     const timer = window.setTimeout(() => deadline.abort(), PROBE_TIMEOUT_MS);
     const probe = linkSignals(signal ? [signal, deadline.signal] : [deadline.signal]);
     try {
-      await this.request(
-        'GET',
-        '/healthz',
-        undefined,
-        probe.signal,
-      );
+      await this.health(probe.signal);
       return true;
     } catch (e) {
       // A token-gated gateway still answers /healthz; a 401 means "reachable
@@ -2299,8 +2342,32 @@ export class GatewayClient {
    * is how the app learns WHY it was refused — and how it detects the reverse
    * case, a gateway too old to know it is too old.
    */
-  health(signal?: AbortSignal): Promise<GatewayHealth> {
-    return this.request<GatewayHealth>('GET', '/healthz', undefined, signal);
+  health(signal?: AbortSignal, maxAgeMs = 0): Promise<GatewayHealth> {
+    const key = `${this.base}\u0000${this.token ?? ''}`;
+    const held = healthAnswers.get(key);
+    if (held && Date.now() - held.at < maxAgeMs && !signal?.aborted) return Promise.resolve(held.answer);
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    let read = healthReads.get(key);
+    if (!read) {
+      const controller = new AbortController();
+      const work = this.request<GatewayHealth>('GET', '/healthz', undefined, controller.signal).then((answer) => {
+        if (answer && !controller.signal.aborted) healthAnswers.set(key, { answer, at: Date.now() });
+        return answer;
+      }).finally(() => {
+        if (healthReads.get(key)?.controller === controller) healthReads.delete(key);
+      });
+      read = { work, controller, readers: 0 };
+      healthReads.set(key, read);
+    }
+    const flight = read;
+    flight.readers += 1;
+    return (signal ? raceAbort(flight.work, signal) : flight.work).finally(() => {
+      flight.readers -= 1;
+      if (flight.readers || healthReads.get(key) !== flight) return;
+      // A probe that times out alone must free its request slot too.
+      healthReads.delete(key);
+      flight.controller.abort();
+    });
   }
 
   /**
@@ -2511,12 +2578,27 @@ export class GatewayClient {
     signal?: AbortSignal;
     engine?: string | null;
   } = {}): Promise<VoiceModelState> {
-    return this.request<VoiceModelState>(
-      start ? 'POST' : 'GET',
-      withEngine('/v1/voice/model', engine),
-      undefined,
-      signal,
-    );
+    const path = withEngine('/v1/voice/model', engine);
+    const key = `${this.base}\u0000${path}\u0000${this.token ?? ''}`;
+    const held = asrAnswers.get(key);
+    if (!start && held?.state && Date.now() - held.at < ASR_SHARE_MS && !signal?.aborted) {
+      return Promise.resolve(held.state);
+    }
+    const read = () => {
+      const answer: { at: number; state?: VoiceModelState } = { at: 0 };
+      asrAnswers.set(key, answer);
+      return this.request<VoiceModelState>(start ? 'POST' : 'GET', path, undefined, start ? signal : undefined)
+        .then((state) => {
+          answer.at = Date.now();
+          answer.state = state;
+          return state;
+        });
+    };
+    if (start) {
+      asrReads.delete(key);
+      return read();
+    }
+    return sharedRead(asrReads, key, read, signal);
   }
 
   /** [[voiceModel]] for the speaking direction, optionally scoped to one voice. */
@@ -2659,10 +2741,10 @@ export class GatewayClient {
           : { kind: 'audio' as const, blob: await response.blob() },
     );
     if (answer.kind === 'audio') return answer.blob;
-    const finished = await this.awaitSpeechJob(base, answer.job, signal);
+    const finished = await this.awaitSpeechJob(answer.job, signal);
     const blob = await this.requestBody(
       'GET',
-      `${base}/jobs/${encodeURIComponent(finished.id)}/audio`,
+      `/v1/speech/jobs/${encodeURIComponent(finished.id)}/audio`,
       { signal },
       (response) => response.blob(),
     );
@@ -2670,7 +2752,7 @@ export class GatewayClient {
     // nothing - finished jobs expire on their own.
     void this.request(
       'DELETE',
-      `${base}/jobs/${encodeURIComponent(finished.id)}`,
+      `/v1/speech/jobs/${encodeURIComponent(finished.id)}`,
       undefined,
       signal,
     ).catch(() => undefined);
@@ -2745,12 +2827,8 @@ export class GatewayClient {
    * job's own event stream pushes the terminal frame; a failed stream falls back to
    * reading the job resource, so an odd proxy cannot strand the audio.
    */
-  private async awaitSpeechJob(
-    base: string,
-    job: SpeechJob,
-    signal?: AbortSignal,
-  ): Promise<SpeechJob> {
-    const path = `${base}/jobs/${encodeURIComponent(job.id)}`;
+  private async awaitSpeechJob(job: SpeechJob, signal?: AbortSignal): Promise<SpeechJob> {
+    const path = `/v1/speech/jobs/${encodeURIComponent(job.id)}`;
     const deadline = Date.now() + SPEECH_JOB_TIMEOUT_MS;
     let latest = job;
     if (!latest.is_done) {
@@ -2874,13 +2952,12 @@ export class GatewayClient {
    * reads is never a poll interval stale and there is no "ask again" to time.
    */
   private voiceJobStream(
-    sid: string,
     jobId: string,
     onJob: (job: VoiceJob) => void,
     signal?: AbortSignal,
   ): Promise<VoiceJob> {
     return this.followJobStream<VoiceJob>(
-      `/v1/sessions/${encodeURIComponent(sid)}/voice/jobs/${encodeURIComponent(jobId)}`,
+      `/v1/voice/jobs/${encodeURIComponent(jobId)}`,
       jobId,
       { event: VOICE_JOB_EVENT, stream: 'voice_job', label: 'transcription', end: 'the transcript' },
       onJob,
@@ -2992,11 +3069,11 @@ export class GatewayClient {
   }
 
   /** Drop a collected job. Finished jobs also expire on the gateway by themselves. */
-  async forgetVoiceJob(sid: string, jobId: string): Promise<void> {
+  private async forgetVoiceJob(jobId: string): Promise<void> {
     try {
       await this.request(
         'DELETE',
-        `/v1/sessions/${encodeURIComponent(sid)}/voice/jobs/${encodeURIComponent(jobId)}`,
+        `/v1/voice/jobs/${encodeURIComponent(jobId)}`,
       );
     } catch {
       // Housekeeping: the transcript is already in the composer.
@@ -3049,7 +3126,6 @@ export class GatewayClient {
     const job = accepted.is_done
       ? accepted
       : await this.voiceJobStream(
-          sid,
           accepted.id,
           (tick) =>
             report({
@@ -3059,7 +3135,7 @@ export class GatewayClient {
             }),
           signal,
         );
-    void this.forgetVoiceJob(sid, job.id);
+    void this.forgetVoiceJob(job.id);
     if (job.phase === 'failed' || job.error) {
       throw new GatewayError(0, job.error || 'transcription failed');
     }
@@ -3128,20 +3204,42 @@ export class GatewayClient {
     return readSnapshot<Toggle>(this.settingsKey('setting', target, id));
   }
 
-  /**
-   * One toggle by id. `/v1/settings` only lists what the settings sheet shows,
-   * so screen-owned knobs (reasoning effort lives in the composer footer) are
-   * read one at a time here. The answer is snapshotted for the seed above.
-   */
+  /** Read and cache one setting without asking for the full catalog. */
   async setting(id: string, signal?: AbortSignal, target?: SettingsTarget): Promise<Toggle> {
-    const toggle = await this.request<Toggle>(
-      'GET',
-      `/v1/settings/${encodeURIComponent(id)}?${this.settingsQuery(target)}`,
-      undefined,
-      signal,
+    const item = (await this.readSettingsItems([id], [], target, signal))?.[id];
+    if (item?.setting?.id !== id) {
+      const status = item?.status ?? 502;
+      throw new GatewayError(status, errorText(item, status), item);
+    }
+    if (!signal?.aborted) writeSnapshot(this.settingsKey('setting', target, id), item.setting);
+    return item.setting;
+  }
+
+  private async readSettingsItems(
+    ids: readonly string[], globalIds: readonly string[], target?: SettingsTarget, signal?: AbortSignal,
+  ): Promise<Record<string, { setting?: Toggle; status?: number; error?: unknown }>> {
+    const query = new URLSearchParams(this.settingsQuery(target));
+    if (ids.length) query.set('ids', ids.join(','));
+    if (globalIds.length) query.set('global_ids', globalIds.join(','));
+    const { items } = await this.request<{ items: Record<string, { setting?: Toggle; status?: number; error?: unknown }> }>(
+      'GET', `/v1/settings?${query}`, undefined, signal,
     );
-    writeSnapshot(this.settingsKey('setting', target, id), toggle);
-    return toggle;
+    return items;
+  }
+
+  async settingsItems(
+    ids: readonly string[], globalIds: readonly string[], target: SettingsTarget, signal?: AbortSignal,
+  ): Promise<Partial<Record<string, Toggle>>> {
+    const items = await this.readSettingsItems(ids, globalIds, target, signal);
+    const rows: Partial<Record<string, Toggle>> = {};
+    const globals = new Set(globalIds);
+    for (const id of [...ids, ...globalIds]) {
+      const row = items?.[id]?.setting;
+      if (!row || row.id !== id) continue;
+      rows[id] = row;
+      if (!signal?.aborted) writeSnapshot(this.settingsKey('setting', globals.has(id) ? undefined : target, id), row);
+    }
+    return rows;
   }
 
   async setSetting(
@@ -3453,7 +3551,7 @@ export class GatewayClient {
   //
   // Assembling that payload costs the daemon a real auth/limits probe per
   // provider (seconds on a cold gateway), so the answer is cached here for
-  // ROUTER_TTL_MS, shared by every screen, prefetched at connect time, and
+  // ROUTER_TTL_MS, shared by every screen, and
   // served stale-while-revalidating: opening the picker paints instantly and
   // any refresh lands underneath. Every mutation below drops the entry.
 
@@ -3512,6 +3610,7 @@ export class GatewayClient {
       if (seen.includes(reloadId)) return;
       seenReloads.set(key, [...seen, reloadId].slice(-SEEN_RELOADS_LIMIT));
     }
+    for (const receive of extensionReloadListeners.get(key) ?? []) receive();
     // Session context rows go stale too. Their lists read them again on this refresh.
     for (const stale of routerKeys(key)) {
       const entry = routerCache.get(stale);
@@ -3529,40 +3628,6 @@ export class GatewayClient {
   /** A client saved a setting on this gateway: mounted settings views read it again. */
   settingsChanged(): void {
     for (const receive of [...(settingsChangedListeners.get(this.base) ?? [])]) receive();
-  }
-
-  /**
-   * Warm the router cache in the background. Fire-and-forget: never throws,
-   * never blocks a render, and collapses into any request already in flight.
-   */
-  prefetchRouter(): void {
-    if (this.isRouterFresh()) return;
-    // A background warm asks live only the providers without a current verdict.
-    // A full read is a live auth and limits call per provider, upstream, and a
-    // sweep of every paired machine paid it every 5 minutes for a panel nobody
-    // opened. The Providers panel asks live when it opens (`live` below).
-    void this.router(undefined, { probe: 'changed' }).catch(() => undefined);
-  }
-
-  /**
-   * Warm every settings panel of this machine, fire-and-forget.
-   *
-   * Settings is opened on ONE machine at a time but the fleet is swept, because
-   * the flicker is a cold panel, not a slow one: whichever machine the reader
-   * opens has already answered. Each read is TTL-stamped (`PANEL_TTL_MS`) and
-   * `devices` has its own freshness window, so a wake costs nothing when the
-   * fleet was swept a minute ago.
-   */
-  prefetchPanels(): void {
-    if (Date.now() - (panelWarmed.get(this.base) ?? 0) < PANEL_TTL_MS) return;
-    panelWarmed.set(this.base, Date.now());
-    const quietly = (work: Promise<unknown>) => void work.catch(() => undefined);
-    quietly(this.settings());
-    quietly(this.capabilities());
-    quietly(this.mcpServers());
-    quietly(this.devices());
-    quietly(this.automations());
-    this.prefetchRouter();
   }
 
   /**
@@ -3747,16 +3812,29 @@ export class GatewayClient {
     }
   }
 
+  private sessionModelReadKey(sid: string): string {
+    return `${this.snapshotKey('model', sid)}\u0000${this.token ?? ''}`;
+  }
+
+  private readSessionModel(sid: string, signal?: AbortSignal): Promise<SessionModelAnswer | null> {
+    const key = this.sessionModelReadKey(sid);
+    return sharedRead(sessionModelReads, key, () => this.request<{ model_settings: SessionModelAnswer }>(
+      'GET', `/v1/sessions/${encodeURIComponent(sid)}?include=model`,
+    ).then(({ model_settings }) => {
+      this.noteSessionDefaultModel(sid, model_settings.default ?? null);
+      return model_settings;
+    }), signal);
+  }
+
+  noteSessionDefaultModel(sid: string, pref: ModelPref | null): ModelPref | null {
+    const key = this.snapshotKey('model-default', sid);
+    const fallback = pref?.model ? pref : null;
+    if (fallback || readSnapshot<ModelPref>(key)) writeSnapshot(key, fallback);
+    return fallback ?? this.cachedDefaultModel();
+  }
+
   async sessionModel(sid: string, signal?: AbortSignal): Promise<ModelPref | null> {
-    const response = await this.request<{ model?: ModelPref }>(
-      'GET',
-      `/v1/sessions/${encodeURIComponent(sid)}/model`,
-      undefined,
-      signal,
-    );
-    const pref = response.model ?? null;
-    writeSnapshot(this.snapshotKey('model', sid), pref);
-    return pref;
+    return (await this.readSessionModel(sid, signal))?.model ?? null;
   }
 
   /**
@@ -3796,7 +3874,7 @@ export class GatewayClient {
    * `sessionModel` answers only the explicit pin (null for "default"), so any
    * surface that names the live model needs this fallback.
    *
-   * With `sid`, the session's own `/model` answer comes first. A project
+   * With `sid`, the session's own model settings come first. A project
    * `.vis/config.yml` overlay can set that session's default, and the gateway
    * default does not show it (issue #311). A failed read, or a gateway that names
    * no session default, falls back to the gateway default.
@@ -3807,18 +3885,12 @@ export class GatewayClient {
    */
   async defaultModel(signal?: AbortSignal, sid?: string): Promise<ModelPref | null> {
     if (sid) {
-      const own = await this.request<{ default?: ModelPref | null } | null>(
-        'GET',
-        `/v1/sessions/${encodeURIComponent(sid)}/model`,
-        undefined,
-        signal,
-      ).then(
-        (response) => (response?.default?.model ? response.default : null),
+      const own = await this.readSessionModel(sid, signal).then(
+        (response) => response?.default,
         () => undefined,
       );
-      const key = this.snapshotKey('model-default', sid);
-      if (own !== undefined && (own || readSnapshot<ModelPref>(key))) writeSnapshot(key, own);
-      if (own) return own;
+      if (signal?.aborted) throw signal.reason;
+      if (own?.model) return own;
     }
     const rows = await this.router(signal);
     const row =
@@ -4047,13 +4119,13 @@ export class GatewayClient {
   }
 
   async slashes(sid: string, signal?: AbortSignal): Promise<SlashCommand[]> {
-    const response = await this.request<{ commands: SlashCommand[] }>(
+    const response = await this.request<{ slashes: { commands: SlashCommand[] } }>(
       'GET',
-      `/v1/sessions/${encodeURIComponent(sid)}/slashes`,
+      `/v1/sessions/${encodeURIComponent(sid)}?include=slashes&channel=web`,
       undefined,
       signal,
     );
-    return response.commands ?? [];
+    return response.slashes.commands;
   }
 
   // GET /v1/sessions/:sid/suggest?kind=file&q= — the SHARED fuzzy file index
@@ -4585,7 +4657,7 @@ export class GatewayClient {
    * overview, so an unchanged head is also the gateway's word that the count printed
    * under every project header is still true.
    */
-  async listSessions(signal?: AbortSignal): Promise<Session[]> {
+  async listSessions(signal?: AbortSignal, openSid?: string): Promise<Session[]> {
     // THE ONE FACT THE GATEWAY CANNOT KNOW (see `dirtySessionIds`).
     //
     // Which sessions this list holds, and in what order, is the gateway's own
@@ -4711,7 +4783,7 @@ export class GatewayClient {
     // is different: wait for its newest page before returning it, so NEW never outruns
     // its transcript. Rows seen for the first time, and rows saved by an earlier run,
     // warm behind the list: a cold start that waited for them painted seconds late.
-    const visible = head.rows;
+    const visible = openSid ? head.rows.filter((row) => row.id !== openSid) : head.rows;
     this.prefetchActiveTranscripts(visible);
     if (!(await this.prefetchSettledTranscripts(listed ? cached : null, visible)))
       return this.withoutDeletedSessions(cached ?? []);
@@ -5149,18 +5221,77 @@ export class GatewayClient {
     if (includeQueued && !Array.isArray(queuedTurns)) {
       throw new Error('Gateway response omitted queued_turns');
     }
-    const merged = reconcileSession(
-      this.heldSessionRow(sid),
-      row as Session,
-      readSnapshot<SessionGoal>(this.snapshotKey('goal', sid)),
-    );
-    writeSnapshot(this.snapshotKey('session', sid), merged);
-
+    const merged = this.storeSessionDetail(sid, row);
     if (includeQueued) {
       this.storeQueuedTurns(sid, queuedTurns as SubmittedTurn[]);
       this.queuePaused.set(sid, queuePausedFromWire(queuePaused));
     }
     return merged;
+  }
+
+  private storeSessionDetail(sid: string, row: Session): Session {
+    const merged = reconcileSession(this.heldSessionRow(sid), row, readSnapshot<SessionGoal>(this.snapshotKey('goal', sid)));
+    writeSnapshot(this.snapshotKey('session', sid), merged);
+    return merged;
+  }
+
+  private readonly sessionOpenReads = new Map<string, Promise<SessionOpenSnapshot>>();
+  private readonly sessionOpenControllers = new Map<string, AbortController>();
+
+  /** All consumers of a reset share the same pre-read replay floor and HTTP response. */
+  sessionOpen(sid: string, reset: SseEvent, signal: AbortSignal): Promise<SessionOpenSnapshot> {
+    const key = JSON.stringify([sid, reset.epoch, reset.attach_id, reset.seq]);
+    return sharedRead(this.sessionOpenReads, key, () => {
+      this.sessionOpenControllers.get(sid)?.abort();
+      const controller = new AbortController();
+      this.sessionOpenControllers.set(sid, controller);
+      return this.retrySessionOpen(sid, reset.epoch, controller.signal).finally(() => {
+        if (this.sessionOpenControllers.get(sid) === controller) this.sessionOpenControllers.delete(sid);
+      });
+    }, signal);
+  }
+
+  private async retrySessionOpen(sid: string, epoch: unknown, signal: AbortSignal): Promise<SessionOpenSnapshot> {
+    for (const delay of [0, 400, 800]) {
+      if (delay) await abortableDelay(delay, signal);
+      try {
+        return await this.readSessionOpen(sid, epoch, signal);
+      } catch {
+        signal.throwIfAborted();
+      }
+    }
+    await abortableDelay(1_600, signal);
+    return this.readSessionOpen(sid, epoch, signal);
+  }
+
+  private async readSessionOpen(sid: string, epoch: unknown, signal: AbortSignal): Promise<SessionOpenSnapshot> {
+    const archivedAt = this.cachedSession(sid)?.archived_at;
+    const sections = 'queued,transcript,live_views,input_views,model';
+    const path = `/v1/sessions/${encodeURIComponent(sid)}?include=${sections}&limit=${TRANSCRIPT_PAGE}&iteration_limit=8&summary=true`;
+    const answer = await this.request<Session & SessionViewsAnswer & {
+      attach: AttachFloor; queued_turns: SubmittedTurn[]; queue_paused: unknown;
+      transcript: { turns: TranscriptTurn[]; total: number; offset: number; has_more: boolean };
+      model_settings: SessionModelAnswer;
+    }>('GET', path, undefined, signal, true);
+    signal.throwIfAborted();
+    const { attach, queued_turns, queue_paused, transcript, live_views, input_views, model_settings, ...row } = answer;
+    if (typeof attach?.epoch !== 'string' || !Number.isSafeInteger(attach.cursor) ||
+        !Array.isArray(queued_turns) || !Array.isArray(transcript?.turns) ||
+        !Array.isArray(live_views?.views) || !Array.isArray(input_views?.requests) || !model_settings) {
+      throw new Error('Gateway response omitted a session snapshot section');
+    }
+    if (typeof epoch === 'string' && attach.epoch !== epoch) throw new Error('Gateway event epoch changed during attach');
+    const currentArchive = this.cachedSession(sid)?.archived_at;
+    // Keep an archive change already confirmed while the read was in flight.
+    const session = this.storeSessionDetail(sid, currentArchive === archivedAt ? row : { ...row, archived_at: currentArchive });
+    const history = await this.storeTranscriptPage(sid, {
+      turns: transcript.turns, offset: transcript.offset, total: transcript.total, hasMore: transcript.has_more,
+    }, true, signal);
+    signal.throwIfAborted();
+    this.storeQueuedTurns(sid, queued_turns);
+    this.queuePaused.set(sid, queuePausedFromWire(queue_paused));
+    return { session, attach, transcript: history, liveViews: liveViewsFromWire(live_views.views).map(appSummary),
+      inputViews: inputViewsFromWire(input_views.requests), model: model_settings };
   }
 
   /**
@@ -5840,8 +5971,12 @@ export class GatewayClient {
     limit: number,
     urgent: boolean,
   ): Promise<TranscriptTurn[]> {
-    const key = this.snapshotKey('transcript', sid);
     const page = await this.fetchTranscriptPage(sid, { limit }, undefined, urgent);
+    return this.storeTranscriptPage(sid, page, urgent);
+  }
+
+  private async storeTranscriptPage(sid: string, page: TranscriptPage, urgent: boolean, signal?: AbortSignal): Promise<TranscriptTurn[]> {
+    const key = this.snapshotKey('transcript', sid);
     const compose = () => {
       const cached = this.cachedTranscript(sid);
       const held = transcriptWindows.get(key);
@@ -5883,7 +6018,7 @@ export class GatewayClient {
     if (stale.length) {
       const repaired = await Promise.all(
         stale.map(([at, row]) =>
-          this.fetchTranscriptPage(sid, { offset: windowOffset + at, limit: 1 }, undefined, urgent)
+          this.fetchTranscriptPage(sid, { offset: windowOffset + at, limit: 1 }, signal, urgent)
             // Indexes move when a turn is deleted: take only the row we asked about.
             .then((older) => older.turns.filter((turn) => turn.turn_id === row.turn_id))
             // The newest page is still an answer; the next read tries the row again.
@@ -5900,6 +6035,7 @@ export class GatewayClient {
         'tail',
       );
     }
+    signal?.throwIfAborted();
     writeSnapshot(key, turns);
     // The window starts at the OLDEST row we hold, which may predate this page.
     transcriptWindows.set(key, { offset: windowOffset, total: page.total });
@@ -6729,21 +6865,46 @@ export class GatewayClient {
     return { turns: this.storeQueuedTurns(sid, response.turns), paused };
   }
 
-  /**
-   * The typed input requests this session is BLOCKED on right now.
-   *
-   * SSE carries `view.open` live, but a screen opened (or reloaded,
-   * or woken by a push) while a run is already parked has to read the open
-   * forms back from here — the same snapshot the TUI restores from.
-   */
+  private readonly sessionViewReads = new Map<string, {
+    controller: AbortController;
+    readers: number;
+    answer: Promise<SessionViewsAnswer>;
+  }>();
+
+  /** Batch reads started by the same event, not repairs that need a newer snapshot. */
+  private async sessionViews(sid: string, signal?: AbortSignal): Promise<SessionViewsAnswer> {
+    signal?.throwIfAborted();
+    let batch = this.sessionViewReads.get(sid);
+    if (!batch || batch.controller.signal.aborted) {
+      const controller = new AbortController();
+      const answer = Promise.resolve().then(() => {
+        if (this.sessionViewReads.get(sid)?.controller === controller) this.sessionViewReads.delete(sid);
+        controller.signal.throwIfAborted();
+        return this.request<SessionViewsAnswer>(
+          'GET', `/v1/sessions/${encodeURIComponent(sid)}?include=live_views,input_views&summary=true`,
+          undefined, controller.signal,
+        );
+      });
+      batch = { controller, readers: 0, answer };
+      this.sessionViewReads.set(sid, batch);
+    }
+    const active = batch;
+    active.readers += 1;
+    const drop = () => {
+      if (--active.readers === 0) active.controller.abort();
+    };
+    signal?.addEventListener('abort', drop, { once: true });
+    try {
+      return await (signal ? raceAbort(active.answer, signal) : active.answer);
+    } finally {
+      signal?.removeEventListener('abort', drop);
+      if (!signal?.aborted) drop();
+    }
+  }
+
   async inputViews(sid: string, signal?: AbortSignal): Promise<HumanInputRequest[]> {
-    const response = await this.request<{ requests: unknown[] }>(
-      'GET',
-      `/v1/sessions/${encodeURIComponent(sid)}/views/input`,
-      undefined,
-      signal,
-    );
-    return inputViewsFromWire(response.requests);
+    const { input_views } = await this.sessionViews(sid, signal);
+    return inputViewsFromWire(input_views.requests);
   }
 
   /** Apply one closed operator action to either View kind. */
@@ -6755,22 +6916,9 @@ export class GatewayClient {
     );
   }
 
-  /**
-   * The live views this session is SHOWING right now.
-   *
-   * SSE carries `view.open` and its patches, but a screen opened
-   * (or woken by a push, or reconnected after a gap) while a run is already
-   * halfway through a scan has to read the picture back from here — the same
-   * snapshot the TUI pane restores from, already materialized by the engine.
-   */
   async liveViews(sid: string, signal?: AbortSignal): Promise<LiveView[]> {
-    const response = await this.request<{ views: unknown[] }>(
-      'GET',
-      `/v1/sessions/${encodeURIComponent(sid)}/views/live?summary=true`,
-      undefined,
-      signal,
-    );
-    return liveViewsFromWire(response.views).map(appSummary);
+    const { live_views } = await this.sessionViews(sid, signal);
+    return liveViewsFromWire(live_views.views).map(appSummary);
   }
 
   /** Apply changes since the held sequence, or use the replacement picture. */
@@ -6909,6 +7057,40 @@ export class GatewayClient {
     }
   }
 
+  /** A finished turn and its stored steps, without fetching a history page. */
+  async turnForSettle(sid: string, tid: string, signal?: AbortSignal): Promise<TranscriptTurn | null> {
+    const path = `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}?include=trace&wait_ms=400`;
+    const { trace, ...row } = await this.request<TranscriptTurn & {
+      trace?: { iterations?: TranscriptIteration[]; trace_revision?: string };
+    }>('GET', path, undefined, signal);
+    if (row.turn_id !== tid || !isTerminalTurnStatus(row.status ?? '') || !Array.isArray(row.content) ||
+        typeof row.completed_at !== 'number' || typeof row.position !== 'number' ||
+        !Array.isArray(trace?.iterations) || trace.iterations.length !== row.iteration_count) return null;
+    return { ...row, iterations: trace.iterations, iterations_offset: 0,
+      iterations_total: trace.iterations.length, trace_revision: trace.trace_revision };
+  }
+
+  /** Replace the same row, or append only when the absolute positions meet. */
+  rememberSettledTurn(sid: string, row: TranscriptTurn): TranscriptTurn[] | null {
+    if (this.isSessionDeleted(sid)) return null;
+    const key = this.snapshotKey('transcript', sid);
+    const held = this.cachedTranscript(sid) ?? [];
+    const window = transcriptWindows.get(key);
+    if (!window) return null;
+    const index = held.findIndex((turn) => turn.turn_id === row.turn_id);
+    const tail = held.at(-1);
+    const append = index < 0 && window.offset + held.length === window.total &&
+      (tail ? typeof tail.position === 'number' && row.position === tail.position + 1
+        : window.total === 0 && (row.position === 0 || row.position === 1));
+    if (index < 0 && !append) return null;
+    const turns = append ? [...held, row] : held.map((turn, at) => at === index ? { ...turn, ...row } : turn);
+    writeSnapshot(key, turns);
+    if (append) transcriptWindows.set(key, { ...window, total: window.total + 1 });
+    // The turn is proven, but the session metadata has not been re-read.
+    transcriptStamps.delete(key);
+    return turns;
+  }
+
   /** Complete traces by session and turn, in least recently used order. */
   private readonly turnTraces = new Map<string, { rows: TranscriptIteration[]; revision?: string }>();
 
@@ -6933,22 +7115,22 @@ export class GatewayClient {
   ): Promise<TranscriptIteration[]> {
     const revision = turn?.trace_revision;
     const before = turn?.iterations_offset;
-    const query = revision && before ? `?before=${before}&trace_revision=${encodeURIComponent(revision)}` : '';
-    const response = await this.request<{
-      iterations: TranscriptIteration[] | null; prefix_revision?: string; trace_revision?: string;
+    const prefixQuery = revision && before ? `&before=${before}&trace_revision=${encodeURIComponent(revision)}` : '';
+    const { trace } = await this.request<{
+      trace?: { iterations?: TranscriptIteration[]; prefix_revision?: string; trace_revision?: string };
     }>(
       'GET',
-      `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}/trace${query}`,
+      `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}?include=trace${prefixQuery}`,
       undefined,
       signal,
     );
-    if (!Array.isArray(response.iterations)) throw new Error('Could not load turn steps.');
-    const prefix = !!query && response.prefix_revision === revision;
-    const rows = prefix ? response.iterations.concat(turn?.iterations ?? []) : response.iterations;
+    if (!Array.isArray(trace?.iterations)) throw new Error('Could not load turn steps.');
+    const prefix = !!prefixQuery && trace.prefix_revision === revision;
+    const rows = prefix ? trace.iterations.concat(turn?.iterations ?? []) : trace.iterations;
     if (signal?.aborted || this.isSessionDeleted(sid)) return rows;
     const key = `${sid}\u0000${tid}`;
     this.turnTraces.delete(key);
-    this.turnTraces.set(key, { rows, revision: prefix ? revision : response.trace_revision });
+    this.turnTraces.set(key, { rows, revision: prefix ? revision : trace.trace_revision });
     while (this.turnTraces.size > TURN_TRACE_CACHE_LIMIT) {
       const oldest = this.turnTraces.keys().next();
       if (oldest.done) break;

@@ -13,6 +13,7 @@ describe('the composer under an open artifacts sheet', () => {
   it('is hidden while the sheet is open, and comes back when it closes', async () => {
     const user = userEvent.setup();
     renderSessionScreen({
+      session: sessionFixture({ turn_count: 1 }),
       client: {
         sessionArtifacts: () =>
           Promise.resolve([
@@ -35,7 +36,7 @@ describe('the composer under an open artifacts sheet', () => {
     expect(composer).not.toHaveClass('hidden');
 
     await user.click(await screen.findByRole('button', { name: /^Session actions/ }));
-    await user.click(screen.getByRole('button', { name: 'Open artifacts (1)' }));
+    await user.click(screen.getByRole('button', { name: 'Open artifacts' }));
     expect(composer).toHaveClass('hidden');
 
     await user.click(screen.getByRole('button', { name: /close/i }));
@@ -53,6 +54,7 @@ describe('the composer under an open artifacts sheet', () => {
       },
     };
     renderSessionScreen({
+      session: sessionFixture({ turn_count: 1 }),
       client: {
         cachedCapabilities: () => capabilities,
         capabilities: () => Promise.resolve(capabilities),
@@ -77,11 +79,11 @@ describe('the composer under an open artifacts sheet', () => {
     expect(within(voicePanel).getByRole('button', { name: 'Retry voice' })).toBeVisible();
 
     await user.click(await screen.findByRole('button', { name: /^Session actions/ }));
-    await user.click(screen.getByRole('button', { name: 'Open artifacts (1)' }));
+    await user.click(screen.getByRole('button', { name: 'Open artifacts' }));
     const surface = screen.getByRole('region', {
       name: 'Artifacts produced by the model',
     });
-    await user.click(within(surface).getByRole('button', { name: /^open notes\.md/i }));
+    await user.click(await within(surface).findByRole('button', { name: /^open notes\.md/i }));
     expect(await screen.findByRole('dialog', { name: 'notes.md' })).toBeVisible();
     const overlayVoice = within(surface).getByRole('region', { name: 'Hands-free voice' });
     expect(within(overlayVoice).getByRole('button', { name: 'Retry voice' })).toBeVisible();

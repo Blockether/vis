@@ -778,9 +778,8 @@ it('resumes after a settled trace proves a stream stub without an iteration', as
   expect(t.control.mock.calls.at(-1)?.[1].attach).toEqual([{ session_id: 's1', attach_id: 1 }]);
   rows = [full];
   act(() => t.stream.emit(attached('s1', { seq: 12 })));
-  await tick();
-  expect(screen.getByText('Stored answer a.')).toBeInTheDocument();
   await tick(400);
+  expect(screen.getByText('Stored answer a.')).toBeInTheDocument();
   await reconnect(t);
   expect(t.control.mock.calls.at(-1)?.[1].attach).toEqual([{ session_id: 's1', attach_id: 1, after: 12, epoch: 'epoch-1' }]);
 });
@@ -1144,12 +1143,12 @@ it.each(['partial', 'complete', 'retry'])('uses an earlier transcript page to re
     offset = 0;
     return [old, ...history.filter((row) => row.turn_id !== old.turn_id)];
   });
-  let finishViews!: () => void;
-  const liveViews = vi.fn().mockResolvedValueOnce([]).mockImplementationOnce(() => new Promise<[]>(resolve => {
-    finishViews = () => resolve([]);
-  }));
-  const t = setup({ openingTranscript: async () => history, liveViews,
+  const t = setup({ openingTranscript: async () => history,
     transcriptEarlier, turnTrace, transcriptWindow: () => ({ offset, total: offset + history.length }) });
+  let finishCold: ((ok: boolean) => void) | undefined;
+  const stop = hub!.subscribeSession('s1', (event) => {
+    if (event.type === 'session.attached' && event.seq === 90) finishCold = hub?.recovery('s1')?.coldRead();
+  });
   await tick();
   act(() => t.stream.emit(attached('s1', { seq: 10, turn: turnSnapshot('a', 10) })));
   await tick();
@@ -1170,7 +1169,8 @@ it.each(['partial', 'complete', 'retry'])('uses an earlier transcript page to re
   await act(async () => finishTrace(proof === 'partial' ? steps : []));
   expect(turnTrace).toHaveBeenCalledTimes(proof === 'retry' ? 2 : 1);
   if (proof === 'retry') await act(async () => finishTrace(steps));
-  await act(async () => finishViews());
+  await act(async () => finishCold?.(true));
+  stop();
   await reconnect(t);
   expect(t.control.mock.calls.at(-1)?.[1].attach).toEqual([{ session_id: 's1', attach_id: 1, after: 90, epoch: 'epoch-1' }]);
 });
@@ -1444,22 +1444,23 @@ it('keeps other queue elisions after a full removal', async () => {
   expect(attachAfter(t)).toBeUndefined();
 });
 
-it.each(['meta', 'transcript', 'views', 'inputs'] as const)('limits cold retries to the failed %s read', async (domain) => {
-  const reads = { meta: vi.fn(async () => ({ id: 's1' })), transcript: vi.fn(async () => []),
-    views: vi.fn(async () => []), inputs: vi.fn(async () => []) };
-  const failure = new Error('Read failed');
-  for (let i = 0; i < 4; i++) reads[domain].mockRejectedValueOnce(failure);
-  const t = setup({ session: reads.meta, openingTranscript: reads.transcript, liveViews: reads.views, inputViews: reads.inputs });
+it('limits cold retries to four attempts for the shared snapshot', async () => {
+  const session = vi.fn(async () => ({ id: 's1' }));
+  for (let i = 0; i < 4; i++) session.mockRejectedValueOnce(new Error('Read failed'));
+  const transcript = vi.fn(async () => []);
+  const t = setup({ session, openingTranscript: transcript });
   await tick();
   act(() => t.stream.emit(attached('s1', { seq: 10 })));
   await tick(45_000);
-  for (const [key, read] of Object.entries(reads)) expect(read).toHaveBeenCalledTimes(key === domain ? 4 : 1);
+  expect(session).toHaveBeenCalledTimes(4);
+  expect(transcript).not.toHaveBeenCalled();
   expect(t.control).toHaveBeenCalledOnce();
   await reconnect(t);
   expect(attachAfter(t)).toBeUndefined();
   act(() => t.stream.emit(attached('s1', { seq: 15 })));
   await tick();
-  expect(reads[domain]).toHaveBeenCalledTimes(5);
+  expect(session).toHaveBeenCalledTimes(5);
+  expect(transcript).toHaveBeenCalledOnce();
   await reconnect(t);
   expect(attachAfter(t)).toBe(15);
 });

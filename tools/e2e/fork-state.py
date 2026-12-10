@@ -37,7 +37,7 @@ def turn(host, sid, request, stdout):
     path = f"{base}/{tid}"
     row = host.await_value(path, lambda v: v["status"] in {"completed", "failed"}, timeout=90)
     assert row["status"] == "completed", row
-    steps = host.send(path + "/trace")["iterations"]
+    steps = host.send(path + "?include=trace")["trace"]["iterations"]
     form = steps[0]["forms"][0]
     assert form.get("stdout", "").strip() == stdout, form
     return tid

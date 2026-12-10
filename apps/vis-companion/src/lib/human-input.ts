@@ -400,7 +400,7 @@ export function originLabel(
   };
 }
 
-/** Every pending request in a `GET /v1/sessions/:sid/views/input` body. */
+/** Every pending request from the `input_views` section. */
 export function inputViewsFromWire(raw: unknown): HumanInputRequest[] {
   return (Array.isArray(raw) ? raw : [])
     .map(humanInputRequestFromWire)

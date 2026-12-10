@@ -2583,110 +2583,6 @@
     {
       "audience": "sdk",
       "operations": {
-        "post": {
-          "request": "json",
-          "response": "json",
-          "response_schema": "sdk_subscription_created",
-          "extension": "background",
-          "sdk_owner": true,
-          "tag": "mutation",
-          "request_schema": "sdk_subscription_request",
-          "statuses": {
-            "201": {
-              "description": "The id of the new subscription."
-            },
-            "400": {
-              "schema": "error_response",
-              "description": "The body is not a valid subscription request."
-            },
-            "403": {
-              "schema": "error_response",
-              "description": "The caller holds no live named lease."
-            },
-            "404": {
-              "schema": "error_response",
-              "description": "The named session does not exist."
-            }
-          },
-          "summary": "Open an event subscription",
-          "description": "Opens a pull subscription on the gateway bus for this caller and returns its id. Events wait in a queue of the contract backlog size; the gateway closes a subscription that stays idle for 120 seconds.",
-          "section": "Events"
-        }
-      },
-      "path": "/v1/events/subscriptions"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
-        "get": {
-          "request": "none",
-          "response": "json",
-          "response_schema": "sdk_subscription_page",
-          "extension": "background",
-          "sdk_owner": true,
-          "tag": "observation",
-          "parameters": [
-            {
-              "name": "wait_ms",
-              "in": "query",
-              "schema": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "description": "The longest wait for an event, in milliseconds. The gateway caps it at 30000."
-            }
-          ],
-          "statuses": {
-            "200": {
-              "description": "The queued events and the number of dropped events."
-            },
-            "400": {
-              "schema": "error_response",
-              "description": "`wait_ms` is not a number from 0 up."
-            },
-            "403": {
-              "schema": "error_response",
-              "description": "The caller holds no live named lease."
-            },
-            "404": {
-              "schema": "error_response",
-              "description": "The subscription does not exist, or it belongs to another caller."
-            }
-          },
-          "summary": "Read an event subscription",
-          "description": "Returns the events that are queued for this subscription and removes them from it. `wait_ms` holds the call until an event arrives or the wait ends. `dropped` counts the events that the queue had to discard.",
-          "section": "Events"
-        },
-        "delete": {
-          "request": "none",
-          "response": "json",
-          "response_schema": "empty_object",
-          "extension": "background",
-          "sdk_owner": true,
-          "tag": "mutation",
-          "statuses": {
-            "200": {
-              "description": "The subscription is closed."
-            },
-            "403": {
-              "schema": "error_response",
-              "description": "The caller holds no live named lease."
-            },
-            "404": {
-              "schema": "error_response",
-              "description": "The subscription does not exist, or it belongs to another caller."
-            }
-          },
-          "summary": "Close an event subscription",
-          "description": "Closes the subscription and discards its queue. The caller's lease also closes its subscriptions when the lease ends.",
-          "section": "Events"
-        }
-      },
-      "path": "/v1/events/subscriptions/:subscription-id"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
         "get": {
           "request": "none",
           "response": "json",
@@ -2863,39 +2759,6 @@
           "statuses": {
             "200": {
               "description": "The deleted server name and `is_deleted` true."
-            }
-          }
-        },
-        "put": {
-          "request": "json",
-          "response": "json",
-          "response_schema": "mcp_server",
-          "request_schema": "mcp_server_write",
-          "parameters": [
-            {
-              "name": "scope",
-              "in": "query",
-              "schema": {
-                "type": "string"
-              },
-              "description": "The settings scope to read: global, project or session."
-            },
-            {
-              "name": "target_id",
-              "in": "query",
-              "schema": {
-                "type": "string"
-              },
-              "description": "The id of the project or session of a non-global scope."
-            }
-          ],
-          "tag": "mutation",
-          "summary": "Replace an MCP server",
-          "description": "Replaces the configuration of one MCP server and restarts it. The name comes from the path, so the body holds the definition alone.",
-          "section": "MCP",
-          "statuses": {
-            "200": {
-              "description": "The replaced server with its new connection state."
             }
           }
         }
@@ -3346,20 +3209,6 @@
               "transport": "json",
               "schema": "error_response",
               "description": "The project ID is not a valid UUID for a recursive request."
-            }
-          }
-        },
-        "get": {
-          "request": "none",
-          "response": "json",
-          "response_schema": "project",
-          "tag": "observation",
-          "summary": "Read one project",
-          "description": "Returns the project with its live session count. Answers 404 for an unknown project id.",
-          "section": "Projects",
-          "statuses": {
-            "200": {
-              "description": "The project."
             }
           }
         },
@@ -3990,45 +3839,6 @@
     {
       "audience": "sdk",
       "operations": {
-        "get": {
-          "request": "none",
-          "response": "json",
-          "response_schema": "provider_models",
-          "parameters": [
-            {
-              "name": "show_all",
-              "in": "query",
-              "schema": {
-                "type": "boolean"
-              },
-              "description": "Send `true` to include the models that a picker hides."
-            },
-            {
-              "name": "context_session_id",
-              "in": "query",
-              "schema": {
-                "type": "string",
-                "minLength": 1
-              },
-              "description": "Use the provider catalog of this session’s project. If the gateway finds no project, it uses the machine catalog."
-            }
-          ],
-          "tag": "observation",
-          "summary": "List one provider's models",
-          "description": "Returns the live model catalog of one provider, fetched in the gateway so that credential handling stays in one place. `show_all` adds the models that the picker hides by default, and `hidden_count` reports how many it added.",
-          "section": "Providers",
-          "statuses": {
-            "200": {
-              "description": "The model ids of the provider and the number of hidden models."
-            }
-          }
-        }
-      },
-      "path": "/v1/providers/:provider-id/models"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
         "post": {
           "request": "json",
           "response": "json",
@@ -4343,7 +4153,7 @@
             },
             "400": {
               "schema": "error_response",
-              "description": "The request or selected runtime is not valid."
+              "description": "The requested section or its options are invalid."
             },
             "409": {
               "schema": "error_response",
@@ -4358,13 +4168,77 @@
               "name": "include",
               "in": "query",
               "schema": {
-                "type": "string",
-                "const": "resume"
+                "type": "string"
               },
-              "description": "Set to `resume` to include the session root and the event cursor. A compatible older gateway can omit `resume`."
+              "description": "Comma-separated sections: queued, resume, transcript, live_views, input_views, model, slashes, keybindings. The model section is returned as `model_settings`."
+            },
+            {
+              "name": "limit",
+              "in": "query",
+              "schema": {
+                "type": "integer"
+              },
+              "description": "Number of transcript turns to read from the tail. Default: 20."
+            },
+            {
+              "name": "offset",
+              "in": "query",
+              "schema": {
+                "type": "integer"
+              },
+              "description": "Start the transcript at this offset instead of the tail."
+            },
+            {
+              "name": "iteration_limit",
+              "in": "query",
+              "schema": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "description": "Keep at most this many iterations per transcript turn."
+            },
+            {
+              "name": "attachments",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "Set to `descriptors` to omit inline transcript attachments."
+            },
+            {
+              "name": "summary",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "Set to `true` for live View summaries."
+            },
+            {
+              "name": "placement",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "Filter live Views by placement."
+            },
+            {
+              "name": "archived",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "Set to `true` to include archived live Views."
+            },
+            {
+              "name": "channel",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "Use `tui` or `web` for slash commands. Default: `web`."
             }
           ],
-          "description": "Create a session in the specified root and optional group. Supply both `provider` and `model` to pin the model for the session. Reuse an `idempotency_key` of 1 to 200 characters to get the same session on retry. Omit `runtime_id` to use the default. A new session emits `session.created`.",
+          "description": "Create a session in the specified root and optional project or group. A group must belong to the supplied project. Reuse an `idempotency_key` to retry without creating another session. Supply both `provider` and `model` to pin the model. A new session emits `session.created`. When `include` is supplied, the reply includes `attach.epoch` and `attach.cursor`, which is zero. Replay after that cursor only in the same epoch. Replayed events can overlap the snapshot.",
           "section": "Sessions"
         }
       },
@@ -4397,22 +4271,91 @@
               "name": "include",
               "in": "query",
               "schema": {
-                "type": "string",
-                "enum": [
-                  "queued",
-                  "resume"
-                ]
+                "type": "string"
               },
-              "description": "Set to `queued` for the queue or `resume` for the resume projection."
+              "description": "Comma-separated sections: queued, resume, transcript, live_views, input_views, model, slashes, keybindings. The model section is returned as `model_settings`."
+            },
+            {
+              "name": "limit",
+              "in": "query",
+              "schema": {
+                "type": "integer"
+              },
+              "description": "Number of transcript turns to read from the tail. Default: 20."
+            },
+            {
+              "name": "offset",
+              "in": "query",
+              "schema": {
+                "type": "integer"
+              },
+              "description": "Start the transcript at this offset instead of the tail."
+            },
+            {
+              "name": "iteration_limit",
+              "in": "query",
+              "schema": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "description": "Keep at most this many iterations per transcript turn."
+            },
+            {
+              "name": "attachments",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "Set to `descriptors` to omit inline transcript attachments."
+            },
+            {
+              "name": "summary",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "Set to `true` for live View summaries."
+            },
+            {
+              "name": "placement",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "Filter live Views by placement."
+            },
+            {
+              "name": "archived",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "Set to `true` to include archived live Views."
+            },
+            {
+              "name": "channel",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "Use `tui` or `web` for slash commands. Default: `web`."
             }
           ],
           "tag": "observation",
           "summary": "Read a session",
-          "description": "Read a session’s current metadata. Set `include=queued` to include its pending turns and queue pause state. Set `include=resume` to include the queue, the session root and the event cursor. A compatible older gateway can omit `resume`.",
+          "description": "Read the session and selected sections. When `include` is supplied, the reply includes `attach.epoch` and `attach.cursor`, captured before reading the sections. Replay after that cursor only in the same epoch. Replayed events can overlap the snapshot.",
           "section": "Sessions",
           "statuses": {
             "200": {
               "description": "The session metadata."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "The requested section or its options are invalid."
+            },
+            "404": {
+              "schema": "error_response",
+              "description": "The session does not exist."
             }
           }
         },
@@ -5827,21 +5770,6 @@
     {
       "audience": "sdk",
       "operations": {
-        "get": {
-          "request": "none",
-          "response": "json",
-          "extension": "background",
-          "response_schema": "session_model",
-          "tag": "observation",
-          "summary": "Read the session model",
-          "description": "Read the pinned provider and model, and the default that applies without a pin.",
-          "section": "Models",
-          "statuses": {
-            "200": {
-              "description": "The pinned and default model routes."
-            }
-          }
-        },
         "patch": {
           "request": "json",
           "response": "json",
@@ -5923,37 +5851,6 @@
     {
       "audience": "sdk",
       "operations": {
-        "get": {
-          "request": "none",
-          "response": "json",
-          "response_schema": "session_resource_logs",
-          "parameters": [
-            {
-              "name": "rid",
-              "in": "query",
-              "required": true,
-              "schema": {
-                "type": "string"
-              },
-              "description": "The resource ID within this session."
-            }
-          ],
-          "tag": "observation",
-          "summary": "Read session resource logs",
-          "description": "Read captured output from a managed resource in this session. The response gives null for an unknown resource or one without available logs.",
-          "section": "Resources",
-          "statuses": {
-            "200": {
-              "description": "Output lines in order, newest last, or null."
-            }
-          }
-        }
-      },
-      "path": "/v1/sessions/:sid/resources/logs"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
         "post": {
           "request": "none",
           "response": "json",
@@ -6001,77 +5898,6 @@
         }
       },
       "path": "/v1/sessions/:sid/resume-queue"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
-        "get": {
-          "request": "none",
-          "response": "json",
-          "extension": "background",
-          "response_schema": "session_seq",
-          "tag": "observation",
-          "summary": "Read the current session event cursor",
-          "description": "Read the current event sequence number for the session.",
-          "section": "Events",
-          "statuses": {
-            "200": {
-              "description": "The current event sequence number."
-            }
-          }
-        }
-      },
-      "path": "/v1/sessions/:sid/seq"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
-        "get": {
-          "request": "none",
-          "response": "json",
-          "response_schema": "session_slashes",
-          "parameters": [
-            {
-              "name": "channel",
-              "in": "query",
-              "schema": {
-                "type": "string"
-              },
-              "description": "The command channel: `web` by default, or `tui`."
-            }
-          ],
-          "tag": "observation",
-          "summary": "List session slash commands",
-          "description": "List slash commands for the selected client channel, including commands contributed by the extensions of the session root. An unknown channel returns 400.",
-          "section": "Extensions",
-          "statuses": {
-            "200": {
-              "description": "The slash commands for the channel."
-            }
-          }
-        }
-      },
-      "path": "/v1/sessions/:sid/slashes"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
-        "get": {
-          "request": "none",
-          "response": "json",
-          "response_schema": "keybinding_list",
-          "tag": "observation",
-          "summary": "List extension key bindings",
-          "description": "List the TUI key bindings from extensions active in the session root. The gateway loads the extensions on first use and returns bindings in extension order, then declaration order.",
-          "section": "Extensions",
-          "statuses": {
-            "200": {
-              "description": "The list of TUI key bindings."
-            }
-          }
-        }
-      },
-      "path": "/v1/sessions/:sid/keybindings"
     },
     {
       "audience": "sdk",
@@ -6195,91 +6021,6 @@
         }
       },
       "path": "/v1/sessions/:sid/speech"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
-        "delete": {
-          "request": "none",
-          "response": "json",
-          "response_schema": "forgotten",
-          "tag": "mutation",
-          "summary": "Forget a speech job of a session",
-          "description": "Forgets the synthesis job and deletes its audio file. An id that no job uses answers 200 as well, so a repeat is harmless. A job of the transcription direction answers 404.",
-          "section": "Speech",
-          "statuses": {
-            "200": {
-              "description": "The job is forgotten."
-            }
-          }
-        },
-        "get": {
-          "request": "none",
-          "response": "json",
-          "response_schema": "voice_job",
-          "tag": "observation",
-          "summary": "Read a speech job of a session",
-          "description": "Returns one synthesis job: its engine, phase, progress, completion, and its text and audio once they exist. Answers 404 for an id no job uses, and for a job of the transcription direction.",
-          "section": "Speech",
-          "statuses": {
-            "200": {
-              "description": "The job."
-            }
-          }
-        }
-      },
-      "path": "/v1/sessions/:sid/speech/jobs/:job-id"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
-        "get": {
-          "request": "none",
-          "response": "binary",
-          "statuses": {
-            "200": {
-              "media": [
-                "audio/*"
-              ],
-              "description": "The audio of the job.",
-              "headers": [
-                "Content-Length",
-                "Cache-Control"
-              ]
-            },
-            "425": {
-              "transport": "json",
-              "schema": "speech_audio_not_ready",
-              "description": "The job has no audio yet. The body carries its state."
-            }
-          },
-          "tag": "observation",
-          "summary": "Download the audio of a session speech job",
-          "description": "Returns the audio the job spoke, with its media type and length, and forbids caching. Answers 425 with the job state while the job holds no audio, so a client retries instead of caching an error. Answers 404 for a job of the transcription direction.",
-          "section": "Speech"
-        }
-      },
-      "path": "/v1/sessions/:sid/speech/jobs/:job-id/audio"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
-        "get": {
-          "request": "none",
-          "response": "sse",
-          "response_schema": "job_event_payload",
-          "tag": "observation",
-          "summary": "Stream the events of a session speech job",
-          "description": "Streams the state of one synthesis job as `text/event-stream`: the current state first, one frame per change after it. The stream ends itself on the terminal frame, so a client neither polls nor guesses when to stop reading. A comment goes out every 15 seconds while the job is quiet. Answers 404 for a job of the transcription direction.",
-          "section": "Speech",
-          "statuses": {
-            "200": {
-              "description": "The state of the job, then one frame per change."
-            }
-          }
-        }
-      },
-      "path": "/v1/sessions/:sid/speech/jobs/:job-id/events"
     },
     {
       "audience": "sdk",
@@ -6469,7 +6210,7 @@
           "request_schema": "turn_request",
           "tag": "mutation",
           "summary": "Submit a session turn",
-          "description": "Submit work to a session. The gateway emits `turn.started` if it starts the turn or `turn.queued` if it queues the turn. A retry with the same `idempotency_key` returns the existing turn with 200. An archived session returns 409.",
+          "description": "Submit work to a session. The gateway emits `turn.started` if it starts the turn or `turn.queued` if it queues the turn. A retry with the same `idempotency_key` returns the existing turn with 200. An archived session returns 409. Replay this turn’s events after the returned `seq` cursor.",
           "section": "Turns"
         }
       },
@@ -6500,7 +6241,7 @@
           "response_schema": "turn",
           "tag": "observation",
           "summary": "Read a session turn",
-          "description": "Read a live or stored turn. When the gateway advertises owner_turn_wait, the client that owns the session extensions can wait for the turn to settle or for pending calls. An unknown turn returns 404.",
+          "description": "Read a live or stored turn. Optionally wait for it to settle and include its trace. An unknown turn returns 404. The lease owner can still use `owner_wait_ms` to service client extensions.",
           "section": "Turns",
           "parameters": [
             {
@@ -6510,6 +6251,38 @@
                 "$ref": "#/$defs/owner_turn_wait_ms"
               },
               "description": "Wait at most this long. The request must carry the live client lease that owns the session extensions. Omit for an ordinary read."
+            },
+            {
+              "name": "include",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "Set to `trace` to include the trace under `trace`."
+            },
+            {
+              "name": "before",
+              "in": "query",
+              "schema": {
+                "type": "integer"
+              },
+              "description": "Read trace iterations before this index."
+            },
+            {
+              "name": "trace_revision",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "The trace revision to read."
+            },
+            {
+              "name": "wait_ms",
+              "in": "query",
+              "schema": {
+                "$ref": "#/$defs/owner_turn_wait_ms"
+              },
+              "description": "Wait for the turn to settle or this time to pass. On timeout, returns the current turn with HTTP 200. Cannot be combined with `owner_wait_ms`."
             }
           ],
           "statuses": {
@@ -6531,6 +6304,10 @@
             "403": {
               "schema": "error_response",
               "description": "The request does not carry the live client lease that owns the session extensions."
+            },
+            "404": {
+              "schema": "error_response",
+              "description": "The turn does not exist."
             }
           }
         },
@@ -6737,46 +6514,6 @@
           "request": "none",
           "response": "json",
           "extension": "background",
-          "response_schema": "turn_trace",
-          "parameters": [
-            {
-              "name": "before",
-              "in": "query",
-              "schema": {
-                "type": "integer",
-                "minimum": 1
-              },
-              "description": "The iterations_offset from a transcript turn with trace_revision. Return the steps before this offset when the revision matches. Otherwise, return the full trace."
-            },
-            {
-              "name": "trace_revision",
-              "in": "query",
-              "schema": {
-                "type": "string"
-              },
-              "description": "The trace_revision from the same transcript turn as before."
-            }
-          ],
-          "tag": "observation",
-          "summary": "Read a turn trace",
-          "description": "Read the recorded iterations of a turn in this session.",
-          "section": "Turns",
-          "statuses": {
-            "200": {
-              "description": "The iteration trace."
-            }
-          }
-        }
-      },
-      "path": "/v1/sessions/:sid/turns/:tid/trace"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
-        "get": {
-          "request": "none",
-          "response": "json",
-          "extension": "background",
           "response_schema": "session_usage",
           "tag": "observation",
           "summary": "Read total session usage",
@@ -6814,47 +6551,6 @@
     {
       "audience": "sdk",
       "operations": {
-        "patch": {
-          "request": "json",
-          "response": "json",
-          "request_schema": "session_vc_branch_request",
-          "response_schema": "session_vc_branches",
-          "tag": "mutation",
-          "summary": "Switch the session branch",
-          "description": "Check out a local branch in the session root. A working or archived session returns 409. A branch switch that Git refuses, such as a switch blocked by local changes, also returns 409.",
-          "section": "Version control",
-          "statuses": {
-            "200": {
-              "description": "The checked-out branch and the list of local branches."
-            }
-          }
-        }
-      },
-      "path": "/v1/sessions/:sid/vc/branch"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
-        "get": {
-          "request": "none",
-          "response": "json",
-          "response_schema": "session_vc_branches",
-          "tag": "observation",
-          "summary": "List session branches",
-          "description": "List local Git branches and the checked-out branch. A root without a Git repository returns an empty list. A session without a root returns 409.",
-          "section": "Version control",
-          "statuses": {
-            "200": {
-              "description": "The current branch and the list of local branches."
-            }
-          }
-        }
-      },
-      "path": "/v1/sessions/:sid/vc/branches"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
         "post": {
           "request": "json",
           "response": "json",
@@ -6877,21 +6573,6 @@
     {
       "audience": "sdk",
       "operations": {
-        "get": {
-          "request": "none",
-          "response": "json",
-          "response_schema": "view_requests",
-          "tag": "observation",
-          "extension": "background",
-          "summary": "List pending input requests",
-          "description": "List the input requests that are waiting for an answer in the session. Use the list to find open forms after connecting.",
-          "section": "Views",
-          "statuses": {
-            "200": {
-              "description": "The pending input requests."
-            }
-          }
-        },
         "post": {
           "request": "json",
           "response": "json",
@@ -6927,47 +6608,6 @@
     {
       "audience": "sdk",
       "operations": {
-        "get": {
-          "request": "none",
-          "response": "json",
-          "response_schema": "app_list",
-          "parameters": [
-            {
-              "name": "placement",
-              "in": "query",
-              "schema": {
-                "type": "string"
-              },
-              "description": "The placement to list, such as panel or attachment."
-            },
-            {
-              "name": "archived",
-              "in": "query",
-              "schema": {
-                "type": "boolean"
-              },
-              "description": "Set to true to list archived entries instead of entries that are not archived."
-            },
-            {
-              "name": "summary",
-              "in": "query",
-              "schema": {
-                "type": "boolean"
-              },
-              "description": "Set to true to omit the view body from each entry."
-            }
-          ],
-          "tag": "observation",
-          "extension": "background",
-          "summary": "List session live views",
-          "description": "List session live views in order of creation, oldest first. Closed apps stay in the list. Use the filters to select a placement, list archived apps, or omit view bodies.",
-          "section": "Views",
-          "statuses": {
-            "200": {
-              "description": "The session live views or their summaries."
-            }
-          }
-        },
         "post": {
           "request": "json",
           "response": "json",
@@ -7223,60 +6863,6 @@
         }
       },
       "path": "/v1/sessions/:sid/voice"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
-        "delete": {
-          "request": "none",
-          "response": "json",
-          "response_schema": "forgotten",
-          "tag": "mutation",
-          "summary": "Forget a transcription job of a session",
-          "description": "Forgets the transcription job and its recording. An id that no job uses answers 200 as well, so a repeat is harmless. A job of the synthesis direction answers 404.",
-          "section": "Voice",
-          "statuses": {
-            "200": {
-              "description": "The job is forgotten."
-            }
-          }
-        },
-        "get": {
-          "request": "none",
-          "response": "json",
-          "response_schema": "voice_job",
-          "tag": "observation",
-          "summary": "Read a transcription job of a session",
-          "description": "Returns one transcription job: its engine, phase, progress, completion, and its text once the engine has it. Answers 404 for an id no job uses, and for a job of the synthesis direction.",
-          "section": "Voice",
-          "statuses": {
-            "200": {
-              "description": "The job."
-            }
-          }
-        }
-      },
-      "path": "/v1/sessions/:sid/voice/jobs/:job-id"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
-        "get": {
-          "request": "none",
-          "response": "sse",
-          "response_schema": "job_event_payload",
-          "tag": "observation",
-          "summary": "Stream the events of a session transcription job",
-          "description": "Streams the state of one transcription job as `text/event-stream`: the current state first, one frame per change after it. A client that reconnects is told the terminal phase at once, because the stream reads the job after it subscribes. The stream ends itself on the terminal frame.",
-          "section": "Voice",
-          "statuses": {
-            "200": {
-              "description": "The state of the job, then one frame per change."
-            }
-          }
-        }
-      },
-      "path": "/v1/sessions/:sid/voice/jobs/:job-id/events"
     },
     {
       "audience": "sdk",
@@ -7550,7 +7136,7 @@
         "get": {
           "request": "none",
           "response": "json",
-          "response_schema": "settings",
+          "response_schema": "settings_read",
           "parameters": [
             {
               "name": "scope",
@@ -7583,15 +7169,35 @@
                 "type": "string"
               },
               "description": "The session to check for overrides. The response marks settings that this session gets from a more specific scope."
+            },
+            {
+              "name": "ids",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "Comma-separated setting ids to resolve at the request scope."
+            },
+            {
+              "name": "global_ids",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "Comma-separated setting ids to resolve at global scope. At most 32 distinct ids across both lists."
             }
           ],
           "tag": "observation",
           "summary": "List settings",
-          "description": "Returns the settings of one scope as groups of typed rows, with the value, the source and the override of each row. `revision` is the concurrency token that `PATCH /v1/settings` sends back, so two clients cannot overwrite one another.",
+          "description": "Returns the settings of one scope as groups of typed rows, with the value, the source and the override of each row. `revision` is the concurrency token that `PATCH /v1/settings` sends back, so two clients cannot overwrite one another. Give `ids` or `global_ids` to read only specific settings. The response has `items`, keyed by id, with either `setting` or `status` and `error` for each id.",
           "section": "Settings",
           "statuses": {
             "200": {
               "description": "The settings of the scope with their revision and lineage."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "The batch contains invalid or repeated ids."
             }
           }
         },
@@ -7724,68 +7330,6 @@
         }
       },
       "path": "/v1/settings"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
-        "get": {
-          "request": "none",
-          "response": "json",
-          "response_schema": "setting",
-          "parameters": [
-            {
-              "name": "scope",
-              "in": "query",
-              "schema": {
-                "type": "string"
-              },
-              "description": "The settings scope: `global`, `project` or `session`."
-            },
-            {
-              "name": "target_id",
-              "in": "query",
-              "schema": {
-                "type": "string"
-              },
-              "description": "The id of the project or the session of a non-global scope."
-            },
-            {
-              "name": "channel",
-              "in": "query",
-              "schema": {
-                "type": "string"
-              },
-              "description": "The client channel that renders the settings."
-            },
-            {
-              "name": "context_session_id",
-              "in": "query",
-              "schema": {
-                "type": "string"
-              },
-              "description": "The session to check for overrides. The response marks settings that this session gets from a more specific scope."
-            }
-          ],
-          "tag": "observation",
-          "summary": "Read one setting",
-          "description": "Returns one setting with its value, its source, its choices and its override state. The answer also carries the rows that a settings dialog hides by default, so one call fills one editor.",
-          "section": "Settings",
-          "statuses": {
-            "200": {
-              "description": "The setting row."
-            },
-            "400": {
-              "schema": "error_response",
-              "description": "The id is not in lower-case snake_case."
-            },
-            "404": {
-              "schema": "error_response",
-              "description": "No such setting exists in this scope."
-            }
-          }
-        }
-      },
-      "path": "/v1/settings/:id"
     },
     {
       "audience": "sdk",
@@ -8699,7 +8243,15 @@
           "response_schema": "automations_list",
           "tag": "observation",
           "summary": "List automations",
-          "description": "Returns every automation of this machine, each with its triggers, its target, its delivery and its last run.",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "query",
+              "schema": {"type": "string"},
+              "description": "Return only this automation. An unknown ID returns an empty list."
+            }
+          ],
+          "description": "Returns automations of this machine, each with its triggers, its target, its delivery and its last run.",
           "section": "Automations",
           "statuses": {
             "200": {
@@ -8802,20 +8354,6 @@
       "audience": "sdk",
       "path": "/v1/automations/:automation-id",
       "operations": {
-        "get": {
-          "request": "none",
-          "response": "json",
-          "response_schema": "automations_automation",
-          "tag": "observation",
-          "summary": "Read an automation",
-          "description": "Returns one automation with its triggers, target, delivery, model and last run. Answers 404 for an id no automation uses.",
-          "section": "Automations",
-          "statuses": {
-            "200": {
-              "description": "The automation."
-            }
-          }
-        },
         "patch": {
           "request": "json",
           "response": "json",
@@ -11810,6 +11348,33 @@
           "type": "string",
           "minLength": 1,
           "description": "The root folder of the session. Absent when the session has no root."
+        },
+        "attach": {
+          "$ref": "#/$defs/session_attach_cursor"
+        },
+        "transcript": {
+          "$ref": "#/$defs/transcript"
+        },
+        "live_views": {
+          "$ref": "#/$defs/app_list"
+        },
+        "input_views": {
+          "$ref": "#/$defs/view_requests"
+        },
+        "model_settings": {
+          "$ref": "#/$defs/session_model"
+        },
+        "slashes": {
+          "$ref": "#/$defs/session_slashes"
+        },
+        "keybindings": {
+          "$ref": "#/$defs/keybinding_list"
+        },
+        "external_id": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -12958,15 +12523,15 @@
       "properties": {
         "protocol": {
           "type": "integer",
-          "const": 24
+          "const": 25
         },
         "min_client": {
           "type": "integer",
-          "const": 24
+          "const": 25
         },
         "min_gateway": {
           "type": "integer",
-          "const": 24
+          "const": 25
         },
         "version": {
           "type": [
@@ -15480,6 +15045,14 @@
           "required": [
             "total_cost"
           ]
+        },
+        "trace": {
+          "$ref": "#/$defs/turn_trace"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "On submission, replay session events after this cursor."
         }
       },
       "required": [
@@ -15936,6 +15509,13 @@
         "is_child": {
           "type": "boolean",
           "description": "True creates a child of the session bound to the extension. Only an extension with a bound session can set this to true."
+        },
+        "project_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The project to assign on creation. A supplied group must belong to this project."
         }
       },
       "anyOf": [
@@ -16181,18 +15761,6 @@
       },
       "required": [
         "events"
-      ]
-    },
-    "session_seq": {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "seq"
       ]
     },
     "session_alert": {
@@ -21728,85 +21296,14 @@
       ]
     },
     "session_created": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "The answer of POST /v1/sessions: the new session id and the values that made it. Read GET /v1/sessions/:sid for the full session.",
-      "properties": {
-        "runtime_id": {
-          "$ref": "runtime.json#/$defs/runtime_id"
+      "description": "The new session id and metadata, with the full session when sections are requested.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/session_created_minimal"
         },
-        "id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "channel": {
-          "type": "string",
-          "minLength": 1
-        },
-        "title": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "goal": {
-          "anyOf": [
-            {
-              "type": "null"
-            },
-            {
-              "$ref": "#/$defs/session_goal"
-            }
-          ]
-        },
-        "external_id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "group_id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "origin": {
-          "$ref": "#/$defs/session_origin"
-        },
-        "resume": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "cursor": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "root": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/session/properties/root"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "required": [
-            "cursor",
-            "root"
-          ]
+        {
+          "$ref": "#/$defs/session"
         }
-      },
-      "required": [
-        "id",
-        "channel",
-        "title",
-        "goal",
-        "external_id",
-        "group_id",
-        "origin"
       ]
     },
     "router_selection": {
@@ -22670,58 +22167,6 @@
       ],
       "additionalProperties": false
     },
-    "sdk_subscription_request": {
-      "type": "object",
-      "properties": {
-        "topic": {
-          "$ref": "#/$defs/bus_pattern"
-        },
-        "scope": {
-          "$ref": "#/$defs/bus_scope"
-        },
-        "session_id": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "topic"
-      ],
-      "additionalProperties": false
-    },
-    "sdk_subscription_created": {
-      "type": "object",
-      "properties": {
-        "subscription_id": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "subscription_id"
-      ],
-      "additionalProperties": false
-    },
-    "sdk_subscription_page": {
-      "type": "object",
-      "properties": {
-        "events": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/bus_signal"
-          }
-        },
-        "dropped": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "events",
-        "dropped"
-      ],
-      "additionalProperties": false
-    },
     "sdk_view_validation": {
       "type": "object",
       "properties": {
@@ -23517,17 +22962,141 @@
         "branches"
       ]
     },
-    "session_vc_branch_request": {
+    "session_attach_cursor": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
-        "branch": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Local branch to check out in the session root."
+        "epoch": {
+          "type": "string"
+        },
+        "cursor": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "required": [
-        "branch"
+        "epoch",
+        "cursor"
+      ]
+    },
+    "settings_read": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/settings"
+        },
+        {
+          "$ref": "#/$defs/settings_items"
+        }
+      ]
+    },
+    "settings_items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "object",
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "setting"
+                ],
+                "properties": {
+                  "setting": {
+                    "$ref": "#/$defs/setting"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "status",
+                  "error"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "$ref": "#/$defs/error_response/properties/error"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "session_created_minimal": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The new session id and creation metadata, when no sections are requested.",
+      "properties": {
+        "runtime_id": {
+          "$ref": "runtime.json#/$defs/runtime_id"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "channel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "goal": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/session_goal"
+            }
+          ]
+        },
+        "external_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "group_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "origin": {
+          "$ref": "#/$defs/session_origin"
+        },
+        "project_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "channel",
+        "title",
+        "goal",
+        "external_id",
+        "group_id",
+        "origin"
       ]
     }
   },

@@ -18,8 +18,8 @@ def upload(host, body, length, sha, status):
     token = (host.home / "gateway.token").read_text().strip()
     req = urllib.request.Request(host.url + "/v1/decisions/models", data=body, headers={
         "Authorization": f"Bearer {token}", "Content-Type": "application/zip",
-        "Content-Length": str(length), "X-Content-SHA256": sha, "X-Vis-Protocol": "24",
-        "X-Vis-Min-Gateway-Protocol": "24",
+        "Content-Length": str(length), "X-Content-SHA256": sha, "X-Vis-Protocol": "25",
+        "X-Vis-Min-Gateway-Protocol": "25",
     })
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:

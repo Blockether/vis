@@ -69,14 +69,14 @@ def run(case, calls, mode, runtime):
                      "provider": "script", "model": MODEL}, timeout=60)["id"]
     session = f"/v1/sessions/{sid}"
     turns = f"{session}/turns"
-    inputs = f"{session}/views/input"
+    inputs = f"{session}?include=input_views"
 
     def opening(terminal):
         def pending():
             terminal.drain()
-            rows = g.send(inputs)["requests"]
+            rows = g.send(inputs)["input_views"]["requests"]
             if not rows:
-                steps = g.send(turn + "/trace")["iterations"]
+                steps = g.send(turn + "?include=trace")["trace"]["iterations"]
                 if len(steps) > 1:
                     raise AssertionError(steps[-1])
             return rows
@@ -88,7 +88,7 @@ def run(case, calls, mode, runtime):
 
     def answer(terminal):
         terminal.send(b"Robin\t\r")
-        case.await_value(terminal, inputs, lambda row: not row["requests"])
+        case.await_value(terminal, inputs, lambda row: not row["input_views"]["requests"])
 
     with case.tui("--session-id", sid) as terminal:
         assert case.registry() == pid
@@ -97,14 +97,14 @@ def run(case, calls, mode, runtime):
         turn = f"{turns}/{accepted['turn_id']}"
         old = opening(terminal)
         assert g.send(turn)["status"] == "streaming"
-        assert len(g.send(turn + "/trace")["iterations"]) == 1
+        assert len(g.send(turn + "?include=trace")["trace"]["iterations"]) == 1
         if mode == "native":
             answer(terminal)
         elif mode == "sdk":
             token = (case.state / "gateway.token").read_text().strip()
             subprocess.run([str(case.sdk_interpreter), "-I", "-c", SDK_ANSWER, g.url, token, sid, old, TITLE],
                            check=True, timeout=60, env={"PATH": "/usr/bin:/bin", "NO_PROXY": "*"})
-            case.await_value(terminal, inputs, lambda row: not row["requests"])
+            case.await_value(terminal, inputs, lambda row: not row["input_views"]["requests"])
         elif mode == "operator":
             other = g.send("/v1/sessions", {
                 "channel": "tui", "root": str(case.path / "work"),
@@ -119,7 +119,7 @@ def run(case, calls, mode, runtime):
                 assert ': HTTP 404 ' in str(refused) and '"view-not-found"' in str(refused), refused
             else:
                 raise AssertionError("A different session accepted the input answer.")
-            assert [form["id"] for form in g.send(inputs)["requests"]] == [old]
+            assert [form["id"] for form in g.send(inputs)["input_views"]["requests"]] == [old]
             accepted = g.send(f"{session}/views/{old}/actions", submission)
             assert accepted == {"action": "submit", "is_accepted": True, "view_id": old}
         elif mode == "cancel":
@@ -127,7 +127,7 @@ def run(case, calls, mode, runtime):
             end = g.await_value(turn, lambda row: row["status"] == "cancelled")
             assert end["status"] == "cancelled", end
             # Worker cancellation closes its View after the turn status changes.
-            assert case.await_value(terminal, inputs, lambda row: not row["requests"]) == {"requests": []}
+            assert case.await_value(terminal, inputs, lambda row: not row["input_views"]["requests"]) ["input_views"] == {"requests": []}
             case.await_value(terminal, session, lambda row: row["awaiting_input_count"] == 0)
             assert calls == ["settled", "ask"], calls
             print("HITL cancel: the waiting View closed and the turn stopped", flush=True)
@@ -144,15 +144,15 @@ def run(case, calls, mode, runtime):
                 assert not drain.done()
                 answer(terminal)
                 assert drain.result() == {"parked": 1, "forced": 0, "running": 0}
-            assert len(g.send(turn + "/trace")["iterations"]) == 2
+            assert len(g.send(turn + "?include=trace")["trace"]["iterations"]) == 2
         elif mode == "forced":
             assert g.send("/v1/admin/drain", {"timeout_ms": 0, "grace_ms": 2_000}) == {
                 "parked": 1, "forced": 1, "running": 0,
             }
-            case.await_value(terminal, inputs, lambda row: not row["requests"])
-            assert len(g.send(turn + "/trace")["iterations"]) == 1
+            case.await_value(terminal, inputs, lambda row: not row["input_views"]["requests"])
+            assert len(g.send(turn + "?include=trace")["trace"]["iterations"]) == 1
     if mode == "killed":
-        assert g.send(inputs)["requests"][0]["id"] == old
+        assert g.send(inputs)["input_views"]["requests"][0]["id"] == old
         case.kill(pid)
         until("SIGKILL closes the port", case.closed)
     if mode in {"clean", "forced"}:
@@ -168,7 +168,7 @@ def run(case, calls, mode, runtime):
                 assert g.send(turn)["status"] == "streaming"
                 answer(terminal)
             else:
-                assert g.send(inputs) == {"requests": []}
+                assert g.send(inputs)["input_views"] == {"requests": []}
             g.await_value(turns, lambda row: any(
                 item["status"] == "completed" and item["request"] == QUEUED for item in row["turns"]
             ))
@@ -178,7 +178,7 @@ def run(case, calls, mode, runtime):
     rows = g.send(turns)["turns"]
     assert sum(row["request"] == PROMPT for row in rows) == 1, rows
     assert g.send(session)["awaiting_input_count"] == 0
-    steps = g.send(turn + "/trace")["iterations"]
+    steps = g.send(turn + "?include=trace")["trace"]["iterations"]
     assert len(steps) == 3 and steps[0]["forms"][0]["stdout"].strip() == "settled-before-input", steps
     assert steps[1]["forms"][0]["stdout"].strip() == "Answer: Robin", steps
     expected = ["settled", "ask"] + (["ask"] if mode in {"forced", "killed"} else []) + ["complete"]

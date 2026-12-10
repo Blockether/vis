@@ -227,7 +227,7 @@ def main():
             })
             assert reply["is_accepted"], reply
             end = host.await_value(turn, lambda v: v["status"] in {"completed", "failed", "cancelled"})
-            trace = host.send(turn + "/trace")
+            trace = host.send(turn + "?include=trace")["trace"]
             assert end["status"] == "completed" and DONE in json.dumps(end["content"]), (end, trace)
             assert ("resumed-echo" if args.resume else "42:denied") in json.dumps(trace), trace
             closed.clear()

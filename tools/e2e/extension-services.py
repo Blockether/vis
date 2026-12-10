@@ -225,7 +225,7 @@ def main():
         def turn(host, sid, step, expected, **options):
             path = start_turn(host, sid, step, **options)
             end = host.await_value(path, lambda v: v["status"] in {"completed", "failed", "cancelled"}, timeout=90)
-            trace = host.send(path + "/trace")
+            trace = host.send(path + "?include=trace")["trace"]
             actual = end["content"] if step == "use" else trace
             assert end["status"] == "completed" and expected in json.dumps(actual), (end, trace)
             return path, trace
@@ -324,7 +324,7 @@ ext = vis.Extension(prompt=prompt)"""))
             (project_dir / "vis.yml").write_text("toggles:\n  fixture_service_mode: refreshed mode\n")
             _, trace = turn(host, sid, "reread", "refreshed mode")
             assert pid[0] in json.dumps(trace), trace
-            views = host.send(f"/v1/sessions/{sid}/views/live")
+            views = host.send(f"/v1/sessions/{sid}?include=live_views")["live_views"]
             assert "View from the extension." in json.dumps(views), views
             turn(host, sid, "open_signal", "Signal reached its owner.")
             turn(host, sid, "check_signal", "The signal receipt ended with its call.")

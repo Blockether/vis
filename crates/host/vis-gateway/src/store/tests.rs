@@ -59,7 +59,7 @@ impl Drop for Shadow {
 
 fn request(method: &str, path: &str, body: Value) -> Request {
     let mut req = Request::new(method, path).with_body(serde_json::to_vec(&body).unwrap());
-    req.headers.insert("x-vis-protocol", "24");
+    req.headers.insert("x-vis-protocol", "25");
     req
 }
 
@@ -471,12 +471,13 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
     let trace = call(
         &g,
         "GET",
-        &format!("{turn_path}/trace"),
+        &format!("{turn_path}?include=trace"),
         Value::Null,
         200,
         None,
     )
-    .await;
+    .await["trace"]
+        .clone();
     let form = &trace["iterations"][0]["forms"][0];
     assert_eq!(form["stdout"].as_str(), Some(excerpt.as_str()));
     assert!(form.get("stdout_preview").is_none());
@@ -522,12 +523,13 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
     let after_expiry = call(
         &g,
         "GET",
-        &format!("{turn_path}/trace"),
+        &format!("{turn_path}?include=trace"),
         Value::Null,
         200,
         None,
     )
-    .await;
+    .await["trace"]
+        .clone();
     assert_eq!(after_expiry["iterations"][0]["forms"][0]["stdout"], excerpt);
     assert!(after_expiry["iterations"][0].get("attachments").is_none());
     let history = store
@@ -1606,12 +1608,13 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
     let trace = call(
         &g,
         "GET",
-        &format!("{path}/turns/{turn}/trace"),
+        &format!("{path}/turns/{turn}?include=trace"),
         Value::Null,
         200,
         None,
     )
-    .await;
+    .await["trace"]
+        .clone();
     let step = &trace["iterations"][1];
     assert_eq!(step["assistant_prose"], "I will read it.");
     assert_eq!(step["llm_selected"], json!({"provider":"p","model":"m"}));
@@ -1995,13 +1998,13 @@ toggles: {council: true}
     let row = call(
         &g,
         "GET",
-        "/v1/settings/council",
+        "/v1/settings?ids=council",
         Value::Null,
         200,
-        Some("setting"),
+        Some("settings_read"),
     )
     .await;
-    assert_eq!(row["own_value"], false);
+    assert_eq!(row["items"]["council"]["setting"]["own_value"], false);
     let back = call(
         &g,
         "POST",
@@ -2273,6 +2276,7 @@ async fn input_receipt_stays_private_and_never_reaches_durable_rows() {
         g.handle(req)
     };
     let root = format!("/v1/sessions/{sid}/views/input");
+    let input_views = format!("/v1/sessions/{sid}?include=input_views");
     let fixture = vis_testkit::load_fixture("view");
     let open = || {
         owned(
@@ -2296,8 +2300,8 @@ async fn input_receipt_stays_private_and_never_reaches_durable_rows() {
     let opened = answer(open().await, 201, Some("sdk_input_created"));
     let id = opened["request_id"].as_str().unwrap();
     let path = format!("{root}/{id}");
-    let requests = call(&g, "GET", &root, Value::Null, 200, Some("view_requests")).await;
-    assert_eq!(requests["requests"][0]["id"], id);
+    let requests = call(&g, "GET", &input_views, Value::Null, 200, Some("session")).await;
+    assert_eq!(requests["input_views"]["requests"][0]["id"], id);
     // Reading a receipt after a wall clock change must not close an open form.
     clock.wall_offset.set(6_000);
     assert_eq!(
@@ -2365,8 +2369,8 @@ async fn input_receipt_stays_private_and_never_reaches_durable_rows() {
     timers.tick();
     clock.elapsed.advance(5_000);
     timers.tick();
-    let pending = call(&g, "GET", &root, Value::Null, 200, Some("view_requests")).await;
-    assert_eq!(pending["requests"], json!([]));
+    let pending = call(&g, "GET", &input_views, Value::Null, 200, Some("session")).await;
+    assert_eq!(pending["input_views"]["requests"], json!([]));
     let timed = format!("{root}/{}", timed["request_id"].as_str().unwrap());
     assert_eq!(
         answer(
@@ -2531,14 +2535,33 @@ async fn settings_preserve_scope_lineage_and_session_sources() {
             .unwrap()[vis_config::SESSION_SOURCES],
         json!([])
     );
-    let path = |scope, id| format!("/v1/settings/provider_fallback?scope={scope}&target_id={id}");
+    let path =
+        |scope, id| format!("/v1/settings?ids=provider_fallback&scope={scope}&target_id={id}");
     let project_row = path("project", pid);
     let normal_row = path("session", sid);
     let isolated_row = path("session", isolated_id);
-    let initial = call(&g, "GET", &normal_row, Value::Null, 200, Some("setting")).await;
+    let initial = call(
+        &g,
+        "GET",
+        &normal_row,
+        Value::Null,
+        200,
+        Some("settings_read"),
+    )
+    .await["items"]["provider_fallback"]["setting"]
+        .clone();
     assert_eq!(initial["enabled"], false);
     assert_eq!(initial["source"], "project");
-    let vanilla = call(&g, "GET", &isolated_row, Value::Null, 200, Some("setting")).await;
+    let vanilla = call(
+        &g,
+        "GET",
+        &isolated_row,
+        Value::Null,
+        200,
+        Some("settings_read"),
+    )
+    .await["items"]["provider_fallback"]["setting"]
+        .clone();
     assert_eq!(vanilla["source"], "default");
     assert_eq!(vanilla["enabled"], true);
     let edited = call(&g, "POST", "/v1/settings", json!({"scope":"project","target_id":pid,"id":"provider_fallback","action":"value","value":true}), 200, Some("setting")).await;
@@ -2549,10 +2572,28 @@ async fn settings_preserve_scope_lineage_and_session_sources() {
     assert_eq!(session["own_value"], true);
     assert_eq!(session["inherited_value"], false);
     assert_eq!(session["inherited_source"], "group");
-    let sibling = call(&g, "GET", &isolated_row, Value::Null, 200, Some("setting")).await;
+    let sibling = call(
+        &g,
+        "GET",
+        &isolated_row,
+        Value::Null,
+        200,
+        Some("settings_read"),
+    )
+    .await["items"]["provider_fallback"]["setting"]
+        .clone();
     assert_eq!(sibling["source"], "group");
     assert_eq!(sibling["enabled"], false);
-    let project = call(&g, "GET", &project_row, Value::Null, 200, Some("setting")).await;
+    let project = call(
+        &g,
+        "GET",
+        &project_row,
+        Value::Null,
+        200,
+        Some("settings_read"),
+    )
+    .await["items"]["provider_fallback"]["setting"]
+        .clone();
     assert_eq!(project["enabled"], true);
     assert_eq!(
         std::fs::read_to_string(root.join("vis.yml")).unwrap(),
@@ -3178,12 +3219,13 @@ async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
     let trace = call(
         &g,
         "GET",
-        &format!("/v1/sessions/{sid}/turns/{turn_id}/trace"),
+        &format!("/v1/sessions/{sid}/turns/{turn_id}?include=trace"),
         Value::Null,
         200,
         None,
     )
-    .await;
+    .await["trace"]
+        .clone();
     let step = &trace["iterations"][0];
     assert_eq!(step["is_llm_fallback"], true);
     assert_eq!(step["llm_routing_trace"][0]["error"], "Too many requests");
@@ -3239,12 +3281,13 @@ async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
     let trace = call(
         &g,
         "GET",
-        &format!("/v1/sessions/{sid}/turns/{turn_id}/trace"),
+        &format!("/v1/sessions/{sid}/turns/{turn_id}?include=trace"),
         Value::Null,
         200,
         None,
     )
-    .await;
+    .await["trace"]
+        .clone();
     assert!(trace["iterations"][0].get("llm_routing_trace").is_none());
     assert_eq!(trace["iterations"][0]["llm_actual"]["model"], "second");
     // Deleting the session deletes its logs at once.
@@ -3380,12 +3423,13 @@ async fn the_trace_and_the_transcript_carry_the_run_of_each_step() {
     let trace = call(
         &g,
         "GET",
-        &format!("/v1/sessions/{sid}/turns/{turn_id}/trace"),
+        &format!("/v1/sessions/{sid}/turns/{turn_id}?include=trace"),
         Value::Null,
         200,
-        Some("turn_trace"),
+        None,
     )
-    .await;
+    .await["trace"]
+        .clone();
     assert_eq!(runs(&trace["iterations"]), expected, "{trace}");
     let transcript = call(
         &g,

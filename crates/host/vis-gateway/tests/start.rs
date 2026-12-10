@@ -45,7 +45,7 @@ fn send_json(
 ) -> serde_json::Value {
     let body = data.to_string();
     let req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nX-Vis-Protocol: 24\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nX-Vis-Protocol: 25\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );
     let wire = exchange(port, req.as_bytes());
@@ -401,7 +401,7 @@ fn vis_starts_on_its_assigned_port_and_cleans_up_on_term() {
     );
     let refused = exchange(port, b"POST /v1/clients HTTP/1.1\r\nHost: localhost\r\nExpect: 100-continue\r\nContent-Length: 100\r\nConnection: close\r\n\r\n");
     assert!(refused.starts_with("HTTP/1.1 426 Upgrade Required\r\n"));
-    let lease = exchange(port, b"POST /v1/clients HTTP/1.1\r\nHost: localhost\r\nX-Vis-Protocol: 24\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n2\r\n{}\r\n0\r\n\r\n");
+    let lease = exchange(port, b"POST /v1/clients HTTP/1.1\r\nHost: localhost\r\nX-Vis-Protocol: 25\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n2\r\n{}\r\n0\r\n\r\n");
     assert!(lease.starts_with("HTTP/1.1 200 OK\r\n"));
     assert!(
         serde_json::from_str::<serde_json::Value>(lease.split_once("\r\n\r\n").unwrap().1).unwrap()
@@ -423,7 +423,7 @@ fn vis_starts_on_its_assigned_port_and_cleans_up_on_term() {
     exercise_mcp_cli(&test.root, port);
     exercise_speech_cli(&test.root, port);
     for (body, expected) in [("{}", 200), (r#"{"timeout_ms":-1}"#, 400)] {
-        let wire = exchange(port, format!("POST /v1/admin/drain HTTP/1.1\r\nHost: localhost\r\nX-Vis-Protocol: 24\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+        let wire = exchange(port, format!("POST /v1/admin/drain HTTP/1.1\r\nHost: localhost\r\nX-Vis-Protocol: 25\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
         assert!(wire.starts_with(&format!("HTTP/1.1 {expected} ")), "{wire}");
         let data = serde_json::from_str(wire.split_once("\r\n\r\n").unwrap().1).unwrap();
         if expected == 200 {
@@ -706,7 +706,7 @@ fn launcher_retries_a_missed_probe_without_spawning() {
                 (
                     200,
                     serde_json::json!({"status":"ok", "pid":pid, "db":db, "secret_match":true,
-                    "protocol":{"protocol":24,"min_client":24,"min_gateway":24}}),
+                    "protocol":{"protocol":25,"min_client":25,"min_gateway":25}}),
                 )
             } else {
                 (
@@ -1004,19 +1004,19 @@ fn version_control_never_blocks_a_session_route() {
     assert_eq!(ready["branch"], "main");
     assert_eq!(ready["created"], 0);
     assert_eq!(read(&sids[0]), ready);
-    // The branch routes of the session also live under /vc.
+    // The old branch list does not dispatch.
     let wire = exchange(
         port,
-        format!("GET /v1/sessions/{twin}/vc/branches HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nX-Vis-Protocol: 24\r\n\r\n").as_bytes(),
+        format!("GET /v1/sessions/{twin}/vc/branches HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nX-Vis-Protocol: 25\r\n\r\n").as_bytes(),
     );
-    assert!(!wire.starts_with("HTTP/1.1 404 "), "{wire}");
+    assert!(wire.starts_with("HTTP/1.1 404 "), "{wire}");
     assert_eq!(calls_for(&repos[0]), 1);
 
     // A file change sends session.vc to each session on the root.
     let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
     write!(
         stream,
-        "GET /v1/events?sids={twin} HTTP/1.1\r\nHost: localhost\r\nX-Vis-Protocol: 24\r\nAccept: text/event-stream\r\n\r\n"
+        "GET /v1/events?sids={twin} HTTP/1.1\r\nHost: localhost\r\nX-Vis-Protocol: 25\r\nAccept: text/event-stream\r\n\r\n"
     )
     .unwrap();
     let (send, receive) = mpsc::channel();
@@ -1221,9 +1221,15 @@ fn cd_slash_is_local_and_does_not_follow_links_outside_the_root() {
     );
     let sid = session["id"].as_str().unwrap();
     let base = format!("/v1/sessions/{sid}");
-    let slashes = send_json(port, "GET", &format!("{base}/slashes"), Value::Null, 200);
+    let session = send_json(
+        port,
+        "GET",
+        &format!("{base}?include=slashes"),
+        Value::Null,
+        200,
+    );
     assert!(
-        slashes["commands"]
+        session["slashes"]["commands"]
             .as_array()
             .unwrap()
             .iter()
@@ -1824,10 +1830,9 @@ fn fake_gateway(streaming_reads: usize) -> FakeGateway {
                 ("POST", "/v1/sessions") => {
                     ("application/json", format!(r#"{{"id":"{FAKE_SID}"}}"#))
                 }
-                ("GET", p) if p.ends_with("/seq") => ("application/json", r#"{"seq":0}"#.into()),
                 ("POST", p) if p.ends_with("/turns") => (
                     "application/json",
-                    format!(r#"{{"turn_id":"{FAKE_TID}","status":"queued"}}"#),
+                    format!(r#"{{"turn_id":"{FAKE_TID}","status":"queued","seq":7}}"#),
                 ),
                 ("GET", p) if p.starts_with("/v1/events") => ("text/event-stream", String::new()),
                 ("GET", p) if p == turn => {
@@ -1885,6 +1890,12 @@ fn one_shot_json_waits_for_the_final_record() {
     let value: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
     assert_eq!(value["status"], "completed");
     assert_eq!(value["session_id"], FAKE_SID);
+    let log = gateway.log.lock().unwrap();
+    assert!(
+        log.iter()
+            .any(|entry| entry.starts_with(&format!("GET /v1/events?sids={FAKE_SID}:7&")))
+    );
+    assert!(!log.iter().any(|entry| entry.ends_with("/seq")));
     let _ = fs::remove_dir_all(&home);
 }
 

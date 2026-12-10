@@ -920,6 +920,7 @@ export const ProjectGroup = memo(function ProjectGroup({
   // into an ordering recomputed per request could not (`state/list-sessions-page`).
   const [initialCursors] = useState(() => new Map<number, string>([[0, '']]));
   const cursors = useRef(initialCursors);
+  const readAheadAt = useRef<number | null>(null);
   // Deeper windows belong to this group. The client also snapshots each project's
   // head, so projects outside the machine's head window survive a remount.
   const pins = useRef<ProjectWindows>(new Map());
@@ -1047,6 +1048,7 @@ export const ProjectGroup = memo(function ProjectGroup({
     setIsSessionRevealed(on);
     // Cursors and the held page name this session view, not the other one.
     cursors.current = new Map([[0, '']]);
+    readAheadAt.current = null;
     asked.current = '';
     setPaged(null);
     setFirst(0);
@@ -1065,13 +1067,7 @@ export const ProjectGroup = memo(function ProjectGroup({
   // COMPLETE (the search fanout narrows a list it was given), so its pages are cut
   // below instead of read here.
   //
-  // AND THE PAGES AFTER IT ARE READ AHEAD. Turning a page is the one thing a reader
-  // asks for that this group could already know, so the next `PAGES_AHEAD` windows are
-  // read once the visible one has landed — serially, behind it, never beside it, and
-  // only for a group that is on the glass and open. What it buys is each of those
-  // pages' CURSOR and a validator for it: the turn then paints held rows in the frame
-  // of the tap and confirms them with one conditional read, instead of standing on the
-  // page before it for a whole round trip.
+  // A page turn may warm the next cursors. Routine checks read only the page on screen.
   //
   // A HIDDEN LIST READS ONLY FOR A MOVE. Behind an open session a page is read only
   // for a `revision` that no page read answered yet: the read after a sent message.
@@ -1090,6 +1086,21 @@ export const ProjectGroup = memo(function ProjectGroup({
     setAnsweredWall((held) => held?.page === page && held.view === view && held.offset === offset && held.read === read
       ? held : { page, view, offset, read });
   }, []);
+  const sessionSetRef = useRef<HTMLDivElement>(null);
+  const pageLayout = `${pageSize}\u0000${archived}\u0000${needle}`;
+  const [pageFootprint, setPageFootprint] = useState<{ layout: string; height: number } | null>(
+    null,
+  );
+  const goToPage = (next: number) => {
+    // A shorter page must not shrink the scroller and push the reader back into Groups.
+    // Reserve this set's outgoing height, not the groups above it. A different page size,
+    // search or archive view starts with its own natural height.
+    const set = sessionSetRef.current;
+    if (set) setPageFootprint({ layout: pageLayout, height: set.getBoundingClientRect().height });
+    const offset = (next - 1) * pageSize;
+    readAheadAt.current = offset;
+    setFirst(offset);
+  };
   const pageRevision = useRef(revision);
   useEffect(() => {
     if (!isShowing || searching) return;
@@ -1133,6 +1144,8 @@ export const ProjectGroup = memo(function ProjectGroup({
       noteRefresh('page', groupsRead);
     };
     const readAhead = async (startAt: number, nextCursor: string) => {
+      if (!isVisible || readAheadAt.current !== start) return;
+      readAheadAt.current = null;
       let at = startAt;
       let cursor = nextCursor;
       for (let ahead = 0; isVisible && ahead < PAGES_AHEAD && cursor; ahead += 1) {
@@ -1185,8 +1198,6 @@ export const ProjectGroup = memo(function ProjectGroup({
           read: groupsRead,
         }));
         if (answersWall) noteWall(answer.groupPage);
-        // Behind the answer, never beside it: a read for a page they have not asked for
-        // must not hold up the visible page.
         await readAhead(from + answer.rows.length, answer.nextCursor);
       } catch {
         // A read that failed, or one this effect replaced, leaves the page already
@@ -2417,19 +2428,6 @@ export const ProjectGroup = memo(function ProjectGroup({
       </div>
     );
 
-  const sessionSetRef = useRef<HTMLDivElement>(null);
-  const pageLayout = `${pageSize}\u0000${archived}\u0000${needle}`;
-  const [pageFootprint, setPageFootprint] = useState<{ layout: string; height: number } | null>(
-    null,
-  );
-  const goToPage = (next: number) => {
-    // A shorter page must not shrink the scroller and push the reader back into Groups.
-    // Reserve this set's outgoing height, not the groups above it. A different page size,
-    // search or archive view starts with its own natural height.
-    const set = sessionSetRef.current;
-    if (set) setPageFootprint({ layout: pageLayout, height: set.getBoundingClientRect().height });
-    setFirst((next - 1) * pageSize);
-  };
   const pager =
     pageCount > 1 ? (
       <Pager

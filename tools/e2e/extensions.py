@@ -164,7 +164,7 @@ print('SDK Bash passed')
             tid = host.send(turns, {"request": request, "idempotency_key": "sdk-fixture"}, timeout=60)["turn_id"]
             turn = f"{turns}/{tid}"
             end = host.await_value(turn, lambda v: v["status"] in {"completed", "failed", "cancelled"}, timeout=90)
-            trace = host.send(turn + "/trace")
+            trace = host.send(turn + "?include=trace")["trace"]
             assert end["status"] == "completed" and done in json.dumps(end["content"]), (end, trace)
             assert expect in json.dumps(trace), trace
             if bash:

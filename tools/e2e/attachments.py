@@ -105,9 +105,9 @@ def run(host, project_dir):
     try:
         end = host.await_value(turn, lambda v: v["status"] in {"completed", "cancelled", "failed"})
     except RuntimeError as error:
-        raise AssertionError(host.send(turn + "/trace")["iterations"][:3]) from error
+        raise AssertionError(host.send(turn + "?include=trace")["trace"]["iterations"][:3]) from error
     assert end["status"] == "completed" and "guest attachment check passed" in json.dumps(end["content"]), (
-        end, host.send(turn + "/trace"))
+        end, host.send(turn + "?include=trace")["trace"])
     session = f"/v1/sessions/{sid}"
     rows = host.send(session + "/artifacts")["artifacts"]
     rows = sorted((r for r in rows if r["filename"] == "note.txt"), key=lambda r: r["version"])
@@ -122,7 +122,7 @@ def run(host, project_dir):
         headers = {
             "authorization": "Bearer " + (host.home / "gateway.token").read_text().strip(),
             "x-vis-client": "vis-tui", "x-vis-client-version": "0.9.2",
-            "x-vis-protocol": "24", "x-vis-min-gateway-protocol": "24",
+            "x-vis-protocol": "25", "x-vis-min-gateway-protocol": "25",
         }
         client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with client.open(urllib.request.Request(host.url + path, headers=headers), timeout=5) as response:

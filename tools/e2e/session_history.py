@@ -77,7 +77,7 @@ print("Child session:", worker.session_id)
             child = parent_output.split("Child session: ", 1)[1].splitlines()[0].strip()
             turns = f"/v1/sessions/{child}/turns"
             first, = host.send(turns)["turns"]
-            child_trace = host.send(turns + "/" + first["turn_id"] + "/trace")["iterations"]
+            child_trace = host.send(turns + "/" + first["turn_id"] + "?include=trace")["trace"]["iterations"]
             output = self.output(child_trace)
             assert "Read parent record." in output, output
             assert ("Read named session." if self.enabled else "Outside session refused:") in output, output

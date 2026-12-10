@@ -15,7 +15,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":24,\"min_client\":24,\"min_gateway\":24,\"version\":\"dev\",\"build\":\"4a21d371e1d3\"},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"secret_match\":false,\"id\":\"87e160bf3052cd14\",\"require_token\":false,\"pid\":75139,\"clients\":0,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"ok\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":17393,\"db\":\"\\/private\\/tmp\\/tuidiff-attach\\/target\\/attach-proof\\/engine.W9w73M\\/vis.mdb\",\"client_registrations_total\":0}"
+        "data": "{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":25,\"min_client\":25,\"min_gateway\":25,\"version\":\"dev\",\"build\":\"4a21d371e1d3\"},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"secret_match\":false,\"id\":\"87e160bf3052cd14\",\"require_token\":false,\"pid\":75139,\"clients\":0,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"ok\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":17393,\"db\":\"\\/private\\/tmp\\/tuidiff-attach\\/target\\/attach-proof\\/engine.W9w73M\\/vis.mdb\",\"client_registrations_total\":0}"
       }
     },
     {
@@ -33,7 +33,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"client_id\":\"06b2da30-8139-4103-85cd-9bae933362cc\",\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":24,\"min_client\":24,\"min_gateway\":24,\"version\":\"dev\",\"build\":\"4a21d371e1d3\"},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"id\":\"87e160bf3052cd14\",\"require_token\":false,\"pid\":75139,\"clients\":1,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":1,\"client_leases_reaped_total\":0,\"port\":17393,\"db\":\"\\/private\\/tmp\\/tuidiff-attach\\/target\\/attach-proof\\/engine.W9w73M\\/vis.mdb\",\"client_registrations_total\":1},\"extensions\":{\"stage\":\"idle\",\"packages\":[]}}"
+        "data": "{\"client_id\":\"06b2da30-8139-4103-85cd-9bae933362cc\",\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":25,\"min_client\":25,\"min_gateway\":25,\"version\":\"dev\",\"build\":\"4a21d371e1d3\"},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"id\":\"87e160bf3052cd14\",\"require_token\":false,\"pid\":75139,\"clients\":1,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":1,\"client_leases_reaped_total\":0,\"port\":17393,\"db\":\"\\/private\\/tmp\\/tuidiff-attach\\/target\\/attach-proof\\/engine.W9w73M\\/vis.mdb\",\"client_registrations_total\":1},\"extensions\":{\"stage\":\"idle\",\"packages\":[]}}"
       }
     },
     {
@@ -140,7 +140,7 @@
           {
             "at_ms": 42,
             "after_request": 1,
-            "data": "data: {\"seq\":0,\"epoch\":\"d041d42a-e5ca-4776-83bb-3e242dc07800\",\"attach_id\":1,\"reset\":true,\"type\":\"session.attached\",\"server_time_ms\":1796534387399,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"turn\":null,\"is_live\":false}\n"
+            "data": "data: {\"seq\":0,\"epoch\":\"d041d42a-e5ca-4776-83bb-3e242dc07800\",\"attach_id\":1,\"reset\":false,\"type\":\"session.attached\",\"server_time_ms\":1796534387399,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"turn\":null,\"is_live\":false,\"missed\":[]}\n"
           },
           {
             "at_ms": 43,
@@ -187,8 +187,24 @@
         "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51",
         "query": [
           [
+            "attachments",
+            "descriptors"
+          ],
+          [
+            "channel",
+            "tui"
+          ],
+          [
             "include",
-            "resume"
+            "resume,queued,transcript,live_views,input_views,model,slashes,keybindings"
+          ],
+          [
+            "limit",
+            "10"
+          ],
+          [
+            "summary",
+            "true"
           ]
         ]
       },
@@ -201,7 +217,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"leader_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"project_position\":1,\"group_id\":null,\"turn_count\":0,\"id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"was_interrupted\":false,\"current_turn_id\":null,\"root\":\"\\/private\\/tmp\\/tuidiff-slice\\/project\",\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Scratch pad\",\"awaiting_input_count\":0,\"project_id\":\"0faed348-2021-4670-90de-866e3b3040b6\",\"server_time_ms\":1796534386309,\"created_at\":1796534322343,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":0,\"live\":false,\"was_failed\":false,\"resume\":{\"cursor\":0,\"root\":\"\\/private\\/tmp\\/tuidiff-slice\\/project\",\"queued_turns\":[],\"running_client_id\":null,\"queue_paused\":null},\"goal\":null}"
+        "data": "{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"leader_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"project_position\":1,\"group_id\":null,\"turn_count\":0,\"id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"was_interrupted\":false,\"current_turn_id\":null,\"root\":\"/private/tmp/tuidiff-slice/project\",\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Scratch pad\",\"awaiting_input_count\":0,\"project_id\":\"0faed348-2021-4670-90de-866e3b3040b6\",\"server_time_ms\":1796534386309,\"created_at\":1796534322343,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":0,\"live\":false,\"was_failed\":false,\"resume\":{\"cursor\":0,\"root\":\"/private/tmp/tuidiff-slice/project\",\"queued_turns\":[],\"running_client_id\":null,\"queue_paused\":null},\"goal\":null,\"attach\":{\"epoch\":\"d041d42a-e5ca-4776-83bb-3e242dc07800\",\"cursor\":0},\"queued_turns\":[],\"queue_paused\":null,\"transcript\":{\"turns\":[],\"total\":0,\"offset\":0,\"has_more\":false},\"live_views\":{\"views\":[]},\"input_views\":{\"requests\":[]},\"model_settings\":{\"model\":null,\"default\":null},\"slashes\":{\"commands\":[{\"name\":\"/reload\",\"doc\":\"Reload configuration and context, and the extensions that changed; --all loads every extension again.\"}]},\"keybindings\":{\"keybindings\":[]}}"
       }
     },
     {
@@ -356,11 +372,15 @@
     {
       "request": {
         "method": "GET",
-        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/slashes",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51",
         "query": [
           [
             "channel",
             "tui"
+          ],
+          [
+            "include",
+            "slashes"
           ]
         ]
       },
@@ -373,7 +393,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"commands\":[{\"name\":\"\\/reload\",\"doc\":\"Reload configuration and context, and the extensions that changed; --all loads every extension again.\"}]}"
+        "data": "{\"slashes\":{\"commands\":[{\"name\":\"/reload\",\"doc\":\"Reload configuration and context, and the extensions that changed; --all loads every extension again.\"}]}}"
       }
     },
     {
@@ -403,7 +423,7 @@
       "request": {
         "method": "POST",
         "path": "/v1/attach/fixture-stream-4",
-        "body": "{\"attach\":[{\"attach_id\":1,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\"}],\"detach\":[]}"
+        "body": "{\"attach\":[{\"attach_id\":1,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"after\":0,\"epoch\":\"d041d42a-e5ca-4776-83bb-3e242dc07800\"}],\"detach\":[]}"
       },
       "trigger": 1,
       "response": {
@@ -421,7 +441,13 @@
     {
       "request": {
         "method": "GET",
-        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/keybindings"
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51",
+        "query": [
+          [
+            "include",
+            "keybindings"
+          ]
+        ]
       },
       "response": {
         "status": 200,
@@ -432,13 +458,19 @@
           ]
         ],
         "type": "http",
-        "data": "{\"keybindings\":[]}"
+        "data": "{\"keybindings\":{\"keybindings\":[]}}"
       }
     },
     {
       "request": {
         "method": "GET",
-        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/input"
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51",
+        "query": [
+          [
+            "include",
+            "model"
+          ]
+        ]
       },
       "response": {
         "status": 200,
@@ -449,24 +481,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"requests\":[]}"
-      }
-    },
-    {
-      "request": {
-        "method": "GET",
-        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/model"
-      },
-      "response": {
-        "status": 200,
-        "headers": [
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "type": "http",
-        "data": "{\"model\":null,\"default\":null}"
+        "data": "{\"model_settings\":{\"model\":null,\"default\":null}}"
       }
     },
     {
@@ -485,56 +500,6 @@
         ],
         "type": "http",
         "data": "{\"project_id\":\"0faed348-2021-4670-90de-866e3b3040b6\",\"count\":2}"
-      }
-    },
-    {
-      "request": {
-        "method": "GET",
-        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/live",
-        "query": [
-          [
-            "summary",
-            "true"
-          ]
-        ]
-      },
-      "response": {
-        "status": 200,
-        "headers": [
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "type": "http",
-        "data": "{\"views\":[]}"
-      }
-    },
-    {
-      "request": {
-        "method": "GET",
-        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/live",
-        "query": [
-          [
-            "placement",
-            "attachment"
-          ],
-          [
-            "summary",
-            "true"
-          ]
-        ]
-      },
-      "response": {
-        "status": 200,
-        "headers": [
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "type": "http",
-        "data": "{\"views\":[]}"
       }
     },
     {
@@ -567,8 +532,12 @@
     {
       "request": {
         "method": "GET",
-        "path": "/v1/settings/subagents",
+        "path": "/v1/settings",
         "query": [
+          [
+            "ids",
+            "subagents"
+          ],
           [
             "scope",
             "session"
@@ -588,7 +557,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"own_value\":null,\"is_override\":false,\"label\":\"Subagents\",\"parent\":\"council\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"subagents\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let an agent start helper agents. Off stops all of them.\",\"editor\":\"switch\"}"
+        "data": "{\"items\":{\"subagents\":{\"setting\":{\"own_value\":null,\"is_override\":false,\"label\":\"Subagents\",\"parent\":\"council\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"subagents\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let an agent start helper agents. Off stops all of them.\",\"editor\":\"switch\"}}}}"
       }
     },
     {
@@ -760,8 +729,24 @@
         "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa",
         "query": [
           [
+            "attachments",
+            "descriptors"
+          ],
+          [
+            "channel",
+            "tui"
+          ],
+          [
             "include",
-            "resume"
+            "resume,queued,transcript,live_views,input_views,model,slashes,keybindings"
+          ],
+          [
+            "limit",
+            "10"
+          ],
+          [
+            "summary",
+            "true"
           ]
         ]
       },
@@ -774,7 +759,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"leader_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"project_position\":1,\"group_id\":null,\"turn_count\":1,\"id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"was_interrupted\":false,\"current_turn_id\":null,\"modified_at\":1796534322325,\"root\":\"\\/private\\/tmp\\/tuidiff-slice\\/project\",\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Audit the sample\",\"awaiting_input_count\":0,\"project_id\":\"0faed348-2021-4670-90de-866e3b3040b6\",\"server_time_ms\":1796534390727,\"created_at\":1796534322148,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"resume\":{\"cursor\":0,\"root\":\"\\/private\\/tmp\\/tuidiff-slice\\/project\",\"queued_turns\":[],\"running_client_id\":null,\"queue_paused\":null},\"goal\":null}"
+        "data": "{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"leader_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"project_position\":1,\"group_id\":null,\"turn_count\":1,\"id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"was_interrupted\":false,\"current_turn_id\":null,\"modified_at\":1796534322325,\"root\":\"/private/tmp/tuidiff-slice/project\",\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Audit the sample\",\"awaiting_input_count\":0,\"project_id\":\"0faed348-2021-4670-90de-866e3b3040b6\",\"server_time_ms\":1796534390727,\"created_at\":1796534322148,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"resume\":{\"cursor\":0,\"root\":\"/private/tmp/tuidiff-slice/project\",\"queued_turns\":[],\"running_client_id\":null,\"queue_paused\":null},\"goal\":null,\"attach\":{\"epoch\":\"d041d42a-e5ca-4776-83bb-3e242dc07800\",\"cursor\":0},\"queued_turns\":[],\"queue_paused\":null,\"transcript\":{\"turns\":[{\"input_cache_write_tokens\":0,\"total_cost\":0.0,\"session_state_id\":\"40a14717-4512-4900-9314-8571cefdec92\",\"input_cache_read_tokens\":0,\"meta_summary\":\"1.3s\",\"iterations\":[{\"input_cache_write_tokens\":0,\"cost_usd\":0.0,\"forms\":[{\"activity\":{\"counts\":{\"running\":0,\"failed\":0,\"cancelled\":0,\"succeeded\":1},\"state\":\"succeeded\",\"rows\":[{\"result_summary\":\"{\\\"command\\\":\\\"wc -l src\\\\/com\\\\/blockether\\\\/vis\\\\/internal\\\\/activity\\\\/*.rs \\\",\\\"id\\\":\\\"job-1\\\",\\\"cwd\\\":\\\"\\\\/home\\\\/dev\\\\/vis\\\",\\\"status\\\":\\\"exited\\\",\\\"out\\\":\\\"     241 src\\\\/com\\\\/blockether\\\\/vis\\\\/internal\\\\/activity\\\\/blocks.rs\\\\n     514 src\\\\/com\\\\/blockether\\\\/vis\\\\/internal\\\\/activity\\\\/model.rs\\\\n     911 src\\\\/com\\\\/blockether\\\\/vis\\\\/internal\\\\/activity\\\\/events.rs\\\\n     879 src\\\\/com\\\\/blockether\\\\/vis\\\\/internal\\\\/activity\\\\/presenters.rs\\\\n    2545 total\\\\n\\\",\\\"exit\\\":0}\",\"argument_key\":\"3509189c018d140fd26cbfff5ff0ea04f81b5c0f3f3bc4b57c70ce67fc917e75\",\"handle_id\":\"job-1\",\"id\":\"shell-line-count\",\"summary\":\"wc -l crates/core/vis-engine/src/activity/view/*.rs \",\"signal\":\"generic\",\"sequence\":1,\"operation\":\"bash\",\"presentation\":{\"summary\":\"\",\"verdict\":\"passed\",\"content\":[{\"command\":[\"wc -l crates/core/vis-engine/src/activity/view/*.rs \"],\"lines\":[{\"stream\":\"stdout\",\"text\":\"     241 crates/core/vis-engine/src/activity/view/blocks.rs\"},{\"stream\":\"stdout\",\"text\":\"     514 crates/core/vis-engine/src/activity/view/model.rs\"},{\"stream\":\"stdout\",\"text\":\"     911 crates/core/vis-engine/src/activity/view/events.rs\"},{\"stream\":\"stdout\",\"text\":\"     879 crates/core/vis-engine/src/activity/view/presenters.rs\"},{\"stream\":\"stdout\",\"text\":\"    2545 total\"}],\"type\":\"terminal\",\"exit\":0}],\"headline\":\"wc -l crates/core/vis-engine/src/activity/view/*.rs \"},\"presenter\":\"shell\",\"duration_ms\":1200,\"state\":\"succeeded\",\"evidence\":[{\"text\":\"[\\\"wc -l src\\\\/com\\\\/blockether\\\\/vis\\\\/internal\\\\/activity\\\\/*.rs \\\"]\",\"kind\":\"arguments\"}],\"resources\":[{\"id\":\"job-1\",\"type\":\"bash-handle\"}]}]},\"tag\":\"observation\",\"stdout\":\"4\",\"src\":\"print(2 + 2)\"}],\"id\":\"661bb5dd-41ff-4a18-a80b-9ea2aadf4ad9\",\"input_cache_read_tokens\":0,\"output_reasoning_tokens\":0,\"position\":1,\"output_tokens\":0,\"is_llm_fallback\":false,\"status\":\"done\",\"input_tokens\":0,\"duration_ms\":1200,\"type\":\"iteration\",\"llm_full_duration_ms\":0,\"created_at\":1796534322325,\"input_regular_tokens\":0,\"is_returned_empty_code\":false,\"thinking\":null,\"code\":\"print(2 + 2)\",\"finished_at\":1796534322325}],\"output_reasoning_tokens\":0,\"position\":1,\"output_tokens\":0,\"iteration_count\":1,\"status\":\"done\",\"request\":\"Show the sample result.\",\"input_tokens\":0,\"request_kind\":\"user\",\"content\":[{\"type\":\"prose\",\"markdown\":\"## Sample result\\n\\nThe answer is **four**.\\n\\n```python\\nprint(2 + 2)\\n```\"}],\"duration_ms\":1250,\"type\":\"turn\",\"created_at\":1796534322149,\"turn_id\":\"f879f5c5-f011-4793-92f0-e2f773aadc7c\",\"input_regular_tokens\":0}],\"total\":1,\"offset\":0,\"has_more\":false},\"live_views\":{\"views\":[]},\"input_views\":{\"requests\":[]},\"model_settings\":{\"model\":null,\"default\":null},\"slashes\":{\"commands\":[{\"name\":\"/reload\",\"doc\":\"Reload configuration and context, and the extensions that changed; --all loads every extension again.\"}]},\"keybindings\":{\"keybindings\":[]}}"
       }
     },
     {
@@ -807,11 +792,15 @@
     {
       "request": {
         "method": "GET",
-        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa/slashes",
+        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa",
         "query": [
           [
             "channel",
             "tui"
+          ],
+          [
+            "include",
+            "slashes"
           ]
         ]
       },
@@ -824,14 +813,14 @@
           ]
         ],
         "type": "http",
-        "data": "{\"commands\":[{\"name\":\"\\/reload\",\"doc\":\"Reload configuration and context, and the extensions that changed; --all loads every extension again.\"}]}"
+        "data": "{\"slashes\":{\"commands\":[{\"name\":\"/reload\",\"doc\":\"Reload configuration and context, and the extensions that changed; --all loads every extension again.\"}]}}"
       }
     },
     {
       "request": {
         "method": "POST",
         "path": "/v1/attach/fixture-stream-4",
-        "body": "{\"attach\":[{\"attach_id\":2,\"session_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\"}],\"detach\":[]}"
+        "body": "{\"attach\":[{\"attach_id\":2,\"session_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"after\":0,\"epoch\":\"d041d42a-e5ca-4776-83bb-3e242dc07800\"}],\"detach\":[]}"
       },
       "trigger": 2,
       "response": {
@@ -849,7 +838,13 @@
     {
       "request": {
         "method": "GET",
-        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa/model"
+        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa",
+        "query": [
+          [
+            "include",
+            "model"
+          ]
+        ]
       },
       "response": {
         "status": 200,
@@ -860,7 +855,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"model\":null,\"default\":null}"
+        "data": "{\"model_settings\":{\"model\":null,\"default\":null}}"
       }
     },
     {
@@ -888,23 +883,6 @@
     },
     {
       "request": {
-        "method": "GET",
-        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa/views/input"
-      },
-      "response": {
-        "status": 200,
-        "headers": [
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "type": "http",
-        "data": "{\"requests\":[]}"
-      }
-    },
-    {
-      "request": {
         "method": "PATCH",
         "path": "/v1/projects/0faed348-2021-4670-90de-866e3b3040b6/sessions",
         "body": "{\"order\":[\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\"]}"
@@ -919,56 +897,6 @@
         ],
         "type": "http",
         "data": "{\"project_id\":\"0faed348-2021-4670-90de-866e3b3040b6\",\"count\":2}"
-      }
-    },
-    {
-      "request": {
-        "method": "GET",
-        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa/views/live",
-        "query": [
-          [
-            "summary",
-            "true"
-          ]
-        ]
-      },
-      "response": {
-        "status": 200,
-        "headers": [
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "type": "http",
-        "data": "{\"views\":[]}"
-      }
-    },
-    {
-      "request": {
-        "method": "GET",
-        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa/views/live",
-        "query": [
-          [
-            "placement",
-            "attachment"
-          ],
-          [
-            "summary",
-            "true"
-          ]
-        ]
-      },
-      "response": {
-        "status": 200,
-        "headers": [
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "type": "http",
-        "data": "{\"views\":[]}"
       }
     },
     {
@@ -1028,8 +956,12 @@
     {
       "request": {
         "method": "GET",
-        "path": "/v1/settings/subagents",
+        "path": "/v1/settings",
         "query": [
+          [
+            "ids",
+            "subagents"
+          ],
           [
             "scope",
             "session"
@@ -1049,7 +981,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"own_value\":null,\"is_override\":false,\"label\":\"Subagents\",\"parent\":\"council\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"subagents\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let an agent start helper agents. Off stops all of them.\",\"editor\":\"switch\"}"
+        "data": "{\"items\":{\"subagents\":{\"setting\":{\"own_value\":null,\"is_override\":false,\"label\":\"Subagents\",\"parent\":\"council\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"subagents\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let an agent start helper agents. Off stops all of them.\",\"editor\":\"switch\"}}}}"
       }
     },
     {
@@ -1122,7 +1054,13 @@
     {
       "request": {
         "method": "GET",
-        "path": "/v1/settings/agent_name"
+        "path": "/v1/settings",
+        "query": [
+          [
+            "ids",
+            "agent_name,simplified_thinking_modes"
+          ]
+        ]
       },
       "response": {
         "status": 200,
@@ -1133,7 +1071,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"own_value\":null,\"is_override\":false,\"label\":\"Agent name\",\"inherited_source\":\"default\",\"id\":\"agent_name\",\"applies\":\"next_turn\",\"value\":\"Vis\",\"max_length\":80,\"inherited_value\":\"Vis\",\"type\":\"string\",\"description\":\"Shared by all clients of this gateway. Overrides project names.\",\"editor\":\"text\"}"
+        "data": "{\"items\":{\"agent_name\":{\"setting\":{\"own_value\":null,\"is_override\":false,\"label\":\"Agent name\",\"inherited_source\":\"default\",\"id\":\"agent_name\",\"applies\":\"next_turn\",\"value\":\"Vis\",\"max_length\":80,\"inherited_value\":\"Vis\",\"type\":\"string\",\"description\":\"Shared by all clients of this gateway. Overrides project names.\",\"editor\":\"text\"}},\"simplified_thinking_modes\":{\"setting\":{\"own_value\":null,\"is_override\":false,\"label\":\"Simplified thinking modes\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"simplified_thinking_modes\",\"applies\":\"next_turn\",\"scopes\":[\"global\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Offer quick, balanced and deep. Off offers every thinking level of the model.\",\"editor\":\"switch\"}}}}"
       }
     },
     {
@@ -1157,23 +1095,6 @@
         ],
         "type": "http",
         "data": "{\"providers\":[]}"
-      }
-    },
-    {
-      "request": {
-        "method": "GET",
-        "path": "/v1/settings/simplified_thinking_modes"
-      },
-      "response": {
-        "status": 200,
-        "headers": [
-          [
-            "content-type",
-            "application/json"
-          ]
-        ],
-        "type": "http",
-        "data": "{\"own_value\":null,\"is_override\":false,\"label\":\"Simplified thinking modes\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"simplified_thinking_modes\",\"applies\":\"next_turn\",\"scopes\":[\"global\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Offer quick, balanced and deep. Off offers every thinking level of the model.\",\"editor\":\"switch\"}"
       }
     },
     {
@@ -1234,7 +1155,7 @@
           ]
         ],
         "type": "http",
-        "data": "{\"released\":true,\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":24,\"min_client\":24,\"min_gateway\":24,\"version\":\"dev\",\"build\":\"4a21d371e1d3\"},\"sse_clients\":1,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":1,\"id\":\"87e160bf3052cd14\",\"require_token\":false,\"pid\":75139,\"clients\":1,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":17393,\"db\":\"\\/private\\/tmp\\/tuidiff-attach\\/target\\/attach-proof\\/engine.W9w73M\\/vis.mdb\",\"client_registrations_total\":1}}"
+        "data": "{\"released\":true,\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":25,\"min_client\":25,\"min_gateway\":25,\"version\":\"dev\",\"build\":\"4a21d371e1d3\"},\"sse_clients\":1,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":1,\"id\":\"87e160bf3052cd14\",\"require_token\":false,\"pid\":75139,\"clients\":1,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":17393,\"db\":\"\\/private\\/tmp\\/tuidiff-attach\\/target\\/attach-proof\\/engine.W9w73M\\/vis.mdb\",\"client_registrations_total\":1}}"
       }
     },
     {

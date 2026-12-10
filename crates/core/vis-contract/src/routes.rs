@@ -192,12 +192,23 @@ mod tests {
 
     #[test]
     fn operations_are_unique() {
-        assert!(ROUTES.len() >= 282);
         for (index, route) in ROUTES.iter().enumerate() {
             let twin = ROUTES[..index]
                 .iter()
                 .any(|other| other.method == route.method && other.path == route.path);
             assert!(!twin, "{} {}", route.method.as_str(), route.path);
+        }
+    }
+
+    #[test]
+    fn retired_operations_are_not_routable() {
+        for (method, path) in [
+            (Method::Patch, "/v1/sessions/s/vc/branch"),
+            (Method::Post, "/v1/events/subscriptions"),
+            (Method::Get, "/v1/events/subscriptions/sub"),
+            (Method::Delete, "/v1/events/subscriptions/sub"),
+        ] {
+            assert!(matches!(find(method, path), Found::Missing), "{path}");
         }
     }
 

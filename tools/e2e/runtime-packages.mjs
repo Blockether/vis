@@ -100,7 +100,7 @@ async function call(path, body) {
   headers.authorization = `Bearer ${token}`;
   if (path.startsWith("/v1/")) {
     Object.assign(headers, { "x-vis-client": "vis-tui",
-      "x-vis-client-version": "0.9.2", "x-vis-protocol": "24", "x-vis-min-gateway-protocol": "24" });
+      "x-vis-client-version": "0.9.2", "x-vis-protocol": "25", "x-vis-min-gateway-protocol": "25" });
   }
   if (body !== undefined) headers["content-type"] = "application/json";
   const reply = await fetch(base + path, { method: body === undefined ? "GET" : "POST", headers,

@@ -123,7 +123,7 @@ fn stub() -> Gateway {
 }
 
 fn request(method: &str, path: &str) -> Request {
-    header(Request::new(method, path), "x-vis-protocol", "24")
+    header(Request::new(method, path), "x-vis-protocol", "25")
 }
 
 fn header(mut req: Request, key: &str, val: &str) -> Request {
@@ -310,40 +310,29 @@ fn no_engine_exposes_the_built_in_read_catalog_only() {
 }
 
 #[test]
-fn missing_jobs_keep_session_and_delete_rules_without_an_engine() {
+fn missing_jobs_keep_delete_rules_without_an_engine() {
     let g = stub();
     for (kind, noun) in [("voice", "transcription"), ("speech", "synthesis")] {
-        for prefix in ["/v1/".into(), format!("/v1/sessions/{SID}/")] {
-            let path = format!("{prefix}{kind}/jobs/absent");
-            for tail in if kind == "speech" {
-                &["", "/events", "/audio"][..]
-            } else {
-                &["", "/events"][..]
-            } {
-                let error = refusal(
-                    &g,
-                    request("GET", &(path.clone() + tail)),
-                    404,
-                    "job-not-found",
-                );
-                assert_eq!(
-                    error,
-                    json!({"type": "job-not-found", "message": format!("unknown speech {noun} job"), "job_id": "absent"})
-                );
-            }
+        let path = format!("/v1/{kind}/jobs/absent");
+        for tail in if kind == "speech" {
+            &["", "/events", "/audio"][..]
+        } else {
+            &["", "/events"][..]
+        } {
+            let error = refusal(
+                &g,
+                request("GET", &(path.clone() + tail)),
+                404,
+                "job-not-found",
+            );
             assert_eq!(
-                check(&g, request("DELETE", &path), 200, "forgotten"),
-                json!({"is_forgotten": true})
+                error,
+                json!({"type": "job-not-found", "message": format!("unknown speech {noun} job"), "job_id": "absent"})
             );
         }
-        refusal(
-            &g,
-            request(
-                "DELETE",
-                &format!("/v1/sessions/missing/{kind}/jobs/absent"),
-            ),
-            404,
-            "session-not-found",
+        assert_eq!(
+            check(&g, request("DELETE", &path), 200, "forgotten"),
+            json!({"is_forgotten": true})
         );
     }
 }

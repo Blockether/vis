@@ -269,6 +269,6 @@ fn assign<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
             .session_patch(s.session.id, SessionPatch::Group(group))
             .await?
             .ok_or_else(|| not_found("session", &id))?;
-        Ok(Response::json(200, &sessions::soul(g, &updated, None)))
+        Ok(Response::json(200, &sessions::soul(g, &updated)))
     })
 }

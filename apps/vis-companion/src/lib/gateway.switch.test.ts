@@ -85,7 +85,7 @@ describe('bounded reads during session switches', () => {
   // Regression, user report: each visit grew a long turn in view a moment after the session opened.
   it('keeps a complete turn trace for the next visit', async () => {
     const steps = [{ position: 1 }, { position: 2 }, { position: 3 }];
-    const fetched = vi.fn(async () => new Response(JSON.stringify({ iterations: steps })));
+    const fetched = vi.fn(async () => new Response(JSON.stringify({ trace: { iterations: steps } })));
     vi.stubGlobal('fetch', fetched);
     const { GatewayClient } = await import('./gateway');
     const client = new GatewayClient({ url: 'http://gateway.example.com' });
@@ -111,11 +111,11 @@ describe('bounded reads during session switches', () => {
     });
     const oldPage = { turns: [turn('t1'), turn('t2')], total: 2, offset: 0 };
     const page = { ...oldPage, turns: oldPage.turns.map((row) => ({ ...row, trace_revision: 'a'.repeat(64) })) };
-    const full = { iterations: steps };
-    const prefix = { iterations: steps.slice(0, 2), prefix_revision: page.turns[1].trace_revision };
+    const full = { trace: { iterations: steps } };
+    const prefix = { trace: { iterations: steps.slice(0, 2), prefix_revision: page.turns[1].trace_revision } };
     const bodies: string[] = [];
     const fetched = vi.fn(async (input: RequestInfo | URL) => {
-      const body = JSON.stringify(String(input).includes('/trace') ? prefix : page);
+      const body = JSON.stringify(new URL(String(input)).searchParams.get('include') === 'trace' ? prefix : page);
       bodies.push(body);
       return new Response(body);
     });
@@ -126,7 +126,7 @@ describe('bounded reads during session switches', () => {
     expect(fetched).toHaveBeenCalledOnce();
     expect(bodies.join('').length).toBeLessThan(JSON.stringify(oldPage).length + 2 * JSON.stringify(full).length);
     expect(await client.turnTrace('s1', 't2', undefined, rows[1])).toEqual(steps);
-    expect(String(fetched.mock.calls[1][0])).toContain(`/turns/t2/trace?before=2&trace_revision=${prefix.prefix_revision}`);
+    expect(String(fetched.mock.calls[1][0])).toContain(`/turns/t2?include=trace&before=2&trace_revision=${prefix.trace.prefix_revision}`);
     expect(fetched).toHaveBeenCalledTimes(2);
     expect(bodies[1].length).toBeLessThan(JSON.stringify(full).length);
     expect(client.cachedTurnTrace('s1', rows[1])).toEqual(steps);
@@ -134,7 +134,7 @@ describe('bounded reads during session switches', () => {
   });
 
   it('uses the full replacement without appending a stale suffix when a revision changes', async () => {
-    const fetched = vi.fn(async () => new Response(JSON.stringify({ iterations: [{ position: 1 }] })));
+    const fetched = vi.fn(async () => new Response(JSON.stringify({ trace: { iterations: [{ position: 1 }] } })));
     vi.stubGlobal('fetch', fetched);
     const { GatewayClient } = await import('./gateway');
     const client = new GatewayClient({ url: 'http://gateway.example.com' });
@@ -145,7 +145,7 @@ describe('bounded reads during session switches', () => {
   });
 
   it('keeps only the newest turn traces', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ iterations: [{ position: 2 }] }))));
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ trace: { iterations: [{ position: 2 }] } }))));
     const { GatewayClient, TURN_TRACE_CACHE_LIMIT } = await import('./gateway');
     const client = new GatewayClient({ url: 'http://gateway.example.com' });
     const turn = (turn_id: string) => ({ turn_id, iterations: [], iterations_offset: 1 });

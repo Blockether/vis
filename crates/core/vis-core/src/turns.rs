@@ -27,6 +27,7 @@ pub enum Operation {
 pub struct Query {
     pub queued_only: bool,
     pub owner_wait_ms: Option<u64>,
+    pub wait_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug)]

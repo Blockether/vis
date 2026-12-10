@@ -22,7 +22,6 @@ pub(super) const ROUTES: &[(Method, &str, Handler)] = &[
         "/v1/sessions/:sid/views/:view-id/actions",
         action,
     ),
-    (Method::Get, "/v1/sessions/:sid/views/input", list_input),
     (Method::Post, "/v1/sessions/:sid/views/input", open_input),
     (
         Method::Delete,
@@ -34,7 +33,6 @@ pub(super) const ROUTES: &[(Method, &str, Handler)] = &[
         "/v1/sessions/:sid/views/input/:view-id",
         read_input,
     ),
-    (Method::Get, "/v1/sessions/:sid/views/live", list),
     (Method::Post, "/v1/sessions/:sid/views/live", open),
     (
         Method::Delete,
@@ -184,19 +182,38 @@ pub(super) fn list<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let placement = p.get("sid").and_then(|_| req.query_str("placement"));
-        if placement.as_ref().is_some_and(|s| !term("placement", s)) {
-            return Err(bad("placement must be one of attachment, inline, panel"));
-        }
-        let archived = list_flag(req, "archived")?;
-        let summary = list_flag(req, "summary")?;
         let sid = scope(&p)?;
-        let rows = gw
-            .views()
-            .list(gw, sid.as_deref(), placement.as_deref(), archived, summary)
-            .await?;
-        Ok(Response::json(200, &json!({"views":rows})))
+        Ok(Response::json(
+            200,
+            &live_list(gw, req, sid.as_deref()).await?,
+        ))
     })
+}
+
+pub(super) async fn live_list(
+    gw: &Gateway,
+    req: &Request,
+    sid: Option<&str>,
+) -> Result<Value, ApiError> {
+    let (placement, archived, summary) = live_filters(req, sid.is_some())?;
+    let rows = gw
+        .views()
+        .list(gw, sid, placement.as_deref(), archived, summary)
+        .await?;
+    Ok(json!({"views":rows}))
+}
+
+pub(super) fn live_filters(
+    req: &Request,
+    has_session: bool,
+) -> Result<(Option<String>, bool, bool), ApiError> {
+    let placement = has_session.then(|| req.query_str("placement")).flatten();
+    if placement.as_ref().is_some_and(|s| !term("placement", s)) {
+        return Err(bad("placement must be one of attachment, inline, panel"));
+    }
+    let archived = list_flag(req, "archived")?;
+    let summary = list_flag(req, "summary")?;
+    Ok((placement, archived, summary))
 }
 
 async fn readable(gw: &Gateway, p: Params<'_>, action: bool) -> Result<EntryRef, ApiError> {
@@ -289,16 +306,6 @@ fn log<'a>(gw: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
             out
         },|v| v.log(&node,from,limit,&query));
         Ok(Response::json(200, &out))
-    })
-}
-
-fn list_input<'a>(gw: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    Box::pin(async move {
-        let sid = scope(&p)?.ok_or_else(sdk_session_not_found)?;
-        Ok(Response::json(
-            200,
-            &json!({"requests":gw.views().inputs(&sid)}),
-        ))
     })
 }
 

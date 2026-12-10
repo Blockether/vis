@@ -163,9 +163,10 @@ row = client.routes.post_sessions(body={**options, "sources": ["project"], "exte
 | `sources` | The configuration tiers that the session reads: `global`, `project`, both, or none. [Leave out global or project configuration](configuration.md#leave-out-global-or-project-configuration) describes each tier |
 | `extensions` | Keeps the named extensions, or turns off each `-name` entry. An empty list turns off every optional extension |
 | `tools` | Keeps only the named tools of the extensions that they name, or turns off each `-name` entry. A `*` matches any part of a name, as in `py.repl_*`. [Choose single tools](configuration.md#choose-single-tools) describes the rules |
+| `project_id`, `group_id` | File the new session at creation. If you send both IDs, the group must belong to the project. |
 | `idempotency_key` | For 10 minutes, the same key returns the session that the first request made, also while that request still runs. A key has 1 to 200 characters |
 
-Use a fresh key for each new session. Failed requests release their keys for retry.
+Use a fresh key for each new session. Failed requests release their keys for retry. Send `?include=resume` to `POST /v1/sessions` for the root, queue and replay cursor in the same reply.
 
 | Error | Fix |
 |---|---|
@@ -277,6 +278,8 @@ Send a prompt or slash command such as `/rename Release notes`. Pass `provider` 
 | `turn.wait()` | Polls until `completed`, `failed`, `cancelled`, `suspended`, or `error`. Check `status` before reading `content`. Turn failure is reported in `status` only. |
 | `wait()` timeout | Raises `VisTimeout`. The turn keeps running. Wait again or call `turn.cancel()`. |
 
+Over HTTP, read `GET /v1/sessions/:sid/turns/:tid?wait_ms=30000&include=trace` to wait for the turn and get its trace. `wait_ms` accepts `0` through `30000`. At the limit, the gateway returns the current turn even if it is still running. Omit `include=trace` if you only need the turn. Use the `seq` from `POST /v1/sessions/:sid/turns` as the starting cursor when you replay its session events.
+
 ### Run a task and read a typed answer
 
 ```python
@@ -362,7 +365,7 @@ Use `GET /v1/events?sids=<sid>:<cursor>`. The cursor is a nonnegative integer an
 | Cursor out of range | `subscription.ready` with the current head as `cursor`, then `event.elided` with `event_type: replay`, `reason: replay_unavailable`, and `seq` at the head. |
 | Unreadable stored event | The same gap marker. |
 
-On a gap, read the stored state you need. For one turn, read `GET /v1/sessions/:sid/seq` before submitting. Follow from that cursor and read the stored turn on a gap.
+On a gap, read the stored state you need. For one turn, use `seq` from `POST /v1/sessions/:sid/turns` as the replay cursor. Read the stored turn on a gap.
 
 ### Stop following events
 
@@ -460,7 +463,7 @@ To poll, use `GET /v1/sessions/:sid/events-since?tasks=true&cursor=-1` for `task
 
 ## Attach to live sessions
 
-The TUI and Companion use one SSE stream per client. Open `GET /v1/attach` and wait for `stream.ready` with `stream_id`, `epoch`, `server_time_ms`, and `max_sessions`. A stream allows 32 sessions and requires gateway protocol 24. Incompatible clients get `426`.
+The TUI and Companion use one SSE stream per client. Open `GET /v1/attach` and wait for `stream.ready` with `stream_id`, `epoch`, `server_time_ms`, and `max_sessions`. A stream allows 32 sessions and requires gateway protocol 25. Incompatible clients get `426`.
 
 | Query field | Value |
 |---|---|
@@ -489,15 +492,17 @@ Use an `attach_id` above every ID used on the stream. Reusing the current ID for
 
 ### Apply the snapshot and live events
 
-Apply `session.attached` at `seq` before later events. `turn` is `null` when idle. Apply `turn.frames` for the open iteration without sounds, notifications, or navigation. Keep saved iterations and fetch missing past ones after first render with `GET /v1/sessions/:sid/turns/:tid/trace`.
+Apply `session.attached` at `seq` before later events. `turn` is `null` when idle. Apply `turn.frames` for the open iteration without sounds, notifications, or navigation. Keep saved iterations and fetch missing past ones after first render with `GET /v1/sessions/:sid/turns/:tid?include=trace`. Read `trace` in the reply. Pass `before` with `trace_revision` to get an earlier part. An unknown turn returns 404.
 
 | Signal | Action |
 |---|---|
 | `turn.is_truncated` true | The snapshot omits data. A large turn start can omit request text. Read the stored turn for the full request. Long text keeps its newest part until `iteration.completed` gives the full text. |
 | `reset:false` | Matching `epoch`, `after` in range, readable missed events within 512 events and 2 MiB, and an encoded snapshot within 1 MiB. Apply ordered `missed` events as live events before the open iteration. `missed` skips turn stream frames such as content deltas. |
-| `reset:true` | No `missed`. Clear live state and apply the snapshot. Read session metadata, queue, transcript tail, views, forms, and the open app separately. Merge by revision. |
+| `reset:true` | No `missed`. Clear live state and apply the snapshot. Read session metadata, queue, transcript tail, views and forms with `GET /v1/sessions/:sid?include=queued,transcript,live_views,input_views`. Read the open app separately. Merge by revision. |
 | `event.elided` with `frame_size` | Fetch the affected record, such as a stored turn or view. |
 | `session.detail` | Goal, Tasks, and team. It arrives separately, possibly after live events. Preserve newer updates with `tasks_seq` and team clocks. |
+
+The session read also accepts `model`, `slashes` and `keybindings`. The model section is `model_settings` in the reply. The gateway returns 404 if the session does not exist. A reply with included sections gives `attach.epoch` and `attach.cursor`. The read captures the cursor before fetching sections. A creation reply starts replay at cursor `0`. Replay after that cursor only in the same epoch. Events after the cursor can overlap the sections you just read.
 
 Drop live frames for detached sessions or sessions awaiting a snapshot, except `session.deleted`. Accept `session.attached` and `session.detail` only for the current `attach_id`. After the snapshot, skip live session events at or below your last `seq`. Fleet and attachment frames skip that check.
 

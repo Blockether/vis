@@ -260,7 +260,7 @@ def turn(host, sid, kind, held):
     if row["status"] != expected or (answer and answer not in json.dumps(row["content"])):
         raise RuntimeError(f"The {kind} turn did not reach {expected}: {json.dumps(row)}")
     if kind == "tool":
-        steps = host.call(path + "/trace")["iterations"]
+        steps = host.call(path + "?include=trace")["trace"]["iterations"]
         forms = steps[0]["forms"] if steps else []
         if (len(steps) != 2 or len(forms) != 1 or forms[0]["tool_name"] != "py3"
                 or (forms[0].get("stdout") or "").strip() != "42"):

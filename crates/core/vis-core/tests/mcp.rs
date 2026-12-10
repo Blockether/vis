@@ -281,7 +281,7 @@ fn request(g: &Gateway, method: &str, path: &str, body: Value, status: u16, sche
     if !body.is_null() {
         r = r.with_body(serde_json::to_vec(&body).unwrap());
     }
-    r.headers.insert("x-vis-protocol", "24");
+    r.headers.insert("x-vis-protocol", "25");
     let response = ready(g.handle(r));
     let Body::Bytes(bytes) = response.body else {
         panic!("expected a finite reply");
@@ -316,7 +316,7 @@ fn inventory_save_preserves_credentials_and_lifecycle_holds_down_server() {
     let first = write("POST", SERVERS, "Fígma DEV", true);
     assert_eq!(first["name"], "figma-dev");
     assert_eq!(first["status"], "connecting");
-    let edited = write("PUT", ROW, "ignored", false);
+    let edited = write("POST", SERVERS, "figma-dev", false);
     assert_eq!(edited["env_names"], json!(["PRIVATE_KEY"]));
     assert!(!edited.to_string().contains("marker-value"));
     let inventory = request(&g, "GET", SERVERS, Value::Null, 200, "mcp_servers");
@@ -627,9 +627,9 @@ fn an_edit_keeps_the_named_saved_values_and_drops_the_others() {
     );
     let edited = request(
         &g,
-        "PUT",
-        ROW,
-        json!({"server":server(json!({"C":"new-c"})),"keep_env":["A"]}),
+        "POST",
+        SERVERS,
+        json!({"name":"figma-dev","server":server(json!({"C":"new-c"})),"keep_env":["A"]}),
         200,
         "mcp_server",
     );
@@ -641,9 +641,9 @@ fn an_edit_keeps_the_named_saved_values_and_drops_the_others() {
     );
     let refused = request(
         &g,
-        "PUT",
-        ROW,
-        json!({"server":server(json!({})),"keep_env":["B"]}),
+        "POST",
+        SERVERS,
+        json!({"name":"figma-dev","server":server(json!({})),"keep_env":["B"]}),
         400,
         "error_response",
     );

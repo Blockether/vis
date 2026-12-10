@@ -147,6 +147,7 @@ import {
   isSettledTurnStatus,
   isTerminalTurnStatus,
   mergeQueueBacklog,
+  onExtensionsReloaded,
   onSettingChange,
   queuedTurnFromWire,
   sessionGoalFromWire,
@@ -159,7 +160,7 @@ import { useNotices } from '../lib/use-notices';
 import type { AnchorBox } from '../lib/anchored-menu';
 import { NoticeToast } from '../components/NoticeToast';
 import { useSessionExport } from '../components/SessionExportMenu';
-import { retryColdRead, type SessionRecovery, type SessionSubscriptionHub } from '../lib/subscriptions';
+import { type SessionRecovery, type SessionSubscriptionHub } from '../lib/subscriptions';
 import {
   collapsePastePlaceholders,
   createComposerPaste,
@@ -1015,14 +1016,15 @@ function currentConnection(subscriptions: SessionSubscriptionHub, sid: string): 
 }
 
 /** The settings that the composer's response controls read. */
-const RESPONSE_CONTROL_SETTINGS = new Set([
+const SCOPED_RESPONSE_CONTROL_SETTINGS = [
   'reasoning_level',
   'verbosity',
   'thinking_summary',
   'codex_fast_mode',
   'reasoning_effort',
-  'simplified_thinking_modes',
-]);
+] as const;
+const GLOBAL_RESPONSE_CONTROL_SETTINGS = ['simplified_thinking_modes'] as const;
+const RESPONSE_CONTROL_SETTINGS = new Set<string>([...SCOPED_RESPONSE_CONTROL_SETTINGS, ...GLOBAL_RESPONSE_CONTROL_SETTINGS]);
 /**
  * The rung of `options` that a turn sends for `wanted`, as Svar picks it: `wanted`
  * when the model offers it, else the strongest offered rung below it, else the
@@ -1143,6 +1145,7 @@ export function SessionScreen({
   // An archived session is read-only: the gateway takes no new turn in it.
   const isArchived = session !== null && sessionIsArchived(session);
   const [isUnarchiving, setUnarchiving] = useState(false);
+  const archiveRevisionRef = useRef(0);
   const [transcriptRows, setTurns] = useState<TranscriptTurn[]>(() => openingTranscript ?? []);
   const [filedViews, setFiledViews] = useState<{
     client: GatewayClient; sid: string; records: ReadonlyMap<string, FiledView>;
@@ -1388,20 +1391,40 @@ export function SessionScreen({
   );
   const [artifactsOpen, setArtifactsOpen] = useState(false);
   const [linkedAttachmentId, setLinkedAttachmentId] = useState<string | null>(null);
-  // The session's WHOLE artifact index, asked of the gateway in one byte-free
-  // request. Without it the sheet listed only what the reader had already
-  // scrolled back to: the transcript is fetched newest-page-first, so a long
-  // session's gallery opened nearly empty and filled in page by page as the
-  // reader paged upward. Refetched as the session grows a turn.
+  const [artifactLookup, setArtifactLookup] = useState<{ name: string; fallback?: () => void } | null>(null);
+  // Read the full index only for the gallery or an unresolved file link.
   const [indexedArtifacts, setIndexedArtifacts] = useState<SessionArtifact[]>([]);
+  const artifactIndex = useRef<{ client: GatewayClient; sid: string; turns: number; rows: SessionArtifact[] } | null>(null);
   useEffect(() => {
+    if (!artifactsOpen && !artifactLookup) {
+      artifactIndex.current = null;
+      return;
+    }
     const control = new AbortController();
-    client
-      .sessionArtifacts(sid, control.signal)
-      .then((rows) => setIndexedArtifacts(artifactsFromIndex(rows)))
-      .catch(() => {});
+    const held = artifactIndex.current;
+    const read = held?.client === client && held.sid === sid && held.turns === turns.length
+      ? Promise.resolve(held.rows)
+      : client.sessionArtifacts(sid, control.signal).then(artifactsFromIndex);
+    void read.then((rows) => {
+      if (control.signal.aborted) return;
+      artifactIndex.current = { client, sid, turns: turns.length, rows };
+      setIndexedArtifacts(rows);
+      if (!artifactLookup) return;
+      setArtifactLookup(null);
+      const match = rows.find((row) => row.name === artifactLookup.name && row.attachmentId);
+      if (match?.attachmentId) {
+        setLinkedAttachmentId(match.attachmentId);
+        setArtifactsOpen(true);
+      } else {
+        artifactLookup.fallback?.();
+      }
+    }).catch(() => {
+      if (control.signal.aborted || !artifactLookup) return;
+      setArtifactLookup(null);
+      artifactLookup.fallback?.();
+    });
     return () => control.abort();
-  }, [client, sid, turns.length]);
+  }, [artifactLookup, artifactsOpen, client, sid, turns.length]);
   // Everything this session PRODUCED, flattened out of the turns that made it,
   // then collapsed so a NAME is one artifact with a version history rather than
   // one row per file written. The transcript paints each artifact where it was
@@ -1425,7 +1448,11 @@ export function SessionScreen({
   // Keep the provider stable while the byte-free index fills in; a link reads
   // the latest name map when pressed rather than remounting the transcript.
   const artifactLinks = useMemo(
-    () => ({ byName: new Map<string, string>(), open: openLinkedArtifact }),
+    () => ({
+      byName: new Map<string, string>(),
+      open: openLinkedArtifact,
+      openByName: (name: string, fallback?: () => void) => setArtifactLookup({ name, fallback }),
+    }),
     [openLinkedArtifact],
   );
   useLayoutEffect(() => {
@@ -1928,6 +1955,7 @@ export function SessionScreen({
     // Switching sessions swaps the pin, so paint the NEW session's last known
     // one rather than blanking the chip back to the placeholder word.
     commitModelPref(client.cachedSessionModel(sid));
+    setDefaultPref(client.cachedDefaultModel(sid));
   }, [sid, fresh, draftMessageId]);
 
   // A session the person just made opens ready to type in. Only where a keyboard
@@ -1943,7 +1971,7 @@ export function SessionScreen({
   // rides the composer footer right next to the model chip — it is the ONLY
   // control for it (the model picker deliberately has none). The gateway keeps
   // it out of `/v1/settings` (`:settings? false`) because each channel owns its
-  // own control, hence the by-id read.
+  // own control.
   const settingsTarget = useMemo(() => ({ scope: 'session' as const, target_id: sid }), [sid]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [reasoning, setReasoning] = useState<Toggle | null>(() =>
@@ -1982,13 +2010,7 @@ export function SessionScreen({
   // nothing. Count only a connect after a drop, or after a failed control read.
   const controlsFailedRef = useRef(false);
   const controlsConnectRef = useRef({ previous: connected, seen: connected });
-  const [controlsReconnects, setControlsReconnects] = useState(0);
-  useEffect(() => {
-    const state = controlsConnectRef.current;
-    const isRecovery = connected && !state.previous && (state.seen || controlsFailedRef.current);
-    controlsConnectRef.current = { previous: connected, seen: state.seen || connected };
-    if (isRecovery) setControlsReconnects((count) => count + 1);
-  }, [connected]);
+  const reconnectControls = useRef<() => void>(() => undefined);
 
   // A failed read is not a model capability. Retry the control data on reconnect,
   // wake and session/picker changes, without clearing the last successful values.
@@ -2002,40 +2024,34 @@ export function SessionScreen({
       const fail = () => {
         if (!signal.aborted) controlsFailedRef.current = true;
       };
-      for (const [id, receive] of [
-        ['reasoning_level', setReasoning],
-        ['verbosity', setVerbosity],
-        ['thinking_summary', setThinkingSummary],
-        ['codex_fast_mode', setCodexSpeed],
-        ['reasoning_effort', setReasoningEffort],
-        ['simplified_thinking_modes', setSimplifiedThinking],
-      ] as const) {
-        void client
-          .setting(id, signal, id === 'simplified_thinking_modes' ? undefined : settingsTarget)
-          .then((toggle) => {
-            if (!signal.aborted) receive(toggle);
-          })
-          .catch(() => {
-            /* Keep cached controls during a failed read. */
-            fail();
-          });
-      }
-      // Both reads share the same router request and cache. The default asks the
-      // session first, because a project overlay can set its own default.
-      void Promise.all([client.defaultModel(signal, sid), client.router(signal)])
-        .then(([pref, fleet]) => {
-          if (!signal.aborted) {
-            setDefaultPref(pref);
-            setModelFleet(fleet);
+      void client.settingsItems(SCOPED_RESPONSE_CONTROL_SETTINGS, GLOBAL_RESPONSE_CONTROL_SETTINGS, settingsTarget, signal)
+        .then((rows) => {
+          if (signal.aborted) return;
+          for (const [id, receive] of [
+            ['reasoning_level', setReasoning],
+            ['verbosity', setVerbosity],
+            ['thinking_summary', setThinkingSummary],
+            ['codex_fast_mode', setCodexSpeed],
+            ['reasoning_effort', setReasoningEffort],
+            ['simplified_thinking_modes', setSimplifiedThinking],
+          ] as const) {
+            const toggle = rows[id];
+            if (toggle) receive(toggle);
           }
-        })
-        .catch(() => {
-          /* The next recovery event retries the capability lookup. */
-          fail();
-        });
+        }).catch(fail);
+      void client.router(signal).then((fleet) => {
+        if (!signal.aborted) setModelFleet(fleet);
+      }).catch(fail);
+    };
+    let lastWake = -Infinity;
+    reconnectControls.current = () => {
+      if (controlsFailedRef.current || Date.now() - lastWake > 1_000) refresh();
     };
     refresh();
-    const stopWake = onWake(refresh);
+    const stopWake = onWake(() => {
+      lastWake = Date.now();
+      refresh();
+    });
     // Settings can change a response control while this session is open, for example
     // when it turns off simplified thinking modes. Read the controls again at once.
     const stopSettings = onSettingChange(client.base, (updated) => {
@@ -2046,8 +2062,16 @@ export function SessionScreen({
       stopWake();
       stopSettings();
       controller?.abort();
+      reconnectControls.current = () => undefined;
     };
-  }, [client, controlsReconnects, routerOpen, sid, settingsTarget, settingsOpen]);
+  }, [client, settingsTarget]);
+
+  useEffect(() => {
+    const state = controlsConnectRef.current;
+    const isRecovery = connected && !state.previous && (state.seen || controlsFailedRef.current);
+    controlsConnectRef.current = { previous: connected, seen: state.seen || connected };
+    if (isRecovery) reconnectControls.current();
+  }, [connected]);
 
   // Optimistic: the switch shows the new state at once. The write names the exact value,
   // so a repeated tap ends in the state that the switch shows.
@@ -2156,24 +2180,6 @@ export function SessionScreen({
   const verbosityAvailable = modelInfo?.verbosity_style != null && verbosity;
   // Only Claude adaptive thinking can show or omit its summary; Z.ai GLM cannot.
   const thinkingSummaryAvailable = modelInfo?.thinking_display_style != null && thinkingSummary;
-
-  // The header chip shows whatever model this session actually runs on, so read
-  // the gateway's answer rather than assuming the global default.
-  useEffect(() => {
-    let live = true;
-    const revision = modelPrefRevisionRef.current;
-    void client
-      .sessionModel(sid)
-      .then((pref) => {
-        if (live && revision === modelPrefRevisionRef.current) setModelPref(pref);
-      })
-      .catch(() => {
-        /* A missing pick is not an error worth interrupting the transcript for. */
-      });
-    return () => {
-      live = false;
-    };
-  }, [client, sid]);
 
   // Keep the existing offer behavior, but measure the number of message bubbles
   // below the viewport whenever scroll, growth, or layout changes its geometry.
@@ -2647,11 +2653,11 @@ export function SessionScreen({
   // expensive thing this screen can do. Called with no row it reads the newest page,
   // joining a read the session list already started when the reader reached for it.
   const loadTranscript = useCallback(
-    async (row?: Session | null, signal?: AbortSignal) => {
+    async (row?: Session | null, signal?: AbortSignal, snapshot?: TranscriptTurn[]) => {
       const read = () =>
-        row === undefined
+        snapshot ?? (row === undefined
           ? client.openingTranscript(sid, signal)
-          : client.transcriptIfMoved(sid, row, signal);
+          : client.transcriptIfMoved(sid, row, signal));
       const settle = (received: TranscriptTurn[] | null) => {
         // This screen deliberately survives a sid change. Its outgoing read may
         // still settle after the next session is already painted (some WebViews
@@ -2730,7 +2736,7 @@ export function SessionScreen({
     },
     [client, sid, loadTranscript, updateRunningTurn],
   );
-  const { sessionLiveViews, sessionAppViews, isAppsRead } = useSessionViews(client, sid, subscriptions, revealFiledLiveRecord);
+  const { sessionLiveViews, sessionAppViews, isAppsRead } = useSessionViews(client, sid, subscriptions, revealFiledLiveRecord, true);
   // Comments that were sent or removed stay hidden until the gateway's list shows the change.
   const [hiddenComments, setHiddenComments] = useState<{
     views: readonly LiveView[];
@@ -2813,39 +2819,28 @@ export function SessionScreen({
     return () => controller.abort();
   }, [client, prefixRead, sid, subscriptions, updateRunningTurn]);
 
-  const refreshSlashCommands = useCallback(
-    (signal?: AbortSignal) => {
-      return client
-        .slashes(sid, signal)
-        .then((commands) => setSlashCommands(mergeSlashCommands(commands)))
-        .catch(() => {
-          if (signal?.aborted) return;
-          setSlashCommands(mergeSlashCommands([]));
-        });
-    },
-    [client, sid],
-  );
-
-  // The palette is derived on the gateway and MOVES at runtime: `/reload`
-  // rescans extensions, skills, agents, harness commands and prompt templates,
-  // so a skill dropped into `.agents/skills` mid-session has to show up without
-  // restarting the app. Fetch it on mount, on every wake, and again the moment
-  // the composer enters slash mode — that is exactly when a stale list shows.
-  useEffect(() => {
-    const controller = new AbortController();
-    void refreshSlashCommands(controller.signal);
-    const stopWake = onWake(() => void refreshSlashCommands());
-    return () => {
-      controller.abort();
-      stopWake();
-    };
-  }, [refreshSlashCommands]);
-
+  // Read when the composer asks for slash commands or the gateway changes them.
   const slashMode = prompt.trimStart().startsWith('/');
-
+  const slashRead = useRef<AbortController | null>(null);
+  const refreshSlashCommands = useCallback(() => {
+    slashRead.current?.abort();
+    const controller = new AbortController();
+    slashRead.current = controller;
+    void client.slashes(sid, controller.signal).then((commands) => {
+      if (!controller.signal.aborted) setSlashCommands(mergeSlashCommands(commands));
+    }).catch(() => undefined);
+  }, [client, sid]);
   useEffect(() => {
-    if (slashMode) void refreshSlashCommands();
-  }, [slashMode, refreshSlashCommands]);
+    if (!isActive) return;
+    const off = onExtensionsReloaded(client.base, refreshSlashCommands);
+    return () => {
+      off();
+      slashRead.current?.abort();
+    };
+  }, [client.base, isActive, refreshSlashCommands]);
+  useEffect(() => {
+    if (isActive && slashMode) refreshSlashCommands();
+  }, [isActive, slashMode, refreshSlashCommands]);
 
   const chosenAsrEngine = useCallback(
     async (snapshot?: GatewayCapabilities | null): Promise<string | null> => {
@@ -2926,7 +2921,7 @@ export function SessionScreen({
   }, [client, sid]);
 
   useEffect(() => {
-    if (!voiceSupported || voiceModel?.status !== 'downloading') return;
+    if (!isActive || !voiceSupported || voiceModel?.status !== 'downloading') return;
     let inflight = false;
     const timer = window.setInterval(() => {
       // Same anti-stacking rule as the reconcile poll: one request in flight,
@@ -2934,7 +2929,7 @@ export function SessionScreen({
       if (inflight || document.visibilityState === 'hidden') return;
       inflight = true;
       void chosenAsrEngine(capabilities)
-        .then((engine) => client.voiceModel({ engine }))
+        .then((engine) => client.voiceModel({ engine: engine ?? capabilities?.features.voice.selected }))
         .then(setVoiceModel)
         .catch(() => undefined)
         .finally(() => {
@@ -2942,7 +2937,7 @@ export function SessionScreen({
         });
     }, 2000);
     return () => window.clearInterval(timer);
-  }, [capabilities, chosenAsrEngine, client, sid, voiceModel?.status, voiceSupported]);
+  }, [capabilities, chosenAsrEngine, client, isActive, voiceModel?.status, voiceSupported]);
 
   // After programmatic dictation, place and reveal the caret only after autosizing.
   // Preserve focus so mobile keyboards appear only when the user requested one.
@@ -3190,29 +3185,34 @@ export function SessionScreen({
         recovery.proveElisions((item) => covered.has(item));
       });
     };
-    const readCold = async (controller: AbortController): Promise<TranscriptTurn[] | null> => {
+    const readCold = async (controller: AbortController, snapshot: SessionAttached) => {
       const { signal } = controller;
       const recovery = subscriptions.recovery(sid);
       const finishQueue = recovery?.holdQueue(controller);
       const covered = new Set(recovery?.queueElisions());
       const bound = recovery?.boundQueueIds();
-      const readTranscript = (row?: Session | null) => retryColdRead(signal, () => loadTranscript(row, signal), !!recovery);
-      const transcript = client.cachedTranscript(sid)?.length ? null : readTranscript();
-      const row = await retryColdRead(signal, async () => {
-        const readStartedAt = ++queueRevisionRef.current;
-        const pauseRevision = queuePausedRevisionRef.current;
-        const session = await client.session(sid, signal, true);
-        if (signal.aborted || !session) return null;
-        const ids = applyQueue(client.cachedQueuedTurns(sid) ?? [], client.cachedQueuePaused(sid), readStartedAt, pauseRevision);
-        recovery?.proveQueueRead(ids, covered, bound);
-        setSession(session);
-        return session;
-      }, !!recovery).finally(finishQueue);
-      if (signal.aborted) return null;
-      const history = await (transcript ?? readTranscript(row));
-      if (signal.aborted) return null;
-      pinAfterColdRead();
-      return row ? history : null;
+      const readStartedAt = ++queueRevisionRef.current;
+      const pauseRevision = queuePausedRevisionRef.current;
+      const modelRevision = modelPrefRevisionRef.current;
+      const archiveRevision = archiveRevisionRef.current;
+      return client.sessionOpen(sid, snapshot, signal).catch(() => null)
+        .then(async (opened) => {
+          if (signal.aborted || !opened) return null;
+          const ids = applyQueue(client.cachedQueuedTurns(sid) ?? [], client.cachedQueuePaused(sid), readStartedAt, pauseRevision);
+          recovery?.proveQueueRead(ids, covered, bound);
+          const archiveMoved = archiveRevision !== archiveRevisionRef.current;
+          setSession((current) => archiveMoved ? { ...opened.session, archived_at: current?.archived_at } : opened.session);
+          if (modelRevision === modelPrefRevisionRef.current) {
+            const pref = opened.model.model ?? null;
+            client.noteSessionModel(sid, pref);
+            setModelPref(pref);
+          }
+          setDefaultPref(client.noteSessionDefaultModel(sid, opened.model.default ?? null));
+          const history = await loadTranscript(opened.session, signal, opened.transcript);
+          if (!history || signal.aborted) return null;
+          pinAfterColdRead();
+          return { history, floor: opened.attach };
+        }).finally(finishQueue);
     };
     const settleFromRow = async (tid: string, signal: AbortSignal): Promise<boolean> => {
       if (endedTurnIdsRef.current.has(tid)) return false;
@@ -3229,13 +3229,13 @@ export function SessionScreen({
       }
       const recovery = subscriptions.recovery(sid);
       const owns = retained?.id === tid || runningTurnRef.current?.id === tid;
-      const stored = settle({ type, turn_id: tid, content: row.content });
+      const stored = settle({ type, turn_id: tid, content: row.content }, false);
       if (owns) recovery?.proveStoredTurn(tid);
       await stored;
       return !signal.aborted && !disposed &&
         (owns || !recovery?.elisions((item) => item.tid === tid && item.type === 'turn.started').length);
     };
-    async function settle(event: SseEvent) {
+    async function settle(event: SseEvent, readDetail = true) {
       if (disposed) return;
       const type = event.type;
       // Capture the terminal turn ID before awaiting persistence; queue draining may start
@@ -3285,48 +3285,28 @@ export function SessionScreen({
       // turns and drop the running-turn bubble in ONE synchronous (React-batched) update.
       // The durable row and streamed bubble share one id, so the swap below can
       // identify exactly which row replaces which bubble.
-      let next: TranscriptTurn[] | null = null;
-      // Refresh the meta row with the transcript so the screen has the current turn status.
-      void client
-        .session(sid)
-        .then((row) => {
-          if (!disposed) setSession(row);
-        })
-        .catch(() => undefined);
-      // How big a page this settle needs. A full page is 24 turns of hydrated
-      // iterations — hundreds of kilobytes to megabytes on a phone link — and a
-      // settle only has to bring ONE freshly persisted row into view. When the
-      // snapshot we hold already reaches the tail of the session, the newest few
-      // rows adjoin it and `GatewayClient.transcript` merges them onto what is
-      // already rendered. Anything else (cold cache, a window that lags behind
-      // because turns ran while the app was away) takes the full page: a short
-      // page that does NOT adjoin would REPLACE the transcript with those few
-      // rows.
-      const settleLimit = (): number | undefined => {
-        const cached = client.cachedTranscript(sid);
-        if (!cached?.length) return undefined;
-        const held = client.transcriptWindow(sid);
-        return held.offset + cached.length >= held.total ? SETTLE_TAIL_TURNS : undefined;
-      };
-      try {
-        next = await client.transcript(sid, undefined, settleLimit());
-      } catch {
-        next = null;
-      }
-      if (disposed) return;
+      const signal = attachmentReads.signal;
       const coveringRow = (turns: TranscriptTurn[] | null) => settledTurnRow(turns, finishedId);
-      // Poll with short backoff until the terminal turn is persisted. Fetch errors do not
-      // end the attempts; only a response containing this turn does.
-      for (const wait of SETTLE_RETRY_MS) {
-        if (next && coveringRow(next)) break;
-        await new Promise((resolve) => window.setTimeout(resolve, wait));
-        if (disposed) return;
-        try {
-          next = await client.transcript(sid, undefined, settleLimit());
-        } catch {
-          /* keep the earlier snapshot */
+      let next = client.cachedTranscript(sid);
+      if (readDetail && !coveringRow(next)) {
+        const row = await client.turnForSettle(sid, finishedId, signal).catch(() => null);
+        if (disposed || signal.aborted) return;
+        // Request attachments are not part of the detail reply. Those turns, and a
+        // window that missed other turns, still need the history page to hand over.
+        const hasAttachments = ownsTerminal(streamedTurn) && !!streamedTurn?.attachments?.length;
+        next = row && !hasAttachments ? client.rememberSettledTurn(sid, row) : null;
+      }
+      if (!coveringRow(next)) {
+        const cached = client.cachedTranscript(sid);
+        const held = cached?.length ? client.transcriptWindow(sid) : null;
+        const limit = held && held.offset + cached!.length >= held.total ? SETTLE_TAIL_TURNS : undefined;
+        for (const delay of [0, ...SETTLE_RETRY_MS]) {
+          if (delay) await new Promise((resolve) => window.setTimeout(resolve, delay));
+          if (disposed) return;
+          next = await client.transcript(sid, signal, limit).catch(() => next);
+          if (disposed) return;
+          if (coveringRow(next)) break;
         }
-        if (disposed) return;
       }
       if (next) {
         proveHistory(next);
@@ -3580,11 +3560,12 @@ export function SessionScreen({
           recovery?.abortQueue();
           const finished = recovery?.coldRead(true);
           const allowParked = recovery?.allowsParked(snapshot) ?? false;
-          void readCold(coldReads).then((history) => {
-            if (!history || signal.aborted) { finished?.(false); return; }
-            void recoverTraces(history, signal, snapshot, allowParked);
+          void readCold(coldReads, snapshot).then((opened) => {
+            if (!opened || signal.aborted) { finished?.(false); return; }
+            void recoverTraces(opened.history, signal, snapshot, allowParked);
             finished?.(true, {
-              held: new Set(history.map(rowId)),
+              floor: opened.floor,
+              held: new Set(opened.history.map(rowId)),
               drop: (tid) => {
                 if (settlingTurnRef.current?.id !== tid) return;
                 settlingTurnRef.current = null;
@@ -4600,7 +4581,9 @@ export function SessionScreen({
   async function unarchive() {
     setUnarchiving(true);
     try {
-      setSession(await client.setSessionArchived(sid, false));
+      const row = await client.setSessionArchived(sid, false);
+      archiveRevisionRef.current += 1;
+      setSession(row);
     } catch (cause) {
       setComposerNotice((cause as Error).message);
     }
@@ -6299,7 +6282,11 @@ export function SessionScreen({
     title,
     sessionId: sid,
     connected,
-    artifacts: { count: artifacts.length, isOpen: artifactsOpen },
+    artifacts: {
+      count: artifacts.length,
+      hasHistory: earlierRemaining > 0 || (session?.turn_count ?? 0) > 0,
+      isOpen: artifactsOpen,
+    },
     goal: sessionGoal,
     agentPath: isSubagent && session?.agent ? agentPath(sid, session.agent, team.agents, title) : undefined,
   };
@@ -6373,7 +6360,7 @@ export function SessionScreen({
           {/* A run BLOCKED on the operator (`vis.request_human_input`) parks until it
            is answered. Its overlay stands in THIS pane, so a waiting question
            never covers the desk beside it — the TUI shows the same form. */}
-          <HumanInputPrompt client={client} subscriptions={subscriptions} sid={sid} />
+          <HumanInputPrompt client={client} subscriptions={subscriptions} sid={sid} withSessionOpen />
           {sessionExport.menu}
           {settingsOpen && (
             <ScopedSettingsDialog client={client} target={{ ...settingsTarget, label: headerModel.title }} onClose={() => setSettingsOpen(false)} />
@@ -6414,6 +6401,7 @@ export function SessionScreen({
               client={client}
               sid={sid}
               onClose={() => setRouterOpen(false)}
+              pin={modelPref}
               onPicked={commitModelPref}
             />
           )}

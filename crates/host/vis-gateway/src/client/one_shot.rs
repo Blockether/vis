@@ -382,14 +382,15 @@ fn turn(
     plain: bool,
 ) -> io::Result<(Value, bool)> {
     interrupted();
-    let seq = endpoint.request(Method::GET, &format!("{route}/seq"), None)?;
-    let cursor = at(&seq, "seq").as_u64().unwrap_or_default();
     let submit = req(
         endpoint,
         Method::POST,
         &format!("{route}/turns"),
         Some(json!({"request": request})),
     )?;
+    let cursor = at(&submit, "seq")
+        .as_u64()
+        .ok_or_else(|| argument("The gateway did not return a turn cursor."))?;
     let tid = at(&submit, "turn_id")
         .as_str()
         .filter(|id| is_uuid(id))
@@ -605,28 +606,35 @@ fn with_toggles(
 ) -> io::Result<Output> {
     let mut previous: Vec<(String, Option<Value>)> = Vec::new();
     let applied = (|| {
+        let names = toggles
+            .iter()
+            .map(|(name, _)| name)
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut items = serde_json::Map::new();
+        for names in names.into_iter().collect::<Vec<_>>().chunks(32) {
+            let ids = names
+                .iter()
+                .map(|name| media_encode(name))
+                .collect::<Vec<_>>()
+                .join(",");
+            let path = format!("/v1/settings?scope=session&target_id={sid}&ids={ids}");
+            let mut answer = endpoint.request(Method::GET, &path, None)?;
+            let batch = answer
+                .get_mut("items")
+                .and_then(Value::as_object_mut)
+                .ok_or_else(|| argument("The gateway did not return settings."))?;
+            items.append(batch);
+        }
         for (name, raw) in toggles {
-            let path = format!(
-                "/v1/settings/{}?scope=session&target_id={sid}",
-                media_encode(name)
-            );
-            let reply = endpoint.exchange(
-                Method::GET,
-                &path,
-                None,
-                Duration::from_secs(30),
-                1_000_000,
-                "application/json",
-            )?;
-            if reply.status == hyper::StatusCode::NOT_FOUND {
-                return Err(argument(&format!("Unknown toggle: {name}")));
+            let item = items.get(name).unwrap_or(&NULL);
+            if let Some(status) = item_status(item) {
+                return Err(item_error(name, status, item));
             }
-            let row: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
-            if !reply.status.is_success() {
-                return Err(http_error(reply.status, &row));
-            }
-            let value = toggle_value(name, raw, &row)?;
-            let prior = (at(&row, "source") == "session").then(|| at(&row, "value").clone());
+            let row = item
+                .get("setting")
+                .ok_or_else(|| argument("The gateway did not return a setting."))?;
+            let value = toggle_value(name, raw, row)?;
+            let prior = (at(row, "source") == "session").then(|| at(row, "value").clone());
             setting_write(endpoint, sid, name, Some(&value))?;
             previous.push((name.clone(), prior));
         }
@@ -639,6 +647,20 @@ fn with_toggles(
         }
     }
     result
+}
+
+/// The HTTP status of a failed item in a batch settings reply.
+fn item_status(item: &Value) -> Option<hyper::StatusCode> {
+    let code = u16::try_from(item.get("status")?.as_u64()?).ok()?;
+    hyper::StatusCode::from_u16(code).ok()
+}
+
+/// The error of a failed item in a batch settings reply.
+fn item_error(name: &str, status: hyper::StatusCode, item: &Value) -> io::Error {
+    if status == hyper::StatusCode::NOT_FOUND {
+        return argument(&format!("Unknown toggle: {name}"));
+    }
+    http_error(status, item)
 }
 
 /// Write the session trajectory (ATIF) to `path` as a private file.

@@ -180,7 +180,8 @@ describe('machine settings disclosures', () => {
   it('mounts no settings section before the machine answers with its catalog', async () => {
     let refuse!: () => void;
     const fetcher = vi.fn((input: RequestInfo | URL) => {
-      if (new URL(String(input), URL_A).pathname !== '/v1/settings') return quiet(input);
+      const url = new URL(String(input), URL_A);
+      if (url.pathname !== '/v1/settings' || url.searchParams.has('ids')) return quiet(input);
       return new Promise<Response>((resolve) => {
         refuse = () => void incompatibleSettings(input).then(resolve);
       });

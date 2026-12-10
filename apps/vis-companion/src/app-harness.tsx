@@ -118,6 +118,22 @@ export function renderApp({
     const entry = byOrigin.get(url.origin);
     if (!entry) return answer({});
     const machine = entry.machine;
+    const sections = new Set(url.searchParams.get('include')?.split(','));
+    const sid = /^\/v1\/sessions\/([^/]+)$/.exec(url.pathname)?.[1];
+    if (sid && sections.size) {
+      const row = machine.sessions?.find((session) => session.id === decodeURIComponent(sid));
+      return answer({
+        ...row,
+        attach: { epoch: 'epoch-1', cursor: 0 },
+        ...(sections.has('queued') && { queued_turns: [], queue_paused: null }),
+        ...(sections.has('transcript') && { transcript: { turns: [], offset: 0, total: 0 } }),
+        ...(sections.has('live_views') && { live_views: { views: [] } }),
+        ...(sections.has('input_views') && { input_views: { requests: [] } }),
+        ...(sections.has('model') && { model_settings: { model: row?.model_pref ?? null, default: null } }),
+        ...(sections.has('slashes') && { slashes: { commands: [] } }),
+        ...(machine.routes?.[url.pathname] as object | undefined),
+      });
+    }
     if (machine.routes && url.pathname in machine.routes)
       return answer(machine.routes[url.pathname]);
     if (url.pathname === '/v1/attach') {
@@ -141,7 +157,6 @@ export function renderApp({
       for (const { session_id, attach_id } of attach) send(attached(session_id, { attach_id }));
       return answer({ attached: attach, detached: detach, missing: [] });
     }
-    const sid = /^\/v1\/sessions\/([^/]+)$/.exec(url.pathname)?.[1];
     if (sid) return answer(machine.sessions?.find((row) => row.id === decodeURIComponent(sid)) ?? {});
     if (url.pathname === '/v1/machines/order')
       return answer({

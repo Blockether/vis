@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/automations", handle),
     (Method::Post, "/v1/automations", handle),
-    (Method::Get, "/v1/automations/:automation-id", handle),
     (Method::Patch, "/v1/automations/:automation-id", handle),
     (Method::Delete, "/v1/automations/:automation-id", handle),
     (Method::Post, "/v1/automations/:automation-id/run", handle),
@@ -59,9 +58,9 @@ fn handle<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
                 })
                 .await?;
             json!({"runs":runs.iter().map(Run::wire).collect::<Vec<_>>()})
-        } else if id.is_empty() {
-            let rows = db.automations().await?;
+        } else if req.path == "/v1/automations" {
             if req.method == "POST" {
+                let rows = db.automations().await?;
                 if rows.len() >= 256 {
                     return Err(ApiError::new(
                         409,
@@ -83,6 +82,10 @@ fn handle<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
                 auto::changed(g, &row.id);
                 row.wire(now, None)
             } else {
+                let rows = match req.query_str("id") {
+                    Some(id) => db.automation_get(id).await?.into_iter().collect(),
+                    None => db.automations().await?,
+                };
                 let mut wire = Vec::with_capacity(rows.len());
                 for row in rows {
                     wire.push(describe(g, &row, now).await?);
@@ -137,7 +140,7 @@ fn handle<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
                 row.updated_at = now.max(row.updated_at.saturating_add(1));
                 db.automation_put(row).await?;
                 json!({"kind":kind,"secret":secret})
-            } else if req.method == "PATCH" {
+            } else {
                 let mut patch = input.as_object().cloned().unwrap_or_default();
                 if let Some(owner) = &row.owner
                     && patch.keys().any(|k| k != "enabled")
@@ -160,8 +163,6 @@ fn handle<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
                 row.updated_at = now.max(row.updated_at.saturating_add(1));
                 db.automation_put(row.clone()).await?;
                 auto::changed(g, &row.id);
-                describe(g, &row, now).await?
-            } else {
                 describe(g, &row, now).await?
             }
         };

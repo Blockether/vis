@@ -144,7 +144,8 @@ describe('gateway-backed project pages', () => {
       const conns = first.conns;
       try {
         await waitFor(() => expect(shown(first)).toHaveLength(15));
-        await waitFor(() => expect(lookAheadSignal?.aborted).toBe(false));
+        fireEvent.click(first.getByLabelText('Next page'));
+      await waitFor(() => expect(lookAheadSignal?.aborted).toBe(false));
         fireEvent.click(first.getByLabelText('Collapse alpha'));
         expect(lookAheadSignal!.aborted).toBe(true);
       } finally {
@@ -169,19 +170,16 @@ describe('gateway-backed project pages', () => {
     }
   });
 
-  it('asks once for the page on screen, and reads the pages after it ahead', async () => {
+  it('reads only the visible page until the reader turns it', async () => {
     window.innerHeight = 844;
     const view = renderSessionsScreen({ machines: [{ sessions: rows }] });
     try {
       await waitFor(() => expect(shown(view)).toHaveLength(15));
       await settle();
 
-      // The page on screen is ONE read, cut where the screen was measured — not a
-      // slice of a fleet this device had to download first. Behind it, and only
-      // behind it, the next two pages are warmed: what that buys is their cursors
-      // and a validator each, so a page turn is a paint instead of a wait.
+      // Opening the list reads only the visible page.
       const first = pageReads(view);
-      expect(first).toHaveLength(3);
+      expect(first).toHaveLength(1);
       // The shelves ride along with the window: a project's filed sessions are answered
       // complete beside it, so a group is never cut by the pager (BLO-167). Live groups are
       // never paged either: the read names no band window, so every live shelf comes back,
@@ -189,17 +187,14 @@ describe('gateway-backed project pages', () => {
       expect(first[0]).toBe(
         '/v1/sessions?order=recent&root=/Users/dev/alpha&limit=15&grouped=aside&shelf_limit=60',
       );
-      expect(first.slice(1).every((read) => read.includes('&after='))).toBe(true);
       expect(first.every((read) => read.includes('limit=15'))).toBe(true);
       expect(shown(view)[0]).toBe('alpha 00');
       expect(view.getAllByText('40 sessions').length).toBeGreaterThan(0);
       expect(view.getByRole('textbox', { name: 'Current page' })).toHaveValue('1');
 
-      // THE TURN COSTS NO ROUND TRIP: the page the reader steps onto is already
-      // held, so it paints in the frame of the tap. It used to stand on the page
-      // before it until the gateway answered.
+      // Turning the page reads that page and may warm the next cursor.
       fireEvent.click(view.getByLabelText('Next page'));
-      expect(shown(view)[0]).toBe('alpha 15');
+      await waitFor(() => expect(shown(view)[0]).toBe('alpha 15'));
       expect(view.getByRole('textbox', { name: 'Current page' })).toHaveValue('2');
       await settle();
 
@@ -244,7 +239,7 @@ describe('gateway-backed project pages', () => {
       try {
         await waitFor(() => expect(shown(view)).toHaveLength(15));
         expect(shown(view)[0]).toBe('alpha 00');
-        await waitFor(() => expect(pageReads(view)).toHaveLength(2));
+        await waitFor(() => expect(pageReads(view)).toHaveLength(1));
 
         if (action === 'step') fireEvent.click(view.getByLabelText('Next page'));
         else {
@@ -254,6 +249,7 @@ describe('gateway-backed project pages', () => {
           fireEvent.keyDown(current, { key: 'Enter' });
         }
 
+        await waitFor(() => expect(pageReads(view).some((read) => read.includes('&after='))).toBe(true));
         // Until the slow answer lands, both halves keep saying page one. It used to
         // announce page two over page one's rows for the whole network round trip.
         expect(shown(view)[0]).toBe('alpha 00');
@@ -284,7 +280,7 @@ describe('gateway-backed project pages', () => {
       fireEvent.change(current, { target: { value: '3' } });
       expect(shown(view)[0]).toBe('alpha 00');
       fireEvent.keyDown(current, { key: 'Enter' });
-      expect(shown(view)[0]).toBe('alpha 30');
+      await waitFor(() => expect(shown(view)[0]).toBe('alpha 30'));
       expect(shown(view)).toHaveLength(10);
       expect(current).toHaveValue('3');
       expect(view.getByText('Page 3 of 3')).toHaveAttribute('aria-live', 'polite');

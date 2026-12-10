@@ -44,15 +44,19 @@ const row = {
 // scheme, so the artifacts surface and the requested preview both stayed closed.
 describe('an attachment link in an answer', () => {
   it("opens that artifact directly in the session's artifacts surface", async () => {
+    const sessionArtifacts = vi.fn(async () => []);
     renderSessionScreen({
       client: {
         cachedTranscript: () => [row],
         transcript: () => Promise.resolve([row]),
-        sessionArtifacts: () => Promise.resolve([]),
+        sessionArtifacts,
       },
     });
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Zobacz podgląd mobilny' }));
+    const link = await screen.findByRole('button', { name: 'Zobacz podgląd mobilny' });
+    expect(sessionArtifacts).not.toHaveBeenCalled();
+    await userEvent.click(link);
+    expect(sessionArtifacts).toHaveBeenCalledOnce();
 
     expect(
       screen.getByRole('region', { name: 'Artifacts produced by the model' }),
@@ -205,8 +209,9 @@ function mountFiledViewTrace(isPending = false) {
 
 it('reads a filed record from a missed close below the attach sequence', async () => {
   const { subscriptions, liveViews, filedViewTrace, close } = mountFiledViewTrace();
-  await act(async () => subscriptions.emit(attached('s1', { seq: 9 })));
-  expect(liveViews).toHaveBeenCalledOnce();
+  // The initial cold attach already includes the live views. A warm replay must
+  // file the missed close without taking another snapshot.
+  await waitFor(() => expect(liveViews).toHaveBeenCalledOnce());
   await act(async () => subscriptions.emit(attached('s1', { seq: 11, reset: false, missed: [close] })));
   expect(liveViews).toHaveBeenCalledOnce();
   expect(filedViewTrace).toHaveBeenCalledOnce();

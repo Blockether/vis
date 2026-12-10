@@ -276,13 +276,25 @@ async fn automation_hook_claim_turn_and_callback_use_the_same_durable_run() {
     let public = call(
         &g,
         "GET",
-        &base,
+        &format!("/v1/automations?id={aid}"),
         Value::Null,
         200,
-        Some("automations_automation"),
+        Some("automations_list"),
     )
-    .await
-    .to_string();
+    .await;
+    assert_eq!(public["automations"].as_array().unwrap().len(), 1);
+    assert_eq!(public["automations"][0]["id"], aid);
+    let missing = call(
+        &g,
+        "GET",
+        "/v1/automations?id=missing",
+        Value::Null,
+        200,
+        Some("automations_list"),
+    )
+    .await;
+    assert_eq!(missing["automations"], json!([]));
+    let public = public.to_string();
     assert!(!public.contains(outbound_secret));
     assert!(!public.contains(replacement));
     drop(g);

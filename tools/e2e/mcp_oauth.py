@@ -184,7 +184,7 @@ def main():
                 receipt = state / "mcp-tokens/fixture.json"
                 assert receipt.is_file() and receipt.stat().st_mode & 0o077 == 0
             assert seen == ["authorization_code", "refresh_token"] * 2, seen
-            host.send(path, {"server": {**spec, "url": origin + "/other"}}, method="PUT")
+            host.send(collection, {"name": "fixture", "server": {**spec, "url": origin + "/other"}})
             row = host.send(path + "/actions/start", {})
             assert not row["is_connected"] and not row["is_authorized"] and seen[-1] == "different-resource", (row, seen)
             assert not host.send(path + "/auth/logout", {})["is_authorized"] and not receipt.exists()

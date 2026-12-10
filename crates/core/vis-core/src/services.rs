@@ -135,6 +135,10 @@ pub trait Events {
             .unwrap_or_default()
             .min(i64::MAX as u64) as i64
     }
+    /// The replay floor for a new HTTP snapshot.
+    fn snapshot_cursor<'a>(&'a self, session: &'a str) -> ApiFuture<'a, i64> {
+        Box::pin(async move { Ok(self.cursor(session)) })
+    }
     fn working(&self, session: &str) -> bool {
         self.current_turn(session).is_some()
     }
@@ -291,21 +295,7 @@ pub trait SessionHost {
         })
     }
 
-    /// Read local branches or check out one known local branch.
-    fn branches(&self, _root: String, branch: Option<String>) -> ApiFuture<'_, Value> {
-        Box::pin(async move {
-            if branch.is_none() {
-                Ok(json!({"branch":null,"branches":[]}))
-            } else {
-                Err(ApiError::new(
-                    503,
-                    "root-unavailable",
-                    "Session root is unavailable.",
-                ))
-            }
-        })
-    }
-
+    /// Read local branches.
     /// Resolve a new directory relative to the old root, without changing the saved session.
     fn resolve_root(&self, _current: Option<String>, _path: String) -> ApiFuture<'_, String> {
         Box::pin(async {

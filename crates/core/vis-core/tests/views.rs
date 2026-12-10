@@ -1,6 +1,6 @@
 #[test]
 fn app_settings_decide_the_surfaces_that_a_reader_gets() {
-    let gw = setup();
+    let gw = setup_store(Rc::new(ManualClock::new(10_000)), Rc::new(ViewSession));
     let sid = "00000000-0000-4000-8000-000000000001";
     let binding = Rc::new(ExtensionGeneration::default());
     binding.active.set(true);
@@ -16,11 +16,14 @@ fn app_settings_decide_the_surfaces_that_a_reader_gets() {
     ))
     .unwrap();
     let id = opened["view_id"].as_str().unwrap();
-    let list = format!("/v1/sessions/{sid}/views/live");
-    let read = format!("{list}/{id}");
+    let list = format!("/v1/sessions/{sid}?include=live_views");
+    let read = format!("/v1/sessions/{sid}/views/live/{id}");
     let shown = |path: &str| {
         let answer = call(&gw, "GET", path, "", Value::Null, 200);
-        let view = answer["views"].get(0).unwrap_or(&answer["view"]).clone();
+        let view = answer["live_views"]["views"]
+            .get(0)
+            .unwrap_or(&answer["view"])
+            .clone();
         assert_schema("view", "live_view", &view);
         view
     };
@@ -84,7 +87,7 @@ use vis_core::{
     Body, Config, Gateway, Ports, Request, Response,
     ports::Readiness,
     services::Services,
-    store::{SessionFacts, Store, StoreFuture},
+    store::{Session, SessionFacts, Store, StoreFuture},
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
     views::{Owner, WorkerViews},
 };
@@ -92,6 +95,55 @@ use vis_testkit::{assert_schema, load_fixture};
 
 fn setup() -> Gateway {
     setup_clock(Rc::new(ManualClock::new(10_000)))
+}
+
+struct ViewSession;
+impl Store for ViewSession {
+    fn agent_get(&self, _: String) -> StoreFuture<'_, Option<Value>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
+        Box::pin(async move {
+            Ok(
+                (id == "00000000-0000-4000-8000-000000000001").then(|| SessionFacts {
+                    session: Session {
+                        id,
+                        kind: "main".into(),
+                        channel: "tui".into(),
+                        runtime_id: "future-runtime".into(),
+                        runtime_artifact_digest: None,
+                        external_id: None,
+                        title: None,
+                        goal: None,
+                        model: None,
+                        version: 1,
+                        created_at: 0,
+                        owner_id: None,
+                        project_id: None,
+                        project_position: 0,
+                        group_id: None,
+                        favorite_rank: None,
+                        archived_at: None,
+                        origin: None,
+                        imported_from: None,
+                        provider: None,
+                        project_name: None,
+                        model_pref: None,
+                        forked_from: None,
+                    },
+                    root: None,
+                    last_activity_ms: 0,
+                    answer_count: 0,
+                    turn_count: 0,
+                    is_claimed: false,
+                    was_failed: false,
+                    was_interrupted: false,
+                    is_routing_locked: false,
+                }),
+            )
+        })
+    }
 }
 
 struct EmptyStore;
@@ -102,6 +154,10 @@ impl Store for EmptyStore {
 }
 
 fn setup_clock(clock: Rc<ManualClock>) -> Gateway {
+    setup_store(clock, Rc::new(EmptyStore))
+}
+
+fn setup_store(clock: Rc<ManualClock>, store: Rc<dyn Store>) -> Gateway {
     Gateway::with_services(
         Config {
             token: "test-token".into(),
@@ -114,7 +170,7 @@ fn setup_clock(clock: Rc<ManualClock>) -> Gateway {
         },
         Readiness::Ready,
         Services {
-            store: Rc::new(EmptyStore),
+            store,
             ..Services::default()
         },
     )
@@ -122,7 +178,7 @@ fn setup_clock(clock: Rc<ManualClock>) -> Gateway {
 
 fn request(method: &str, path: &str, lease: &str, body: Value) -> Request {
     let mut req = Request::new(method, path).with_body(serde_json::to_vec(&body).unwrap());
-    req.headers.insert("x-vis-protocol", "24");
+    req.headers.insert("x-vis-protocol", "25");
     req.headers.insert("authorization", "Bearer test-token");
     if !lease.is_empty() {
         req.headers.insert("x-vis-client-id", lease);

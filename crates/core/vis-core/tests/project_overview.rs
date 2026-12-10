@@ -88,7 +88,7 @@ fn overview_counts_only_unread_sessions_as_stopped() {
         },
     );
     let mut req = Request::new("GET", "/v1/projects/overview");
-    req.headers.insert("x-vis-protocol", "24");
+    req.headers.insert("x-vis-protocol", "25");
     let res = ready(g.handle(req));
     let Body::Bytes(bytes) = &res.body else {
         panic!("expected JSON bytes")

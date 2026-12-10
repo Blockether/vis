@@ -1187,42 +1187,33 @@ impl Runtime {
                     }
                 }
             }
-            FeatureReply::Created(Ok(mut value), Some(key)) => {
-                // The create reply contains a resume cursor for this new, empty session.
-                value["turn_count"] = serde_json::json!(0);
-                value["live"] = serde_json::json!(false);
-                value["status"] = serde_json::json!("idle");
-                value["root"] = value["resume"]["root"].clone();
-                if !value["agent_name"].is_string() {
-                    value["agent_name"] = serde_json::json!("");
-                }
+            FeatureReply::Created(Ok(value), local_tab) => {
                 let session: vis_tui_wire::model::Session =
                     match serde_json::from_value(value.clone()) {
                         Ok(session) => session,
                         Err(_) => {
                             return self.feature_reply(
                                 app,
-                                FeatureReply::Created(Err(vis_tui_wire::Error::Decode), Some(key)),
+                                FeatureReply::Created(Err(vis_tui_wire::Error::Decode), local_tab),
                                 now,
                             );
                         }
                     };
                 self.startup.bound();
-                Input {
-                    messages: vec![Message::BindLocal {
+                let message = match local_tab {
+                    Some(key) => Message::BindLocal {
                         key,
                         session,
                         data: value,
                         now_ms: now,
-                    }],
-                    repaint: true,
-                    ..Input::default()
-                }
-            }
-            FeatureReply::Created(Ok(value), None) => {
-                self.startup.bound();
+                    },
+                    None => Message::OpenedAt {
+                        session,
+                        data: value,
+                    },
+                };
                 Input {
-                    open: value["id"].as_str().map(str::to_owned),
+                    messages: vec![message],
                     repaint: true,
                     ..Input::default()
                 }

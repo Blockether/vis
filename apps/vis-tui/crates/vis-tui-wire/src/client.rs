@@ -69,7 +69,6 @@ impl Client {
         let mut http = reqwest::Client::builder()
             .default_headers(headers)
             .connect_timeout(Duration::from_secs(2))
-            .http1_only()
             .redirect(reqwest::redirect::Policy::none());
         if target.base_url().starts_with("https://") {
             // Keep the system roots. These PEM files can add private roots.
@@ -338,19 +337,14 @@ impl Client {
         self.json(self.request(Method::GET, &path), READ_WAIT).await
     }
 
-    pub async fn session_seq(&self, id: &str) -> Result<SessionSeq, Error> {
-        let path = format!("/v1/sessions/{}/seq", encoded(id));
-        self.json(self.request(Method::GET, &path), READ_WAIT).await
-    }
-
     pub async fn create_session(
         &self,
         body: &SessionCreateRequest,
-    ) -> Result<SessionCreated, Error> {
+    ) -> Result<SessionCreatedMinimal, Error> {
         serde_json::from_value(self.create_session_resuming(body).await?).map_err(|_| Error::Decode)
     }
 
-    /// Keep the resume root and cursor in the create response.
+    /// Create a session and read its attach baseline in the same request.
     pub async fn create_session_resuming(
         &self,
         body: &SessionCreateRequest,
@@ -364,9 +358,10 @@ impl Client {
             .map_err(|_| Error::Decode)?
             .remove(&options);
         body.idempotency_key = held.or(proposed);
-        let req = self
-            .request(Method::POST, "/v1/sessions?include=resume")
-            .json(&body);
+        let req = crate::session_state::session_snapshot_query(
+            self.request(Method::POST, "/v1/sessions"),
+        )
+        .json(&body);
         let result = self.json(req, COLD_WAIT).await;
         if result.is_err()
             && let Some(key) = body.idempotency_key

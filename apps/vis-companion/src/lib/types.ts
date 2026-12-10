@@ -213,7 +213,7 @@ export interface Session {
   /**
    * The session's pinned provider+model, straight off the list row. Absent means
    * "runs on the router default"; carrying it here is what lets a client name the
-   * model without a `GET /v1/sessions/:sid/model` per session.
+   * model without a separate read for each session.
    */
   model_pref?: ModelPref | null;
   project_id?: string | null;

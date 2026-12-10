@@ -39,7 +39,7 @@ fn setup_with(services: vis_core::services::Services) -> (Gateway, Rc<ManualCloc
 
 fn get(target: &str, headers: &[(&str, &str)]) -> Request {
     let mut request = Request::new("GET", target);
-    request.headers.insert("x-vis-protocol", "24");
+    request.headers.insert("x-vis-protocol", "25");
     for (name, value) in headers {
         request.headers.insert(name, *value);
     }
@@ -120,7 +120,7 @@ fn releasing_a_client_closes_only_its_event_streams() {
     gw.events().ensure_session(A, 0);
     let path = format!("/v1/events?sids={A}");
     let mut request = Request::new("POST", "/v1/clients");
-    request.headers.insert("x-vis-protocol", "24");
+    request.headers.insert("x-vis-protocol", "25");
     let lease = json_body(ready(gw.handle(request)));
     let id = lease["client_id"].as_str().unwrap();
     let mut owned = open(ready(gw.handle(get(&path, &[("x-vis-client-id", id)]))));
@@ -129,7 +129,7 @@ fn releasing_a_client_closes_only_its_event_streams() {
     frame(&mut anonymous);
     assert!(poll(&mut owned).is_pending());
     let mut request = Request::new("DELETE", &format!("/v1/clients/{id}"));
-    request.headers.insert("x-vis-protocol", "24");
+    request.headers.insert("x-vis-protocol", "25");
     assert_eq!(ready(gw.handle(request)).status, 200);
     assert_eq!(poll(&mut owned), Poll::Ready(None));
     assert!(poll(&mut anonymous).is_pending());
@@ -238,11 +238,8 @@ fn raw_pages_refuse_snapshot_and_keep_task_repair() {
 }
 
 #[test]
-fn raw_missing_session_reports_seq_zero_and_a_deleted_event() {
+fn raw_missing_session_reports_a_deleted_event() {
     let (gw, _) = setup();
-    let seq = json_body(ready(gw.handle(get(&format!("/v1/sessions/{A}/seq"), &[]))));
-    assert_schema("gateway.json", "session_seq", &seq);
-    assert_eq!(seq, json!({"seq": 0}));
     let mut stream = open(ready(
         gw.handle(get(&format!("/v1/events?sids={A}:0"), &[])),
     ));
@@ -276,35 +273,6 @@ fn missing_event_resources_report_public_errors() {
     assert_schema("gateway.json", "error_response", &body);
     assert_eq!(body["error"]["type"], "session-not-found");
     assert_eq!(body["error"]["is_public"], true);
-
-    let path = format!("/v1/events/subscriptions/{B}");
-    let response = ready(gw.handle(get(&path, &[])));
-    assert_eq!(response.status, 403);
-    assert_eq!(json_body(response)["error"]["type"], "permission-denied");
-
-    let mut register = Request::new("POST", "/v1/clients")
-        .owned_stdio()
-        .with_body(br#"{"name":"sdk"}"#.to_vec());
-    register.headers.insert("x-vis-protocol", "24");
-    let response = ready(gw.handle(register));
-    assert_eq!(response.status, 200);
-    let lease = json_body(response);
-    let client_id = lease["client_id"].as_str().unwrap();
-    for method in ["GET", "DELETE"] {
-        let mut request = Request::new(method, &path);
-        request.headers.insert("x-vis-protocol", "24");
-        request.headers.insert("x-vis-client-id", client_id);
-        let response = ready(gw.handle(request));
-        assert_eq!(response.status, 404);
-        let body = json_body(response);
-        assert_schema("gateway.json", "error_response", &body);
-        assert_eq!(body["error"]["type"], "subscription-not-found");
-        assert_eq!(
-            body["error"]["message"],
-            "No such subscription for this caller."
-        );
-        assert_eq!(body["error"]["is_public"], true);
-    }
 }
 
 #[test]
@@ -528,7 +496,7 @@ fn sdk_topic_stream_shares_the_lease_bus_with_publish() {
             if path == "/v1/clients" {
                 r = r.owned_stdio();
             }
-            r.headers.insert("x-vis-protocol", "24");
+            r.headers.insert("x-vis-protocol", "25");
             r.headers.insert("content-type", "application/json");
             if let Some(id) = lease {
                 r.headers.insert("x-vis-client-id", id);
@@ -583,77 +551,6 @@ fn sdk_topic_stream_shares_the_lease_bus_with_publish() {
         bytes(&mut stream);
         g.release_lease_resources(vec![a]).await;
         assert_eq!(poll(&mut stream), Poll::Ready(None));
-    });
-}
-
-#[test]
-fn sdk_subscriptions_are_lease_scoped() {
-    ready(async {
-        let (g, _) = setup();
-        async fn sdk(
-            g: &Gateway,
-            method: &str,
-            path: &str,
-            lease: Option<&str>,
-            body: Value,
-        ) -> Response {
-            let mut r = Request::new(method, path)
-                .owned_stdio()
-                .with_body(serde_json::to_vec(&body).unwrap());
-            r.headers.insert("x-vis-protocol", "24");
-            if let Some(id) = lease {
-                r.headers.insert("x-vis-client-id", id);
-            }
-            g.handle(r).await
-        }
-        let register = |name| {
-            sdk(
-                &g,
-                "POST",
-                "/v1/clients",
-                None,
-                json!({"kind":"sdk-fixture","name":name}),
-            )
-        };
-        let a = json_body(register("first").await)["client_id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let b = json_body(register("second").await)["client_id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        const SUBS: &str = "/v1/events/subscriptions";
-        let r = sdk(&g, "POST", SUBS, Some(&a), json!({"topic":"board.#"})).await;
-        assert_eq!(r.status, 201);
-        let id = json_body(r);
-        assert_schema("gateway", "sdk_subscription_created", &id);
-        let target = format!("{SUBS}/{}", id["subscription_id"].as_str().unwrap());
-        assert_eq!(
-            sdk(&g, "GET", &target, Some(&b), Value::Null).await.status,
-            404
-        );
-        let event = json!({"topic":"board","scope":"global","data":{"n":42}});
-        for (lease, n) in [(&b, 0), (&a, 1)] {
-            let r = sdk(&g, "POST", "/v1/events", Some(lease), event.clone()).await;
-            assert_eq!(r.status, 200);
-            let body = json_body(r);
-            assert_schema("gateway", "sdk_event_receipt", &body);
-            assert_eq!(body["delivered"], n);
-        }
-        let body = json_body(sdk(&g, "GET", &target, Some(&a), Value::Null).await);
-        assert_schema("gateway", "sdk_subscription_page", &body);
-        assert_eq!(body["events"][0]["data"]["n"], 42);
-        assert_eq!(
-            sdk(&g, "DELETE", &target, Some(&a), Value::Null)
-                .await
-                .status,
-            200
-        );
-        assert_eq!(
-            sdk(&g, "GET", &target, Some(&a), Value::Null).await.status,
-            404
-        );
     });
 }
 

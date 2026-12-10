@@ -17,6 +17,7 @@ fn watched(s: &str, token: u64) -> Watch {
     Watch {
         session: s.into(),
         token,
+        floor: None,
     }
 }
 async fn accept(server: &TcpListener) -> (TcpStream, String, Value) {

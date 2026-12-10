@@ -31,19 +31,7 @@ pub(crate) const ROUTES: &[(Method, &str, Handler)] = &[
     (Method::Get, "/v1/events", events),
     (Method::Post, "/v1/notifications", signals::notify),
     (Method::Get, "/v1/sessions/:sid/events-since", events_since),
-    (Method::Get, "/v1/sessions/:sid/seq", seq),
     (Method::Post, "/v1/events", sdk),
-    (Method::Post, "/v1/events/subscriptions", sdk),
-    (
-        Method::Get,
-        "/v1/events/subscriptions/:subscription-id",
-        sdk,
-    ),
-    (
-        Method::Delete,
-        "/v1/events/subscriptions/:subscription-id",
-        sdk,
-    ),
 ];
 
 pub(crate) const PRODUCER_HANDLERS: &[(Method, &str, Handler)] = &[
@@ -55,16 +43,6 @@ pub(crate) const PRODUCER_HANDLERS: &[(Method, &str, Handler)] = &[
     (Method::Get, "/v1/apps/:view-id/events", view),
     (Method::Get, "/v1/voice/jobs/:job-id/events", voice_job),
     (Method::Get, "/v1/speech/jobs/:job-id/events", speech_job),
-    (
-        Method::Get,
-        "/v1/sessions/:sid/voice/jobs/:job-id/events",
-        voice_job,
-    ),
-    (
-        Method::Get,
-        "/v1/sessions/:sid/speech/jobs/:job-id/events",
-        speech_job,
-    ),
 ];
 
 pub(crate) fn producer_handler(route: &vis_contract::Route) -> Option<Handler> {
@@ -365,20 +343,6 @@ pub fn events_since<'a>(
     })
 }
 
-pub fn seq<'a>(
-    gw: &'a Gateway,
-    _: &'a Request,
-    params: Params<'a>,
-) -> LocalBoxFuture<'a, Result<Response, ApiError>> {
-    Box::pin(async move {
-        let sid = parse_path_sid(params.get("sid"))?;
-        Ok(Response::json(
-            200,
-            &json!({"seq": gw.events().head(&sid).unwrap_or(0)}),
-        ))
-    })
-}
-
 pub fn sdk<'a>(
     gw: &'a Gateway,
     request: &'a Request,
@@ -388,7 +352,7 @@ pub fn sdk<'a>(
         if let Some(source) = gw.services().events.sources() {
             return source.sdk(request, params).await;
         }
-        signals::call(gw, request, params).await
+        signals::call(gw, request).await
     })
 }
 
@@ -478,12 +442,6 @@ fn job<'a>(
     kind: JobKind,
 ) -> LocalBoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
-        if params.get("sid").is_some() {
-            let sid = parse_path_sid(params.get("sid"))?;
-            if !gw.services().events.session_exists(&sid).await? {
-                return Err(unknown_session(params.get("sid")));
-            }
-        }
         let id = params.get("job-id").unwrap_or_default();
         let watch = match gw.services().events.sources() {
             Some(source) => source.job(kind, id).await?,

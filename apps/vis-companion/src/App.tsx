@@ -15,7 +15,6 @@ import { OpenMachineSettings, OpenScopedSettings } from './lib/open-settings';
 import { type Compat, compatFromHealth, shouldRereadCompat } from './lib/compat';
 import {
   GatewayClient,
-  ROUTER_TTL_MS,
   normalizeBase,
   onGatewayIncompatible,
   onSettingChange,
@@ -196,6 +195,7 @@ const RECOVERY_SWEEP_MIN_GAP_MS = 5_000;
 // and the live streams reopened behind that traffic. A real loss of the gateway
 // still goes through `recoveryNonce` above, which is not throttled here.
 const RECOVERY_WAKE_MIN_GAP_MS = 30_000;
+const BOOT_HEALTH_MAX_AGE_MS = 500;
 const PUSH_SWEEP_WAKE_MIN_GAP_MS = 60_000;
 
 // The launch screen is the session LIST, but the transcript renderer behind it —
@@ -769,11 +769,11 @@ export function App({ launch = null }: AppProps = {}) {
             else applyRoute(hash);
           },
           () => applyRoute(hash),
-        );
+        ).finally(() => setRouteApplied(true));
       } else {
         applyRoute(hash);
+        setRouteApplied(true);
       }
-      setRouteApplied(true);
     }
     const onHash = () => {
       // Any arrival at a non-session URL (our own pop, browser back, a pasted
@@ -965,31 +965,6 @@ export function App({ launch = null }: AppProps = {}) {
     void openSharedSession();
   }, [shareNonce, routeApplied, openSharedSession]);
 
-  // Precache what the settings panels and the model picker will ask for, for
-  // EVERY paired machine, not just the one that is open. Opening Settings used
-  // to paint Providers, MCP and Notifications empty and fill them a moment
-  // later — reported as the dialog flickering — because each panel asked its
-  // machine on mount. Swept here, the panel a reader opens has already been
-  // answered and only repaints rows that really moved. The sweep is TTL-guarded
-  // inside the client, and its `/v1/router` read asks live only the providers
-  // without a current verdict. A hidden app shows no panel, so it sweeps nothing;
-  // the wake sweeps again.
-  useEffect(() => {
-    if (conns.length === 0) return;
-    const warm = () => {
-      if (document.visibilityState === 'hidden') return;
-      for (const conn of conns)
-        new GatewayClient({ url: conn.url, token: conn.token }).prefetchPanels();
-    };
-    warm();
-    const off = onWake(warm);
-    const timer = window.setInterval(warm, ROUTER_TTL_MS);
-    return () => {
-      off();
-      window.clearInterval(timer);
-    };
-  }, [conns]);
-
   // Version handshake, once per gateway. `/healthz` stays open even to a client
   // the gateway refuses to serve, so a protocol mismatch can explain itself
   // instead of surfacing as a stream of payloads neither side can read. An
@@ -1001,7 +976,7 @@ export function App({ launch = null }: AppProps = {}) {
       return;
     }
     const ctrl = new AbortController();
-    void client.health(ctrl.signal).then((health) => {
+    void client.health(ctrl.signal, compatNonce ? 0 : BOOT_HEALTH_MAX_AGE_MS).then((health) => {
       if (!ctrl.signal.aborted) setCompat(compatFromHealth(health));
     }).catch(() => {
       if (!ctrl.signal.aborted) setCompat(null);
@@ -1345,6 +1320,7 @@ export function App({ launch = null }: AppProps = {}) {
       .catch((error: unknown) => setOffline(error instanceof Error ? error.message : String(error)));
   }, [talkIntent, routeApplied, conns, primary, active, openGatewaySession]);
 
+  const syncedOrder = useRef<string | null>(null);
   // Primary owns the fleet order. Failures keep the last durable answer, and retries
   // never derive positions from health or response timing.
   // eslint-disable-next-line react-doctor/no-set-state-after-await-in-effect -- Cleanup aborts the read before it can update the machine list.
@@ -1352,21 +1328,22 @@ export function App({ launch = null }: AppProps = {}) {
     const owner = conns.find((conn) => conn.url === primary?.url);
     if (!owner?.id) return;
     const primaryId = owner.id;
+    const members = conns.flatMap((conn) => conn.id ? [conn.id] : []);
+    const key = JSON.stringify([primaryId, owner.url, owner.token, [...members].sort()]);
+    if (syncedOrder.current === key) return;
     const ctrl = new AbortController();
     let busy = false;
     const sync = async () => {
-      if (busy || ctrl.signal.aborted) return;
+      if (busy || ctrl.signal.aborted || syncedOrder.current === key) return;
       busy = true;
       await (async () => {
         try {
-          const ids = await new GatewayClient(owner).machineOrder(
-            conns.flatMap((conn) => (conn.id ? [conn.id] : [])),
-            ctrl.signal,
-          );
+          const ids = await new GatewayClient(owner).machineOrder(members, ctrl.signal);
           if (ctrl.signal.aborted) return;
           await saveMachineOrder(primaryId, ids);
           const next = await loadConnections();
           if (!ctrl.signal.aborted) {
+            syncedOrder.current = key;
             if (next.some((conn, index) => conn.url !== conns[index]?.url)) setConns(next);
           }
         } catch {
@@ -1376,9 +1353,7 @@ export function App({ launch = null }: AppProps = {}) {
         busy = false;
       });
     };
-    // The order changes only on a pairing or a reorder, and each sync takes the
-    // gateway's `state.yml` lock. So it syncs on a connections change (this effect),
-    // on wake and on online, with no timer.
+    // Pairing changes the membership. Wake and online only retry a failed sync.
     void sync();
     const retry = () => void sync();
     window.addEventListener('online', retry);
@@ -1413,7 +1388,8 @@ export function App({ launch = null }: AppProps = {}) {
       const paired = await loadConnections();
       const patches = await Promise.all(
         paired.map(async (conn) =>
-          identityPatch(conn, await new GatewayClient(conn).health(ctrl.signal).catch(() => null)),
+          // The compatibility handshake may have just answered for this address.
+          identityPatch(conn, await new GatewayClient(conn).health(ctrl.signal, BOOT_HEALTH_MAX_AGE_MS).catch(() => null)),
         ),
       );
       if (cancelled || patches.every((patch) => !patch)) return;
@@ -1534,9 +1510,9 @@ export function App({ launch = null }: AppProps = {}) {
   // Keep the fleet list alive while Machines is open, not only while a session is open.
   // Changing tabs should change visibility, never the list's component identity: its cached
   // rows, scope, scroll position, and expanded projects are already the user's frame.
-  const sessionsMounted = conns.length > 0 && !!active;
-  const sessionsVisible =
-    isSplit || isListStroke || (shellView === 'sessions' && (!isDesk || isSidebarShown));
+  const sessionsMounted = routeApplied && conns.length > 0 && !!active;
+  const sessionsVisible = isSplit || isListStroke ||
+    (!openTarget && shellView === 'sessions' && (!isDesk || isSidebarShown));
   // Voice that runs in a session that is not on screen keeps a way back and a way out.
   const voiceConn = voice && conns.find((conn) => normalizeBase(conn.url) === voice.base);
   const isVoiceDocked =

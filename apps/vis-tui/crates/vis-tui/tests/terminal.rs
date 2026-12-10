@@ -396,7 +396,8 @@ fn text_typed_before_the_session_opens_goes_to_that_session() {
         Arc,
         atomic::{AtomicBool, Ordering},
     };
-    const OPEN: &[u8] = b"GET /v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51?include=resume ";
+    const OPEN: &[u8] =
+        b"GET /v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51?include=resume%2Cqueued";
     const TURN: &[u8] = b"POST /v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/turns";
     let (opened, turned) = (
         Arc::new(AtomicBool::new(false)),
@@ -437,7 +438,7 @@ fn a_plain_launch_starts_a_session_without_a_key_when_sessions_exist() {
         Arc,
         atomic::{AtomicBool, Ordering},
     };
-    const CREATE: &[u8] = b"POST /v1/sessions?include=resume ";
+    const CREATE: &[u8] = b"POST /v1/sessions?include=resume%2Cqueued";
     let created = Arc::new(AtomicBool::new(false));
     let seen = Arc::clone(&created);
     let Some(gateway) = gateway(move |chunk: &[u8]| {

@@ -10,7 +10,7 @@ use vis_tui_wire::{
     ActivityExport, Client, Error, Target,
     model::{
         ClientLease, ClientLeaseRequest, MIN_CLIENT_PROTOCOL, MIN_GATEWAY_PROTOCOL, PROTOCOL,
-        RuntimeList, SessionCreateRequest, SessionSeq,
+        RuntimeList, SessionCreateRequest,
     },
     navigator::{Mutation, Query},
 };
@@ -26,11 +26,8 @@ fn reads_the_contracts_startup_answers() {
     let rows = answers();
     let lease: ClientLease = serde_json::from_value(rows["POST /v1/clients"].clone()).unwrap();
     let runtimes: RuntimeList = serde_json::from_value(rows["GET /v1/runtimes"].clone()).unwrap();
-    let seq: SessionSeq =
-        serde_json::from_value(rows["GET /v1/sessions/:sid/seq"].clone()).unwrap();
     assert!(!lease.client_id.is_empty());
     assert!(!runtimes.runtimes[0].display_name.is_empty());
-    assert_eq!(json!(seq.seq), rows["GET /v1/sessions/:sid/seq"]["seq"]);
     let request = ClientLeaseRequest {
         kind: Some("tui-client".into()),
         ..Default::default()
@@ -250,9 +247,11 @@ async fn mock_calls(steps: Vec<Exchange>, run: impl AsyncFnOnce(Client)) {
     }).await.unwrap();
 }
 
+const SESSION_BASELINE: &str = "?include=resume%2Cqueued%2Ctranscript%2Clive_views%2Cinput_views%2Cmodel%2Cslashes%2Ckeybindings&channel=tui&limit=10&attachments=descriptors&summary=true";
+
 #[tokio::test]
 async fn repeated_create_takes_the_unanswered_key_once() {
-    let mut recorded = Exchange::recorded("POST /v1/sessions", 0, "?include=resume");
+    let mut recorded = Exchange::recorded("POST /v1/sessions", 0, SESSION_BASELINE);
     let mut options = recorded.body.clone();
     options["idempotency_key"] = json!("tui:first");
     recorded.body = options.clone();
@@ -289,14 +288,17 @@ async fn repeated_create_takes_the_unanswered_key_once() {
 
 #[tokio::test]
 async fn session_create_sends_the_group_and_launch_options() {
-    let mut created = Exchange::recorded("POST /v1/sessions", 0, "?include=resume");
+    let mut created = Exchange::recorded("POST /v1/sessions", 0, SESSION_BASELINE);
     let group = "e16dc963-9bfe-4fd8-86c7-180c7b1ea135";
+    let project = "a43e2fd6-ecf0-4202-8aca-dbfc0e447496";
     created.body["group_id"] = json!(group);
+    created.body["project_id"] = json!(project);
     created.body["sources"] = json!(["project"]);
     created.body["extensions"] = json!([]);
     created.body["tools"] = json!(["-sample.read_*"]);
     let options = SessionCreateRequest {
         group_id: Some(group.into()),
+        project_id: Some(project.into()),
         sources: Some(vec!["project".into()]),
         extensions: Some(vec![]),
         tools: Some(vec!["-sample.read_*".into()]),
@@ -411,7 +413,7 @@ async fn artifact_revision_requires_a_positive_integer_version() {
 
 #[tokio::test]
 async fn reads_keybindings_and_treats_an_absent_route_as_empty() {
-    let step = Exchange::recorded("GET /v1/sessions/:sid/keybindings", 0, "");
+    let step = Exchange::recorded("GET /v1/sessions/:sid", 0, "");
     let sid = step.segment(3);
     let mut absent = Exchange::json(
         &step.request,

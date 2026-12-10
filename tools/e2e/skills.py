@@ -90,7 +90,7 @@ def prompt(host, sid):
     token = (host.home / "gateway.token").read_text().strip()
     headers = {"authorization": f"Bearer {token}", "accept": "application/json",
                "x-vis-client": "vis-tui", "x-vis-client-version": "0.9.2",
-               "x-vis-protocol": "24", "x-vis-min-gateway-protocol": "24"}
+               "x-vis-protocol": "25", "x-vis-min-gateway-protocol": "25"}
     req = urllib.request.Request(f"{host.url}/v1/sessions/{sid}/prompt", headers=headers)
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with client.open(req, timeout=60) as response:
@@ -133,7 +133,7 @@ def check_prompt_cache(host, sid, session_root):
 
 
 def slashes(host, sid):
-    return {row["name"] for row in host.send(f"/v1/sessions/{sid}/slashes", timeout=60)["commands"]}
+    return {row["name"] for row in host.send(f"/v1/sessions/{sid}?include=slashes", timeout=60)["slashes"]["commands"]}
 
 
 def check(host, args, root, session_root, bodies):

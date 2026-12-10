@@ -10,7 +10,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
 use vis_tui_wire::{
     Client, Error,
-    settings::{AuthOwner, AuthStep, McpChange, ProviderChange, ProviderRead, Scope, SettingWrite},
+    settings::{
+        AuthOwner, AuthStep, McpChange, ProviderChange, ProviderRead, Scope, SettingWrite,
+        setting_item,
+    },
 };
 
 pub enum Reply {
@@ -440,11 +443,12 @@ async fn load_inventory(client: &Client, target: Target, session: Option<String>
         },
         async {
             if machine {
-                let agent = client.setting(scope, "agent_name").await.ok();
-                let thinking = client
-                    .setting(scope, "simplified_thinking_modes")
+                let mut items = client
+                    .setting_items(scope, &["agent_name", "simplified_thinking_modes"])
                     .await
-                    .ok();
+                    .unwrap_or_default();
+                let agent = setting_item(items["agent_name"].take()).ok();
+                let thinking = setting_item(items["simplified_thinking_modes"].take()).ok();
                 (agent, thinking)
             } else {
                 (None, None)

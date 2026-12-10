@@ -133,7 +133,7 @@ providers:
                 tid = host.send(base, {"request": step, "idempotency_key": step}, timeout=70)["turn_id"]
                 path = f"{base}/{tid}"
                 end = host.await_value(path, lambda v: v["status"] in {"completed", "failed", "cancelled"}, timeout=90)
-                trace = host.send(path + "/trace")
+                trace = host.send(path + "?include=trace")["trace"]
                 assert end["status"] == "completed", (end, trace)
                 def proof(value):
                     if isinstance(value, str) and "PROOF:" in value:

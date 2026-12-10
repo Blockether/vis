@@ -6,7 +6,6 @@ use crate::{
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/sessions/:sid/resources", list),
-    (Method::Get, "/v1/sessions/:sid/resources/logs", logs),
     (Method::Post, "/v1/sessions/:sid/resources/stop", stop),
 ];
 
@@ -27,13 +26,6 @@ fn work<'a>(g: &'a Gateway, p: Params<'a>, call: WorkCall) -> ApiFuture<'a, Resp
 }
 fn list<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     work(g, p, WorkCall::Resources)
-}
-fn logs<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    work(
-        g,
-        p,
-        WorkCall::ResourceLogs(req.query_raw("rid").unwrap_or_default()),
-    )
 }
 fn stop<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     work(

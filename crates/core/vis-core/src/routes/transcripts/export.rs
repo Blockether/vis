@@ -11,7 +11,7 @@ async fn document(g: &Gateway, id: &str, with_files: bool) -> Result<Option<Valu
     let Some(facts) = sessions::lookup(g, id).await? else {
         return Ok(None);
     };
-    let soul = sessions::soul(g, &facts, None);
+    let soul = sessions::soul(g, &facts);
     let fields = ["id", "title", "agent_name", "root", "model", "model_pref"];
     let session: serde_json::Map<_, _> = fields
         .into_iter()

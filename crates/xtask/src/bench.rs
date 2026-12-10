@@ -296,14 +296,16 @@ fn create_session(client: &mut Client, root: &Path) -> io::Result<String> {
         .ok_or_else(|| io::Error::other("the new session has no id"))
 }
 
-/// The last event sequence number of a session.
-fn session_seq(client: &mut Client, sid: &str) -> io::Result<u64> {
-    let reply = client.call("GET", &format!("/v1/sessions/{sid}/seq"), None)?;
-    Ok(at(&reply.ok("seq")?.json()?, "seq").as_u64().unwrap_or(0))
+fn session_cursor(client: &mut Client, sid: &str) -> io::Result<u64> {
+    let reply = client.call("GET", &format!("/v1/sessions/{sid}?include=resume"), None)?;
+    let row = reply.ok("session cursor")?.json()?;
+    at(at(&row, "attach"), "cursor")
+        .as_u64()
+        .ok_or_else(|| io::Error::other("the session has no attach cursor"))
 }
 
 fn session_events(gateway: &Gateway, client: &mut Client, sid: &str) -> io::Result<Events> {
-    let seq = session_seq(client, sid)?;
+    let seq = session_cursor(client, sid)?;
     let mut events = gateway
         .client()
         .stream(&format!("/v1/events?sids={sid}:{seq}"))?;
@@ -796,7 +798,7 @@ fn fill(gateway: &Gateway, options: &Options) -> io::Result<Value> {
             };
             turn(&mut client, &mut events, &sid, &prompt, answer)?;
             turns = turns.saturating_add(1);
-            seq = session_seq(&mut client, &sid)?;
+            seq = session_cursor(&mut client, &sid)?;
         }
         say(format_args!(
             "history {sid}: {turns} turns, {seq} events, {:?}",

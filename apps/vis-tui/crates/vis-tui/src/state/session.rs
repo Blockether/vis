@@ -17,7 +17,7 @@ use std::{
     },
 };
 use vis_tui_wire::{
-    events::{Ack, ResumeStatus, Stamp},
+    events::{Ack, ReplayFloor, ResumeStatus, Stamp},
     model::Session,
 };
 
@@ -107,6 +107,8 @@ pub struct RepairBaseline {
     parts: u8,
     epoch: u64,
     seen: i64,
+    model_revision: u64,
+    extension_revision: u64,
     pub queue_only: bool,
     permit: ReadPermit,
 }
@@ -176,6 +178,7 @@ pub struct SessionState {
     pub summary: Session,
     pub epoch: u64,
     pub cursor: i64,
+    pub(super) replay_floor: Option<ReplayFloor>,
     pub draft: Draft,
     pub history: History,
     pub queue: QueueState,
@@ -227,6 +230,7 @@ pub struct SessionState {
     stamp: Option<Stamp>,
     attach_epoch: Option<String>,
     cold_pending: bool,
+    cold_catalogs: bool,
     agent_name_changed: bool,
     open_step: usize,
     earlier_before: Option<usize>,
@@ -258,6 +262,7 @@ impl SessionState {
             summary,
             epoch: 0,
             cursor: -1,
+            replay_floor: None,
             draft: Draft::default(),
             history: History::default(),
             queue: QueueState::default(),
@@ -305,6 +310,7 @@ impl SessionState {
             stamp: None,
             attach_epoch: None,
             cold_pending: false,
+            cold_catalogs: false,
             agent_name_changed: false,
             open_step: 0,
             earlier_before: None,
@@ -452,9 +458,25 @@ impl SessionState {
         self.reading_older = false;
         self.last_stream_ms = None;
         self.stamp = None;
-        self.attach_epoch = None;
+        self.replay_floor = ReplayFloor::from_snapshot(&data);
+        self.attach_epoch = self.replay_floor.as_ref().map(|floor| floor.epoch.clone());
+        if let Some(floor) = &self.replay_floor {
+            self.cursor = floor.cursor as i64;
+        }
         self.cold_pending = false;
-        let queue = if data["resume"].is_object() {
+        if data["model_settings"].is_object() {
+            self.apply_catalogs(&data, (self.model_revision, self.extension_revision), out);
+        } else {
+            self.refresh_extensions(out);
+        }
+        self.read_history(&data["transcript"], false, crate::clock::now_ms(), out);
+        if let (Some(live), Some(input)) = (
+            data["live_views"]["views"].as_array(),
+            data["input_views"]["requests"].as_array(),
+        ) {
+            self.views.repair(live, input, self.views.revision);
+        }
+        let queue = if data["resume"].is_object() && !data["queued_turns"].is_array() {
             &data["resume"]
         } else {
             &data
@@ -471,7 +493,6 @@ impl SessionState {
         if self.active_turn.is_none() && !self.queue.rows.is_empty() {
             self.send(out, SessionRequest::DrainIdle);
         }
-        self.refresh_extensions(out);
         self.refresh_subagents(out);
         // Create and open answer without version-control facts. The gateway
         // answers this read from its cache and sends session.vc on each change.
@@ -521,6 +542,48 @@ impl SessionState {
                 revision: self.extension_revision,
             },
         );
+    }
+
+    fn apply_catalogs(&mut self, data: &Value, revisions: (u64, u64), out: &mut Update) {
+        if revisions.0 == self.model_revision {
+            self.model_revision = self.model_revision.wrapping_add(1);
+            self.apply_model(&data["model_settings"], true, out);
+        }
+        if revisions.1 == self.extension_revision {
+            self.extension_revision = self.extension_revision.wrapping_add(1);
+            self.apply_slashes(data["slashes"].clone());
+            self.keybindings = array(&data["keybindings"]["keybindings"]);
+        }
+    }
+
+    fn apply_model(&mut self, data: &Value, bundled: bool, out: &mut Update) {
+        self.no_provider = data["no_provider"] == true;
+        self.model = present(&data["model"]).or_else(|| present(&data["default"]));
+        if self.model.is_some() || bundled {
+            self.send(
+                out,
+                SessionRequest::ModelDetails {
+                    revision: self.model_revision,
+                    route: self.model.clone().unwrap_or_default(),
+                },
+            );
+        }
+    }
+
+    fn apply_slashes(&mut self, data: Value) {
+        self.history.saveable = array(&data["commands"])
+            .into_iter()
+            .filter(|c| c["is_saveable"] == true || c["saveable"] == true)
+            .filter_map(|c| string(&c["name"]))
+            .map(|name| {
+                if name.starts_with('/') {
+                    name
+                } else {
+                    format!("/{name}")
+                }
+            })
+            .collect();
+        self.slashes = data;
     }
 
     fn cancel_task(&mut self, id: String, out: &mut Update) {
@@ -916,6 +979,8 @@ impl SessionState {
         self.automatic_recovery = recovery;
         let epoch = string(&frame["epoch"]);
         let changed_epoch = self.attach_epoch != epoch;
+        self.cold_pending = frame["reset"] == true;
+        self.cold_catalogs = self.cold_pending;
         self.attach_epoch = epoch;
         self.stamp = Some(stamp);
         self.attach_not_live = false;
@@ -923,7 +988,6 @@ impl SessionState {
         self.tasks.begin_attach(changed_epoch);
         self.team.begin_attach(changed_epoch);
         self.text = TextBlocks::default();
-        self.cold_pending = frame["reset"] == true;
         self.cold_missed_turn = None;
         self.cold_remaining = if self.cold_pending { COLD_PARTS } else { 0 };
         self.cold_views = ColdViews {
@@ -1075,7 +1139,6 @@ impl SessionState {
             self.read_earlier(out);
         }
         if self.cold_pending {
-            self.refresh_extensions(out);
             self.request_repair(false, out);
         } else {
             self.retry_missed_terminals(out);
@@ -1800,6 +1863,8 @@ impl SessionState {
             },
             epoch: self.gap_epoch,
             seen: self.cursor,
+            model_revision: self.model_revision,
+            extension_revision: self.extension_revision,
             queue_only,
             permit: ReadPermit::default(),
         };
@@ -1919,7 +1984,20 @@ impl SessionState {
             return;
         }
         self.repair_in_flight = None;
-        let data = result.unwrap_or_default();
+        let mut data = result.unwrap_or_default();
+        let mut base = base;
+        if let Some(floor) = ReplayFloor::from_snapshot(&data) {
+            if self.attach_epoch.as_deref() == Some(&floor.epoch) {
+                // The baseline proves only events already seen on this stream.
+                base.seen = base.seen.min(floor.cursor as i64);
+            } else {
+                data = Value::Null;
+            }
+        }
+        if self.cold_catalogs && !base.queue_only && data["model_settings"].is_object() {
+            self.cold_catalogs = false;
+            self.apply_catalogs(&data, (base.model_revision, base.extension_revision), out);
+        }
         let mut failed = base.parts;
         if base.needs(RepairPart::History) && data["history"]["turns"].is_array() {
             self.read_history(&data["history"], false, now, out);
@@ -2529,25 +2607,19 @@ impl SessionState {
                 if revision == self.model_revision
                     && let Ok(data) = result
                 {
-                    self.no_provider = data["no_provider"] == true;
-                    self.model = present(&data["model"]).or_else(|| present(&data["default"]));
-                    if let Some(route) = &self.model {
-                        self.send(
-                            out,
-                            SessionRequest::ModelDetails {
-                                revision,
-                                route: route.clone(),
-                            },
-                        );
-                    }
+                    self.apply_model(&data, false, out);
                 }
             }
             SessionRequest::ModelDetails { revision, route } => {
                 if revision == self.model_revision
-                    && self.model.as_ref() == Some(&route)
+                    && self.model.as_ref().unwrap_or(&Value::Null) == &route
                     && let Ok(details) = result
                 {
-                    self.model = Some(details);
+                    if route.is_null() {
+                        self.no_provider = details["no_provider"] == true;
+                    } else {
+                        self.model = Some(details);
+                    }
                 }
             }
             SessionRequest::Subagents { revision } => {
@@ -2580,19 +2652,7 @@ impl SessionState {
                 if revision == self.extension_revision
                     && let Ok(data) = result
                 {
-                    self.history.saveable = array(&data["commands"])
-                        .into_iter()
-                        .filter(|c| c["is_saveable"] == true || c["saveable"] == true)
-                        .filter_map(|c| string(&c["name"]))
-                        .map(|name| {
-                            if name.starts_with('/') {
-                                name
-                            } else {
-                                format!("/{name}")
-                            }
-                        })
-                        .collect();
-                    self.slashes = data;
+                    self.apply_slashes(data);
                 }
             }
         }

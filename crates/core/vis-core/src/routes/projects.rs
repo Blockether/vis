@@ -14,7 +14,6 @@ pub(super) const ROUTES: super::Area = &[
     (Method::Patch, "/v1/projects/:pid", patch),
     (Method::Delete, "/v1/projects/:pid", delete),
     (Method::Patch, "/v1/projects/:pid/sessions", reorder),
-    (Method::Get, "/v1/projects/:pid", get),
     (Method::Get, "/v1/projects/overview", overview_handler),
 ];
 
@@ -71,22 +70,6 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             );
         }
         Ok(Response::json(200, &payload))
-    })
-}
-
-fn get<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    Box::pin(async move {
-        let id = path_id(p, "pid");
-        if valid_uuid(&id)
-            && let Some(project) = g
-                .services()
-                .store
-                .project_get(id.to_ascii_lowercase())
-                .await?
-        {
-            return answer(200, project);
-        }
-        Err(not_found("project", &id))
     })
 }
 

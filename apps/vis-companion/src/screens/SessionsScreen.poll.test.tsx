@@ -224,3 +224,29 @@ describe('the list parked behind an open session', () => {
     expect(parkedListScroll()?.top).toBe(900);
   });
 });
+
+it('backs off unchanged heads only on the inactive machine', async () => {
+  vi.useFakeTimers();
+  const view = renderSessionsScreen({
+    machines: [
+      { label: 'alpha', sessions: [listSession({ id: 'a1' })] },
+      { label: 'beta', sessions: [listSession({ id: 'b1' })] },
+    ],
+  });
+  try {
+    const reads = () => view.conns.map((conn) =>
+      listReads(view.requests.filter(({ machine }) => machine === conn.url)),
+    );
+    await settle(50);
+    for (let poll = 0; poll < 3; poll += 1) await settle(5_000);
+    expect(reads()).toEqual([4, 4]);
+    await settle(25_000);
+    expect(reads()).toEqual([9, 4]);
+    await settle(5_000);
+    expect(reads()).toEqual([10, 5]);
+  } finally {
+    view.unmount();
+    view.restore();
+    vi.useRealTimers();
+  }
+});

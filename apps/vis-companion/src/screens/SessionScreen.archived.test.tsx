@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { GatewayError } from '../lib/gateway';
@@ -21,15 +21,18 @@ describe('an archived session', () => {
   });
 
   it('takes messages again once the reader unarchives it', async () => {
+    const archived = sessionFixture({ archived_at: 1717 });
+    let answer!: (row: typeof archived) => void;
+    const session = vi.fn(() => new Promise<typeof archived>((resolve) => { answer = resolve; }));
     const setSessionArchived = vi.fn(() => Promise.resolve(sessionFixture({ archived_at: null })));
-    renderSessionScreen({
-      session: sessionFixture({ archived_at: 1717 }),
-      client: { setSessionArchived },
-    });
+    renderSessionScreen({ session: archived, client: { session, setSessionArchived } });
+    expect(session).toHaveBeenCalledOnce();
 
     fireEvent.click(screen.getByRole('button', { name: 'Unarchive' }));
 
     await waitFor(() => expect(screen.getByLabelText('Message Vis')).toBeEnabled());
+    await act(async () => answer(archived));
+    expect(screen.getByLabelText('Message Vis')).toBeEnabled();
     expect(setSessionArchived).toHaveBeenCalledWith('s1', false);
     expect(screen.queryByText('Archived · unarchive it to keep working')).not.toBeInTheDocument();
   });

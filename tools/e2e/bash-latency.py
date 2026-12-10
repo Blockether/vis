@@ -70,7 +70,7 @@ def turn(host, sid, request):
         timeout=120,
     )
     assert end["status"] == "completed", end
-    trace = host.send(f"{prefix}/{tid}/trace")["iterations"]
+    trace = host.send(f"{prefix}/{tid}?include=trace")["trace"]["iterations"]
     forms = [form for step in trace for form in step.get("forms", [])]
     assert len(forms) == 1, trace
     assert not forms[0].get("error"), forms[0]

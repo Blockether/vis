@@ -200,7 +200,7 @@ class Vis:
         try:
             self.build = self.http.ready(process).get("build")
             self.sid = session(self.http, work)
-            seq = self.http.call(f"/v1/sessions/{self.sid}/seq")["seq"]
+            seq = self.http.call(f"/v1/sessions/{self.sid}?include=resume")["attach"]["cursor"]
             self.stream.request("GET", f"/v1/events?sids={self.sid}:{seq}&app_patches=elided&app_opens=summary",
                                 headers={**self.http.headers, "Accept": "text/event-stream"})
             self.events = self.stream.getresponse()

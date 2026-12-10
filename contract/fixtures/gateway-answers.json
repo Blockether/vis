@@ -67,9 +67,9 @@
       },
       "managed": false,
       "protocol": {
-        "protocol": 23,
-        "min_client": 23,
-        "min_gateway": 22,
+        "protocol": 25,
+        "min_client": 25,
+        "min_gateway": 25,
         "version": "dev",
         "build": "736f0a723362"
       },
@@ -100,9 +100,9 @@
     "GET /v1/capabilities": {
       "version": 1,
       "protocol": {
-        "protocol": 23,
-        "min_client": 23,
-        "min_gateway": 22,
+        "protocol": 25,
+        "min_client": 25,
+        "min_gateway": 25,
         "version": "dev",
         "build": "736f0a723362"
       },
@@ -112,13 +112,13 @@
         "http://127.0.0.1:7890"
       ],
       "compatibility": {
-        "gateway_min_client": 23,
+        "gateway_min_client": 25,
         "client_name": "client",
         "is_compatible": false,
         "upgrade": "client",
         "client_version": null,
         "gateway_version": "dev",
-        "gateway_protocol": 23,
+        "gateway_protocol": 25,
         "client_protocol": null,
         "reason": "unknown",
         "behind": null,
@@ -1354,17 +1354,6 @@
     "GET /v1/projects": {
       "projects": []
     },
-    "GET /v1/projects/:pid": {
-      "root": "/tmp/vis487/ws",
-      "session_count": 0,
-      "id": "3aeb63a5-c1c4-4ec8-b960-83ab009f3558",
-      "owner_id": "local",
-      "position": 0,
-      "name": "Probe",
-      "archived_at": null,
-      "created_at": 1794928591468,
-      "color": null
-    },
     "GET /v1/projects/overview": {
       "projects": [
         {
@@ -1401,10 +1390,6 @@
           "note": "Provider is not registered."
         }
       }
-    },
-    "GET /v1/providers/:provider-id/models": {
-      "models": [],
-      "hidden_count": 0
     },
     "GET /v1/providers/:provider-id/status": {
       "status": {
@@ -1507,13 +1492,6 @@
       },
       "view": "index",
       "next_offset": null
-    },
-    "GET /v1/sessions/:sid/keybindings": {
-      "keybindings": []
-    },
-    "GET /v1/sessions/:sid/model": {
-      "model": null,
-      "default": null
     },
     "GET /v1/sessions/:sid/prompt": {
       "interactive": true,
@@ -1625,32 +1603,6 @@
     },
     "GET /v1/sessions/:sid/resources": {
       "resources": []
-    },
-    "GET /v1/sessions/:sid/resources/logs": {
-      "lines": null
-    },
-    "GET /v1/sessions/:sid/seq": {
-      "seq": 0
-    },
-    "GET /v1/sessions/:sid/slashes": {
-      "commands": [
-        {
-          "name": "/help",
-          "doc": "Show the available slash commands."
-        },
-        {
-          "name": "/new-session",
-          "doc": "Create and open a new session. Optional text starts its first turn."
-        },
-        {
-          "name": "/sessions",
-          "doc": "Return to the session list."
-        },
-        {
-          "name": "/reload",
-          "doc": "Reload configuration and context, and the extensions that changed; --all loads every extension again."
-        }
-      ]
     },
     "GET /v1/sessions/:sid/suggest": [],
     "GET /v1/sessions/:sid/trajectory.json": {
@@ -1856,9 +1808,6 @@
       "content_url": "/v1/sessions/43abacd6-5359-47f3-a32f-cb8cf485e200/turns/1139e0ba-e06c-4948-9242-9710344932a9/attachments/c371f824-07c5-4815-9e98-9b6abef1d464?expires=1796247518039&ticket=z_O5pxnvTH6R3JQg7IwyxFC7Me0_gE5DWDVUn3WVADo",
       "expires_at": 1796247518039
     },
-    "GET /v1/sessions/:sid/turns/:tid/trace": {
-      "iterations": []
-    },
     "GET /v1/sessions/:sid/usage": {
       "usage": {
         "input_cache_write_tokens": 0,
@@ -1885,12 +1834,6 @@
         "prompt_cache_reused_tokens": 0,
         "prompt_cache_rebuild_count": 0
       }
-    },
-    "GET /v1/sessions/:sid/views/input": {
-      "requests": []
-    },
-    "GET /v1/sessions/:sid/views/live": {
-      "views": []
     },
     "GET /v1/sessions/:sid/voice/live/:vid": {
       "state": {
@@ -1927,13 +1870,6 @@
       "computed_at": 1767225600000,
       "stale": false,
       "computing": false
-    },
-    "GET /v1/sessions/:sid/vc/branches": {
-      "branch": "main",
-      "branches": [
-        "main",
-        "feature"
-      ]
     },
     "GET /v1/sessions/actions/search": {
       "query": "",
@@ -2151,13 +2087,6 @@
       "model": null,
       "default": null
     },
-    "PATCH /v1/sessions/:sid/vc/branch": {
-      "branch": "feature",
-      "branches": [
-        "feature",
-        "main"
-      ]
-    },
     "POST /v1/attach/:stream_id": {
       "attached": [
         {
@@ -2174,9 +2103,9 @@
         "client_replacements_total": 0,
         "managed": false,
         "protocol": {
-          "protocol": 23,
-          "min_client": 23,
-          "min_gateway": 22,
+          "protocol": 25,
+          "min_client": 25,
+          "min_gateway": 25,
           "version": "dev",
           "build": "736f0a723362"
         },
@@ -2534,7 +2463,6 @@
     "DELETE /v1/apps/:view-id/watch/:watch-id": {
       "readiness": "cancelled"
     },
-    "DELETE /v1/events/subscriptions/:subscription-id": {},
     "DELETE /v1/secrets/:name/cache": {
       "value": false
     },
@@ -2631,23 +2559,6 @@
         },
         "view_id": "f0b93ba1-d937-4ea5-b2e4-770072d15521"
       }
-    },
-    "GET /v1/events/subscriptions/:subscription-id": {
-      "dropped": 0,
-      "events": [
-        {
-          "data": 1,
-          "published_at_ms": 1796011138750,
-          "scope": "session",
-          "topic": "sample.count"
-        },
-        {
-          "data": 2,
-          "published_at_ms": 1796011138752,
-          "scope": "session",
-          "topic": "sample.count"
-        }
-      ]
     },
     "GET /v1/sessions/:sid/shell": {
       "shell": [
@@ -2930,9 +2841,6 @@
     },
     "POST /v1/events": {
       "delivered": 1
-    },
-    "POST /v1/events/subscriptions": {
-      "subscription_id": "fe93cc80-f554-4cc7-beac-119c6caa1dd5"
     },
     "POST /v1/notifications": {},
     "POST /v1/secrets/:name/reveal": {
@@ -3257,16 +3165,6 @@
         }
       }
     },
-    "GET /v1/projects/:pid": {
-      "status": 404,
-      "body": {
-        "error": {
-          "type": "project-not-found",
-          "message": "unknown project",
-          "project_id": "x"
-        }
-      }
-    },
     "GET /v1/session-groups": {
       "status": 400,
       "body": {
@@ -3312,16 +3210,6 @@
         }
       }
     },
-    "GET /v1/sessions/:sid/speech/jobs/:job-id": {
-      "status": 404,
-      "body": {
-        "error": {
-          "type": "job-not-found",
-          "message": "unknown speech synthesis job",
-          "job_id": "x"
-        }
-      }
-    },
     "GET /v1/sessions/:sid/views/live/:view-id": {
       "status": 404,
       "body": {
@@ -3339,16 +3227,6 @@
           "type": "view-not-found",
           "message": "no such open View",
           "view_id": "x"
-        }
-      }
-    },
-    "GET /v1/sessions/:sid/voice/jobs/:job-id": {
-      "status": 404,
-      "body": {
-        "error": {
-          "type": "job-not-found",
-          "message": "unknown speech transcription job",
-          "job_id": "x"
         }
       }
     },

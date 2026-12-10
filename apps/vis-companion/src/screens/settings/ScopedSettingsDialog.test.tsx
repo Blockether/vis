@@ -144,8 +144,9 @@ it('keeps gateway caches and writes separate for equal setting ids in different 
   const client = new GatewayClient({ url: 'http://127.0.0.1:7890' });
   const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = new URL(String(input));
-    return Response.json({ id: 'subagents', label: 'Subagents', type: 'boolean',
-      enabled: url.searchParams.get('target_id') === 'a', ...(init?.body ? JSON.parse(String(init.body)) : {}) });
+    const row = { id: 'subagents', label: 'Subagents', type: 'boolean',
+      enabled: url.searchParams.get('target_id') === 'a', ...(init?.body ? JSON.parse(String(init.body)) : {}) };
+    return Response.json(url.searchParams.get('ids') === row.id ? { items: { [row.id]: { setting: row } } } : row);
   });
   const a: SettingsTarget = { scope: 'session', target_id: 'a' };
   const b: SettingsTarget = { scope: 'group', target_id: 'a' };

@@ -1,6 +1,7 @@
 use super::common::*;
 use crate::{
-    ApiError, Gateway, Method, Params, Request, Response, services::ApiFuture, turns::Operation,
+    ApiError, Body, Gateway, Method, Params, Request, Response, services::ApiFuture,
+    turns::Operation,
 };
 use serde_json::Value;
 
@@ -24,12 +25,8 @@ pub(super) const ROUTES: super::Area = &[
 macro_rules! route {
     ($name:ident,$op:ident) => {
         fn $name<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-            if !g.services().turns.live_reads() {
-                match Operation::$op {
-                    Operation::List => return super::transcripts::list_turns(g, r, p),
-                    Operation::Get => return super::transcripts::get_turn(g, r, p),
-                    _ => {}
-                }
+            if Operation::$op == Operation::List && !g.services().turns.live_reads() {
+                return super::transcripts::list_turns(g, r, p);
             }
             Box::pin(run(g, r, p, Operation::$op))
         }
@@ -37,7 +34,52 @@ macro_rules! route {
 }
 route!(list, List);
 route!(submit, Submit);
-route!(get, Get);
+fn get<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let wait_ms = wait_arg(r, "wait_ms")?;
+        if wait_ms.is_some() && r.query_raw("owner_wait_ms").is_some() {
+            return Err(invalid("Give wait_ms or owner_wait_ms, not both"));
+        }
+        let trace = match r.query_raw("include").as_deref() {
+            None => false,
+            Some("trace") => true,
+            _ => return Err(invalid("Unknown turn include section")),
+        };
+        let mut response = if g.services().turns.live_reads() {
+            run(g, r, p.clone(), Operation::Get).await?
+        } else {
+            super::transcripts::get_turn(g, r, p.clone()).await?
+        };
+        if trace
+            && response.status == 200
+            && let Body::Bytes(bytes) = &response.body
+        {
+            let mut row: Value = serde_json::from_slice(bytes)
+                .map_err(|_| ApiError::new(500, "internal-error", "Cannot read turn reply"))?;
+            let sid = path_id(p.clone(), "sid");
+            let tid = path_id(p, "tid");
+            if let Some(object) = row.as_object_mut() {
+                object.insert(
+                    "trace".into(),
+                    super::transcripts::turn_trace(g, r, &sid, &tid).await?,
+                );
+            }
+            response = Response::json(200, &row);
+        }
+        Ok(response)
+    })
+}
+
+fn wait_arg(r: &Request, key: &str) -> Result<Option<u64>, ApiError> {
+    r.query_raw(key)
+        .map(|raw| {
+            raw.parse::<u64>()
+                .ok()
+                .filter(|n| *n <= 30_000)
+                .ok_or_else(|| invalid("Wait time must be between 0 and 30000 ms"))
+        })
+        .transpose()
+}
 route!(cancel, Cancel);
 route!(cancel_current, CancelCurrent);
 route!(edit, Edit);
@@ -97,17 +139,18 @@ async fn run(g: &Gateway, r: &Request, p: Params<'_>, op: Operation) -> Result<R
             &mut body,
         )?;
     }
-    let owner_wait_ms = owner_wait
-        .map(|raw| {
-            raw.parse::<u64>()
-                .ok()
-                .filter(|n| *n <= 30_000)
-                .ok_or_else(|| invalid("Invalid owner wait time"))
-        })
-        .transpose()?;
     let query = crate::turns::Query {
         queued_only: r.query_str("status").as_deref() == Some("queued"),
-        owner_wait_ms,
+        owner_wait_ms: if op == Operation::Get {
+            wait_arg(r, "owner_wait_ms")?
+        } else {
+            None
+        },
+        wait_ms: if op == Operation::Get {
+            wait_arg(r, "wait_ms")?
+        } else {
+            None
+        },
     };
     g.services()
         .turns

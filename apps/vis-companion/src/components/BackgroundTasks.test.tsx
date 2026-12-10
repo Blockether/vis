@@ -337,3 +337,21 @@ it('does not bring back a Task that ends while a refusal refresh is in flight', 
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(screen.queryByText(/in background/)).toBeNull();
 });
+
+it('backs off unchanged output and stops polling after Escape', async () => {
+  vi.useFakeTimers();
+  const taskLog = vi.fn(async () => ['still building']);
+  await mount([row('t1', 'make', { kind: 'shell' })], { taskLog });
+  fireEvent.click(chip());
+  await act(async () => key('Enter'));
+  expect(taskLog).toHaveBeenCalledOnce();
+  await act(() => vi.advanceTimersByTimeAsync(7_000));
+  expect(taskLog).toHaveBeenCalledTimes(4);
+  await act(() => vi.advanceTimersByTimeAsync(4_999));
+  expect(taskLog).toHaveBeenCalledTimes(4);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(taskLog).toHaveBeenCalledTimes(5);
+  key('Escape');
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  expect(taskLog).toHaveBeenCalledTimes(5);
+});

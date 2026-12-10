@@ -127,3 +127,51 @@ describe('abortableDelay', () => {
     await expect(waited).resolves.toBeUndefined();
   });
 });
+
+it('shares a health request without letting one reader abort the other', async () => {
+  const fetchHealth = vi.fn(async () => new Response('{"status":"ok"}'));
+  vi.stubGlobal('fetch', fetchHealth);
+  const conn = { url: 'https://shared-health.example.com' };
+  const caller = new AbortController();
+  const first = new GatewayClient(conn).health(caller.signal);
+  const second = new GatewayClient(conn).health();
+  caller.abort();
+  await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+  await expect(second).resolves.toEqual({ status: 'ok' });
+  expect(fetchHealth).toHaveBeenCalledOnce();
+});
+
+it('shares a session model read between the pin and default', async () => {
+  const model = { provider: 'own', model: 'pinned' };
+  const fallback = { provider: 'project', model: 'default' };
+  const fetchModel = vi.fn(async (_url: string) => Response.json({ model_settings: { model, default: fallback } }));
+  vi.stubGlobal('fetch', fetchModel);
+  const client = new GatewayClient({ url: 'https://shared-model.example.com' });
+  await expect(Promise.all([client.sessionModel('s1'), client.defaultModel(undefined, 's1')]))
+    .resolves.toEqual([model, fallback]);
+  expect(fetchModel).toHaveBeenCalledExactlyOnceWith(
+    'https://shared-model.example.com/v1/sessions/s1?include=model', expect.anything(),
+  );
+});
+
+it('keeps the session-model 404 and lets the default fall back to the router', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('?include=model')
+    ? new Response(null, { status: 404 })
+    : Response.json({ providers: [{ id: 'global', is_default: true, default_model: 'fallback' }] })));
+  const client = new GatewayClient({ url: 'https://missing-model.example.com' });
+  await expect(client.sessionModel('missing')).rejects.toMatchObject({ status: 404 });
+  await expect(client.defaultModel(undefined, 'missing')).resolves.toEqual({ provider: 'global', model: 'fallback' });
+});
+
+it('shares fresh voice model status between composer and speech settings', async () => {
+  const fetchModel = vi.fn(async () => new Response('{"status":"downloading"}'));
+  vi.stubGlobal('fetch', fetchModel);
+  const conn = { url: 'https://shared-asr.example.com' };
+  const composer = new GatewayClient(conn);
+  const settings = new GatewayClient(conn);
+  expect(await composer.voiceModel({ engine: 'asr' })).toEqual({ status: 'downloading' });
+  expect(await settings.voiceModel({ engine: 'asr' })).toEqual({ status: 'downloading' });
+  expect(fetchModel).toHaveBeenCalledOnce();
+  await settings.voiceModel({ engine: 'other' });
+  expect(fetchModel).toHaveBeenCalledTimes(2);
+});

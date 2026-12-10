@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+from contextlib import contextmanager
 import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -14,11 +15,13 @@ import runpy
 import tempfile
 from threading import Event, Thread
 import time
+from urllib.parse import urlencode
 
 FIXTURE = runpy.run_path(str(Path(__file__).with_name("client-extensions.py")))
 LIVE = FIXTURE["LIVE"]
 PROVIDER = FIXTURE["PROVIDER"]
 request = FIXTURE["request"]
+open_request = FIXTURE["open_request"]
 NAME = "Automation fixture"
 PROMPT = "Run the scheduled fixture."
 ANSWER = "The scheduled fixture ran."
@@ -86,18 +89,43 @@ def main():
     print("Scheduled delivery, stopped-run recovery and one-time catch-up passed.")
 
 
+@contextmanager
+def automation_signals(host, lease):
+    path = "/v1/events?" + urlencode({"topic": "vis.automation.#", "scope": "global"})
+    with open_request(host, "GET", path, lease=lease, accept="text/event-stream", timeout=30) as stream:
+        assert stream.status == 200 and stream.headers.get("Content-Type") == "text/event-stream"
+        assert stream.readline().rstrip() == b": ready"
+        yield stream
+
+
+def completed_signal(stream):
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        line = stream.readline()
+        assert line, "The topic stream closed before the automation completed."
+        if line.startswith(b"data: "):
+            signal = json.loads(line[6:])
+            if signal["topic"] == "vis.automation.run.completed":
+                return signal
+    raise AssertionError("No completion signal arrived on the topic stream.")
+
+
 def run_fixture(host, project_dir, port, deliveries):
     base = f"http://127.0.0.1:{port}"
     # The host must read this at delivery, not only on startup.
     (host.home / "relay.json").write_text(json.dumps({"url": base}))
     lease = request(host, "POST", "/v1/clients", {"kind": "python-sdk", "name": "fixture"})["client_id"]
-    subscriptions = "/v1/events/subscriptions"
-    subscription = request(host, "POST", subscriptions, {"topic": "vis.automation.#", "scope": "global"},
-                           lease=lease, expected=201)["subscription_id"]
     request(host, "POST", "/v1/events", {"topic": "vis.automation.changed", "scope": "global", "data": {}},
             lease=lease, expected=403)
     row = host.send("/v1/devices", {"grant": GRANT, "platform": "ios"})
     assert row["device"]["is_relayed"] is True and GRANT not in json.dumps(row), row
+    with automation_signals(host, lease) as signals:
+        run = check_delivery(host, project_dir, base, deliveries)
+        completed = completed_signal(signals)
+        assert completed["scope"] == "global" and completed["data"]["run_id"] == run, completed
+
+
+def check_delivery(host, project_dir, base, deliveries):
     trigger = int(time.time() * 1000) + 3000
     automation = host.send("/v1/automations", {
         "name": NAME, "prompt": PROMPT,
@@ -128,9 +156,7 @@ def run_fixture(host, project_dir, port, deliveries):
     assert (alert["thread_id"], alert["collapse_id"]) == (f"automation:{automation}", f"automation:{run}"), alert
     stored = host.send(f"/v1/automations/runs/{run}")
     assert stored["status"] == "completed" and stored["trigger"] == "once", stored
-    page = request(host, "GET", subscriptions + "/" + subscription, lease=lease)
-    completed = next(event for event in page["events"] if event["topic"] == "vis.automation.run.completed")
-    assert completed["scope"] == "global" and completed["data"]["run_id"] == run, completed
+    return run
 
 
 def recovery(args, root, project_dir):

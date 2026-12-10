@@ -36,7 +36,7 @@ impl Gateway {
         if stopped(closed.as_ref()) {
             return Err(not_owned());
         }
-        self.subscriptions.sweep(self.ports().clock.monotonic_ms());
+        self.subscriptions.sweep();
         if publish {
             return self.extension_publish(name, session, &body);
         }
@@ -86,7 +86,6 @@ impl Gateway {
                         topic: topic.into(),
                         scope: scope.map(Into::into),
                         session: session.map(Into::into),
-                        seen: None,
                         queue: VecDeque::new(),
                         dropped: 0,
                         waiters: Vec::new(),
@@ -106,7 +105,7 @@ impl Gateway {
                     return Err(not_owned());
                 }
                 // A poll that started before close returns no signal.
-                match self.subscriptions.read(self, id, &owned, wait, true).await {
+                match self.subscriptions.read(self, id, &owned, wait).await {
                     Ok(reply) => Ok(reply),
                     Err(_) => Ok(json!({"signal": null})),
                 }

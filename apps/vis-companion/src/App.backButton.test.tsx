@@ -186,12 +186,13 @@ describe("the phone's back button", () => {
         {
           sessions: [lead],
           routes: {
-            '/v1/sessions/lead': { ...lead, queued_turns: [] },
-            '/v1/sessions/child': { ...child, queued_turns: [] },
-            '/v1/sessions/lead/transcript': {
-              turns: [{ turn_id: 'turn-1', request: 'Go', status: 'done', answer: 'Done.', iterations: [], agents: [agent] }],
-              total: 1,
+            '/v1/sessions/lead': {
+              ...lead, queued_turns: [], transcript: {
+                turns: [{ turn_id: 'turn-1', request: 'Go', status: 'done', answer: 'Done.', iterations: [], agents: [agent] }],
+                offset: 0, total: 1, has_more: false,
+              },
             },
+            '/v1/sessions/child': { ...child, queued_turns: [] },
           },
         },
       ],

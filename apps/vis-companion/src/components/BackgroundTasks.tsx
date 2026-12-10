@@ -391,22 +391,45 @@ function enterAction(row: HeldRow | undefined, hasView: (task: BackgroundTask) =
   return row && row.endedAt === undefined && hasView(row.task) ? 'open' : 'output';
 }
 
-// The output of one Task, newest line in view, read again each second while the Task runs.
+function pollTaskOutput(read: () => Promise<readonly string[] | null>, ended: boolean,
+  show: (lines: readonly string[] | null) => void, showFailure: (failed: boolean) => void) {
+  let live = true;
+  let timer: number | undefined;
+  let previous: readonly string[] | null | undefined;
+  let delay = OUTPUT_POLL_MS;
+  const schedule = () => {
+    if (!ended) timer = window.setTimeout(ask, delay);
+  };
+  const backOff = () => { delay = Math.min(delay * 2, 5_000); };
+  const ask = () => void read().then((next) => {
+    if (!live) return;
+    const unchanged = next === null ? previous === null :
+      previous?.length === next.length && previous.every((line, at) => line === next[at]);
+    if (unchanged) backOff();
+    else {
+      delay = OUTPUT_POLL_MS;
+      show(next);
+    }
+    previous = next;
+    showFailure(false);
+    schedule();
+  }, () => {
+    if (!live) return;
+    backOff();
+    showFailure(true);
+    schedule();
+  });
+  ask();
+  return () => { live = false; window.clearTimeout(timer); };
+}
+
+// Read output only while it is open. Quiet output gets a slower poll.
 function TaskOutput({ client, sid, task, ended }: { client: GatewayClient; sid: string; task: BackgroundTask; ended: boolean }) {
   const [lines, setLines] = useState<readonly string[] | null>();
   const [failed, setFailed] = useState(false);
   const end = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    let live = true;
-    const read = () => client.taskLog(sid, task.id).then(
-      (next) => { if (live) { setLines(next); setFailed(false); } },
-      () => { if (live) setFailed(true); },
-    );
-    void read();
-    if (ended) return () => { live = false; };
-    const timer = window.setInterval(() => void read(), OUTPUT_POLL_MS);
-    return () => { live = false; window.clearInterval(timer); };
-  }, [client, sid, task.id, ended]);
+  useEffect(() => pollTaskOutput(() => client.taskLog(sid, task.id), ended, setLines, setFailed),
+    [client, sid, task.id, ended]);
   useLayoutEffect(() => {
     end.current?.scrollIntoView?.({ block: 'end' });
   }, [lines]);

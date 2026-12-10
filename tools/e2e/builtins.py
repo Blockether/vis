@@ -140,7 +140,7 @@ def check_first_call(host, project_dir, tool):
     tid = host.send(base, {"request": FIRST_CALL})["turn_id"]
     row = host.await_value(f"{base}/{tid}", lambda v: v["status"] in {"completed", "failed"}, timeout=90)
     assert row["status"] == "completed", row
-    form = host.send(f"{base}/{tid}/trace")["iterations"][0]["forms"][0]
+    form = host.send(f"{base}/{tid}?include=trace")["trace"]["iterations"][0]["forms"][0]
     assert form.get("stdout", "").strip() == "warm", form
     # A cold worker start takes 300 ms or more. A started worker answers in a few ms.
     assert form["duration_ms"] < 250, form

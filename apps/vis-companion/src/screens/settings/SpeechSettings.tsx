@@ -716,6 +716,12 @@ type EngineReading = {
 
 type EngineReadings = Record<string, EngineReading>;
 
+// A stable key lets progress update without restarting the poll timer.
+function downloadingIds(readings: EngineReadings): string {
+  const ids = Object.keys(readings).filter((id) => readings[id]?.state?.status === 'downloading');
+  return ids.length ? JSON.stringify(ids) : '';
+}
+
 type EngineChoice = { id: string; label?: string };
 
 function selectedEngine(
@@ -826,6 +832,7 @@ export function SpeechEnginesPanel({
   const [capabilities, setCapabilities] = useState<GatewayCapabilities | null>(() =>
     client.cachedCapabilities(),
   );
+  const [capabilitiesChecked, setCapabilitiesChecked] = useState(false);
   const [open, setOpen] = useState<'asr' | 'tts' | null>(null);
   const [listening, setListening] = useState<EngineReadings>({});
   const [speaking, setSpeaking] = useState<EngineReadings>({});
@@ -867,6 +874,8 @@ export function SpeechEnginesPanel({
       })
       .catch((cause: unknown) => {
         if (!controller.signal.aborted) setErr((cause as Error).message);
+      }).finally(() => {
+        if (!controller.signal.aborted) setCapabilitiesChecked(true);
       });
     return () => controller.abort();
   }, [client]);
@@ -941,20 +950,49 @@ export function SpeechEnginesPanel({
     [asrEngines, client, readDirection, ttsEngines],
   );
 
+  const canReadModels = !!capabilities || capabilitiesChecked;
   useEffect(() => {
+    if (!canReadModels) return;
     const controller = new AbortController();
     void loadModels(controller.signal);
     return () => controller.abort();
-  }, [loadModels]);
+  }, [canReadModels, loadModels]);
 
-  const isMoving = [...Object.values(listening), ...Object.values(speaking)].some(
-    (reading) => reading.state?.status === 'downloading',
-  );
+  const movingAsr = downloadingIds(listening);
+  const movingTts = downloadingIds(speaking);
   useEffect(() => {
-    if (!isMoving) return;
-    const timer = window.setInterval(() => void loadModels(), ENGINE_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [isMoving, loadModels]);
+    if (!movingAsr && !movingTts) return;
+    const controller = new AbortController();
+    const pending = (ids: string) => new Set<string>(ids ? JSON.parse(ids) as string[] : []);
+    const asr = pending(movingAsr);
+    const tts = pending(movingTts);
+    let timer: number | undefined;
+    const poll = async () => {
+      const read = async (engines: Set<string>, ask: (engine: string | null) => Promise<VoiceModelState>,
+        apply: (update: (held: EngineReadings) => EngineReadings) => void) => {
+        if (!engines.size) return;
+        const rows = await Promise.all([...engines].map(async (id) =>
+          [id, await readOne(() => ask(id || null))] as const,
+        ));
+        if (controller.signal.aborted) return;
+        // A transient read error is not proof that the download stopped.
+        const answered = rows.filter(([, row]) => row.state || row.absence);
+        for (const [id, row] of answered) {
+          if (row.state?.status !== 'downloading') engines.delete(id);
+        }
+        if (answered.length) apply((held) => ({ ...held, ...Object.fromEntries(answered) }));
+      };
+      await Promise.all([
+        read(asr, (engine) => client.voiceModel({ signal: controller.signal, engine }), setListening),
+        read(tts, (engine) => client.speechModel({ signal: controller.signal, engine }), setSpeaking),
+      ]);
+      if (!controller.signal.aborted && (asr.size || tts.size)) {
+        timer = window.setTimeout(() => void poll(), ENGINE_POLL_MS);
+      }
+    };
+    timer = window.setTimeout(() => void poll(), ENGINE_POLL_MS);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [client, movingAsr, movingTts, readOne]);
 
   async function choose(direction: 'asr' | 'tts', engine: string | null) {
     try {
