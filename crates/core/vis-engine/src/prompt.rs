@@ -7,10 +7,7 @@ use vis_codec::etag::sha256_hex;
 pub use vis_core::prompt::{Audience, Overrides, PromptPart, Section, normalize};
 use vis_core::prompt::{add_turn_rules, join_parts, normalized, system_section, turn_rules, wrap};
 
-use vis_providers::{
-    canonical::{CacheTtl, Message, Role, place_cache_breakpoints},
-    ports::TokenizerPort,
-};
+use vis_providers::canonical::{CacheTtl, Message, Role, place_cache_breakpoints};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Runtime {
@@ -284,7 +281,6 @@ pub fn handle_session_prompt(
     audience: Option<&str>,
     interactive: Option<&str>,
     saved: impl FnOnce() -> Option<SavedPrompt>,
-    tokenizer: &dyn TokenizerPort,
 ) -> Result<Value, (u16, PromptError)> {
     let query = Query::parse(runtime, audience, interactive).map_err(|error| (400, error))?;
     let saved = saved().ok_or_else(|| {
@@ -301,29 +297,21 @@ pub fn handle_session_prompt(
         &saved.own_runtime,
         saved.default_interactive,
         &saved.variants,
-        tokenizer,
     )
-    .map_err(|error| {
-        (
-            if error.code == "tokenizer-unavailable" {
-                503
-            } else {
-                400
-            },
-            error,
-        )
-    })
+    .map(|(document, _)| document)
+    .map_err(|error| (400, error))
 }
 
 /// GET /v1/sessions/:sid/prompt after resolving the saved session. Pass one input
 /// per available runtime, in descriptor order. Does not launch a tool or model.
+/// Returns the document with byte estimates and the whole prompt text, for an
+/// exact count by the provider.
 pub fn session_prompt(
     query: &Query,
     own_runtime: &str,
     default_interactive: bool,
     variants: &[(Runtime, PromptInput)],
-    tokenizer: &dyn TokenizerPort,
-) -> Result<Value, PromptError> {
+) -> Result<(Value, String), PromptError> {
     let id = query.runtime.as_deref().unwrap_or(own_runtime);
     let (runtime, input) = variants
         .iter()
@@ -335,14 +323,48 @@ pub fn session_prompt(
     let audience = inspect_audience(query.audience.as_deref())?;
     let interactive = query.interactive.unwrap_or(default_interactive);
     let sections = assemble(input, runtime, audience, interactive);
-    inspect_sections(
+    let document = inspect_sections(
         &sections,
         runtime,
         variants.iter().map(|(r, _)| r.id.as_str()),
         audience,
         interactive,
-        tokenizer,
-    )
+    );
+    Ok((document, whole(&sections)))
+}
+
+fn whole(sections: &[Section]) -> String {
+    sections
+        .iter()
+        .map(|s| s.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// Replace the byte estimates with the provider's count of the whole prompt.
+/// Each section and part keeps its share of the estimate.
+pub fn apply_count(document: &mut Value, tokens: u64) {
+    let estimate = document
+        .get("tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(1)
+        .max(1);
+    let scale = |value: &mut Value| {
+        if let Some(n) = value.get("tokens").and_then(Value::as_u64) {
+            let scaled = u128::from(n) * u128::from(tokens) / u128::from(estimate);
+            value["tokens"] = Value::from(u64::try_from(scaled).unwrap_or(u64::MAX));
+        }
+    };
+    for row in document["messages"].as_array_mut().into_iter().flatten() {
+        scale(row);
+        for part in row["parts"].as_array_mut().into_iter().flatten() {
+            scale(part);
+        }
+    }
+    if let Some(map) = document.as_object_mut() {
+        map.insert("tokens".into(), Value::from(tokens));
+        map.insert("token_source".into(), Value::from("provider"));
+    }
 }
 
 pub fn inspect_audience(requested: Option<&str>) -> Result<Audience, PromptError> {
@@ -363,16 +385,8 @@ pub fn inspect_sections<'a>(
     mut runtimes: impl Iterator<Item = &'a str>,
     audience: Audience,
     interactive: bool,
-    tokenizer: &dyn TokenizerPort,
-) -> Result<Value, PromptError> {
-    prompt_document(
-        sections,
-        runtime,
-        &mut runtimes,
-        audience,
-        interactive,
-        tokenizer,
-    )
+) -> Value {
+    prompt_document(sections, runtime, &mut runtimes, audience, interactive)
 }
 
 #[inline(never)]
@@ -382,14 +396,13 @@ fn prompt_document(
     runtimes: &mut dyn Iterator<Item = &str>,
     audience: Audience,
     interactive: bool,
-    tokenizer: &dyn TokenizerPort,
-) -> Result<Value, PromptError> {
+) -> Value {
     let mut rows = Vec::with_capacity(sections.len());
     for section in sections {
-        let mut row = text_stats(&section.content, tokenizer)?;
+        let mut row = text_stats(&section.content);
         let mut parts = Vec::new();
         for part in section.parts.iter().filter(|p| !blank(&p.content)) {
-            let mut item = text_stats(&part.content, tokenizer)?;
+            let mut item = text_stats(&part.content);
             item["id"] = Value::String(format!("{}/{}", section.tag, parts.len()));
             item["owner"] = Value::from(part.owner.as_str());
             item["label"] = Value::from(part.label.as_str());
@@ -407,27 +420,20 @@ fn prompt_document(
         row["parts"] = Value::Array(parts);
         rows.push(row);
     }
-    let whole = sections
-        .iter()
-        .map(|s| s.content.as_str())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    let mut reply = text_stats(&whole, tokenizer)?;
+    let mut reply = text_stats(&whole(sections));
     reply["runtime"] = json!(runtime);
     reply["runtimes"] = Value::Array(runtimes.map(Value::from).collect());
     reply["audience"] = Value::from(audience.as_str());
     reply["interactive"] = Value::Bool(interactive);
     reply["messages"] = Value::Array(rows);
-    Ok(reply)
+    if let Some(map) = reply.as_object_mut() {
+        map.insert("token_source".into(), Value::from("estimate"));
+    }
+    reply
 }
 
-fn text_stats(text: &str, tokenizer: &dyn TokenizerPort) -> Result<Value, PromptError> {
-    let tokens = tokenizer
-        .count("o200k_base", text)
-        .ok_or_else(|| PromptError {
-            code: "tokenizer-unavailable",
-            message: "The prompt tokenizer is not available.".into(),
-        })?;
+fn text_stats(text: &str) -> Value {
+    let tokens = crate::request_health::estimate_text(text);
     let lines = if text.is_empty() {
         1
     } else {
@@ -445,7 +451,7 @@ fn text_stats(text: &str, tokenizer: &dyn TokenizerPort) -> Result<Value, Prompt
             digest
         }),
     );
-    Ok(Value::Object(row))
+    Value::Object(row)
 }
 
 fn project(input: &PromptInput, runtime: &Runtime) -> Option<Section> {

@@ -240,10 +240,12 @@ fn gateway_discovers_declared_runtime_before_ready() {
         "{list}"
     );
     let route = format!("/v1/sessions/{session}/prompt");
-    // The prompt reaches the runtime and stops at the token count: this test has no
-    // pinned vocabulary. `vis-engine` tests check the success body.
-    let prompt = send_json(port, "GET", &route, Value::Null, 503);
-    assert_eq!(prompt["error"]["type"], "tokenizer-unavailable");
+    // Report: Windows bundles had no vocabulary, so this view answered 503.
+    // The session has no provider here, so every count is a byte estimate.
+    let prompt = send_json(port, "GET", &route, Value::Null, 200);
+    vis_testkit::assert_schema("gateway", "session_prompt", &prompt);
+    assert_eq!(prompt["token_source"], "estimate");
+    assert!(prompt["tokens"].as_u64().unwrap() > 0, "{prompt}");
 }
 
 #[test]
@@ -928,20 +930,16 @@ fn version_control_never_blocks_a_session_route() {
             assert!(answer.get("git").is_none());
         }
     }
-    // The fixture omits the tokenizer. Reaching that error still exercises
-    // skill discovery when the prompt is built.
+    // Building the prompt exercises skill discovery.
     for sid in &sids {
         let prompt = send_json(
             port,
             "GET",
             &format!("/v1/sessions/{sid}/prompt"),
             Value::Null,
-            503,
+            200,
         );
-        assert!(
-            prompt.to_string().contains("tokenizer-unavailable"),
-            "{prompt}"
-        );
+        assert_eq!(prompt["token_source"], "estimate", "{prompt}");
         let turn = send_json(
             port,
             "POST",

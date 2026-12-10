@@ -10,10 +10,7 @@ use vis_engine::{
         Status, validate_submission,
     },
 };
-use vis_providers::{
-    canonical::{CacheTtl, Role},
-    ports::TokenizerPort,
-};
+use vis_providers::canonical::{CacheTtl, Role};
 use vis_testkit::assert_schema;
 
 fn admission(id: &str, text: &str, key: &str) -> Admission {
@@ -211,14 +208,6 @@ fn package_snapshot_and_fold_preserve_pinned_text_and_quote_the_scope() {
     );
 }
 
-struct Tokens;
-impl TokenizerPort for Tokens {
-    fn count(&self, encoding: &str, text: &str) -> Option<u64> {
-        assert_eq!(encoding, "o200k_base");
-        Some(text.split_ascii_whitespace().count() as u64)
-    }
-}
-
 // Report stable sections, not one opaque blob.
 #[test]
 fn inspection_and_send_share_order_parts_and_audience() {
@@ -294,22 +283,16 @@ fn inspection_and_send_share_order_parts_and_audience() {
     assert!(sections[2].content.contains("child only"));
     assert!(!sections[2].content.contains("leader only"));
     assert!(sections[3].content.starts_with("snapshot{"));
-    let wire = prompt::handle_session_prompt(
-        "s",
-        None,
-        Some("subagent"),
-        Some("false"),
-        || {
-            Some(prompt::SavedPrompt {
-                own_runtime: "example".into(),
-                default_interactive: true,
-                variants: vec![(runtime, input)],
-            })
-        },
-        &Tokens,
-    )
+    let wire = prompt::handle_session_prompt("s", None, Some("subagent"), Some("false"), || {
+        Some(prompt::SavedPrompt {
+            own_runtime: "example".into(),
+            default_interactive: true,
+            variants: vec![(runtime, input)],
+        })
+    })
     .unwrap();
     assert_schema("gateway", "session_prompt", &wire);
+    assert_eq!(wire["token_source"], "estimate");
     assert_eq!(wire["audience"], "subagent");
     assert_eq!(wire["messages"][1]["parts"][0]["path"], "~/p/AGENTS.md");
     let mut messages = prompt::messages(&sections);

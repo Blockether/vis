@@ -30,9 +30,9 @@
     "branches": 6400
   },
   "vis-engine": {
-    "files": 23,
-    "loc": 8265,
-    "branches": 1372
+    "files": 22,
+    "loc": 8020,
+    "branches": 1319
   },
   "vis-events": {
     "files": 15,
@@ -40,9 +40,9 @@
     "branches": 582
   },
   "vis-gateway": {
-    "files": 167,
-    "loc": 54113,
-    "branches": 10255
+    "files": 166,
+    "loc": 54074,
+    "branches": 10252
   },
   "vis-guest": {
     "files": 55,
@@ -66,8 +66,8 @@
   },
   "vis-model": {
     "files": 28,
-    "loc": 8862,
-    "branches": 1554
+    "loc": 8861,
+    "branches": 1552
   },
   "vis-policy": {
     "files": 4,
@@ -76,8 +76,8 @@
   },
   "vis-providers": {
     "files": 23,
-    "loc": 9115,
-    "branches": 1631
+    "loc": 9104,
+    "branches": 1628
   },
   "vis-schema": {
     "files": 9,

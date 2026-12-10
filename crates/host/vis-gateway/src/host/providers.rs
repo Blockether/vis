@@ -107,33 +107,8 @@ pub(super) async fn start(
         options.timeouts = options.timeouts.overlay(&router["network"]);
         options.retry = options.retry.overlay(&router["rate_limit"]).router(router);
     }
-    #[cfg(any(
-        all(
-            unix,
-            any(target_os = "macos", target_os = "linux"),
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        ),
-        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-    ))]
-    {
-        options.tokenizer = hooks.runtime.tokenizer_loader();
-    }
     options.hooks = hooks;
     options.observer = Rc::new(Journal(events));
-    #[cfg(not(any(
-        all(
-            unix,
-            any(target_os = "macos", target_os = "linux"),
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        ),
-        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-    )))]
-    if let Some(resources) = std::env::var_os("VIS_GATEWAY_RESOURCES") {
-        options.tokenizer = Some(super::tokenizer::loader(
-            Default::default(),
-            PathBuf::from(resources).join(super::tokenizer::ASSET),
-        ));
-    }
     Ok(native_providers_with_http(providers, options, http))
 }
 

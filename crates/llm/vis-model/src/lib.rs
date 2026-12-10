@@ -10,8 +10,7 @@ mod transport;
 
 pub use driver::thread::ThreadCursors;
 pub use driver::{
-    ModelDriver, ModelDriverBuilder, Notice, Observer, RetryPolicy, Timeouts, TokenizerLoader,
-    WatchdogNotice,
+    ModelDriver, ModelDriverBuilder, Notice, Observer, RetryPolicy, Timeouts, WatchdogNotice,
 };
 pub use fleet::{Configured, CredentialError, Credentials, Definition, Resolved, TagsOwned};
 pub use transport::json_request;

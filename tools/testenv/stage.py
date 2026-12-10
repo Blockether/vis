@@ -38,8 +38,7 @@ def staged_runtime():
     tag = RELEASE["TARGETS"][target][0]
     jail = resources / "vis-jail/prebuilds" / tag
     if (all((jail / name).is_file() for name in files)
-            and (jail / "release.json").is_file()
-            and (resources / "tokenizer" / RELEASE["TOKENIZER_NAME"]).is_file()):
+            and (jail / "release.json").is_file()):
         return {"VIS_GATEWAY_RESOURCES": str(resources)}
     return None
 
@@ -101,7 +100,6 @@ def stage_resources(cache):
         resources.mkdir()
         RELEASE["stage_jail"](target, resources)
         (resources / f"vis-jail-{tag}.tar.gz").unlink(missing_ok=True)
-        RELEASE["stage_tokenizer"](resources)
         resources.rename(destination)
     return destination
 

@@ -585,12 +585,13 @@ impl StreamCodec for Stream {
     }
 }
 
-/// Count visible output only. The thinking block can contain a summary or no text.
-pub fn estimate_reasoning(reply: &mut FinalResponse, tokenizer: &dyn crate::ports::TokenizerPort) {
+/// Count visible output only, in estimated tokens of four bytes. The thinking
+/// block can contain a summary or no text.
+pub fn estimate_reasoning(reply: &mut FinalResponse) {
     let Some(usage) = &mut reply.usage else {
         return;
     };
-    let count = |text: &str| tokenizer.count("o200k_base", text);
+    let count = |text: &str| u64::try_from(text.len().div_ceil(4)).unwrap_or(u64::MAX);
     let mut visible = 0u64;
     for part in &reply.parts {
         let tokens = match &part.content {
@@ -606,7 +607,6 @@ pub fn estimate_reasoning(reply: &mut FinalResponse, tokenizer: &dyn crate::port
             }
             _ => continue,
         };
-        let Some(tokens) = tokens else { return };
         visible = visible.saturating_add(tokens);
     }
     usage.reasoning = usage.output.saturating_sub(visible);

@@ -1,8 +1,5 @@
 use crate::native::{NativeHttp, credentials::NativeCredentials, routes::Routes};
-use crate::{
-    Configured, Definition, ModelDriver, Observer, RetryPolicy, TagsOwned, Timeouts,
-    TokenizerLoader,
-};
+use crate::{Configured, Definition, ModelDriver, Observer, RetryPolicy, TagsOwned, Timeouts};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -195,7 +192,6 @@ pub struct NativeOptions {
     /// A machine-selected GitHub Enterprise Server domain, not a provider URL.
     pub copilot_enterprise_domain: Option<String>,
     pub copilot_keychain: Option<CopilotKeychain>,
-    pub tokenizer: Option<TokenizerLoader>,
 }
 impl NativeOptions {
     pub fn new(vis_home: PathBuf) -> Self {
@@ -209,7 +205,6 @@ impl NativeOptions {
             app_callbacks: BTreeSet::new(),
             copilot_enterprise_domain: None,
             copilot_keychain: None,
-            tokenizer: None,
             bind_callback: Rc::new(|port| {
                 Box::pin(async move {
                     TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
@@ -282,7 +277,6 @@ pub(crate) fn native_routes(
     )
     .with_policy(options.observer, options.timeouts)
     .with_retry_policy(options.retry)
-    .with_tokenizer(options.tokenizer)
     .with_thread_cursors(threads);
     #[cfg(feature = "native-websocket")]
     let driver = driver.with_websocket(Rc::new(crate::native::NativeWebSocket::default()));

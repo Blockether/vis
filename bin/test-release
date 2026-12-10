@@ -364,7 +364,6 @@ class ReleaseTest(unittest.TestCase):
         stop.assert_called_once_with(100, harness["signal"].SIGKILL)
 
     def test_release_packs_vis_and_its_bootstrap(self):
-        # Report: the 1.2.1 Windows archive had no tokenizer, so the prompt view gave 503.
         for target in ("aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"):
             with self.subTest(target=target):
                 self.check_release_packs(target)
@@ -408,17 +407,12 @@ class ReleaseTest(unittest.TestCase):
             (folder / "SOURCE").write_text(RELEASE["manual_id"]() + "\n")
             return folder
 
-        def stub_tokenizer(work):
-            (work / "tokenizer").mkdir()
-            (work / "tokenizer" / RELEASE["TOKENIZER_NAME"]).write_text("vocabulary")
-
         # A tag build sets these variables. This test gives its own version.
         branch = {key: value for key, value in os.environ.items()
                   if key not in {"GITHUB_ACTIONS", "GITHUB_REF_NAME", "GITHUB_REF_TYPE"}}
         with patch.dict(os.environ, branch, clear=True), patch.dict(release.__globals__, {
             "run": run, "build": build, "bundle_runtimes": runtimes, "build_manual": manual,
             "stage_jail": lambda _, work: (work / "vis-jail").mkdir(),
-            "stage_tokenizer": stub_tokenizer,
             "stage_inference": lambda _, root, stub: (root / "inference").mkdir(),
         }):
             release(args)
@@ -437,7 +431,6 @@ class ReleaseTest(unittest.TestCase):
                 manifest = json.load(packed.extractfile("manifest.json"))
                 native = packed.extractfile("vis-agent-native").read()
         self.assertEqual(manifest["edition"], "vis")
-        self.assertIn(f"tokenizer/{RELEASE['TOKENIZER_NAME']}", members)
         self.assertEqual(native, (output / target / f"vis-agent-{target}{exe}").read_bytes())
         sums = (output / target / "SHA256SUMS").read_text()
         self.assertIn(f"  vis-agent-{target}{exe}\n", sums)

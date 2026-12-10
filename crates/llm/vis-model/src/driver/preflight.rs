@@ -1,4 +1,6 @@
 use super::*;
+use vis_engine::transcript::text_message;
+use vis_providers::canonical::Role;
 
 impl ModelDriver {
     pub(super) async fn preflight(
@@ -18,14 +20,6 @@ impl ModelDriver {
             estimate,
             limit,
             direct.then(|| self.count_tokens(request, facts)),
-            async {
-                let load = self.0.tokenizer.as_ref()?;
-                let tokenizer = load().await?;
-                vis_engine::request_health::estimate_input_with_tokenizer(
-                    request,
-                    tokenizer.as_ref(),
-                )
-            },
         )
         .await
         .map_err(|overflow| self.context_overflow(request, overflow))?;
@@ -33,6 +27,37 @@ impl ModelDriver {
             model: request.model.clone(),
             tokens: count.tokens,
         }))
+    }
+
+    /// Count a system prompt with the provider's own counter, as the model sees it.
+    /// Only Messages routes have one. Other routes and failures give `None`.
+    pub async fn count_system_tokens(
+        &self,
+        provider: &str,
+        model: &str,
+        system: &str,
+    ) -> Option<u64> {
+        let config = self.config();
+        let def = config.providers.iter().find(|def| def.id == provider)?;
+        let found = self
+            .fleet()
+            .into_iter()
+            .find(|p| p.id == provider)
+            .and_then(|p| p.models.into_iter().find(|m| m.name == model))
+            .unwrap_or_else(|| self.0.catalog.lookup(def.preset_or_custom(), model));
+        (def.style_for(&found) == ApiStyle::Messages).then_some(())?;
+        let headers = self.timeouts(def).headers;
+        let resolved = self.resolve(provider, None, headers).await.ok()?;
+        let request = CanonicalRequest {
+            model: model.into(),
+            messages: vec![
+                text_message(Role::System, system),
+                text_message(Role::User, "."),
+            ],
+            ..CanonicalRequest::default()
+        };
+        self.count_tokens(&request, &def.facts(ApiStyle::Messages, &resolved))
+            .await
     }
 
     async fn count_tokens(&self, request: &CanonicalRequest, facts: &ProviderFacts) -> Option<u64> {

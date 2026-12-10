@@ -24,7 +24,6 @@ mod session_v2;
 pub(super) mod setting_owner;
 mod skills;
 pub(crate) mod store_cleanup;
-use super::tokenizer;
 pub(crate) use cli::run as cli;
 
 use super::callbacks::TaskHandles;
@@ -90,7 +89,8 @@ pub(crate) struct Installed {
     resources: Option<PathBuf>,
     /// Why `resources` is absent, with the path that the gateway looked for.
     resources_error: Option<String>,
-    tokenizer: tokenizer::Cache,
+    /// The provider driver that counts inspected prompts, set after providers start.
+    prompt_counter: RefCell<Option<vis_model::ModelDriver>>,
     pub(crate) shells: sdk_shell::Shells,
     shell_context: vis_tools::native::ShellContext,
     gateway: RefCell<Weak<vis_core::Gateway>>,
@@ -137,7 +137,7 @@ impl Installed {
             resources: resources.ok(),
             active_prompts: Default::default(),
             skill_gates: Default::default(),
-            tokenizer: Default::default(),
+            prompt_counter: Default::default(),
             shells: Default::default(),
             shell_context: Default::default(),
             gateway: RefCell::default(),

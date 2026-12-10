@@ -1,6 +1,6 @@
 //! Inspect the installed runtime's prompt without starting a worker or model.
 
-use super::{Installed, can_run, package_tool, prompt_cache, tokenizer};
+use super::{Installed, can_run, package_tool, prompt_cache};
 use serde_json::Value;
 use std::{
     collections::BTreeSet,
@@ -16,15 +16,6 @@ use vis_core::{
     store::{SessionFacts, SettingOwner, Store},
 };
 use vis_engine::{context, prompt};
-use vis_providers::ports::TokenizerPort;
-
-// A missing vocabulary must not prevent validation of selectors.
-struct MissingTokenizer;
-impl TokenizerPort for MissingTokenizer {
-    fn count(&self, _: &str, _: &str) -> Option<u64> {
-        None
-    }
-}
 
 pub(super) struct BuiltinGuides {
     council: bool,
@@ -145,12 +136,14 @@ impl BuiltinGuides {
 }
 
 impl Installed {
-    pub(in crate::host) fn tokenizer_loader(&self) -> Option<vis_model::TokenizerLoader> {
-        let asset = self.resources.as_ref()?.join(tokenizer::ASSET);
-        Some(tokenizer::loader(self.tokenizer.clone(), asset))
+    /// Count inspected prompts with the provider of each session.
+    pub(in crate::host) fn count_prompts_with(&self, driver: vis_model::ModelDriver) {
+        self.prompt_counter.replace(Some(driver));
     }
 
     /// The session prompt as JSON bytes. Equal inputs give the kept bytes.
+    /// The provider of the session counts the whole prompt when it can; else
+    /// every count is a byte estimate.
     pub(crate) async fn inspect_prompt(
         &self,
         facts: SessionFacts,
@@ -244,33 +237,63 @@ impl Installed {
             interactive: default_interactive,
             variants,
         };
-        if let Some(bytes) = self.prompt_cache.rendered(&id, &inputs) {
-            return Ok(Some(bytes));
+        let shown = if let Some(shown) = self.prompt_cache.rendered(&id, &inputs) {
+            shown
+        } else {
+            let (inputs, shown) = crate::host::spawn_blocking(move || {
+                let shown = prompt::session_prompt(
+                    &inputs.query,
+                    &inputs.own,
+                    inputs.interactive,
+                    &inputs.variants,
+                );
+                (inputs, shown)
+            })
+            .await
+            .map_err(|_| {
+                ApiError::new(500, "internal-error", "Cannot render the session prompt.")
+            })?;
+            let (value, whole) = shown.map_err(api_error)?;
+            let shown = prompt_cache::Shown {
+                bytes: vis_codec::wire::canonical_json_str(&value)
+                    .into_bytes()
+                    .into(),
+                whole: whole.into(),
+            };
+            self.prompt_cache.keep_rendered(&id, inputs, shown.clone());
+            shown
+        };
+        let Some(tokens) = self.provider_count(&facts, &shown.whole).await else {
+            return Ok(Some(shown.bytes));
+        };
+        let mut document: Value = serde_json::from_slice(&shown.bytes).map_err(|_| {
+            ApiError::new(500, "internal-error", "Cannot count the session prompt.")
+        })?;
+        prompt::apply_count(&mut document, tokens);
+        Ok(Some(
+            vis_codec::wire::canonical_json_str(&document)
+                .into_bytes()
+                .into(),
+        ))
+    }
+
+    /// The provider's count of the whole prompt for the session's model, kept per text.
+    async fn provider_count(&self, facts: &SessionFacts, whole: &str) -> Option<u64> {
+        let provider = facts.session.provider.clone()?;
+        let model = facts.session.model.clone()?;
+        let driver = self.prompt_counter.borrow().clone()?;
+        let key = (provider, model, {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            whole.hash(&mut hasher);
+            hasher.finish()
+        });
+        if let Some(kept) = self.prompt_cache.count(&key) {
+            return kept;
         }
-        let asset = self.resources.as_ref().map(|p| p.join(tokenizer::ASSET));
-        let tokenizer = self.tokenizer.clone();
-        let (inputs, bytes) = crate::host::spawn_blocking(move || {
-            let tokenizer = asset.and_then(|asset| tokenizer::cached(&tokenizer, &asset));
-            let tokenizer: &dyn TokenizerPort = tokenizer
-                .as_deref()
-                .map(|t| t as &dyn TokenizerPort)
-                .unwrap_or(&MissingTokenizer);
-            let bytes = prompt::session_prompt(
-                &inputs.query,
-                &inputs.own,
-                inputs.interactive,
-                &inputs.variants,
-                tokenizer,
-            )
-            .map_err(api_error)
-            .map(|value| vis_codec::wire::canonical_json_str(&value).into_bytes());
-            (inputs, bytes)
-        })
-        .await
-        .map_err(|_| ApiError::new(500, "internal-error", "Cannot render the session prompt."))?;
-        let bytes: Rc<[u8]> = bytes?.into();
-        self.prompt_cache.keep_rendered(&id, inputs, bytes.clone());
-        Ok(Some(bytes))
+        let tokens = driver.count_system_tokens(&key.0, &key.1, whole).await;
+        self.prompt_cache.keep_count(key, tokens);
+        tokens
     }
 
     pub(super) async fn prompt_sources(
@@ -337,12 +360,7 @@ impl Installed {
 pub(super) type FileView = (vis_tools::native::Scope, vis_policy::Policy);
 
 fn api_error(error: prompt::PromptError) -> ApiError {
-    let status = if error.code == "tokenizer-unavailable" {
-        503
-    } else {
-        400
-    };
-    ApiError::new(status, error.code, &error.message).public(error.message)
+    ApiError::new(400, error.code, &error.message).public(error.message)
 }
 
 pub(super) fn apply_standing(

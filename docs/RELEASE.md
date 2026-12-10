@@ -193,7 +193,7 @@ bin/stage-runtime-packages <test-vis-home>
 | Run a command | `vis runtime ID [ARGS...]` needs a declared command. Proxy-dependent commands are unavailable. |
 | SDK | Use pinned workers. `bin/sdk-source` selects the pinned session runtime's SDK. |
 
-macOS and Linux bundles carry `o200k_base` in `tokenizer/`. The gateway verifies its SHA-256 and loads it at first prompt inspection, without a network fetch. From source, run `bin/test-env stage` and set `VIS_GATEWAY_RESOURCES` to the stage's `resources` directory.
+Bundles carry no tokenizer. Prompt inspection shows bytes/4 estimates and, when the routed provider has a count endpoint, scales them to its count. From source, run `bin/test-env stage` and set `VIS_GATEWAY_RESOURCES` to the stage's `resources` directory.
 
 ## Test a release archive
 

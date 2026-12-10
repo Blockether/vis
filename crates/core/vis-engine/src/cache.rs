@@ -441,7 +441,7 @@ impl Samples {
     }
 }
 
-/// The tokenizer adapter prices the whole message set and the appended tail in the same units.
+/// The provider count prices the whole message set and the appended tail in the same units.
 pub fn anchored_input(measured: u64, tail: u64, priming: u64) -> u64 {
     measured.saturating_add(tail.saturating_sub(priming))
 }

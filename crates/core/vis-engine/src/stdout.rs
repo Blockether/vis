@@ -241,7 +241,7 @@ mod tests {
     }
 
     #[test]
-    fn counts_excerpt_and_marker_with_the_available_tokenizer() {
+    fn counts_excerpt_and_marker_with_the_token_estimate() {
         let text = "sample".repeat((4 * TOKENS) / "sample".len() + 1);
         let count = |s: &str| Some(s.len().div_ceil(4) as u64);
         let clipped = preview(&text, count);

@@ -34,8 +34,6 @@ TARGET_TAGS = {
 }
 TARGETS = {target: (tag, JAIL_PIN["sha256"][tag]) for target, tag in TARGET_TAGS.items()}
 RELEASE_TARGETS = tuple(target for target in TARGETS if target != "aarch64-pc-windows-msvc")
-TOKENIZER_NAME = "o200k_base.tiktoken"
-TOKENIZER_SHA256 = "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d"
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9]+(?:[.-][a-zA-Z0-9]+)*)?")
 
 
@@ -104,28 +102,6 @@ def stage_jail(target, work):
         "tag": JAIL_TAG, "commit": JAIL_COMMIT, "archiveSha256": expected,
     }, indent=2) + "\n")
 
-
-def stage_tokenizer(root):
-    """Install the exact vocabulary as a release file, not in the executable."""
-    destination = root / "tokenizer"
-    destination.mkdir(exist_ok=True)
-    output = destination / TOKENIZER_NAME
-    for name in ("LICENSE", "UNICODE-LICENSE", "categories.txt"):
-        shutil.copyfile(ROOT / "crates/host/vis-gateway/assets/tokenizer" / name, destination / name)
-    if output.is_file() and sha256(output) == TOKENIZER_SHA256:
-        return
-    cache = os.getenv("VIS_RELEASE_CACHE")
-    source = Path(cache) / TOKENIZER_NAME if cache else None
-    with tempfile.TemporaryDirectory(prefix="stage-", dir=destination) as tmp:
-        staged = Path(tmp) / TOKENIZER_NAME
-        if source is not None and source.is_file():
-            shutil.copyfile(source, staged)
-        else:
-            url = f"https://openaipublic.blob.core.windows.net/encodings/{TOKENIZER_NAME}"
-            run("curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3", "-o", staged, url)
-        if sha256(staged) != TOKENIZER_SHA256:
-            raise ValueError(f"Tokenizer SHA-256 does not match the pin: {TOKENIZER_NAME}")
-        staged.replace(output)
 
 
 def bundle_files(root):
@@ -327,7 +303,6 @@ def release(args):
     with tempfile.TemporaryDirectory(prefix="stage-", dir=out) as temporary:
         work = Path(temporary)
         stage_jail(target, work)
-        stage_tokenizer(work)
         runtimes, unavailable = bundle_runtimes(target, work)
         # The gateway serves the manual, and apropos and doc read its guides.
         manual = args.manual_dir or build_manual(work, env)
@@ -347,7 +322,6 @@ def release(args):
         (root / "vis-agent-native.build").write_bytes(f"{version} {commit} {stamp} {instant}\n".encode())
         shutil.copyfile(ROOT / "LICENSE", root / "LICENSE")
         shutil.copytree(work / "vis-jail", root / "vis-jail")
-        shutil.copytree(work / "tokenizer", root / "tokenizer")
         shutil.copytree(work / "runtimes", root / "runtimes")
         stage_manual(manual, root, manual_id())
         stage_inference(target, root, args.inference_stub)

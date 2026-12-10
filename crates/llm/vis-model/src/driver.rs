@@ -16,7 +16,6 @@ use std::{
     future::{Future, poll_fn},
     pin::Pin,
     rc::Rc,
-    sync::Arc,
     task::{Context, Poll},
 };
 use vis_engine::{
@@ -33,7 +32,7 @@ use vis_providers::{
     context::{self, ContextOverflow},
     error::{Category, Classification, Evidence, FailureKind, Repair, classify, request_repair},
     limits::{RateWindow, rate_windows},
-    ports::{ClockPort, Headers, HttpPort, HttpRequest, LocalFuture, TimerPort, TokenizerPort},
+    ports::{ClockPort, Headers, HttpPort, HttpRequest, LocalFuture, TimerPort},
     presets::{ApiStyle, CodexTier, prompt_cache_ttl},
     router::{self, Admission, Health, Pick, ProbeCache, RoutePolicy},
     sse::{Event, Reader},
@@ -269,10 +268,6 @@ pub trait Observer {
 }
 impl Observer for () {}
 
-/// Load the shared tokenizer only when a request or reply needs refinement.
-pub type TokenizerLoader =
-    Rc<dyn Fn() -> LocalFuture<'static, Option<Arc<dyn TokenizerPort + Send + Sync>>>>;
-
 #[derive(Clone)]
 pub struct ModelDriver(Rc<Driver>, Option<Rc<warm::Binding>>);
 
@@ -293,7 +288,6 @@ struct Driver {
     clock: Rc<dyn ClockPort>,
     timer: Rc<dyn TimerPort>,
     credentials: Rc<dyn Credentials>,
-    tokenizer: Option<TokenizerLoader>,
     #[cfg(any(test, feature = "websocket"))]
     socket: Option<Rc<dyn vis_providers::ports::WebSocketPort>>,
     #[cfg(any(test, feature = "websocket"))]
@@ -349,12 +343,6 @@ impl ModelDriverBuilder {
         self
     }
 
-    /// Use the host's lazy tokenizer.
-    pub fn with_tokenizer(mut self, loader: Option<TokenizerLoader>) -> Self {
-        self.0.tokenizer = loader;
-        self
-    }
-
     /// Install a native thread store.
     pub fn with_thread_cursors(mut self, store: Rc<dyn thread::ThreadCursors>) -> Self {
         self.0.threads = thread::Pool::persistent(store, self.0.clock.clone()).into();
@@ -394,7 +382,6 @@ impl ModelDriver {
             clock,
             timer,
             credentials,
-            tokenizer: None,
             #[cfg(any(test, feature = "websocket"))]
             socket: None,
             #[cfg(any(test, feature = "websocket"))]
@@ -429,8 +416,7 @@ impl ModelDriver {
             credentials,
         )
         .with_policy(self.0.observer.clone(), self.0.timeouts)
-        .with_retry_policy(self.0.retry.clone())
-        .with_tokenizer(self.0.tokenizer.clone());
+        .with_retry_policy(self.0.retry.clone());
         #[cfg(any(test, feature = "websocket"))]
         if let Some(socket) = &self.0.socket {
             driver = driver.with_websocket(socket.clone());
@@ -574,10 +560,6 @@ impl ProviderStream for Frames {
 }
 
 impl Provider for ModelDriver {
-    fn output_tokenizer(&self) -> LocalFuture<'_, Option<Arc<dyn TokenizerPort + Send + Sync>>> {
-        Box::pin(async { self.0.tokenizer.as_ref()?().await })
-    }
-
     fn request(
         &self,
         call: CallRequest,
@@ -1812,11 +1794,8 @@ impl ModelDriver {
         };
         let mut reply = self.finish(reply, route, &body.0.headers, reached)?;
         drop(body);
-        if decoder.needs_reasoning_estimate(&reply)
-            && let Some(load) = &self.0.tokenizer
-            && let Some(tokenizer) = load().await
-        {
-            messages::estimate_reasoning(&mut reply, &*tokenizer);
+        if decoder.needs_reasoning_estimate(&reply) {
+            messages::estimate_reasoning(&mut reply);
         }
         Ok(reply)
     }

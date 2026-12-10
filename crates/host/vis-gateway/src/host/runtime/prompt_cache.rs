@@ -6,7 +6,7 @@
 //! increment the generation (`host::prompt_watch`). Then a background task
 //! builds the parts of the recent sessions again, so that a request seldom waits.
 
-use super::{Installed, host_roots, prompt_inspector::BuiltinGuides, tokenizer};
+use super::{Installed, host_roots, prompt_inspector::BuiltinGuides};
 use crate::host::prompt_watch::{self, Watch};
 use std::{
     cell::RefCell,
@@ -93,8 +93,19 @@ struct Entry {
     /// At most two parts: the session root and the root of a nested project turn.
     slots: Vec<(Key, Slot)>,
     /// The last rendered prompt of each inspection query.
-    rendered: Vec<(Rc<Rendered>, Rc<[u8]>)>,
+    rendered: Vec<(Rc<Rendered>, Shown)>,
 }
+
+/// A rendered prompt: the JSON bytes with byte estimates and the whole text.
+#[derive(Clone)]
+pub(super) struct Shown {
+    pub(super) bytes: Rc<[u8]>,
+    pub(super) whole: Rc<str>,
+}
+
+/// The provider, the model and a hash of the whole prompt text.
+pub(super) type CountKey = (String, String, u64);
+const COUNTS: usize = 16;
 
 /// The inputs of a rendered prompt. Equal inputs give equal bytes.
 #[derive(PartialEq)]
@@ -136,6 +147,8 @@ pub(super) struct Cache {
     pins: RefCell<HashMap<(String, String), KeptPin>>,
     watch: Watch,
     changed: RefCell<Option<mpsc::UnboundedReceiver<()>>>,
+    /// Provider counts of whole prompts. A failed count is kept as `None`.
+    counts: RefCell<Vec<(CountKey, Option<u64>)>>,
 }
 
 impl Default for Cache {
@@ -147,6 +160,7 @@ impl Default for Cache {
             pins: RefCell::default(),
             watch: Watch::new(kick),
             changed: RefCell::new(Some(changed)),
+            counts: RefCell::default(),
         }
     }
 }
@@ -186,25 +200,46 @@ impl Cache {
         kept.push((key, found));
     }
 
-    /// The kept bytes of a prompt rendered from equal inputs.
-    pub(super) fn rendered(&self, sid: &str, inputs: &Rendered) -> Option<Rc<[u8]>> {
+    /// The kept prompt rendered from equal inputs.
+    pub(super) fn rendered(&self, sid: &str, inputs: &Rendered) -> Option<Shown> {
         let sessions = self.sessions.borrow();
         let entry = sessions.get(sid)?;
         entry
             .rendered
             .iter()
             .find(|(kept, _)| **kept == *inputs)
-            .map(|(_, bytes)| bytes.clone())
+            .map(|(_, shown)| shown.clone())
     }
 
-    pub(super) fn keep_rendered(&self, sid: &str, inputs: Rendered, bytes: Rc<[u8]>) {
+    pub(super) fn keep_rendered(&self, sid: &str, inputs: Rendered, shown: Shown) {
         if let Some(entry) = self.sessions.borrow_mut().get_mut(sid) {
             entry
                 .rendered
                 .retain(|(kept, _)| kept.query != inputs.query);
             entry.rendered.truncate(3);
-            entry.rendered.push((Rc::new(inputs), bytes));
+            entry.rendered.push((Rc::new(inputs), shown));
         }
+    }
+
+    #[expect(
+        clippy::option_option,
+        reason = "outer: a kept answer; inner: the provider gave no count"
+    )]
+    pub(super) fn count(&self, key: &CountKey) -> Option<Option<u64>> {
+        self.counts
+            .borrow()
+            .iter()
+            .find(|(kept, _)| kept == key)
+            .map(|(_, tokens)| *tokens)
+    }
+
+    pub(super) fn keep_count(&self, key: CountKey, tokens: Option<u64>) {
+        let mut counts = self.counts.borrow_mut();
+        counts.retain(|(kept, _)| *kept != key);
+        if counts.len() >= COUNTS {
+            counts.remove(0);
+        }
+        counts.push((key, tokens));
     }
 
     fn slot(&self, facts: &SessionFacts) -> Slot {
@@ -392,18 +427,6 @@ impl Installed {
             return;
         };
         let host: Weak<Self> = Rc::downgrade(self);
-        // The tokenizer counts the tokens of each rendered prompt.
-        if let Some(asset) = self
-            .resources
-            .as_ref()
-            .map(|dir| dir.join(tokenizer::ASSET))
-        {
-            let cache = self.tokenizer.clone();
-            crate::server::spawn_local(Box::pin(async move {
-                let _ =
-                    crate::host::spawn_blocking(move || tokenizer::cached(&cache, &asset)).await;
-            }));
-        }
         crate::server::spawn_local(Box::pin(warm_recent(host.clone())));
         crate::server::spawn_local(Box::pin(rebuild_on_change(host, changed)));
     }

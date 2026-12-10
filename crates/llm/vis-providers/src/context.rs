@@ -20,28 +20,21 @@ impl ContextOverflow {
     }
 }
 
-/// Refine at or above 85% of the input limit. Prefer the exact count, then the
-/// tokenizer estimate, then the byte estimate. Futures keep both counters lazy.
+/// Refine at or above 85% of the input limit with the exact count, else keep
+/// the byte estimate. The future keeps the counter lazy.
 pub async fn check(
     estimate: u64,
     limit: u64,
     exact: Option<impl Future<Output = Option<u64>>>,
-    local: impl Future<Output = Option<u64>>,
 ) -> Result<InputCount, ContextOverflow> {
     let input = if u128::from(estimate) * 100 >= u128::from(limit.max(1)) * 85 {
         let refined = match exact {
             Some(count) => count.await,
             None => None,
         };
-        match refined {
-            Some(tokens) => InputCount {
-                tokens,
-                exact: true,
-            },
-            None => InputCount {
-                tokens: local.await.unwrap_or(estimate),
-                exact: false,
-            },
+        InputCount {
+            tokens: refined.unwrap_or(estimate),
+            exact: refined.is_some(),
         }
     } else {
         InputCount {
@@ -79,7 +72,6 @@ mod tests {
                 84,
                 100,
                 Some(async { panic!("exact counter polled") }),
-                async { panic!("local counter polled") }
             )),
             Ok(InputCount {
                 tokens: 84,
@@ -91,15 +83,13 @@ mod tests {
     #[test]
     fn exact_count_can_change_the_verdict_in_both_directions() {
         assert_eq!(
-            complete(check(110, 100, Some(ready(Some(100))), async {
-                panic!("local counter polled")
-            })),
+            complete(check(110, 100, Some(ready(Some(100))))),
             Ok(InputCount {
                 tokens: 100,
                 exact: true
             })
         );
-        let error = complete(check(85, 100, Some(ready(Some(101))), ready(None))).unwrap_err();
+        let error = complete(check(85, 100, Some(ready(Some(101))))).unwrap_err();
         assert_eq!(
             error.input,
             InputCount {
@@ -112,22 +102,9 @@ mod tests {
     }
 
     #[test]
-    fn local_count_refines_when_exact_is_absent_or_fails() {
-        for exact in [None, Some(ready(None))] {
-            assert_eq!(
-                complete(check(130, 100, exact, ready(Some(96)))),
-                Ok(InputCount {
-                    tokens: 96,
-                    exact: false
-                })
-            );
-        }
-    }
-
-    #[test]
     fn unavailable_or_failed_count_keeps_the_estimate() {
         for count in [None, Some(ready(None))] {
-            let error = complete(check(130, 100, count, ready(None))).unwrap_err();
+            let error = complete(check(130, 100, count)).unwrap_err();
             assert_eq!(
                 error.input,
                 InputCount {

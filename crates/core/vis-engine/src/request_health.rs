@@ -11,7 +11,6 @@ use vis_providers::{
     canonical::{
         CacheTtl, CanonicalRequest, Content, ExactInputCount, Message, Role, Route, Usage,
     },
-    ports::TokenizerPort,
     presets::prompt_cache_ttl,
 };
 
@@ -287,16 +286,6 @@ pub fn estimate_input_with_history(
     history: Option<&EstimateSpan>,
 ) -> u64 {
     estimate_request(request, history, &mut |text| Some(estimate(text.len()))).unwrap_or_default()
-}
-
-/// Count the same projection with the local tokenizer. Do not mix sources.
-pub fn estimate_input_with_tokenizer(
-    request: &CanonicalRequest,
-    tokenizer: &dyn TokenizerPort,
-) -> Option<u64> {
-    estimate_request(request, None, &mut |text| {
-        tokenizer.count("o200k_base", text)
-    })
 }
 
 fn estimate(bytes: usize) -> u64 {

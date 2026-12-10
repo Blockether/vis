@@ -86,7 +86,7 @@ Tests use a fake Keychain and loopback Enterprise Server.
 | Cloud Code images | Cloud Code omits image parts. Public Gemini can send `inlineData`. Live Cloud Code support is unverified. |
 | Cancellation | All 18 preset and dialect pairs keep the transport open until cancel. Cancel drops a request before headers and closes the body after headers. |
 | Chat and Messages | Chat text and tool deltas. Messages visible text, thinking progress and settled usage. Last usage wins, so output-only reports zero input tokens. |
-| Thinking count | Without a count, subtract visible output from total using `o200k_base`. The host loads it on demand for the driver and prompt inspection. Without the sidecar, skip the estimate. Set `VIS_TEST_O200K` to pinned `o200k_base.tiktoken` for staged tests. |
+| Thinking count | Without a count, subtract the byte estimate of visible output (bytes/4) from total. |
 | Gemini and Responses | Complete signed Gemini replay without a synthetic tool result. Responses text, reasoning, usage and fixed-rate cost. |
 | Limits | Two Google quota errors compare class, retryability and delay. Ten shared header cases compare request, token and unified windows. Eight retry plans compare budget, hints and policy. Date-form `Retry-After` uses the normal ladder. The default fleet sets no RPM or TPM gates. |
 | Routing | `llm.routing/provider-fallback` after 429 budget exhaustion or a transient 5xx swap. `llm.routing/model-fallback` after excluding an unsupported model. Compare 429 (`Retry-After: 1`), 503, 529 and 400 (`model_not_supported`) in `tests/providers/routing.json` and `llm_routing_trace` on a settled iteration. `provider.retry` tracks retries separately. |
@@ -168,8 +168,7 @@ Tests prove the listed dialect behavior offline. `Open` marks missing proof and 
 Below 85% of the routed input limit, use the byte estimate alone. At or above 85%, take the first count that succeeds:
 
 1. Direct Anthropic Messages only: `POST /v1/messages/count_tokens` with prepared system, messages and tools, matching auth and beta headers and no generation options. The 10-second limit covers headers and body. Request health labels this full-input count `anthropic-count-tokens` on `prepared-request`.
-2. Local `o200k_base` estimate for system, messages and tools, with the same framing as the byte estimate.
-3. The byte estimate.
+2. The byte estimate.
 
 Above the input limit, return the count and limit for emergency folding before generation. Same-request retries reuse the check.
 

@@ -110,9 +110,8 @@ class Case:
         shutil.copy2(args.binary, self.engine)
         if runtimes := getattr(args, "runtimes", None):
             shutil.copytree(runtimes, self.state / "runtimes")
-        for name in ("inference", "tokenizer"):
-            if (source := args.binary.parent / name).is_dir():
-                shutil.copytree(source, self.engine.parent / name)
+        if (source := args.binary.parent / "inference").is_dir():
+            shutil.copytree(source, self.engine.parent / "inference")
         shutil.copy2(args.tui, path / "bin/vis-tui")
         sound = "libjsound.dylib" if sys.platform == "darwin" else "libjsound.so"
         audio = args.tui.with_name(sound)

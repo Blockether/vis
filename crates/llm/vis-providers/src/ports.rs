@@ -96,10 +96,6 @@ pub trait EntropyPort {
     fn fill(&self, bytes: &mut [u8]) -> Result<(), PortError>;
 }
 
-pub trait TokenizerPort {
-    fn count(&self, encoding: &str, text: &str) -> Option<u64>;
-}
-
 pub trait WebSocketPort {
     fn connect(
         &self,

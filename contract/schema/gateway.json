@@ -18646,6 +18646,7 @@
         "chars",
         "lines",
         "tokens",
+        "token_source",
         "digest"
       ],
       "properties": {
@@ -18744,6 +18745,14 @@
           "type": "integer",
           "minimum": 0
         },
+        "token_source": {
+          "type": "string",
+          "enum": [
+            "provider",
+            "estimate"
+          ],
+          "description": "provider: the session's provider counted the whole prompt, and each section and part keeps its share of the byte estimate. estimate: every count is bytes / 4."
+        },
         "digest": {
           "type": "string",
           "pattern": "^[0-9a-f]{16}$"
@@ -18801,7 +18810,7 @@
         "tokens": {
           "type": "integer",
           "minimum": 0,
-          "description": "An o200k_base estimate."
+          "description": "Estimated tokens; see token_source."
         },
         "digest": {
           "type": "string",

@@ -27,7 +27,7 @@ use vis_providers::{
         StreamEvent, StreamFailure, ToolCall,
     },
     error::Category,
-    ports::{LocalFuture, TokenizerPort},
+    ports::LocalFuture,
 };
 
 pub trait Clock {
@@ -36,11 +36,6 @@ pub trait Clock {
 }
 
 pub trait Provider {
-    /// Load the counter only for output that exceeds the fast byte bound.
-    fn output_tokenizer(&self) -> LocalFuture<'_, Option<Arc<dyn TokenizerPort + Send + Sync>>> {
-        Box::pin(async { None })
-    }
-
     /// A dropped request or stream must stop work. Terminate with one Reply or Failure.
     fn request(
         &self,
@@ -1277,9 +1272,10 @@ impl<P: Policy> Driver<'_, P> {
                     .stdout
                     .as_ref()
                     .is_some_and(|raw| raw.len() > crate::stdout::TOKENS)
-                && let Some(tokenizer) = self.ports.provider.output_tokenizer().await
             {
-                let text = result.replay_stdout(|text| tokenizer.count("o200k_base", text));
+                // Keep the token-priced excerpt; plain replay prices stdout in bytes.
+                let text =
+                    result.replay_stdout(|text| Some(crate::request_health::estimate_text(text)));
                 if text != result.replay_text() {
                     result.model_text = Some(text);
                 }
