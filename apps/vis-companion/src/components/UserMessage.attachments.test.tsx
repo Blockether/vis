@@ -158,8 +158,11 @@ it('loads a picture whose bytes its transcript row left in the store', async () 
     </UserMessage>,
   );
 
+  // A sent picture is a chip in the line; the chip opens it.
+  expect(view.container.querySelector('img')).toBeNull();
+  fireEvent.click(view.getByRole('button', { name: /shot\.png/ }));
   await waitFor(() =>
-    expect(view.container.querySelector('img')).toHaveAttribute('src', 'blob:attachment-1'),
+    expect(document.body.querySelector('[data-image-body] img')).toHaveAttribute('src', 'blob:attachment-1'),
   );
   expect(create).toHaveBeenCalledWith(first);
   expect(fetchAttachmentBlob).toHaveBeenCalledWith('s1', 't1', 'a1', expect.any(AbortSignal), 900_000);
@@ -174,7 +177,12 @@ it('loads a picture whose bytes its transcript row left in the store', async () 
       {''}
     </UserMessage>,
   );
-  await waitFor(() => expect(view.container.querySelector('img')).toHaveAttribute('src', 'blob:attachment-2'));
+  if (!document.body.querySelector('[data-image-body]')) {
+    fireEvent.click(view.getByRole('button', { name: /next\.png/ }));
+  }
+  await waitFor(() =>
+    expect(document.body.querySelector('[data-image-body] img')).toHaveAttribute('src', 'blob:attachment-2'),
+  );
   expect(create).toHaveBeenCalledWith(second);
   expect(revoke.mock.calls).toEqual([['blob:attachment-1']]);
   view.unmount();

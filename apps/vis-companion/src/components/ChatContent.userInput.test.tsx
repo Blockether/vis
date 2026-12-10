@@ -232,17 +232,19 @@ describe('a queued message delivered into the turn', () => {
 
       await settle(0);
       const [band] = bands(container);
-      expect(band?.textContent).toContain('🖼 shot.png');
+      expect(band?.querySelector('[data-image]')?.textContent).toContain('shot.png');
       expect(band?.querySelector('img')).toBeNull();
 
       await settle(1000);
       expect(fetchTurnAttachments).toHaveBeenCalledTimes(2);
       expect(fetchTurnAttachments).toHaveBeenCalledWith('s-1', 'q-1', expect.any(AbortSignal));
-      expect(band?.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAYYAAANMCAYAAAA=');
-      // User report: the picture sat in empty mat. Its plate takes the picture's own shape.
-      // jsdom drops the `min()` width; `Media.test` checks it in the server markup.
-      expect(band?.querySelector('figure > div')?.getAttribute('style')).toContain('aspect-ratio: 390 / 844');
-      expect(band?.textContent).not.toContain('🖼 shot.png');
+      // User request: the human saw the picture they sent. It stays a chip in the line,
+      // and the chip opens the stored picture.
+      expect(band?.querySelector('img')).toBeNull();
+      fireEvent.click(band?.querySelector('[data-image] button') as HTMLElement);
+      const panel = document.body.querySelector('[data-slot="popover-content"]') as HTMLElement;
+      expect(panel.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAYYAAANMCAYAAAA=');
+      fireEvent.keyDown(panel, { key: 'Escape' });
     });
 
     it('keeps the chips when the gateway has no pictures', async () => {
@@ -253,7 +255,7 @@ describe('a queued message delivered into the turn', () => {
 
       await settle(10_000);
       expect(fetchTurnAttachments).toHaveBeenCalledTimes(4);
-      expect(bands(container)[0]?.textContent).toContain('🖼 shot.png');
+      expect(bands(container)[0]?.querySelector('[data-image]')?.textContent).toContain('shot.png');
     });
   });
 });

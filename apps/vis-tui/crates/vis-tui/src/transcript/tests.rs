@@ -864,7 +864,7 @@ fn image_fences_paint_file_cards_in_text_terminals() {
 fn user_message_starts_at_the_edge_and_has_no_surface() {
     let source = "Keep this picture and make a note\n\n````vis-image\n[Image #1: saved.png]\n/tmp/saved.png\nimage/png\n3x2\n72B\n````";
     let bubble = Bubble::user("user", source);
-    let rows = bubble::layout(&bubble, 60, &Disclosure::default(), false, false);
+    let rows = bubble::layout(&bubble, 80, &Disclosure::default(), false, false);
     assert_eq!(rows[0].text(), "You");
     assert!(rows[1].is_padding());
     assert!(
@@ -872,9 +872,14 @@ fn user_message_starts_at_the_edge_and_has_no_surface() {
             .text()
             .starts_with("Keep this picture and make a note")
     );
-    let top = rows.iter().find(|row| row.text().contains('┌')).unwrap();
-    assert!(top.text().starts_with("┌"));
-    assert!(matches!(top.fill, Some((0, 60, _))));
+    // User request: a picture the person sent is a chip in their words, not a card.
+    assert!(!rows.iter().any(|row| row.text().contains('┌')));
+    let chip = rows
+        .iter()
+        .find(|row| row.text().contains("Image #1 · saved.png"))
+        .unwrap();
+    assert!(chip.text().starts_with("Keep this picture and make a note"));
+    assert!(matches!(&chip.hits[..], [(_, _, Target::Path(path))] if path == "/tmp/saved.png"));
     let surface = |style: &vis_tui_text::Style| style.bg == "user-bubble-bg";
     assert!(rows.iter().all(|row| {
         row.fill.is_none_or(|(_, _, style)| !surface(&style))

@@ -65,7 +65,7 @@ import {
   wholeSplit,
   type SplitPiece,
 } from '../lib/markdown-trees';
-import { AlertIcon, ArrowOutIcon, CheckIcon, ChevronIcon, ForkIcon, PasteIcon, PauseIcon, PlayIcon } from './icons';
+import { AlertIcon, ArrowOutIcon, CheckIcon, ChevronIcon, ForkIcon, ImageIcon, PasteIcon, PauseIcon, PlayIcon } from './icons';
 import { archiveOpenVerb, keepArchive } from '../lib/artifact-open';
 import { artifactShareVerb, shareArtifact } from '../lib/artifact-share';
 import {
@@ -3288,56 +3288,25 @@ function DeliveredMessage({
   sid?: string;
 }) {
   const pictures = useDeliveredPictures(client, sid, message);
-  const layout = mediaGroupLayout(pictures.length);
   const painted = new Set(pictures.map((att) => att.filename));
   const chips = (message.attachment_previews ?? []).filter(
     (preview) => typeof preview.filename !== 'string' || !painted.has(preview.filename),
-  );
-  const picture = (att: GatewayAttachment, at: number, fill: boolean) => (
-    <ExpandableImage
-      key={att.id ?? `pic-${at}`}
-      src={attachmentSrc(att)}
-      alt={att.filename ?? 'attachment'}
-      galleryAt={at}
-      frameClassName="h-full w-full"
-      className={fill ? mediaTileContentClass : mediaContentClass}
-    />
   );
   return (
     <div
       className={`min-w-0 whitespace-pre-wrap break-words ${PROSE} ${index > 0 ? 'mt-2 border-t border-edge pt-2' : ''}`}
     >
-      <UserMessageParts parts={parseUserMessage(deliveredText(message))} />
-      {pictures.length > 0 && (
-        <div className="mt-2 min-w-0 whitespace-normal">
-          {layout === 'grid' ? (
-            <MediaGrid summary={mediaSummary(pictures)}>
-              {pictures.map((att, at) => (
-                <MediaTile key={att.id ?? `tile-${at}`}>{picture(att, at, true)}</MediaTile>
-              ))}
-            </MediaGrid>
-          ) : (
-            pictures.map((att, at) => (
-              <MediaPlate
-                key={att.id ?? `plate-${at}`}
-                name={att.filename}
-                meta={mediaMeta(att)}
-                size={inlinePictureSize(att.base64)}
-              >
-                {picture(att, at, false)}
-              </MediaPlate>
-            ))
-          )}
-        </div>
-      )}
-      {chips.map((preview, previewIndex) => (
-        <span
-          key={previewIndex}
-          className="my-1 mr-1 inline-flex items-center gap-1 border border-field-edge bg-code px-2 py-1 align-middle font-mono text-meta text-dialog-hint"
-        >
-          {`🖼 ${typeof preview.filename === 'string' ? preview.filename : 'image'}`}
-        </span>
-      ))}
+      {/* The person already saw these pictures: each is a chip in the line, like a paste. */}
+      <UserMessageParts parts={parseUserMessage(deliveredText(message))} pictures={pictures} />
+      {chips.map((preview, previewIndex) => {
+        const name = typeof preview.filename === 'string' ? preview.filename : 'image';
+        return (
+          <Fragment key={previewIndex}>
+            {' '}
+            <ImageChip label={name} src={null} alt={name} cue={<p className="text-meta text-dialog-hint">The picture is still on its way.</p>} />
+          </Fragment>
+        );
+      })}
     </div>
   );
 }
@@ -5345,8 +5314,21 @@ function UserRequestText({ text, openPath }: { text: string; openPath: OpenPath 
  * The parts of one user message: prose, image chips and collapsed pastes. The request
  * bubble and a queued message that a running turn received paint them the same way.
  */
-function UserMessageParts({ parts }: { parts: UserMessagePart[] }) {
+function UserMessageParts({
+  parts, pictures = [], stored, sid, turnId,
+}: {
+  parts: UserMessagePart[];
+  /** The pictures the person sent, in order: the nth image chip opens the nth picture. */
+  pictures?: TranscriptAttachment[];
+  stored?: StoredBytes;
+  sid?: string;
+  turnId?: string;
+}) {
   const openPath = useOpenPath();
+  let imageAt = 0;
+  const imageCount = parts.filter((part) => part.type === 'image').length;
+  // A picture with no `[Image #N]` in the text still becomes a chip, after the words.
+  const extra = pictures.slice(imageCount);
   // Image and paste chips stay in their authored position within the text.
   const hasInlineChip = parts.some((part) => part.type !== 'text');
   return (
@@ -5359,31 +5341,52 @@ function UserMessageParts({ parts }: { parts: UserMessagePart[] }) {
             <UserRequestText key={part.key} text={part.text} openPath={openPath} />
           )
         ) : part.type === 'image' ? (
-          <span
+          <StoredImageChip
             key={part.key}
-            className="my-1 mr-1 inline-flex items-center gap-1 border border-field-edge bg-code px-2 py-1 align-middle font-mono text-meta text-dialog-hint first:mt-0"
-          >
-            {part.summary}
-          </span>
+            summary={part.summary}
+            attachment={pictures[imageAt++]}
+            stored={stored}
+            sid={sid}
+            turnId={turnId}
+          />
         ) : (
           <PasteChip key={part.key} summary={part.summary} content={part.content} />
         ),
       )}
+      {extra.map((attachment, index) => (
+        <Fragment key={attachment.id ?? `extra-${index}`}>
+          {parts.some((part) => part.type !== 'text' || part.text.trim()) ? ' ' : null}
+          <StoredImageChip
+            summary={`Image #${imageCount + index + 1}: ${attachment.filename || 'image'}`}
+            attachment={attachment}
+            stored={stored}
+            sid={sid}
+            turnId={turnId}
+          />
+        </Fragment>
+      ))}
     </div>
   );
 }
 
 /**
- * One folded paste, as a chip in the line where it was pasted. A press opens the pasted
- * text in a panel beside the chip, with a copy icon. The hidden `code` keeps the text for
- * `copyWithPastes`, so copying the message copies the paste, never its label.
+ * A chip in the line of a user message that opens its content in a panel as wide as the
+ * message. The panel starts at the foot of the chip's line and has one close button.
  */
-function PasteChip({ summary, content }: { summary: string; content: string }) {
-  const openPath = useOpenPath();
+function InlineChip({
+  label, icon, kind, children, hidden,
+}: {
+  label: string;
+  icon: ReactNode;
+  /** `paste` or `image`: the data attribute that copy and tests find the chip by. */
+  kind: 'paste' | 'image';
+  children: ReactNode;
+  /** Kept in the DOM beside the chip, e.g. the pasted text for `copyWithPastes`. */
+  hidden?: ReactNode;
+}) {
   const [at, setAt] = useState<MenuPosition | null>(null);
   const chipRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const label = pasteChipLabel(summary);
   const close = () => {
     setAt(null);
     chipRef.current?.focus({ preventScroll: true });
@@ -5392,7 +5395,7 @@ function PasteChip({ summary, content }: { summary: string; content: string }) {
     if (at) panelRef.current?.focus({ preventScroll: true });
   }, [at]);
   return (
-    <span data-paste className="inline">
+    <span {...{ [`data-${kind}`]: '' }} className="inline">
       <button
         ref={chipRef}
         type="button"
@@ -5400,7 +5403,7 @@ function PasteChip({ summary, content }: { summary: string; content: string }) {
         aria-expanded={at !== null}
         title={`Show ${label}`}
         onClick={(event) => {
-          // The panel spans the column of the message, so the paste wraps and justifies
+          // The panel spans the column of the message, so text wraps and justifies
           // like the words around it. A narrower panel broke short lines into wide gaps.
           // It opens under the whole line of the chip, so it never cuts the next line in half.
           const chip = event.currentTarget;
@@ -5415,10 +5418,10 @@ function PasteChip({ summary, content }: { summary: string; content: string }) {
         }}
         className="mx-0.5 inline-block cursor-pointer whitespace-nowrap border border-field-edge bg-code px-1 align-baseline font-mono text-meta font-semibold leading-[12px] text-accent-ink transition-colors hover:border-accent-ink aria-expanded:border-accent-ink focus-visible:outline-2 focus-visible:outline-accent"
       >
-        <PasteIcon className="mr-1 inline size-3 align-[-0.2em] text-dialog-hint" />
+        {icon}
         {label}
       </button>
-      <code hidden>{content}</code>
+      {hidden}
       <Popover open={at !== null} onOpenChange={(open) => !open && close()}>
         <PopoverContent
           ref={panelRef}
@@ -5434,37 +5437,125 @@ function PasteChip({ summary, content }: { summary: string; content: string }) {
           }}
           className="outline-none"
         >
-          {/* The chip names the paste, so there is no header. Close sits in the top corner. Only the first
-              line leaves room for it; every other line keeps the full width, so it wraps and justifies like the message. */}
+          {/* The chip names the content, so there is no header. Close sits in the top corner. */}
           <CloseButton
             aria-label={`Close ${label}`}
             size="sm"
             onClick={close}
             className="absolute right-1 top-1 z-10"
           />
-          <div
-            data-paste-body
-            className={`min-h-0 flex-1 overflow-auto overscroll-contain whitespace-pre-wrap break-words px-3 py-2 text-ui [&>:first-child]:pr-7 mouse:text-title text-you-message-foreground ${PROSE}`}
-          >
-            <UserRequestText text={content} openPath={openPath} />
-          </div>
+          {children}
         </PopoverContent>
       </Popover>
     </span>
   );
 }
 
-function UserAttachments({
-  attachments, client, sid, turnId,
+const CHIP_ICON = 'mr-1 inline size-3 align-[-0.2em] text-dialog-hint';
+
+/**
+ * One folded paste, as a chip in the line where it was pasted. The panel shows the text
+ * justified like the message. The hidden `code` keeps the text for `copyWithPastes`,
+ * so copying the message copies the paste, never its label.
+ */
+function PasteChip({ summary, content }: { summary: string; content: string }) {
+  const openPath = useOpenPath();
+  const label = pasteChipLabel(summary);
+  return (
+    <InlineChip
+      kind="paste"
+      label={label}
+      icon={<PasteIcon className={CHIP_ICON} />}
+      hidden={<code hidden>{content}</code>}
+    >
+      {/* Only the first line leaves room for close; every other line keeps the full width. */}
+      <div
+        data-paste-body
+        className={`min-h-0 flex-1 overflow-auto overscroll-contain whitespace-pre-wrap break-words px-3 py-2 text-ui [&>:first-child]:pr-7 mouse:text-title text-you-message-foreground ${PROSE}`}
+      >
+        <UserRequestText text={content} openPath={openPath} />
+      </div>
+    </InlineChip>
+  );
+}
+
+/**
+ * A picture the person sent, as a chip in the line. They already saw it, so the message
+ * names it; the panel shows it, and a press on it opens the full-screen viewer.
+ */
+function ImageChip({
+  label, src, alt, overlayId, cue,
 }: {
-  attachments: TranscriptAttachment[];
-  client?: GatewayClient;
+  label: string;
+  src: string | null;
+  alt: string;
+  overlayId?: string;
+  /** What the panel shows while the bytes are not read yet. */
+  cue?: ReactNode;
+}) {
+  return (
+    <InlineChip kind="image" label={label} icon={<ImageIcon className={CHIP_ICON} />}>
+      <div data-image-body className="flex min-h-0 flex-1 items-center justify-center overflow-auto px-3 pb-3 pt-9">
+        {src ? (
+          <ExpandableImage
+            src={src}
+            overlayId={overlayId}
+            alt={alt}
+            frameClassName="max-w-full"
+            className="max-h-[60vh] max-w-full object-contain"
+          />
+        ) : (
+          cue ?? <p className="text-meta text-dialog-hint">The picture is not stored with this message.</p>
+        )}
+      </div>
+    </InlineChip>
+  );
+}
+
+/** The chip of one stored picture of a user message. */
+function StoredImageChip({
+  summary, attachment, stored, sid, turnId,
+}: {
+  summary: string;
+  attachment?: TranscriptAttachment;
+  stored?: StoredBytes;
   sid?: string;
   turnId?: string;
 }) {
-  const stored = useStoredBytes(attachments, client, sid, turnId);
+  const label = imageChipLabel(summary, attachment);
+  const src = attachment
+    ? stored?.asset(attachment)?.url ?? (hasAttachmentBytes(attachment) ? attachmentSrc(attachment) : null)
+    : null;
+  return (
+    <ImageChip
+      label={label}
+      src={src}
+      alt={attachment?.filename || label}
+      overlayId={attachment?.id && sid && turnId ? `${sid}/${turnId}/${attachment.id}` : undefined}
+      cue={attachment && stored ? <StoredBytesCue attachment={attachment} noun="picture" stored={stored} /> : undefined}
+    />
+  );
+}
+
+/** `Image #1: shot.png` plus the stored size, e.g. `Image #1 · shot.png · 84KB`. */
+function imageChipLabel(summary: string, attachment?: TranscriptAttachment): string {
+  const base = summary.replace(/^\[|\]$/g, '').replace(/: |, /g, ' · ').trim()
+    || attachment?.filename || 'Image';
+  const size = attachment?.size ?? (attachment?.base64 ? Math.floor((attachment.base64.length * 3) / 4) : undefined);
+  return size ? `${base} · ${attachmentBytes(size)}` : base;
+}
+
+function UserAttachments({
+  attachments, stored, sid, turnId,
+}: {
+  attachments: TranscriptAttachment[];
+  stored: StoredBytes;
+  sid?: string;
+  turnId?: string;
+}) {
+  // Pictures are chips in the message line; clips, recordings and files stay below it.
   const media = attachments.filter((att) =>
-    att.media_type.startsWith('audio/') || ((att.base64 || stored.canLoad(att)) && /^(image|video)\//.test(att.media_type)),
+    att.media_type.startsWith('audio/') || ((att.base64 || stored.canLoad(att)) && att.media_type.startsWith('video/')),
   );
   const files = attachments.filter((att) => !/^(image|video|audio)\//.test(att.media_type));
   return (
@@ -5681,7 +5772,10 @@ export const UserMessage = memo(function UserMessage({
   // nothing at all in it keeps its bubble, because that empty paper is all there
   // is of it; a message whose whole content is the file it carries does not,
   // because the attachment below already stands for it.
-  const hasBody = words || userAttachments.length === 0;
+  const hasBody = words || userAttachments.length === 0 || userAttachments.some((att) => att.media_type.startsWith('image/'));
+  // The person already saw the pictures they sent: each one is a chip in the line, never a plate.
+  const stored = useStoredBytes(userAttachments, client, sid, turnId);
+  const pictures = userAttachments.filter((att) => att.media_type.startsWith('image/'));
   // The bubble uses the same prose rule as answers. Its raw text can contain
   // paths and URLs that the renderer cannot scope separately, so `break-words` remains
   // the last-resort overflow guard while hyphenation keeps the rag even.
@@ -5713,10 +5807,10 @@ export const UserMessage = memo(function UserMessage({
         <div
           className={`block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
         >
-          <UserMessageParts parts={parts} />
+          <UserMessageParts parts={parts} pictures={pictures} stored={stored} sid={sid} turnId={turnId} />
         </div>
       ) : null}
-      <UserAttachments attachments={userAttachments} client={client} sid={sid} turnId={turnId} />
+      <UserAttachments attachments={userAttachments} stored={stored} sid={sid} turnId={turnId} />
     </article>
   );
 });

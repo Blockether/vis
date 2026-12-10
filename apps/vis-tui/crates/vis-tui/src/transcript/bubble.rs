@@ -317,7 +317,7 @@ fn user_body(
             })
             .collect()
     } else {
-        user_pastes(bubble, cols, folds).unwrap_or_else(|| {
+        user_chips(bubble, cols, folds).unwrap_or_else(|| {
             prose::rows_with_images(&bubble.text, cols, 0, LayoutKind::User, native)
         })
     };
@@ -327,23 +327,72 @@ fn user_body(
     rows.extend(body);
 }
 
-/// Render top-level paste fences as disclosures, keeping other Markdown intact.
-fn user_pastes(bubble: &Bubble, cols: usize, folds: &Disclosure) -> Option<Vec<Row>> {
-    if !bubble.text.contains("vis-paste") {
+/// A paste or picture that the person sent, shown as one chip in their words.
+struct Chip {
+    label: String,
+    target: Option<Target>,
+    /// The pasted text and its fold key; a picture has none.
+    paste: Option<(String, String)>,
+}
+
+/// The chip of one top-level `vis-paste` or `vis-image` fence.
+fn chip(kind: &str, body: &str, key: String) -> Option<Chip> {
+    let (summary, rest) = body.split_once('\n').unwrap_or((body, ""));
+    let name = summary.trim().trim_start_matches('[').trim_end_matches(']');
+    let name = name.replace(": ", " · ").replace(", ", " · ");
+    if kind == "vis-paste" {
+        let payload = rest.strip_suffix('\n').unwrap_or(rest);
+        return Some(Chip {
+            label: name,
+            target: Some(Target::Toggle(key.clone())),
+            paste: Some((payload.to_owned(), key)),
+        });
+    }
+    let mut lines = rest.lines().map(str::trim);
+    let path = lines.next().unwrap_or("");
+    let dims = lines.nth(1).filter(|dims| {
+        dims.split_once('x')
+            .is_some_and(|(w, h)| w.parse::<u32>().is_ok() && h.parse::<u32>().is_ok())
+    });
+    let label = match dims {
+        Some(dims) if !name.ends_with(dims) => format!("{name} · {dims}"),
+        _ => name,
+    };
+    Some(Chip {
+        label,
+        target: (!path.is_empty()).then(|| Target::Path(path.to_owned())),
+        paste: None,
+    })
+}
+
+/// User request: a paste or a picture that the person sent stays a chip in the line of
+/// their words. The person already saw it; a paste opens below the line, a picture opens
+/// in the viewer.
+fn user_chips(bubble: &Bubble, cols: usize, folds: &Disclosure) -> Option<Vec<Row>> {
+    if !bubble.text.contains("````vis-paste") && !bubble.text.contains("````vis-image") {
         return None;
     }
-    let room = cols.saturating_sub(4).max(1);
-    let prose = |text| prose::rows(text, cols, 0, LayoutKind::User);
-    let mut rows = Vec::new();
+    let mut text = String::new();
+    let mut chips = Vec::new();
+    let join = |text: &mut String, part: &str| {
+        let part = part.trim_matches(|c: char| c == '\n' || c == '\r' || c == ' ');
+        if part.is_empty() {
+            return;
+        }
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(part);
+    };
     let mut events = Parser::new(&bubble.text).into_offset_iter();
-    let mut start = 0;
-    let mut depth = 0;
-    let mut count = 0;
-    let gap = || Row::band(cols, vis_tui_text::ANSWER);
+    let (mut start, mut depth, mut pastes) = (0, 0, 0);
     while let Some((event, range)) = events.next() {
-        match event {
+        let kind = match event {
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info)))
-                if depth == 0 && info.as_ref() == "vis-paste" => {}
+                if depth == 0 && matches!(info.as_ref(), "vis-paste" | "vis-image") =>
+            {
+                info.into_string()
+            }
             Event::Start(_) => {
                 depth += 1;
                 continue;
@@ -353,61 +402,100 @@ fn user_pastes(bubble: &Bubble, cols: usize, folds: &Disclosure) -> Option<Vec<R
                 continue;
             }
             _ => continue,
-        }
-        let plain = prose(&bubble.text[start..range.start]);
-        if !plain.is_empty() {
-            if !rows.is_empty() {
-                rows.push(gap());
-            }
-            rows.extend(plain);
-            rows.push(gap());
-        }
-        let mut block = String::new();
+        };
+        let mut body = String::new();
+        let mut end = range.end;
         for (event, range) in events.by_ref() {
             if event == Event::End(TagEnd::CodeBlock) {
-                start = range.end;
+                end = range.end;
                 break;
             }
-            if let Event::Text(text) = event {
-                block.push_str(&text);
+            if let Event::Text(part) = event {
+                body.push_str(&part);
             }
         }
-        count += 1;
-        let (summary, payload) = block.split_once('\n').unwrap_or((&block, ""));
-        let key = format!("{}:paste:{count}", bubble.id);
-        let open = folds.open(&key, false);
-        let chevron = if open { "▾" } else { "▸" };
-        let style = Style::new("md-summary-fg", "md-summary-bg");
-        for line in word_wrap(&format!("{chevron} {}", summary.trim()), room) {
-            let mut row = Row::band(cols, style);
-            row.push(0, line, bold(style));
-            row.hit(0, room, Target::Toggle(key.clone()));
-            rows.push(row);
+        if kind == "vis-paste" {
+            pastes += 1;
         }
-        if open {
-            let copy: std::sync::Arc<str> = payload.into();
-            let code = |line: &str| {
-                let mut row = prose::code_line(cols, line, 4);
-                row.fill = Some((1, cols.saturating_sub(1), CODE));
-                row.hit(1, room, Target::Copy(copy.clone()));
-                row
-            };
-            rows.extend([gap(), code("")]);
-            for line in prose::code_rows(payload, "text", room.saturating_sub(2)) {
-                rows.push(code(&line));
-            }
-            rows.extend([code(""), gap()]);
-        }
+        let Some(chip) = chip(&kind, &body, format!("{}:paste:{pastes}", bubble.id)) else {
+            continue;
+        };
+        join(&mut text, &bubble.text[start..range.start]);
+        // No-break spaces keep the chip on one line.
+        join(
+            &mut text,
+            &format!("\u{a0}{}\u{a0}", chip.label.replace(' ', "\u{a0}")),
+        );
+        chips.push(chip);
+        start = end;
     }
-    if count == 0 {
+    if chips.is_empty() {
         return None;
     }
-    let tail = prose(&bubble.text[start..]);
-    if !tail.is_empty() {
-        rows.push(gap());
-        rows.extend(tail);
+    join(&mut text, &bubble.text[start..]);
+    let style = Style::new("md-summary-fg", "md-summary-bg");
+    let room = cols.saturating_sub(4).max(1);
+    let mut rows = Vec::new();
+    let mut chips = chips.into_iter().peekable();
+    for mut row in prose::rows(&text, cols, 0, LayoutKind::User) {
+        let mut opened = Vec::new();
+        let mut from = 0;
+        while let Some(chip) = chips.peek() {
+            // The line can drop the padding at its edges, so find the label itself.
+            let core = chip.label.replace(' ', "\u{a0}");
+            let line = row.text();
+            let Some(at) = line
+                .get(from..)
+                .and_then(|rest| rest.find(&core))
+                .map(|at| from + at)
+            else {
+                break;
+            };
+            let chip = chips.next().expect("peeked chip");
+            let lead = line[..at].ends_with('\u{a0}');
+            let trail = line[at + core.len()..].starts_with('\u{a0}');
+            let col = width(&line[..at]) - usize::from(lead);
+            let shown = format!(
+                "{}{core}{}",
+                if lead { "\u{a0}" } else { "" },
+                if trail { "\u{a0}" } else { "" }
+            );
+            // Paint the chip with plain spaces; the no-break spaces only kept it on one line.
+            let end = row.push(col, shown.replace('\u{a0}', " "), bold(style));
+            if let Some(target) = chip.target {
+                row.hit(col, end - col, target);
+            }
+            if let Some((payload, key)) = chip.paste
+                && folds.open(&key, false)
+            {
+                opened.push(payload);
+            }
+            from = at + core.len() + if trail { '\u{a0}'.len_utf8() } else { 0 };
+        }
+        rows.push(row);
+        for payload in opened {
+            rows.extend(paste_rows(&payload, cols, room));
+        }
     }
     Some(rows)
+}
+
+/// The text of an open paste, below the line of its chip. A click copies it.
+fn paste_rows(payload: &str, cols: usize, room: usize) -> Vec<Row> {
+    let gap = || Row::band(cols, vis_tui_text::ANSWER);
+    let copy: std::sync::Arc<str> = payload.into();
+    let code = |line: &str| {
+        let mut row = prose::code_line(cols, line, 4);
+        row.fill = Some((1, cols.saturating_sub(1), CODE));
+        row.hit(1, room, Target::Copy(copy.clone()));
+        row
+    };
+    let mut rows = vec![gap(), code("")];
+    for line in prose::code_rows(payload, "text", room.saturating_sub(2)) {
+        rows.push(code(&line));
+    }
+    rows.extend([code(""), gap()]);
+    rows
 }
 
 fn error_card(rows: &mut Vec<Row>, markdown: &str, cols: usize, pad_fg: &'static str) {

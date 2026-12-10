@@ -465,27 +465,14 @@ describe('user bubble pictures', () => {
       </UserMessage>,
     );
 
-  // Regression, user report with a screenshot: a wide picture the human sent stood
-  // under a band of empty mat in its 4:3 plate. Its bytes are inline, so the plate
-  // takes the picture's own ratio from the header before anything decodes.
-  it("gives a wide picture's plate the picture's own ratio", () => {
-    const wide = renderToStaticMarkup(
-      <UserMessage
-        attachments={[
-          {
-            filename: 'wide.png',
-            media_type: 'image/png',
-            // A PNG header: the signature and an IHDR chunk for 851×332.
-            base64: 'iVBORw0KGgoAAAANSUhEUgAAA1MAAAFMCAYAAAAup+b7',
-            size: 33,
-          },
-        ]}
-      >
-        {'look at this'}
-      </UserMessage>,
-    );
-    expect(wide).toContain('aspect-ratio:851 / 332');
-    expect(html()).not.toContain('aspect-ratio');
+  // User request: the human already saw the picture they sent. It is a chip in the
+  // line, like a paste, so the bubble reserves no picture box at all.
+  it('shows a sent picture as a chip in the line, not a plate', () => {
+    const markup = html();
+    expect(markup).toContain('data-image');
+    expect(markup).toContain('shot.png');
+    expect(markup).not.toContain('<img');
+    expect(markup).not.toContain('aspect-ratio');
   });
 });
 

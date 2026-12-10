@@ -131,7 +131,10 @@ describe('the subagent rows of an HTML export', () => {
   // A request image was inline base64 in the document, so a page with many of them parsed megabytes
   // before it drew anything. Its bytes are now in a chunk element.
   it('draw a request image from its chunk', async () => {
+    const user = userEvent.setup();
     renderExport(EXPORT);
+    // A picture the person sent is a chip in the line; it opens the picture in a panel.
+    await user.click(await screen.findByRole('button', { name: /shot\.png/ }));
     const image = await screen.findByRole('img', { name: 'shot.png' });
     expect(image.getAttribute('src')).toContain(exportFixture.chunks['vis-chunk-4']);
   });
