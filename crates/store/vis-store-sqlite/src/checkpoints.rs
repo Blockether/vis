@@ -96,7 +96,33 @@ pub(super) fn commit(
         return Ok(false);
     }
     insert(db, row)?;
+    prune(db, &key.session)?;
     Ok(true)
+}
+
+/// The peer ledger has no history references. Worker rollback uses separate files.
+fn prune(db: &Connection, session: &str) -> Result<()> {
+    db.execute(
+        "DELETE FROM runtime_checkpoint WHERE session_id=?1 AND sequence < (
+            SELECT max(sequence) FROM runtime_checkpoint WHERE session_id=?1)",
+        [session],
+    )?;
+    Ok(())
+}
+
+pub(super) fn reap(db: &Connection, session: &str) -> Result<Option<String>> {
+    // The host holds the session lock. Fence any leftover publication before it sweeps files.
+    db.execute(
+        "DELETE FROM runtime_checkpoint_writer WHERE session_id=?1",
+        [session],
+    )?;
+    prune(db, session)?;
+    one(
+        db,
+        "SELECT artifact FROM runtime_checkpoint WHERE session_id=?1",
+        [session],
+        |row| row.get(0),
+    )
 }
 
 fn insert(db: &Connection, row: &RuntimeCheckpoint) -> Result<()> {

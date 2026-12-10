@@ -1271,33 +1271,17 @@ impl LazyWorker {
             }
             let mut result = worker.run(call).await;
             #[cfg(any(target_os = "macos", target_os = "linux"))]
-            #[expect(
-                clippy::excessive_nesting,
-                reason = "the active slot must settle or close before another block starts"
-            )]
-            {
-                let reusable = self.lease.current()
-                    && !result.fatal
-                    && !worker.is_stopped()
-                    && worker.worker().is_active();
-                if let Some(peer) = worker.peer.as_mut()
-                    && let Err(error) = peer.settle(self, reusable).await
-                {
-                    glog!(session = self.facts.session.id; "Cannot save the session peer state: {error}");
-                    *slot = None;
-                    self.live.replace(None);
-                    return Ok(failed("Cannot save the session runtime state.".into()));
-                }
-            }
+            let checkpoint_failed = self.checkpoint_failed(worker, &mut result).await;
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            let checkpoint_failed = false;
             if let Some(payload) = &mut hook {
                 hook_result(payload, &result);
             }
             result.fold_count = self.fold_count.replace(0);
             self.extensions.clear_activity();
             drop(owner);
-            if !result.fatal && worker.is_stopped() {
-                // The block passed its deadline and its worker is gone. Keep the
-                // result for the model; the next block starts from the saved state.
+            if checkpoint_failed || !result.fatal && worker.is_stopped() {
+                // The worker is no longer safe to reuse, but the block already settled.
                 *slot = None;
                 self.live.replace(None);
                 if let Some(payload) = &hook {
@@ -1459,6 +1443,35 @@ fn extend_temp_roots(write: &mut Vec<PathBuf>, tmpdir: Option<std::ffi::OsString
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const CHECKPOINT_WARNING: &str = "The runtime checkpoint did not advance. The next block starts from the last saved state, if any.";
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn checkpoint_failure(result: &mut ToolResult) {
+    let text = result.replay_text();
+    let separator = if text.is_empty() { "" } else { "\n\n" };
+    result.model_text = Some(format!("{text}{separator}Warning: {CHECKPOINT_WARNING}"));
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+#[test]
+fn checkpoint_failure_keeps_the_settled_block_result() {
+    let mut result = ToolResult {
+        stdout: Some("printed before capture".into()),
+        error: Some("block error".into()),
+        attachments: vec![json!({"id": "attachment"})],
+        ..ToolResult::default()
+    };
+    let original = result.clone();
+    checkpoint_failure(&mut result);
+    let report = result.replay_text();
+    assert!(report.contains("checkpoint did not advance"));
+    assert!(report.contains("block error"));
+    assert!(report.contains("printed before capture"));
+    result.model_text = original.model_text.clone();
+    assert_eq!(result, original);
+}
+
 fn failed(error: String) -> ToolResult {
     ToolResult {
         error: Some(error),
@@ -1544,6 +1557,56 @@ fn removed_program_folder(exe: &Path) -> Option<&Path> {
 }
 
 impl LazyWorker {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    async fn checkpoint_failed(
+        &self,
+        worker: &mut retained::Worker,
+        result: &mut ToolResult,
+    ) -> bool {
+        let reusable = self.lease.current()
+            && !result.fatal
+            && !worker.is_stopped()
+            && worker.worker().is_active();
+        if let Some(peer) = worker.peer.as_mut()
+            && let Err(error) = peer.settle(self, reusable).await
+        {
+            glog!(session = self.facts.session.id; "Cannot save the session peer state: {error}");
+            checkpoint_failure(result);
+            self.warn_checkpoint_failure().await;
+            return true;
+        }
+        false
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    async fn warn_checkpoint_failure(&self) {
+        let Some(gw) = self.gateway.upgrade() else {
+            return;
+        };
+        let sid = &self.facts.session.id;
+        let fields = vis_events::Fields::from_iter([
+            ("text".into(), json!(CHECKPOINT_WARNING)),
+            ("level".into(), json!("warn")),
+            ("scope".into(), json!("session")),
+            ("notice_id".into(), json!("runtime-checkpoint")),
+        ]);
+        if let Some(fields) = gw.events().hold_notice(sid, fields)
+            && let Err(error) = gw
+                .services()
+                .events
+                .publish_view(
+                    Some(sid),
+                    vis_events::Kind::Notification,
+                    gw.ports().clock.wall_ms(),
+                    fields,
+                    false,
+                )
+                .await
+        {
+            glog!(session = sid; "Cannot publish the session checkpoint warning: {error:?}");
+        }
+    }
+
     fn state_format(&self) -> Option<StateFormat> {
         let descriptor = self.package.descriptor();
         let package::State::Stored {

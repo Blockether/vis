@@ -41,8 +41,8 @@
   },
   "vis-gateway": {
     "files": 176,
-    "loc": 57237,
-    "branches": 10769
+    "loc": 57368,
+    "branches": 10811
   },
   "vis-guest": {
     "files": 55,
@@ -86,13 +86,13 @@
   },
   "vis-store": {
     "files": 23,
-    "loc": 2209,
+    "loc": 2210,
     "branches": 105
   },
   "vis-store-sqlite": {
     "files": 27,
-    "loc": 6303,
-    "branches": 1670
+    "loc": 6328,
+    "branches": 1674
   },
   "vis-testkit": {
     "files": 1,

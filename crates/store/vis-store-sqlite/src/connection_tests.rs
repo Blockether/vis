@@ -17,6 +17,66 @@ impl Drop for Temp {
 }
 
 #[test]
+fn checkpoint_rows_stay_bounded_across_captures() {
+    let store = SqliteStore::memory().unwrap();
+    let key = vis_store::CheckpointIdentity {
+        owner: "local".into(),
+        runtime: "toy".into(),
+        session: store
+            .session_create(&vis_store::NewSession {
+                root: "/work".into(),
+                runtime_artifact_digest: Some("peer".into()),
+                runtime_id: Some("toy".into()),
+                ..Default::default()
+            })
+            .unwrap(),
+    };
+    let mut row = vis_store::RuntimeCheckpoint {
+        identity: key.clone(),
+        turn: String::new(),
+        generation: String::new(),
+        pin: "peer".into(),
+        codec: vis_store::CheckpointCodec {
+            id: "toy-data".into(),
+            version: 1,
+        },
+        bytes: 42,
+        sha256: "a".repeat(64),
+        artifact: String::new(),
+        provenance: vis_store::CheckpointProvenance::LocalCapture,
+    };
+    let mut head = None;
+    for generation in 0..2 {
+        row.generation = generation.to_string();
+        assert!(
+            store
+                .session_claim_checkpoint(&key, &row.generation, Some("peer"))
+                .unwrap()
+                .is_some()
+        );
+        for capture in 0..10 {
+            row.artifact = format!("{generation}-{capture}");
+            assert!(
+                store
+                    .session_commit_checkpoint(Some("peer"), head.as_deref(), &row)
+                    .unwrap()
+            );
+            head = Some(row.artifact.clone());
+        }
+    }
+    let count = store
+        .read(|db| {
+            Ok(
+                db.query_row("SELECT count(*) FROM runtime_checkpoint", [], |r| {
+                    r.get::<_, u64>(0)
+                })?,
+            )
+        })
+        .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[test]
 fn creates_store_without_changing_old_file() {
     let temp = Temp::new();
     let old = temp.0.join("vis.db");

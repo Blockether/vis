@@ -58,6 +58,8 @@ pub trait SessionStore {
         expected_artifact: Option<&str>,
         row: &RuntimeCheckpoint,
     ) -> Result<bool>;
+    /// Under the session checkpoint lock, fence stale writers and return the retained artifact.
+    fn session_reap_checkpoints(&self, session: &str) -> Result<Option<String>>;
     fn session_set_model_pref(
         &self,
         id: &str,

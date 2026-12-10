@@ -3,6 +3,8 @@
 mod history;
 #[cfg(unix)]
 pub(super) mod ledger;
+#[cfg(unix)]
+pub(crate) use ledger::reap_startup;
 pub(super) mod legacy;
 
 pub(crate) use history::{ForkState, fork_state};
@@ -71,24 +73,29 @@ pub(super) async fn lock(home: &Path, id: &str) -> io::Result<File> {
     let path = target(home, id)?.with_extension("migration.lock");
     let source = home.join("sandbox").join(id);
     crate::host::spawn_blocking(move || {
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)?;
-        let info = file.metadata()?;
-        if !info.is_file() || info.permissions().mode() & 0o077 != 0 {
-            return Err(io::Error::other("Use a private checkpoint migration lock."));
-        }
+        let file = open_lock(&path)?;
         file.lock()?;
         reject_unimported_state(&source)?;
         Ok(file)
     })
     .await
     .map_err(io::Error::other)?
+}
+
+fn open_lock(path: &Path) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let info = file.metadata()?;
+    if !info.is_file() || info.permissions().mode() & 0o077 != 0 {
+        return Err(io::Error::other("Use a private checkpoint migration lock."));
+    }
+    Ok(file)
 }
 
 fn has_unimported_state(source: &Path) -> io::Result<bool> {

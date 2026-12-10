@@ -1,6 +1,6 @@
 //! Durable session peer state. No file or database key comes from the peer.
 
-use super::{STATE_BYTES, Sealing, flush, hash, lock, target, temp};
+use super::{STATE_BYTES, Sealing, flush, hash, lock, open_lock, target, temp};
 use crate::{host::spawn_blocking, server::NativeRandom, store::NativeStore};
 use std::{
     fs::{self, File, OpenOptions},
@@ -239,8 +239,18 @@ impl Generation {
             return Err(io::Error::other("Checkpoint publication lost ownership."));
         }
         self.pin = Some(row.pin.clone());
-        self.current = Some(row);
+        let old = self.current.replace(row);
         self.phase = Phase::Ready;
+        if let Some(old) = old {
+            let dir = self.dir.clone();
+            let cleanup = spawn_blocking(move || discard(&artifact_path(&dir, &old.artifact)?))
+                .await
+                .map_err(io::Error::other)
+                .and_then(std::convert::identity);
+            if let Err(error) = cleanup {
+                glog!(session = self.identity.session; "Cannot remove the old session checkpoint: {error}");
+            }
+        }
         Ok(())
     }
 
@@ -281,15 +291,86 @@ fn artifact_dir(home: &Path, session: &str) -> io::Result<PathBuf> {
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
         result => result?,
     }
-    let info = fs::symlink_metadata(&dir)?;
-    if !info.is_dir() || info.permissions().mode() & 0o077 != 0 {
-        return Err(io::Error::other("Use a private checkpoint directory."));
-    }
+    check_private_dir(&dir)?;
     // A committed row must survive a crash even when the directory was just made.
     for parent in dir.ancestors().skip(1).take(2) {
         flush(&File::open(parent)?)?;
     }
     Ok(dir)
+}
+
+fn check_private_dir(dir: &Path) -> io::Result<()> {
+    let info = fs::symlink_metadata(dir)?;
+    if !info.is_dir() || info.permissions().mode() & 0o077 != 0 {
+        return Err(io::Error::other("Use a private checkpoint directory."));
+    }
+    Ok(())
+}
+
+/// Reap peer files left by a crash. Never wait for a live session's lock.
+pub(crate) fn reap_startup(home: &Path, store: &dyn vis_store::Store) -> io::Result<()> {
+    let base = home.join("runtime-state");
+    match check_private_dir(&base) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        result => result?,
+    }
+    for entry in fs::read_dir(base)? {
+        let path = entry?.path();
+        if let Some(session) = peer_directory_session(&path)
+            && let Err(error) = reap_session(&path, session, store)
+        {
+            glog!(session = session; "Cannot clean orphaned session checkpoints: {error}");
+        }
+    }
+    Ok(())
+}
+
+fn peer_directory_session(dir: &Path) -> Option<&str> {
+    let session = dir.file_stem()?.to_str()?;
+    (dir.extension()? == "peer" && is_uuid(session)).then_some(session)
+}
+
+fn reap_session(dir: &Path, session: &str, store: &dyn vis_store::Store) -> io::Result<()> {
+    check_private_dir(dir)?;
+    let lock = open_lock(&dir.with_extension("migration.lock"))?;
+    match lock.try_lock() {
+        Ok(()) => (),
+        Err(fs::TryLockError::WouldBlock) => return Ok(()),
+        Err(fs::TryLockError::Error(error)) => return Err(error),
+    }
+    // This home may also have checkpoints belonging to another store.
+    if store
+        .session_get(session)
+        .map_err(io::Error::other)?
+        .is_none()
+    {
+        return Ok(());
+    }
+    let keep = store
+        .session_reap_checkpoints(session)
+        .map_err(io::Error::other)?;
+    sweep(dir, keep.as_deref())
+}
+
+fn sweep(dir: &Path, keep: Option<&str>) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if let Some(name) = name.to_str()
+            && Some(name) != keep
+            && is_uuid(name.strip_prefix(".state-").unwrap_or(name))
+        {
+            discard(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+fn discard(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
 }
 
 fn artifact_path(dir: &Path, artifact: &str) -> io::Result<PathBuf> {

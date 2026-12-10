@@ -263,9 +263,9 @@ session filters without changing gateway policy.
 | Linux and WSL2 | Embedded bubblewrap via `libvisjail.so` |
 | WSL1 and other systems | Use a supported host for kernel confinement. |
 
-The Python runtime bundles the library next to `libvispython`. Vis applies it before child startup
-without a system package, helper executable, or `PATH` entry. With the jail on, Vis refuses to start
-a child if enforcement fails or its session policy is unknown.
+Vis ships the library with the gateway. The gateway checks the library and applies the jail before
+starting a child. It needs no system package, helper executable, or `PATH` entry. With the jail on,
+Vis refuses to start a child if enforcement fails or its session policy is unknown.
 
 On Linux, filtered proxy policy uses a private network namespace without routes. A proxy failure
 cuts network access.

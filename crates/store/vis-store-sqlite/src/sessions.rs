@@ -426,6 +426,10 @@ impl SessionStore for SqliteStore {
         self.write(|db| crate::checkpoints::commit(db, pin, artifact, row))
     }
 
+    fn session_reap_checkpoints(&self, session: &str) -> vis_store::Result<Option<String>> {
+        self.write(|db| crate::checkpoints::reap(db, session))
+    }
+
     fn session_set_model_pref(
         &self,
         id: &str,

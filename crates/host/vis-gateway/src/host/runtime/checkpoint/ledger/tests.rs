@@ -97,9 +97,21 @@ async fn generation_captures_only_settled_state_and_restore_is_one_shot() {
     generation.settled(true).unwrap();
     assert!(generation.before_eval().is_err());
     generation
-        .capture(&store, turn, capture_bytes)
+        .capture(&store, turn.clone(), capture_bytes)
         .await
         .unwrap();
+    generation.before_eval().unwrap();
+    generation.settled(true).unwrap();
+    assert!(
+        generation
+            .capture(&store, turn, |sink| {
+                sink.write_all(b"unsaved progress")?;
+                Err(io::Error::other("capture failed after writing"))
+            })
+            .await
+            .is_err()
+    );
+    assert!(generation.before_eval().is_err());
     drop(generation);
     let mut fresh = Generation::claim(&store, &home.0, key, pin, approved("peer"))
         .await
@@ -125,6 +137,38 @@ async fn generation_captures_only_settled_state_and_restore_is_one_shot() {
     fresh.settled(false).unwrap();
     assert!(fresh.before_eval().is_err());
     drop(fresh);
+    drop(store);
+    worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn checkpoint_artifacts_stay_bounded_across_captures() {
+    let home = test_root();
+    let (key, turn) = session(&SqliteStore::open(&home.0).unwrap());
+    let (store, opened, worker) =
+        NativeStore::start(home.0.to_string_lossy().into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    for _ in 0..2 {
+        let mut generation = Generation::claim(
+            &store,
+            &home.0,
+            key.clone(),
+            Some("peer".into()),
+            approved("peer"),
+        )
+        .await
+        .unwrap();
+        generation.restore(false, |_, _| Ok(())).await.unwrap();
+        for _ in 0..10 {
+            generation.before_eval().unwrap();
+            generation.settled(true).unwrap();
+            generation
+                .capture(&store, turn.clone(), capture_bytes)
+                .await
+                .unwrap();
+        }
+        assert_eq!(fs::read_dir(&generation.dir).unwrap().count(), 1);
+    }
     drop(store);
     worker.join().unwrap();
 }
@@ -262,8 +306,26 @@ fn crash_after_artifact_before_checkpoint_row() {
     }
     child.kill().unwrap();
     assert!(!child.wait().unwrap().success());
-    let orphan = fs::read_to_string(ready).unwrap();
-    assert!(dir.join(orphan).is_file());
+    let orphan = dir.join(fs::read_to_string(ready).unwrap());
+    assert!(orphan.is_file());
+    // Leave a stage as if the gateway crashed before sealing it.
+    let partial = dir.join(format!(".state-{}", id().unwrap()));
+    fs::write(&partial, b"unfinished").unwrap();
+    let db = SqliteStore::open(&home.0).unwrap();
+    let active = open_lock(&dir.with_extension("migration.lock")).unwrap();
+    active.lock().unwrap();
+    reap_startup(&home.0, &db).unwrap();
+    assert!(orphan.is_file(), "startup must skip an active writer");
+    drop(active);
+    drop(db);
+    let (store, opened, worker) =
+        NativeStore::start(home.0.to_string_lossy().into(), home.0.clone()).unwrap();
+    opened.blocking_recv().unwrap().unwrap();
+    assert!(!orphan.exists());
+    assert!(!partial.exists());
+    assert!(dir.join(&row.artifact).is_file());
+    drop(store);
+    worker.join().unwrap();
     let db = SqliteStore::open(&home.0).unwrap();
     assert_eq!(
         db.session_get(&key.session)

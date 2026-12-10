@@ -203,6 +203,8 @@ impl NativeStore {
         let worker = thread::Builder::new()
             .name("vis-store".into())
             .spawn(move || {
+                #[cfg(unix)]
+                let persistent = !matches!(backend, backend::Backend::SqliteMemory);
                 let mut worker = match backend.open() {
                     Ok(db) => Worker {
                         db,
@@ -225,6 +227,15 @@ impl NativeStore {
                         return;
                     }
                 };
+                #[cfg(unix)]
+                if persistent
+                    && let Err(error) = crate::host::runtime::checkpoint::reap_startup(
+                        &worker.home,
+                        worker.db.as_ref(),
+                    )
+                {
+                    glog!("Cannot clean orphaned session checkpoints: {error}");
+                }
                 if opened.send(Ok(())).is_err() {
                     return;
                 }
