@@ -44,6 +44,21 @@
     "loc": 609,
     "branches": 160
   },
+  "vis-extension": {
+    "files": 12,
+    "loc": 1704,
+    "branches": 209
+  },
+  "vis-extension-macros": {
+    "files": 1,
+    "loc": 171,
+    "branches": 28
+  },
+  "vis-extension-test": {
+    "files": 1,
+    "loc": 137,
+    "branches": 29
+  },
   "vis-gateway": {
     "files": 168,
     "loc": 54691,

@@ -1,0 +1,218 @@
+//! Build a dedicated Vis extension worker. The host owns admission and policy.
+
+mod error;
+pub mod frame;
+mod macros;
+#[cfg(feature = "manifest")]
+pub mod manifest;
+mod peer;
+pub mod services;
+mod wire;
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    future::Future,
+    pin::Pin,
+    rc::Rc,
+};
+
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+
+pub use error::{Error, Fault, Result};
+pub use peer::{CallContext, serve, serve_on};
+#[cfg(feature = "manifest")]
+#[doc(hidden)]
+pub use schemars;
+#[cfg(feature = "macros")]
+pub use vis_extension_macros::{ExtensionArgs, tool};
+
+#[doc(hidden)]
+pub type Json = Value;
+#[doc(hidden)]
+pub type HandlerFuture<'a> = Pin<Box<dyn Future<Output = Result<Value>> + 'a>>;
+type Handler = Rc<dyn for<'a> Fn(&'a CallContext, Value) -> HandlerFuture<'a>>;
+
+/// Implemented by `#[tool]`. Call arguments are the host's canonical JSON object.
+pub trait Tool {
+    fn id(&self) -> &'static str;
+    fn namespace(&self) -> Option<&'static str> {
+        None
+    }
+    fn call<'a>(&'a self, context: &'a CallContext, arguments: Value) -> HandlerFuture<'a>;
+    #[cfg(feature = "manifest")]
+    fn declaration(&self) -> Result<Value>;
+}
+
+/// A dedicated worker with flat and grouped tools and an optional prompt callback.
+#[derive(Default)]
+pub struct Extension {
+    tools: BTreeMap<String, Rc<dyn Tool>>,
+    prompt: Option<String>,
+    prompt_callback: Option<Handler>,
+    duplicates: BTreeSet<String>,
+}
+
+impl fmt::Debug for Extension {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("Extension")
+            .field("tools", &self.tools.keys())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Extension {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[must_use]
+    pub fn tool(mut self, tool: impl Tool + 'static) -> Self {
+        let id = target(tool.namespace(), tool.id());
+        if self.tools.insert(id.clone(), Rc::new(tool)).is_some() {
+            self.duplicates.insert(id);
+        }
+        self
+    }
+
+    /// Adds static text to the implementation prompt, alongside any callback.
+    #[must_use]
+    pub fn prompt(mut self, text: impl Into<String>) -> Self {
+        self.prompt = Some(text.into());
+        self
+    }
+
+    /// Registers the canonical `prompt` callback. Use `Box::pin(async move { ... })`.
+    #[must_use]
+    pub fn prompt_callback<F>(mut self, handler: F) -> Self
+    where
+        F: for<'a> Fn(
+                &'a CallContext,
+                PromptFacts,
+            ) -> Pin<Box<dyn Future<Output = Result<String>> + 'a>>
+            + 'static,
+    {
+        let handler = Rc::new(handler);
+        self.prompt_callback = Some(Rc::new(move |context, arguments| {
+            let facts = decode_args(arguments);
+            let handler = handler.clone();
+            Box::pin(async move { prompt_value(handler(context, facts?).await?) })
+        }));
+        self
+    }
+
+    fn validate(&self) -> Result<()> {
+        if !self.duplicates.is_empty()
+            || self.tools.len() > 256
+            || self.tools.values().any(|tool| {
+                !identifier(tool.id()) || tool.namespace().is_some_and(|group| !identifier(group))
+            })
+            || self
+                .tools
+                .values()
+                .filter_map(|tool| tool.namespace())
+                .collect::<BTreeSet<_>>()
+                .len()
+                > 64
+        {
+            return Err(Error::Declaration(
+                "Expected at most 256 distinct tool identifiers.".into(),
+            ));
+        }
+        if self.prompt_callback.is_some() && self.tools.contains_key("prompt") {
+            return Err(Error::Declaration(
+                "A prompt callback and a tool cannot share the same ID.".into(),
+            ));
+        }
+        if self.prompt.as_ref().is_some_and(|text| text.len() > 16_384) {
+            return Err(Error::Declaration(
+                "The static prompt exceeds 16 KiB.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn bind(&self, declaration: &serde_json::Map<String, Value>) -> Result<Value> {
+        let mut declared: Vec<_> =
+            declaration_rows(declaration.get("tools").unwrap_or(&Value::Null), None).collect();
+        for group in declaration
+            .get("groups")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let namespace = group["namespace"]
+                .as_str()
+                .ok_or_else(|| Error::Declaration("Expected a tool namespace.".into()))?;
+            declared.extend(declaration_rows(&group["methods"], Some(namespace)));
+        }
+        declared.sort_unstable();
+        if !self.tools.keys().eq(&declared) {
+            return Err(Error::fault(
+                "missing-tool",
+                "The declared and registered tool sets differ.",
+                None,
+            ));
+        }
+        let mut bound: Vec<_> = self.tools.keys().map(String::as_str).collect();
+        if self.prompt_callback.is_some() {
+            bound.push("prompt");
+        }
+        Ok(self.prompt.as_ref().map_or_else(
+            || json!({"bound": bound}),
+            |prompt| json!({"bound": bound, "prompt": prompt}),
+        ))
+    }
+}
+
+fn declaration_rows<'a>(
+    rows: &'a Value,
+    namespace: Option<&'a str>,
+) -> impl Iterator<Item = String> + 'a {
+    rows.as_array()
+        .into_iter()
+        .flatten()
+        .map(move |row| target(namespace, row["id"].as_str().unwrap_or_default()))
+}
+
+fn target(namespace: Option<&str>, id: &str) -> String {
+    namespace.map_or_else(|| id.into(), |name| format!("{name}.{id}"))
+}
+
+fn prompt_value(prompt: String) -> Result<Value> {
+    if prompt.len() > 16_384 {
+        return Err(Error::InvalidResult);
+    }
+    Ok(Value::String(prompt))
+}
+
+fn identifier(id: &str) -> bool {
+    let mut bytes = id.bytes();
+    id.len() <= 128
+        && bytes
+            .next()
+            .is_some_and(|ch| ch.is_ascii_alphabetic() || ch == b'_')
+        && bytes.all(|ch| ch.is_ascii_alphanumeric() || ch == b'_')
+}
+
+/// Context provided by the host for the dynamic prompt.
+#[derive(Debug, serde::Deserialize)]
+#[non_exhaustive]
+pub struct PromptFacts {
+    pub cwd: String,
+    pub session_root: String,
+    pub project_root: String,
+    pub session_id: String,
+    pub channel: String,
+}
+
+#[doc(hidden)]
+pub fn decode_args<A: DeserializeOwned>(arguments: Value) -> Result<A> {
+    serde_json::from_value(arguments).map_err(|_| Error::BadArguments)
+}
+
+#[doc(hidden)]
+pub fn encode_result<T: Serialize>(value: T) -> Result<Value> {
+    serde_json::to_value(value).map_err(|_| Error::InvalidResult)
+}

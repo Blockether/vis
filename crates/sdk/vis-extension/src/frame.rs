@@ -1,0 +1,123 @@
+//! The inherited-pipe codec. Extension RPC currently defines only control operations.
+
+use std::io;
+
+use serde_json::Value;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+
+mod stream;
+pub use stream::{ChunkStream, chunks};
+
+pub const CONTROL_BYTES: usize = 20 * 1024 * 1024;
+pub const CHUNK_BYTES: usize = 64 * 1024;
+
+#[derive(Debug, PartialEq)]
+pub enum Frame {
+    Control(Value),
+    /// An empty payload ends this stream. EOF does not.
+    Chunk {
+        stream: u64,
+        bytes: Vec<u8>,
+    },
+}
+
+#[derive(Debug)]
+pub struct Reader<R>(BufReader<R>);
+
+impl<R: AsyncRead + Unpin> Reader<R> {
+    pub fn new(input: R) -> Self {
+        Self(BufReader::new(input))
+    }
+
+    /// Read one complete frame. Do not cancel a read and then reuse the reader.
+    pub async fn read(&mut self) -> io::Result<Option<Frame>> {
+        let prefix = self.0.fill_buf().await?.first().copied();
+        match prefix {
+            None => Ok(None),
+            Some(0) => self.chunk().await.map(Some),
+            Some(_) => self.control().await.map(Some),
+        }
+    }
+
+    async fn chunk(&mut self) -> io::Result<Frame> {
+        self.0.consume(1);
+        let stream = self.0.read_u64().await?;
+        let size = usize::try_from(self.0.read_u32().await?)
+            .map_err(|_| invalid("Invalid bulk chunk length."))?;
+        if size > CHUNK_BYTES {
+            return Err(invalid("The bulk chunk exceeds the pipe limit."));
+        }
+        let mut bytes = vec![0; size];
+        self.0.read_exact(&mut bytes).await?;
+        Ok(Frame::Chunk { stream, bytes })
+    }
+
+    async fn control(&mut self) -> io::Result<Frame> {
+        let mut line = Vec::new();
+        let limit =
+            u64::try_from(CONTROL_BYTES).map_err(|_| invalid("Invalid control frame limit."))?;
+        (&mut self.0)
+            .take(limit)
+            .read_until(b'\n', &mut line)
+            .await?;
+        if line.pop() != Some(b'\n') {
+            return Err(invalid(
+                "The control frame exceeds the pipe limit or is incomplete.",
+            ));
+        }
+        let value: Value =
+            serde_json::from_slice(&line).map_err(|_| invalid("Invalid control JSON."))?;
+        if !value.is_object() {
+            return Err(invalid("A control frame must be a JSON object."));
+        }
+        Ok(Frame::Control(value))
+    }
+}
+
+#[derive(Debug)]
+pub struct Writer<W>(W);
+
+impl<W: AsyncWrite + Unpin> Writer<W> {
+    pub fn new(output: W) -> Self {
+        Self(output)
+    }
+
+    pub async fn write(&mut self, frame: &Frame) -> io::Result<()> {
+        match frame {
+            Frame::Control(value) => self.control(&encode(value)?).await?,
+            Frame::Chunk { stream, bytes } => {
+                let size = u32::try_from(bytes.len())
+                    .ok()
+                    .filter(|_| bytes.len() <= CHUNK_BYTES)
+                    .ok_or_else(|| invalid("The bulk chunk exceeds the pipe limit."))?;
+                self.0.write_u8(0).await?;
+                self.0.write_u64(*stream).await?;
+                self.0.write_u32(size).await?;
+                self.0.write_all(bytes).await?;
+                self.0.flush().await?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn control(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.0.write_all(bytes).await?;
+        self.0.flush().await
+    }
+}
+
+pub(crate) fn encode(value: &Value) -> io::Result<Vec<u8>> {
+    if !value.is_object() {
+        return Err(invalid("A control frame must be a JSON object."));
+    }
+    let mut bytes = serde_json::to_vec(value)?;
+    if bytes.len() >= CONTROL_BYTES {
+        return Err(invalid("The control frame exceeds the pipe limit."));
+    }
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+
+fn invalid(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}

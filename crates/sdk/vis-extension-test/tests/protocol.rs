@@ -1,0 +1,312 @@
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use vis_extension::{CallContext, Error, Extension, ExtensionArgs, Result, frame::Frame, tool};
+use vis_extension_test::{Step, with_worker};
+
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Deserialize, ExtensionArgs)]
+struct Echo {
+    text: String,
+}
+
+#[tool]
+#[expect(
+    clippy::unused_async,
+    reason = "This handler tests dispatch without making a reverse call."
+)]
+async fn echo(_: &CallContext, args: Echo) -> Result<String> {
+    Ok(args.text)
+}
+
+#[tool]
+async fn relay(cx: &CallContext, args: Echo) -> Result<String> {
+    cx.tool_call("echo", &[json!(args.text)], &Default::default())
+        .await
+}
+
+#[derive(Deserialize, ExtensionArgs)]
+#[expect(
+    clippy::empty_structs_with_brackets,
+    reason = "The wire carries an empty argument object, not null."
+)]
+struct Empty {}
+
+#[tool]
+async fn waiting(cx: &CallContext, _: Empty) -> Result<()> {
+    cx.host_call::<()>("log", ("debug", "waiting")).await?;
+    cx.cancelled().await;
+    cx.check_cancelled()
+}
+
+#[tool]
+async fn services(cx: &CallContext, _: Empty) -> Result<()> {
+    use vis_extension::services::*;
+
+    cx.state_set("visits", 2).await?;
+    assert!(
+        cx.activity_publish(Activity {
+            headline: "Working",
+            summary: "Read files",
+            ..Default::default()
+        })
+        .await?
+    );
+    let nodes = [
+        json!({"id":"name","type":"plaintext"}),
+        json!({"id":"pin","type":"password"}),
+    ]
+    .map(|node| node.as_object().expect("object node").clone());
+    let form = Form {
+        title: "Details",
+        nodes: &nodes,
+        ..Default::default()
+    };
+    let answer = cx.ask_form(form).await?;
+    let handle = answer.secret("pin")?.expect("secret handle");
+    let text = cx.secret_reveal(&handle).await?.expect("secret text");
+    assert!(!format!("{text:?}").contains(text.expose_secret()));
+    assert!(cx.secret_forget(handle).await?);
+    let subscription = cx.bus_subscribe("example.*", Some(Scope::Session)).await?;
+    assert!(cx.bus_poll(&subscription, 50).await?.is_none());
+    assert!(cx.bus_close(subscription).await?);
+    let attachment = cx
+        .attach(
+            AttachmentSource::Path(std::path::Path::new("proof.txt")),
+            AttachmentOptions::default(),
+        )
+        .await?;
+    assert_eq!(attachment.id, "proof");
+    Ok(())
+}
+
+fn fixture(text: &str) -> Value {
+    serde_json::from_str(text).expect("valid JSON fixture")
+}
+
+fn extension_fixture(definition: &str) -> Value {
+    fixture(include_str!(
+        "../../../../contract/fixtures/extension-host.json"
+    ))["valid_frames"]
+        .as_array()
+        .expect("fixture frames")
+        .iter()
+        .find(|row| row["definition"] == definition)
+        .expect("service fixture")["value"]
+        .clone()
+}
+
+#[tokio::test]
+async fn replay_contract_exchange() {
+    let fixtures = fixture(include_str!(
+        "../../../../contract/fixtures/runtime-protocol.json"
+    ));
+    let mut call = fixtures["valid"]["Call a tool with one argument object"]["value"].clone();
+    let mut stop = fixtures["valid"]["Stop a worker"]["value"].clone();
+    call["target"] = json!("echo");
+    call["arguments"] = json!({"text":"from contract"});
+    // Fixtures describe individual frames, so assign an ID in transcript order.
+    call["id"] = json!(3);
+    stop["id"] = json!(4);
+    with_worker(Extension::new().tool(echo), TIMEOUT, async |mut host| {
+        assert_eq!(host.hello().await.expect("hello")["protocol_version"], 1);
+        assert_eq!(
+            host.bind(json!({"tools":[{"id":"echo"}]}))
+                .await
+                .expect("bind"),
+            json!({"bound":["echo"]})
+        );
+        host.replay([
+            Step::Send(Frame::Control(call)),
+            Step::Expect(Frame::Control(json!({"id":3,"value":"from contract"}))),
+            Step::Send(Frame::Control(stop.clone())),
+            Step::Expect(Frame::Control(json!({"id":stop["id"],"value":null}))),
+        ])
+        .await
+        .expect("contract replay");
+    })
+    .await
+    .expect("worker exit");
+}
+
+#[tokio::test]
+async fn routes_reentrant_and_out_of_order_replies() {
+    with_worker(Extension::new().tool(relay).tool(echo), TIMEOUT, async |mut host| {
+        host.hello().await.expect("hello");
+        host.bind(json!({"tools":[{"id":"relay"},{"id":"echo"}]})).await.expect("bind");
+        let outer = host.call("outer", "relay", json!({"text":"Ada"})).await.expect("start relay");
+        let request = host.receive_control().await.expect("remote request");
+        assert_eq!(request, json!({"id":1,"call":"outer","op":"host_call","service":"tool-call","payload":["echo",["Ada"],{}]}));
+        let second = host.call("second", "relay", json!({"text":"Bob"})).await.expect("concurrent relay");
+        let request_two = host.receive_control().await.expect("second remote request");
+        assert_eq!(request_two["id"], 2);
+        let nested = host.call("nested", "echo", json!({"text":"Ada"})).await.expect("nested call");
+        let value = host.success(nested).await.expect("nested result");
+        host.answer(&request_two, json!("Bob")).await.expect("reply out of order");
+        assert_eq!(host.success(second).await.expect("second reply"), "Bob");
+        host.answer(&request, value).await.expect("reply to outer service");
+        assert_eq!(host.success(outer).await.expect("first reply"), "Ada");
+        host.stop().await.expect("stop");
+    }).await.expect("worker exit");
+}
+
+#[tokio::test]
+async fn cancels_only_one_call_and_ignores_its_late_reply() {
+    with_worker(
+        Extension::new().tool(waiting).tool(echo),
+        TIMEOUT,
+        async |mut host| {
+            host.hello().await.expect("hello");
+            host.bind(json!({"tools":[{"id":"waiting"},{"id":"echo"}]}))
+                .await
+                .expect("bind");
+            let waiting_id = host
+                .call("one", "waiting", json!({}))
+                .await
+                .expect("start call");
+            let late = host
+                .receive_control()
+                .await
+                .expect("pending service request");
+            host.cancel("one").await.expect("cancel ack");
+            let failure = host.receive_control().await.expect("call reply");
+            assert_eq!(failure["id"], waiting_id);
+            assert_eq!(failure["error"]["code"], "cancelled");
+            host.answer(&late, Value::Null).await.expect("late reply");
+            let echo_id = host
+                .call("two", "echo", json!({"text":"alive"}))
+                .await
+                .expect("call after cancel");
+            assert_eq!(host.success(echo_id).await.expect("echo result"), "alive");
+        },
+    )
+    .await
+    .expect("exit on EOF");
+}
+
+#[tokio::test]
+async fn preserves_remote_faults_and_keeps_prompt_separate_from_tools() {
+    let extension = Extension::new()
+        .tool(relay)
+        .prompt("Static prompt")
+        .prompt_callback(|_, facts| {
+            Box::pin(async move { Ok(format!("Session: {}", facts.session_id)) })
+        });
+    with_worker(extension, TIMEOUT, async |mut host| {
+        host.hello().await.expect("hello");
+        assert_eq!(
+            host.bind(json!({"tools":[{"id":"relay"}],"prompt":{"handler":"prompt"}}))
+                .await
+                .expect("bind"),
+            json!({"bound":["relay","prompt"],"prompt":"Static prompt"})
+        );
+        let cb = host
+            .request(
+                json!({"op":"call","call":"prompt","target":"prompt","kind":"callback","arguments":{
+            "session_id":"test","cwd":"/t","session_root":"/t","project_root":"/t","channel":"tui"
+        },"context":{}}),
+            )
+            .await
+            .expect("prompt request");
+        assert_eq!(host.success(cb).await.expect("prompt"), "Session: test");
+        let outer = host
+            .call("relay", "relay", json!({"text":"Ada"}))
+            .await
+            .expect("call");
+        let request = host.receive_control().await.expect("service call");
+        let error = json!({"code":"denied","message":"Service unavailable.","data":null});
+        host.send(Frame::Control(json!({"id":request["id"],"error":error})))
+            .await
+            .expect("send error");
+        assert_eq!(
+            host.receive_control().await.expect("fault"),
+            json!({"id":outer,"error":error})
+        );
+        host.stop().await.expect("stop");
+    })
+    .await
+    .expect("worker exit");
+}
+
+#[tokio::test]
+async fn matches_service_fixtures() {
+    with_worker(Extension::new().tool(services), TIMEOUT, async |mut host| {
+        host.hello().await.expect("hello");
+        host.bind(json!({"tools":[{"id":"services"}]})).await.expect("bind");
+        let call = host.call("one", "services", json!({})).await.expect("call");
+        let scripted = [
+            ("state-set", extension_fixture("state-set_service")),
+            ("activity-publish", extension_fixture("activity-publish_service")),
+            ("ask-form", extension_fixture("ask-form_service")),
+            ("secret-reveal", json!({"payload":"vis-secret:fixture","result":"test-only answer"})),
+            ("secret-forget", json!({"payload":"vis-secret:fixture","result":true})),
+            ("bus-subscribe", json!({"payload":{"op":"open","pattern":"example.*","scope":"session"},"result":{"id":"subscription"}})),
+            ("bus-subscribe", extension_fixture("bus-subscribe_service")),
+            ("bus-subscribe", json!({"payload":{"op":"close","id":"subscription"},"result":{"is_closed":true}})),
+            ("attach", json!({"payload":{"path":"proof.txt"},"result":{"id":"proof","kind":"text","media_type":"text/plain","size":3,"audience":"both"}})),
+        ];
+        for (service, row) in scripted {
+            let request = host.receive_control().await.expect("service request");
+            assert_eq!(request["service"], service);
+            assert_eq!(request["payload"], row["payload"]);
+            host.answer(&request, row["result"].clone()).await.expect("service response");
+        }
+        host.success(call).await.expect("call completed");
+        host.stop().await.expect("stop");
+    }).await.expect("worker exit");
+}
+
+#[tokio::test]
+async fn rejects_an_unnegotiated_chunk() {
+    let result = with_worker(Extension::new(), TIMEOUT, async |mut host| {
+        host.send(Frame::Chunk {
+            stream: 7,
+            bytes: vec![],
+        })
+        .await
+        .expect("chunk");
+    })
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::Protocol("No extension bulk stream was opened."))
+    ));
+}
+
+#[tool]
+async fn opaque_reply(cx: &CallContext, _: Empty) -> Result<Value> {
+    cx.tool_call("example", &[], &Default::default()).await
+}
+
+#[tokio::test]
+async fn carries_opaque_sdk_fixture_data_unchanged() {
+    // The SDK exchange fixture records HTTP. Only its response body crosses this
+    // pipe; the fake host doesn't implement HTTP routes.
+    let fixture = fixture(include_str!(
+        "../../../../contract/fixtures/sdk-exchanges.json"
+    ));
+    let body = &fixture["exchanges"]["GET /v1/apps/:view-id"][0]["response"]["body"]["json"];
+    assert!(body["view"].is_object());
+    with_worker(
+        Extension::new().tool(opaque_reply),
+        TIMEOUT,
+        async |mut host| {
+            host.hello().await.expect("hello");
+            host.bind(json!({"tools":[{"id":"opaque_reply"}]}))
+                .await
+                .expect("bind");
+            let call = host
+                .call("one", "opaque_reply", json!({}))
+                .await
+                .expect("call");
+            let request = host.receive_control().await.expect("service call");
+            host.answer(&request, body.clone()).await.expect("reply");
+            assert_eq!(&host.success(call).await.expect("tool result"), body);
+            host.stop().await.expect("stop");
+        },
+    )
+    .await
+    .expect("worker exit");
+}

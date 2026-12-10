@@ -1,0 +1,177 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::{CallContext, Result};
+
+#[derive(Debug, Default, Serialize)]
+pub struct Activity<'a> {
+    pub headline: &'a str,
+    pub summary: &'a str,
+    pub content: &'a [Value],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary_format: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trail: Option<&'a [&'a str]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aside: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sections: Option<&'a [Map<String, Value>]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handle_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<&'a str>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogLevel {
+    Trace,
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoticeLevel {
+    Info,
+    Success,
+    Warn,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scope {
+    Global,
+    Session,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Notice<'a> {
+    pub text: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<NoticeLevel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<Scope>,
+}
+
+#[derive(Debug, Deserialize)]
+#[non_exhaustive]
+pub struct Signal {
+    pub topic: String,
+    pub data: Value,
+    pub scope: Scope,
+    pub published_at_ms: u64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Subscription {
+    id: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case", tag = "op")]
+enum Subscribe<'a> {
+    Open {
+        pattern: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        scope: Option<Scope>,
+    },
+    Poll {
+        id: &'a str,
+        wait_ms: u16,
+    },
+    Close {
+        id: &'a str,
+    },
+}
+
+#[derive(Serialize)]
+struct Publish<'a, T> {
+    topic: &'a str,
+    data: T,
+    scope: Scope,
+}
+
+#[derive(Deserialize)]
+struct Published {
+    delivered: u64,
+}
+#[derive(Deserialize)]
+struct Polled {
+    signal: Option<Signal>,
+}
+#[derive(Deserialize)]
+struct Closed {
+    is_closed: bool,
+}
+
+impl CallContext {
+    pub async fn activity_publish(&self, presentation: Activity<'_>) -> Result<bool> {
+        self.host_call("activity-publish", presentation).await
+    }
+
+    pub async fn log(&self, level: LogLevel, message: &str) -> Result<()> {
+        self.host_call("log", (level, message)).await
+    }
+
+    pub async fn notify(&self, notice: Notice<'_>) -> Result<()> {
+        self.host_call("notify", notice).await
+    }
+
+    pub async fn bus_publish(
+        &self,
+        topic: &str,
+        data: impl Serialize,
+        scope: Scope,
+    ) -> Result<u64> {
+        let reply: Published = self
+            .host_call("bus-publish", Publish { topic, data, scope })
+            .await?;
+        Ok(reply.delivered)
+    }
+
+    pub async fn bus_subscribe(&self, pattern: &str, scope: Option<Scope>) -> Result<Subscription> {
+        self.host_call("bus-subscribe", Subscribe::Open { pattern, scope })
+            .await
+    }
+
+    pub async fn bus_poll(
+        &self,
+        subscription: &Subscription,
+        wait_ms: u16,
+    ) -> Result<Option<Signal>> {
+        let reply: Polled = self
+            .host_call(
+                "bus-subscribe",
+                Subscribe::Poll {
+                    id: &subscription.id,
+                    wait_ms,
+                },
+            )
+            .await?;
+        Ok(reply.signal)
+    }
+
+    pub async fn bus_close(&self, subscription: Subscription) -> Result<bool> {
+        let reply: Closed = self
+            .host_call(
+                "bus-subscribe",
+                Subscribe::Close {
+                    id: &subscription.id,
+                },
+            )
+            .await?;
+        Ok(reply.is_closed)
+    }
+}

@@ -1,0 +1,13 @@
+{
+  "$defs": {"sdk_0_0": {"type":"object", "properties":{"wire_name":{"type":"string"}}, "required":["wire_name"]}},
+  "tools": [],
+  "groups": [{"namespace":"sample","methods":[{
+    "id":"wrap","doc":"wrap",
+    "parameters":[
+      {"name":"count","type":"integer","required":false,"default":3},
+      {"name":"display_name","type":"string","required":true,"aliases":["name"],"doc":"A required name."},
+      {"name":"note","type":["null","string"],"required":false}
+    ],
+    "result":{"type":"object", "properties":{"payload":{"$ref":"#/$defs/sdk_0_0"}}, "required":["payload"]}
+  }]}]
+}

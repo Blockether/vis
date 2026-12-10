@@ -3,7 +3,7 @@
 Only what the code does not tell you.
 
 ## Layout
-- One Cargo workspace. Gateway crates live in `crates/<group>/<crate>`, terminal client crates in
+- One Cargo workspace. Rust library and gateway crates live in `crates/<group>/<crate>`, terminal client crates in
   `apps/vis-tui/crates/`. `xtask check-layout` refuses others. Owners: `docs/subsystems/README.md`.
 - One release with local inference. The gateway serves the Companion web build at `/`.
 - `contract/` owns wire keys, vocabulary, bounds and fixtures. A change there changes the gateway,
@@ -12,7 +12,8 @@ Only what the code does not tell you.
 - `vis-core` and `vis-contract` get sockets, files, clocks and processes from `vis-gateway` via ports.
 - The Companion relay keeps no device tokens and takes no OAuth callbacks.
 - Companion control -> `apps/vis-companion/src/components/ui/` (shadcn/ui style, one family per file).
-- Runtimes, `vis-jail` and the SDK live in their own repos, pinned in `contract/engine/runtimes.lock`.
+- Runtimes and `vis-jail` live in their own repos, pinned in `contract/engine/runtimes.lock`.
+  Runtimes own their language SDKs. The Rust extension SDK lives in `crates/sdk`.
   Runtime-specific text stays in the runtime.
 - A runtime is the language only: run a block, keep state, show values, bind tools, interrupt.
   Supervision, tasks, shells, checkpoints and validation -> the gateway, once for all runtimes.
@@ -27,7 +28,7 @@ Each line: situation -> what to do. Commands run from the repo root with 2 jobs 
 
 - Asked to change files -> commit; done = checks pass and pushed straight to `main`, without asking
   again. Release or deploy only when asked (`docs/RELEASE.md`).
-- Sibling repo change (runtime, `vis-jail`, SDK) -> commit and push it there first, then bump its pin in
+- Sibling repo change (runtime, `vis-jail`) -> commit and push it there first, then bump its pin in
   `contract/engine/runtimes.lock`.
 - Bug a person could see -> first a test that fails without the fix.
 - Snapshot test fails -> fix the code, never the snapshot.

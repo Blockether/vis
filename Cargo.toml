@@ -9,6 +9,7 @@ members = [
     "crates/store/*",
     "crates/host/*",
     "crates/test/*",
+    "crates/sdk/*",
     "crates/xtask",
     "apps/vis-tui/crates/*",
 ]

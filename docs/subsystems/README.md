@@ -19,3 +19,4 @@ These pages describe the gateway.
 - [store](../../crates/store/README.md)
 - [host](../../crates/host/README.md)
 - [test](../../crates/test/README.md)
+- [sdk](../../crates/sdk/README.md) — Rust extension workers and their test host.
