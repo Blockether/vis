@@ -2,6 +2,11 @@
 
 All notable changes to Vis are in this file.
 
+## [v1.2.1] - 2026-12-10
+
+- The gateway accepts earlier shell schema names from pinned runtimes.
+- Release tests check installed tracks with `vis-agent update --list`.
+
 ## [v1.2.0] - 2026-12-10
 
 - Companion can select sessions within a group or set.
