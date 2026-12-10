@@ -5310,12 +5310,15 @@ function UserRequestText({ text, openPath }: { text: string; openPath: OpenPath 
   });
 }
 
+const NO_USER_PICTURES: TranscriptAttachment[] = [];
+const NO_UNMARKED_PICTURES: ReturnType<typeof unmarkedPictures> = [];
+
 /**
  * The parts of one user message: prose, image chips and collapsed pastes. The request
  * bubble and a queued message that a running turn received paint them the same way.
  */
 function UserMessageParts({
-  parts, pictures = [], stored, sid, turnId,
+  parts, pictures = NO_USER_PICTURES, stored, sid, turnId,
 }: {
   parts: UserMessagePart[];
   /** The pictures the person sent, in order: the nth image chip opens the nth picture. */
@@ -5325,10 +5328,15 @@ function UserMessageParts({
   turnId?: string;
 }) {
   const openPath = useOpenPath();
-  let imageAt = 0;
-  const imageCount = parts.filter((part) => part.type === 'image').length;
+  // Match authored image markers to the stored pictures in order.
+  const markers = pictures.length ? parts.filter((part) => part.type === 'image') : null;
+  const imageCount = markers?.length ?? 0;
+  const attachmentByPart = markers?.length
+    ? new Map(markers.map((part, ordinal) => [part.key, pictures[ordinal]]))
+    : null;
   // A picture with no `[Image #N]` in the text still becomes a chip, after the words.
-  const extra = pictures.slice(imageCount);
+  const extra = pictures.length > imageCount ? unmarkedPictures(pictures.slice(imageCount)) : NO_UNMARKED_PICTURES;
+  const separateChips = extra.length > 0 && parts.some((part) => part.type !== 'text' || part.text.trim());
   // Image and paste chips stay in their authored position within the text.
   const hasInlineChip = parts.some((part) => part.type !== 'text');
   return (
@@ -5344,7 +5352,7 @@ function UserMessageParts({
           <StoredImageChip
             key={part.key}
             summary={part.summary}
-            attachment={pictures[imageAt++]}
+            attachment={attachmentByPart?.get(part.key)}
             stored={stored}
             sid={sid}
             turnId={turnId}
@@ -5353,11 +5361,11 @@ function UserMessageParts({
           <PasteChip key={part.key} summary={part.summary} content={part.content} />
         ),
       )}
-      {extra.map((attachment, index) => (
-        <Fragment key={attachment.id ?? `extra-${index}`}>
-          {parts.some((part) => part.type !== 'text' || part.text.trim()) ? ' ' : null}
+      {extra.map(({ attachment, key, ordinal }) => (
+        <Fragment key={key}>
+          {separateChips ? ' ' : null}
           <StoredImageChip
-            summary={`Image #${imageCount + index + 1}: ${attachment.filename || 'image'}`}
+            summary={`Image #${imageCount + ordinal}: ${attachment.filename || 'image'}`}
             attachment={attachment}
             stored={stored}
             sid={sid}
@@ -5367,6 +5375,19 @@ function UserMessageParts({
       ))}
     </div>
   );
+}
+
+/** Legacy pictures can lack IDs. Count copies of each descriptor, not positions in the list. */
+function unmarkedPictures(pictures: TranscriptAttachment[]) {
+  const copies = new Map<string, number>();
+  return pictures.map((attachment, index) => {
+    const descriptor = attachment.id ? `id:${attachment.id}` : JSON.stringify([
+      attachment.reference, attachment.filename, attachment.media_type, attachment.size,
+    ]);
+    const copy = copies.get(descriptor) ?? 0;
+    copies.set(descriptor, copy + 1);
+    return { attachment, key: `${descriptor}:${copy}`, ordinal: index + 1 };
+  });
 }
 
 /**
@@ -5395,7 +5416,7 @@ function InlineChip({
     if (at) panelRef.current?.focus({ preventScroll: true });
   }, [at]);
   return (
-    <span {...{ [`data-${kind}`]: '' }} className="inline">
+    <span data-paste={kind === 'paste' ? '' : undefined} data-image={kind === 'image' ? '' : undefined} className="inline">
       <button
         ref={chipRef}
         type="button"
