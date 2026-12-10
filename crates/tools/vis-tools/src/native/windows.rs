@@ -18,9 +18,10 @@ use std::{
     time::{Duration, Instant},
 };
 use vis_guest::jail::{Sealed, WindowsJail, WindowsProcess, WindowsStdio, files::Authority};
+use vis_guest::native::ControlPipes;
 use vis_guest::native::{
-    CommandPaths, ControlPipes, LaunchPurpose, LaunchStdio, Package, PackageEnvironment,
-    PackageOperation, StopScope, WorkerProcess, windows_python_jail_error,
+    CommandPaths, LaunchPurpose, LaunchStdio, Package, PackageEnvironment, PackageOperation,
+    StopScope, WorkerProcess, windows_python_jail_error,
 };
 use vis_policy::{Egress, Profile};
 

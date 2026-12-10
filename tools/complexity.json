@@ -1,8 +1,8 @@
 {
   "vis-agent": {
-    "files": 25,
-    "loc": 7358,
-    "branches": 1638
+    "files": 24,
+    "loc": 7202,
+    "branches": 1606
   },
   "vis-cli": {
     "files": 4,
@@ -46,13 +46,13 @@
   },
   "vis-gateway": {
     "files": 168,
-    "loc": 54664,
-    "branches": 10190
+    "loc": 54692,
+    "branches": 10194
   },
   "vis-guest": {
-    "files": 53,
-    "loc": 12220,
-    "branches": 2286
+    "files": 54,
+    "loc": 12245,
+    "branches": 2307
   },
   "vis-inference": {
     "files": 20,
@@ -76,8 +76,8 @@
   },
   "vis-policy": {
     "files": 4,
-    "loc": 731,
-    "branches": 183
+    "loc": 725,
+    "branches": 180
   },
   "vis-providers": {
     "files": 23,
@@ -106,8 +106,8 @@
   },
   "vis-tools": {
     "files": 47,
-    "loc": 15216,
-    "branches": 2746
+    "loc": 15234,
+    "branches": 2755
   },
   "xtask": {
     "files": 19,

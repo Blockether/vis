@@ -123,8 +123,7 @@
       "be285c84d03c1c0b7ef7297124bee9dc23c32a01fc0346976793bfeccecd7b39": 1
     },
     "contract/schema/runtime-package.json": {
-      "7b7a54eca0e7fab4254770bea5245fb39f997e5e4c457b8c2cb07deaeb5a0fae": 1,
-      "fc8cd33519d1dafeb19db0af93f7c0d8d4c8eb107bd4b84f5abc2fe8b6d7f2a9": 1
+      "7b7a54eca0e7fab4254770bea5245fb39f997e5e4c457b8c2cb07deaeb5a0fae": 1
     },
     "contract/schema/runtime.json": {
       "45c82baa3d7c2f059262478a3755a125b2a9594dff4707a36cdc160f96f6d6d1": 1,
