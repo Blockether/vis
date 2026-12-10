@@ -66,9 +66,12 @@ Add a new control the shadcn/ui way (`components.json`):
 ## Testing
 
 ```sh
-npm test                    # the whole suite, the way CI runs it
-npx vitest run <file>       # one file while you work
-npm run typecheck           # tsc over the app and its tests
+npm test                            # the whole suite, the way CI runs it
+npm run test:transcript             # transcript components and the session screen
+npm test -- --project unit          # skip the toolchain tests
+npm test -- --project scripts       # only the toolchain tests
+npm test -- <file>                  # one file while you work
+npm run typecheck                   # tsc over the app and its tests
 ```
 
 | Test | What to check |

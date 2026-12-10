@@ -24,6 +24,7 @@
     "typecheck": "node scripts/gen-live-vocabulary.mjs --check && tsc -b --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:transcript": "vitest run --project unit src/components/ChatContent src/components/TranscriptRows src/components/TranscriptOutline src/screens/SessionScreen",
     "test:spacing": "node scripts/check-transcript-spacing.mjs",
     "look": "node scripts/look.mjs",
     "lint": "node scripts/lint.mjs",

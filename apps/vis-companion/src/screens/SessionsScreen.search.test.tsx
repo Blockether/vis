@@ -1,13 +1,45 @@
 // @vitest-environment jsdom
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, configure, fireEvent, getConfig, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Session } from '../lib/types';
-import { listSession, renderSessionsScreen } from './sessions-screen-harness';
+import { listSession, renderSessionsScreen, searchAnswer } from './sessions-screen-harness';
 
 let restore = () => {};
-afterEach(() => restore());
+let user: ReturnType<typeof userEvent.setup>;
+const { asyncWrapper } = getConfig();
+const DEBOUNCE_MS = 200;
+const PREVIEW_MS = 120;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  // Testing Library's wrapper auto-advances Jest timers only. Let act flush
+  // user events and their resulting renders instead of waiting on that timer.
+  configure({ asyncWrapper: async (action) => {
+    let result;
+    await act(async () => { result = await action(); });
+    return result;
+  } });
+  user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+});
+afterEach(() => {
+  restore();
+  restore = () => {};
+  configure({ asyncWrapper });
+  vi.useRealTimers();
+});
+
+/** Advance the app's clock and commit any requests and renders it triggers. */
+async function settle(ms = 0) {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+}
+
+/** Settle a typed query; clearing the field takes no debounce. */
+async function search(view: ReturnType<typeof renderSessionsScreen>, query: string) {
+  view.setQuery(query);
+  await settle(query.trim() ? DEBOUNCE_MS : 0);
+}
 
 const first = listSession({ id: 'a1', title: 'First' });
 
@@ -38,40 +70,47 @@ describe('search asks the active gateway once per pause', () => {
   it('asks once for the query the typing rested on, not once per keystroke', async () => {
     const view = renderSessionsScreen({ machines: machines([matched]) });
     restore = view.restore;
-    await screen.findByText('First');
+    await settle();
+    expect(screen.getByText('First')).toBeVisible();
     view.requests.length = 0;
 
     view.setQuery('n');
+    await settle(DEBOUNCE_MS - 1);
     view.setQuery('ne');
-    view.setQuery('needle');
-    await waitFor(() => expect(searches(view.requests)).toEqual(['needle']));
+    await settle(DEBOUNCE_MS - 1);
+    expect(searches(view.requests)).toEqual([]);
+    await search(view, 'needle');
+    expect(searches(view.requests)).toEqual(['needle']);
     // Nothing else lands after the pause either.
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await settle(250);
     expect(searches(view.requests)).toEqual(['needle']);
   });
 
   it('asks for the recents on a blank field, and never searches its spaces', async () => {
     const view = renderSessionsScreen({ machines: machines([matched]) });
     restore = view.restore;
-    await screen.findByText('First');
+    await settle();
+    expect(screen.getByText('First')).toBeVisible();
     view.requests.length = 0;
 
-    view.setQuery('   ');
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await search(view, '   ');
+    expect(searches(view.requests)).toEqual(['']);
+    await settle(DEBOUNCE_MS);
     expect(searches(view.requests)).toEqual(['']);
   });
 
   it('cancels a superseded query: the flight the user replaced is aborted', async () => {
     const view = renderSessionsScreen({ machines: machines([matched]) });
     restore = view.restore;
-    await screen.findByText('First');
+    await settle();
+    expect(screen.getByText('First')).toBeVisible();
     view.requests.length = 0;
 
-    view.setQuery('first');
-    await waitFor(() => expect(searches(view.requests)).toEqual(['first']));
-    const superseded = view.requests.at(-1)!;
-    view.setQuery('second');
-    await waitFor(() => expect(searches(view.requests)).toEqual(['first', 'second']));
+    await search(view, 'first');
+    expect(searches(view.requests)).toEqual(['first']);
+    const superseded = view.requests.find((request) => request.path.includes('/actions/search?q=first'))!;
+    await search(view, 'second');
+    expect(searches(view.requests)).toEqual(['first', 'second']);
     // A response that outran its own cancellation must not be written on top of the
     // query the user is now looking at.
     expect(superseded.signal?.aborted).toBe(true);
@@ -80,11 +119,12 @@ describe('search asks the active gateway once per pause', () => {
   it('says a machine has no hit, never "No sessions yet"', async () => {
     const view = renderSessionsScreen({ machines: machines([]) });
     restore = view.restore;
-    await screen.findByText('First');
+    await settle();
+    expect(screen.getByText('First')).toBeVisible();
 
-    view.setQuery('needle');
-    await waitFor(() => expect(searches(view.requests)).toEqual(['needle']));
-    await waitFor(() => expect(screen.getByText('No matching sessions')).toBeVisible());
+    await search(view, 'needle');
+    expect(searches(view.requests)).toEqual(['needle']);
+    expect(screen.getByText('No matching sessions')).toBeVisible();
     expect(screen.getByText('0 matches')).toBeVisible();
     const results = screen.getByRole('region', { name: 'Matching sessions' });
     expect(within(results).queryByText('First')).toBeNull();
@@ -98,14 +138,25 @@ describe('search asks the active gateway once per pause', () => {
   it('says a search is IN FLIGHT before it can say what it found', async () => {
     const view = renderSessionsScreen({ machines: machines([matched]) });
     restore = view.restore;
-    await screen.findByText('First');
+    await settle();
+    expect(screen.getByText('First')).toBeVisible();
     expect(screen.getByText('1 session')).toBeVisible();
 
-    view.setQuery('needle');
-    expect(await screen.findByText('searching...')).toBeVisible();
+    const fetch = globalThis.fetch;
+    let release = () => {};
+    const response = new Promise<void>((resolve) => { release = resolve; });
+    globalThis.fetch = async (input, init) => {
+      const answer = await fetch(input, init);
+      if (String(input).includes('/actions/search?q=needle')) await response;
+      return answer;
+    };
+    await search(view, 'needle');
+    expect(searches(view.requests)).toEqual(['needle']);
+    expect(screen.getByText('searching...')).toBeVisible();
     // Not a result, so not a dead end either.
     expect(document.body.textContent).not.toContain('No matching sessions');
-    await waitFor(() => expect(screen.getByText('1 match')).toBeVisible());
+    await act(async () => { release(); });
+    expect(screen.getByText('1 match')).toBeVisible();
     expect(screen.queryByText('searching...')).toBeNull();
   });
 
@@ -123,12 +174,13 @@ describe('search asks the active gateway once per pause', () => {
       ],
     });
     restore = view.restore;
-    await screen.findByText('First');
+    await settle();
+    expect(screen.getByText('First')).toBeVisible();
     expect(screen.queryByText('Second')).toBeNull();
     view.requests.length = 0;
 
-    view.setQuery('needle');
-    expect(await screen.findByText('1 match')).toBeVisible();
+    await search(view, 'needle');
+    expect(screen.getByText('1 match')).toBeVisible();
     expect(searches(view.requests)).toEqual(['needle']);
     expect(document.body.textContent).not.toContain('machines...');
   });
@@ -146,31 +198,18 @@ describe('an inactive dead machine is outside the search', () => {
       ],
     });
     restore = view.restore;
-    await screen.findByText('First');
+    await settle();
+    expect(screen.getByText('First')).toBeVisible();
     view.requests.length = 0;
 
-    view.setQuery('needle');
-    expect(await screen.findByText('1 match')).toBeVisible();
+    await search(view, 'needle');
+    expect(screen.getByText('1 match')).toBeVisible();
     expect(document.body.textContent).not.toContain('did not answer');
     expect(searches(view.requests)).toEqual(['needle']);
   });
 });
 
 describe('a search gives up on a silent machine on its own clock', () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  /** Let every request, timer and repaint that fits inside `ms` happen. */
-  const settle = async (ms = 0) => {
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(ms);
-    });
-  };
-
   it('stops waiting on the selected machine long before the transport would', async () => {
     const view = renderSessionsScreen({
       machines: [
@@ -227,20 +266,6 @@ describe('a search gives up on a silent machine on its own clock', () => {
 // deadline in silence was asked again by the very next query, so every further pause
 // bought another wait on a gateway already known to be dark.
 describe('a machine already known to be dark is not asked again', () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  /** Let every request, timer and repaint that fits inside `ms` happen. */
-  const settle = async (ms = 0) => {
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(ms);
-    });
-  };
-
   /** Alive to the list, silent to every search — dark in the only way a search can tell. */
   const machine = () => [
     {
@@ -295,20 +320,6 @@ describe('a machine already known to be dark is not asked again', () => {
 // hits on screen were discarded and the rows they had put in the list vanished and came
 // back a pause later — the list rearranging itself under the thumb one letter at a time.
 describe('typing does not redraw the list under the thumb', () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  /** Let every request, timer and repaint that fits inside `ms` happen. */
-  const settle = async (ms = 0) => {
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(ms);
-    });
-  };
-
   /** One machine, two sessions, and a transcript hit in exactly one of them. */
   const machine = () => [
     {
@@ -413,20 +424,22 @@ describe('search results are ordered by freshness', () => {
   it('paints the freshest match first, whatever band it matched in', async () => {
     const view = renderSessionsScreen({ machines });
     restore = view.restore;
-    await screen.findByText('Deploy');
+    await settle();
+    expect(screen.getByText('Deploy')).toBeVisible();
 
-    view.setQuery('star');
-    await waitFor(() => expect(rowOrder()).toEqual(['today', 'ancient']));
+    await search(view, 'star');
+    expect(rowOrder()).toEqual(['today', 'ancient']);
   });
 
   it('keeps that order while the answer is the one being painted', async () => {
     const view = renderSessionsScreen({ machines });
     restore = view.restore;
-    await screen.findByText('Deploy');
+    await settle();
+    expect(screen.getByText('Deploy')).toBeVisible();
 
-    view.setQuery('star');
-    await waitFor(() => expect(rowOrder()).toEqual(['today', 'ancient']));
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await search(view, 'star');
+    expect(rowOrder()).toEqual(['today', 'ancient']);
+    await settle(250);
     expect(rowOrder()).toEqual(['today', 'ancient']);
   });
 });
@@ -477,10 +490,11 @@ describe('search shows the matching messages of one session beside the results',
   const searched = async (onOpen = vi.fn()) => {
     const view = renderSessionsScreen({ machines: found, onOpen });
     restore = view.restore;
-    await screen.findByText('First');
+    await settle();
+    expect(screen.getByText('First')).toBeVisible();
     expect(noPane()).toBeNull();
-    view.setQuery('needle');
-    await waitFor(() => expect(within(pane()).getByText('You')).toBeVisible());
+    await search(view, 'needle');
+    expect(within(pane()).getByText('You')).toBeVisible();
     return view;
   };
 
@@ -494,9 +508,10 @@ describe('search shows the matching messages of one session beside the results',
     expect(within(results()).queryByText(/now\?|drawer/)).toBeNull();
     // Side by side in a wide dialog, stacked under the results on a phone.
 
-    view.setQuery('');
+    await search(view, '');
+    await settle(PREVIEW_MS);
     // Without a query the pane shows the session's newest messages, not an empty note.
-    await waitFor(() => expect(within(pane()).getByText('Where did I leave it?')).toBeVisible());
+    expect(within(pane()).getByText('Where did I leave it?')).toBeVisible();
     expect(within(pane()).getByText('In the drawer.')).toBeVisible();
   });
 
@@ -505,14 +520,15 @@ describe('search shows the matching messages of one session beside the results',
     await searched(onOpen);
 
     fireEvent.click(row('a2'));
-    await waitFor(() => expect(within(pane()).getByRole('heading')).toHaveTextContent('Later'));
+    expect(within(pane()).getByRole('heading')).toHaveTextContent('Later');
     expect(within(pane()).getByText('Vis')).toBeVisible();
     expect(row('a2')).toHaveAttribute('aria-current', 'true');
     expect(row('a1')).not.toHaveAttribute('aria-current');
     expect(onOpen).not.toHaveBeenCalled();
 
     fireEvent.click(row('a2'));
-    await waitFor(() => expect(opened(onOpen)).toEqual(['a2']));
+    await settle();
+    expect(opened(onOpen)).toEqual(['a2']);
   });
 });
 
@@ -540,12 +556,14 @@ describe('the search dialog opens on the recent sessions', () => {
   it('lists the recents in the order the gateway answered, beside the messages pane', async () => {
     const view = renderSessionsScreen({ machines: recents([newer, older]), isSearchOpen: true });
     restore = view.restore;
+    await settle();
 
-    await waitFor(() => expect(rowOrder('Recent sessions')).toEqual(['newer', 'older']));
+    expect(rowOrder('Recent sessions')).toEqual(['newer', 'older']);
     expect(searches(view.requests)).toEqual(['']);
     const pane = screen.getByRole('region', { name: 'Matching messages' });
     expect(within(pane).getByRole('heading')).toHaveTextContent('Newer work');
-    await waitFor(() => expect(within(pane).getByText('Plan the release')).toBeVisible());
+    await settle(PREVIEW_MS);
+    expect(within(pane).getByText('Plan the release')).toBeVisible();
     expect(within(pane).getByText('Three steps.')).toBeVisible();
   });
 
@@ -556,34 +574,37 @@ describe('the search dialog opens on the recent sessions', () => {
     const onOpen = vi.fn();
     const view = renderSessionsScreen({ machines: recents([newer, older]), isSearchOpen: true, onOpen });
     restore = view.restore;
-    await waitFor(() => expect(rowOrder('Recent sessions')).toEqual(['newer', 'older']));
+    await settle();
+    expect(rowOrder('Recent sessions')).toEqual(['newer', 'older']);
     const field = screen.getByRole('searchbox', { name: 'Search session titles and messages' });
     const heading = () => within(screen.getByRole('region', { name: 'Matching messages' })).getByRole('heading');
 
     fireEvent.keyDown(field, { key: 'ArrowDown' });
-    await waitFor(() => expect(heading()).toHaveTextContent('Older work'));
+    expect(heading()).toHaveTextContent('Older work');
     // The last row stays picked.
     fireEvent.keyDown(field, { key: 'ArrowDown' });
     expect(heading()).toHaveTextContent('Older work');
     fireEvent.keyDown(field, { key: 'ArrowUp' });
-    await waitFor(() => expect(heading()).toHaveTextContent('Newer work'));
+    expect(heading()).toHaveTextContent('Newer work');
     fireEvent.keyDown(field, { key: 'ArrowDown' });
-    await waitFor(() => expect(heading()).toHaveTextContent('Older work'));
+    expect(heading()).toHaveTextContent('Older work');
     expect(onOpen).not.toHaveBeenCalled();
 
     fireEvent.keyDown(field, { key: 'Enter' });
-    await waitFor(() => expect(onOpen.mock.calls.map((call) => call[1])).toEqual(['older']));
+    await settle();
+    expect(onOpen.mock.calls.map((call) => call[1])).toEqual(['older']);
   });
 
   it('asks for the query instead once typing rests, and for the recents again when cleared', async () => {
     const view = renderSessionsScreen({ machines: recents([newer, older]), isSearchOpen: true });
     restore = view.restore;
-    await waitFor(() => expect(searches(view.requests)).toEqual(['']));
+    await settle();
+    expect(searches(view.requests)).toEqual(['']);
 
-    view.setQuery('work');
-    await waitFor(() => expect(searches(view.requests)).toEqual(['', 'work']));
-    view.setQuery('');
-    await waitFor(() => expect(searches(view.requests)).toEqual(['', 'work', '']));
+    await search(view, 'work');
+    expect(searches(view.requests)).toEqual(['', 'work']);
+    await search(view, '');
+    expect(searches(view.requests)).toEqual(['', 'work', '']);
   });
 
   // The dialog used to fetch every hit by id, archived sessions included. A typed query
@@ -591,10 +612,11 @@ describe('the search dialog opens on the recent sessions', () => {
   it('reads the archive for a typed query, never for the recents', async () => {
     const view = renderSessionsScreen({ machines: recents([newer, older]), isSearchOpen: true });
     restore = view.restore;
-    await waitFor(() => expect(searches(view.requests)).toEqual(['']));
+    await settle();
+    expect(searches(view.requests)).toEqual(['']);
 
-    view.setQuery('work');
-    await waitFor(() => expect(searches(view.requests)).toEqual(['', 'work']));
+    await search(view, 'work');
+    expect(searches(view.requests)).toEqual(['', 'work']);
     expect(searchParams(view.requests, 'archived')).toEqual([null, 'include']);
   });
 });
@@ -637,10 +659,11 @@ describe('the search starts on the session the reader is in', () => {
     });
     restore = view.restore;
     view.setOpenSession({ conn: view.conns[0], sid: 'in-use' });
-    await screen.findByText('Fresh work');
+    await settle();
+    expect(screen.getByText('Fresh work')).toBeVisible();
 
-    view.setQuery('work');
-    await waitFor(() => expect(rowOrder()).toEqual(['fresh', 'in-use']));
+    await search(view, 'work');
+    expect(rowOrder()).toEqual(['fresh', 'in-use']);
     expect(within(pane()).getByRole('heading')).toHaveTextContent('Work in use');
     expect(row('Matching sessions', 'in-use')).toHaveAttribute('aria-current', 'page');
     expect(row('Matching sessions', 'fresh')).not.toHaveAttribute('aria-current');
@@ -650,10 +673,11 @@ describe('the search starts on the session the reader is in', () => {
     const view = renderSessionsScreen({ machines: holding([hit(fresh, 'Fresh **work** today')]) });
     restore = view.restore;
     view.setOpenSession({ conn: view.conns[0], sid: 'in-use' });
-    await screen.findByText('Fresh work');
+    await settle();
+    expect(screen.getByText('Fresh work')).toBeVisible();
 
-    view.setQuery('fresh');
-    await waitFor(() => expect(rowOrder()).toEqual(['fresh']));
+    await search(view, 'fresh');
+    expect(rowOrder()).toEqual(['fresh']);
     expect(within(pane()).getByRole('heading')).toHaveTextContent('Fresh work');
     expect(row('Matching sessions', 'fresh')).toHaveAttribute('aria-current', 'true');
   });
@@ -661,8 +685,8 @@ describe('the search starts on the session the reader is in', () => {
 
 /** Picks one choice from the app's own picker. */
 async function choose(picker: HTMLElement, option: string) {
-  await userEvent.click(picker);
-  await userEvent.click(await screen.findByRole('option', { name: option }));
+  await user.click(picker);
+  await user.click(screen.getByRole('option', { name: option }));
 }
 
 // The search scope belongs on the gateway request, not on the held list window.
@@ -696,10 +720,22 @@ describe('explicit search locations and scopes', () => {
     }
   }
   const reachEnd = () =>
-    act(() => {
+    act(async () => {
       isEndVisible = true;
       for (const end of [...ends]) end.notify();
     });
+  // The gateway can return a short page with a continuation. Two rows exercise
+  // the same observer and cursor without rendering fifty session cards per page.
+  function serveShortPages(rows: Session[]) {
+    const fetch = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const answer = await fetch(input, init);
+      const url = new URL(String(input));
+      if (url.pathname !== '/v1/sessions/actions/search') return answer;
+      url.searchParams.set('limit', '2');
+      return Response.json(searchAnswer(rows, url));
+    };
+  }
   const jsdomObserver = globalThis.IntersectionObserver;
   beforeEach(() => {
     isEndVisible = false;
@@ -730,34 +766,34 @@ describe('explicit search locations and scopes', () => {
       },
     }] });
     restore = view.restore;
-    view.setQuery('needle');
-    const results = await screen.findByRole('region', { name: 'Matching sessions' });
-    await waitFor(() => expect(within(results).getByText('Needle one')).toBeVisible());
+    await search(view, 'needle');
+    const results = screen.getByRole('region', { name: 'Matching sessions' });
+    expect(within(results).getByText('Needle one')).toBeVisible();
     const location = within(results).getByText('Needle one').closest('[data-session-id]')!
       .querySelector<HTMLElement>('[data-session-location]')!;
     // Space, not a middle dot, separates the two parts (Hallmark: no dot-joined meta).
     expect(location).toHaveTextContent(/^Project: Workbench Group: Planning$/);
-    const project = await screen.findByRole('combobox', { name: 'Project' });
+    const project = screen.getByRole('combobox', { name: 'Project' });
     // With one machine there is no machine to choose.
     expect(screen.queryByRole('combobox', { name: 'Machine' })).not.toBeInTheDocument();
     // All projects already means all groups, so groups appear only inside a project.
     expect(screen.queryByRole('combobox', { name: 'Groups' })).not.toBeInTheDocument();
     await choose(project, 'Workbench');
-    await waitFor(() => expect(searchParams(view.requests, 'project_id').at(-1)).toBe('p1'));
+    expect(searchParams(view.requests, 'project_id').at(-1)).toBe('p1');
     const groups = screen.getByRole('combobox', { name: 'Groups' });
-    await userEvent.click(groups);
+    await user.click(groups);
     expect(screen.getByRole('listbox', { name: 'Groups' })).toHaveAttribute('aria-multiselectable', 'true');
-    await userEvent.click(screen.getByRole('option', { name: 'Planning' }));
-    await userEvent.click(screen.getByRole('option', { name: 'Review' }));
-    await waitFor(() => expect(searchParams(view.requests, 'group_ids').at(-1)?.split(',').sort()).toEqual(['g1', 'g2']));
-    await userEvent.keyboard('{Escape}');
+    await user.click(screen.getByRole('option', { name: 'Planning' }));
+    await user.click(screen.getByRole('option', { name: 'Review' }));
+    expect(searchParams(view.requests, 'group_ids').at(-1)?.split(',').sort()).toEqual(['g1', 'g2']);
+    await user.keyboard('{Escape}');
     expect(groups).toHaveTextContent('Planning, Review');
     expect(screen.getByRole('dialog', { name: 'Search sessions' })).toBeInTheDocument();
     const oldRequest = view.requests.filter((request) => request.path.startsWith('/v1/sessions/actions/search')).at(-1)!;
     // All projects widens the search again: it drops the groups with the project, so no
     // separate control repeats it.
     await choose(project, 'All projects');
-    await waitFor(() => expect(searchParams(view.requests, 'group_ids').at(-1)).toBeNull());
+    expect(searchParams(view.requests, 'group_ids').at(-1)).toBeNull();
     expect(searchParams(view.requests, 'project_id').at(-1)).toBeNull();
     expect(oldRequest.signal?.aborted).toBe(true);
     expect(project).toHaveTextContent('All projects');
@@ -782,15 +818,15 @@ describe('explicit search locations and scopes', () => {
       },
     }] });
     restore = view.restore;
-    view.setQuery('needle');
-    const groups = await screen.findByRole('combobox', { name: 'Groups' });
+    await search(view, 'needle');
+    const groups = screen.getByRole('combobox', { name: 'Groups' });
     expect(screen.queryByRole('combobox', { name: 'Project' })).not.toBeInTheDocument();
     const results = screen.getByRole('region', { name: 'Matching sessions' });
-    await waitFor(() => expect(within(results).getByText('Needle one').closest('[data-session-id]')!
-      .querySelector('[data-session-location]')).toHaveTextContent(/^Group: Planning$/));
-    await userEvent.click(groups);
-    await userEvent.click(screen.getByRole('option', { name: 'Review' }));
-    await waitFor(() => expect(searchParams(view.requests, 'group_ids').at(-1)).toBe('g2'));
+    expect(within(results).getByText('Needle one').closest('[data-session-id]')!
+      .querySelector('[data-session-location]')).toHaveTextContent(/^Group: Planning$/);
+    await user.click(groups);
+    await user.click(screen.getByRole('option', { name: 'Review' }));
+    expect(searchParams(view.requests, 'group_ids').at(-1)).toBe('g2');
     expect(searchParams(view.requests, 'project_id').at(-1)).toBeNull();
   });
   it('with one project and one group offers no choice and names no location', async () => {
@@ -803,17 +839,17 @@ describe('explicit search locations and scopes', () => {
       },
     }] });
     restore = view.restore;
-    view.setQuery('needle');
-    const results = await screen.findByRole('region', { name: 'Matching sessions' });
-    await waitFor(() => expect(within(results).getByText('Needle one').closest('[data-session-id]')!
-      .querySelector('[data-session-location]')).toBeNull());
+    await search(view, 'needle');
+    const results = screen.getByRole('region', { name: 'Matching sessions' });
+    expect(within(results).getByText('Needle one').closest('[data-session-id]')!
+      .querySelector('[data-session-location]')).toBeNull();
     expect(screen.queryByRole('combobox', { name: 'Project' })).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Groups' })).not.toBeInTheDocument();
   });
   // Regression, user report (paraphrased: the results should keep loading as the list
   // scrolls, without a button to press): the next page loads once the list's end is in view.
   it('pages the selected project and groups as the results scroll', async () => {
-    const rows = Array.from({ length: 60 }, (_, index) => listSession({
+    const rows = Array.from({ length: 4 }, (_, index) => listSession({
       id: `hit-${index}`, title: `Needle ${index}`, project_id: 'p1', project_name: 'Workbench',
       group_id: index % 2 === 0 ? 'g1' : 'g2', root: '/work',
     }));
@@ -833,42 +869,45 @@ describe('explicit search locations and scopes', () => {
       },
     }] });
     restore = view.restore;
-    view.setQuery('needle');
-    const results = await screen.findByRole('region', { name: 'Matching sessions' });
-    const project = await screen.findByRole('combobox', { name: 'Project' });
-    await userEvent.click(project);
-    await screen.findByRole('option', { name: 'Empty project' });
+    serveShortPages(rows);
+    await search(view, 'needle');
+    const results = screen.getByRole('region', { name: 'Matching sessions' });
+    const project = screen.getByRole('combobox', { name: 'Project' });
+    await user.click(project);
+    screen.getByRole('option', { name: 'Empty project' });
     expect(screen.queryByRole('option', { name: 'No project' })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('option', { name: 'Workbench' }));
-    await userEvent.click(screen.getByRole('combobox', { name: 'Groups' }));
-    await userEvent.click(await screen.findByRole('option', { name: 'Planning' }));
-    await userEvent.click(screen.getByRole('option', { name: 'Review' }));
-    await userEvent.keyboard('{Escape}');
-    await waitFor(() => expect(screen.getByText('50 of 60 matches')).toBeVisible());
-    expect(within(results).queryByText('Needle 59')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('option', { name: 'Workbench' }));
+    await user.click(screen.getByRole('combobox', { name: 'Groups' }));
+    await user.click(screen.getByRole('option', { name: 'Planning' }));
+    await user.click(screen.getByRole('option', { name: 'Review' }));
+    await user.keyboard('{Escape}');
+    expect(screen.getByText('2 of 4 matches')).toBeVisible();
+    expect(within(results).queryByText('Needle 3')).not.toBeInTheDocument();
     expect(within(results).queryByText('Needle other')).not.toBeInTheDocument();
     expect(within(results).queryByRole('button', { name: /load more/i })).not.toBeInTheDocument();
-    reachEnd();
-    await waitFor(() => expect(within(results).getByText('Needle 59')).toBeVisible());
-    expect(screen.getByText('60 matches')).toBeVisible();
-    expect(within(results).getAllByText('Workbench')).toHaveLength(60);
+    await reachEnd();
+    expect(within(results).getByText('Needle 3')).toBeVisible();
+    expect(screen.getByText('4 matches')).toBeVisible();
+    expect(within(results).getAllByText('Workbench')).toHaveLength(4);
     const last = view.requests.filter((request) => request.path.startsWith('/v1/sessions/actions/search')).at(-1)!;
     const params = new URLSearchParams(last.path.split('?')[1]);
     expect(params.get('project_id')).toBe('p1');
     expect(params.get('group_ids')).toBe('g1,g2');
-    expect(params.get('after')).toBe('50');
+    expect(params.get('after')).toBe('2');
     // The last page leaves nothing more to ask for.
-    reachEnd();
+    await reachEnd();
     expect(view.requests.filter((request) => request.path.includes('after=')).length).toBe(1);
     await choose(project, 'Empty project');
-    await waitFor(() => expect(within(results).queryByText('Needle 0')).not.toBeInTheDocument());
-    await screen.findByText('No matching sessions');
+    expect(within(results).queryByText('Needle 0')).not.toBeInTheDocument();
+    await settle();
+    expect(screen.getByText('No matching sessions')).toBeVisible();
   });
 
   it('loads the next page when the end mark appears after the reader reaches it', async () => {
-    const rows = Array.from({ length: 51 }, (_, index) => listSession({ id: `hit-${index}`, title: `Needle ${index}` }));
+    const rows = Array.from({ length: 3 }, (_, index) => listSession({ id: `hit-${index}`, title: `Needle ${index}` }));
     const view = renderSessionsScreen({ machines: [{ sessions: rows }] });
     restore = view.restore;
+    serveShortPages(rows);
     const fetch = globalThis.fetch;
     let release: (() => void) | undefined;
     globalThis.fetch = async (input, init) => {
@@ -878,20 +917,20 @@ describe('explicit search locations and scopes', () => {
       }
       return answer;
     };
-    view.setQuery('needle');
-    await waitFor(() => expect(typeof release).toBe('function'));
+    await search(view, 'needle');
+    expect(typeof release).toBe('function');
     // Keep the first page pending so its end mark cannot be observed before the scroll.
-    reachEnd();
+    await reachEnd();
     await act(async () => { release!(); });
 
     const results = screen.getByRole('region', { name: 'Matching sessions' });
-    expect(await within(results).findByText('Needle 50')).toBeVisible();
-    expect(screen.getByText('51 matches')).toBeVisible();
-    expect(searchParams(view.requests, 'after').filter(Boolean)).toEqual(['50']);
+    expect(within(results).getByText('Needle 2')).toBeVisible();
+    expect(screen.getByText('3 matches')).toBeVisible();
+    expect(searchParams(view.requests, 'after').filter(Boolean)).toEqual(['2']);
   });
 
   it('discards a late continuation when the project changes without changing the query', async () => {
-    const rows = Array.from({ length: 51 }, (_, index) => listSession({
+    const rows = Array.from({ length: 3 }, (_, index) => listSession({
       id: `old-${index}`, title: `Needle old ${index}`, project_id: 'p1', root: '/work',
     }));
     rows.push(listSession({ id: 'other', title: 'Needle other', project_id: 'p2', root: '/other' }));
@@ -902,10 +941,12 @@ describe('explicit search locations and scopes', () => {
       ] } },
     }] });
     restore = view.restore;
-    view.setQuery('needle');
-    const project = await screen.findByRole('combobox', { name: 'Project' });
+    serveShortPages(rows);
+    await search(view, 'needle');
+    const project = screen.getByRole('combobox', { name: 'Project' });
     await choose(project, 'Workbench');
-    await screen.findByText('50 of 51 matches');
+    await settle();
+    expect(screen.getByText('2 of 3 matches')).toBeVisible();
     const fetch = globalThis.fetch;
     let release: ((answer: Response) => void) | undefined;
     let lateAnswer: Response | undefined;
@@ -917,39 +958,41 @@ describe('explicit search locations and scopes', () => {
       }
       return answer;
     };
-    reachEnd();
-    await waitFor(() => expect(typeof release).toBe('function'));
+    await reachEnd();
+    expect(typeof release).toBe('function');
     const oldRequest = view.requests.filter((request) => request.path.includes('after=')).at(-1)!;
     await choose(project, 'Other');
     const results = screen.getByRole('region', { name: 'Matching sessions' });
-    await waitFor(() => expect(within(results).getByText('Needle other')).toBeVisible());
+    expect(within(results).getByText('Needle other')).toBeVisible();
     expect(oldRequest.signal?.aborted).toBe(true);
     await act(async () => { release!(lateAnswer!); });
-    expect(within(results).queryByText('Needle old 50')).not.toBeInTheDocument();
+    expect(within(results).queryByText('Needle old 2')).not.toBeInTheDocument();
     expect(within(results).getByText('Needle other')).toBeVisible();
   });
 
   it('waits for Try again after a page fails, instead of asking again on its own', async () => {
-    const rows = Array.from({ length: 51 }, (_, index) => listSession({ id: `hit-${index}`, title: `Needle ${index}` }));
+    const rows = Array.from({ length: 3 }, (_, index) => listSession({ id: `hit-${index}`, title: `Needle ${index}` }));
     const view = renderSessionsScreen({ machines: [{ sessions: rows }] });
     restore = view.restore;
-    view.setQuery('needle');
-    const results = await screen.findByRole('region', { name: 'Matching sessions' });
-    await screen.findByText('50 of 51 matches');
+    serveShortPages(rows);
+    await search(view, 'needle');
+    const results = screen.getByRole('region', { name: 'Matching sessions' });
+    await settle();
+    expect(screen.getByText('2 of 3 matches')).toBeVisible();
     const fetch = globalThis.fetch;
     let refusals = 1;
     globalThis.fetch = async (input, init) => {
       if (String(input).includes('after=') && refusals-- > 0) throw new TypeError('Failed to fetch');
       return fetch(input, init);
     };
-    reachEnd();
-    const retry = await within(results).findByRole('button', { name: 'Try loading more results again' });
+    await reachEnd();
+    const retry = within(results).getByRole('button', { name: 'Try loading more results again' });
     expect(within(results).getByText('Could not load more results.')).toBeVisible();
     // The end of the list is still in view, and nothing asks again until the reader does.
-    reachEnd();
+    await reachEnd();
     expect(refusals).toBe(0);
-    await userEvent.click(retry);
-    await waitFor(() => expect(within(results).getByText('Needle 50')).toBeVisible());
+    await user.click(retry);
+    expect(within(results).getByText('Needle 2')).toBeVisible();
     expect(within(results).queryByRole('button', { name: 'Try loading more results again' })).not.toBeInTheDocument();
   });
 
@@ -975,12 +1018,12 @@ describe('explicit search locations and scopes', () => {
       String(input).includes('/v1/session-groups') && String(input).includes('root=%2Fbroken')
         ? new Response(JSON.stringify({ error: { message: 'refused' } }), { status: 400 })
         : fetch(input, init);
-    view.setQuery('needle');
-    const results = await screen.findByRole('region', { name: 'Matching sessions' });
-    await waitFor(() => expect(within(results).getByText('Planning')).toBeVisible());
+    await search(view, 'needle');
+    const results = screen.getByRole('region', { name: 'Matching sessions' });
+    expect(within(results).getByText('Planning')).toBeVisible();
     expect(screen.getByText('Some project and group choices could not be read. Reopen search to retry.')).toBeVisible();
-    await userEvent.click(screen.getByRole('combobox', { name: 'Project' }));
-    expect(await screen.findByRole('option', { name: 'Workbench' })).toBeVisible();
+    await user.click(screen.getByRole('combobox', { name: 'Project' }));
+    expect(screen.getByRole('option', { name: 'Workbench' })).toBeVisible();
     expect(screen.getByRole('option', { name: 'Broken' })).toBeVisible();
     // A session is always in a project, so there is no No project choice and no read of
     // the groups under an empty root.
@@ -999,18 +1042,18 @@ describe('explicit search locations and scopes', () => {
       { label: 'beta', down: true, sessions: [listSession({ id: 'b1', title: 'Needle beta' })] },
     ] });
     restore = view.restore;
-    view.setQuery('needle');
-    const results = await screen.findByRole('region', { name: 'Matching sessions' });
-    await waitFor(() => expect(within(results).getByText('Needle alpha')).toBeVisible());
+    await search(view, 'needle');
+    const results = screen.getByRole('region', { name: 'Matching sessions' });
+    expect(within(results).getByText('Needle alpha')).toBeVisible();
     const dialog = screen.getByRole('dialog', { name: 'Search sessions' });
     expect(within(dialog).queryByRole('group', { name: 'Machines' })).not.toBeInTheDocument();
     const machine = within(dialog).getByRole('combobox', { name: 'Machine' });
     expect(machine).toHaveTextContent('alpha');
-    await userEvent.click(machine);
-    await waitFor(() => expect(screen.getByRole('option', { name: 'beta · Not answering' }))
-      .toHaveAttribute('aria-disabled', 'true'));
-    await userEvent.click(screen.getByRole('option', { name: 'gamma' }));
-    await waitFor(() => expect(within(results).getByText('Needle gamma')).toBeVisible());
+    await user.click(machine);
+    expect(screen.getByRole('option', { name: 'beta · Not answering' }))
+      .toHaveAttribute('aria-disabled', 'true');
+    await user.click(screen.getByRole('option', { name: 'gamma' }));
+    expect(within(results).getByText('Needle gamma')).toBeVisible();
     expect(within(results).queryByText('Needle alpha')).not.toBeInTheDocument();
     expect(machine).toHaveTextContent('gamma');
   });
