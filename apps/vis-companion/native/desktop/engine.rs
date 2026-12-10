@@ -11,10 +11,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+/// Each release publishes its installers next to its archives. The older
+/// `installer/install-vis-agent` asks for archive names that releases no longer have.
 #[cfg(not(windows))]
-const INSTALLER: &str =
-    "https://github.com/Blockether/vis/releases/download/installer/install-vis-agent";
-/// Each release publishes the Windows installer next to its archives.
+const INSTALLER: &str = "https://github.com/Blockether/vis/releases/latest/download/install.sh";
 #[cfg(windows)]
 const INSTALLER: &str = "https://github.com/Blockether/vis/releases/latest/download/install.ps1";
 const LATEST: &str = "https://github.com/Blockether/vis/releases/latest";
