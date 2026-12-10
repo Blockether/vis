@@ -285,7 +285,7 @@
       "description": "Use a path relative to the package root. Use forward slashes and no parent directory segments."
     },
     "argv": {
-      "description": "Start the command without a shell. The host can replace ${runtime_dir}, ${control_socket}, ${scratch_dir}, ${package_dir}, and the declared interpreter token (${python} or ${bb}). Use an interpreter token as a whole argument.",
+      "description": "Start the command without a shell. The host can replace ${runtime_dir}, ${scratch_dir}, ${package_dir}, and the declared interpreter token (${python} or ${bb}). Use an interpreter token as a whole argument.",
       "type": "array",
       "maxItems": 64,
       "items": {"type": "string", "maxLength": 1024},
@@ -302,7 +302,11 @@
           "description": "Use stdin and stdout for the session protocol. Do not pass a control socket path.",
           "items": {"not": {"pattern": "\\$\\{control_socket\\}"}}
         },
-        "extension": {"$ref": "#/$defs/argv"}
+        "extension": {
+          "$ref": "#/$defs/argv",
+          "description": "Use stdin and stdout for the extension protocol. Do not pass a control socket path.",
+          "items": {"not": {"pattern": "\\$\\{control_socket\\}"}}
+        }
       }
     },
     "platform_id": {"type": "string", "maxLength": 32, "pattern": "^[a-z][a-z0-9]*-[a-z0-9]+$", "description": "A platform, such as darwin-arm64 or linux-x64. A reader uses the entry of its own platform and ignores the others, also a platform that it does not know."},

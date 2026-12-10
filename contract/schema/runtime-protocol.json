@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://vis.blockether.com/schema/runtime-protocol.json",
   "title": "Extension worker protocol",
-  "description": "Run each package tool operation with one JSON object on standard input and one JSON object on standard output. On the worker socket, send one UTF-8 JSON frame on each line. Each side assigns its own request IDs. Match a reply to its request ID before you validate its value.",
+  "description": "Run each package tool operation with one JSON object on standard input and one JSON object on standard output. Send one UTF-8 JSON frame on each line of the inherited pipes: the host writes to worker stdin; the worker writes to stdout. Only protocol frames use these pipes. Each side assigns its own request IDs. Match a reply to its request ID before you validate its value.",
   "oneOf": [
     {"$ref": "#/$defs/request"},
     {"$ref": "#/$defs/reply"},
