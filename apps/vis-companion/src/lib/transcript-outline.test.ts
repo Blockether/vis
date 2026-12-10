@@ -11,6 +11,7 @@ import {
   previewPosition,
   promptLabel,
   readingTurnId,
+  transcriptRows,
   scrubIndex,
   scrubStep,
   type OutlineEntry,
@@ -259,6 +260,32 @@ describe('readingTurnId', () => {
 
   it('names the last turn when the end of the transcript is on screen', () => {
     expect(readingTurnId(scroller(2200), column(turn('t1', 100, 600), turn('t2', 600, 900)))).toBe('t2');
+  });
+
+  it('measures a chunk before a turn in it', () => {
+    // A turn inside a skipped chunk lays the whole chunk out when it is measured.
+    const measured: string[] = [];
+    const row = (id: string, top: number, bottom: number) =>
+      ({ dataset: { turnId: id }, getBoundingClientRect: () => (measured.push(id), { top, bottom }) }) as unknown as HTMLElement;
+    const chunk = (id: string, top: number, bottom: number, ...turns: HTMLElement[]) =>
+      ({ dataset: { turnChunk: '' }, children: turns, getBoundingClientRect: () => (measured.push(id), { top, bottom }) }) as unknown as HTMLElement;
+    const transcript = column(
+      chunk('c1', -2000, -500, row('t1', -2000, -1000), row('t2', -1000, -500)),
+      chunk('c2', -500, 900, row('t3', -500, 120), row('t4', 120, 900)),
+    );
+    expect(readingTurnId(scroller(1000), transcript)).toBe('t4');
+    expect(measured.filter((id) => id.startsWith('t'))).not.toContain('t1');
+    expect(readingTurnId(scroller(2200), transcript)).toBe('t4');
+  });
+});
+
+describe('transcriptRows', () => {
+  it('reads the turns of the column and of its chunks, in order', () => {
+    const row = (id: string) => ({ dataset: { turnId: id } }) as unknown as HTMLElement;
+    const chunk = (...turns: HTMLElement[]) => ({ dataset: { turnChunk: '' }, children: turns }) as unknown as HTMLElement;
+    const other = { dataset: {} } as unknown as HTMLElement;
+    const column = { children: [other, chunk(row('a'), row('b')), chunk(row('c')), row('d')] } as unknown as HTMLElement;
+    expect(transcriptRows(column).map((turn) => turn.dataset.turnId)).toEqual(['a', 'b', 'c', 'd']);
   });
 });
 

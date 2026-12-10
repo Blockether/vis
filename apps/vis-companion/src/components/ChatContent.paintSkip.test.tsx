@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AssistantMessage } from './ChatContent';
+import { AssistantMessage, TranscriptChunk } from './ChatContent';
 import type { TranscriptTurn } from '../lib/types';
 
 // Regression, reported as "scrolling a big session is slow, and it flickers":
@@ -519,6 +519,32 @@ describe('the turn beside the one being read is never skipped', () => {
 
     nearby(box, false);
     expect(watched(part)).toBe(false);
+  });
+
+  it('watches the turns of a chunk only while the chunk is in the band', async () => {
+    // Regression: every turn of a 2 000-turn session was an intersection target and a
+    // resize target, and each frame of a streamed answer walked all of them.
+    const view = render(
+      <TranscriptChunk live={false}>
+        <AssistantMessage turn={turn} />
+      </TranscriptChunk>,
+    );
+    const chunk = view.container.querySelector('[data-turn-chunk]') as HTMLElement;
+    const box = view.container.querySelector('article') as HTMLElement;
+    const part = box.querySelector('[data-transcript-part]') as HTMLElement;
+    await act(async () => {});
+    const watched = (target: Element) => neighbours.some((neighbour) => neighbour.target === target);
+    const resizing = (target: Element) => watchers.some((watcher) => watcher.target === target);
+    expect(watched(chunk)).toBe(true);
+    expect([watched(box), resizing(box), watched(part)]).toEqual([false, false, false]);
+
+    nearby(chunk, true);
+    expect([watched(box), resizing(box)]).toEqual([true, true]);
+    nearby(box, true);
+    expect(watched(part)).toBe(true);
+
+    nearby(chunk, false);
+    expect([watched(box), resizing(box), watched(part)]).toEqual([false, false, false]);
   });
 
   it('keeps the turn order between reports while no turn comes or goes', () => {

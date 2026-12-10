@@ -296,22 +296,28 @@ export function railLines(
   return { count, active: Math.min(count - 1, Math.floor((current * count) / total)) };
 }
 
-/**
- * The id of the turn on screen: the first turn that reaches below the top edge of
- * the scroller, or the last turn when the end is on screen. The turns are the direct
- * children of `column` that carry `data-turn-id`.
- */
-export function readingTurnId(viewport: HTMLElement, column: HTMLElement | null): string | null {
+/** The turns and turn chunks that are direct children of `host`, in order. */
+function rowsAndChunks(host: Element): HTMLElement[] {
   // Only the direct children are read. A `:scope >` query still visits each element of
   // each turn, and this runs in each frame of a scroll.
-  const rows = column
-    ? Array.from(column.children as HTMLCollectionOf<HTMLElement>).filter(
-        (row) => row.dataset.turnId !== undefined,
-      )
-    : [];
-  if (rows.length === 0) return null;
-  if (isAtBottom(viewport)) return rows[rows.length - 1].dataset.turnId ?? null;
-  const line = viewport.getBoundingClientRect().top + READING_INSET;
+  return Array.from(host.children as HTMLCollectionOf<HTMLElement>).filter(
+    (row) => row.dataset.turnId !== undefined || row.dataset.turnChunk !== undefined,
+  );
+}
+
+/**
+ * The turns of a transcript column, in order: its direct children with `data-turn-id`,
+ * and those of each `data-turn-chunk` child.
+ */
+export function transcriptRows(column: Element | null): HTMLElement[] {
+  if (!column) return [];
+  return rowsAndChunks(column).flatMap((row) =>
+    row.dataset.turnChunk !== undefined ? rowsAndChunks(row) : [row],
+  );
+}
+
+/** The first of `rows` whose bottom edge is below `line`, else the last one. */
+function crossing(rows: HTMLElement[], line: number): HTMLElement {
   // The rows stand in document order, so their bottom edges only grow.
   let low = 0;
   let high = rows.length - 1;
@@ -320,7 +326,26 @@ export function readingTurnId(viewport: HTMLElement, column: HTMLElement | null)
     if (rows[middle].getBoundingClientRect().bottom > line) high = middle;
     else low = middle + 1;
   }
-  return rows[low].dataset.turnId ?? null;
+  return rows[low];
+}
+
+/**
+ * The id of the turn on screen: the first turn that reaches below the top edge of
+ * the scroller, or the last turn when the end is on screen. The turns are the direct
+ * children of `column` that carry `data-turn-id`, or of its `data-turn-chunk` children.
+ * The search measures a chunk before any turn in it: a turn inside a skipped chunk
+ * would lay the whole chunk out.
+ */
+export function readingTurnId(viewport: HTMLElement, column: HTMLElement | null): string | null {
+  let rows = column ? rowsAndChunks(column) : [];
+  const atBottom = isAtBottom(viewport);
+  const line = viewport.getBoundingClientRect().top + READING_INSET;
+  for (;;) {
+    if (rows.length === 0) return null;
+    const row = atBottom ? rows[rows.length - 1] : crossing(rows, line);
+    if (row.dataset.turnChunk === undefined) return row.dataset.turnId ?? null;
+    rows = rowsAndChunks(row);
+  }
 }
 
 /**

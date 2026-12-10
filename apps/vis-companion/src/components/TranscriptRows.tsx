@@ -1,5 +1,6 @@
-import type { ComponentProps } from 'react';
-import { AssistantMessage, UserMessage } from './ChatContent';
+import { memo, type ComponentProps, type ReactNode } from 'react';
+import { AssistantMessage, TranscriptChunk, UserMessage } from './ChatContent';
+import { turnChunks } from '../lib/turn-chunks';
 import type { TranscriptTurn } from '../lib/types';
 
 /**
@@ -66,3 +67,22 @@ export function StoredTurnRow({
     </div>
   );
 }
+
+/**
+ * The stored turn rows in chunks of the column. `rows` stands in the order of `turns`.
+ * The newest chunk is where the reader and the stream are: it is never skipped.
+ */
+export const TurnChunks = memo(function TurnChunks({
+  turns,
+  rows,
+}: {
+  turns: readonly { position?: number }[];
+  rows: readonly ReactNode[];
+}) {
+  const chunks = turnChunks(turns);
+  return chunks.map((chunk, at) => (
+    <TranscriptChunk key={chunk.key} live={at === chunks.length - 1}>
+      {rows.slice(chunk.start, chunk.start + chunk.turns.length)}
+    </TranscriptChunk>
+  ));
+});

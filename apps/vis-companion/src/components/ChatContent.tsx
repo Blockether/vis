@@ -2044,6 +2044,11 @@ const REASONING_COLLAPSE_MIN_HIDDEN = 3;
 const boxMeasures = new WeakMap<Element, () => (() => void) | void>();
 const observedBoxes = new Set<Element>();
 const pendingBoxes = new Set<Element>();
+/**
+ * Boxes whose chunk or turn is out of the band: the observer drops them, and nothing
+ * measures them, until `unparkBox`. Then the observer's first answer measures them again.
+ */
+const parkedBoxes = new Set<Element>();
 let boxFrame: number | null = null;
 let boxObserver: ResizeObserver | null = null;
 
@@ -2100,6 +2105,8 @@ function flushBoxes() {
   pendingBoxes.clear();
   const writes: Array<() => void> = [];
   for (const box of targets) {
+    // A parked box lies in a skipped chunk: measuring it would lay the chunk out.
+    if (parkedBoxes.has(box)) continue;
     const write = boxMeasures.get(box)?.();
     if (write) writes.push(write);
   }
@@ -2136,10 +2143,26 @@ export function observeBox(box: Element, measure: () => (() => void) | void): ()
   if (typeof ResizeObserver !== 'undefined') sharedBoxObserver().observe(box);
   return () => {
     boxObserver?.unobserve(box);
+    parkedBoxes.delete(box);
     observedBoxes.delete(box);
     pendingBoxes.delete(box);
     boxMeasures.delete(box);
   };
+}
+
+/**
+ * Stop resizing reports for a box out of the band. Measured on 2 000 turns, the observer
+ * walked every turn in every frame of a stream. The box's chunk or turn reports for it.
+ */
+function parkBox(box: Element): void {
+  if (!observedBoxes.has(box) || parkedBoxes.has(box)) return;
+  parkedBoxes.add(box);
+  boxObserver?.unobserve(box);
+}
+
+function unparkBox(box: Element): void {
+  if (!parkedBoxes.delete(box)) return;
+  boxObserver?.observe(box);
 }
 
 export const ThinkingBand = memo(function ThinkingBand({
@@ -4452,12 +4475,17 @@ function placePart(hood: Neighbourhood, part: Element): boolean {
   const owner = hood.ownerOf.get(part);
   if (!owner || !hood.seen.has(owner) || hood.seen.get(owner)) {
     watch(hood, part);
+    unparkBox(part);
     return false;
   }
   unwatch(hood, part);
+  parkBox(part);
   const was = hood.seen.get(part);
   hood.seen.set(part, false);
-  return was === true;
+  // A turn of a chunk that left the band takes its own parts out with it.
+  let lost = was === true;
+  for (const inner of hood.parts.get(part) ?? []) if (placePart(hood, inner)) lost = true;
+  return lost;
 }
 
 /** Place the parts of this commit after every turn of it has registered. */
@@ -4482,8 +4510,9 @@ function observeNear(box: Element, onNear: (near: boolean) => void): () => void 
   hood.seen.set(box, false);
   hood.report.set(box, onNear);
   hood.groups = null;
-  // A part registers before its turn: layout effects run from the leaves up.
-  const owner = box.parentElement?.closest('[data-transcript-message]');
+  // A part registers before its turn, and a turn before its chunk: layout effects run
+  // from the leaves up.
+  const owner = box.parentElement?.closest('[data-transcript-message], [data-turn-chunk]');
   if (owner) {
     hood.ownerOf.set(box, owner);
     const parts = hood.parts.get(owner);
@@ -4685,6 +4714,23 @@ function useMeasuredPaintSkip(live: boolean) {
   }, [live]);
 
   return ref;
+}
+
+/**
+ * A run of stored turns that the engine lays out and paints as one box while the reader
+ * is far away. Measured in Chromium on 2 000 turns, every frame of a stream walked every
+ * turn: the column's flex layout, the compositing inputs of each skipped turn and the
+ * intersection of each watched turn. A chunk stands for its turns in all three, and its
+ * turns are watched only while the chunk is in the band. `flex-col` keeps each turn its
+ * own formatting context, as in the column, so no margin moves.
+ */
+export function TranscriptChunk({ live, children }: { live: boolean; children: ReactNode }) {
+  const paintSkip = useMeasuredPaintSkip(live);
+  return (
+    <section ref={paintSkip} className="flex flex-col" data-turn-chunk>
+      {children}
+    </section>
+  );
 }
 
 function TurnStamp({ position, createdAt }: { position?: number; createdAt?: number }) {

@@ -26,6 +26,7 @@ import {
   StoredTurnRow,
   TRANSCRIPT_SCROLLER_CLASS,
   transcriptColumnClass,
+  TurnChunks,
 } from '../components/TranscriptRows';
 import { ArtifactsSheet } from '../components/ArtifactsSheet';
 import { TurnAgents, agentsByTurn, currentTurn, dockTeams, leaderLane, storedAgents, storedClocks, storedLeaderLane, useAgentTeam, waitLine, type LeaderLane } from '../components/AgentTeam';
@@ -207,7 +208,7 @@ import {
   readerRetreatedFrom,
   shouldOfferLatest,
 } from '../lib/reading-position';
-import { JUMP_MARGIN, isLeaderCancelNotice, outlineEntry } from '../lib/transcript-outline';
+import { JUMP_MARGIN, isLeaderCancelNotice, outlineEntry, transcriptRows as rowsOfColumn } from '../lib/transcript-outline';
 import type {
   ContentBlock,
   GatewayCapabilities,
@@ -6041,10 +6042,7 @@ export function SessionScreen({
     }
     setJumpTarget(null);
     const viewport = scrollRef.current;
-    const row = Array.from(transcriptRef.current?.children ?? []).find(
-      (child): child is HTMLElement =>
-        child instanceof HTMLElement && child.dataset.turnId === jumpTarget,
-    );
+    const row = rowsOfColumn(transcriptRef.current).find((child) => child.dataset.turnId === jumpTarget);
     if (!viewport || !row) return;
     followingRef.current = false;
     const lineOf = () =>
@@ -6519,7 +6517,7 @@ export function SessionScreen({
                     </div>
                   )}
 
-                  {turnRows}
+                  <TurnChunks turns={visibleTurns} rows={turnRows} />
 
                   {settlingRow}
 
