@@ -86,8 +86,8 @@ describe('session row inline rename', () => {
     expect((field as HTMLInputElement).selectionEnd).toBe((field as HTMLInputElement).value.length);
     expect((field as HTMLInputElement).selectionDirection).toBe('backward');
     expect(document.querySelector(`[data-session-id="${STORY_SESSION_ROW.id}"]`)).toBeInTheDocument();
-    expect(screen.getByText(STORY_SESSION_ROW.id)).toBeVisible();
-    expect(screen.getByText(`${STORY_SESSION_ROW.turn_count} turns`)).toBeVisible();
+    // One line: the row carries no hash and no turn count.
+    expect(screen.queryByText(`${STORY_SESSION_ROW.turn_count} turns`)).toBeNull();
     expect(screen.getByText('HITL')).toBeVisible();
     expect(
       screen.getByRole('button', {

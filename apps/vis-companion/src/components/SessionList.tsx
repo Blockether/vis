@@ -51,7 +51,7 @@ import {
   sessionIsLive,
   sessionNeedsInput,
   sessionWasStopped,
-  timeLabel,
+  compactAge,
 } from '../lib/fleet';
 import { hasHardwarePointer } from '../lib/pointer';
 import { SESSION_DRAG_MIME, useSessionLift } from '../lib/session-drag';
@@ -224,7 +224,7 @@ function SessionRowSurface({
 }) {
   const layout =
     // A grouped row stands beside its 4px rail (`--row-rail`); its text still starts 16px from the edge.
-    'flex min-h-12 min-w-0 flex-1 items-center py-1.5 pl-[calc(1rem-var(--row-rail,0px))] pr-2 text-left mouse:min-h-8 mouse:py-1';
+    'flex min-h-10 min-w-0 flex-1 items-center py-1 pl-[calc(1rem-var(--row-rail,0px))] pr-2 text-left mouse:min-h-7 mouse:py-0';
   const [isPressed, setIsPressed] = useState(false);
   useEffect(() => {
     if (!isPressed) return;
@@ -433,7 +433,6 @@ export const SessionRow = memo(function SessionRow({
     (hasUnsent ? firstLine(draft.text) || attachmentSummary(draft.attachments) : '') ||
     'Untitled session';
   const live = sessionIsLive(session);
-  const turns = Number(session.turn_count ?? 0);
   // Opening a session marks its answers read on the gateway. Its list row and its
   // project page can still hold the old NEW until their next read; the visit counts
   // locally until then, without hiding any answer that arrived afterwards.
@@ -785,12 +784,12 @@ export const SessionRow = memo(function SessionRow({
               {/* Narrow lists stack metadata under the title. The container, not the
                   viewport, selects the full-width table so desktop sidebars stay readable.
                   The favorite shares the status cluster; no leading mark indents the title. */}
-              <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-2 gap-y-1 mouse:@3xl:grid-cols-[minmax(0,1fr)_4.5rem_4.5rem_7.5rem_6rem] mouse:@3xl:gap-y-0">
+              <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_2.5rem] items-center gap-x-3 gap-y-0.5">
                 {/* The NAME, and nothing but the name. The badges used to ride inside this
               cell, so every row started its flags at a different x — the longer the
               title, the further right its `NEW` — and a long title pushed them off
               the line entirely. They have their own column now. */}
-                <span className="col-start-1 row-start-1 flex min-w-0 items-center gap-1.5 mouse:@3xl:col-start-auto mouse:@3xl:row-start-auto">
+                <span className="col-start-1 row-start-1 flex min-w-0 items-center gap-1.5">
                   {/* THE LEAF is the one line a human wrote. It keeps the same
                 JetBrains Mono face as the whole app. Its 12px medium type completes
                 the hierarchy below the larger machine, project and set names, while
@@ -857,48 +856,21 @@ export const SessionRow = memo(function SessionRow({
                     </span>
                   )}
                 </span>
-                {/* `mouse:@3xl:contents` lets one DOM order cover two layouts. At every width
-              the id, turns and time stand as one line of prose under the title, also in a
-              narrow tablet sidebar: hiding them there left a list of bare titles. At 48rem
-              with a mouse that line dissolves so the id and the turn count become columns
-              in their own right. Touch keeps the two lines at every width: on a tablet the
-              columns squeezed the title the reader came for. */}
-                {/* One rank, one ink: hierarchy is carried by SIZE (title 12px vs meta 10px),
-              never by transparency — an id at 55% ink beside a `·` at 40% beside a full
-              hint made one 9px line carry three different inks and none of them readable.
-              A COUNT ends on its track's edge, not where its own digits run out:
-              left-aligned, `9 turns` stopped 6px short of the `20 turns` one row below
-              it, and a column of numbers that does not end together is not a column. */}
-                <span className="col-start-1 row-start-2 flex min-w-0 items-center gap-x-2 font-mono text-meta text-dialog-hint mouse:@3xl:contents">
-                  <span className="truncate tabular-nums">{shortId(session.id)}</span>
-                  <span className="mouse:@3xl:hidden" aria-hidden="true">
-                    ·
+                {/* ONE LINE: the title, its status and its age. The id and the turn count left the
+              row; only a search result keeps a second line, for where the session lives. */}
+                {location && (location.project !== undefined || location.group !== undefined) && (
+                  <span data-session-location className="col-span-full row-start-2 flex min-w-0 items-center gap-x-2 font-mono text-meta italic text-dialog-hint">
+                    {location.project !== undefined && (
+                      <span className="flex min-w-0 gap-x-1"><strong className="shrink-0 font-bold">Project:</strong> <span className="max-w-[12ch] truncate" title={location.project}>{location.project}</span></span>
+                    )}
+                    {/* Flex drops this space from the layout; text and screen readers keep it. */}
+                    {location.project !== undefined && location.group !== undefined && ' '}
+                    {location.group !== undefined && (
+                      <span className="flex min-w-0 gap-x-1"><strong className="shrink-0 font-bold">Group:</strong> <span className="max-w-[12ch] truncate" title={location.group}>{location.group}</span></span>
+                    )}
                   </span>
-                  <span className="whitespace-nowrap font-mono text-meta text-dialog-hint tabular-nums mouse:@3xl:justify-self-end">
-                    {turns} {turns === 1 ? 'turn' : 'turns'}
-                  </span>
-                  {/* The location rides the meta line in italics. Each name stops at 12
-                characters with an ellipsis, and its title gives the full name. In the wide
-                mouse layout this line dissolves, so the location takes its own row. */}
-                  {location && (location.project !== undefined || location.group !== undefined) && (
-                    <>
-                      <span className="mouse:@3xl:hidden" aria-hidden="true">
-                        ·
-                      </span>
-                      <span data-session-location className="flex min-w-0 items-center gap-x-2 italic mouse:@3xl:col-span-full mouse:@3xl:row-start-2">
-                        {location.project !== undefined && (
-                          <span className="flex min-w-0 gap-x-1"><strong className="shrink-0 font-bold">Project:</strong> <span className="max-w-[12ch] truncate" title={location.project}>{location.project}</span></span>
-                        )}
-                        {/* Flex drops this space from the layout; text and screen readers keep it. */}
-                        {location.project !== undefined && location.group !== undefined && ' '}
-                        {location.group !== undefined && (
-                          <span className="flex min-w-0 gap-x-1"><strong className="shrink-0 font-bold">Group:</strong> <span className="max-w-[12ch] truncate" title={location.group}>{location.group}</span></span>
-                        )}
-                      </span>
-                    </>
-                  )}
-                </span>
-                <span className="col-start-3 row-start-1 inline-flex shrink-0 items-center gap-2 justify-self-end mouse:@3xl:col-start-auto mouse:@3xl:row-start-auto mouse:@3xl:justify-self-start">
+                )}
+                <span className="col-start-2 row-start-1 inline-flex shrink-0 items-center gap-2 justify-self-end">
                   <span
                     data-session-favorite-slot
                     className="grid size-3.5 shrink-0 place-items-center"
@@ -911,7 +883,8 @@ export const SessionRow = memo(function SessionRow({
                       </>
                     )}
                   </span>
-                  <span
+                  {/* IDLE is the quiet default, so the row says nothing; every other state stays. */}
+                  {(status !== 'IDLE' || renameBusy) && <span
                     data-session-status
                     role={renameBusy ? 'status' : undefined}
                     title={
@@ -932,13 +905,13 @@ export const SessionRow = memo(function SessionRow({
                       {renameBusy ? (location ? 'SAVING' : 'Saving') : status}
                     </span>
                     {inputDescription && <span className="sr-only">{inputDescription}</span>}
-                  </span>
+                  </span>}
                 </span>
                 <span
-                  className="col-start-2 col-end-4 row-start-2 justify-self-end whitespace-nowrap font-mono text-meta text-dialog-hint tabular-nums mouse:@3xl:col-start-auto mouse:@3xl:col-end-auto mouse:@3xl:row-start-auto"
+                  className="col-start-3 row-start-1 justify-self-end whitespace-nowrap font-mono text-meta text-dialog-hint tabular-nums"
                   title={formatExact(timestamp)}
                 >
-                  {timeLabel(timestamp)}
+                  {rowAge(timestamp)}
                 </span>
               </span>
             </SessionRowSurface>
@@ -1348,6 +1321,12 @@ function dateMillis(value?: string): number {
   if (!value) return 0;
   const millis = new Date(value).getTime();
   return Number.isFinite(millis) ? millis : 0;
+}
+
+/** The row's age in one short token ("3m"), or "-" when the stamp is unreadable. */
+function rowAge(value?: string): string {
+  const millis = dateMillis(value);
+  return millis ? compactAge(millis) : '-';
 }
 
 function formatExact(value?: string): string {

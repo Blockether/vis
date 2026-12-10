@@ -80,7 +80,8 @@ describe('the machine scope always has one active machine', () => {
 
     const strip = within(screen.getByLabelText('Machines'));
     const beta = strip.getByRole('button', { name: /^beta.*unread/ });
-    expect(beta.querySelector('.bg-accent')).toHaveTextContent(/^1$/);
+    // Another machine's news is the pale count; the chosen machine's is full amber.
+    expect(beta.querySelector('.bg-machine-tab-news')).toHaveTextContent(/^1$/);
 
     await userEvent.click(beta);
     await screen.findByText('Second');
@@ -524,7 +525,8 @@ describe('a machine painted from cache has not been heard from', () => {
     // about being checked once the machine has spoken.
     await userEvent.click(strip().getByRole('button', { name: /^beta/ }));
     await screen.findByText('Second');
-    expect(strip().getByRole('button', { name: /^beta/ }).getAttribute('title')).toBeNull();
+    // The tooltip tells the age only, never that the machine is being checked.
+    expect(strip().getByRole('button', { name: /^beta/ }).getAttribute('title')).not.toMatch(/Checking/);
     view.unmount();
 
     // The relaunch: the same beta, now closed and taking the socket without answering.
@@ -558,7 +560,7 @@ describe('a machine painted from cache has not been heard from', () => {
     await screen.findByText('First');
     // Both answered: neither tile is being checked, neither is a retry.
     for (const name of [/^alpha/, /^beta/])
-      expect(strip().getByRole('button', { name }).getAttribute('title')).toBeNull();
+      expect(strip().getByRole('button', { name }).getAttribute('title')).not.toMatch(/Checking/);
     expect(strip().queryByRole('button', { name: /^Reconnect to/ })).toBeNull();
   });
 });

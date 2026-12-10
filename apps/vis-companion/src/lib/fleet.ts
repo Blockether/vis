@@ -568,6 +568,15 @@ export function shortAge(millis: number, now: number = Date.now()): string {
   return `${Math.floor(hours / 24)} d`;
 }
 
+/** A row's age in one short token: "now", "3m", "1h", "2d". */
+export function compactAge(millis: number, now: number = Date.now()): string {
+  const minutes = Math.floor(Math.max(0, now - millis) / 60_000);
+  if (minutes < 1) return 'now';
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+}
+
 /**
  * The path a session is grouped under: THE GATEWAY'S OWN RULE, which is its
  * session `root`.

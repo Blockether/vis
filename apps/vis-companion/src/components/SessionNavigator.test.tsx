@@ -36,8 +36,8 @@ describe('project heading height', () => {
 });
 
 describe('machine selection', () => {
-  // The tab counts the news and says how long ago the machine last moved (option C).
-  it('counts unread conversations in a chip and shows the age of the newest activity', () => {
+  // The tab counts the news; how long ago the machine last moved is in its tooltip only.
+  it('counts unread conversations in a chip and keeps the age of the newest activity off the tab', () => {
     vi.useFakeTimers();
     try {
       const now = Date.parse('2024-05-02T12:00:00Z');
@@ -49,14 +49,14 @@ describe('machine selection', () => {
       );
       const tab = screen.getByRole('button', { name: /^tower\s*4 unread$/ });
       expect(screen.getByText('4')).toHaveAttribute('aria-hidden', 'true');
-      expect(screen.getByText('2 min')).toHaveAttribute('aria-hidden', 'true');
+      expect(screen.queryByText('2 min')).toBeNull();
       expect(tab).toHaveAttribute('aria-description', 'Last activity 2 min ago');
-      expect(tab).not.toHaveAttribute('title');
+      expect(tab).toHaveAttribute('title', 'Last activity 2 min ago');
 
       act(() => {
         vi.advanceTimersByTime(60 * 60_000);
       });
-      expect(screen.getByText('1 h')).toBeInTheDocument();
+      expect(tab).toHaveAttribute('title', 'Last activity 1 h ago');
 
       rerender(
         <MachineTab isOn={false} lastActivityAt={Date.now()} onClick={() => {}}>
@@ -64,8 +64,8 @@ describe('machine selection', () => {
         </MachineTab>,
       );
       const idle = screen.getByRole('button', { name: 'tower' });
-      expect(screen.getByText('now')).toBeInTheDocument();
       expect(idle).toHaveAttribute('aria-description', 'Active now');
+      expect(idle).toHaveAttribute('title', 'Active now');
 
       rerender(
         <MachineTab isOn={false} unread={4} lastActivityAt={Date.now()} isDown onClick={() => {}}>

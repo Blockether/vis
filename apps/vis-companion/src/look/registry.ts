@@ -20,6 +20,10 @@ export const SCENES: Record<string, Scene> = {
     states: ['menu', 'select', 'actions', 'shift'],
     load: async () => (await import('./sessions-live')).SessionsLiveScene,
   },
+  SessionsPolish: {
+    states: ['now', 'polish', 'gap', 'band', 'next', 'chip', 'real', 'rowsA', 'rowsB', 'line', 'tight', 'rail', 'plain', 'ink', 'mark'],
+    load: async () => (await import('./sessions-polish')).SessionsPolishScene,
+  },
   RunCases: {
     states: ['closed', 'open', 'live'],
     load: async () => (await import('./run-cases')).RunCasesScene,

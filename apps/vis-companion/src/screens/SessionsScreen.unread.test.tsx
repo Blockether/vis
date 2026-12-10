@@ -58,7 +58,8 @@ describe('the NEW badge', () => {
       view.setVisible(true);
     });
     expect(screen.queryByText('NEW')).not.toBeInTheDocument();
-    expect(screen.getByText('IDLE')).toBeInTheDocument();
+    // Idle and read: the row shows no status mark.
+    expect(screen.queryByText('IDLE')).not.toBeInTheDocument();
 
     // Even a list read answered before the gateway processes the mark must not
     // resurrect the badge after the new row lands.

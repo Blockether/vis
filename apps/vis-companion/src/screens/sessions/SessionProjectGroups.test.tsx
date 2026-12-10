@@ -290,7 +290,10 @@ describe('ProjectGroup groups', () => {
     try {
       const { user } = mount();
       await band('Wallet work');
-      const header = screen.getByText('Groups').parentElement!;
+      // The Groups header paints only over the archive or a paged wall.
+      await user.click(screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
+      await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('Show archived groups'));
+      const header = (await screen.findByText('Groups')).parentElement!;
       const set = header.parentElement!;
       const observer = observed.get(header)!;
       expect(set.style.getPropertyValue('--groups-header-height')).toBe('44px');
@@ -355,13 +358,13 @@ describe('ProjectGroup groups', () => {
     const wallet = await band('Wallet work');
     const list = wallet.closest('[data-project-root]') as HTMLElement;
 
-    const groupsHeader = within(list).getByText('Groups').closest('div') as HTMLElement;
-    expect(within(groupsHeader).queryByText('1 group')).toBeNull();
+    // A live wall on one page needs no Groups header: the coloured bands name themselves.
+    expect(within(list).queryByText('Groups')).toBeNull();
     expect(within(wallet).queryByText('2 sessions')).toBeNull();
     // The project still owns its total; each set keeps only its own heading and actions.
     const sessionsHeader = within(list).getByText('Sessions').closest('div') as HTMLElement;
     expect(within(sessionsHeader).queryByText('2 sessions')).toBeNull();
-    const sessionPaper = groupsHeader.parentElement!.parentElement!;
+    const sessionPaper = wallet.closest('.bg-set-sessions') as HTMLElement;
     expect(sessionPaper).toContainElement(wallet.querySelector(`[data-session-id="${ROWS[0].id}"]`));
     expect(sessionPaper).toContainElement(list.querySelector(`[data-session-id="${LOOSE.id}"]`));
     const projectHeader = within(list).getByText(STORY_NEWER_PROJECT.name).closest('header')!;
@@ -503,10 +506,7 @@ describe('ProjectGroup groups', () => {
       }),
     );
     // Settings belong to the project, so they stand in the project's own menu only.
-    await user.click(await screen.findByRole('button', { name: `Actions for groups in ${ROOT}` }));
-    expect(within(sheet(`Groups in ${ROOT}`)).queryByRole('button', { name: 'Settings' })).toBeNull();
-    await user.click(document.body);
-    await user.click(screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
+    await user.click(await screen.findByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
     const project = within(sheet(STORY_NEWER_PROJECT.name)).getByRole('button', { name: 'Settings' });
     expect(project.querySelector('svg.lucide-settings')).toBeInTheDocument();
     await user.click(project);
@@ -561,7 +561,6 @@ describe('ProjectGroup groups', () => {
   it.each([
     { dots: `Actions for ${STORY_NEWER_PROJECT.name}`, label: STORY_NEWER_PROJECT.name },
     { dots: `Actions for sessions in ${ROOT}`, label: `Sessions in ${ROOT}` },
-    { dots: `Actions for groups in ${ROOT}`, label: `Groups in ${ROOT}` },
     { dots: 'Actions for Wallet work', label: `Groups in ${ROOT}` },
   ])('closes the menu of "$dots" with Escape', async ({ dots, label }) => {
     const { user } = mount();
@@ -617,6 +616,8 @@ describe('ProjectGroup groups', () => {
     expect(within(sheet(name)).getAllByRole('button').map((button) => button.textContent)).toEqual([
       'Rename project',
       'Change folder',
+      'New group',
+      'Show archived groups',
       'Copy path',
       'Settings',
       'Delete project',
@@ -687,11 +688,11 @@ describe('ProjectGroup groups', () => {
     expect(list.querySelectorAll(`[data-session-id="${LOOSE.id}"]`)).toHaveLength(1);
   });
 
-  it('creates a group from the Groups header menu', async () => {
+  it('creates a group from the project menu', async () => {
     const { client, user } = mount();
     await band('Wallet work');
-    await user.click(screen.getByRole('button', { name: `Actions for groups in ${ROOT}` }));
-    await user.click(within(sheet(`Groups in ${ROOT}`)).getByText('New group'));
+    await user.click(screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
+    await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('New group'));
     await user.type(screen.getByLabelText('Group name'), 'Receipts');
     await user.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(client.createSessionGroup).toHaveBeenCalledWith(ROOT, 'Receipts'));
@@ -1284,8 +1285,8 @@ describe('ProjectGroup groups', () => {
     vi.spyOn(window.navigator, 'platform', 'get').mockReturnValue('Win32');
     const { user } = mount(shelves(), undefined, '', STORY_NEWER_PROJECT.rows);
     await band('Band 00');
-    await user.click(screen.getByRole('button', { name: `Actions for groups in ${ROOT}` }));
-    await user.click(within(sheet(`Groups in ${ROOT}`)).getByText('Show archived groups'));
+    await user.click(screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
+    await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('Show archived groups'));
     const groups = (await screen.findByText('Groups')).parentElement as HTMLElement;
     const steps = await within(groups).findByRole('navigation', {
       name: `Pages of ${STORY_NEWER_PROJECT.name} groups`,
@@ -1643,11 +1644,10 @@ describe('ProjectGroup groups', () => {
     const client = shelves();
     mount(client, undefined, '', STORY_NEWER_PROJECT.rows);
 
-    const groups = (await screen.findByText('Groups')).parentElement as HTMLElement;
     await screen.findByRole('button', { name: 'Expand Band 01' });
     expect(await screen.findByRole('button', { name: 'Expand Band 23' })).toBeInTheDocument();
-    expect(within(groups).queryByText('24 groups')).toBeNull();
-    expect(within(groups).queryByRole('navigation')).toBeNull();
+    expect(screen.queryByText('Groups')).toBeNull();
+    expect(screen.queryByRole('navigation', { name: `Pages of ${STORY_NEWER_PROJECT.name} groups` })).toBeNull();
     // Neither read carries a window of bands: the gateway answers the whole live wall.
     expect(client.listSessionGroups).toHaveBeenLastCalledWith(
       ROOT,
@@ -1671,8 +1671,8 @@ describe('ProjectGroup groups', () => {
     const client = shelves();
     const { user } = mount(client, undefined, '', STORY_NEWER_PROJECT.rows);
     await band('Band 00');
-    await user.click(screen.getByRole('button', { name: `Actions for groups in ${ROOT}` }));
-    await user.click(within(sheet(`Groups in ${ROOT}`)).getByText('Show archived groups'));
+    await user.click(screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
+    await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('Show archived groups'));
 
     const groups = (await screen.findByText('Groups')).parentElement as HTMLElement;
     const steps = await within(groups).findByRole('navigation', {
@@ -1820,8 +1820,8 @@ describe('ProjectGroup groups', () => {
     await user.click(within(steps).getByRole('button', { name: 'Next page' }));
     await waitFor(() => expect(within(steps).getByText('Page 2 of 3')).toBeInTheDocument());
 
-    await user.click(screen.getByRole('button', { name: `Actions for groups in ${ROOT}` }));
-    await user.click(within(sheet(`Groups in ${ROOT}`)).getByText('Show archived groups'));
+    await user.click(screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
+    await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('Show archived groups'));
     await waitFor(() =>
       expect(client.listSessionGroups).toHaveBeenLastCalledWith(
         ROOT, expect.any(AbortSignal), 'only', ARCHIVED_BANDS,
@@ -1893,8 +1893,8 @@ describe('ProjectGroup groups', () => {
     const client = shelves();
     const { user } = mount(client, undefined, '', STORY_NEWER_PROJECT.rows);
     await band('Band 00');
-    await user.click(screen.getByRole('button', { name: `Actions for groups in ${ROOT}` }));
-    await user.click(within(sheet(`Groups in ${ROOT}`)).getByText('Show archived groups'));
+    await user.click(screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
+    await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('Show archived groups'));
     const groups = (await screen.findByText('Groups')).parentElement as HTMLElement;
     const steps = await within(groups).findByRole('navigation', {
       name: `Pages of ${STORY_NEWER_PROJECT.name} groups`,

@@ -162,9 +162,12 @@ function groupSet(
   hasGroups: boolean,
   isRevealing: boolean,
   pageCount: number,
-): { isPainted: boolean; isInProjectMenu: boolean } {
+): { isPainted: boolean; hasHeader: boolean; isInProjectMenu: boolean } {
   const hasSet = hasGroups || isRevealing || pageCount > 1;
-  return { isPainted: !searching && hasSet, isInProjectMenu: !hasSet };
+  // The bands carry their own colour, so a Groups caption only earns its place when it
+  // holds something: a pager or the archived switch. Its verbs live in the project menu.
+  const hasHeader = isRevealing || pageCount > 1;
+  return { isPainted: !searching && hasSet, hasHeader: !searching && hasHeader, isInProjectMenu: !hasHeader };
 }
 
 /** Whether the open menu step belongs to the project's own menu, besides its root. */
@@ -425,9 +428,11 @@ function SetHeader({
   return (
     <div
       ref={headerRef}
-      className={`sticky top-[var(--project-header-height,3.5rem)] z-5 flex min-h-11 flex-wrap items-center gap-x-2 gap-y-0 border-b border-edge-strong last:border-b-0 pl-4 mouse:static mouse:min-h-8 ${label === 'Groups' ? 'bg-set-groups' : 'border-t bg-set-sessions'}`}
+      className={`sticky top-[var(--project-header-height,3.5rem)] z-5 flex flex-wrap items-center gap-x-2 gap-y-0 border-b border-edge-strong last:border-b-0 pl-4 mouse:static ${label === 'Groups' ? 'min-h-10 bg-set-groups mouse:min-h-8' : 'min-h-10 border-t bg-set-groups mouse:min-h-8'}`}
     >
-      <span className="flex items-center font-mono text-ui font-medium text-white">
+      {/* Sessions is drawn as a group band without a colour: the loose rows are the set
+          that belongs to no group. A 1px strong rule cuts it from the last group. */}
+      <span className={`flex items-center font-mono text-ui text-white ${label === 'Groups' ? 'font-medium' : 'font-bold'}`}>
         {label}
         {selection && <SelectedCount count={selection.count} />}
       </span>
@@ -2642,7 +2647,7 @@ export const ProjectGroup = memo(function ProjectGroup({
           >
             {groupView.isPainted && (
               <div>
-                <SetHeader
+                {groupView.hasHeader && <SetHeader
                   label="Groups"
                   isArchived={isGroupRevealing}
                   navigation={groupPager}
@@ -2658,7 +2663,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                       <DotsIcon className="size-3.5" />
                     </Button>
                   }
-                />
+                />}
                 {emptyGroups && (
                   <p className="bg-set-groups px-4 py-3 font-mono text-meta text-dialog-hint">
                     No archived groups in this project.

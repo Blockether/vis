@@ -377,6 +377,13 @@
      Default light gives the machine switcher a flatter surface below. */
   --color-level-machine: var(--level-machine, color-mix(in oklab, var(--fg) 9%, var(--surface)));
   --color-level-project: var(--level-project, color-mix(in oklab, var(--fg) 4%, var(--surface)));
+  /* Machine tabs are solid paper with no frame: the chosen one wears the "you are here"
+     paper, the others a faint step. A count on another machine is pale amber, so only the chosen machine's news is loud. */
+  --color-machine-tab: color-mix(in oklab, var(--fg) 5%, var(--surface));
+  --color-machine-tab-hover: color-mix(in oklab, var(--fg) 9%, var(--surface));
+  --color-machine-tab-on: var(--color-standing);
+  --color-machine-tab-mark: color-mix(in oklab, var(--fg) 30%, var(--surface));
+  --color-machine-tab-news: color-mix(in oklab, var(--primary) 28%, var(--surface));
   /* THE ROW YOU ARE STANDING IN: the session the pane beside the list is showing.
      Mixed from the ACCENT rather than the ink, so the row reads as a place you are
      rather than one more depth step — and so the leading edge stays the GROUP's, which

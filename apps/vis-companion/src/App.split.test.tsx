@@ -164,14 +164,15 @@ describe('a desk keeps the list beside the conversation', () => {
       restoreDensity();
     };
     const mark = await screen.findByText('NEW ×2');
-    // In the row's ONE status mark, where the same row otherwise reads IDLE.
+    // In the row's ONE status mark, which an idle, read row leaves empty.
     expect(mark.closest('[data-session-status]')).toBeVisible();
 
     fireEvent.click(screen.getByText('Alpha one'));
     await screen.findByLabelText('Message Vis');
     // Nothing was written and nothing was sent: the conversation on screen is read.
     await waitFor(() => expect(screen.queryByText('NEW ×2')).toBeNull());
-    expect(within(screen.getByRole('region', { name: 'Sessions' })).getByText('IDLE')).toBeVisible();
+    // A read, idle row shows no status mark at all.
+    expect(within(screen.getByRole('region', { name: 'Sessions' })).queryByText('IDLE')).toBeNull();
     view.unmount();
   });
 });

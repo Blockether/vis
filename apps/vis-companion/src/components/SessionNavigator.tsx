@@ -18,7 +18,7 @@ import {
 import { useClock } from '../lib/clock';
 import { shortAge } from '../lib/fleet';
 import type { PullPhase } from '../lib/pull-to-search';
-import { ChevronIcon, LoadingIcon, PlusIcon, ProjectsIcon, SearchIcon } from './icons';
+import { ChevronIcon, LoadingIcon, PlusIcon, SearchIcon } from './icons';
 import { Button } from '@/components/ui/button';
 import { overlayLayer } from '@/components/ui/layers';
 import { cn } from '@/lib/utils';
@@ -29,7 +29,7 @@ const PROJECT_DISCLOSURE_CLASS =
 
 // The strip clips the tab, so put the focus outline inside its frame.
 const MACHINE_TAB_CLASS =
-  "relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-none border border-field-edge px-2.5 font-mono text-meta transition-colors duration-150 after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] focus-visible:outline-2 focus-visible:-outline-offset-1 motion-reduce:transition-none mouse:h-7 mouse:after:content-none";
+  "relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-none px-3 font-mono text-meta transition-colors duration-150 after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] focus-visible:outline-2 focus-visible:-outline-offset-1 motion-reduce:transition-none mouse:h-7 mouse:after:content-none";
 
 const HEADER_TYPE = 'text-title';
 
@@ -38,7 +38,7 @@ const HEADER_TYPE = 'text-title';
  * A lower rule separates each sticky heading from the content below.
  */
 const HEADER_BAND =
-  'min-h-14 items-stretch mouse:min-h-12 z-10 border-b border-edge-strong [--dialog-hint:var(--footer-strong)]';
+  'min-h-12 items-stretch z-10 border-b border-edge-strong [--dialog-hint:var(--footer-strong)]';
 
 /**
  * The session list's pull gesture takes over the app bar with the action a release would take.
@@ -707,11 +707,12 @@ export function MachineSwitcher({ children }: { children: ReactNode }) {
 const MACHINE_AGE_TICK_MS = 30_000;
 
 /**
- * One tab of the machine switch. Each tab has a quiet grey frame. The age is italic and in
- * brackets, so it never reads as part of the name. The chosen machine has bold ink and a dark frame,
- * never a fill or a colour. Yellow means news only: a chip counts the
- * conversations with unread answers. The age of the newest activity follows, muted.
- * A machine known down becomes a retry action with no pressed state, count or age.
+ * One tab of the machine switch: square solid paper, no frame. The chosen machine has a darker
+ * paper, bold ink and a green mark; the others a faint paper, muted ink and a grey mark.
+ * Yellow means news only: a square counts the conversations with unread answers, full amber
+ * on the chosen machine and pale on the others. The age of the newest activity is in the
+ * tooltip and the description, not on the tab. A machine known down becomes a retry action
+ * with no pressed state, count or age.
  */
 export function MachineTab({
   isOn,
@@ -728,7 +729,7 @@ export function MachineTab({
   isOn: boolean;
   /** Conversations on this machine with an answer nobody has read. */
   unread?: number;
-  /** When this machine last moved (epoch ms), shown as "· 2 min"; absent shows no time. */
+  /** When this machine last moved (epoch ms), told in the tooltip; absent tells no time. */
   lastActivityAt?: number | null;
   /** Not answering: retry instead of selecting; an error-toned name replaces the removed mark. */
   isDown?: boolean;
@@ -750,6 +751,7 @@ export function MachineTab({
   const isAgeShown = !isDown && !note && lastActivityAt != null;
   const now = useClock(isAgeShown, MACHINE_AGE_TICK_MS);
   const age = isAgeShown && lastActivityAt != null ? shortAge(lastActivityAt, now) : null;
+  const ageSentence = age ? (age === 'now' ? 'Active now' : `Last activity ${age} ago`) : undefined;
   return (
     <Button
       variant="plain"
@@ -757,19 +759,20 @@ export function MachineTab({
       // Keep the frame width when the tab gains a fill. Use error ink for the reconnect action and its outline.
       className={cn(
         MACHINE_TAB_CLASS,
+        // The status mark is a pseudo-element, so the name stays the tab's first child.
+        "before:size-1.5 before:shrink-0 before:content-['']",
         isDown
-          ? 'text-err-ink focus-visible:outline-err-ink'
+          ? 'bg-machine-tab before:bg-err text-err-ink focus-visible:outline-err-ink'
           : isOn
-            ? 'bg-standing font-bold text-white focus-visible:outline-white'
-            : 'text-dialog-hint hover:border-accent hover:text-white focus-visible:outline-white',
+            ? 'bg-machine-tab-on before:bg-ok font-bold text-white focus-visible:outline-white'
+            : 'bg-machine-tab before:bg-machine-tab-mark font-medium text-muted hover:bg-machine-tab-hover hover:text-white focus-visible:outline-white',
       )}
       type="button"
       aria-pressed={isDown ? undefined : isOn}
       aria-label={label}
-      title={title}
-      // The age is drawn for the eye only; its sentence is the description, so the
-      // tab keeps its name while the clock moves.
-      aria-description={age ? (age === 'now' ? 'Active now' : `Last activity ${age} ago`) : undefined}
+      title={title ?? ageSentence}
+      // The age is a description, so the tab keeps its name while the clock moves.
+      aria-description={ageSentence}
       // The tile answers its own press, so it is the live region: `Reconnecting…`
       // and what came back are read out where the finger already is.
       aria-live={isDown ? 'polite' : undefined}
@@ -779,18 +782,15 @@ export function MachineTab({
       {hasUnread && (
         <span
           aria-hidden="true"
-          className="inline-flex h-4 min-w-4 items-center justify-center bg-accent px-1 text-meta font-bold text-accent-foreground"
+          className={cn(
+            'inline-flex h-4 min-w-4 items-center justify-center px-1 text-meta',
+            isOn ? 'bg-accent font-bold text-accent-foreground' : 'bg-machine-tab-news font-semibold text-white',
+          )}
         >
           {unread}
         </span>
       )}
       {hasUnread && <span className="sr-only">{unread} unread</span>}
-      {/* Muted by the hint ink, not by opacity: a faded hint fell under 3:1 on a tab. */}
-      {age && (
-        <span aria-hidden="true" className="font-normal italic text-dialog-hint before:content-['('] after:content-[')']">
-          {age}
-        </span>
-      )}
       {note && <span className={isNoteError ? 'text-err' : 'opacity-80'}>{note}</span>}
     </Button>
   );
@@ -855,8 +855,7 @@ export function NewSessionButton({
  * no inventory behind it: each project's own menu renames it, moves it to another
  * folder or deletes it, so the list itself is the inventory.
  *
- * It wears the app's one mark for a place on disk, not a plus: the plus beside it
- * starts a session. It names the machine for assistive technology and anchors the
+ * It wears a plus: the strip's one verb adds a project. It names the machine for assistive technology and anchors the
  * sheet without changing the measured box on press.
  */
 export function MachineProjectsButton({
@@ -876,7 +875,7 @@ export function MachineProjectsButton({
       title={title}
       onClick={(event) => onPress(event.currentTarget)}
     >
-      <ProjectsIcon className="size-4" />
+      <PlusIcon className="size-4" />
     </Button>
   );
 }
