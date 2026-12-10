@@ -118,12 +118,7 @@ The receipt omits the Task handle and child's final answer. [Subagent rules](cou
 
 ## Cancel a child task from the sandbox
 
-```python
-receipt = await council.cancel("a18")
-print(receipt["status"])
-```
-
-Pass one child task ID or child session ID. Only its leader can cancel it. You do not need a Task
+`await council.cancel("a18")` cancels one child. Pass one child task ID or child session ID. Only its leader can cancel it. You do not need a Task
 handle. A waiting, queued or running child becomes `cancelled`. A running turn stops, and the next
 ready child can use the slot. A child that already ended keeps its status.
 
