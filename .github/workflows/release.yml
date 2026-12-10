@@ -259,7 +259,7 @@ jobs:
           sh install.sh --components tui --no-modify-path
           vis="$VIS_INSTALL_DIR/vis-agent"
           test "$("$vis" --version)" = "vis-agent ${VIS_TAG#v}"
-          "$vis" switch list
+          "$vis" update --list
       - name: Install with install.ps1
         if: runner.os == 'Windows'
         shell: pwsh
@@ -274,7 +274,7 @@ jobs:
           $vis = Join-Path $env:VIS_INSTALL_DIR 'vis-agent.exe'
           $version = & $vis --version
           if ($version -ne "vis-agent $($env:VIS_TAG.Substring(1))") { throw "unexpected version: $version" }
-          & $vis switch list
+          & $vis update --list
       # Ubuntu 24.04 restricts user namespaces under AppArmor. The doctor must report
       # it, and `vis-agent apparmor` must fix it for the installed engine only. The
       # smoke below then needs the profile, as the sysctl stays on.
