@@ -1659,6 +1659,15 @@
             "is_growing": {
               "$ref": "#/$defs/is_growing"
             },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
+            },
             "text": {
               "$ref": "common.json#/$defs/non_blank_string"
             },
@@ -1705,6 +1714,15 @@
             },
             "is_growing": {
               "$ref": "#/$defs/is_growing"
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
             },
             "value": {
               "oneOf": [
@@ -1761,6 +1779,15 @@
             "is_growing": {
               "$ref": "#/$defs/is_growing"
             },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
+            },
             "steps": {
               "default": [],
               "type": "array",
@@ -1806,6 +1833,15 @@
             "is_growing": {
               "$ref": "#/$defs/is_growing"
             },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
+            },
             "lanes": {
               "default": [],
               "type": "array",
@@ -1850,6 +1886,15 @@
             },
             "is_growing": {
               "$ref": "#/$defs/is_growing"
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
             },
             "badges": {
               "default": [],
@@ -1897,6 +1942,15 @@
             },
             "is_growing": {
               "$ref": "#/$defs/is_growing"
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
             },
             "is_ordered": {
               "default": false,
@@ -1948,6 +2002,15 @@
             },
             "is_growing": {
               "$ref": "#/$defs/is_growing"
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
             },
             "kind": {
               "default": "bar",
@@ -2007,6 +2070,15 @@
             },
             "is_growing": {
               "$ref": "#/$defs/is_growing"
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
             },
             "lines": {
               "default": [],
@@ -2083,6 +2155,15 @@
             },
             "is_growing": {
               "$ref": "#/$defs/is_growing"
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
             },
             "columns": {
               "type": "array",
@@ -2187,6 +2268,15 @@
             "is_growing": {
               "$ref": "#/$defs/is_growing"
             },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
+            },
             "links": {
               "default": [],
               "type": "array",
@@ -2228,6 +2318,15 @@
             },
             "is_growing": {
               "$ref": "#/$defs/is_growing"
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
             },
             "label": {
               "$ref": "common.json#/$defs/non_blank_string"
@@ -2292,6 +2391,15 @@
             "is_growing": {
               "$ref": "#/$defs/is_growing"
             },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
+            },
             "direction": {
               "$ref": "#/$defs/flex_direction",
               "default": "column"
@@ -2353,6 +2461,15 @@
             "is_growing": {
               "$ref": "#/$defs/is_growing"
             },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
+            },
             "columns": {
               "type": "integer",
               "minimum": 1,
@@ -2412,6 +2529,15 @@
             "is_growing": {
               "$ref": "#/$defs/is_growing"
             },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
+            },
             "label": {
               "$ref": "common.json#/$defs/non_blank_string"
             },
@@ -2468,6 +2594,15 @@
             },
             "is_growing": {
               "$ref": "#/$defs/is_growing"
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
             },
             "label": {
               "$ref": "common.json#/$defs/non_blank_string"
@@ -2530,6 +2665,24 @@
             "is_growing": {
               "$ref": "#/$defs/is_growing"
             },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
+            },
+            "side": {
+              "enum": [
+                "center",
+                "left",
+                "right",
+                "bottom"
+              ],
+              "description": "Where the window shows: `center` (the default), or a drawer from the left, right or bottom edge."
+            },
             "label": {
               "$ref": "common.json#/$defs/non_blank_string"
             },
@@ -2588,6 +2741,15 @@
             },
             "is_growing": {
               "$ref": "#/$defs/is_growing"
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
             },
             "label": {
               "$ref": "common.json#/$defs/non_blank_string"
@@ -2706,6 +2868,15 @@
             "is_growing": {
               "$ref": "#/$defs/is_growing"
             },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
+            },
             "is_multiple": {
               "type": "boolean",
               "default": false
@@ -2749,6 +2920,15 @@
             "is_growing": {
               "$ref": "#/$defs/is_growing"
             },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
+            },
             "label": {
               "$ref": "common.json#/$defs/non_blank_string"
             },
@@ -2790,6 +2970,15 @@
             },
             "is_growing": {
               "$ref": "#/$defs/is_growing"
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
             },
             "label": {
               "$ref": "common.json#/$defs/non_blank_string"
@@ -2838,6 +3027,15 @@
             "is_growing": {
               "$ref": "#/$defs/is_growing"
             },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
+            },
             "label": {
               "$ref": "common.json#/$defs/non_blank_string"
             },
@@ -2881,6 +3079,9 @@
             "id": {"$ref": "common.json#/$defs/non_blank_string"},
             "type": {"const": "tally"},
             "is_growing": {"$ref": "#/$defs/is_growing"},
+            "when": {"$ref": "#/$defs/expr"},
+            "bind": {"$ref": "#/$defs/bind"},
+            "hint": {"$ref": "#/$defs/hint"},
             "label": {"$ref": "common.json#/$defs/non_blank_string"},
             "segments": {"$ref": "#/$defs/tally_segments"},
             "total": {"$ref": "#/$defs/tally_total"}
@@ -2908,6 +3109,9 @@
             "id": {"$ref": "common.json#/$defs/non_blank_string"},
             "type": {"const": "compare"},
             "is_growing": {"$ref": "#/$defs/is_growing"},
+            "when": {"$ref": "#/$defs/expr"},
+            "bind": {"$ref": "#/$defs/bind"},
+            "hint": {"$ref": "#/$defs/hint"},
             "label": {"$ref": "common.json#/$defs/non_blank_string"},
             "rows": {"$ref": "#/$defs/compare_rows"}
           },
@@ -2940,6 +3144,15 @@
             },
             "is_growing": {
               "$ref": "#/$defs/is_growing"
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
             },
             "label": {
               "$ref": "common.json#/$defs/non_blank_string"
@@ -2993,6 +3206,18 @@
             },
             "is_growing": {
               "$ref": "#/$defs/is_growing"
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
+            },
+            "on": {
+              "$ref": "#/$defs/actions"
             },
             "label": {
               "$ref": "common.json#/$defs/non_blank_string"
@@ -3065,6 +3290,15 @@
             },
             "is_growing": {
               "$ref": "#/$defs/is_growing"
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
             }
           },
           "required": [
@@ -3098,6 +3332,15 @@
             },
             "is_growing": {
               "$ref": "#/$defs/is_growing"
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
             },
             "label": {
               "$ref": "common.json#/$defs/non_blank_string"
@@ -3200,6 +3443,15 @@
             "is_growing": {
               "$ref": "#/$defs/is_growing"
             },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
+            },
             "label": {
               "$ref": "common.json#/$defs/non_blank_string"
             },
@@ -3280,6 +3532,15 @@
             },
             "is_growing": {
               "$ref": "#/$defs/is_growing"
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
             },
             "label": {
               "$ref": "common.json#/$defs/non_blank_string"
@@ -3390,6 +3651,15 @@
             "is_growing": {
               "$ref": "#/$defs/is_growing"
             },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
+            },
             "width": {
               "type": "number",
               "exclusiveMinimum": 0,
@@ -3488,6 +3758,15 @@
             },
             "is_growing": {
               "$ref": "#/$defs/is_growing"
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
             },
             "zoom": {
               "type": "number",
@@ -3624,6 +3903,15 @@
             "is_growing": {
               "$ref": "#/$defs/is_growing"
             },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
+            },
             "label": {
               "$ref": "common.json#/$defs/non_blank_string"
             },
@@ -3709,6 +3997,15 @@
             },
             "is_growing": {
               "$ref": "#/$defs/is_growing"
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
             }
           },
           "required": [
@@ -3786,6 +4083,15 @@
             },
             "is_growing": {
               "$ref": "#/$defs/is_growing"
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
             }
           },
           "required": [
@@ -3860,6 +4166,15 @@
             },
             "is_growing": {
               "$ref": "#/$defs/is_growing"
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
             }
           },
           "required": [
@@ -3937,6 +4252,15 @@
             },
             "is_growing": {
               "$ref": "#/$defs/is_growing"
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
             }
           },
           "required": [
@@ -4012,6 +4336,15 @@
             },
             "is_growing": {
               "$ref": "#/$defs/is_growing"
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
             }
           },
           "required": [
@@ -4089,6 +4422,15 @@
             },
             "is_growing": {
               "$ref": "#/$defs/is_growing"
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
             }
           },
           "required": [
@@ -4168,6 +4510,15 @@
             },
             "is_growing": {
               "$ref": "#/$defs/is_growing"
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
             }
           },
           "required": [
@@ -4258,6 +4609,22 @@
             "is_growing": {
               "$ref": "#/$defs/is_growing"
             },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
+            },
+            "display": {
+              "enum": [
+                "menu",
+                "radio"
+              ],
+              "description": "`menu` (the default) opens a list; `radio` shows every option at once."
+            },
             "is_multiple": {
               "type": "boolean",
               "default": false
@@ -4289,8 +4656,438 @@
             "is_required",
             "options"
           ]
+        },
+        {
+          "x-vis-builder": [
+            {
+              "name": "vis.ui.each",
+              "type": "each",
+              "fields": [
+                {
+                  "field": "children",
+                  "coerce": "vector",
+                  "python": "spread"
+                }
+              ],
+              "options": true,
+              "python_call": {
+                "positional": [
+                  [
+                    "node_id",
+                    "any",
+                    {
+                      "field": "id"
+                    }
+                  ],
+                  [
+                    "items",
+                    "any",
+                    {
+                      "field": "items"
+                    }
+                  ],
+                  [
+                    "key",
+                    "any",
+                    {
+                      "field": "key"
+                    }
+                  ]
+                ],
+                "rest": [
+                  [
+                    "children",
+                    "map"
+                  ]
+                ],
+                "keyword": [
+                  [
+                    "empty",
+                    "field?",
+                    null
+                  ],
+                  [
+                    "is_growing",
+                    "field?",
+                    null
+                  ]
+                ],
+                "form": "container"
+              },
+              "doc": "Repeat the children for each item of an expression's list. `key` is a path into each item, like `/id`, that names the item. In the children, `$item` reads the item and `$index` its place. `empty` shows when the list is empty."
+            }
+          ],
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Repeats its children for each item of the `items` list. The client builds one copy per item, keyed by the `key` path of the item; a child's id becomes `<each id>/<key>/<child id>`. At most 500 items show.",
+          "properties": {
+            "id": {
+              "$ref": "common.json#/$defs/non_blank_string"
+            },
+            "type": {
+              "const": "each"
+            },
+            "is_growing": {
+              "$ref": "#/$defs/is_growing"
+            },
+            "label": {
+              "$ref": "common.json#/$defs/non_blank_string"
+            },
+            "items": {
+              "$ref": "#/$defs/expr"
+            },
+            "key": {
+              "$ref": "#/$defs/state_path"
+            },
+            "empty": {
+              "$ref": "common.json#/$defs/non_blank_string"
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/component"
+              },
+              "minItems": 1
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
+            }
+          },
+          "required": [
+            "id",
+            "type",
+            "items",
+            "key",
+            "children"
+          ]
+        },
+        {
+          "x-vis-builder": [
+            {
+              "name": "vis.ui.tabs",
+              "type": "tabs",
+              "fields": [
+                {
+                  "field": "children",
+                  "coerce": "vector",
+                  "python": "spread"
+                }
+              ],
+              "options": true,
+              "python_call": {
+                "positional": [
+                  [
+                    "node_id",
+                    "any",
+                    {
+                      "field": "id"
+                    }
+                  ]
+                ],
+                "rest": [
+                  [
+                    "children",
+                    "map"
+                  ]
+                ],
+                "keyword": [
+                  [
+                    "state",
+                    "field?",
+                    null
+                  ],
+                  [
+                    "default",
+                    "field?",
+                    null
+                  ],
+                  [
+                    "is_growing",
+                    "field?",
+                    null
+                  ]
+                ],
+                "form": "container"
+              },
+              "doc": "Show one child at a time, with a tab for each child. The tab text is the child's label, else its id. `default` names the first open child. `state` stores the open child's id at a path of the view state."
+            }
+          ],
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Shows one child at a time. Each child is a tab, named by its label. Switching tabs is local: it sends nothing to the owner.",
+          "properties": {
+            "id": {
+              "$ref": "common.json#/$defs/non_blank_string"
+            },
+            "type": {
+              "const": "tabs"
+            },
+            "is_growing": {
+              "$ref": "#/$defs/is_growing"
+            },
+            "label": {
+              "$ref": "common.json#/$defs/non_blank_string"
+            },
+            "state": {
+              "$ref": "#/$defs/state_path"
+            },
+            "default": {
+              "$ref": "common.json#/$defs/non_blank_string"
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/component"
+              },
+              "minItems": 1
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
+            }
+          },
+          "required": [
+            "id",
+            "type",
+            "children"
+          ]
+        },
+        {
+          "x-vis-builder": [
+            {
+              "name": "vis.ui.avatar",
+              "type": "avatar",
+              "fields": [
+                {
+                  "field": "text",
+                  "coerce": "string"
+                }
+              ],
+              "options": true,
+              "python_call": {
+                "positional": [
+                  [
+                    "node_id",
+                    "any",
+                    {
+                      "field": "id"
+                    }
+                  ],
+                  [
+                    "text",
+                    "any"
+                  ]
+                ],
+                "keyword": [
+                  [
+                    "tone",
+                    "field?",
+                    null
+                  ],
+                  [
+                    "size",
+                    "field?",
+                    null
+                  ]
+                ]
+              },
+              "doc": "Show a person or agent as a round mark with initials. `text` is the full name."
+            }
+          ],
+          "type": "object",
+          "additionalProperties": false,
+          "description": "A round mark with the initials of `text`, the name of a person or an agent.",
+          "properties": {
+            "id": {
+              "$ref": "common.json#/$defs/non_blank_string"
+            },
+            "type": {
+              "const": "avatar"
+            },
+            "is_growing": {
+              "$ref": "#/$defs/is_growing"
+            },
+            "text": {
+              "$ref": "common.json#/$defs/non_blank_string"
+            },
+            "tone": {
+              "$ref": "#/$defs/tone"
+            },
+            "size": {
+              "enum": [
+                "small",
+                "medium",
+                "large"
+              ]
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
+            }
+          },
+          "required": [
+            "id",
+            "type",
+            "text"
+          ]
+        },
+        {
+          "x-vis-builder": [
+            {
+              "name": "vis.ui.skeleton",
+              "type": "skeleton",
+              "fields": [],
+              "options": true,
+              "python_call": {
+                "positional": [
+                  [
+                    "node_id",
+                    "any",
+                    {
+                      "field": "id"
+                    }
+                  ]
+                ],
+                "keyword": [
+                  [
+                    "lines",
+                    "field?",
+                    null
+                  ],
+                  [
+                    "variant",
+                    "field?",
+                    null
+                  ]
+                ]
+              },
+              "doc": "Show a placeholder while content loads: `lines` gray text lines (3 by default), or one `block`."
+            }
+          ],
+          "type": "object",
+          "additionalProperties": false,
+          "description": "A placeholder for content that is loading.",
+          "properties": {
+            "id": {
+              "$ref": "common.json#/$defs/non_blank_string"
+            },
+            "type": {
+              "const": "skeleton"
+            },
+            "is_growing": {
+              "$ref": "#/$defs/is_growing"
+            },
+            "lines": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 12
+            },
+            "variant": {
+              "enum": [
+                "text",
+                "block"
+              ]
+            },
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "bind": {
+              "$ref": "#/$defs/bind"
+            },
+            "hint": {
+              "$ref": "#/$defs/hint"
+            }
+          },
+          "required": [
+            "id",
+            "type"
+          ]
         }
       ]
+    },
+    "expr": {
+      "description": "A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their results. The gateway compiles it and refuses an unknown operator, a deep or large expression, or a state path that the view state does not declare."
+    },
+    "bind": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 8,
+      "additionalProperties": {
+        "$ref": "#/$defs/expr"
+      },
+      "description": "Node fields that the client computes from the view state. Each key names a field of this node: label, text, title, description, detail, meta, tone, variant, is_disabled, is_open, is_selected, is_active, done, total, or the value of a progress. The result replaces the field while it has the field's type."
+    },
+    "hint": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "A short tooltip for the node."
+    },
+    "state_path": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 200,
+      "description": "A JSON pointer into the view state, like `/filter`."
+    },
+    "action": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "$set": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "$set"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "$toggle": {
+              "$ref": "#/$defs/state_path"
+            }
+          },
+          "required": [
+            "$toggle"
+          ]
+        }
+      ],
+      "description": "A local change of the view state: `{\"$set\": [path, expr]}` or `{\"$toggle\": path}`."
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/action"
+      },
+      "minItems": 1,
+      "maxItems": 8
+    },
+    "view_state": {
+      "type": "object",
+      "maxProperties": 64,
+      "description": "Local client state of the view, at most 64 KiB. Each client keeps its own copy: tabs, filters and expanded rows. It is not sent back to the owner and has no seq. Expressions read it and `on` actions change it."
     },
     "multiple_choice_value": {
       "type": "array",
@@ -4710,6 +5507,9 @@
         },
         "description": {
           "$ref": "common.json#/$defs/non_blank_string"
+        },
+        "state": {
+          "$ref": "#/$defs/view_state"
         },
         "source": {
           "$ref": "common.json#/$defs/non_blank_string"
@@ -5633,6 +6433,9 @@
         },
         "description": {
           "$ref": "common.json#/$defs/non_blank_string"
+        },
+        "state": {
+          "$ref": "#/$defs/view_state"
         },
         "nodes": {
           "type": "array",

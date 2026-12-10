@@ -292,6 +292,10 @@ Declare each node once with an ID. Call its methods on `view[id]`.
 | `ui.collapsible(id, label, *nodes)` | A part that a person can show or hide | `.set(label=, description=)` |
 | `ui.dialog(id, title, *nodes)` | A window over the view | `.set(label=, description=, is_open=)` |
 | `ui.menu(id, label, *items)` | A list of commands | `.set(label=)` |
+| `ui.tabs(id, *nodes, state=None, default=None)` | One child at a time, with a tab for each child | No handle. Change the children by ID. |
+| `ui.each(id, items, key, *nodes, empty=None)` | The children once for each item of a list in the [client state](#client-state) | No handle. Change the state or the children. |
+| `ui.avatar(id, text, tone=None, size=None)` | The initials of a person or agent in a circle. `size` is `small`, `medium` or `large`. | `.set(text=, tone=)` |
+| `ui.skeleton(id, lines=3, variant="text")` | A gray placeholder while content loads. `variant` is `text` or `block`. | None. Replace it with the content. |
 | `ui.toggle(name, options)` | Joined choices | `.value`, `.set(value)`, `.set_label(label)` |
 | `ui.scene(id, width, height, objects=[ui.scene.object(…)])` | A 3D world, which [each client draws](#draw-a-3d-scene) | `.put(object_id, **changes)`, `.mesh(mesh_id, vertices, faces)`, `.set(background=, fov=, is_wrapping=, tick_ms=)`, `.remove(*ids)`, `.clear()` |
 | `ui.canvas(id, cards=[ui.canvas.card(…)])` | A [board with items and arrows](#draw-a-board-on-a-canvas) | `.card(id, title, **keys)`, `.shape(…)`, `.note(…)`, `.frame(…)`, `.text(…)`, `.put(*cards)`, `.focus(id, zoom=)`, `.fit()`, `.select(*ids)`, `.set(…)`, `.remove(*ids)`, `.clear()` |
@@ -622,6 +626,63 @@ literal text. Logs display control escapes.
 If a word before `:` or `=` contains `token`, `password`, `secret`, `cookie`, or `otp`,
 Vis redacts the value, even in your own text. `Tokens: 5` becomes `Tokens: [REDACTED]`.
 Use `5 tokens left`.
+
+## Client state
+
+A view can keep `state`, a JSON map that each client holds for itself. Expressions read it,
+and button presses change it, without a round trip to your code. Use it for tabs, filters, and
+rows that open and close. Your code never sees this state: put data that you need in node fields.
+
+```python
+view = ui.app(
+    "Jobs",
+    ui.button("only-failed", "Only failed", on=[{"$toggle": "/failed"}],
+              bind={"label": {"$if": [{"$state": "/failed"}, "Show all", "Only failed"]}}),
+    ui.each("jobs", {"$state": "/jobs"}, "/id",
+            ui.paragraph("name", "-", bind={"text": {"$item": "/name"}},
+                         when={"$or": [{"$not": {"$state": "/failed"}},
+                                       {"$eq": [{"$item": "/tone"}, "error"]}]})),
+    state={"failed": False, "jobs": [{"id": "a", "name": "build", "tone": "ok"}]},
+)
+```
+
+Every node takes three more fields:
+
+- `when`: an expression. A false value hides the node and its children.
+- `bind`: a map from a field name to an expression. The client computes the field. Allowed names:
+  `label`, `text`, `title`, `description`, `detail`, `meta`, `tone`, `variant`, `is_disabled`,
+  `is_open`, `is_selected`, `is_active`, `done`, `total`, and `value` on a progress. A result
+  of the wrong type keeps the field's own value.
+- `hint`: a tooltip of at most 200 characters.
+
+A button also takes `on`: 1 to 8 actions that run on a press, in order, before the press goes to
+your code. `{"$set": ["/path", expr]}` writes a value. `{"$toggle": "/path"}` flips a value.
+
+An expression is a JSON value, or a map with one operator:
+
+| Operator | Result |
+| --- | --- |
+| `{"$state": "/a/b"}` | The value at a path of the state, or null |
+| `{"$item": "/name"}`, `{"$index": true}` | The current item and its place, only inside `ui.each` |
+| `{"$lit": value}` | `value` as it is. Use it for a list. |
+| `{"$not": e}`, `{"$and": [...]}`, `{"$or": [...]}` | Logic. Null, false, 0, `""` and `[]` are false. |
+| `{"$eq": [a, b]}`, `$ne`, `$lt`, `$lte`, `$gt`, `$gte` | A comparison |
+| `{"$if": [cond, then, else]}` | One of two values |
+| `{"$text": [...]}` | The parts joined as text, at most 20,000 characters |
+| `{"$count": e}` | The length of a list, map or text |
+| `{"$contains": [hay, needle]}` | True when the list holds the value, or the text holds the text without case |
+
+`ui.each` makes one copy of its children for each item. `key` is a path in the item, like `/id`.
+A copy of child `name` gets the ID `jobs/<key>/name`; a press on it sends that ID. `ui.each` shows
+at most 500 items, and one `ui.each` cannot sit inside another.
+
+`ui.tabs` keeps the open tab in the client. Give `state="/tab"` to keep it in the state, so that
+other nodes can read it. `default` names the child that opens first.
+
+The gateway checks each expression when the view opens and after each update. It refuses an
+unknown operator, more than 16 nested or 256 operators, a path with more than 8 parts, a state
+over 64 KiB, and a `$state` path that the declared state does not have. Declare each key in
+`state` with a start value.
 
 ## Updating
 

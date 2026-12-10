@@ -163,6 +163,16 @@ ui.badge("labels", badges=[{"id": "stable", "label": "Stable", "tone": "ok"},
                                {"id": "beta", "label": "Beta", "tone": "warn"}])
 ```
 
+### Avatar
+
+`ui.avatar(id, "Ada Lovelace", tone="ok")` shows the initials `AL` in a circle. `size` is `small`,
+`medium` (the default) or `large`. Use `hint=` for the full name on hover.
+
+### Skeleton
+
+`ui.skeleton(id, lines=3)` shows 1 to 12 gray lines while content loads. `variant="block"` shows one
+box. Replace the node with its content when the content is ready.
+
 ### List
 
 `ui.listing(id, items=[...])` shows up to 200 items (wire type `list`). Items need `id` and `text`,
@@ -243,6 +253,8 @@ Use [`secrets.reveal(handle)`](human-input.md#the-answer) on the trusted side.
 | Other sets | Both clients show the options as rows. |
 
 The list opens on the current option and scrolls as needed. The terminal shows up to 8 rows.
+
+`display="radio"` shows every option at once as radio rows, whatever the count.
 
 | Keys | Action |
 |---|---|
@@ -406,5 +418,26 @@ ui.dialog("create", "New issue",
 
 Open with `view[id].set(is_open=True)`. On dismissal, the host sets `is_open=False` and sends
 `activate` with the dialog ID.
+
+`side="left"`, `"right"` or `"bottom"` makes the dialog a drawer from that edge. The default is
+`center`. To open a dialog without your code, bind `is_open` to the
+[client state](live-views.md#client-state).
+
+### Tabs
+
+`ui.tabs(id, *children, default=None, state=None)` shows one child at a time. Each child is a tab,
+named by its `label`, else its ID. Switching tabs sends nothing to your code.
+
+```python
+ui.tabs("views",
+    ui.section("summary", ui.paragraph("s", "All green"), label="Summary"),
+    ui.section("logs", ui.output("log"), label="Logs"),
+    default="summary")
+```
+
+### Each
+
+`ui.each(id, items, key, *children)` repeats its children for each item of a list in the
+[client state](live-views.md#client-state). See that section for IDs and limits.
 
 - [Extension API](extension-api.md#asking-the-human-and-showing-live-work)

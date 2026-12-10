@@ -2,6 +2,7 @@
 
 mod extension;
 mod faults;
+mod logic;
 mod materialize;
 mod operator;
 mod session_guest;
@@ -843,6 +844,8 @@ impl ViewRegistry {
                 .to_owned();
             let nodes =
                 materialize::normalize_nodes(view.get("nodes").unwrap_or(&Value::Null), true)?;
+            logic::check(view.get("state").unwrap_or(&Value::Null), &nodes)
+                .map_err(invalid_view)?;
             let place = view
                 .get("placement")
                 .and_then(Value::as_str)
@@ -925,6 +928,7 @@ impl ViewRegistry {
                     "settings_name",
                     "agent_note",
                     "is_persistent",
+                    "state",
                 ]
                 .contains(&k.as_str())
             });
@@ -977,6 +981,7 @@ impl ViewRegistry {
                     "header",
                     "icon",
                     "settings_name",
+                    "state",
                 ] {
                     if let Some(value) = view.get(field) {
                         changed |= saved.get(field) != Some(value);

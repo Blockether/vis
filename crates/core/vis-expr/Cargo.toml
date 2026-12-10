@@ -1,0 +1,12 @@
+[package]
+name = "vis-expr"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
+
+[lints]
+workspace = true

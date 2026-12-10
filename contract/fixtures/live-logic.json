@@ -1,0 +1,330 @@
+{
+  "description": "A view with client state. Each step applies one local input to the state, then lists the visible node ids in document order and the bound fields. A copy of an each child has id <each id>/<item key>/<child id>. A tab that is not open, a closed dialog and a node whose `when` is false hide their subtree. `$index` counts all items, also hidden ones.",
+  "view": {
+    "title": "Live logic",
+    "state": {
+      "tab": "list",
+      "show_done": false,
+      "open": false,
+      "rows": [
+        {
+          "id": "a",
+          "name": "Ada",
+          "done": true
+        },
+        {
+          "id": "b",
+          "name": "Bob",
+          "done": false
+        }
+      ]
+    },
+    "nodes": [
+      {
+        "id": "toggle-done",
+        "type": "button",
+        "label": "Show done",
+        "action": "activate",
+        "is_disabled": false,
+        "on": [
+          {
+            "$toggle": "/show_done"
+          }
+        ],
+        "bind": {
+          "label": {
+            "$if": [
+              {
+                "$state": "/show_done"
+              },
+              "Hide done",
+              "Show done"
+            ]
+          }
+        },
+        "hint": "Done rows"
+      },
+      {
+        "id": "open-drawer",
+        "type": "button",
+        "label": "Details",
+        "action": "activate",
+        "is_disabled": false,
+        "on": [
+          {
+            "$set": [
+              "/open",
+              true
+            ]
+          }
+        ]
+      },
+      {
+        "id": "tabs",
+        "type": "tabs",
+        "state": "/tab",
+        "default": "list",
+        "children": [
+          {
+            "id": "list",
+            "type": "section",
+            "label": "List",
+            "children": [
+              {
+                "id": "count",
+                "type": "paragraph",
+                "text": "-",
+                "bind": {
+                  "text": {
+                    "$text": [
+                      {
+                        "$count": {
+                          "$state": "/rows"
+                        }
+                      },
+                      " rows"
+                    ]
+                  }
+                }
+              },
+              {
+                "id": "rows",
+                "type": "each",
+                "items": {
+                  "$state": "/rows"
+                },
+                "key": "/id",
+                "empty": "No rows",
+                "children": [
+                  {
+                    "id": "name",
+                    "type": "paragraph",
+                    "text": "-",
+                    "when": {
+                      "$or": [
+                        {
+                          "$state": "/show_done"
+                        },
+                        {
+                          "$not": {
+                            "$item": "/done"
+                          }
+                        }
+                      ]
+                    },
+                    "bind": {
+                      "text": {
+                        "$text": [
+                          {
+                            "$index": true
+                          },
+                          ". ",
+                          {
+                            "$item": "/name"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "people",
+            "type": "section",
+            "label": "People",
+            "children": [
+              {
+                "id": "ada",
+                "type": "avatar",
+                "text": "Ada Lovelace",
+                "tone": "ok"
+              },
+              {
+                "id": "loading",
+                "type": "skeleton",
+                "lines": 2
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "drawer",
+        "type": "dialog",
+        "label": "Details",
+        "is_open": false,
+        "side": "right",
+        "bind": {
+          "is_open": {
+            "$state": "/open"
+          }
+        },
+        "children": [
+          {
+            "id": "drawer-text",
+            "type": "paragraph",
+            "text": "Inside"
+          },
+          {
+            "id": "close-drawer",
+            "type": "button",
+            "label": "Close",
+            "action": "activate",
+            "is_disabled": false,
+            "on": [
+              {
+                "$set": [
+                  "/open",
+                  false
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "pick",
+        "type": "select",
+        "name": "pick",
+        "label": "Pick",
+        "display": "radio",
+        "options": [
+          {
+            "value": "x",
+            "label": "X"
+          },
+          {
+            "value": "y",
+            "label": "Y"
+          }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "input": null,
+      "visible": [
+        "toggle-done",
+        "open-drawer",
+        "tabs",
+        "list",
+        "count",
+        "rows",
+        "rows/b/name",
+        "pick"
+      ],
+      "fields": {
+        "toggle-done": {
+          "label": "Show done"
+        },
+        "count": {
+          "text": "2 rows"
+        },
+        "rows/b/name": {
+          "text": "1. Bob"
+        },
+        "drawer": {
+          "is_open": false
+        }
+      }
+    },
+    {
+      "input": {
+        "press": "toggle-done"
+      },
+      "state": {
+        "show_done": true
+      },
+      "visible": [
+        "toggle-done",
+        "open-drawer",
+        "tabs",
+        "list",
+        "count",
+        "rows",
+        "rows/a/name",
+        "rows/b/name",
+        "pick"
+      ],
+      "fields": {
+        "toggle-done": {
+          "label": "Hide done"
+        },
+        "rows/a/name": {
+          "text": "0. Ada"
+        }
+      }
+    },
+    {
+      "input": {
+        "press": "open-drawer"
+      },
+      "state": {
+        "open": true
+      },
+      "visible": [
+        "toggle-done",
+        "open-drawer",
+        "tabs",
+        "list",
+        "count",
+        "rows",
+        "rows/a/name",
+        "rows/b/name",
+        "drawer",
+        "drawer-text",
+        "close-drawer",
+        "pick"
+      ],
+      "fields": {
+        "drawer": {
+          "is_open": true
+        }
+      }
+    },
+    {
+      "input": {
+        "press": "close-drawer"
+      },
+      "state": {
+        "open": false
+      },
+      "visible": [
+        "toggle-done",
+        "open-drawer",
+        "tabs",
+        "list",
+        "count",
+        "rows",
+        "rows/a/name",
+        "rows/b/name",
+        "pick"
+      ],
+      "fields": {}
+    },
+    {
+      "input": {
+        "tab": [
+          "tabs",
+          "people"
+        ]
+      },
+      "state": {
+        "tab": "people"
+      },
+      "visible": [
+        "toggle-done",
+        "open-drawer",
+        "tabs",
+        "people",
+        "ada",
+        "loading",
+        "pick"
+      ],
+      "fields": {}
+    }
+  ]
+}

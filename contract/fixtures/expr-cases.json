@@ -1,0 +1,1991 @@
+{
+  "description": "The view expression language. Every client evaluates each expr against state, and item at index 3 when item is set, and must get expect exactly. errors must be refused with the rule and, when given, the JSON path inside the expression. actions run in order against state and must leave expect. Numbers print like JavaScript Number.prototype.toString.",
+  "cases": [
+    {
+      "name": "literal string",
+      "state": {},
+      "expr": "hi",
+      "expect": "hi"
+    },
+    {
+      "name": "literal number",
+      "state": {},
+      "expr": 1.5,
+      "expect": 1.5
+    },
+    {
+      "name": "$lit keeps an array",
+      "state": {},
+      "expr": {
+        "$lit": [
+          1,
+          2
+        ]
+      },
+      "expect": [
+        1,
+        2
+      ]
+    },
+    {
+      "name": "$state reads a path",
+      "state": {
+        "tab": "open",
+        "filter": {
+          "text": "Sig"
+        },
+        "items": [
+          {
+            "id": "a",
+            "title": "Sign in",
+            "done": false,
+            "points": 3
+          },
+          {
+            "id": "b",
+            "title": "Token refresh",
+            "done": true,
+            "points": 5
+          }
+        ],
+        "count": 2,
+        "flag": false,
+        "zero": 0
+      },
+      "expr": {
+        "$state": "/filter/text"
+      },
+      "expect": "Sig"
+    },
+    {
+      "name": "$state reads an array index",
+      "state": {
+        "tab": "open",
+        "filter": {
+          "text": "Sig"
+        },
+        "items": [
+          {
+            "id": "a",
+            "title": "Sign in",
+            "done": false,
+            "points": 3
+          },
+          {
+            "id": "b",
+            "title": "Token refresh",
+            "done": true,
+            "points": 5
+          }
+        ],
+        "count": 2,
+        "flag": false,
+        "zero": 0
+      },
+      "expr": {
+        "$state": "/items/1/title"
+      },
+      "expect": "Token refresh"
+    },
+    {
+      "name": "a missing path reads null",
+      "state": {
+        "tab": "open",
+        "filter": {
+          "text": "Sig"
+        },
+        "items": [
+          {
+            "id": "a",
+            "title": "Sign in",
+            "done": false,
+            "points": 3
+          },
+          {
+            "id": "b",
+            "title": "Token refresh",
+            "done": true,
+            "points": 5
+          }
+        ],
+        "count": 2,
+        "flag": false,
+        "zero": 0
+      },
+      "expr": {
+        "$state": "/nope/deeper"
+      },
+      "expect": null
+    },
+    {
+      "name": "an empty path reads the whole state",
+      "state": {
+        "a": 1
+      },
+      "expr": {
+        "$state": ""
+      },
+      "expect": {
+        "a": 1
+      }
+    },
+    {
+      "name": "~1 escapes a slash",
+      "state": {
+        "a/b": 7
+      },
+      "expr": {
+        "$state": "/a~1b"
+      },
+      "expect": 7
+    },
+    {
+      "name": "$eq on strings",
+      "state": {
+        "tab": "open",
+        "filter": {
+          "text": "Sig"
+        },
+        "items": [
+          {
+            "id": "a",
+            "title": "Sign in",
+            "done": false,
+            "points": 3
+          },
+          {
+            "id": "b",
+            "title": "Token refresh",
+            "done": true,
+            "points": 5
+          }
+        ],
+        "count": 2,
+        "flag": false,
+        "zero": 0
+      },
+      "expr": {
+        "$eq": [
+          {
+            "$state": "/tab"
+          },
+          "open"
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "$eq treats 1 and 1.0 as equal",
+      "state": {},
+      "expr": {
+        "$eq": [
+          1,
+          1.0
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "$eq compares objects deeply",
+      "state": {
+        "o": {
+          "x": [
+            1
+          ]
+        }
+      },
+      "expr": {
+        "$eq": [
+          {
+            "$state": "/o"
+          },
+          {
+            "$lit": {
+              "x": [
+                1
+              ]
+            }
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "$ne",
+      "state": {
+        "tab": "open",
+        "filter": {
+          "text": "Sig"
+        },
+        "items": [
+          {
+            "id": "a",
+            "title": "Sign in",
+            "done": false,
+            "points": 3
+          },
+          {
+            "id": "b",
+            "title": "Token refresh",
+            "done": true,
+            "points": 5
+          }
+        ],
+        "count": 2,
+        "flag": false,
+        "zero": 0
+      },
+      "expr": {
+        "$ne": [
+          {
+            "$state": "/tab"
+          },
+          "done"
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "$lt on numbers",
+      "state": {},
+      "expr": {
+        "$lt": [
+          2,
+          10
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "$lt on strings uses code units",
+      "state": {},
+      "expr": {
+        "$lt": [
+          "B",
+          "a"
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "$lt across types is false",
+      "state": {},
+      "expr": {
+        "$lt": [
+          1,
+          "2"
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "$gte equal",
+      "state": {},
+      "expr": {
+        "$gte": [
+          3,
+          3
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "$and",
+      "state": {
+        "tab": "open",
+        "filter": {
+          "text": "Sig"
+        },
+        "items": [
+          {
+            "id": "a",
+            "title": "Sign in",
+            "done": false,
+            "points": 3
+          },
+          {
+            "id": "b",
+            "title": "Token refresh",
+            "done": true,
+            "points": 5
+          }
+        ],
+        "count": 2,
+        "flag": false,
+        "zero": 0
+      },
+      "expr": {
+        "$and": [
+          true,
+          {
+            "$state": "/count"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "$and with a zero",
+      "state": {
+        "tab": "open",
+        "filter": {
+          "text": "Sig"
+        },
+        "items": [
+          {
+            "id": "a",
+            "title": "Sign in",
+            "done": false,
+            "points": 3
+          },
+          {
+            "id": "b",
+            "title": "Token refresh",
+            "done": true,
+            "points": 5
+          }
+        ],
+        "count": 2,
+        "flag": false,
+        "zero": 0
+      },
+      "expr": {
+        "$and": [
+          true,
+          {
+            "$state": "/zero"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "$or",
+      "state": {
+        "tab": "open",
+        "filter": {
+          "text": "Sig"
+        },
+        "items": [
+          {
+            "id": "a",
+            "title": "Sign in",
+            "done": false,
+            "points": 3
+          },
+          {
+            "id": "b",
+            "title": "Token refresh",
+            "done": true,
+            "points": 5
+          }
+        ],
+        "count": 2,
+        "flag": false,
+        "zero": 0
+      },
+      "expr": {
+        "$or": [
+          {
+            "$state": "/flag"
+          },
+          ""
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "$not of an empty array is true",
+      "state": {
+        "l": []
+      },
+      "expr": {
+        "$not": {
+          "$state": "/l"
+        }
+      },
+      "expect": true
+    },
+    {
+      "name": "$not of an object is false",
+      "state": {},
+      "expr": {
+        "$not": {
+          "$lit": {}
+        }
+      },
+      "expect": false
+    },
+    {
+      "name": "$if picks then",
+      "state": {
+        "tab": "open",
+        "filter": {
+          "text": "Sig"
+        },
+        "items": [
+          {
+            "id": "a",
+            "title": "Sign in",
+            "done": false,
+            "points": 3
+          },
+          {
+            "id": "b",
+            "title": "Token refresh",
+            "done": true,
+            "points": 5
+          }
+        ],
+        "count": 2,
+        "flag": false,
+        "zero": 0
+      },
+      "expr": {
+        "$if": [
+          {
+            "$state": "/count"
+          },
+          "many",
+          "none"
+        ]
+      },
+      "expect": "many"
+    },
+    {
+      "name": "$if picks else",
+      "state": {
+        "tab": "open",
+        "filter": {
+          "text": "Sig"
+        },
+        "items": [
+          {
+            "id": "a",
+            "title": "Sign in",
+            "done": false,
+            "points": 3
+          },
+          {
+            "id": "b",
+            "title": "Token refresh",
+            "done": true,
+            "points": 5
+          }
+        ],
+        "count": 2,
+        "flag": false,
+        "zero": 0
+      },
+      "expr": {
+        "$if": [
+          {
+            "$state": "/zero"
+          },
+          "many",
+          "none"
+        ]
+      },
+      "expect": "none"
+    },
+    {
+      "name": "$text joins parts",
+      "state": {
+        "tab": "open",
+        "filter": {
+          "text": "Sig"
+        },
+        "items": [
+          {
+            "id": "a",
+            "title": "Sign in",
+            "done": false,
+            "points": 3
+          },
+          {
+            "id": "b",
+            "title": "Token refresh",
+            "done": true,
+            "points": 5
+          }
+        ],
+        "count": 2,
+        "flag": false,
+        "zero": 0
+      },
+      "expr": {
+        "$text": [
+          "Open: ",
+          {
+            "$state": "/count"
+          },
+          " items"
+        ]
+      },
+      "expect": "Open: 2 items"
+    },
+    {
+      "name": "$text prints null as empty",
+      "state": {},
+      "expr": {
+        "$text": [
+          "a",
+          null,
+          "b"
+        ]
+      },
+      "expect": "ab"
+    },
+    {
+      "name": "$text prints booleans",
+      "state": {},
+      "expr": {
+        "$text": [
+          true
+        ]
+      },
+      "expect": "true"
+    },
+    {
+      "name": "$text prints a large integer",
+      "state": {},
+      "expr": {
+        "$text": [
+          123456789012
+        ]
+      },
+      "expect": "123456789012"
+    },
+    {
+      "name": "$text prints a fraction",
+      "state": {},
+      "expr": {
+        "$text": [
+          0.1
+        ]
+      },
+      "expect": "0.1"
+    },
+    {
+      "name": "$text prints a small number with an exponent",
+      "state": {},
+      "expr": {
+        "$text": [
+          1e-07
+        ]
+      },
+      "expect": "1e-7"
+    },
+    {
+      "name": "$text prints 0.000001 without an exponent",
+      "state": {},
+      "expr": {
+        "$text": [
+          1e-06
+        ]
+      },
+      "expect": "0.000001"
+    },
+    {
+      "name": "$text prints 1e21 with an exponent",
+      "state": {},
+      "expr": {
+        "$text": [
+          1e+21
+        ]
+      },
+      "expect": "1e+21"
+    },
+    {
+      "name": "$text prints 1.5e300",
+      "state": {},
+      "expr": {
+        "$text": [
+          1.5e+300
+        ]
+      },
+      "expect": "1.5e+300"
+    },
+    {
+      "name": "$text prints a negative number",
+      "state": {},
+      "expr": {
+        "$text": [
+          -2.5
+        ]
+      },
+      "expect": "-2.5"
+    },
+    {
+      "name": "$text prints an object as empty",
+      "state": {
+        "o": {
+          "a": 1
+        }
+      },
+      "expr": {
+        "$text": [
+          "[",
+          {
+            "$state": "/o"
+          },
+          "]"
+        ]
+      },
+      "expect": "[]"
+    },
+    {
+      "name": "$count of an array",
+      "state": {
+        "tab": "open",
+        "filter": {
+          "text": "Sig"
+        },
+        "items": [
+          {
+            "id": "a",
+            "title": "Sign in",
+            "done": false,
+            "points": 3
+          },
+          {
+            "id": "b",
+            "title": "Token refresh",
+            "done": true,
+            "points": 5
+          }
+        ],
+        "count": 2,
+        "flag": false,
+        "zero": 0
+      },
+      "expr": {
+        "$count": {
+          "$state": "/items"
+        }
+      },
+      "expect": 2
+    },
+    {
+      "name": "$count of a string counts characters",
+      "state": {},
+      "expr": {
+        "$count": "zażółć"
+      },
+      "expect": 6
+    },
+    {
+      "name": "$count of null",
+      "state": {},
+      "expr": {
+        "$count": null
+      },
+      "expect": 0
+    },
+    {
+      "name": "$contains ignores case",
+      "state": {
+        "tab": "open",
+        "filter": {
+          "text": "Sig"
+        },
+        "items": [
+          {
+            "id": "a",
+            "title": "Sign in",
+            "done": false,
+            "points": 3
+          },
+          {
+            "id": "b",
+            "title": "Token refresh",
+            "done": true,
+            "points": 5
+          }
+        ],
+        "count": 2,
+        "flag": false,
+        "zero": 0
+      },
+      "expr": {
+        "$contains": [
+          "Sign in",
+          {
+            "$state": "/filter/text"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "$contains on an array",
+      "state": {},
+      "expr": {
+        "$contains": [
+          {
+            "$lit": [
+              "a",
+              "b"
+            ]
+          },
+          "b"
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "$contains with an empty needle is true",
+      "state": {},
+      "expr": {
+        "$contains": [
+          "abc",
+          ""
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "$item reads the item",
+      "state": {
+        "tab": "open",
+        "filter": {
+          "text": "Sig"
+        },
+        "items": [
+          {
+            "id": "a",
+            "title": "Sign in",
+            "done": false,
+            "points": 3
+          },
+          {
+            "id": "b",
+            "title": "Token refresh",
+            "done": true,
+            "points": 5
+          }
+        ],
+        "count": 2,
+        "flag": false,
+        "zero": 0
+      },
+      "item": {
+        "title": "X",
+        "n": 4
+      },
+      "expr": {
+        "$item": "/title"
+      },
+      "expect": "X"
+    },
+    {
+      "name": "$index reads the position",
+      "state": {
+        "tab": "open",
+        "filter": {
+          "text": "Sig"
+        },
+        "items": [
+          {
+            "id": "a",
+            "title": "Sign in",
+            "done": false,
+            "points": 3
+          },
+          {
+            "id": "b",
+            "title": "Token refresh",
+            "done": true,
+            "points": 5
+          }
+        ],
+        "count": 2,
+        "flag": false,
+        "zero": 0
+      },
+      "item": {
+        "title": "X"
+      },
+      "expr": {
+        "$index": true
+      },
+      "expect": 3
+    }
+  ],
+  "errors": [
+    {
+      "name": "unknown operator",
+      "expr": {
+        "$nope": 1
+      },
+      "has_item": false,
+      "error": {
+        "rule": "expr_op",
+        "path": "/$nope"
+      }
+    },
+    {
+      "name": "two keys",
+      "expr": {
+        "$state": "/a",
+        "$not": true
+      },
+      "has_item": false,
+      "error": {
+        "rule": "expr_shape",
+        "path": ""
+      }
+    },
+    {
+      "name": "array literal without $lit",
+      "expr": [
+        1,
+        2
+      ],
+      "has_item": false,
+      "error": {
+        "rule": "expr_shape",
+        "path": ""
+      }
+    },
+    {
+      "name": "$item outside each",
+      "expr": {
+        "$item": "/a"
+      },
+      "has_item": false,
+      "error": {
+        "rule": "expr_scope",
+        "path": "/$item"
+      }
+    },
+    {
+      "name": "$index outside each",
+      "expr": {
+        "$index": true
+      },
+      "has_item": false,
+      "error": {
+        "rule": "expr_scope",
+        "path": "/$index"
+      }
+    },
+    {
+      "name": "path without a slash",
+      "expr": {
+        "$state": "a"
+      },
+      "has_item": false,
+      "error": {
+        "rule": "expr_path",
+        "path": "/$state"
+      }
+    },
+    {
+      "name": "path with an empty segment",
+      "expr": {
+        "$state": "/a//b"
+      },
+      "has_item": false,
+      "error": {
+        "rule": "expr_path",
+        "path": "/$state"
+      }
+    },
+    {
+      "name": "bad tilde",
+      "expr": {
+        "$state": "/a~2"
+      },
+      "has_item": false,
+      "error": {
+        "rule": "expr_path",
+        "path": "/$state"
+      }
+    },
+    {
+      "name": "path too deep",
+      "expr": {
+        "$state": "/a/b/c/d/e/f/g/h/i"
+      },
+      "has_item": false,
+      "error": {
+        "rule": "expr_path",
+        "path": "/$state"
+      }
+    },
+    {
+      "name": "$eq with one argument",
+      "expr": {
+        "$eq": [
+          1
+        ]
+      },
+      "has_item": false,
+      "error": {
+        "rule": "expr_shape",
+        "path": "/$eq"
+      }
+    },
+    {
+      "name": "$if with two arguments",
+      "expr": {
+        "$if": [
+          1,
+          2
+        ]
+      },
+      "has_item": false,
+      "error": {
+        "rule": "expr_shape",
+        "path": "/$if"
+      }
+    },
+    {
+      "name": "$and with no argument",
+      "expr": {
+        "$and": []
+      },
+      "has_item": false,
+      "error": {
+        "rule": "expr_shape",
+        "path": "/$and"
+      }
+    },
+    {
+      "name": "nested too deep",
+      "expr": {
+        "$not": {
+          "$not": {
+            "$not": {
+              "$not": {
+                "$not": {
+                  "$not": {
+                    "$not": {
+                      "$not": {
+                        "$not": {
+                          "$not": {
+                            "$not": {
+                              "$not": {
+                                "$not": {
+                                  "$not": {
+                                    "$not": {
+                                      "$not": {
+                                        "$not": true
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "has_item": false,
+      "error": {
+        "rule": "expr_depth",
+        "path": "/$not/$not/$not/$not/$not/$not/$not/$not/$not/$not/$not/$not/$not/$not/$not/$not"
+      }
+    },
+    {
+      "name": "too many operators",
+      "expr": {
+        "$and": [
+          {
+            "$and": [
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              }
+            ]
+          },
+          {
+            "$and": [
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              }
+            ]
+          },
+          {
+            "$and": [
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              }
+            ]
+          },
+          {
+            "$and": [
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              }
+            ]
+          },
+          {
+            "$and": [
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              }
+            ]
+          },
+          {
+            "$and": [
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              }
+            ]
+          },
+          {
+            "$and": [
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              }
+            ]
+          },
+          {
+            "$and": [
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              }
+            ]
+          },
+          {
+            "$and": [
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              }
+            ]
+          },
+          {
+            "$and": [
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              }
+            ]
+          },
+          {
+            "$and": [
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              }
+            ]
+          },
+          {
+            "$and": [
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              }
+            ]
+          },
+          {
+            "$and": [
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              }
+            ]
+          },
+          {
+            "$and": [
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              }
+            ]
+          },
+          {
+            "$and": [
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              }
+            ]
+          },
+          {
+            "$and": [
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              },
+              {
+                "$not": true
+              }
+            ]
+          }
+        ]
+      },
+      "has_item": false,
+      "error": {
+        "rule": "expr_size"
+      }
+    }
+  ],
+  "actions": [
+    {
+      "name": "$set writes a value",
+      "state": {
+        "tab": "open"
+      },
+      "on": [
+        {
+          "$set": [
+            "/tab",
+            "done"
+          ]
+        }
+      ],
+      "expect": {
+        "tab": "done"
+      }
+    },
+    {
+      "name": "$set evaluates its value against the old state",
+      "state": {
+        "n": 1,
+        "m": 0
+      },
+      "on": [
+        {
+          "$set": [
+            "/m",
+            {
+              "$text": [
+                "n=",
+                {
+                  "$state": "/n"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "expect": {
+        "n": 1,
+        "m": "n=1"
+      }
+    },
+    {
+      "name": "actions run in order",
+      "state": {
+        "a": 1,
+        "b": 0
+      },
+      "on": [
+        {
+          "$set": [
+            "/a",
+            5
+          ]
+        },
+        {
+          "$set": [
+            "/b",
+            {
+              "$state": "/a"
+            }
+          ]
+        }
+      ],
+      "expect": {
+        "a": 5,
+        "b": 5
+      }
+    },
+    {
+      "name": "$toggle flips truth",
+      "state": {
+        "open": false
+      },
+      "on": [
+        {
+          "$toggle": "/open"
+        }
+      ],
+      "expect": {
+        "open": true
+      }
+    },
+    {
+      "name": "$toggle of a missing value makes true",
+      "state": {
+        "x": {}
+      },
+      "on": [
+        {
+          "$toggle": "/x/y"
+        }
+      ],
+      "expect": {
+        "x": {
+          "y": true
+        }
+      }
+    },
+    {
+      "name": "$set makes parent objects",
+      "state": {
+        "x": 1
+      },
+      "on": [
+        {
+          "$set": [
+            "/x/y",
+            2
+          ]
+        }
+      ],
+      "expect": {
+        "x": {
+          "y": 2
+        }
+      }
+    },
+    {
+      "name": "$set can read the item",
+      "state": {
+        "sel": null
+      },
+      "item": {
+        "id": "b"
+      },
+      "on": [
+        {
+          "$set": [
+            "/sel",
+            {
+              "$item": "/id"
+            }
+          ]
+        }
+      ],
+      "expect": {
+        "sel": "b"
+      }
+    }
+  ],
+  "action_errors": [
+    {
+      "name": "an action cannot write the root",
+      "on": [
+        {
+          "$set": [
+            "",
+            1
+          ]
+        }
+      ],
+      "error": {
+        "rule": "expr_path",
+        "path": "/0"
+      }
+    },
+    {
+      "name": "unknown action",
+      "on": [
+        {
+          "$push": [
+            "/a",
+            1
+          ]
+        }
+      ],
+      "error": {
+        "rule": "expr_op",
+        "path": "/0"
+      }
+    },
+    {
+      "name": "$set with one argument",
+      "on": [
+        {
+          "$set": [
+            "/a"
+          ]
+        }
+      ],
+      "error": {
+        "rule": "expr_shape",
+        "path": "/0"
+      }
+    },
+    {
+      "name": "empty action list",
+      "on": [],
+      "error": {
+        "rule": "expr_shape",
+        "path": ""
+      }
+    }
+  ]
+}

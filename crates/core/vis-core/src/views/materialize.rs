@@ -861,6 +861,11 @@ pub(super) fn apply(
     {
         shape(child, &mut ids).map_err(invalid_patch)?;
     }
+    super::logic::check(
+        out.get("state").unwrap_or(&Value::Null),
+        out.get("nodes").unwrap_or(&Value::Null),
+    )
+    .map_err(invalid_patch)?;
     out["seq"] = json!(seq);
     Ok(out)
 }

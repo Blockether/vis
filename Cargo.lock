@@ -4762,6 +4762,7 @@ dependencies = [
  "vis-config",
  "vis-contract",
  "vis-events",
+ "vis-expr",
  "vis-testkit",
 ]
 
@@ -4788,6 +4789,13 @@ dependencies = [
  "tokio",
  "vis-codec",
  "vis-testkit",
+]
+
+[[package]]
+name = "vis-expr"
+version = "1.2.1"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

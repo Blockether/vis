@@ -251,6 +251,7 @@ impl ViewRegistry {
         validators: Option<&Value>,
     ) -> Result<EntryRef, ApiError> {
         let mut nodes = super::materialize::normalize_nodes(&body["nodes"], false)?;
+        super::logic::check(&Value::Null, &nodes).map_err(invalid_patch)?;
         let input = validators
             .map(|spec| super::worker_input::Input::new(spec, &mut nodes))
             .transpose()?;
