@@ -190,7 +190,8 @@ fn invoke_chunk(
     limits: Limits,
 ) -> io::Result<()> {
     let stream = incoming.as_mut().expect("active invoke stream");
-    if stream.frame["id"] != id || (stream.bytes.len() + chunk.len()) as u64 > stream.seal.bytes {
+    let received = u64::try_from(stream.bytes.len() + chunk.len()).map_err(io::Error::other)?;
+    if stream.frame["id"] != id || received > stream.seal.bytes {
         return Err(wire::invalid("unknown invoke stream or size overflow"));
     }
     if !chunk.is_empty() {

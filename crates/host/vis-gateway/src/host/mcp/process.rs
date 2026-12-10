@@ -151,7 +151,7 @@ fn spawn(
         let path = env::var_os("PATH");
         let command = command(executable, cwd, &home, &temp, path.as_deref(), spec)?;
         let jail = vis_guest::jail::Jail::load(&resources, &temp)?;
-        return Ok((None, jail.spawn_owned_pipe(command)?));
+        return Ok((None, jail.spawn_owned_pipe(&command)?));
     }
     let (jail, scope, authority, scratch) =
         super::super::runtime::prepare(state, root, "mcp".into(), &resources, global, raw)?;

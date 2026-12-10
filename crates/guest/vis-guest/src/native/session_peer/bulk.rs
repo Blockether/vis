@@ -20,7 +20,7 @@ pub(super) fn read_chunk(input: &mut impl Read) -> io::Result<(u64, Vec<u8>)> {
         .read_exact(&mut id)
         .and_then(|()| input.read_exact(&mut size))
         .map_err(incomplete)?;
-    let size = u32::from_be_bytes(size) as usize;
+    let size = usize::try_from(u32::from_be_bytes(size)).map_err(io::Error::other)?;
     if size > CHUNK_BYTES {
         return Err(invalid("bulk chunk exceeds bound"));
     }

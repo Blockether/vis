@@ -98,26 +98,25 @@ impl Options {
             .map(str::to_owned)
             .or_else(|| nonblank("VIS_DB_PATH"));
         let db_default = given.is_none();
-        let db = given.unwrap_or_else(|| home.join("vis.mdb").to_string_lossy().into_owned());
-        let db = expand(db.into())?.to_string_lossy().into_owned();
+        let db = expand(given.map_or_else(|| home.join("vis.mdb"), PathBuf::from))?
+            .to_string_lossy()
+            .into_owned();
         let token_file = match args.value("token-file") {
             Some(path) => expand(path.into())?,
             None => home.join("gateway.token"),
         };
-        let host = args.value("host").unwrap_or(if args.flag("pair") {
-            "0.0.0.0"
-        } else {
-            DEFAULT_HOST
-        });
+        let pair = args.flag("pair");
+        let host = args
+            .value("host")
+            .unwrap_or(if pair { "0.0.0.0" } else { DEFAULT_HOST });
         let port = args
             .value("port")
             .map(str::parse)
             .transpose()
             .map_err(|_| argument("Invalid port"))?
             .unwrap_or(DEFAULT_PORT);
-        let pair = args.flag("pair");
         let advertise = client::launch::advertise(args);
-        if let Some(address) = advertise.as_deref() {
+        if let Some(address) = &advertise {
             client::launch::advertised_url(address, port)?;
         }
         Ok(Self {

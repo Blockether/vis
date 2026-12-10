@@ -201,12 +201,13 @@ fn off_thread<'a, T: Send + 'static>(
     }
     Box::pin(poll_fn(move |cx| {
         let mut pending = receipt.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(result) = pending.result.take() {
-            Poll::Ready(result)
-        } else {
-            pending.waiter = Some(cx.waker().clone());
-            Poll::Pending
-        }
+        pending.result.take().map_or_else(
+            || {
+                pending.waiter = Some(cx.waker().clone());
+                Poll::Pending
+            },
+            Poll::Ready,
+        )
     }))
 }
 

@@ -440,7 +440,7 @@
       "vis-engine": 61,
       "vis-events": 11,
       "vis-gateway": 117,
-      "vis-guest": 26,
+      "vis-guest": 25,
       "vis-inference": 68,
       "vis-inference-ffi": 65,
       "vis-mcp": 5,
@@ -459,7 +459,7 @@
       "vis-engine": 49,
       "vis-events": 11,
       "vis-gateway": 118,
-      "vis-guest": 21,
+      "vis-guest": 20,
       "vis-inference": 63,
       "vis-inference-ffi": 28,
       "vis-mcp": 1,
@@ -614,7 +614,7 @@
     "clippy::items_after_statements": {
       "vis-core": 7,
       "vis-gateway": 6,
-      "vis-guest": 2,
+      "vis-guest": 1,
       "vis-inference": 2,
       "vis-model": 1,
       "vis-schema": 1
@@ -629,7 +629,7 @@
       "vis-engine": 9,
       "vis-events": 11,
       "vis-gateway": 195,
-      "vis-guest": 21,
+      "vis-guest": 18,
       "vis-inference": 29,
       "vis-inference-ffi": 2,
       "vis-mcp": 3,
@@ -755,7 +755,7 @@
       "vis-tools": 1
     },
     "clippy::undocumented_unsafe_blocks": {
-      "vis-guest": 9,
+      "vis-guest": 8,
       "vis-inference-ffi": 7
     },
     "clippy::unnecessary_wraps": {

@@ -173,8 +173,8 @@ impl Launcher {
 impl Jail {
     /// Start a host-approved stdio service in its own process group. This
     /// owns its lifetime only; it does not restrict filesystem or network access.
-    pub fn spawn_owned_pipe(&self, command: Command) -> io::Result<ProcessPipe> {
-        let started = self.spawn(&command, LaunchPolicy::default(), false)?;
+    pub fn spawn_owned_pipe(&self, command: &Command) -> io::Result<ProcessPipe> {
+        let started = self.spawn(command, LaunchPolicy::default(), false)?;
         pipe(child_streams(
             started,
             true,
@@ -602,13 +602,14 @@ impl Child {
     #[cfg(target_os = "linux")]
     fn end_landlock_group(&self, nohang: bool) -> io::Result<bool> {
         let flags = libc::WEXITED | libc::WNOWAIT | if nohang { libc::WNOHANG } else { 0 };
+        let pid = libc::id_t::try_from(self.pid).map_err(io::Error::other)?;
         let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
         loop {
             // SAFETY: this child belongs to us, and waitid writes a siginfo_t.
             if unsafe {
                 libc::waitid(
                     libc::P_PID,
-                    self.pid as libc::id_t,
+                    pid,
                     info.as_mut_ptr(),
                     flags,
                 )

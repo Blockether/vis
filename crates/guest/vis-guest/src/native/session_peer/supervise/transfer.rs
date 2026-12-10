@@ -11,14 +11,15 @@ impl Core {
         let mut hash = Sha256::new();
         let mut remaining = seal.bytes;
         let mut buffer = vec![0; bulk::CHUNK_BYTES];
+        let limit = u64::try_from(buffer.len()).map_err(io::Error::other)?;
         while remaining != 0 {
-            let size = usize::try_from(remaining.min(bulk::CHUNK_BYTES as u64))
-                .map_err(io::Error::other)?;
+            let count = remaining.min(limit);
+            let size = usize::try_from(count).map_err(io::Error::other)?;
             let chunk = &mut buffer[..size];
             source.read_exact(chunk)?;
             hash.update(&*chunk);
             self.queue_chunk(id, chunk, deadline)?;
-            remaining -= size as u64;
+            remaining -= count;
         }
         if source.read(&mut buffer[..1])? != 0 || bulk::hex(&hash.finalize()) != seal.sha256 {
             return Err(wire::invalid("bulk source does not match seal").into());
@@ -64,7 +65,7 @@ impl Core {
                 capture.ended = true;
                 return Ok(());
             }
-            let total = capture.total + chunk.len() as u64;
+            let total = capture.total + u64::try_from(chunk.len()).map_err(io::Error::other)?;
             if total > capture.max {
                 return Err(wire::invalid("capture exceeds declared bound"));
             }
