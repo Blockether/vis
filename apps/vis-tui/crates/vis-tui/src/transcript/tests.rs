@@ -1641,16 +1641,19 @@ fn example() {{ println!(\"done\"); }}
         before,
         rss_kib()
     );
-    let start = Instant::now();
-    while state.measuring() {
-        state.warm();
+    let cold_find = std::env::var_os("VIS_TRANSCRIPT_BENCH_COLD_FIND").is_some();
+    if !cold_find {
+        let start = Instant::now();
+        while state.measuring() {
+            state.warm();
+        }
+        println!(
+            "warm ms: {:.3}; settled RSS {} KiB",
+            start.elapsed().as_secs_f64() * 1_000.0,
+            rss_kib()
+        );
+        sample("frame (paint + hits)", |_| paint(&state, &mut buffer));
     }
-    println!(
-        "warm ms: {:.3}; settled RSS {} KiB",
-        start.elapsed().as_secs_f64() * 1_000.0,
-        rss_kib()
-    );
-    sample("frame (paint + hits)", |_| paint(&state, &mut buffer));
     let start = Instant::now();
     update(&mut state, TranscriptMsg::OpenFind);
     update(
@@ -1662,6 +1665,9 @@ fn example() {{ println!(\"done\"); }}
         "first find ms: {:.3}",
         start.elapsed().as_secs_f64() * 1_000.0
     );
+    if cold_find {
+        return;
+    }
     update(&mut state, TranscriptMsg::Find(FindAction::Close));
     sample("delta (trace + sync + paint + hits)", |i| {
         update(&mut state, TranscriptMsg::Clock((i as u64 + 1) * 200));
@@ -1953,6 +1959,23 @@ fn estimated_history_paints_exactly_and_keeps_the_reading_row_when_it_refines() 
                 same_visible(&approx, &exact, area);
             }
         }
+        let mut streamed = bubbles.clone();
+        streamed
+            .last_mut()
+            .unwrap()
+            .text
+            .push_str("\n\nA streamed answer.");
+        for state in [&mut approx, &mut exact] {
+            update(
+                state,
+                TranscriptMsg::Replace {
+                    bubbles: streamed.clone(),
+                    has_older: false,
+                },
+            );
+        }
+        assert!(approx.measuring());
+        same_visible(&approx, &exact, area);
         // A direct jump to a known bubble puts both viewers at the same reading anchor,
         // even while its absolute row number differs between the two layouts.
         for state in [&mut approx, &mut exact] {
@@ -1974,6 +1997,39 @@ fn estimated_history_paints_exactly_and_keeps_the_reading_row_when_it_refines() 
             exact.scroll.displayed(exact.bottom())
         );
         assert_eq!(approx.line_count(), exact.line_count());
+        for state in [&mut approx, &mut exact] {
+            resize(state, 53);
+            let row = state.scroll.displayed(state.bottom());
+            update(
+                state,
+                TranscriptMsg::BeginSelection(Point {
+                    row: row + 2,
+                    col: 2,
+                }),
+            );
+            let row = state.scroll.displayed(state.bottom());
+            update(
+                state,
+                TranscriptMsg::ExtendSelection(Point {
+                    row: row + rows - 2,
+                    col: 10,
+                }),
+            );
+        }
+        assert_eq!(approx.copy_selection(), exact.copy_selection());
+        assert!(
+            approx
+                .copy_selection()
+                .is_some_and(|text| !text.trim().is_empty())
+        );
+        assert_eq!(
+            update(&mut approx, TranscriptMsg::EndSelection),
+            update(&mut exact, TranscriptMsg::EndSelection)
+        );
+        for state in [&mut approx, &mut exact] {
+            resize(state, 65);
+        }
+        assert!(approx.measuring());
         for state in [&mut approx, &mut exact] {
             update(state, TranscriptMsg::OpenFind);
             update(state, TranscriptMsg::FindQuery("i\u{307}σ".into()));
