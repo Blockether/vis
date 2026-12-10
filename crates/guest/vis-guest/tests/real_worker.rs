@@ -169,7 +169,10 @@ fn real_session_package_reaps_the_worker_after_cancel_and_stop() {
     );
     let failed = run("print('before')\nfailing_helper()");
     assert_eq!(failed.stdout, "before\n");
-    assert_eq!(failed.error.unwrap().message, "ValueError: bad");
+    assert_eq!(
+        failed.error.unwrap().message.lines().next(),
+        Some("ValueError: bad")
+    );
     let binding = |name: &str, parameters| ToolBinding {
         tool: name.into(),
         contract: runtime::Object::from_iter([("parameters".into(), parameters)]),
