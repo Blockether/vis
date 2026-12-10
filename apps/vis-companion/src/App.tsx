@@ -145,6 +145,7 @@ import {
   useSidebar,
 } from './lib/sidebar';
 import { EmptyPane } from './screens/EmptyPane';
+import { ScopedSettingsScreen } from './screens/settings/ScopedSettingsScreen';
 import { pushIntentFrom, resolvePushIntent, type PushIntent } from './lib/push-intent';
 
 type Tab = 'sessions' | 'connect';
@@ -219,10 +220,6 @@ const settingsDialog = splitScreen(
   null,
 );
 const SettingsDialog = settingsDialog.Screen;
-const ScopedSettingsDialog = splitScreen(
-  async () => (await import('./screens/settings/ScopedSettingsDialog')).ScopedSettingsDialog,
-  null,
-).Screen;
 
 function prefetchScreens() {
   sessionScreen.warm();
@@ -1703,7 +1700,7 @@ export function App({ launch = null }: AppProps = {}) {
             />
           )}
           {scopedSettings && (
-            <ScopedSettingsDialog
+            <ScopedSettingsScreen
               client={scopedSettings.client}
               target={scopedSettings.target}
               onClose={() => setScopedSettings(null)}

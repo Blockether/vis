@@ -32,7 +32,7 @@ import { TurnAgents, agentsByTurn, currentTurn, dockTeams, leaderLane, storedAge
 import { agentPath } from '../components/AgentCrumb';
 import { useSessionActive } from '../lib/session-active';
 import { AgentDock } from '../components/AgentDock';
-import { ScopedSettingsDialog } from './settings/ScopedSettingsDialog';
+import { ScopedSettingsScreen } from './settings/ScopedSettingsScreen';
 import {
   ComposerAttachmentPicker,
   type ComposerAttachmentCommands,
@@ -6365,7 +6365,7 @@ export function SessionScreen({
           <HumanInputPrompt client={client} subscriptions={subscriptions} sid={sid} withSessionOpen />
           {sessionExport.menu}
           {settingsOpen && (
-            <ScopedSettingsDialog client={client} target={{ ...settingsTarget, label: headerModel.title }} onClose={() => setSettingsOpen(false)} />
+            <ScopedSettingsScreen client={client} target={{ ...settingsTarget, label: headerModel.title }} onClose={() => setSettingsOpen(false)} />
           )}
           <SessionHeader
               model={headerModel}

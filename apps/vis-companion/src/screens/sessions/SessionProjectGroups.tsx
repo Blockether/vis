@@ -38,7 +38,7 @@ import {
 import { Checkbox } from '@/components/ui/checkbox';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuNote } from '@/components/ui/dropdown-menu';
 import { MENU_WIDTH, PANEL_SIZES } from '@/components/ui/menu-sizes';
-import { ScopedSettingsDialog } from '../settings/ScopedSettingsDialog';
+import { ScopedSettingsScreen } from '../settings/ScopedSettingsScreen';
 import type { SettingsTarget } from '../../lib/types';
 import {
   ArchiveIcon,
@@ -2767,7 +2767,7 @@ export const ProjectGroup = memo(function ProjectGroup({
           </div>
         </CollapsibleContent>
       </section>
-      {settingsTarget && <ScopedSettingsDialog key={`${settingsTarget.scope}:${settingsTarget.target_id}`} client={getClient(conn)} target={settingsTarget} onClose={() => setSettingsTarget(null)} />}
+      {settingsTarget && <ScopedSettingsScreen key={`${settingsTarget.scope}:${settingsTarget.target_id}`} client={getClient(conn)} target={settingsTarget} onClose={() => setSettingsTarget(null)} />}
       {menu && (
         <DropdownMenu open onOpenChange={() => setMenu(null)}>
         <DropdownMenuContent

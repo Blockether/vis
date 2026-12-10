@@ -510,7 +510,7 @@ describe('ProjectGroup groups', () => {
     const project = within(sheet(STORY_NEWER_PROJECT.name)).getByRole('button', { name: 'Settings' });
     expect(project.querySelector('svg.lucide-settings')).toBeInTheDocument();
     await user.click(project);
-    expect(screen.getByRole('dialog', { name: 'Project settings' })).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', { name: 'Project settings' })).toBeInTheDocument();
     await waitFor(() =>
       expect(read).toHaveBeenCalledWith(expect.any(AbortSignal), { scope: 'project', target_id: ROOT }),
     );
@@ -524,7 +524,7 @@ describe('ProjectGroup groups', () => {
       within(groupMenu).getByRole('button', { name: 'Delete group' }),
     ]);
     await user.click(group);
-    expect(screen.getByRole('dialog', { name: 'Group settings' })).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', { name: 'Group settings' })).toBeInTheDocument();
     await waitFor(() =>
       expect(read).toHaveBeenCalledWith(expect.any(AbortSignal), { scope: 'group', target_id: WALLET }),
     );
