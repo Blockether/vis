@@ -196,7 +196,7 @@ fn pipe((mut child, streams): (Child, Streams)) -> io::Result<ProcessPipe> {
     if let Some(stderr) = streams.stderr {
         child
             .pumps
-            .push(pump(stderr, None, Arc::clone(&child.stop))?);
+            .push(pump(stderr, Vec::new(), Arc::clone(&child.stop))?);
     }
     Ok(ProcessPipe {
         stdin,
@@ -304,12 +304,12 @@ impl Launcher {
         if let Some(stdout) = stdout {
             child
                 .pumps
-                .push(pump(stdout, stdio.stdout, Arc::clone(&child.stop))?);
+                .push(pump(stdout, stdio.stdout.into_iter().collect(), Arc::clone(&child.stop))?);
         }
         if let Some(stderr) = stderr {
             child
                 .pumps
-                .push(pump(stderr, stdio.stderr, Arc::clone(&child.stop))?);
+                .push(pump(stderr, stdio.stderr.into_iter().collect(), Arc::clone(&child.stop))?);
         }
         Ok(Box::new(child))
     }
@@ -735,26 +735,29 @@ pub fn spawn_terminal(
     if let Some(stderr) = streams.stderr {
         child.pumps.push(pump(
             stderr,
-            Some(output.try_clone()?),
+            vec![output.try_clone()?],
             Arc::clone(&child.stop),
         )?);
     }
     child
         .pumps
-        .push(pump(stdout, Some(output), Arc::clone(&child.stop))?);
+        .push(pump(stdout, vec![output], Arc::clone(&child.stop))?);
     Ok((Box::new(child), input))
 }
 
-/// Start a confined command without a terminal. Stdout and stderr go to the
-/// host-owned log; the returned pipe is its stdin. Dropping it ends the input.
+/// Start a confined command without a terminal. Each stream is copied to
+/// every file of its list; the returned pipe is its stdin. Dropping it ends
+/// the input.
 pub fn spawn_piped(
     jail: &Jail,
     command: Command,
     policy: &Profile,
     home: &std::path::Path,
     temp: &std::path::Path,
-    output: File,
+    stdout: Vec<File>,
+    stderr: Vec<File>,
 ) -> io::Result<(Box<dyn WorkerProcess>, Option<File>)> {
+    let (out_sinks, err_sinks) = (stdout, stderr);
     let owned = Arc::new(Owned {
         jail: jail.clone(),
         #[cfg(target_os = "macos")]
@@ -765,16 +768,14 @@ pub fn spawn_piped(
         nonblocking(input)?;
     }
     if let Some(stderr) = streams.stderr {
-        child.pumps.push(pump(
-            stderr,
-            Some(output.try_clone()?),
-            Arc::clone(&child.stop),
-        )?);
+        child
+            .pumps
+            .push(pump(stderr, err_sinks, Arc::clone(&child.stop))?);
     }
     if let Some(stdout) = streams.stdout {
         child
             .pumps
-            .push(pump(stdout, Some(output), Arc::clone(&child.stop))?);
+            .push(pump(stdout, out_sinks, Arc::clone(&child.stop))?);
     }
     Ok((Box::new(child), streams.stdin))
 }
@@ -789,7 +790,7 @@ fn nonblocking(file: &File) -> io::Result<()> {
 
 fn pump(
     mut source: File,
-    mut sink: Option<File>,
+    mut sinks: Vec<File>,
     stop: Arc<Stop>,
 ) -> io::Result<JoinHandle<io::Result<()>>> {
     nonblocking(&source)?;
@@ -809,7 +810,7 @@ fn pump(
                 match source.read(&mut buffer) {
                     Ok(0) => return Ok(()),
                     Ok(count) => {
-                        if let Some(sink) = &mut sink {
+                        for sink in &mut sinks {
                             sink.write_all(&buffer[..count])?;
                         }
                     }

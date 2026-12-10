@@ -62,7 +62,12 @@ pub enum ProcessState {
 #[derive(Clone, Debug)]
 pub struct ProcessSnapshot {
     pub state: ProcessState,
+    /// Both streams in the order they arrived.
     pub log: Vec<u8>,
+    /// Only standard output; for a terminal, the whole log.
+    pub stdout: Vec<u8>,
+    /// Only standard error; empty for a terminal.
+    pub stderr: Vec<u8>,
     pub cpu_ms: Option<u64>,
     pub cpu_percent: Option<f64>,
     pub rss_bytes: Option<u64>,
@@ -307,11 +312,16 @@ fn stage(
             .max(task.started.started_at),
     );
     let live = state == "running";
-    let (out, omitted) = if live || operation != "run" {
-        (String::new(), 0)
-    } else {
-        shell_log::bounded(&snapshot.log)
+    let final_text = |bytes: &[u8]| {
+        if live || operation != "run" {
+            (String::new(), 0)
+        } else {
+            shell_log::bounded(bytes)
+        }
     };
+    let (out, omitted) = final_text(&snapshot.log);
+    let (stdout, stdout_omitted) = final_text(&snapshot.stdout);
+    let (stderr, stderr_omitted) = final_text(&snapshot.stderr);
     let mut row = json!({
         "stage":operation,"shell":powershell::INTERPRETER,"id":task.alias,"cwd":task.request.cwd.path,"command":task.request.command,
         "status":state,"pid":task.started.pid,"exit":exit,"duration_ms":duration,"uptime_ms":uptime,
@@ -319,7 +329,8 @@ fn stage(
         "cpu_ms":snapshot.cpu_ms,"cpu_percent":snapshot.cpu_percent,"rss_bytes":snapshot.rss_bytes,
         "waiting_for_input":snapshot.waiting_for_input,"idle_s":idle / 1000,"out":out,"out_omitted_chars":omitted,
         "offset":0,"next_offset":if live { 0 } else { snapshot.log.len() },"is_eof":!live,
-        "attach":(live && task.started.has_bridge).then(|| format!("vis-agent extension bash attach {}", task.alias)),"already_running":false,"keys":null,"note":note
+        "attach":(live && task.started.has_bridge).then(|| format!("vis-agent extension bash attach {}", task.alias)),"already_running":false,"keys":null,"note":note,
+        "stdout":stdout,"stdout_omitted_chars":stdout_omitted,"stderr":stderr,"stderr_omitted_chars":stderr_omitted
     });
     if !live || operation != "run" {
         row["timed_out"] = json!(timed);
@@ -693,6 +704,8 @@ fn start(
         ProcessSnapshot {
             state: ProcessState::Running,
             log: Vec::new(),
+            stdout: Vec::new(),
+            stderr: Vec::new(),
             cpu_ms: None,
             cpu_percent: None,
             rss_bytes: None,
@@ -758,8 +771,18 @@ fn log_page(
             "limit must not be negative, got {limit}."
         )));
     }
+    let source = match opts.get("stream").and_then(Value::as_str) {
+        None | Some("out") => &snapshot.log,
+        Some("stdout") => &snapshot.stdout,
+        Some("stderr") => &snapshot.stderr,
+        Some(other) => {
+            return Err(Error::tool(format!(
+                "stream must be out, stdout or stderr, got {other:?}."
+            )));
+        }
+    };
     let window = reader.chunk(
-        &snapshot.log,
+        source,
         offset,
         lines,
         limit.map(|n| usize::try_from(n).unwrap_or(usize::MAX)),

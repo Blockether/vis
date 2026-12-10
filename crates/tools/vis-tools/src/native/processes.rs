@@ -18,6 +18,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
+        mpsc::{self, Receiver},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -31,21 +32,159 @@ use std::{
 
 const MAX_SNAPSHOT_BYTES: u64 = 48 * 1024 * 1024;
 const GRACE: Duration = Duration::from_secs(2);
+const COPY_GRACE: Duration = Duration::from_millis(500);
 const USAGE_TTL: Duration = Duration::from_secs(2);
 static IDS: AtomicU64 = AtomicU64::new(0);
 
 /// Start one child in a new process group after applying live jail policy.
 /// Treat `jail_requests` as untrusted requests, never as grants.
-/// The launcher must use the supplied output for one merged log stream, use
-/// the requested `cwd` and resolve environment sources before launch. The
-/// child must own a private process group. The adapter will reap the child.
+/// The launcher must write the child's output to `output`, use the requested
+/// `cwd` and resolve environment sources before launch. The child must own a
+/// private process group. The adapter will reap the child.
 pub trait Launcher {
     fn launch(
         &self,
         caller: &Caller,
         request: &ShellRequest,
-        output: File,
+        output: Output,
     ) -> Result<ShellChild, Error>;
+}
+
+/// The files of one child's output. `log` gets both streams in the order they
+/// arrive; `stdout` and `stderr` get one stream each. A terminal merges its
+/// streams, so a launcher with a terminal writes `log` only.
+#[derive(Debug)]
+pub struct Output {
+    pub log: File,
+    pub stdout: File,
+    pub stderr: File,
+}
+
+impl Output {
+    /// Create the log and the stream files next to it, for a test.
+    #[cfg(test)]
+    pub(crate) fn create(log: &std::path::Path) -> io::Result<Self> {
+        Ok(Self {
+            log: File::create(log)?,
+            stdout: File::create(log.with_extension("stdout"))?,
+            stderr: File::create(log.with_extension("stderr"))?,
+        })
+    }
+
+    /// The files of each stream: the log and the stream's own file.
+    pub fn sinks(self) -> io::Result<(Vec<File>, Vec<File>)> {
+        Ok((
+            vec![self.log.try_clone()?, self.stdout],
+            vec![self.log, self.stderr],
+        ))
+    }
+
+    /// Copy two pipes of a child into their files, each on its own thread.
+    pub fn copy(
+        self,
+        stdout: impl Read + Send + 'static,
+        stderr: impl Read + Send + 'static,
+    ) -> io::Result<Vec<Receiver<()>>> {
+        let (out, err) = self.sinks()?;
+        Ok(vec![tee(stdout, out)?, tee(stderr, err)?])
+    }
+}
+
+/// Start `command` with a pipe for each output stream and copy the pipes into
+/// `output`. `spawn` starts the command; the pipes close here after it.
+pub fn spawn_copied(
+    command: &mut std::process::Command,
+    output: Output,
+    spawn: impl FnOnce(&mut std::process::Command) -> Result<ShellChild, Error>,
+) -> Result<ShellChild, Error> {
+    use std::process::Stdio;
+    let failed = |error: io::Error| Error::tool(error.to_string());
+    let (stdout, stdout_write) = io::pipe().map_err(failed)?;
+    let (stderr, stderr_write) = io::pipe().map_err(failed)?;
+    command.stdout(stdout_write).stderr(stderr_write);
+    let started = spawn(command);
+    // Drop the write ends that the command still holds, so the copies end.
+    command.stdout(Stdio::null()).stderr(Stdio::null());
+    let mut child = started?;
+    match output.copy(stdout, stderr) {
+        Ok(copies) => Ok(child.with_copies(copies)),
+        Err(error) => {
+            child.child.signal_tree(true).ok();
+            child.child.wait().ok();
+            Err(failed(error))
+        }
+    }
+}
+
+/// Copy `source` to every sink until end of file. The receiver hears when the
+/// copy is done.
+pub(crate) fn tee(
+    mut source: impl Read + Send + 'static,
+    mut sinks: Vec<File>,
+) -> io::Result<Receiver<()>> {
+    let (done, finished) = mpsc::channel();
+    thread::Builder::new()
+        .name("vis-bash-output".into())
+        .spawn(move || {
+            let mut buffer = [0; 8192];
+            loop {
+                match source.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(count) => write_all(&mut sinks, buffer.get(..count).unwrap_or_default()),
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
+            done.send(()).ok();
+        })?;
+    Ok(finished)
+}
+
+/// Write one chunk to every sink. A failed sink does not stop the others.
+fn write_all(sinks: &mut [File], chunk: &[u8]) {
+    for sink in sinks {
+        sink.write_all(chunk).ok();
+    }
+}
+
+/// A child whose output threads must finish before its exit counts. A
+/// descendant can keep a pipe open; then the copy goes on after the grace.
+struct Copied {
+    child: Box<dyn OwnedShell>,
+    copies: Vec<Receiver<()>>,
+}
+
+impl Copied {
+    fn finish(&mut self) {
+        let end = Instant::now().checked_add(COPY_GRACE);
+        for copy in self.copies.drain(..) {
+            let left = end.map_or(COPY_GRACE, |end| {
+                end.saturating_duration_since(Instant::now())
+            });
+            copy.recv_timeout(left).ok();
+        }
+    }
+}
+
+impl OwnedShell for Copied {
+    fn id(&self) -> u32 {
+        self.child.id()
+    }
+    fn signal_tree(&mut self, force: bool) -> io::Result<()> {
+        self.child.signal_tree(force)
+    }
+    fn wait(&mut self) -> io::Result<ExitStatus> {
+        let status = self.child.wait()?;
+        self.finish();
+        Ok(status)
+    }
+    fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        let status = self.child.try_wait()?;
+        if status.is_some() {
+            self.finish();
+        }
+        Ok(status)
+    }
 }
 
 /// The launcher holds enough authority to stop the whole owned process group.
@@ -64,6 +203,20 @@ pub struct ShellChild {
     pub child: Box<dyn OwnedShell>,
     /// A bounded, non-blocking input writer when the terminal accepts input.
     pub stdin: Option<Box<dyn Write + Send>>,
+}
+
+impl ShellChild {
+    /// Count the exit only after these output copies are done.
+    #[must_use]
+    pub fn with_copies(self, copies: Vec<Receiver<()>>) -> Self {
+        Self {
+            child: Box::new(Copied {
+                child: self.child,
+                copies,
+            }),
+            stdin: self.stdin,
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -138,6 +291,7 @@ struct Active {
     usage: Arc<UsageCache>,
     stdin: Option<Input>,
     log: PathBuf,
+    streams: [PathBuf; 2],
     thread: Option<JoinHandle<()>>,
 }
 
@@ -370,6 +524,39 @@ fn retire(mut entry: Active) {
         .for_each(|thread| drop(thread.join()));
 }
 
+/// Open the file of one output stream next to the log, as `<log>.<stream>`.
+fn stream_file(log: &std::path::Path, stream: &str) -> io::Result<(PathBuf, File)> {
+    let (Some(dir), Some(name)) = (log.parent(), log.file_name().and_then(|n| n.to_str())) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "The bash log has no file name.",
+        ));
+    };
+    super::open_process_log(dir, &[], &format!("{name}.{stream}"))
+}
+
+fn read_bounded(file: File) -> Result<Vec<u8>, Error> {
+    let mut bytes = Vec::new();
+    file.take(MAX_SNAPSHOT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(log_error)?;
+    if bytes.len() as u64 > MAX_SNAPSHOT_BYTES {
+        return Err(Error::tool(
+            "The raw bash log is too large for this host to read.",
+        ));
+    }
+    Ok(bytes)
+}
+
+/// A stream file that is gone reads as empty, like a log of a quiet child.
+fn read_stream(path: &std::path::Path) -> Result<Vec<u8>, Error> {
+    match open_log(path) {
+        Ok(file) => read_bounded(file),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(log_error(error)),
+    }
+}
+
 fn open_log(path: &std::path::Path) -> io::Result<File> {
     #[cfg(unix)]
     return File::open(path);
@@ -419,10 +606,43 @@ impl Processes for NativeProcesses<'_> {
                     .map_err(log_error)?
             }
         };
+        let opened = stream_file(&path, "stdout").and_then(|stdout| {
+            let stderr = stream_file(&path, "stderr");
+            if stderr.is_err() {
+                std::fs::remove_file(&stdout.0).ok();
+            }
+            Ok((stdout, stderr?))
+        });
+        let ((stdout_path, stdout), (stderr_path, stderr)) = match opened {
+            Ok(files) => files,
+            Err(error) => {
+                std::fs::remove_file(&path).ok();
+                return Err(log_error(error));
+            }
+        };
+        let streams = [stdout_path, stderr_path];
+        let remove = |streams: &[PathBuf; 2]| {
+            for file in [&path, &streams[0], &streams[1]] {
+                std::fs::remove_file(file).ok();
+            }
+        };
+        let output = Output {
+            log: output,
+            stdout,
+            stderr,
+        };
+        // Both stream copies write the log; appends keep their writes whole.
+        #[cfg(unix)]
+        if let Err(error) = rustix::fs::fcntl_getfl(&output.log).and_then(|flags| {
+            rustix::fs::fcntl_setfl(&output.log, flags | rustix::fs::OFlags::APPEND)
+        }) {
+            remove(&streams);
+            return Err(log_error(error.into()));
+        }
         let ShellChild { child, stdin } = match self.launcher.launch(caller, request, output) {
             Ok(child) => child,
             Err(error) => {
-                let _ = std::fs::remove_file(&path);
+                remove(&streams);
                 return Err(error);
             }
         };
@@ -460,7 +680,7 @@ impl Processes for NativeProcesses<'_> {
                 {
                     let _ = stop(child.as_mut(), false);
                 }
-                let _ = std::fs::remove_file(&path);
+                remove(&streams);
                 return Err(Error::tool(format!(
                     "Could not start the bash supervisor: {error}"
                 )));
@@ -476,6 +696,7 @@ impl Processes for NativeProcesses<'_> {
                 usage: Arc::new(Mutex::new(None)),
                 stdin,
                 log: path,
+                streams,
                 thread: Some(thread),
             },
         );
@@ -489,11 +710,12 @@ impl Processes for NativeProcesses<'_> {
     }
 
     fn snapshot(&self, process: &str) -> Result<ProcessSnapshot, Error> {
-        let (log, state, pid, tty, usage) = {
+        let (log, streams, state, pid, tty, usage) = {
             let active = self.active.lock().map_err(|_| unavailable())?;
             let found = active.get(process).ok_or_else(missing)?;
             (
                 found.log.clone(),
+                found.streams.clone(),
                 Arc::clone(&found.state),
                 found.pid,
                 found.tty,
@@ -527,19 +749,20 @@ impl Processes for NativeProcesses<'_> {
             .ok()
             .and_then(|meta| meta.modified().ok())
             .map(epoch_ms);
-        let mut log = Vec::new();
-        file.take(MAX_SNAPSHOT_BYTES + 1)
-            .read_to_end(&mut log)
-            .map_err(log_error)?;
-        if log.len() as u64 > MAX_SNAPSHOT_BYTES {
-            return Err(Error::tool(
-                "The raw bash log is too large for this host to read.",
-            ));
-        }
+        let log = read_bounded(file)?;
+        // A terminal merges both streams into the log.
+        let (stdout, stderr) = if tty {
+            (log.clone(), Vec::new())
+        } else {
+            let [out, err] = &streams;
+            (read_stream(out)?, read_stream(err)?)
+        };
         Ok(ProcessSnapshot {
             state,
             last_output_at: last_output_at.filter(|_| !log.is_empty()),
             log,
+            stdout,
+            stderr,
             cpu_ms: usage.map(|s| s.cpu_ms),
             cpu_percent: usage.map(|s| s.cpu_percent),
             rss_bytes: usage.map(|s| s.rss_bytes),

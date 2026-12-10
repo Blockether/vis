@@ -636,7 +636,7 @@
       "vis-mcp": 3,
       "vis-model": 15,
       "vis-providers": 5,
-      "vis-tools": 49,
+      "vis-tools": 47,
       "xtask": 39
     },
     "clippy::manual_let_else": {

@@ -5,7 +5,7 @@ use crate::{
 };
 #[cfg(unix)]
 use std::process::Command;
-use std::{fs::File, path::Path, sync::Arc};
+use std::{path::Path, sync::Arc};
 use vis_guest::jail::files::Authority;
 
 /// A session shell without the OS jail. The host selects it only when the
@@ -27,7 +27,7 @@ impl Launcher for HostShell {
         &self,
         caller: &Caller,
         request: &ShellRequest,
-        output: File,
+        output: crate::native::Output,
     ) -> Result<ShellChild, Error> {
         let authority = FileAuthority {
             scope: &self.scope,
@@ -59,7 +59,7 @@ fn bash(
     request: &ShellRequest,
     cwd: &Path,
     env: std::collections::BTreeMap<String, String>,
-    output: File,
+    output: crate::native::Output,
 ) -> Result<ShellChild, Error> {
     use std::{os::unix::process::CommandExt, process::Stdio};
     let failed = |error: std::io::Error| Error::tool(error.to_string());
@@ -70,21 +70,18 @@ fn bash(
         .env_clear()
         .envs(env);
     if request.tty {
-        return pty::spawn(command, output).map_err(failed);
+        return pty::spawn(command, output.log).map_err(failed);
     }
-    let stderr = output.try_clone().map_err(failed)?;
-    let child = command
+    command
         .stdin(if request.stdin.is_some() {
             Stdio::piped()
         } else {
             Stdio::null()
         })
-        .stdout(output)
-        .stderr(stderr)
-        .process_group(0)
-        .spawn()
-        .map_err(failed)?;
-    ShellChild::from_group(child)
+        .process_group(0);
+    crate::native::spawn_copied(&mut command, output, |command| {
+        ShellChild::from_group(command.spawn().map_err(failed)?)
+    })
 }
 
 #[cfg(unix)]
@@ -268,7 +265,7 @@ impl Launcher for PolicyShell {
         &self,
         caller: &Caller,
         request: &ShellRequest,
-        output: File,
+        output: crate::native::Output,
     ) -> Result<ShellChild, Error> {
         if self.host.authority.policy().enabled {
             self.jailed.launch(caller, request, output)
@@ -340,7 +337,7 @@ mod tests {
 
     fn run(shell: &HostShell, caller: &Caller, request: &ShellRequest, log: &Path) -> String {
         let mut child = shell
-            .launch(caller, request, File::create(log).unwrap())
+            .launch(caller, request, crate::native::Output::create(log).unwrap())
             .unwrap();
         if let (Some(data), false) = (&request.stdin, request.tty) {
             let mut input = child.stdin.take().expect("a stdin pipe for the bytes");
@@ -444,7 +441,7 @@ mod tests {
             .launch(
                 &caller,
                 &request(read.clone(), &root_dir),
-                File::create(&log).unwrap(),
+                crate::native::Output::create(&log).unwrap(),
             )
             .unwrap();
         assert!(child.child.wait().unwrap().success());
@@ -452,7 +449,7 @@ mod tests {
         let refused = shell.launch(
             &caller,
             &request(read, &PathBuf::from("/")),
-            File::create(&log).unwrap(),
+            crate::native::Output::create(&log).unwrap(),
         );
         let _ = fs::remove_dir_all(&temp);
         assert!(refused.is_err());
@@ -524,7 +521,11 @@ mod tests {
             };
             let log = root_dir.join(format!("log-{enabled}"));
             let mut child = shell
-                .launch(&caller, &request, File::create(&log).unwrap())
+                .launch(
+                    &caller,
+                    &request,
+                    crate::native::Output::create(&log).unwrap(),
+                )
                 .unwrap();
             child.child.wait().unwrap().success()
         };

@@ -60,7 +60,6 @@ use crate::{
     native::{OwnedShell, ShellChild},
 };
 use std::{
-    fs::File,
     os::unix::fs::FileTypeExt,
     path::Path,
     process::{Command, ExitStatus},
@@ -104,7 +103,7 @@ impl crate::native::Launcher for JailedShell {
         &self,
         caller: &Caller,
         request: &ShellRequest,
-        output: File,
+        output: crate::native::Output,
     ) -> Result<ShellChild, Error> {
         let authority = FileAuthority {
             scope: &self.scope,
@@ -174,9 +173,15 @@ impl crate::native::Launcher for JailedShell {
             .envs(env);
         let (home, temp) = (&self.scope.home, &self.temp);
         let (child, input) = if request.tty {
-            vis_guest::jail::spawn_terminal(&self.jail, command, &profile, home, temp, output, true)
+            vis_guest::jail::spawn_terminal(
+                &self.jail, command, &profile, home, temp, output.log, true,
+            )
         } else {
-            vis_guest::jail::spawn_piped(&self.jail, command, &profile, home, temp, output)
+            output.sinks().and_then(|(stdout, stderr)| {
+                vis_guest::jail::spawn_piped(
+                    &self.jail, command, &profile, home, temp, stdout, stderr,
+                )
+            })
         }
         .map_err(|error| Error::tool(error.to_string()))?;
         Ok(ShellChild {

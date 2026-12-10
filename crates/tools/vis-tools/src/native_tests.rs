@@ -1,8 +1,10 @@
-use super::native::{Launcher, NativeFiles, NativeProcesses, NativeSearch, ShellChild};
+use super::native::{
+    Launcher, NativeFiles, NativeProcesses, NativeSearch, Output, ShellChild, spawn_copied,
+};
 use super::tests::{Ids, args, call, caller};
 use super::*;
 use std::{
-    fs::{self, File},
+    fs,
     os::unix::{
         fs::{DirBuilderExt, symlink},
         process::CommandExt,
@@ -195,7 +197,7 @@ impl Launcher for TestLauncher<'_> {
         &self,
         _: &Caller,
         request: &ShellRequest,
-        output: File,
+        output: Output,
     ) -> Result<ShellChild, Error> {
         assert_eq!(Path::new(&request.cwd.path), self.0);
         assert!(!request.tty);
@@ -206,9 +208,10 @@ impl Launcher for TestLauncher<'_> {
                 | "while :; do /bin/sleep 1; done"
                 | "printf proof"
                 | "printf '%s' \"$HOME\""
+                | "printf out1; printf err1 >&2; printf out2"
         ));
-        let duplicate = output.try_clone().unwrap();
-        Command::new("/bin/bash")
+        let mut command = Command::new("/bin/bash");
+        command
             .arg("-c")
             .arg(&request.command)
             .env_clear()
@@ -216,12 +219,13 @@ impl Launcher for TestLauncher<'_> {
             .env("VIS_HOME", self.0)
             .current_dir(self.0)
             .stdin(Stdio::null())
-            .stdout(output)
-            .stderr(duplicate)
-            .process_group(0)
-            .spawn()
-            .map_err(|e| Error::tool(e.to_string()))
-            .and_then(ShellChild::from_group)
+            .process_group(0);
+        spawn_copied(&mut command, output, |command| {
+            command
+                .spawn()
+                .map_err(|e| Error::tool(e.to_string()))
+                .and_then(ShellChild::from_group)
+        })
     }
 }
 
@@ -290,6 +294,49 @@ fn package_shell_wait_and_snapshot_require_the_owned_handle() {
         snapshot,
     );
     assert_eq!(same, *finished);
+}
+
+#[test]
+fn a_finished_shell_reports_each_stream_and_the_merged_log() {
+    let root = Scratch::new();
+    let ids = Ids::default();
+    let clock = Time(Instant::now());
+    let launcher = TestLauncher(&root.0);
+    let processes = NativeProcesses::new(&launcher, root.0.clone());
+    let files = NativeFiles::new(&root, &ids);
+    let mut tools = Tools::new(&files, &root, &ids).with_processes(&processes, &clock);
+    let owner = caller("owner");
+    let started = call(
+        &mut tools,
+        &owner,
+        "session.shell",
+        json!([]),
+        json!({"options":{"command":"printf out1; printf err1 >&2; printf out2"}}),
+    );
+    let handle = json!({"id":started["id"],"token":started["token"]});
+    let waited = call(
+        &mut tools,
+        &owner,
+        "session.shell_wait",
+        json!([]),
+        json!({"handles":[handle],"timeout":3}),
+    );
+    let result = &waited["finished"][0]["snapshot"];
+    assert_schema("shell-result", "shell_result", result);
+    assert_eq!(result["stdout"], "out1out2");
+    assert_eq!(result["stderr"], "err1");
+    let out = result["out"].as_str().unwrap();
+    assert_eq!(out.len(), "out1err1out2".len(), "{out}");
+    for stream in ["stdout", "stderr"] {
+        let page = call(
+            &mut tools,
+            &owner,
+            "session.shell_operation",
+            json!([]),
+            json!({"handle":handle,"operation":"logs","options":{"stream":stream,"max_pages":1}}),
+        );
+        assert_eq!(page, result[stream]);
+    }
 }
 
 #[test]

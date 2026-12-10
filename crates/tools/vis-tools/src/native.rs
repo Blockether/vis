@@ -27,7 +27,9 @@ pub use library::{
     manual_dir, nested_changed, on_nested_projects,
 };
 pub use process_log::open_process_log;
-pub use processes::{Launcher, NativeProcesses, OwnedShell, ProcessLog, ShellChild};
+pub use processes::{
+    Launcher, NativeProcesses, Output, OwnedShell, ProcessLog, ShellChild, spawn_copied,
+};
 pub use sdk::{ManagedShell, SdkSession, SdkShell};
 pub use search::NativeSearch;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]

@@ -140,6 +140,20 @@
         "out_omitted_chars": {
           "type": "integer"
         },
+        "stdout": {
+          "type": "string",
+          "description": "Only standard output, once the process ends. A terminal merges both streams here."
+        },
+        "stdout_omitted_chars": {
+          "type": "integer"
+        },
+        "stderr": {
+          "type": "string",
+          "description": "Only standard error, once the process ends. Empty for a terminal."
+        },
+        "stderr_omitted_chars": {
+          "type": "integer"
+        },
         "pid": {
           "type": [
             "integer",

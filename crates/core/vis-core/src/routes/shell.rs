@@ -164,6 +164,12 @@ fn logs<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
             };
             options.insert("max_pages".into(), count);
         }
+        if let Some(raw) = req.query_raw("stream") {
+            if !matches!(raw.as_str(), "out" | "stdout" | "stderr") {
+                return Err(invalid_options());
+            }
+            options.insert("stream".into(), json!(raw));
+        }
         let id = id(&p);
         call(g, req, p, ShellCall::Logs { id, options }).await
     })

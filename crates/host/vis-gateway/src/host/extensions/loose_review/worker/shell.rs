@@ -7,8 +7,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
-    fs::{self, File},
-    io,
+    fs, io,
     path::{Path, PathBuf},
     process::{Command, ExitStatus},
     sync::Arc,
@@ -25,7 +24,7 @@ use vis_tools::native::Jail;
 use vis_tools::native::{Scope, ShellActor, ToolPorts};
 use vis_tools::{
     Caller, Error, ShellRequest,
-    native::{Launcher, OwnedShell, ShellChild},
+    native::{Launcher, Output, OwnedShell, ShellChild},
 };
 
 pub(in crate::host::extensions) struct Shells {
@@ -118,7 +117,7 @@ impl Launcher for ShellJail {
         &self,
         _: &Caller,
         request: &ShellRequest,
-        output: File,
+        output: Output,
     ) -> Result<ShellChild, Error> {
         if Path::new(&request.cwd.path) != self.run
             || !request.env.is_empty()
@@ -146,18 +145,21 @@ impl Launcher for ShellJail {
                 &self.profile,
                 &self.user,
                 &self.run,
-                output,
+                output.log,
                 true,
             )
         } else {
-            vis_guest::jail::spawn_piped(
-                &self.jail,
-                self.command(&request.command),
-                &self.profile,
-                &self.user,
-                &self.run,
-                output,
-            )
+            output.sinks().and_then(|(stdout, stderr)| {
+                vis_guest::jail::spawn_piped(
+                    &self.jail,
+                    self.command(&request.command),
+                    &self.profile,
+                    &self.user,
+                    &self.run,
+                    stdout,
+                    stderr,
+                )
+            })
         }
         .map_err(|error| Error::tool(error.to_string()))?;
         Ok(ShellChild {

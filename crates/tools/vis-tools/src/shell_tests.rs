@@ -62,6 +62,8 @@ impl Processes for Fake<'_> {
         Ok(ProcessSnapshot {
             state,
             log: self.log.clone(),
+            stdout: Vec::new(),
+            stderr: Vec::new(),
             cpu_ms: None,
             cpu_percent: None,
             rss_bytes: None,

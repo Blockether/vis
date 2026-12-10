@@ -319,26 +319,19 @@ pub fn spawn_terminal(
     jail: &Jail,
     command: Command,
     profile: &Profile,
-    output: File,
+    output: super::Output,
     tty: bool,
 ) -> io::Result<TerminalChild> {
     offline(profile)?;
     let mut context = open(&jail.resources, &profile.read_write, &profile.read_only)?.seal()?;
-    let stdio = if tty {
-        WindowsStdio::Terminal {
-            rows: 40,
-            columns: 120,
-        }
-    } else {
-        WindowsStdio::Merged
-    };
-    let mut process = context.spawn(&plain_command(&command), stdio)?;
+    let mut process = context.spawn(&plain_command(&command), stdio(tty))?;
     // Without a terminal, the caller drops the input after any stdin bytes.
     let input = process
         .stdin
         .take()
         .map(|stream| Box::new(stream) as Box<dyn Write + Send>);
-    drain(&mut process, Some(output))?;
+    // The copies of a jailed worker end with its pipes, after the child.
+    drop(copy_output(&mut process, output, tty)?);
     Ok((
         Box::new(Jailed {
             process,
@@ -542,6 +535,39 @@ pub fn spawn_pipe(jail: &Jail, command: Command, profile: &Profile) -> io::Resul
             _jail: context,
         }),
     })
+}
+
+/// A pseudo console for a terminal, else one pipe for each stream.
+fn stdio(tty: bool) -> WindowsStdio {
+    if tty {
+        WindowsStdio::Terminal {
+            rows: 40,
+            columns: 120,
+        }
+    } else {
+        WindowsStdio::Pipes
+    }
+}
+
+/// Copy a terminal into the log, or each pipe into the log and its own file.
+fn copy_output(
+    process: &mut WindowsProcess,
+    output: super::Output,
+    tty: bool,
+) -> io::Result<Vec<std::sync::mpsc::Receiver<()>>> {
+    if tty {
+        drain(process, Some(output.log))?;
+        return Ok(Vec::new());
+    }
+    let (stdout, stderr) = output.sinks()?;
+    let mut copies = Vec::new();
+    if let Some(source) = process.stdout.take() {
+        copies.push(super::processes::tee(source, stdout)?);
+    }
+    if let Some(source) = process.stderr.take() {
+        copies.push(super::processes::tee(source, stderr)?);
+    }
+    Ok(copies)
 }
 
 /// Copy merged output to the host file, or discard it.
@@ -858,7 +884,7 @@ pub(crate) fn host_shell(
     request: &ShellRequest,
     cwd: &Path,
     env: std::collections::BTreeMap<String, String>,
-    output: File,
+    output: super::Output,
 ) -> Result<ShellChild, Error> {
     use std::process::Stdio;
     let failed = |error: io::Error| Error::tool(error.to_string());
@@ -868,12 +894,11 @@ pub(crate) fn host_shell(
         request,
     );
     if request.tty {
-        return conpty::spawn(&argv, &plain(cwd), &env, output).map_err(failed);
+        return conpty::spawn(&argv, &plain(cwd), &env, output.log).map_err(failed);
     }
     let (program, args) = argv
         .split_first()
         .ok_or_else(|| Error::tool("The PowerShell command is empty."))?;
-    let stderr = output.try_clone().map_err(failed)?;
     let mut command = Command::new(program);
     command
         .args(args)
@@ -884,14 +909,14 @@ pub(crate) fn host_shell(
             Stdio::piped()
         } else {
             Stdio::null()
+        });
+    super::spawn_copied(&mut command, output, |command| {
+        let mut child = Host::spawn(command).map_err(failed)?;
+        let stdin = child.child.stdin.take().map(boxed_input);
+        Ok(ShellChild {
+            child: Box::new(child),
+            stdin,
         })
-        .stdout(output)
-        .stderr(stderr);
-    let mut child = Host::spawn(&mut command).map_err(failed)?;
-    let stdin = child.child.stdin.take().map(boxed_input);
-    Ok(ShellChild {
-        child: Box::new(child),
-        stdin,
     })
 }
 
@@ -1254,7 +1279,7 @@ impl crate::native::Launcher for JailedShell {
         &self,
         caller: &Caller,
         request: &ShellRequest,
-        output: File,
+        output: super::Output,
     ) -> Result<ShellChild, Error> {
         let authority = FileAuthority {
             scope: &self.scope,
@@ -1294,18 +1319,14 @@ impl crate::native::Launcher for JailedShell {
             .current_dir(plain(Path::new(&cwd.path)))
             .env_clear()
             .envs(env);
-        let stdio = if request.tty {
-            WindowsStdio::Terminal {
-                rows: 40,
-                columns: 120,
-            }
-        } else {
-            WindowsStdio::Merged
-        };
-        let spawn = || -> io::Result<(Jailed, Option<Box<dyn Write + Send>>)> {
+        let spawn = || -> io::Result<(
+            Jailed,
+            Option<Box<dyn Write + Send>>,
+            Vec<std::sync::mpsc::Receiver<()>>,
+        )> {
             let mut jail =
                 open(&self.resources, &profile.read_write, &profile.read_only)?.seal()?;
-            let mut process = jail.spawn(&plain_command(&command), stdio)?;
+            let mut process = jail.spawn(&plain_command(&command), stdio(request.tty))?;
             let input = process.stdin.take();
             // Without a terminal, the input lives only to carry the request's stdin.
             let input = if request.tty || request.stdin.is_some() {
@@ -1314,20 +1335,22 @@ impl crate::native::Launcher for JailedShell {
                 drop(input);
                 None
             };
-            drain(&mut process, Some(output))?;
+            let copies = copy_output(&mut process, output, request.tty)?;
             Ok((
                 Jailed {
                     process,
                     _jail: jail,
                 },
                 input,
+                copies,
             ))
         };
-        let (child, stdin) = spawn().map_err(|error| Error::tool(error.to_string()))?;
+        let (child, stdin, copies) = spawn().map_err(|error| Error::tool(error.to_string()))?;
         Ok(ShellChild {
             child: Box::new(child),
             stdin,
-        })
+        }
+        .with_copies(copies))
     }
 }
 

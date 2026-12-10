@@ -776,6 +776,14 @@
               "description": "The maximum number of log bytes in each page."
             },
             {
+              "name": "stream",
+              "in": "query",
+              "schema": {
+                "enum": ["out", "stdout", "stderr"]
+              },
+              "description": "The output to read: out for both streams in order (the default), stdout or stderr."
+            },
+            {
               "name": "max_pages",
               "in": "query",
               "schema": {
