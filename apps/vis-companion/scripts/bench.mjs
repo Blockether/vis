@@ -11,6 +11,8 @@ import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { chromium } from 'playwright';
 
+// BENCH_OBSERVERS=1 counts registrations by target, outside comparison runs.
+
 const SESSION = '5adc5b34-3731-47af-8284-f8e1de11c426';
 const LIVE = 'ea83d1a8-3014-4957-aad7-835a74b48170';
 const MACHINE = '09bb6493-ec5c-4a81-ac16-fba7aad27ec5';
@@ -289,7 +291,16 @@ async function returnToTail(transcript) {
   });
 }
 
-async function measure(browser, gateway, origin, files) {
+function workMetrics(before, after) {
+  return {
+    script_ms: (after.ScriptDuration - before.ScriptDuration) * 1_000,
+    task_ms: (after.TaskDuration - before.TaskDuration) * 1_000,
+    layout_ms: (after.LayoutDuration - before.LayoutDuration) * 1_000,
+    style_ms: (after.RecalcStyleDuration - before.RecalcStyleDuration) * 1_000,
+  };
+}
+
+async function measure(browser, gateway, origin, files, { startupOnly, historyIdleMs }) {
   const context = await browser.newContext({ viewport: VIEWPORT, serviceWorkers: 'block' });
   const errors = [];
   try {
@@ -299,6 +310,22 @@ async function measure(browser, gateway, origin, files) {
     page.setDefaultTimeout(WAIT_MS);
     page.on('pageerror', (error) => { errors.push(error.message); console.error(error); });
     if (process.env.BENCH_DEBUG) page.on('console', (message) => console.error(`Browser ${message.type()}:`, message.text()));
+    if (process.env.BENCH_OBSERVERS) {
+      await page.addInitScript(() => {
+        const nativeObserve = IntersectionObserver.prototype.observe;
+        const counts = {};
+        IntersectionObserver.prototype.observe = function (target) {
+          const group = target.matches('[data-earlier-steps]') ? 'earlier_steps'
+            : target.matches('[data-transcript-message]') ? 'assistant_turn'
+              : target.matches('[data-transcript-part]') ? 'trace_segment'
+                : target.closest('[aria-label="Transcript"]') ? 'other_transcript'
+                  : 'outside_transcript';
+          counts[group] = (counts[group] ?? 0) + 1;
+          return nativeObserve.call(this, target);
+        };
+        window.benchObserverCounts = counts;
+      });
+    }
     const cdp = await context.newCDPSession(page);
     await cdp.send('Performance.enable');
     await page.addInitScript(({ origin, session, machine }) => {
@@ -320,11 +347,16 @@ async function measure(browser, gateway, origin, files) {
         } else requestAnimationFrame(markVisible);
       };
       requestAnimationFrame(markVisible);
+      document.addEventListener('click', (event) => {
+        if (window.bench.sessionClick === undefined && event.target instanceof Element &&
+            event.target.closest(`[data-session-id="${session}"]`)) {
+          window.bench.sessionClick = performance.now();
+        }
+      }, { capture: true });
     }, { origin, session: SESSION, machine: MACHINE });
     await page.goto(origin, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.bench?.sessionsVisible && performance.getEntriesByName('first-contentful-paint').length);
     if (process.env.BENCH_DEBUG) console.error('Sessions visible');
-    await sleep(IDLE_MS);
     const startup = await page.evaluate(() => ({
       first_contentful_paint_ms: performance.getEntriesByName('first-contentful-paint')[0].startTime,
       sessions_visible_ms: window.bench.sessionsVisible,
@@ -333,18 +365,30 @@ async function measure(browser, gateway, origin, files) {
         .map((entry) => decodeURIComponent(new URL(entry.name).pathname)),
     }));
     const { paths, ...timing } = startup;
+    const initial_js = scriptSizes(files, paths);
+    if (startupOnly) {
+      assert.deepEqual(errors, [], 'Uncaught browser errors');
+      assert.deepEqual([...gateway.unknown], [], 'Unmocked gateway routes');
+      return { ...timing, initial_js };
+    }
+    await sleep(IDLE_MS);
     const idle_heap = await heap(cdp, page);
 
     if (process.env.BENCH_DEBUG) console.error('Opening session');
     await page.getByText(TITLE, { exact: true }).click();
-    const transcript = page.getByRole('region', { name: 'Transcript' });
+    // Avoid a full accessibility-tree lookup after the oldest page mounts.
+    const transcript = page.locator('[role="region"][aria-label="Transcript"]');
     await transcript.getByText(gateway.turns.at(-1).request, { exact: true }).first().waitFor();
+    const tailReady = await page.evaluate(() => performance.now());
+    const sessionClick = await page.evaluate(() => window.bench.sessionClick);
+    assert(Number.isFinite(sessionClick), 'Could not time the session row click');
     const outline = page.getByRole('button', { name: 'Jump to a message' });
     const first = gateway.turns[0].turn_id;
     const oldest = transcript.locator(`[data-turn-id="${first}"]`);
     const reads = gateway.firstPageReads;
     // The automatic earlier-page load can be in flight when the outline opens;
     // its jump is ignored then. Retry only when no request for page zero was made.
+    const historyStarted = await page.evaluate(() => performance.now());
     for (let attempt = 0; attempt < 3 && gateway.firstPageReads === reads; attempt++) {
       await outline.evaluate((button) => button.click());
       await page.getByRole('dialog', { name: 'Jump to a message' })
@@ -356,6 +400,7 @@ async function measure(browser, gateway, origin, files) {
     }
     assert(gateway.firstPageReads > reads, 'Outline could not load the first page');
     await oldest.waitFor();
+    const historyReady = await page.evaluate(() => performance.now());
     if (process.env.BENCH_DEBUG) console.error('Mounted oldest turn');
     await returnToTail(transcript);
     const history_rows = await transcript.locator('[data-turn-id]').count();
@@ -364,6 +409,16 @@ async function measure(browser, gateway, origin, files) {
     await sleep(1_000);
     const history_heap = await heap(cdp, page);
 
+    let historyIdle = {};
+    if (historyIdleMs > 0) {
+      const before = await metrics(cdp);
+      await sleep(historyIdleMs);
+      historyIdle = { history_idle: workMetrics(before, await metrics(cdp)) };
+    }
+
+    if (process.env.BENCH_OBSERVERS) {
+      console.error('IntersectionObserver registrations:', await page.evaluate(() => window.benchObserverCounts));
+    }
     if (process.env.BENCH_DEBUG) console.error('Replaying live turn');
     const traceEvents = [];
     if (TRACE) {
@@ -410,12 +465,11 @@ async function measure(browser, gateway, origin, files) {
     assert.deepEqual(errors, [], 'Uncaught browser errors');
     assert.deepEqual([...gateway.unknown], [], 'Unmocked gateway routes');
     return {
-      ...timing, initial_js: scriptSizes(files, paths), idle_heap, history_heap,
+      ...timing, initial_js, idle_heap, history_heap, ...historyIdle,
+      session_tail_ready_ms: tailReady - sessionClick,
+      history_jump_ready_ms: historyReady - historyStarted,
       stream: { ...perf, history_rows, deltas: rendered.length,
-        script_ms: (after.ScriptDuration - before.ScriptDuration) * 1_000,
-        task_ms: (after.TaskDuration - before.TaskDuration) * 1_000,
-        layout_ms: (after.LayoutDuration - before.LayoutDuration) * 1_000,
-        style_ms: (after.RecalcStyleDuration - before.RecalcStyleDuration) * 1_000, heap: stream_heap },
+        ...workMetrics(before, after), heap: stream_heap },
     };
   } finally {
     await context.close();
@@ -483,12 +537,18 @@ function summarize(samples) {
 async function main() {
   const { values } = parseArgs({ options: {
     dir: { type: 'string', default: 'dist-web' }, runs: { type: 'string', default: '5' },
+    'startup-only': { type: 'boolean', default: false },
+    'history-idle-ms': { type: 'string', default: '0' },
     out: { type: 'string', default: 'bench.json' }, profile: { type: 'string', default: '' }, trace: { type: 'string', default: '' },
   } });
   PROFILE = values.profile;
   TRACE = values.trace;
   const runs = Number(values.runs);
   assert(Number.isSafeInteger(runs) && runs >= 1, '--runs must be a positive integer');
+  const startupOnly = values['startup-only'];
+  const historyIdleMs = Number(values['history-idle-ms']);
+  assert(Number.isSafeInteger(historyIdleMs) && historyIdleMs >= 0, '--history-idle-ms must be a nonnegative integer');
+  assert(!startupOnly || !(historyIdleMs || PROFILE || TRACE), '--startup-only does not run the history or stream');
   const [files, schema, attach, gatewayAnswers] = await Promise.all([
     readBuild(resolve(values.dir)), contractJson('schema/gateway.json'),
     contractJson('fixtures/attach-stream.json'), contractJson('fixtures/gateway-answers.json'),
@@ -505,13 +565,14 @@ async function main() {
       const samples = [];
       for (let run = 1; run <= runs; run++) {
         console.error(`Companion benchmark: run ${run}/${runs}`);
-        samples.push(await measure(browser, gateway, origin, files));
+        samples.push(await measure(browser, gateway, origin, files, { startupOnly, historyIdleMs }));
       }
       const bundle = scriptSizes(files, files.keys());
       const result = {
         environment: { platform: platform(), release: release(), arch: arch(), cpu: cpus()[0]?.model,
           node: process.version, chromium: browser.version(), viewport: VIEWPORT },
-        workload: { dir: values.dir, runs, idle_ms: IDLE_MS, history_rows: TURNS, deltas: DELTAS, delta_ms: DELTA_MS },
+        workload: { dir: values.dir, runs, startup_only: startupOnly, idle_ms: IDLE_MS,
+          history_idle_ms: historyIdleMs, history_rows: TURNS, deltas: DELTAS, delta_ms: DELTA_MS },
         // External JS only: the standalone HTML export embeds its own code.
         total_js: summarize([bundle]), metrics: summarize(samples), samples,
       };
