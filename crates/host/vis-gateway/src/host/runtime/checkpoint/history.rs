@@ -333,7 +333,7 @@ pub(super) fn open_live(target: &Path) -> io::Result<Option<super::Sealed>> {
 }
 
 /// Removes the destination state unless the store commits its transaction.
-pub(crate) struct ForkState(Option<PathBuf>);
+pub(crate) struct ForkState(pub(super) Option<PathBuf>);
 
 impl ForkState {
     pub(crate) fn committed(mut self) {

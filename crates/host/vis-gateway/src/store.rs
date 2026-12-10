@@ -78,12 +78,16 @@ fn finish_fork(
     runtime: &str,
     root: &str,
 ) -> db::Result<String> {
-    use crate::host::runtime::checkpoint::{ForkState, fork_state};
+    use crate::host::runtime::checkpoint::{ForkState, fork_peer_state, fork_state};
     let mut staged: Option<ForkState> = None;
     let created =
-        w.db.session_fork_with_state(id, through, root, &mut |dest, turns, whole| {
+        w.db.session_fork_with_state(id, through, root, &mut |dest, turns, whole, peers| {
             drop(staged.take());
-            staged = Some(fork_state(&w.home, id, dest, runtime, turns, whole)?);
+            staged = Some(if peers.is_empty() {
+                fork_state(&w.home, id, dest, runtime, turns, whole)?
+            } else {
+                fork_peer_state(&w.home, id, dest, peers)?
+            });
             Ok(())
         })?
         .ok_or(db::Error::Invalid("Missing forked session."))?;
@@ -108,8 +112,14 @@ fn finish_fork(
     root: &str,
 ) -> db::Result<String> {
     check_fork_state(&w.home, id)?;
-    w.db.session_fork_with_state(id, through, root, &mut |_, _, _| Ok(()))?
-        .ok_or(db::Error::Invalid("Missing forked session."))
+    w.db.session_fork_with_state(id, through, root, &mut |_, _, _, peers| {
+        if peers.is_empty() {
+            Ok(())
+        } else {
+            Err(db::Error::Invalid("Cannot copy the saved runtime state."))
+        }
+    })?
+    .ok_or(db::Error::Invalid("Missing forked session."))
 }
 
 #[cfg(not(any(
@@ -122,7 +132,13 @@ fn finish_fork(
 fn check_fork_state(home: &std::path::Path, id: &str) -> db::Result<()> {
     let legacy = home.join("sandbox").join(id);
     let native = home.join("runtime-state").join(id);
-    for path in std::iter::once(native).chain(
+    for path in [
+        native.with_extension("history"),
+        native.with_extension("peer"),
+        native,
+    ]
+    .into_iter()
+    .chain(
         LEGACY_STATE_SUFFIXES
             .iter()
             .map(|suffix| legacy.with_extension(suffix)),
@@ -280,11 +296,9 @@ impl NativeStore {
         &self,
         pin: Option<String>,
         artifact: Option<String>,
-        row: db::RuntimeCheckpoint,
+        pending: crate::host::runtime::checkpoint::PendingCheckpoint,
     ) -> StoreFuture<'_, bool> {
-        self.call(move |w| {
-            w.db.session_commit_checkpoint(pin.as_deref(), artifact.as_deref(), &row)
-        })
+        self.call(move |w| pending.publish(&*w.db, pin.as_deref(), artifact.as_deref()))
     }
 
     pub(crate) fn recent_root_sessions(&self, limit: u32) -> StoreFuture<'_, Vec<String>> {

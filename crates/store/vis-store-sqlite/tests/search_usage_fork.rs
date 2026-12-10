@@ -212,7 +212,7 @@ fn fork_at_turn_copies_a_prefix_with_fresh_ids_and_settings() {
         .unwrap();
     db.session_lock_routing(&sid, true).unwrap();
     let fork = db
-        .session_fork_with_state(&sid, &old, "/fork", &mut |_, _, _| Ok(()))
+        .session_fork_with_state(&sid, &old, "/fork", &mut |_, _, _, _| Ok(()))
         .unwrap()
         .unwrap();
     assert_eq!(db.session_roots().unwrap()[&fork], "/fork");
@@ -251,7 +251,7 @@ fn state_stage_error_rolls_back_the_fork_and_its_root() {
     let selected = turn(&db, &parent, "read state");
     let mut child = String::new();
     let result =
-        db.session_fork_with_state(&parent, &selected, "/fork", &mut |id, turns, whole| {
+        db.session_fork_with_state(&parent, &selected, "/fork", &mut |id, turns, whole, _| {
             child = id.into();
             assert!(whole);
             assert_eq!(turns.len(), 1);

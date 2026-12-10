@@ -175,6 +175,60 @@ async fn checkpoint_artifacts_stay_bounded_across_captures() {
     worker.join().unwrap();
 }
 
+#[tokio::test]
+async fn rejected_publication_discards_only_the_staged_artifact() {
+    let home = test_root();
+    let (key, turn) = session(&SqliteStore::open(&home.0).unwrap());
+    let (store, opened, worker) =
+        NativeStore::start(home.0.to_string_lossy().into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let mut generation =
+        Generation::claim(&store, &home.0, key, Some("peer".into()), approved("peer"))
+            .await
+            .unwrap();
+    generation.restore(false, |_, _| Ok(())).await.unwrap();
+    generation.before_eval().unwrap();
+    generation.settled(true).unwrap();
+    generation
+        .capture(&store, turn, capture_bytes)
+        .await
+        .unwrap();
+    let head = generation.current.clone().unwrap();
+    for _ in 0..3 {
+        generation.before_eval().unwrap();
+        generation.settled(true).unwrap();
+        assert!(
+            generation
+                .capture(&store, id().unwrap(), capture_bytes)
+                .await
+                .is_err()
+        );
+        assert_eq!(generation.current.as_ref(), Some(&head));
+        assert_eq!(fs::read_dir(&generation.dir).unwrap().count(), 1);
+        assert!(open_verified(&generation.dir, &head).is_ok());
+    }
+    let row = generation
+        .row(
+            head.turn.clone(),
+            head.pin.clone(),
+            CheckpointProvenance::LocalCapture,
+        )
+        .unwrap();
+    let (mut row, _) = stage(&generation.dir, row, capture_bytes).unwrap();
+    row.sha256 = "rejected by SQLite".into();
+    let error = generation.publish(&store, row).await.unwrap_err();
+    assert!(
+        error.to_string().contains("Cannot publish checkpoint:"),
+        "{error}"
+    );
+    assert_eq!(generation.current.as_ref(), Some(&head));
+    assert_eq!(fs::read_dir(&generation.dir).unwrap().count(), 1);
+    assert!(open_verified(&generation.dir, &head).is_ok());
+    drop(generation);
+    drop(store);
+    worker.join().unwrap();
+}
+
 #[test]
 fn checkpoint_rejects_bad_seals_oversized_writes_and_wrong_codec() {
     let home = test_root();
@@ -289,6 +343,7 @@ fn crash_after_artifact_before_checkpoint_row() {
     assert!(
         db.session_commit_checkpoint(Some("peer"), None, &row)
             .unwrap()
+            .is_some()
     );
     drop(db);
     // Select just this test in the child, then kill it after the stage is durable.
@@ -367,6 +422,7 @@ fn snapshot_cannot_export_or_import_checkpoint_state() {
     assert!(
         db.session_commit_checkpoint(Some("peer"), None, &row)
             .unwrap()
+            .is_some()
     );
     let mut tree = db.snapshot_tree(&key.session, 1024).unwrap().unwrap();
     assert!(!tree.to_string().contains(&row.artifact));
@@ -428,6 +484,7 @@ async fn failed_candidate_restore_keeps_the_legacy_pin_and_checkpoint() {
     );
     assert!(generation.before_eval().is_err());
     assert!(generation.legacy_key().is_err());
+    assert_eq!(fs::read_dir(&generation.dir).unwrap().count(), 0);
     assert_eq!(
         db.session_get(&key.session)
             .unwrap()

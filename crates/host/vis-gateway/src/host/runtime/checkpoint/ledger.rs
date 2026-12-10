@@ -1,6 +1,6 @@
 //! Durable session peer state. No file or database key comes from the peer.
 
-use super::{STATE_BYTES, Sealing, Temp, flush, hash, lock, open_lock, target, temp};
+use super::{ForkState, STATE_BYTES, Sealing, Temp, flush, hash, lock, open_lock, target, temp};
 #[cfg(windows)]
 use crate::compat::{
     fs::{DirBuilderExt, OpenOptionsExt},
@@ -221,7 +221,11 @@ impl Generation {
         let dir = self.dir.clone();
         let (row, omissions) = spawn_blocking(move || {
             let (row, omissions) = stage(&dir, row, transcode)?;
-            verify(open_verified(&dir, &row)?, row.clone())?;
+            if let Err(error) = open_verified(&dir, &row).and_then(|file| verify(file, row.clone()))
+            {
+                discard_artifacts(&dir, &row.identity.session, [&row.artifact]);
+                return Err(error);
+            }
             Ok::<_, io::Error>((row, omissions))
         })
         .await
@@ -251,26 +255,21 @@ impl Generation {
 
     async fn publish(&mut self, store: &NativeStore, row: RuntimeCheckpoint) -> io::Result<()> {
         let expected = self.current.as_ref().map(|old| old.artifact.clone());
+        let pending = PendingCheckpoint {
+            dir: self.dir.clone(),
+            row: row.clone(),
+            committed: false,
+        };
         if !store
-            .commit_runtime_checkpoint(self.pin.clone(), expected, row.clone())
+            .commit_runtime_checkpoint(self.pin.clone(), expected, pending)
             .await
             .map_err(|error| io::Error::other(format!("Cannot publish checkpoint: {error:?}")))?
         {
             return Err(io::Error::other("Checkpoint publication lost ownership."));
         }
         self.pin = Some(row.pin.clone());
-        let old = self.current.replace(row);
+        self.current = Some(row);
         self.phase = Phase::Ready;
-        if let Some(old) = old {
-            let dir = self.dir.clone();
-            let cleanup = spawn_blocking(move || discard(&artifact_path(&dir, &old.artifact)?))
-                .await
-                .map_err(io::Error::other)
-                .and_then(std::convert::identity);
-            if let Err(error) = cleanup {
-                glog!(session = self.identity.session; "Cannot remove the old session checkpoint: {error}");
-            }
-        }
         Ok(())
     }
 
@@ -305,6 +304,87 @@ fn id() -> io::Result<String> {
         .ok_or_else(|| io::Error::other("Cannot make a state file ID."))
 }
 
+/// Own the staged file until its row commits. Dropping queued work also removes it.
+pub(crate) struct PendingCheckpoint {
+    dir: PathBuf,
+    row: RuntimeCheckpoint,
+    committed: bool,
+}
+
+impl PendingCheckpoint {
+    /// Run on the store writer, with forks and other publications excluded.
+    pub(crate) fn publish(
+        mut self,
+        store: &dyn vis_store::Store,
+        pin: Option<&str>,
+        expected: Option<&str>,
+    ) -> vis_store::Result<bool> {
+        let Some(pruned) = store.session_commit_checkpoint(pin, expected, &self.row)? else {
+            return Ok(false);
+        };
+        self.committed = true;
+        discard_artifacts(&self.dir, &self.row.identity.session, &pruned);
+        Ok(true)
+    }
+}
+
+impl Drop for PendingCheckpoint {
+    fn drop(&mut self) {
+        if !self.committed {
+            discard_artifacts(&self.dir, &self.row.identity.session, [&self.row.artifact]);
+        }
+    }
+}
+
+fn discard_artifacts<'a>(
+    dir: &Path,
+    session: &str,
+    artifacts: impl IntoIterator<Item = &'a String>,
+) {
+    for artifact in artifacts {
+        if let Err(error) = artifact_path(dir, artifact).and_then(|path| discard(&path)) {
+            glog!(session = session; "Cannot remove a session checkpoint: {error}");
+        }
+    }
+}
+
+/// The store writer excludes publication and GC while the fork is staged.
+pub(crate) fn fork_peer_state(
+    home: &Path,
+    from: &str,
+    to: &str,
+    rows: &[(RuntimeCheckpoint, RuntimeCheckpoint)],
+) -> io::Result<ForkState> {
+    let source = target(home, from)?.with_extension("peer");
+    check_private_dir(&source)?;
+    let dest = target(home, to)?.with_extension("peer");
+    fs::DirBuilder::new().mode(0o700).create(&dest)?;
+    let staged = ForkState(Some(dest.clone()));
+    for (old, new) in rows {
+        let mut file = open_verified(&source, old)?;
+        #[cfg(unix)]
+        if fs::hard_link(
+            artifact_path(&source, &old.artifact)?,
+            artifact_path(&dest, &new.artifact)?,
+        )
+        .is_ok()
+        {
+            continue;
+        }
+        stage(&dest, new.clone(), |sink| {
+            Ok(Report {
+                bytes: io::copy(&mut file, sink)?,
+                sha256: old.sha256.clone(),
+                omissions: Vec::new(),
+            })
+        })?;
+    }
+    #[cfg(unix)]
+    flush(&File::open(&dest)?)?;
+    sync_parents(&dest)?;
+    Ok(staged)
+}
+
 fn artifact_dir(home: &Path, session: &str) -> io::Result<PathBuf> {
     let dir = target(home, session)?.with_extension("peer");
     match fs::DirBuilder::new().mode(0o700).create(&dir) {
@@ -312,12 +392,17 @@ fn artifact_dir(home: &Path, session: &str) -> io::Result<PathBuf> {
         result => result?,
     }
     check_private_dir(&dir)?;
-    // A committed row must survive a crash even when the directory was just made.
+    sync_parents(&dir)?;
+    Ok(dir)
+}
+
+// A committed row must survive a crash even when the directory was just made.
+fn sync_parents(_dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
-    for parent in dir.ancestors().skip(1).take(2) {
+    for parent in _dir.ancestors().skip(1).take(2) {
         flush(&File::open(parent)?)?;
     }
-    Ok(dir)
+    Ok(())
 }
 
 fn check_private_dir(dir: &Path) -> io::Result<()> {
@@ -370,15 +455,15 @@ fn reap_session(dir: &Path, session: &str, store: &dyn vis_store::Store) -> io::
     let keep = store
         .session_reap_checkpoints(session)
         .map_err(io::Error::other)?;
-    sweep(dir, keep.as_deref())
+    sweep(dir, &keep)
 }
 
-fn sweep(dir: &Path, keep: Option<&str>) -> io::Result<()> {
+fn sweep(dir: &Path, keep: &[String]) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();
         if let Some(name) = name.to_str()
-            && Some(name) != keep
+            && !keep.iter().any(|artifact| artifact == name)
             && is_uuid(name.strip_prefix(".state-").unwrap_or(name))
         {
             discard(&entry.path())?;
@@ -435,7 +520,11 @@ fn stage(
 fn publish_artifact(stage: Temp, target: &Path, dir: &Path) -> io::Result<()> {
     fs::hard_link(&stage.0, target)?;
     drop(stage);
-    flush(&File::open(dir)?)
+    let result = File::open(dir).and_then(|file| flush(&file));
+    if result.is_err() {
+        drop(discard(target));
+    }
+    result
 }
 
 #[cfg(windows)]

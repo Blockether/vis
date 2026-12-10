@@ -74,12 +74,18 @@ def check(args):
             blank = host.send("/v1/sessions", {"channel": "tui", "root": str(project_dir),
                                               "runtime_id": host.runtime_id})["id"]
             first = turn(host, parent, "set fork value", "41")
-            turn(host, parent, "change fork value", "42")
+            second = turn(host, parent, "change fork value", "42")
             endpoint = f"/v1/sessions/{parent}/forks"
             child = host.send(endpoint, {"through_turn_id": first})["session"]["id"]
             latest = host.send(endpoint, {})["session"]["id"]
             turn(host, child, "read fork value", "41")
             turn(host, latest, "read fork value", "42")
+            copied = host.send(f"/v1/sessions/{latest}/turns")["turns"]
+            first_copy = next(row["turn_id"] for row in copied if row["position"] == 1)
+            nested = host.send(f"/v1/sessions/{latest}/forks", {
+                "through_turn_id": first_copy,
+            })["session"]["id"]
+            turn(host, nested, "read fork value", "41")
             turn(host, child, "change child value", "99")
             turn(host, parent, "read fork value", "42")
         _, resources = LIVE["staged_paths"]()
@@ -87,7 +93,12 @@ def check(args):
         with LIVE["gateway"](args, state, user, reuse=True, extra_env=env) as host:
             turn(host, child, "read fork value", "99")
             turn(host, parent, "read fork value", "42")
-        print("Historical and latest forks restore independent jailed state after restart.")
+            reopened = host.send(endpoint, {"through_turn_id": second})["session"]["id"]
+            turn(host, reopened, "read fork value", "42")
+            for _ in range(8):
+                turn(host, parent, "read fork value", "42")
+            refusal(host, endpoint, {"through_turn_id": first}, "fork-failed")
+        print("Historical, latest and nested forks restore independent state; pruned forks fail.")
 
         # Keep the runtime store present, but not the exact pinned package.
         installed = state / "runtimes"

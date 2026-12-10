@@ -1,18 +1,20 @@
 //! A generation can publish only from its claimed owner and expected head.
 
-use crate::{Error, Result, one};
+use crate::{Error, Result, new_id, rows};
 use rusqlite::{Connection, params};
 use vis_store::{
     CheckpointCodec, CheckpointHead, CheckpointIdentity, CheckpointProvenance, RuntimeCheckpoint,
 };
 
-fn current(db: &Connection, session: &str) -> Result<Option<RuntimeCheckpoint>> {
-    one(
+const KEEP_TURNS: u32 = 8;
+
+fn history(db: &Connection, session: &str, limit: u32) -> Result<Vec<RuntimeCheckpoint>> {
+    rows(
         db,
         "SELECT owner_id,turn_id,generation,runtime_id,pin,codec_id,codec_version,bytes,sha256,artifact,
                 source_pin
-           FROM runtime_checkpoint WHERE session_id=?1 ORDER BY sequence DESC LIMIT 1",
-        [session],
+           FROM runtime_checkpoint WHERE session_id=?1 ORDER BY sequence DESC LIMIT ?2",
+        params![session, limit],
         |r| Ok(RuntimeCheckpoint {
             identity: CheckpointIdentity { owner: r.get(0)?, session: session.into(), runtime: r.get(3)? },
             turn: r.get(1)?, generation: r.get(2)?, pin: r.get(4)?,
@@ -42,7 +44,7 @@ pub(super) fn claim(
     if changed == 0 {
         return Ok(None);
     }
-    let current = current(db, &key.session)?;
+    let current = history(db, &key.session, 1)?.pop();
     if current
         .as_ref()
         .is_some_and(|row| row.identity != *key || Some(row.pin.as_str()) != pin)
@@ -67,7 +69,7 @@ pub(super) fn commit(
     pin: Option<&str>,
     artifact: Option<&str>,
     row: &RuntimeCheckpoint,
-) -> Result<bool> {
+) -> Result<Option<Vec<String>>> {
     let key = &row.identity;
     let converting = matches!(row.provenance, CheckpointProvenance::LocalConversion { .. });
     let permitted = match &row.provenance {
@@ -93,36 +95,78 @@ pub(super) fn commit(
         params![key.session,key.owner,key.runtime,pin,row.generation,row.turn,row.pin,artifact,converting],
     )?;
     if changed == 0 {
-        return Ok(false);
+        return Ok(None);
     }
     insert(db, row)?;
-    prune(db, &key.session)?;
-    Ok(true)
+    prune(db, &key.session).map(Some)
 }
 
-/// The peer ledger has no history references. Worker rollback uses separate files.
-fn prune(db: &Connection, session: &str) -> Result<()> {
-    db.execute(
-        "DELETE FROM runtime_checkpoint WHERE session_id=?1 AND sequence < (
-            SELECT max(sequence) FROM runtime_checkpoint WHERE session_id=?1)",
-        [session],
-    )?;
-    Ok(())
+/// Keep the latest capture per recent transcript turn and the live head (which
+/// may be a manual run without a turn). Return only artifacts no row needs.
+fn prune(db: &Connection, session: &str) -> Result<Vec<String>> {
+    rows(
+        db,
+        "DELETE FROM runtime_checkpoint WHERE session_id=?1 AND sequence NOT IN (
+            SELECT max(sequence) FROM runtime_checkpoint WHERE session_id=?1
+            UNION ALL SELECT sequence FROM (
+                SELECT max(sequence) AS sequence FROM runtime_checkpoint
+                 WHERE session_id=?1 AND turn_id<>'' GROUP BY turn_id
+                 ORDER BY sequence DESC LIMIT ?2
+            )) RETURNING artifact",
+        params![session, KEEP_TURNS],
+        |row| row.get(0),
+    )
 }
 
-pub(super) fn reap(db: &Connection, session: &str) -> Result<Option<String>> {
+pub(super) fn reap(db: &Connection, session: &str) -> Result<Vec<String>> {
     // The host holds the session lock. Fence any leftover publication before it sweeps files.
     db.execute(
         "DELETE FROM runtime_checkpoint_writer WHERE session_id=?1",
         [session],
     )?;
     prune(db, session)?;
-    one(
+    rows(
         db,
         "SELECT artifact FROM runtime_checkpoint WHERE session_id=?1",
         [session],
         |row| row.get(0),
     )
+}
+
+/// Copy only ledger entries in the forked prefix. A manual head has no place
+/// in a historical prefix, but belongs to a whole-session fork.
+pub(super) fn fork(
+    db: &Connection,
+    session: &str,
+    dest: &str,
+    turns: &[(String, String)],
+    whole: bool,
+) -> Result<Vec<(RuntimeCheckpoint, RuntimeCheckpoint)>> {
+    let history = history(db, session, KEEP_TURNS + 1)?;
+    let has_peer_state = !history.is_empty();
+    let mut copies = Vec::new();
+    for source in history.into_iter().rev() {
+        let turn = if source.turn.is_empty() && whole {
+            String::new()
+        } else if let Some((_, turn)) = turns.iter().find(|(old, _)| old == &source.turn) {
+            turn.clone()
+        } else {
+            continue;
+        };
+        let mut row = source.clone();
+        row.identity.session = dest.into();
+        row.turn = turn;
+        row.generation = dest.into();
+        row.artifact = new_id(db)?;
+        insert(db, &row)?;
+        copies.push((source, row));
+    }
+    if copies.is_empty() && has_peer_state {
+        return Err(Error::Invalid(
+            "No peer checkpoint is retained for the selected turn.",
+        ));
+    }
+    Ok(copies)
 }
 
 fn insert(db: &Connection, row: &RuntimeCheckpoint) -> Result<()> {

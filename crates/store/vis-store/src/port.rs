@@ -3,8 +3,10 @@
 use crate::prelude::*;
 
 /// A step that runs before a fork commits. It gets the new session ID, the copied
-/// turn ID pairs and whether the whole session was copied. An error rolls the fork back.
-pub type BeforeCommit<'a> = dyn FnMut(&str, &[(String, String)], bool) -> Result<()> + 'a;
+/// turn ID pairs, whether the whole session was copied, and source/destination
+/// peer checkpoint pairs. An error rolls the fork back.
+pub type BeforeCommit<'a> = dyn FnMut(&str, &[(String, String)], bool, &[(RuntimeCheckpoint, RuntimeCheckpoint)]) -> Result<()>
+    + 'a;
 
 /// Sessions, their states, roots, forks and snapshots.
 pub trait SessionStore {
@@ -51,15 +53,16 @@ pub trait SessionStore {
         generation: &str,
         pin: Option<&str>,
     ) -> Result<Option<CheckpointHead>>;
-    /// Publish the new pair only from the claimed generation and expected pair.
+    /// Publish from the claimed generation and expected pair, returning pruned artifacts.
+    /// None means publication lost ownership.
     fn session_commit_checkpoint(
         &self,
         expected_pin: Option<&str>,
         expected_artifact: Option<&str>,
         row: &RuntimeCheckpoint,
-    ) -> Result<bool>;
-    /// Under the session checkpoint lock, fence stale writers and return the retained artifact.
-    fn session_reap_checkpoints(&self, session: &str) -> Result<Option<String>>;
+    ) -> Result<Option<Vec<String>>>;
+    /// Under the session checkpoint lock, fence stale writers and return retained artifacts.
+    fn session_reap_checkpoints(&self, session: &str) -> Result<Vec<String>>;
     fn session_set_model_pref(
         &self,
         id: &str,

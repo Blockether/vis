@@ -60,6 +60,7 @@ fn checkpoint_rows_stay_bounded_across_captures() {
                 store
                     .session_commit_checkpoint(Some("peer"), head.as_deref(), &row)
                     .unwrap()
+                    .is_some()
             );
             head = Some(row.artifact.clone());
         }

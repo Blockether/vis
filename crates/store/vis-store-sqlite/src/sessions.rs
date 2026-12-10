@@ -422,11 +422,11 @@ impl SessionStore for SqliteStore {
         pin: Option<&str>,
         artifact: Option<&str>,
         row: &RuntimeCheckpoint,
-    ) -> vis_store::Result<bool> {
+    ) -> vis_store::Result<Option<Vec<String>>> {
         self.write(|db| crate::checkpoints::commit(db, pin, artifact, row))
     }
 
-    fn session_reap_checkpoints(&self, session: &str) -> vis_store::Result<Option<String>> {
+    fn session_reap_checkpoints(&self, session: &str) -> vis_store::Result<Vec<String>> {
         self.write(|db| crate::checkpoints::reap(db, session))
     }
 

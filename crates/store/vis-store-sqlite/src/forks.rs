@@ -210,7 +210,9 @@ impl SqliteStore {
             for (position, turn) in turns.iter().take(last + 1).enumerate() {
                 remap.push((turn.clone(), copy_turn(db,turn,&state,position as i64+1,now)?));
             }
-            before_commit(&id, &remap, last + 1 == turns.len())?;
+            let whole = last + 1 == turns.len();
+            let checkpoints = crate::checkpoints::fork(db, sid, &id, &remap, whole)?;
+            before_commit(&id, &remap, whole, &checkpoints)?;
             Ok(Some(id))
         })
     }

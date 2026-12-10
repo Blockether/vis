@@ -123,6 +123,7 @@ fn checkpoint_pin_commit_is_fenced_and_rolls_back_on_insert_failure() {
         !store
             .session_commit_checkpoint(Some("old"), None, &row)
             .unwrap()
+            .is_some()
     );
     row.generation = "second".into();
     row.sha256 = "bad".into();
@@ -145,6 +146,7 @@ fn checkpoint_pin_commit_is_fenced_and_rolls_back_on_insert_failure() {
         store
             .session_commit_checkpoint(Some("old"), None, &row)
             .unwrap()
+            .is_some()
     );
     assert!(
         !store
@@ -160,6 +162,7 @@ fn checkpoint_pin_commit_is_fenced_and_rolls_back_on_insert_failure() {
         !store
             .session_commit_checkpoint(Some("v2"), Some("artifact-1"), &row)
             .unwrap()
+            .is_some()
     );
     row.generation = "third".into();
     row.artifact = "artifact-2".into();
@@ -167,11 +170,13 @@ fn checkpoint_pin_commit_is_fenced_and_rolls_back_on_insert_failure() {
         !store
             .session_commit_checkpoint(Some("v2"), None, &row)
             .unwrap()
+            .is_some()
     );
     assert!(
         store
             .session_commit_checkpoint(Some("v2"), Some("artifact-1"), &row)
             .unwrap()
+            .is_some()
     );
     assert_eq!(
         begin("fourth", Some("v2")).unwrap().unwrap().current,

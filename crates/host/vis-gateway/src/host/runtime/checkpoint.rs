@@ -4,7 +4,7 @@ mod history;
 #[cfg(any(unix, windows))]
 pub(super) mod ledger;
 #[cfg(any(unix, windows))]
-pub(crate) use ledger::reap_startup;
+pub(crate) use ledger::{PendingCheckpoint, fork_peer_state, reap_startup};
 pub(super) mod legacy;
 
 pub(crate) use history::{ForkState, fork_state};
