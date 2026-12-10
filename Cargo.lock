@@ -4739,6 +4739,11 @@ dependencies = [
 [[package]]
 name = "vis-contract"
 version = "1.2.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "vis-testkit",
+]
 
 [[package]]
 name = "vis-core"
@@ -4966,6 +4971,7 @@ dependencies = [
  "rustix",
  "serde_json",
  "uds_windows",
+ "vis-contract",
  "vis-core",
  "vis-engine",
  "vis-guest",

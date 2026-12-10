@@ -1,0 +1,370 @@
+//! Wire records shared by language tools. Coverage percentages are accessors, not fields.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Severity {
+    Error,
+    Warning,
+    Info,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GapKind {
+    Line,
+    Branch,
+    Expression,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Diagnostic {
+    pub path: String,
+    pub line: u64,
+    pub column: u64,
+    pub level: Severity,
+    pub message: String,
+    #[serde(default)]
+    pub rule: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct FormatResult {
+    pub language: String,
+    pub changed: Vec<String>,
+    pub unchanged: Vec<String>,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub is_written: bool,
+    #[serde(default)]
+    pub lines_added: u64,
+    #[serde(default)]
+    pub lines_removed: u64,
+    #[serde(default)]
+    pub command: Vec<String>,
+    #[serde(default)]
+    pub chosen_by: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct LintResult {
+    pub language: String,
+    pub files: u64,
+    pub errors: u64,
+    pub warnings: u64,
+    pub diagnostics: Vec<Diagnostic>,
+    pub is_clean: bool,
+    #[serde(default)]
+    pub command: Vec<String>,
+    #[serde(default)]
+    pub chosen_by: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct SyntaxResult {
+    pub language: String,
+    pub files: u64,
+    pub diagnostics: Vec<Diagnostic>,
+    pub is_clean: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct TestFailure {
+    pub test: String,
+    pub path: String,
+    pub line: u64,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CoverageGap {
+    pub line: u64,
+    pub end_line: u64,
+    pub kind: GapKind,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct FileCoverage {
+    pub path: String,
+    pub covered: u64,
+    pub total: u64,
+    #[serde(default)]
+    pub branches_covered: u64,
+    #[serde(default)]
+    pub branches_total: u64,
+    #[serde(default)]
+    pub gaps: Vec<CoverageGap>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CoverageResult {
+    pub language: String,
+    pub unit: String,
+    pub covered: u64,
+    pub total: u64,
+    pub files: Vec<FileCoverage>,
+    #[serde(default)]
+    pub report: String,
+    #[serde(default)]
+    pub branches_covered: u64,
+    #[serde(default)]
+    pub branches_total: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct TestResult {
+    pub language: String,
+    pub total: u64,
+    pub passed: u64,
+    pub failed: u64,
+    pub skipped: u64,
+    pub duration_ms: u64,
+    pub failures: Vec<TestFailure>,
+    #[serde(default)]
+    pub output: String,
+    #[serde(default)]
+    pub is_passed: bool,
+    pub coverage: Option<CoverageResult>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct BuildArtifact {
+    pub path: String,
+    pub kind: String,
+    #[serde(default)]
+    pub size_bytes: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct BuildResult {
+    pub language: String,
+    pub target: String,
+    pub artifacts: Vec<BuildArtifact>,
+    pub diagnostics: Vec<Diagnostic>,
+    pub errors: u64,
+    pub warnings: u64,
+    pub duration_ms: u64,
+    #[serde(default)]
+    pub output: String,
+    #[serde(default)]
+    pub is_built: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ReplResult {
+    pub language: String,
+    pub id: String,
+    pub value: String,
+    pub output: String,
+    pub error: String,
+    pub duration_ms: u64,
+    pub is_running: bool,
+    #[serde(default)]
+    pub code: String,
+    #[serde(default)]
+    pub repairs: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ReplSession {
+    pub language: String,
+    pub id: String,
+    pub directory: String,
+    pub command: Vec<String>,
+    pub is_running: bool,
+    #[serde(default)]
+    pub detail: String,
+}
+
+fn finding_counts(rows: &[Diagnostic]) -> (u64, u64) {
+    rows.iter()
+        .fold((0_u64, 0_u64), |(errors, warnings), row| match row.level {
+            Severity::Error => (errors.saturating_add(1), warnings),
+            Severity::Warning => (errors, warnings.saturating_add(1)),
+            Severity::Info => (errors, warnings),
+        })
+}
+
+impl LintResult {
+    /// A lint is clean only if it reported no findings, including info.
+    pub fn of(language: impl Into<String>, diagnostics: Vec<Diagnostic>, files: u64) -> Self {
+        let (errors, warnings) = finding_counts(&diagnostics);
+        Self {
+            language: language.into(),
+            files,
+            errors,
+            warnings,
+            is_clean: diagnostics.is_empty(),
+            diagnostics,
+            command: Vec::new(),
+            chosen_by: String::new(),
+        }
+    }
+
+    pub fn with_command(mut self, command: Vec<String>, chosen_by: impl Into<String>) -> Self {
+        self.command = command;
+        self.chosen_by = chosen_by.into();
+        self
+    }
+}
+
+impl SyntaxResult {
+    pub fn of(language: impl Into<String>, diagnostics: Vec<Diagnostic>, files: u64) -> Self {
+        Self {
+            language: language.into(),
+            files,
+            is_clean: diagnostics.is_empty(),
+            diagnostics,
+        }
+    }
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::as_conversions,
+    reason = "Percent follows the reference ratio in double precision"
+)]
+fn percent(covered: u64, total: u64) -> f64 {
+    if total == 0 {
+        return 0.0;
+    }
+    let value = 100.0 * covered as f64 / total as f64;
+    // Round the binary ratio once, like the reference round(value, 1).
+    format!("{value:.1}").parse().unwrap_or(value)
+}
+
+impl FileCoverage {
+    pub fn percent(&self) -> f64 {
+        percent(self.covered, self.total)
+    }
+
+    pub fn branch_percent(&self) -> Option<f64> {
+        (self.branches_total != 0).then(|| percent(self.branches_covered, self.branches_total))
+    }
+}
+
+impl CoverageResult {
+    /// Sort by rounded percent, then larger file first, then path.
+    pub fn of(
+        language: impl Into<String>,
+        unit: impl Into<String>,
+        mut files: Vec<FileCoverage>,
+    ) -> Self {
+        files.sort_by(|a, b| {
+            a.percent()
+                .total_cmp(&b.percent())
+                .then_with(|| b.total.cmp(&a.total))
+                .then_with(|| a.path.cmp(&b.path))
+        });
+        Self {
+            language: language.into(),
+            unit: unit.into(),
+            covered: files
+                .iter()
+                .map(|file| file.covered)
+                .fold(0, u64::saturating_add),
+            total: files
+                .iter()
+                .map(|file| file.total)
+                .fold(0, u64::saturating_add),
+            branches_covered: files
+                .iter()
+                .map(|file| file.branches_covered)
+                .fold(0, u64::saturating_add),
+            branches_total: files
+                .iter()
+                .map(|file| file.branches_total)
+                .fold(0, u64::saturating_add),
+            files,
+            report: String::new(),
+        }
+    }
+
+    pub fn with_report(mut self, report: impl Into<String>) -> Self {
+        self.report = report.into();
+        self
+    }
+
+    pub fn percent(&self) -> f64 {
+        percent(self.covered, self.total)
+    }
+
+    pub fn branch_percent(&self) -> Option<f64> {
+        (self.branches_total != 0).then(|| percent(self.branches_covered, self.branches_total))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TestCounts {
+    pub total: u64,
+    pub passed: u64,
+    pub failed: u64,
+    pub skipped: u64,
+}
+
+impl TestResult {
+    /// Use the runner's counts, even when it did not report individual failures.
+    pub fn of(
+        language: impl Into<String>,
+        counts: TestCounts,
+        duration_ms: u64,
+        failures: Vec<TestFailure>,
+        output: impl Into<String>,
+        coverage: Option<CoverageResult>,
+    ) -> Self {
+        Self {
+            language: language.into(),
+            total: counts.total,
+            passed: counts.passed,
+            failed: counts.failed,
+            skipped: counts.skipped,
+            duration_ms,
+            failures,
+            output: output.into(),
+            is_passed: counts.failed == 0,
+            coverage,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct BuildOutput {
+    pub artifacts: Vec<BuildArtifact>,
+    pub diagnostics: Vec<Diagnostic>,
+    pub duration_ms: u64,
+    pub output: String,
+    pub is_built: bool,
+}
+
+impl Default for BuildOutput {
+    fn default() -> Self {
+        Self {
+            artifacts: Vec::new(),
+            diagnostics: Vec::new(),
+            duration_ms: 0,
+            output: String::new(),
+            is_built: true,
+        }
+    }
+}
+
+impl BuildResult {
+    /// An error overrides a successful exit; a warning does not.
+    pub fn of(language: impl Into<String>, target: impl Into<String>, build: BuildOutput) -> Self {
+        let (errors, warnings) = finding_counts(&build.diagnostics);
+        Self {
+            language: language.into(),
+            target: target.into(),
+            artifacts: build.artifacts,
+            diagnostics: build.diagnostics,
+            errors,
+            warnings,
+            duration_ms: build.duration_ms,
+            output: build.output,
+            is_built: build.is_built && errors == 0,
+        }
+    }
+}

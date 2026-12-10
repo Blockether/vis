@@ -20,9 +20,9 @@
     "branches": 582
   },
   "vis-contract": {
-    "files": 4,
-    "loc": 411,
-    "branches": 28
+    "files": 5,
+    "loc": 744,
+    "branches": 33
   },
   "vis-core": {
     "files": 105,
@@ -100,9 +100,9 @@
     "branches": 44
   },
   "vis-tools": {
-    "files": 42,
-    "loc": 13780,
-    "branches": 2486
+    "files": 47,
+    "loc": 15017,
+    "branches": 2703
   },
   "xtask": {
     "files": 19,

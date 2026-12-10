@@ -1,5 +1,7 @@
 //! Host tool behavior over host-owned file, search, process and time ports.
 
+pub mod language;
+
 mod activity_rows;
 mod attachments;
 mod discovery;

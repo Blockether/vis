@@ -91,6 +91,13 @@
       "ce5536f5c4b11169adaf96e7264bd09e820b370fdc5991b55f660ea2b7a8336f": 1,
       "df813ce63dc9b5434c5c7d9f4e91ff64e9b543d40fed718b7ae2c31c21bf19c6": 1
     },
+    "contract/fixtures/language-parity-expected.json": {
+      "754bdd137472f450c26ca562090dc4016733fb12d81d787e7bac4c49ecbb2d27": 1
+    },
+    "contract/fixtures/language-parity.json": {
+      "5c73949baa5b65f32c2f3c43985a4b47d2abea5a659d1abf3697ab87207ecfcd": 1,
+      "b37804c9aaa614276bcecf013902d20e4e985276ab0c83c1f0b8805d6f8b108d": 8
+    },
     "contract/fixtures/live-primitives.json": {
       "c7ea47e077850cc1ad9fcdd504d9e31d713b2b0d8db56e374f7956db06929b72": 1
     },

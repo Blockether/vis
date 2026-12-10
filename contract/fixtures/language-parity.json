@@ -1,0 +1,130 @@
+{
+  "line_changes": [
+    {
+      "before": "a\nb\nc\n",
+      "after": "b\nx\nc\n",
+      "result": [
+        1,
+        1
+      ]
+    },
+    {
+      "before": "a",
+      "after": "a\n",
+      "result": [
+        1,
+        1
+      ]
+    },
+    {
+      "before": "a\r\nb\n",
+      "after": "a\nb\n",
+      "result": [
+        1,
+        1
+      ]
+    },
+    {
+      "before": "",
+      "after": "\n",
+      "result": [
+        1,
+        0
+      ]
+    },
+    {
+      "before": "a\nb\na\nb\n",
+      "after": "b\na\nb\na\n",
+      "result": [
+        1,
+        1
+      ]
+    }
+  ],
+  "results": {
+    "diagnostic": {
+      "path": "sample.py",
+      "line": 1,
+      "column": 2,
+      "level": "error",
+      "message": "Incorrect value."
+    },
+    "format_result": {
+      "language": "Python",
+      "changed": [
+        "sample.py"
+      ],
+      "unchanged": [],
+      "lines_added": 1,
+      "lines_removed": 2,
+      "is_written": true
+    },
+    "lint_result": {
+      "language": "Python",
+      "files": 1
+    },
+    "syntax_result": {
+      "language": "Python",
+      "files": 1
+    },
+    "test_failure": {
+      "test": "suite › case",
+      "path": "sample.py",
+      "line": 4,
+      "message": "Incorrect value."
+    },
+    "coverage_gap": {
+      "line": 4,
+      "end_line": 5,
+      "kind": "line",
+      "detail": ""
+    },
+    "file_coverage": {
+      "path": "sample.py",
+      "covered": 6,
+      "total": 7,
+      "branches_covered": 5,
+      "branches_total": 16
+    },
+    "coverage_result": {
+      "language": "Python",
+      "unit": "lines"
+    },
+    "test_result": {
+      "language": "Python",
+      "total": 2,
+      "passed": 1,
+      "failed": 1,
+      "skipped": 0,
+      "duration_ms": 5
+    },
+    "build_artifact": {
+      "path": "sample.whl",
+      "kind": "wheel"
+    },
+    "build_result": {
+      "language": "Python",
+      "target": "wheel"
+    },
+    "repl_result": {
+      "language": "Python",
+      "id": "sample",
+      "value": "4",
+      "output": "",
+      "error": "",
+      "duration_ms": 3,
+      "is_running": true
+    },
+    "repl_session": {
+      "language": "Python",
+      "id": "sample",
+      "directory": "/sample",
+      "command": [
+        "uv",
+        "run",
+        "python"
+      ],
+      "is_running": true
+    }
+  }
+}
