@@ -154,12 +154,11 @@ it.each(['cuts the entries', 'cuts all optional keys'])('reads the Council batch
   const start = cut === 'cuts the entries' ? { ...seed, request: 'Short request', request_kind: 'council' as const,
     council: { ...entries[0], note: 'Cut batch note', content: 'Cut message' } } : seed;
   act(() => subscriptions.emit(attached('s1', { turn: { ...fallback, turn_id: tid, frames: [start] } })));
-  const disclosure = await screen.findByRole('button', { name: 'Show Council messages' });
-  expect(screen.getByText(batch.note)).toBeVisible();
+  const disclosure = await screen.findByRole('button', { name: /^Message/ });
+  await waitFor(() => expect(screen.queryByText('Cut message')).toBeNull());
   fireEvent.click(disclosure);
   for (const entry of entries) {
-    expect(screen.getByText(entry.note)).toBeVisible();
-    expect(screen.getByText(entry.content)).toBeVisible();
+    expect(await screen.findByText(entry.content)).toBeVisible();
   }
 });
 

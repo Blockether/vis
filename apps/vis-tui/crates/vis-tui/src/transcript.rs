@@ -125,6 +125,8 @@ impl Bubble {
         assistant.team = team::Team::stored(turn);
         assistant.position = user.position;
         assistant.meta = text(turn, "meta_summary").to_owned();
+        assistant.request_kind = user.request_kind.clone();
+        assistant.council = user.council.clone();
         let mut bubbles = Vec::new();
         if !request.is_empty() {
             bubbles.push(user);

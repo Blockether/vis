@@ -581,7 +581,8 @@ pub fn speaker_label(
     } else if assistant {
         agent_name.to_owned()
     } else if request_kind == Some("council") {
-        thread.map_or_else(|| "Council".into(), |n| format!("Council · Thread #{n}"))
+        let _ = thread;
+        "Message".into()
     } else {
         "You".into()
     };

@@ -361,7 +361,7 @@ fn team_scenarios_show_their_controls() {
             | "timeline" | "wake" => &["TEAM"],
             "toast" => &["✕"],
             "name" if name.starts_with("name-assistant") => &["A very long"],
-            "name" if name.starts_with("name-council") => &["Council"],
+            "name" if name.starts_with("name-council") => &["Message"],
             "name" if name.starts_with("name-queued") => &["Queued"],
             "name" if name.starts_with("name-user") => &["You"],
             "background" => {

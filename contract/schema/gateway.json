@@ -15235,6 +15235,11 @@
           "minLength": 1,
           "maxLength": 1024
         },
+        "author_title": {
+          "description": "The current title of the author's session, for display. Absent when that session has no title.",
+          "type": "string",
+          "maxLength": 1048576
+        },
         "source": {
           "type": "string",
           "maxLength": 1024
@@ -15295,6 +15300,11 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 1024
+        },
+        "author_title": {
+          "description": "The current title of the author's session, for display. Absent when that session has no title.",
+          "type": "string",
+          "maxLength": 1048576
         },
         "source": {
           "type": "string",

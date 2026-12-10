@@ -70,37 +70,27 @@ describe('turn header metadata', () => {
 });
 
 describe('Council transcript requests', () => {
-  it('shows the wire note as literal text in stored turns and the full entry without a note', async () => {
+  it('shows each stored Council message closed under its sender and opens it from the header', async () => {
     const turns: TranscriptTurn[] = councilWake.turns.map((turn) => ({ ...turn, request_kind: 'council', status: 'done' }));
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
-    const view = renderSessionScreen({ client: { transcript: async () => turns } });
-    try {
-      for (const { council, request } of councilWake.turns) {
-        const header = await screen.findByText(`Council · Thread #${council.thread_id}`);
-        const body = header.closest('article')!;
-        expect(body).toHaveTextContent(council.note ?? council.content);
-        if (council.note) {
-          expect(within(body).queryByRole('button', { name: 'Show full message' })).toBeNull();
-          expect(body).not.toHaveTextContent(council.content);
-          fireEvent.click(within(body).getByRole('button', { name: 'Copy Council message' }));
-          await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(request));
-        }
-      }
-    } finally {
-      view.unmount();
-      vi.unstubAllGlobals();
+    renderSessionScreen({ client: { transcript: async () => turns } });
+    for (const { council } of councilWake.turns) {
+      const sender = council.author_session_id.slice(0, 8);
+      const headers = await screen.findAllByRole('button', { name: new RegExp(`^Message from ${sender}`) });
+      expect(headers.length).toBeGreaterThan(0);
     }
+    const header = (await screen.findAllByRole('button', { name: /^Message from peer/ }))[0];
+    const body = document.getElementById(header.getAttribute('aria-controls')!)!;
+    expect(header).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('Council · Thread #14')).toBeNull();
+    fireEvent.click(header);
+    expect(header).toHaveAttribute('aria-expanded', 'true');
+    expect(within(body).getByText('Please review the release notes.')).toBeVisible();
   });
 
-  it('shows the notes of each Council entry when the batch is opened', async () => {
+  it('shows the content of each Council entry when the batch is opened', async () => {
     const turn = councilWake.turns.find(({ turn_id }) => turn_id === 't5')!;
     renderSessionScreen({ client: { transcript: async () => [{ ...turn, status: 'done' }] } });
-    const disclosure = await screen.findByRole('button', { name: 'Show Council messages' });
-    fireEvent.click(disclosure);
-    for (const entry of turn.council.entries!) {
-      expect(screen.getByText(entry.note)).toBeVisible();
-    }
+    fireEvent.click(await screen.findByRole('button', { name: /^Message from check/ }));
     expect(screen.getByText('All parser tests pass.')).toBeVisible();
   });
 
@@ -122,8 +112,7 @@ describe('Council transcript requests', () => {
         },
       },
     });
-    expect(await screen.findByText(council.note!)).toBeVisible();
-    expect(screen.getByText('Council · Thread #11')).toBeVisible();
+    expect(await screen.findByRole('button', { name: /^Message from fix/ })).toBeVisible();
     expect(screen.getByText('Vis received a Council message')).toBeVisible();
     expect(screen.queryByText('Vis sent your message')).toBeNull();
   });
@@ -133,6 +122,8 @@ describe('Council transcript requests', () => {
       entry_id: 42,
       thread_id: 42,
       content: 'Actual peer request',
+      author_session_id: '51872f3f-aaaa',
+      author_title: 'Analiza padających workerów sesji',
     };
     renderSessionScreen({
       session: sessionFixture({
@@ -156,11 +147,10 @@ describe('Council transcript requests', () => {
         ]),
       },
     });
-    expect(await screen.findByText('Actual peer request')).toBeInTheDocument();
     await waitFor(() => {
       const heading = document.querySelector('article .text-you-role');
-      expect(heading).toHaveTextContent('Council');
-      expect(heading).toHaveTextContent('Council · Thread #42');
+      expect(heading).toHaveTextContent('Message from Analiza padających…');
+      expect(heading).not.toHaveTextContent('Council');
     });
   });
 });

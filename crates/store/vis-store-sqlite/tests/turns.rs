@@ -429,3 +429,51 @@ fn history_projects_fixture_content_and_counts_only_the_latest_attempt() {
     assert_eq!(history[1].session_turn_id, second);
     assert_eq!(history[1].content, None);
 }
+
+// A Council message names its sender by the title of the sender's session.
+#[test]
+fn council_turn_names_the_author_session_title() {
+    let db = SqliteStore::memory().unwrap();
+    let author = session(&db);
+    let sid = session(&db);
+    db.session_update_title(&author, Some("Worker crash analysis"))
+        .unwrap();
+    let entry = db
+        .council_insert(
+            &NewCouncilEntry {
+                group_id: Some("fixture".into()),
+                author_session_id: author.clone(),
+                activation_id: "active".into(),
+                source: "host".into(),
+                content: "Take the fix.".into(),
+                title: Some("Fix".into()),
+                idempotency_key: "title".into(),
+                fingerprint: "title".into(),
+                ..Default::default()
+            },
+            &[],
+            None,
+        )
+        .unwrap()
+        .entry;
+    let id = db
+        .turn_create(&NewTurn {
+            session_id: sid.clone(),
+            user_request: Some("Take the fix.".into()),
+            council_entry_id: Some(entry.entry_id),
+            request_kind: RequestKind::Council,
+            ..Default::default()
+        })
+        .unwrap();
+    let council = db
+        .session_turn(&sid, &id)
+        .unwrap()
+        .unwrap()
+        .council
+        .unwrap();
+    assert_eq!(council.author_session_id, author);
+    assert_eq!(
+        council.author_title.as_deref(),
+        Some("Worker crash analysis")
+    );
+}

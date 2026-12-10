@@ -380,63 +380,44 @@ describe('turn header identity', () => {
 
 describe('request speaker labels', () => {
 
-  it('collapses after four rendered lines and expands without losing the original content', () => {
-    const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(200);
+  // User request 2026-12-10: a Council message is one header line, "Message from <sender>",
+  // closed by default. Its chevron opens the whole message; there is no four-line clamp.
+  it('opens the whole Council message from its header', () => {
     const request = 'Actual request\nLine two\nLine three\nLine four\nLast line';
-    try {
-      const view = render(<UserMessage requestKind="council">{request}</UserMessage>);
-      const button = view.getByRole('button', { name: 'Show full message' });
-      const body = document.getElementById(button.getAttribute('aria-controls')!)!;
-      expect([...body.querySelectorAll('p')].map((line) => line.textContent)).toEqual(
-        request.split('\n'),
-      );
-      expect(button).toHaveAttribute('aria-expanded', 'false');
-      expect(button).toHaveAttribute('aria-controls', body.id);
-      fireEvent.click(button);
-      expect(button).toHaveAttribute('aria-expanded', 'true');
-      fireEvent.click(button);
-    } finally {
-      height.mockRestore();
-    }
+    const view = render(
+      <UserMessage requestKind="council" council={{ entry_id: 1, thread_id: 6, content: request, author_session_id: 'abcdef1234', author_title: 'Analiza padających workerów sesji' }}>
+        {request}
+      </UserMessage>,
+    );
+    const toggle = view.getByRole('button', { name: /^Message from Analiza padających…/ });
+    expect(view.getByTitle('Analiza padających workerów sesji')).toHaveTextContent('Analiza padających…');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(view.queryByText('Last line')).toBeNull();
+    expect(view.queryByText(/Council|Thread #/)).toBeNull();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const body = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+    expect([...body.querySelectorAll('p')].map((line) => line.textContent)).toEqual(request.split('\n'));
+    expect(view.queryByRole('button', { name: 'Show full message' })).toBeNull();
   });
 
-  // User report 2026-11-17: "Show full message" on the Council request of a working subagent
-  // made the session flicker. Each measure put the clamp on the open body, so the page got
-  // shorter for one layout and the browser moved the scroll position up.
-  it('measures an open body without the clamp on it', () => {
-    const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(200);
-    const request = 'Line one\nLine two\nLine three\nLine four\nLine five';
-    try {
-      const view = render(<UserMessage requestKind="council">{request}</UserMessage>);
-      fireEvent.click(view.getByRole('button', { name: 'Show full message' }));
-      const toggle = view.getByRole('button', { name: 'Show less' });
-      const body = document.getElementById(toggle.getAttribute('aria-controls')!)!;
-      const watch = new MutationObserver(() => {});
-      watch.observe(body, { attributeFilter: ['class'], attributeOldValue: true });
-      view.rerender(<UserMessage requestKind="council">{`${request}\nLine six`}</UserMessage>);
-      const changes = watch.takeRecords().map((record) => record.oldValue);
-      watch.disconnect();
-      expect(changes).toEqual([]);
-      expect(view.getByRole('button', { name: 'Show less' })).toBeInTheDocument();
-    } finally {
-      height.mockRestore();
-    }
+  it('names the sender by its short session id without a title', () => {
+    const view = render(
+      <UserMessage requestKind="council" council={{ entry_id: 1, thread_id: 6, content: 'Hi', author_session_id: '51872f3f-aaaa' }}>
+        Hi
+      </UserMessage>,
+    );
+    expect(view.getByRole('button', { name: /^Message from 51872f3f/ })).toBeInTheDocument();
   });
 
-  // User report 2026-11-04, Council thread #2509: a reply of four short lines showed "Show less"
-  // with no more text. Its line gaps made it taller than four line heights, but the clamp cut nothing.
-  it('shows no disclosure when the four-line clamp cuts nothing', () => {
-    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(110);
-    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(110);
-    try {
-      const view = render(
-        <UserMessage requestKind="council">{'Line one\nLine two\nLine three\nLine four'}</UserMessage>,
-      );
-      expect(view.queryByRole('button', { name: 'Show full message' })).toBeNull();
-    } finally {
-      scroll.mockRestore();
-      client.mockRestore();
-    }
+  it('says which Council message a reply answers', () => {
+    const view = render(
+      <AssistantMessage
+        turn={{ turn_id: 't', request_kind: 'council', council: { entry_id: 1, thread_id: 6, content: 'Hi', author_session_id: 's', author_title: 'Analiza padających workerów sesji' } }}
+      />,
+    );
+    const header = view.container.querySelector('article')!.firstElementChild!;
+    expect(header).toHaveTextContent('Vis in reply to Analiza padających…');
   });
 
   // User report 2026-10-31, Council thread #8805: the request showed raw backticks and
@@ -447,6 +428,7 @@ describe('request speaker labels', () => {
         {'Context: run `npm test`.\nGoals:\n1. First goal\n2. Second goal\nDone: tests pass.'}
       </UserMessage>,
     );
+    fireEvent.click(view.getByRole('button', { name: /^Message/ }));
     const article = view.container.querySelector('article')!;
     expect(article.querySelector('code')).toHaveTextContent('npm test');
     expect([...article.querySelectorAll('li')].map((item) => item.textContent)).toEqual([

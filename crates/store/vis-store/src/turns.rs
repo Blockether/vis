@@ -121,6 +121,9 @@ pub struct CouncilTurn {
     pub content: String,
     pub title: Option<String>,
     pub author_session_id: String,
+    /// The current title of the author's session, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_title: Option<String>,
     pub source: String,
     pub reply_required: bool,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -93,11 +93,10 @@ it('reserves space for all entries of a deferred Council batch without a note', 
 it('opens the full contents of a Council batch from its one-line note', async () => {
   const turn = councilWake.turns.find(({ turn_id }) => turn_id === 't5')!;
   renderExport({ ...EXPORT, turns: [turn] });
-  const row = screen.getByText(turn.council.note!).closest<HTMLElement>('[data-turn-id]')!;
+  const row = screen.getByRole('button', { name: /^Message from check/ }).closest<HTMLElement>('[data-turn-id]')!;
   expect(within(row).queryByText('All parser tests pass.')).toBeNull();
-  await userEvent.click(within(row).getByRole('button', { name: 'Show Council messages' }));
+  await userEvent.click(within(row).getByRole('button', { name: /^Message from check/ }));
   for (const entry of turn.council.entries!) {
-    expect(within(row).getByText(entry.note)).toBeVisible();
     for (const line of entry.content.split('\n')) {
       expect(within(row).getByText(line)).toBeVisible();
     }

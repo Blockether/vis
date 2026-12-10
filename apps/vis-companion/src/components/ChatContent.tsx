@@ -21,8 +21,7 @@ import { CODE_DEFAULT_CLASS, highlightSegments, type SyntaxSegment } from '../li
 import { fetchArtifact } from '../lib/artifact-fetch';
 import { useClock } from '../lib/clock';
 import { ArtifactLinkContext } from '../lib/artifact-links';
-import { measureClamped, useClampMotion } from '../lib/clamp-motion';
-import { councilRequestContent } from '../lib/council-request';
+import { councilRequestContent, councilSender } from '../lib/council-request';
 import { DataTable } from './DataTable';
 import { DocPreview, DocStack, docStackSummary } from './DocArtifact';
 import { McpAppAttachment } from './McpApp';
@@ -4828,7 +4827,16 @@ export const AssistantMessage = memo(function AssistantMessage({
       <div
         className={`mb-2 flex min-h-11 flex-wrap items-center justify-between gap-2 font-mono text-meta font-bold mouse:min-h-7 ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
       >
-        <span>{agentName}</span>
+        <span className="flex min-w-0 items-center gap-[1ch]">
+          <span>{agentName}</span>
+          {turn.request_kind === 'council' && councilSender(turn.council) && (
+            <>
+              {' '}
+              <span className="font-normal text-you-role">in reply to</span>{' '}
+              <CouncilSender council={turn.council} />
+            </>
+          )}
+        </span>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-x-[1ch] gap-y-1">
           <TurnStamp position={turn.position} createdAt={turn.created_at ?? startedAt} />
           {onFork && (
@@ -5235,53 +5243,21 @@ function UserFileAttachment({
 
 /** Council requests and wakes are agent Markdown; each authored line is its own block. */
 function CouncilRequestBody({ children }: { children: string }) {
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
-  const bodyId = useId();
-  const { isOpen: expanded, isClamped, toggle } = useClampMotion(bodyRef, contentRef);
-  const [preview, setPreview] = useState<{ height: number; overflows: boolean }>();
-
-  useLayoutEffect(() => {
-    const content = contentRef.current;
-    if (!content) return;
-    const measure = () => {
-      if (isPaintSkipped(content)) return;
-      // Measure the line cutoff, including the gaps between blocks, on a hidden copy.
-      // Clip the visible body at that height so the browser cannot paint an ellipsis.
-      const next = measureClamped(content);
-      return () => setPreview((current) =>
-        current?.height === next.height && current.overflows === next.overflows ? current : next,
-      );
-    };
-    measure()?.();
-    return observeBox(content, measure);
-  }, [children]);
-
   return (
-    <>
-      <div
-        id={bodyId}
-        ref={bodyRef}
-        className="flow-root"
-        style={isClamped && preview?.overflows ? { maxHeight: preview.height, overflow: 'hidden' } : undefined}
-      >
-        {/* Keep the edge blocks flush to the body during the slide. */}
-        <div ref={contentRef} className="whitespace-normal [&>:first-child]:mt-0 [&>:last-child]:mb-0">
-          {children && <Markdown hardBreaks>{councilMarkdown(children)}</Markdown>}
-        </div>
-      </div>
-      {preview?.overflows && (
-        <CollapsibleTrigger
-          open={expanded}
-          aria-controls={bodyId}
-          size="lg"
-          className="mt-1 whitespace-normal"
-          onClick={toggle}
-        >
-          {expanded ? 'Show less' : 'Show full message'}
-        </CollapsibleTrigger>
-      )}
-    </>
+    <div className="flow-root whitespace-normal [&>:first-child]:mt-0 [&>:last-child]:mb-0">
+      {children && <Markdown hardBreaks>{councilMarkdown(children)}</Markdown>}
+    </div>
+  );
+}
+
+/** The sender of a Council message: its short session title, in italics, with the full title on hover. */
+function CouncilSender({ council }: { council?: CouncilRequest }) {
+  const sender = councilSender(council);
+  if (!sender) return null;
+  return (
+    <span className="truncate font-normal italic text-link" title={sender.full}>
+      {sender.short}
+    </span>
   );
 }
 
@@ -5515,68 +5491,48 @@ function UserMediaAttachments({
 }
 
 function UserMessageHeading({
-  isCouncil, council, councilContent, councilOpen, councilDetailsId, onToggleCouncil, position, createdAt,
+  isCouncil, council, councilOpen, councilDetailsId, onToggleCouncil, position, createdAt,
 }: {
   isCouncil: boolean;
   council?: CouncilRequest;
-  councilContent?: string;
   councilOpen: boolean;
   councilDetailsId: string;
   onToggleCouncil: () => void;
   position?: number;
   createdAt?: number;
 }) {
-  const hasCouncilNote = isCouncil && council?.note !== undefined;
-  const hasCouncilEntries = !!council?.entries?.length;
   return (
     <div className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-2 font-mono text-meta font-bold text-you-role mouse:min-h-7">
-      <span>
-        {isCouncil ? 'Council' : 'You'}
-        {isCouncil &&
-          council &&
-          ` · Thread #${council.thread_id}`}
-      </span>
-      <div className="flex items-center gap-2">
-        {hasCouncilNote && hasCouncilEntries && (
-          <CollapsibleTrigger
-            open={councilOpen}
-            aria-controls={councilDetailsId}
-            onClick={onToggleCouncil}
-          >
-            {councilOpen ? 'Hide Council messages' : 'Show Council messages'}
-          </CollapsibleTrigger>
-        )}
-        {councilContent !== undefined && (hasCouncilNote || hasCouncilEntries) && (
-          <CopyButton value={councilContent} label="Copy Council message" />
-        )}
-        <TurnStamp position={position} createdAt={createdAt} />
-      </div>
+      {isCouncil ? (
+        <button
+          type="button"
+          className="flex min-w-0 cursor-pointer items-center gap-[1ch] text-left"
+          aria-expanded={councilOpen}
+          aria-controls={councilDetailsId}
+          onClick={onToggleCouncil}
+        >
+          <span>Message</span>{' '}
+          {councilSender(council) && <><span className="font-normal">from</span>{' '}</>}
+          <CouncilSender council={council} />
+          <ChevronIcon open={councilOpen} className="size-3 shrink-0" />
+        </button>
+      ) : (
+        <span>You</span>
+      )}
+      <TurnStamp position={position} createdAt={createdAt} />
     </div>
   );
 }
 
-function UserCouncilMessageBody({
-  council, content, detailsId, isOpen,
-}: {
-  council?: CouncilRequest;
-  content: string;
-  detailsId: string;
-  isOpen: boolean;
-}) {
-  if (council?.note === undefined) return <CouncilRequestBody>{content}</CouncilRequestBody>;
+function UserCouncilMessageBody({ council, content }: { council?: CouncilRequest; content: string }) {
+  if (!council?.entries?.length) return <CouncilRequestBody>{content}</CouncilRequestBody>;
   return (
     <>
-      <div className="truncate">{council.note}</div>
-      {council.entries?.length ? (
-        <CollapsibleContent id={detailsId} open={isOpen}>
-          {() => council.entries?.map((entry) => (
-            <div key={entry.entry_id} className="mt-2">
-              {entry.note !== undefined && <div className="font-bold">{entry.note}</div>}
-              <CouncilRequestBody>{entry.content}</CouncilRequestBody>
-            </div>
-          ))}
-        </CollapsibleContent>
-      ) : null}
+      {council.entries.map((entry, index) => (
+        <div key={entry.entry_id} className={index ? 'mt-2' : undefined}>
+          <CouncilRequestBody>{entry.content}</CouncilRequestBody>
+        </div>
+      ))}
     </>
   );
 }
@@ -5626,31 +5582,34 @@ export const UserMessage = memo(function UserMessage({
   // paths and URLs that the renderer cannot scope separately, so `break-words` remains
   // the last-resort overflow guard while hyphenation keeps the rag even.
   return (
-    <article className="w-full pt-[1lh]" data-transcript-message>
+    <article
+      className={isCouncil ? '-mx-3 mt-[1lh] w-[calc(100%+1.5rem)] bg-surface px-3 py-1' : 'w-full pt-[1lh]'}
+      data-transcript-message
+    >
       <UserMessageHeading
         isCouncil={isCouncil}
         council={council}
-        councilContent={councilContent}
         councilOpen={councilOpen}
         councilDetailsId={councilDetailsId}
         onToggleCouncil={() => setCouncilOpen((open) => !open)}
         position={position}
         createdAt={createdAt}
       />
-      {isCouncil || hasBody ? (
+      {isCouncil ? (
+        <CollapsibleContent id={councilDetailsId} open={councilOpen}>
+          {() => (
+            <div
+              className={`block whitespace-pre-wrap break-words pb-2.5 text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
+            >
+              <UserCouncilMessageBody council={council} content={councilContent ?? children} />
+            </div>
+          )}
+        </CollapsibleContent>
+      ) : hasBody ? (
         <div
           className={`block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
         >
-          {isCouncil ? (
-            <UserCouncilMessageBody
-              council={council}
-              content={councilContent ?? children}
-              detailsId={councilDetailsId}
-              isOpen={councilOpen}
-            />
-          ) : (
-            <UserMessageParts parts={parts} />
-          )}
+          <UserMessageParts parts={parts} />
         </div>
       ) : null}
       <UserAttachments attachments={userAttachments} client={client} sid={sid} turnId={turnId} />

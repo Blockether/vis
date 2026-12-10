@@ -86,13 +86,13 @@
   },
   "vis-store": {
     "files": 23,
-    "loc": 2161,
+    "loc": 2163,
     "branches": 105
   },
   "vis-store-sqlite": {
     "files": 26,
-    "loc": 6146,
-    "branches": 1635
+    "loc": 6147,
+    "branches": 1636
   },
   "vis-testkit": {
     "files": 1,

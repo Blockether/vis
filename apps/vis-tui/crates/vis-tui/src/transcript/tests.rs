@@ -468,7 +468,7 @@ fn bubble_render_keeps_speakers_and_content_visible() {
                 .unwrap();
             let expected: &[&str] = match family {
                 "link" => &["You"],
-                "council" => &["Council", "Actual peer request."],
+                "council" => &["Message"],
                 "block" | "result" => &["Vis", "CODE"],
                 "code" => &["Vis", "abab"],
                 "receipt" => &["Vis", "ACTIVITY"],
@@ -506,17 +506,7 @@ fn bubble_render_keeps_speakers_and_content_visible() {
                     .map(|row| row.trim_end())
                     .filter(|row| !row.is_empty())
                     .collect();
-                assert_eq!(
-                    text,
-                    [
-                        "Council · Thread #42",
-                        "Actual peer request.",
-                        "Second line.",
-                        "▸ Show full message",
-                    ],
-                    "{}",
-                    theme.name
-                );
+                assert_eq!(text, [" Message ▸",], "{}", theme.name);
             }
         }
     }

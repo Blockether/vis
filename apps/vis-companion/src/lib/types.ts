@@ -1695,6 +1695,8 @@ export interface CouncilRequestEntry {
   content: string;
   title?: string | null;
   author_session_id?: string;
+  /** The current title of the author's session, when it has one. */
+  author_title?: string;
   source?: string;
   reply_required?: boolean;
   note?: string;

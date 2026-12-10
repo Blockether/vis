@@ -78,9 +78,10 @@ fn council(db: &Connection, turn: &mut Turn) -> Result<()> {
 }
 
 pub(crate) fn read_council(db: &Connection, id: &str) -> Result<Option<CouncilTurn>> {
-    let mut entries=rows(db,"SELECT e.id,coalesce(e.thread_id,e.id),e.content,e.title,e.author_sid,e.source,e.reply_required FROM
+    let mut entries=rows(db,"SELECT e.id,coalesce(e.thread_id,e.id),e.content,e.title,e.author_sid,e.source,e.reply_required,
+        (SELECT st.title FROM session_state st WHERE st.session_soul_id=e.author_sid ORDER BY st.version DESC LIMIT 1) FROM
         (SELECT council_entry_id,1 AS position FROM session_turn_soul WHERE id=?1 UNION ALL SELECT council_entry_id,position FROM session_turn_council_entry WHERE session_turn_soul_id=?1) q
-        JOIN council_entry e ON e.id=q.council_entry_id ORDER BY q.position",[id],|r| Ok(CouncilTurn {entry_id:r.get(0)?,thread_id:r.get(1)?,content:r.get(2)?,title:r.get(3)?,author_session_id:r.get(4)?,source:r.get(5)?,reply_required:r.get(6)?,entries:None}))?;
+        JOIN council_entry e ON e.id=q.council_entry_id ORDER BY q.position",[id],|r| Ok(CouncilTurn {entry_id:r.get(0)?,thread_id:r.get(1)?,content:r.get(2)?,title:r.get(3)?,author_session_id:r.get(4)?,source:r.get(5)?,reply_required:r.get(6)?,author_title:r.get(7)?,entries:None}))?;
     if let Some(first) = entries.first().cloned() {
         return Ok(Some(CouncilTurn {
             entries: (entries.len() > 1).then(|| std::mem::take(&mut entries)),
