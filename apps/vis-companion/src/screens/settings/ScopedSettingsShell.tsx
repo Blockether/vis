@@ -1,0 +1,36 @@
+import type { ReactNode } from 'react';
+import { DialogContent, Dialog } from '@/components/ui/dialog';
+import { Text } from '@/components/ui/text';
+import type { SettingsTarget } from '../../lib/types';
+
+export function ScopedSettingsShell({ target, catalogLabel, onClose, children }: {
+  target: SettingsTarget;
+  catalogLabel?: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const { scope, label, target_id } = target;
+  // The split keeps one height on a phone. Session settings need no repeated title.
+  return (
+    <Dialog variant="split" onOpenChange={onClose}>
+      <DialogContent title={`${scope[0].toUpperCase()}${scope.slice(1)} settings`}
+        subtitle={scope === 'session' ? undefined : label ?? catalogLabel ?? target_id}
+        onClose={onClose} manageFocus>
+        {children}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function ScopedSettingsLoading({ target, onClose }: {
+  target: SettingsTarget;
+  onClose: () => void;
+}) {
+  return (
+    <ScopedSettingsShell target={target} onClose={onClose}>
+      <Text as="p" variant="description" role="status" className="px-4 py-4 text-center">
+        Loading settings…
+      </Text>
+    </ScopedSettingsShell>
+  );
+}

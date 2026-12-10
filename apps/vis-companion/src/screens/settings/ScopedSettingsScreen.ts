@@ -1,8 +1,12 @@
+import { createElement } from 'react';
 import { splitScreen } from '../../lib/split-screen';
+import { ScopedSettingsLoading } from './ScopedSettingsShell';
 
-// The list, transcript and shell all open this dialog. None need its settings
-// panels until it opens; one shared split keeps those panels out of the list.
-export const ScopedSettingsScreen = splitScreen(
+// The list, transcript and shell share one split for the settings panels.
+const scopedSettings = splitScreen(
   async () => (await import('./ScopedSettingsDialog')).ScopedSettingsDialog,
-  null,
-).Screen;
+  ({ target, onClose }) => createElement(ScopedSettingsLoading, { target, onClose }),
+);
+
+export const ScopedSettingsScreen = scopedSettings.Screen;
+export const warmScopedSettings = scopedSettings.warm;

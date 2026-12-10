@@ -5,7 +5,6 @@ import type { SettingDecidedIn, SettingValue, SettingsResponse, SettingsTarget, 
 import { OpenMachineSettings, OpenScopedSettings } from '../../lib/open-settings';
 import { filterSettings, flattenSettings, settingWriteMessage } from '../../lib/setting-tree';
 import { Alert } from '@/components/ui/alert';
-import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { CloseButton, Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Text } from '@/components/ui/text';
@@ -14,6 +13,7 @@ import { ExtensionsPanel, hasExtensionNotice, isExtensionGroup, type SettingHead
 import { SettingMachine } from './SettingField';
 import { hostOf } from '../../lib/endpoints';
 import { onWake } from '../../lib/wake';
+import { ScopedSettingsShell } from './ScopedSettingsShell';
 import { SettingsBandsOpen, SettingsLoading, SettingsPanel, SettingsSection } from './SettingsLayout';
 
 type ScopedSettingsProps = {
@@ -28,7 +28,7 @@ export function ScopedSettingsDialog(props: ScopedSettingsProps) {
 }
 
 function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps) {
-  const { scope, target_id, label } = target;
+  const { scope, target_id } = target;
   const owner = useMemo(() => ({ scope, target_id }), [scope, target_id]);
   const machineHost = hostOf(client.base);
   const settingMachine = useMemo(() => ({ client, label: machineHost }), [client, machineHost]);
@@ -143,12 +143,8 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
   };
 
   return (
-    // `split` holds one height on a phone, so a late answer or a search cannot move the sheet.
     <SettingMachine.Provider value={settingMachine}>
-    <Dialog variant="split" onOpenChange={onClose}>
-      {/* Session settings open from their session, so its title would only repeat it. */}
-      <DialogContent title={`${scope[0].toUpperCase()}${scope.slice(1)} settings`}
-        subtitle={scope === 'session' ? undefined : label ?? data?.label ?? target_id} onClose={onClose}>
+      <ScopedSettingsShell target={target} catalogLabel={data?.label} onClose={onClose}>
         <div className="min-h-0 overflow-y-auto">
           <div className="sticky top-0 z-10 border-b border-edge-strong bg-panel-2 px-3 py-3 sm:px-4">
             <Input
@@ -212,8 +208,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
             </SettingsBandsOpen.Provider>
           )}
         </div>
-      </DialogContent>
-    </Dialog>
+      </ScopedSettingsShell>
     </SettingMachine.Provider>
   );
 }

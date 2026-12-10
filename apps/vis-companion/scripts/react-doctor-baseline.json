@@ -260,7 +260,7 @@
   "src/screens/settings/NotificationSettings.tsx react-doctor/no-high-complexity-react-function 64cafa6b1504ea300b5c3388daf0c9bcf4c25b14aa0d4ad97f57c21cfae13656": 1,
   "src/screens/settings/NotificationSettings.tsx react-hooks-js/set-state-in-effect 0cf67fc72b3c86c7a454f6d86b43ed245a8e491d0e5288d4da8c7ff43a7bcdb0": 1,
   "src/screens/settings/PresetsField.tsx react-doctor/no-high-complexity-react-function 3c6780a4a10c65bde3f2b22d1bc0a0b5e863a22a0454e78425c5d77df7f436e0": 1,
-  "src/screens/settings/ScopedSettingsDialog.tsx react-doctor/no-high-complexity-react-function 2fdca83404357ca49480a6c6755ea96680f2df5575f873fa4a236aa2a925d584": 1,
+  "src/screens/settings/ScopedSettingsDialog.tsx react-doctor/no-high-complexity-react-function 6e63a5a2aee0d44900ce76dcfd34d5ded7248c20b1a8b4a0f2ab0f6a159fac5c": 1,
   "src/screens/settings/SettingField.tsx react-doctor/no-array-index-as-key dca99bc28ef11c9d72caaa70356ae58b214263351a7c2c10bf2cc95ed6d5cb84": 4,
   "src/screens/settings/SettingsLayout.tsx react-doctor/no-high-complexity-react-function b6d17d63ea8635a09fd72ac8637983d2df8df2facce6a2221612d1bffd94fdac": 1,
   "src/screens/settings/SpeechSettings.tsx react-doctor/no-giant-component 0f8c5cb273fbc05bfe76cb0b96da87a813857fa341a60a1eebb2058050aac0ff": 1,

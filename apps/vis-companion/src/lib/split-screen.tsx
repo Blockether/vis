@@ -13,7 +13,7 @@ import { warm } from './warm';
  */
 export function splitScreen<P extends object>(
   load: () => Promise<ComponentType<P>>,
-  fallback: ReactNode,
+  fallback: ReactNode | ((props: P) => ReactNode),
 ): { Screen: ComponentType<P>; warm: () => void } {
   let loaded: ComponentType<P> | null = null;
   let loading: Promise<ComponentType<P>> | null = null;
@@ -37,7 +37,7 @@ export function splitScreen<P extends object>(
     const [Loaded] = useState(() => loaded);
     if (Loaded) return <Loaded {...props} />;
     return (
-      <Suspense fallback={fallback}>
+      <Suspense fallback={typeof fallback === 'function' ? fallback(props) : fallback}>
         <Lazy {...props} />
       </Suspense>
     );

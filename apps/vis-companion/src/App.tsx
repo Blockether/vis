@@ -145,7 +145,7 @@ import {
   useSidebar,
 } from './lib/sidebar';
 import { EmptyPane } from './screens/EmptyPane';
-import { ScopedSettingsScreen } from './screens/settings/ScopedSettingsScreen';
+import { ScopedSettingsScreen, warmScopedSettings } from './screens/settings/ScopedSettingsScreen';
 import { pushIntentFrom, resolvePushIntent, type PushIntent } from './lib/push-intent';
 
 type Tab = 'sessions' | 'connect';
@@ -224,6 +224,7 @@ const SettingsDialog = settingsDialog.Screen;
 function prefetchScreens() {
   sessionScreen.warm();
   settingsDialog.warm();
+  warmScopedSettings();
 }
 
 /**
