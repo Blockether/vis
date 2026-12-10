@@ -1,5 +1,7 @@
 //! Session Views and global Apps. The host supplies storage and guest calls.
 
+#[cfg(test)]
+mod cost_tests;
 mod extension;
 mod faults;
 mod logic;
@@ -1103,7 +1105,7 @@ impl ViewRegistry {
                 .checked_add(1)
                 .ok_or_else(|| invalid_patch("the View sequence is exhausted"))?;
             let view =
-                materialize::apply(&entry.picture(), &mut ops, seq, gw.ports().clock.wall_ms())?;
+                materialize::apply(entry.picture(), &mut ops, seq, gw.ports().clock.wall_ms())?;
             entry.record.borrow_mut().view = view;
             operator::capture_logs(entry, Some(&ops));
             let patch = json!({"view_id":entry.id(),"seq":seq,"ops":ops});

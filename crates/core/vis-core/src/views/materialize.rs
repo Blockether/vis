@@ -5,6 +5,8 @@ use serde_json::{Value, json};
 use std::{cell::OnceCell, collections::HashSet};
 
 thread_local! {
+    #[cfg(test)]
+    pub(super) static CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static VIEW: OnceCell<Value> = const { OnceCell::new() };
 }
 
@@ -20,7 +22,9 @@ pub(super) fn contract<T>(read: impl FnOnce(&Value) -> T) -> T {
                 128 * 1024,
             )
             .expect("compressed View rules");
-            serde_json::from_slice(&bytes).expect("generated View rules")
+            let mut rules = serde_json::from_slice(&bytes).expect("generated View rules");
+            index_tags(&mut rules);
+            rules
         }))
     })
 }
@@ -91,6 +95,8 @@ fn locate<'a>(nodes: &'a mut Vec<Value>, id: &str) -> Option<(&'a mut Vec<Value>
 // Check the node catalog itself. Semantic rules such as canvas references need a
 // second pass because the JSON shape cannot express them.
 pub(super) fn definition_ok(rule: &Value, value: &Value, defs: &Value) -> bool {
+    #[cfg(test)]
+    CALLS.with(|c| c.set(c.get() + 1));
     if let Some(check) = rule.as_bool() {
         return check;
     }
@@ -108,8 +114,8 @@ pub(super) fn definition_ok(rule: &Value, value: &Value, defs: &Value) -> bool {
             .is_some_and(|s| !s.trim_matches(|c| c <= ' ').is_empty());
     }
     if rule["oneOf"].as_array().is_some_and(|choices| {
-        choices
-            .iter()
+        tagged(rule, choices, value)
+            .into_iter()
             .filter(|r| definition_ok(r, value, defs))
             .take(2)
             .count()
@@ -216,6 +222,55 @@ pub(super) fn definition_ok(rule: &Value, value: &Value, defs: &Value) -> bool {
             .is_none_or(|a| a.iter().all(|r| definition_ok(r, value, defs)))
 }
 
+/// Give each `oneOf` whose choices fix distinct types a map from each type to
+/// the place of its choice, so a check reads one choice instead of all of them.
+fn index_tags(rule: &mut Value) {
+    if let Some(items) = rule.as_array_mut() {
+        items.iter_mut().for_each(index_tags);
+        return;
+    }
+    let Some(map) = rule.as_object_mut() else {
+        return;
+    };
+    if let Some(tags) = map
+        .get("oneOf")
+        .and_then(Value::as_array)
+        .and_then(|c| type_places(c))
+    {
+        map.insert("x-vis-tags".into(), tags);
+    }
+    map.values_mut().for_each(index_tags);
+}
+
+/// `{type: place}` when every choice fixes a different `type`.
+fn type_places(choices: &[Value]) -> Option<Value> {
+    let mut tags = serde_json::Map::new();
+    for (at, choice) in choices.iter().enumerate() {
+        let tag = choice.pointer("/properties/type/const")?.as_str()?;
+        if tags.insert(tag.into(), json!(at)).is_some() {
+            return None;
+        }
+    }
+    Some(Value::Object(tags))
+}
+
+/// The choices of a `oneOf` that a value can match. With a type index, only
+/// the choice of the value's `type` can: the others fail their `const`.
+fn tagged<'a>(rule: &'a Value, choices: &'a [Value], value: &Value) -> Vec<&'a Value> {
+    if let (Some(tags), Some(tag)) = (
+        rule.get("x-vis-tags"),
+        value.get("type").and_then(Value::as_str),
+    ) {
+        return tags
+            .get(tag)
+            .and_then(Value::as_u64)
+            .and_then(|at| choices.get(usize::try_from(at).ok()?))
+            .into_iter()
+            .collect();
+    }
+    choices.iter().collect()
+}
+
 pub(crate) fn matches(name: &str, value: &Value) -> bool {
     contract(|defs| definition_ok(&defs[name], value, defs))
 }
@@ -318,6 +373,24 @@ pub(super) fn stored_ok(view: &Value) -> bool {
 }
 
 fn shape(n: &Value, ids: &mut HashSet<String>) -> Result<(), String> {
+    shape_in(n, ids, false)
+}
+
+/// Every node in the tree has its own nonblank id.
+fn distinct(nodes: &Value, ids: &mut HashSet<String>) -> Result<(), String> {
+    for n in nodes.as_array().into_iter().flatten() {
+        let id = nonblank(&n["id"]).ok_or(":id must name a node")?;
+        if !ids.insert(id.into()) {
+            return Err(format!("node ids must be distinct — got {id}"));
+        }
+        distinct(&n["children"], ids)?;
+    }
+    Ok(())
+}
+
+/// Check one node. A node under a matching parent matched with it, so the
+/// catalog check runs once per tree, not once per level.
+fn shape_in(n: &Value, ids: &mut HashSet<String>, is_checked: bool) -> Result<(), String> {
     let id = nonblank(&n["id"]).ok_or(":id must name a node")?;
     if !ids.insert(id.into()) {
         return Err(format!("node ids must be distinct — got {id}"));
@@ -327,7 +400,8 @@ fn shape(n: &Value, ids: &mut HashSet<String>) -> Result<(), String> {
             "node {id}: a secret field cannot publish a value or default"
         ));
     }
-    if !matches("component", n) {
+    let is_ok = is_checked || matches("component", n);
+    if !is_ok {
         let lines = super::faults::node_lines(n);
         if !lines.is_empty() {
             return Err(super::faults::node_text(id, &lines));
@@ -335,10 +409,10 @@ fn shape(n: &Value, ids: &mut HashSet<String>) -> Result<(), String> {
     }
     if let Some(children) = n["children"].as_array() {
         for child in children {
-            shape(child, ids)?;
+            shape_in(child, ids, is_ok)?;
         }
     }
-    if !matches("component", n) {
+    if !is_ok {
         return Err(format!(
             "node {id}: its fields do not match type {}",
             n["type"]
@@ -746,12 +820,14 @@ fn apply_node(node: &mut Value, op: &Value, name: &str) -> Result<(), String> {
 }
 
 pub(super) fn apply(
-    view: &Value,
+    mut out: Value,
     ops: &mut [Value],
     seq: u64,
     now: u64,
 ) -> Result<Value, ApiError> {
-    let mut out = view.clone();
+    // Nodes that an op changed in place. Other nodes passed before; new nodes
+    // pass when they are added.
+    let mut touched = Vec::new();
     if ops.is_empty() {
         return Err(invalid_patch("ops must not be empty"));
     }
@@ -851,15 +927,16 @@ pub(super) fn apply(
                     trim_canvas_ids(op);
                 }
                 apply_node(node, op, &name).map_err(invalid_patch)?;
+                touched.push(id);
             }
         }
     }
-    let mut ids = HashSet::new();
-    for child in out["nodes"]
-        .as_array()
-        .ok_or_else(|| invalid_patch("the stored View has no node list"))?
-    {
-        shape(child, &mut ids).map_err(invalid_patch)?;
+    let nodes = &out["nodes"];
+    distinct(nodes, &mut HashSet::new()).map_err(invalid_patch)?;
+    for id in &touched {
+        if let Some(n) = node(nodes, id) {
+            shape(n, &mut HashSet::new()).map_err(invalid_patch)?;
+        }
     }
     super::logic::check(
         out.get("state").unwrap_or(&Value::Null),
