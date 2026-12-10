@@ -1,17 +1,22 @@
 import {
-  applyActions, compileActions, compileExpr, ExprError, exprText, readPath, truthy, writePath,
+  applyActions, compareSortKeys, compileActions, compileExpr, ExprError, exprText, jsonObject, readPath, setStatePath, truthy,
   type Expr, type ExprEnv, type LocalAction, type StatePath,
 } from './live-expr';
 import {
   bindingAllowed, isLiveInputNode, liveLogicPath, nestedLiveNodes, type LiveNode,
 } from './live-view';
+import type { ViewCopy } from './view';
 import { isViewTone } from './view-detail';
 
 type State = ExprEnv['state'];
-type Item = { prefix: string; item: unknown; index: number };
+type IndexedItem = { item: unknown; index: number };
+type Item = IndexedItem & { prefix: string; copy: ViewCopy };
 type Eval = (env: ExprEnv, prefix: string) => unknown;
 type Tabs = { selected?: string; choices: { id: string; label: string; hint?: string }[]; path?: StatePath };
-type Entry = { node: LiveNode; actions?: LocalAction[]; item?: Item; tabs?: Tabs };
+type Entry = {
+  node: LiveNode; templateId: string; actions?: LocalAction[]; item?: Item; tabs?: Tabs;
+  each?: { id: string; children: LiveNode[] }[];
+};
 export type LiveProjection = { nodes: LiveNode[]; entries: Map<string, Entry> };
 
 const STRING_FIELDS = new Set(['label', 'text', 'title', 'description', 'detail', 'meta']);
@@ -72,6 +77,31 @@ function compileCached<T>(cache: WeakMap<object, [T?, T?]>, raw: unknown, hasIte
   return slots[Number(hasItem)] ??= compile(raw, hasItem);
 }
 
+function compileEachOrder(raw: unknown) {
+  const sort = jsonObject(raw);
+  const slot = liveLogicPath(sort?.state);
+  const keys = new Map(Object.entries(jsonObject(sort?.keys) ?? {}).flatMap(([key, spec]) => {
+    const field = jsonObject(spec);
+    const path = liveLogicPath(field?.path);
+    return path ? [[key, { path, kind: field?.kind === 'number' ? 'number' : 'string' }] as const] : [];
+  }));
+  let held: { items: unknown[]; key: unknown; dir: unknown; ordered: IndexedItem[] } | undefined;
+  return (items: unknown[], state: State): IndexedItem[] => {
+    const order = slot && jsonObject(readPath(state, slot));
+    const key = order?.by;
+    const dir = order?.dir;
+    if (held?.items === items && held.key === key && held.dir === dir) return held.ordered;
+    const indexed = items.slice(0, 500).map((item, index) => ({ item, index }));
+    const spec = typeof key === 'string' ? keys.get(key) : undefined;
+    const ordered = spec && (dir === 'asc' || dir === 'desc') ? indexed.map((entry) => {
+      const value = readPath(entry.item, spec.path);
+      return { entry, key: typeof value === spec.kind ? value as number | string : null };
+    }).sort((a, b) => compareSortKeys(a.key, b.key, dir === 'desc')).map(({ entry }) => entry) : indexed;
+    held = { items, key, dir, ordered };
+    return ordered;
+  };
+}
+
 function compileNode(node: LiveNode, hasItem: boolean) {
   const memo = (raw: unknown) => checked(() => memoExpr(compileCached(expressions, raw, hasItem, compileExpr)));
   const bindings = Object.entries(node.bind ?? {}).flatMap(([key, raw]) => {
@@ -85,6 +115,7 @@ function compileNode(node: LiveNode, hasItem: boolean) {
     actions: node.type === 'button' && node.on !== undefined ? checked(() => compileCached(actions, node.on, hasItem, compileActions)) : undefined,
     items: node.type === 'each' && !hasItem ? memo(node.items) : undefined,
     key: node.type === 'each' ? liveLogicPath(node.key) : undefined,
+    eachOrder: node.type === 'each' ? compileEachOrder(node.sort) : undefined,
     tabPath: node.type === 'tabs' ? liveLogicPath(node.state) : undefined,
   };
 }
@@ -126,7 +157,7 @@ export function projectLiveNodes(
   });
   const visit = (source: LiveNode, node: LiveNode, env: ExprEnv, item?: Item): LiveNode[] => {
     const logic = compiled(source, item);
-    const entry: Entry = { node, item, actions: logic.actions };
+    const entry: Entry = { node, templateId: source.id, item, actions: logic.actions };
     entries.set(node.id, entry);
     if (node.type === 'dialog' && (!node.is_open || settled)) return [];
     const original = nestedLiveNodes(source);
@@ -151,12 +182,15 @@ export function projectLiveNodes(
       const items = logic.items?.(env, '');
       const key = logic.key;
       const seen = new Set<string>();
-      children = Array.isArray(items) && key ? items.slice(0, 500).flatMap((one, index) => {
-        const id = exprText(readPath(one, key));
+      const rows = Array.isArray(items) && key ? (logic.eachOrder?.(items, state) ?? []).flatMap((one) => {
+        const id = exprText(readPath(one.item, key));
         if (!id || seen.has(id) || copies >= 5000) return [];
         seen.add(id);
-        return walk(original, { prefix: `${node.id}/${id}/`, item: one, index });
+        const copy = { each_id: node.id, key: id };
+        return [{ id, children: walk(original, { ...one, prefix: `${node.id}/${id}/`, copy }) }];
       }) : [];
+      if (node.is_reorderable && Array.isArray(jsonObject(node.items)?.$lit)) entry.each = rows;
+      children = rows.flatMap((row) => row.children);
     } else {
       children = walk(original, item);
     }
@@ -200,7 +234,7 @@ export class LiveState {
   tab(entry: Entry | undefined, id: string) {
     const tabs = entry?.tabs;
     if (!entry || !tabs || !tabs.choices.some((choice) => choice.id === id)) return;
-    if (tabs.path) this.update(writePath(this.current.state, tabs.path, id));
+    if (tabs.path) this.update(setStatePath(this.current.state, tabs.path, id));
     else if (this.current.tabs.get(entry.node.id) !== id) {
       this.update(this.current.state, new Map(this.current.tabs).set(entry.node.id, id));
     }

@@ -54,6 +54,14 @@ pub enum Control {
         item: String,
     },
     Activate(String),
+    SortTable(String),
+    MoveList(String),
+    MoveItem {
+        node: String,
+        item: String,
+        before: Option<String>,
+        base_seq: u64,
+    },
     Radio {
         node: String,
         option: usize,
@@ -580,7 +588,7 @@ enum TableItem<'a> {
 }
 
 fn grouped<'a>(pane: &Pane, node: &'a Value, id: &str) -> Vec<TableItem<'a>> {
-    let records = ordered_rows(node);
+    let records = ordered_rows(node, pane.table_sort(node));
     let groups = items(&node["groups"]);
     if records.iter().all(|row| row["parent"].is_null()) {
         return records
@@ -638,6 +646,59 @@ fn grouped<'a>(pane: &Pane, node: &'a Value, id: &str) -> Vec<TableItem<'a>> {
             .map(|r| TableItem::Record(r, false)),
     );
     out
+}
+
+pub(crate) fn reorder_ids(pane: &Pane, node: &Value, id: &str) -> Vec<String> {
+    if pane.settlement.is_some()
+        || node.get("is_reorderable").and_then(Value::as_bool) != Some(true)
+    {
+        return Vec::new();
+    }
+    match node.get("type").and_then(Value::as_str) {
+        Some("each") => pane.each_ids(id).to_vec(),
+        Some("table") => grouped(pane, node, id)
+            .into_iter()
+            .filter_map(|row| {
+                let TableItem::Record(row, _) = row else {
+                    return None;
+                };
+                Some(row.get("id")?.as_str()?.into())
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn move_control(pane: &Pane, node: &Value, id: &str) -> Option<Row> {
+    if reorder_ids(pane, node, id).len() < 2 {
+        return None;
+    }
+    let label = node
+        .get("label")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let title = label.map_or_else(
+        || "Move items".into(),
+        |label| format!("Move items · {label}"),
+    );
+    let mut row = plain(id, title, KEY, Modifier::empty());
+    row.control = Some(Control::MoveList(id.into()));
+    Some(row)
+}
+
+fn table_sort_control(pane: &Pane, node: &Value, id: &str) -> Option<Row> {
+    let next = pane.next_table_sort(node)?;
+    let cols = items(node.get("columns")?);
+    let label = cols.get(next.column(cols)?)?.get("label")?.as_str()?;
+    let direction = if next.descending { "↓" } else { "↑" };
+    let mut row = plain(
+        id,
+        format!("Sort by {label} {direction}"),
+        KEY,
+        Modifier::empty(),
+    );
+    row.control = Some(Control::SortTable(id.into()));
+    Some(row)
 }
 
 fn table(
@@ -757,7 +818,8 @@ fn table(
             }
         }
     }
-    let mut out = vec![];
+    let mut out: Vec<_> = table_sort_control(pane, node, id).into_iter().collect();
+    out.extend(move_control(pane, node, id));
     let mut above = false;
     for (i, (r, below)) in body.into_iter().enumerate() {
         out.push(rule(id, &ws, usize::from(i > 0), above, below));
@@ -1296,6 +1358,7 @@ fn local_container(
     {
         rows.extend(words(id, text(&node["empty"]), cols, HINT, I));
     }
+    rows.extend(move_control(pane, node, id));
     for child in children {
         rows.extend(part(pane, child, cols, now, widths).rows);
     }

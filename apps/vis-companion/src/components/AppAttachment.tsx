@@ -35,7 +35,7 @@ import {
 import { SessionEventsContext } from '../lib/session-events';
 import { retryColdRead, type SessionSubscriptionHub } from '../lib/subscriptions';
 import type { IterationAttachment, SseEvent } from '../lib/types';
-import { VIEW_PATCH_EVENT, type ViewAction } from '../lib/view';
+import { VIEW_PATCH_EVENT, type ViewAction, type ViewCopy, type ViewReorderAction } from '../lib/view';
 import { ActionStatus, type AppNodeActions } from './AppNodes';
 import { ReviewMemoryContext, ReviewPrefsContext, useReviewScroll, useVisitState } from '../lib/review-memory';
 import { LiveViewPanel, RunDialog } from './LiveView';
@@ -485,8 +485,8 @@ export function AppSurface({
   // A button or a selectable card reports to the owner. Only a refusal shows a
   // word: a press that the owner took changes the app, and that is its answer.
   const onActivate = useCallback(
-    async (nodeId: string) => {
-      const result = await act({ action: 'activate', node_id: nodeId });
+    async (nodeId: string, copy?: ViewCopy) => {
+      const result = await act({ action: 'activate', node_id: nodeId, ...(copy ? { copy } : {}) });
       // An owner can refuse a press for the values typed so far, as Add refuses an empty task.
       if (result.status === 'invalid') setFieldErrors(result.errors ?? {});
       else if (result.status === 'saved') setFieldErrors((held) => (Object.keys(held).length === 0 ? held : {}));
@@ -503,6 +503,13 @@ export function AppSurface({
       void act({ action: 'select', node_id: nodeId, item_ids: itemIds }).then((result) =>
         setFormStatus(result.status === 'saved' ? 'idle' : result.status),
       );
+    },
+    [act],
+  );
+
+  const onReorder = useCallback(
+    (action: ViewReorderAction) => {
+      void act(action).then((result) => setFormStatus(result.status === 'saved' ? 'idle' : result.status));
     },
     [act],
   );
@@ -648,6 +655,7 @@ export function AppSurface({
               errors={fieldErrors}
               onActivate={isReadOnly ? undefined : onActivate}
               onSelect={isReadOnly ? undefined : onSelect}
+              onReorder={isReadOnly ? undefined : onReorder}
               onChange={isReadOnly ? undefined : onChange}
               onSubmit={isReadOnly ? undefined : onSubmit}
               load={

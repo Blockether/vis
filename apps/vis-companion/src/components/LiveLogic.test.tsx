@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import fixture from '../../../../contract/fixtures/live-logic.json';
 import { LiveState, projectLiveNodes } from '../lib/live-logic';
-import { liveViewFromWire, nestedLiveNodes, type LiveNode } from '../lib/live-view';
-import { LiveViewPanel } from './LiveView';
+import type { GatewayClient } from '../lib/gateway';
+import { applyLivePatch, liveViewFromWire, nestedLiveNodes, type LiveNode } from '../lib/live-view';
+import { LiveView as LiveViewList, LiveViewPanel } from './LiveView';
 
 const view = () => liveViewFromWire({ id: 'logic', ...fixture.view })!;
 const ids = (nodes: readonly LiveNode[]): string[] => nodes.flatMap((node) => [node.id, ...ids(nestedLiveNodes(node))]);
@@ -32,7 +33,7 @@ it('replays the shared live logic fixture', () => {
   expect(model.state).toEqual(fixture.view.state);
 });
 
-it('paints local changes and sends only the normal owner actions', () => {
+it('paints local changes and sends only the normal owner actions', async () => {
   const onActivate = vi.fn();
   const onChange = vi.fn();
   render(<LiveViewPanel view={view()} onActivate={onActivate} onChange={onChange} />);
@@ -44,6 +45,13 @@ it('paints local changes and sends only the normal owner actions', () => {
   expect(screen.getByText('0. Ada')).toBeVisible();
   expect(screen.getByText('1. Bob')).toBe(bob);
   expect(onActivate).toHaveBeenLastCalledWith('toggle-done');
+
+  const sort = screen.getByRole('button', { name: 'Sort by name' });
+  await act(async () => { fireEvent.click(sort); });
+  await act(async () => { fireEvent.click(sort); });
+  expect(screen.getByText('1. Bob').compareDocumentPosition(screen.getByText('0. Ada')))
+    .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(onActivate).toHaveBeenCalledTimes(1);
 
   fireEvent.click(screen.getByRole('button', { name: 'Details' }));
   const drawer = screen.getByRole('dialog', { name: 'Details' });
@@ -100,5 +108,78 @@ it('activates a keyed copy with its item scope and keeps that copy on reorder', 
   expect(screen.getByRole('button', { name: 'Ada' })).toBe(ada);
   fireEvent.click(ada);
   expect(screen.getByText('Last: Ada')).toBeVisible();
-  expect(onActivate).toHaveBeenLastCalledWith('rows/a/pick');
+  expect(onActivate).toHaveBeenLastCalledWith('pick', { each_id: 'rows', key: 'a' });
+});
+
+
+it('sorts each numerically, keeping ties and owner indexes, and leaves wrong kinds last', () => {
+  const model = liveViewFromWire({ id: 'ranked', title: 'Ranked', state: { sort: { by: 'rank', dir: 'desc' } }, nodes: [
+    { id: 'people', type: 'each', items: { $lit: [
+      { id: 'a', rank: 2 }, { id: 'b' }, { id: 'c', rank: 10 }, { id: 'd', rank: 2 }, { id: 'e', rank: '20' },
+    ] }, key: '/id', sort: { state: '/sort', keys: { rank: { path: '/rank', kind: 'number' } } }, children: [
+      { id: 'rank', type: 'paragraph', text: '-', bind: { text: { $text: [{ $item: '/id' }, ':', { $index: true }] } } },
+    ] },
+  ] })!;
+  const [people] = projectLiveNodes(model.nodes, model.state ?? {}, new Map()).nodes;
+  expect(nestedLiveNodes(people).map((child) => child.type === 'paragraph' && child.text)).toEqual([
+    'c:2', 'a:0', 'd:3', 'b:1', 'e:4',
+  ]);
+});
+
+it('sends a copied press and a keyboard reorder, then waits for the owner patch', async () => {
+  const a = { id: 'a/one', name: 'Ada' };
+  const b = { id: 'b', name: 'Bob' };
+  const model = liveViewFromWire({ id: 'list', title: 'List', seq: 4, nodes: [
+    { id: 'rows', type: 'each', is_reorderable: true, items: { $lit: [a, b] }, key: '/id', children: [
+      { id: 'pick', type: 'button', label: 'Pick', bind: { label: { $item: '/name' } } },
+    ] },
+  ] })!;
+  const viewAction = vi.fn(async () => ({ is_accepted: true }));
+  const client = { viewAction } as unknown as GatewayClient;
+  const { rerender } = render(<LiveViewList views={[model]} client={client} sid="s" inPanel />);
+  const ada = screen.getByRole('button', { name: 'Ada' });
+  await act(async () => { fireEvent.click(ada); });
+  expect(viewAction).toHaveBeenLastCalledWith('s', 'list', {
+    action: 'activate', node_id: 'pick', copy: { each_id: 'rows', key: 'a/one' },
+  });
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Bob' }), { altKey: true, key: 'ArrowUp' });
+  expect(viewAction).toHaveBeenLastCalledWith('s', 'list', {
+    action: 'reorder', node_id: 'rows', item_id: 'b', before_id: 'a/one', base_seq: 4,
+  });
+  const order = () => screen.getAllByRole('button', { name: /^(Ada|Bob)$/ }).map((button) => button.textContent);
+  expect(order()).toEqual(['Ada', 'Bob']);
+  const next = applyLivePatch(model, { patch: { seq: 5, ops: [{ op: 'set', node_id: 'rows', items: { $lit: [b, a] } }] } });
+  rerender(<LiveViewList views={[next]} client={client} sid="s" inPanel />);
+  expect(order()).toEqual(['Bob', 'Ada']);
+  expect(screen.getByRole('button', { name: 'Ada' })).toBe(ada);
+});
+
+it('sorts a table locally and uses the sequence at the start of a drag', () => {
+  const model = liveViewFromWire({ id: 'rows', title: 'Rows', seq: 5, nodes: [{
+    id: 'list', type: 'table', is_sortable: true, is_reorderable: true, order: 'newest-first',
+    columns: [{ id: 'name', label: 'Name' }],
+    rows: [{ id: 'a', cells: ['Ada'] }, { id: 'b', cells: ['Bob'] }, { id: 'c', cells: ['Cam'] }],
+  }] })!;
+  const onReorder = vi.fn();
+  const { rerender } = render(<LiveViewPanel view={model} onReorder={onReorder} />);
+  const order = () => screen.getAllByRole('row').slice(1).map((row) => row.textContent);
+  const heading = screen.getByRole('button', { name: 'Name' });
+  expect(order()).toEqual(['Cam', 'Bob', 'Ada']);
+  fireEvent.click(heading);
+  expect(order()).toEqual(['Ada', 'Bob', 'Cam']);
+  expect(screen.getByRole('columnheader')).toHaveAttribute('aria-sort', 'ascending');
+  fireEvent.click(heading);
+  expect(order()).toEqual(['Cam', 'Bob', 'Ada']);
+  expect(onReorder).not.toHaveBeenCalled();
+  const dataTransfer = { setData: vi.fn() };
+  fireEvent.dragStart(screen.getByRole('row', { name: 'Ada' }), { dataTransfer });
+  rerender(<LiveViewPanel view={{ ...model, seq: 6 }} onReorder={onReorder} />);
+  fireEvent.drop(screen.getByRole('row', { name: 'Cam' }), { dataTransfer });
+  expect(onReorder).toHaveBeenLastCalledWith({
+    action: 'reorder', node_id: 'list', item_id: 'a', before_id: 'c', base_seq: 5,
+  });
+  fireEvent.keyDown(screen.getByRole('row', { name: 'Bob' }), { altKey: true, key: 'ArrowDown' });
+  expect(onReorder).toHaveBeenLastCalledWith({
+    action: 'reorder', node_id: 'list', item_id: 'b', before_id: null, base_seq: 6,
+  });
 });

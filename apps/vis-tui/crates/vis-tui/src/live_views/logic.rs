@@ -6,7 +6,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 
 use super::expr::{self, Action, Env, Expr, Path, Root, Scope};
-use super::model::{items, text, walk};
+use super::model::{SortKey, items, text, walk};
 use super::schema;
 
 #[derive(Clone, Debug)]
@@ -16,6 +16,8 @@ pub(super) struct Logic {
     definitions: HashMap<String, Definition>,
     cached: HashMap<String, Cached>,
     tab_choices: HashMap<String, Tabs>,
+    copies: HashMap<String, CopyTarget>,
+    each_ids: HashMap<String, Vec<String>>,
     local_tabs: HashMap<String, (String, String)>,
 }
 
@@ -33,8 +35,21 @@ struct Definition {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Item {
+    copy: Option<Arc<EachCopy>>,
     value: Option<Arc<Value>>,
     index: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct EachCopy {
+    each_id: String,
+    key: String,
+}
+
+#[derive(Clone, Debug)]
+struct CopyTarget {
+    template: String,
+    copy: Arc<EachCopy>,
 }
 
 #[derive(Clone, Debug)]
@@ -105,7 +120,7 @@ impl Definition {
         if shown {
             for (key, field, expr) in &self.bindings {
                 let value = expr.eval(env);
-                if fits(field, &value) {
+                if (key != "value" || !value.is_null()) && fits(field, &value) {
                     fields.insert(key.clone(), value);
                 }
             }
@@ -124,7 +139,7 @@ impl Definition {
 }
 
 fn path(node: &Value, field: &str, root: Root) -> Option<Path> {
-    Path::parse(root, node[field].as_str()?, "").ok()
+    Path::parse(root, node.get(field)?.as_str()?, "").ok()
 }
 
 fn bindings(node: &Value, kind: &str, scope: Scope) -> Vec<(String, &'static Value, Expr)> {
@@ -226,6 +241,8 @@ impl Logic {
             definitions: HashMap::new(),
             cached: HashMap::new(),
             tab_choices: HashMap::new(),
+            copies: HashMap::new(),
+            each_ids: HashMap::new(),
             local_tabs: HashMap::new(),
         };
         logic.compile();
@@ -253,14 +270,24 @@ impl Logic {
             before,
             cached: HashMap::new(),
             tabs: HashMap::new(),
+            copies: HashMap::new(),
+            each_ids: HashMap::new(),
             remaining: expr::limits::EXPANDED_NODES,
         };
         let mut view = shallow(&build.logic.source, &["nodes"]);
         let nodes = build.nodes(items(&build.logic.source["nodes"]), "", &Item::default());
         view["nodes"] = nodes.into();
-        let Project { cached, tabs, .. } = build;
+        let Project {
+            cached,
+            tabs,
+            copies,
+            each_ids,
+            ..
+        } = build;
         self.cached = cached;
         self.tab_choices = tabs;
+        self.copies = copies;
+        self.each_ids = each_ids;
         view
     }
 
@@ -275,7 +302,8 @@ impl Logic {
         }
         let before = self.state.clone();
         if let Some(path) = tabs.path.clone() {
-            Action::Set(path, Expr::Lit(child.into())).apply(&mut self.state, &Value::Null, 0);
+            let action = Action::Set(path, Expr::Lit(child.into()));
+            self.state = expr::run(&[action], &before, &Value::Null, 0)?;
         } else {
             let raw_id = self.cached.get(id)?.raw_id.clone();
             self.local_tabs.insert(id.into(), (raw_id, child.into()));
@@ -290,15 +318,26 @@ impl Logic {
             return None;
         }
         let item = &cached.item;
-        let before = self.state.clone();
-        for action in &definition.actions {
-            action.apply(
-                &mut self.state,
-                item.value.as_deref().unwrap_or(&Value::Null),
-                item.index,
-            );
-        }
+        let next = expr::run(
+            &definition.actions,
+            &self.state,
+            item.value.as_deref().unwrap_or(&Value::Null),
+            item.index,
+        )?;
+        let before = std::mem::replace(&mut self.state, next);
         (before != self.state).then(|| self.project(Some(&before)))
+    }
+
+    pub fn activation(&self, id: &str) -> Option<Value> {
+        let target = self.copies.get(id)?;
+        Some(
+            serde_json::json!({"action":"activate", "node_id":target.template,
+            "copy":{"each_id":target.copy.each_id, "key":target.copy.key}}),
+        )
+    }
+
+    pub fn each_ids(&self, id: &str) -> &[String] {
+        self.each_ids.get(id).map_or(&[], Vec::as_slice)
     }
 
     pub fn each_is_empty(&self, id: &str) -> bool {
@@ -330,6 +369,8 @@ struct Project<'a> {
     cached: HashMap<String, Cached>,
     tabs: HashMap<String, Tabs>,
     remaining: usize,
+    copies: HashMap<String, CopyTarget>,
+    each_ids: HashMap<String, Vec<String>>,
 }
 
 impl Project<'_> {
@@ -363,9 +404,6 @@ impl Project<'_> {
     }
 
     fn bound(&mut self, node: &Value, prefix: &str, item: &Item) -> Option<Value> {
-        if !prefix.is_empty() {
-            self.remaining = self.remaining.checked_sub(1)?;
-        }
         let raw_id = text(&node["id"]);
         let id = format!("{prefix}{raw_id}");
         let computed = self
@@ -398,17 +436,36 @@ impl Project<'_> {
         nodes
             .iter()
             .filter_map(|node| {
+                self.count_copy(item)?;
                 let out = self.bound(node, prefix, item)?;
                 Some(self.children(node, out, prefix, item))
             })
             .collect()
     }
 
+    fn count_copy(&mut self, item: &Item) -> Option<()> {
+        if item.copy.is_some() {
+            self.remaining = self.remaining.checked_sub(1)?;
+        }
+        Some(())
+    }
+
     fn children(&mut self, node: &Value, mut out: Value, prefix: &str, item: &Item) -> Value {
         let id = text(&out["id"]);
+        if let Some(copy) = &item.copy
+            && matches!(text(&node["type"]), "button" | "card")
+        {
+            self.copies.insert(
+                id.into(),
+                CopyTarget {
+                    template: text(&node["id"]).into(),
+                    copy: Arc::clone(copy),
+                },
+            );
+        }
         if let Some(children) = node["children"].as_array() {
             out["children"] = match text(&node["type"]) {
-                "tabs" => self.tabs(node, id, children, prefix, item),
+                "tabs" => self.tabs(node, &out, children, prefix, item),
                 "each" => self.each(node, id, children),
                 _ => self.nodes(children, prefix, item),
             }
@@ -420,11 +477,12 @@ impl Project<'_> {
     fn tabs(
         &mut self,
         node: &Value,
-        id: &str,
+        out: &Value,
         children: &[Value],
         prefix: &str,
         item: &Item,
     ) -> Vec<Value> {
+        let id = text(&out["id"]);
         let available: Vec<_> = children
             .iter()
             .filter_map(|child| Some((child, self.bound(child, prefix, item)?)))
@@ -446,7 +504,7 @@ impl Project<'_> {
         let pick = |candidate: &str| available.iter().find(|(child, _)| child["id"] == candidate);
         let open = selected
             .and_then(pick)
-            .or_else(|| node["default"].as_str().and_then(pick))
+            .or_else(|| out["default"].as_str().and_then(pick))
             .or_else(|| available.first());
         let choices = available
             .iter()
@@ -466,7 +524,8 @@ impl Project<'_> {
                 path,
             },
         );
-        open.map(|(child, out)| self.children(child, out.clone(), prefix, item))
+        open.filter(|_| self.count_copy(item).is_some())
+            .map(|(child, out)| self.children(child, out.clone(), prefix, item))
             .into_iter()
             .collect()
     }
@@ -485,11 +544,13 @@ impl Project<'_> {
         };
         let mut seen = HashSet::new();
         let mut expanded = Vec::new();
-        for (index, item) in items(&result.list)
-            .iter()
-            .take(expr::limits::EACH_ITEMS)
-            .enumerate()
-        {
+        let mut ids = Vec::new();
+        let reorderable = node.get("is_reorderable").and_then(Value::as_bool) == Some(true)
+            && node
+                .get("items")
+                .and_then(|v| v.get("$lit"))
+                .is_some_and(Value::is_array);
+        for (index, item) in ordered_items(node, &result.list, &self.logic.state) {
             if self.remaining == 0 {
                 break;
             }
@@ -497,12 +558,51 @@ impl Project<'_> {
             if key.is_empty() || !seen.insert(key.clone()) {
                 continue;
             }
+            let prefix = format!("{id}/{key}/");
+            if reorderable {
+                ids.push(key.clone());
+            }
             let item = Item {
+                copy: Some(Arc::new(EachCopy {
+                    each_id: id.into(),
+                    key,
+                })),
                 value: Some(Arc::new(item.clone())),
                 index,
             };
-            expanded.extend(self.nodes(children, &format!("{id}/{key}/"), &item));
+            expanded.extend(self.nodes(children, &prefix, &item));
+        }
+        if reorderable {
+            self.each_ids.insert(id.into(), ids);
         }
         expanded
     }
+}
+
+fn ordered_items<'a>(node: &Value, list: &'a Value, state: &Value) -> Vec<(usize, &'a Value)> {
+    let rows = items(list)
+        .iter()
+        .take(expr::limits::EACH_ITEMS)
+        .enumerate();
+    let Some((key, numeric, descending)) = each_sort(node, state) else {
+        return rows.collect();
+    };
+    let mut keyed: Vec<_> = rows
+        .map(|row| (row, SortKey::typed(key.read(row.1), numeric)))
+        .collect();
+    keyed.sort_by(|(_, a), (_, b)| SortKey::compare(*a, *b, descending));
+    keyed.into_iter().map(|(row, _)| row).collect()
+}
+
+fn each_sort(node: &Value, state: &Value) -> Option<(Path, bool, bool)> {
+    let spec = node.get("sort")?;
+    let slot = path(spec, "state", Root::State)?.read(state);
+    let key = spec.get("keys")?.get(slot.get("by")?.as_str()?)?;
+    let descending = match slot.get("dir")?.as_str()? {
+        "asc" => false,
+        "desc" => true,
+        _ => return None,
+    };
+    let numeric = key.get("kind").and_then(Value::as_str) == Some("number");
+    Some((path(key, "path", Root::Item)?, numeric, descending))
 }

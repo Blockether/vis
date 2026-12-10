@@ -8,7 +8,7 @@ import type { SseEvent } from './types';
 import { isViewTone, validCodeLines, validCompareRows, validTally, type CodeLines, type CompareRow, type TallyDetail, type ViewTone } from './view-detail';
 import { LIVE_VOCABULARY } from './live-vocabulary.generated';
 import viewSchema from '../../../../contract/schema/view.json';
-import { ExprError, parsePath, type StatePath } from './live-expr';
+import { compareSortKeys, ExprError, parsePath, type StatePath } from './live-expr';
 
 import type { ActivityProjection, ActivityRow } from './activity';
 import {
@@ -274,6 +274,8 @@ export interface LiveTableNode extends LiveNodeBase {
   rows: LiveRow[];
   max_rows: number;
   order: LiveOrder;
+  is_sortable?: boolean;
+  is_reorderable?: boolean;
   is_selectable: boolean;
   selected_ids: string[];
   groups: LiveGroup[];
@@ -327,6 +329,7 @@ export interface LiveButtonNode extends LiveNodeBase {
   type: 'button';
   label: string;
   on?: unknown;
+  is_local?: boolean;
   /** `activate` sends one click; `submit` sends the inputs of the nearest container. */
   action: 'activate' | 'submit';
   /** The rank of the action. Only one primary action stands in a container. */
@@ -376,7 +379,7 @@ export type LiveContainerNode = LiveBranch & (
   | { type: 'section'; description?: string; icon?: ViewCommandIcon }
   | { type: 'collapsible'; label: string; description?: string; icon?: ViewCommandIcon; default_expanded?: boolean }
   | { type: 'dialog'; label: string; description?: string; is_open: boolean; side?: 'center' | 'left' | 'right' | 'bottom' }
-  | { type: 'each'; items: unknown; key: string; empty?: string }
+  | { type: 'each'; items: unknown; key: string; empty?: string; sort?: unknown; is_reorderable?: boolean }
   | { type: 'tabs'; state?: string; default?: string }
 );
 
@@ -814,6 +817,10 @@ function record(value: unknown): Record<string, unknown> | null {
 
 function text(value: unknown): string {
   return typeof value === 'string' ? value : '';
+}
+
+function enabled<K extends string>(key: K, value: unknown) {
+  return optional(key, value === true ? true : undefined);
 }
 
 function optionalText(value: unknown): string | undefined {
@@ -1406,7 +1413,8 @@ function liveNodeFromWire(raw: unknown): LiveNode | null {
         return label ? { ...branch, type, label, description, is_open: node.is_open === true, side } : null;
       }
       case 'each': return typeof node.key === 'string' && liveLogicPath(node.key)
-        ? { ...branch, type, items: node.items, key: node.key, empty: optionalText(node.empty) } : null;
+        ? { ...branch, type, items: node.items, key: node.key, empty: optionalText(node.empty),
+            ...optional('sort', node.sort), ...enabled('is_reorderable', node.is_reorderable) } : null;
       case 'tabs': return { ...branch, type, state: optionalText(node.state), default: optionalText(node.default) };
       case 'menu': return label ? { ...branch, type, label, ...viewCommandIcon(node.icon) } : null;
     }
@@ -1478,6 +1486,7 @@ function liveNodeFromWire(raw: unknown): LiveNode | null {
         label: base.label || id,
         action: node.action === 'submit' ? 'submit' : 'activate',
         ...('on' in node ? { on: node.on } : {}),
+        ...enabled('is_local', node.is_local),
         variant: viewButtonVariant(node.variant),
         is_disabled: node.is_disabled === true,
         ...reveals(node.reveals),
@@ -1551,6 +1560,8 @@ function liveNodeFromWire(raw: unknown): LiveNode | null {
         groups: keyed(node.groups, groupFromWire),
         max_rows: count(node.max_rows, LIVE_TABLE_MAX_ROWS),
         order: order(node.order),
+        ...enabled('is_sortable', node.is_sortable),
+        ...enabled('is_reorderable', node.is_reorderable),
         is_selectable: isSelectable,
         selected_ids: isSelectable ? selectedIds(node.selected_ids, tableRows) : [],
       };
@@ -2015,7 +2026,12 @@ function setBranch(node: LiveContainerNode | LiveMenuNode, op: Record<string, un
   if (node.type === 'flex' || node.type === 'grid') return node;
   const label = 'label' in op ? optionalText(op.label) : node.label;
   if (node.type === 'menu') return { ...node, label: label ?? node.label };
-  if (node.type === 'each' || node.type === 'tabs') return { ...node, label };
+  if (node.type === 'each') return {
+    ...node, label,
+    items: 'items' in op ? op.items : node.items,
+    empty: 'empty' in op ? optionalText(op.empty) : node.empty,
+  };
+  if (node.type === 'tabs') return { ...node, label, default: 'default' in op ? optionalText(op.default) : node.default };
   const description = 'description' in op ? optionalText(op.description) : node.description;
   if (node.type === 'section') return { ...node, label, description };
   const heading = label ?? node.label;
@@ -2916,35 +2932,17 @@ function numericColumn(values: string[]): boolean {
   return given.length > 0 && given.every((value) => Number.isFinite(Number(value)));
 }
 
-function cellAt(columns: LiveColumn[], row: LiveRow, columnId: string): string {
-  const at = columns.findIndex((column) => column.id === columnId);
-  return at < 0 ? '' : (row.cells[at] ?? '');
-}
-
-/**
- * A table's rows in the order it DECLARED (`live/ordered-rows`) — applied at
- * paint time, never by re-sorting the record, so a row keeps the identity the
- * eye is following. Blanks sort last whichever way the order runs, and ties
- * keep insertion order, so the terminal and the phone agree row for row.
- */
-export function orderedRows(node: LiveTableNode): LiveRow[] {
+/** Sort at paint time without moving rows in the owner record. */
+export function orderedRows(node: Pick<LiveTableNode, 'rows' | 'columns' | 'order'>): LiveRow[] {
   if (node.order === 'newest-first') return node.rows.slice().reverse();
-  if (node.order === 'insertion' || typeof node.order === 'string') return node.rows;
+  if (typeof node.order === 'string') return node.rows;
   const { by, dir } = node.order;
-  const numeric = numericColumn(node.rows.map((row) => cellAt(node.columns, row, by)));
-  const keyOf = (row: LiveRow): string | number | null => {
-    const cell = cellAt(node.columns, row, by);
-    if (cell.trim() === '') return null;
-    return numeric ? Number(cell) : cell.toLowerCase();
-  };
-  const descending = dir === 'desc';
-  return node.rows.slice().sort((a, b) => {
-    const ka = keyOf(a);
-    const kb = keyOf(b);
-    if (ka === null && kb === null) return 0;
-    if (ka === null) return 1;
-    if (kb === null) return -1;
-    const compared = ka < kb ? -1 : ka > kb ? 1 : 0;
-    return descending ? -compared : compared;
-  });
+  const at = node.columns.findIndex((column) => column.id === by);
+  if (at < 0) return node.rows;
+  const cells = node.rows.map((row) => row.cells[at] ?? '');
+  const numeric = numericColumn(cells);
+  return node.rows.map((row, i) => {
+    const cell = cells[i];
+    return { row, value: cell.trim() === '' ? null : numeric ? Number(cell) : cell };
+  }).sort((a, b) => compareSortKeys(a.value, b.value, dir === 'desc')).map(({ row }) => row);
 }

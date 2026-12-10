@@ -32,7 +32,7 @@ import { Avatar } from '@/components/ui/avatar';
 import { Sheet } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs } from '@/components/ui/tabs';
-import { jsonEqual } from '../lib/live-expr';
+import { flipSort, jsonEqual, type SortSlot } from '../lib/live-expr';
 import { LiveState, projectLiveNodes, type LiveProjection } from '../lib/live-logic';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { CopyButton } from '@/components/ui/copy-button';
@@ -64,6 +64,8 @@ export { ToneMark } from './ViewTone';
 import type { GatewayClient } from '../lib/gateway';
 import {
   type ViewAction,
+  type ViewCopy,
+  type ViewReorderAction,
   type ViewButtonVariant,
 } from '../lib/view';
 import {
@@ -1138,6 +1140,60 @@ function RowName({ row }: { row: LiveRow }) {
   );
 }
 
+type ReorderProps = Pick<HTMLAttributes<HTMLElement>, 'draggable' | 'tabIndex' | 'title'
+  | 'aria-keyshortcuts' | 'onDragStart' | 'onDragOver' | 'onDrop' | 'onDragEnd' | 'onKeyDown'>;
+type ReorderRows = (id: string) => ReorderProps;
+type Reorder = (action: ViewReorderAction) => void;
+
+function useReorder(nodeId: string, ids: readonly string[], seq: number, send?: Reorder, reverse = false): ReorderRows | undefined {
+  const drag = useRef<{ id: string; seq: number } | null>(null);
+  return useMemo(() => {
+    if (!send || ids.length < 2) return undefined;
+    const positions = new Map(ids.map((id, index) => [id, index]));
+    const move = (itemId: string, before: number, baseSeq: number) => {
+      const from = positions.get(itemId);
+      if (from === undefined || from === before || from + 1 === before) return;
+      const beforeId = ids[reverse ? before - 1 : before] ?? null;
+      send({ action: 'reorder', node_id: nodeId, item_id: itemId, before_id: beforeId, base_seq: baseSeq });
+    };
+    return (id) => ({
+      draggable: true,
+      tabIndex: 0,
+      title: 'Drag to move, or press Alt+Up or Alt+Down',
+      'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown',
+      onDragStart: (event) => {
+        drag.current = { id, seq };
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', id);
+      },
+      onDragEnd: () => { drag.current = null; },
+      onDragOver: (event) => {
+        if (!drag.current || drag.current.id === id) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+      },
+      onDrop: (event) => {
+        const from = drag.current;
+        drag.current = null;
+        const at = positions.get(id);
+        if (!from || at === undefined || from.id === id) return;
+        event.preventDefault();
+        const box = event.currentTarget.getBoundingClientRect();
+        move(from.id, event.clientY > box.top + box.height / 2 ? at + 1 : at, from.seq);
+      },
+      onKeyDown: (event) => {
+        if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+        const at = positions.get(id);
+        if (at === undefined) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === 'ArrowUp' && at > 0) move(id, at - 1, seq);
+        if (event.key === 'ArrowDown' && at + 1 < ids.length) move(id, at + 2, seq);
+      },
+    });
+  }, [nodeId, ids, seq, send, reverse]);
+}
+
 /**
  * One table row, memoized by its own props. A patch that appends one row or
  * changes one state then paints only that row, not the whole table again.
@@ -1150,6 +1206,7 @@ const LiveTableRow = memo(function LiveTableRow({
   isSelectable,
   hasState,
   onSelect,
+  reorder,
 }: {
   nodeId: string;
   columns: LiveTableNode['columns'];
@@ -1158,6 +1215,7 @@ const LiveTableRow = memo(function LiveTableRow({
   isSelectable: boolean;
   hasState: boolean;
   onSelect?: (nodeId: string, itemIds: string[]) => void;
+  reorder?: ReorderRows;
 }) {
   const { valueAt, detailAt } = tableShape(columns);
   // A LEG moves one whole step in, mark and words together, so its mark stands
@@ -1169,8 +1227,9 @@ const LiveTableRow = memo(function LiveTableRow({
   const hasLead = !hasState;
   return (
     <SelectableTableRow
+      {...reorder?.(row.id)}
       isSelected={isSelected}
-      className={`${rowInk(row.tone)} ${isSelectable ? 'cursor-pointer focus-within:bg-hover' : ''}`}
+      className={`${rowInk(row.tone)} ${reorder ? 'cursor-grab focus-within:bg-hover' : isSelectable ? 'cursor-pointer focus-within:bg-hover' : ''}`}
       onClick={isSelectable ? () => onSelect?.(nodeId, [row.id]) : undefined}
     >
       {/* Every cell stands on the row's baseline, the name's first line. A centred name
@@ -1275,6 +1334,7 @@ type LiveTableChunkProps = {
   span: number;
   onSelect?: (nodeId: string, itemIds: string[]) => void;
   onToggleGroup: (id: string) => void;
+  reorder?: ReorderRows;
 };
 
 function sameChunk(was: LiveTableChunkProps, now: LiveTableChunkProps): boolean {
@@ -1287,6 +1347,7 @@ function sameChunk(was: LiveTableChunkProps, now: LiveTableChunkProps): boolean 
     was.span === now.span &&
     was.onSelect === now.onSelect &&
     was.onToggleGroup === now.onToggleGroup &&
+    was.reorder === now.reorder &&
     was.items.length === now.items.length &&
     was.items.every((item, index) => sameItem(item, now.items[index]!))
   );
@@ -1302,6 +1363,7 @@ const LiveTableChunk = memo(function LiveTableChunk({
   span,
   onSelect,
   onToggleGroup,
+  reorder,
 }: LiveTableChunkProps) {
   return (
     <>
@@ -1351,6 +1413,7 @@ const LiveTableChunk = memo(function LiveTableChunk({
             isSelectable={isSelectable}
             hasState={hasState}
             onSelect={onSelect}
+            reorder={reorder}
           />
         );
       })}
@@ -1358,39 +1421,7 @@ const LiveTableChunk = memo(function LiveTableChunk({
   );
 }, sameChunk);
 
-function TableRows({
-  node,
-  onSelect,
-}: {
-  node: LiveTableNode;
-  onSelect?: (nodeId: string, itemIds: string[]) => void;
-}) {
-  const rows = orderedRows(node);
-  const isSelectable = node.is_selectable && Boolean(onSelect);
-  const selected = useMemo(() => new Set(node.selected_ids), [node.selected_ids]);
-  /**
-   * A parent stays SHUT until the reader opens it, unless the producer DECLARED it
-   * open: only they know which group is the interesting one. Opening the parents
-   * that held the live selection sounded helpful and was not: `watch` selects every
-   * running job, so a matrix in flight stood open on the first paint and sprang back
-   * open on the next poll, seconds after the reader had closed it. This set holds the
-   * folds the reader TOUCHED, so their own hand always wins over the declaration.
-   */
-  const [toggledGroups, setToggledGroups] = useState<Set<string>>(() => new Set());
-  // A long table paints its first chunks at once and the rest in transition steps,
-  // which yield to input, so 5000 rows never hold one frame of the view.
-  const [shownChunks, setShownChunks] = useState(TABLE_FIRST_CHUNKS);
-  const toggleGroup = useCallback(
-    (id: string) =>
-      setToggledGroups((was) => {
-        const next = new Set(was);
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
-        return next;
-      }),
-    [],
-  );
-
+function tableItems(rows: LiveRow[], groups: LiveGroup[], toggledGroups: ReadonlySet<string>): LiveTableItem[] {
   // A parent OWNS its legs wherever the producer listed them. GitHub returns a matrix
   // interleaved with the rest of the run, so walking the rows in order put the head
   // above the first leg it met and left the other four stranded as parentless rows
@@ -1406,9 +1437,9 @@ function TableRows({
   // The heads paint in the order the table DECLARED them — by `order`, then by the
   // order they were declared — and a group nobody declared comes after them, keeping
   // the place its first row gave it. Order is declared rather than discovered.
-  const declared = new Map(node.groups.map((group) => [group.id, group]));
+  const declared = new Map(groups.map((group) => [group.id, group]));
   const ordered: LiveGroup[] = [
-    ...node.groups
+    ...groups
       .map((group, index) => ({ group, index }))
       .sort((a, b) => {
         const order = (a.group.order ?? 0) - (b.group.order ?? 0);
@@ -1447,6 +1478,72 @@ function TableRows({
     isSpliced = true;
     visible.push(...heads);
   }
+  return visible;
+}
+
+function TableHeading({ column, index, minWidth, order, sort }: {
+  column: LiveTableNode['columns'][number]; index: number; minWidth: number;
+  order: LiveTableNode['order']; sort?: (slot: SortSlot) => void;
+}) {
+  const direction = typeof order !== 'string' && order.by === column.id ? order.dir ?? 'asc' : undefined;
+  const label = <InlineMarkdown>{column.label}</InlineMarkdown>;
+  const heading = sort ? (
+    <button type="button" className="w-full cursor-pointer text-inherit" onClick={() => {
+      sort(flipSort(direction ? { by: column.id, dir: direction } : order, column.id));
+    }}>
+      {label}{direction && <span aria-hidden="true"> {direction === 'asc' ? '↑' : '↓'}</span>}
+    </button>
+  ) : label;
+  return (
+    <th scope="col" aria-sort={direction ? (direction === 'asc' ? 'ascending' : 'descending') : undefined}
+      className={`px-(--live-view-inset) py-1.5 font-normal text-meta text-dialog-hint ${
+        index > 0 ? 'border-l border-edge' : ''
+      } ${column.align === 'right' ? 'text-right' : 'text-left'}`}>
+      {index > 0 ? <span className="block" style={{ minWidth: `${minWidth}ch` }}>{heading}</span> : heading}
+    </th>
+  );
+}
+
+function TableRows({
+  node,
+  onSelect,
+  onReorder,
+  seq,
+}: {
+  node: LiveTableNode;
+  onSelect?: (nodeId: string, itemIds: string[]) => void;
+  onReorder?: Reorder;
+  seq: number;
+}) {
+  const [sort, setSort] = useState<SortSlot>();
+  const order = (node.is_sortable && sort) || node.order;
+  const rows = useMemo(() => orderedRows({ rows: node.rows, columns: node.columns, order }), [node.rows, node.columns, order]);
+  const isSelectable = node.is_selectable && Boolean(onSelect);
+  const selected = useMemo(() => new Set(node.selected_ids), [node.selected_ids]);
+  /**
+   * A parent stays SHUT until the reader opens it, unless the producer DECLARED it
+   * open: only they know which group is the interesting one. Opening the parents
+   * that held the live selection sounded helpful and was not: `watch` selects every
+   * running job, so a matrix in flight stood open on the first paint and sprang back
+   * open on the next poll, seconds after the reader had closed it. This set holds the
+   * folds the reader TOUCHED, so their own hand always wins over the declaration.
+   */
+  const [toggledGroups, setToggledGroups] = useState<Set<string>>(() => new Set());
+  // A long table paints its first chunks at once and the rest in transition steps,
+  // which yield to input, so 5000 rows never hold one frame of the view.
+  const [shownChunks, setShownChunks] = useState(TABLE_FIRST_CHUNKS);
+  const toggleGroup = useCallback(
+    (id: string) =>
+      setToggledGroups((was) => {
+        const next = new Set(was);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      }),
+    [],
+  );
+
+  const visible = useMemo(() => tableItems(rows, node.groups, toggledGroups), [rows, node.groups, toggledGroups]);
 
   // A STATE column only when a row has a state to report: a table of plain facts
   // would otherwise grow a column of "Waiting" down its whole length.
@@ -1466,6 +1563,8 @@ function TableRows({
   const words = isSameTable ? widerSteps(widest.words, measuredWords) : measuredWords;
   if (!isSameTable || steps !== widest.steps || words !== widest.words)
     setWidest({ key: columnKey, steps, words });
+  const rowIds = useMemo(() => visible.flatMap((item) => item.kind === 'row' ? [item.row.id] : []), [visible]);
+  const reorder = useReorder(node.id, rowIds, seq, node.is_reorderable ? onReorder : undefined, order === 'newest-first');
   const chunks = chunked(visible, TABLE_CHUNK);
   useEffect(() => {
     if (shownChunks >= chunks.length) return;
@@ -1492,21 +1591,8 @@ function TableRows({
         <thead>
           <tr className="border-b border-edge-strong bg-code">
             {node.columns.map((column, index) => (
-              <th
-                key={column.id}
-                scope="col"
-                className={`px-(--live-view-inset) py-1.5 font-normal text-meta text-dialog-hint ${
-                  index > 0 ? 'border-l border-edge' : ''
-                } ${column.align === 'right' ? 'text-right' : 'text-left'}`}
-              >
-                {index > 0 ? (
-                  <span className="block" style={{ minWidth: `${words[index - 1] ?? 0}ch` }}>
-                    <InlineMarkdown>{column.label}</InlineMarkdown>
-                  </span>
-                ) : (
-                  <InlineMarkdown>{column.label}</InlineMarkdown>
-                )}
-              </th>
+              <TableHeading key={column.id} column={column} index={index} minWidth={words[index - 1] ?? 0}
+                order={order} sort={node.is_sortable ? setSort : undefined} />
             ))}
             {hasState && (
               <th
@@ -1538,6 +1624,7 @@ function TableRows({
               span={span}
               onSelect={onSelect}
               onToggleGroup={toggleGroup}
+              reorder={reorder}
             />
           ))}
         </tbody>
@@ -1599,6 +1686,8 @@ type NodePresentation = {
   entries: LiveProjection['entries'];
   onTab: (nodeId: string, childId: string) => void;
   onLocalPress: (nodeId: string) => void;
+  onReorder?: Reorder;
+  seq: number;
   expanded: Record<string, boolean>;
   toggle: (id: string, value: boolean) => void;
   onActivate?: (id: string) => Promise<void> | void;
@@ -1872,13 +1961,27 @@ type NodeCellProps = {
   compact?: boolean;
 };
 
+function EachRows({ node, load, onSelect, presentation }: Pick<NodeCellProps, 'load' | 'onSelect' | 'presentation'> & { node: Extract<LiveContainerNode, { type: 'each' }> }) {
+  const rows = presentation.entries.get(node.id)?.each;
+  const reorder = useReorder(node.id, rows?.map((row) => row.id) ?? [], presentation.seq, presentation.onReorder);
+  if (!node.children.length && !reorder) return node.empty && <Empty>{node.empty}</Empty>;
+  const cell = (child: LiveNode) => (
+    <div key={child.id} className="min-w-0"><NodeCell {...{ node: child, load, onSelect, presentation }} /></div>
+  );
+  return <ViewFlex>{reorder && rows ? rows.map(({ id, children }) => (
+    <div key={id} {...reorder(id)} className="min-w-0 cursor-grab">
+      <ViewFlex>{children.map(cell)}</ViewFlex>
+    </div>
+  )) : node.children.map(cell)}</ViewFlex>;
+}
+
 function NodeLayout({ node, load, onSelect, presentation }: Pick<NodeCellProps, 'load' | 'onSelect' | 'presentation'> & { node: Exclude<LiveContainerNode, { type: 'dialog' }> }) {
+  if (node.type === 'each') return <EachRows {...{ node, load, onSelect, presentation }} />;
   const children = node.children.map((child) => (
     <div key={child.id} className={node.type === 'flex' ? viewFlexChildClass(node.direction, child.type, child.is_growing) : 'min-w-0'}>
       <NodeCell node={child} load={load} onSelect={onSelect} presentation={presentation} inRow={node.type === 'flex' && node.direction === 'row'} />
     </div>
   ));
-  if (node.type === 'each') return children.length ? <ViewFlex>{children}</ViewFlex> : node.empty && <Empty>{node.empty}</Empty>;
   if (node.type === 'tabs') {
     const tabs = presentation.entries.get(node.id)?.tabs;
     if (!tabs) return null;
@@ -1901,6 +2004,13 @@ function NodeCell(props: NodeCellProps) {
   const body = <NodeBody {...props} />;
   if (!node.hint || node.type === 'button' || node.type === 'dialog' || node.type === 'menu') return body;
   return <div title={node.hint} className="min-w-0">{body}</div>;
+}
+
+function buttonPress(node: Extract<LiveNode, { type: 'button' }>, presentation: NodePresentation) {
+  if (node.is_local) return presentation.onLocalPress;
+  const entry = presentation.entries.get(node.id);
+  return (node.action === 'submit' && !entry?.item ? presentation.onSubmit : presentation.onActivate)
+    ?? (entry?.actions ? presentation.onLocalPress : undefined);
 }
 
 function NodeBody({
@@ -1981,8 +2091,7 @@ function NodeBody({
         <ActionButton
           node={node}
           isSettled={presentation.isSettled}
-          onActivate={(node.action === 'submit' ? presentation.onSubmit : presentation.onActivate)
-            ?? (presentation.entries.get(node.id)?.actions ? presentation.onLocalPress : undefined)}
+          onActivate={buttonPress(node, presentation)}
           shortcut={presentation.keys?.get(node.id)}
           isIconOnly={compact}
         />
@@ -2021,7 +2130,7 @@ function NodeBody({
           }
         />
       )}
-      {node.type === 'table' && <TableRows node={node} onSelect={onSelect} />}
+      {node.type === 'table' && <TableRows node={node} onSelect={onSelect} onReorder={presentation.entries.get(node.id)?.item ? undefined : presentation.onReorder} seq={presentation.seq} />}
       {node.type === 'link' && <LinkRows node={node} />}
       {node.type === 'diff' && (
         <DiffNodeView
@@ -2135,6 +2244,7 @@ export function LiveViewPanel({
   onInterrupt,
   onSelect,
   onActivate,
+  onReorder,
   onChange,
   onSubmit,
   isInterrupting = false,
@@ -2151,7 +2261,8 @@ export function LiveViewPanel({
   onInterrupt?: (note: string | null) => void;
   /** Live selection, or local snapshot browsing in a receipt; omit when unavailable. */
   onSelect?: (nodeId: string, itemIds: string[]) => void;
-  onActivate?: (nodeId: string) => Promise<void> | void;
+  onActivate?: (nodeId: string, copy?: ViewCopy) => Promise<void> | void;
+  onReorder?: Reorder;
   /**
    * Send one input's new value. The panel waits for a pause in the typing. An app
    * answers the state version that holds the value: from there the view's value shows.
@@ -2255,14 +2366,19 @@ export function LiveViewPanel({
     entries,
     onTab: tab,
     onLocalPress: press,
+    onReorder: isSettled ? undefined : onReorder,
+    seq: view.seq,
     app,
     keys,
     onActivate: onActivate
       ? async (id) => {
           press(id);
+          const entry = entries.get(id);
+          if (entry?.node.type === 'button' && entry.node.is_local) return;
           // The owner reads every typed value before the press that follows it.
           for (const held of [...unsent.current.keys()]) sendChange(held);
-          await onActivate(id);
+          if (entry?.item) await onActivate(entry.templateId, entry.item.copy);
+          else await onActivate(id);
         }
       : undefined,
     values: shown,
@@ -2520,6 +2636,7 @@ export function LiveViewPanel({
           onInterrupt={onInterrupt}
           onSelect={onSelect}
           onActivate={onActivate}
+          onReorder={onReorder}
           onChange={onChange}
           onSubmit={onSubmit}
           error={error}
@@ -2680,17 +2797,25 @@ export function LiveView({
       .catch(() => setError('That job could not be selected. It may have just finished.'));
   };
 
-  const activate = async (viewId: string, nodeId: string) => {
+  const activate = async (viewId: string, nodeId: string, copy?: ViewCopy) => {
     setError(null);
+    const action: ViewAction = { action: 'activate', node_id: nodeId, ...(copy ? { copy } : {}) };
     try {
-      const outcome = await send(viewId, {
-        action: 'activate',
-        node_id: nodeId,
-      });
+      const outcome = await send(viewId, action);
       if (!outcome.is_accepted)
         setError('That action is unavailable. The button may be disabled or the run finished.');
     } catch {
       setError('That action could not be confirmed. Check the run before trying again.');
+    }
+  };
+
+  const reorder = async (viewId: string, action: ViewReorderAction) => {
+    setError(null);
+    try {
+      const outcome = await send(viewId, action);
+      if (!outcome.is_accepted) setError('That item could not be moved. Check the current order and try again.');
+    } catch {
+      setError('That move could not be confirmed. Check the connection and try again.');
     }
   };
 
@@ -2729,7 +2854,8 @@ export function LiveView({
           ? undefined
           : (note: string | null) => interrupt(view.id, note),
       onSelect: (nodeId: string, itemIds: string[]) => select(view.id, nodeId, itemIds),
-      onActivate: (nodeId: string) => activate(view.id, nodeId),
+      onActivate: (nodeId: string, copy?: ViewCopy) => activate(view.id, nodeId, copy),
+      onReorder: (action: ViewReorderAction) => { void reorder(view.id, action); },
       onChange: (nodeId: string, value: HumanInputValue) => change(view.id, nodeId, value),
       onSubmit: (nodeId: string, values: Record<string, HumanInputValue>) =>
         submit(view.id, nodeId, values),

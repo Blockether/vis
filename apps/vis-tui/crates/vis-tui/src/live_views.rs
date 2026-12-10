@@ -88,6 +88,7 @@ pub struct Pane {
     pub offset: usize,
     pub following: bool,
     pub widths: BTreeMap<String, Vec<usize>>,
+    table_sorts: BTreeMap<String, model::TableSort>,
     pub expanded: BTreeSet<String>,
     pub groups: BTreeSet<(String, String)>,
     pub disclosures: BTreeMap<String, bool>,
@@ -106,6 +107,11 @@ pub struct Pane {
     pub log_fill: Option<(String, u64)>,
     pub unread: BTreeSet<String>,
     pub scene_motion: BTreeMap<String, scene_motion::Motion>,
+}
+
+pub(crate) enum Activation {
+    Local,
+    Send(Value),
 }
 
 #[derive(Clone, Debug)]
@@ -183,6 +189,65 @@ impl Pane {
             self.retarget_scenes(now);
         }
         true
+    }
+
+    pub(crate) fn activate(&mut self, id: &str, now: i64) -> Option<Activation> {
+        let node = model::node_at(&self.view, id)?;
+        let activation = if node.get("is_local").and_then(Value::as_bool) == Some(true) {
+            Activation::Local
+        } else {
+            let body = self
+                .logic
+                .as_ref()
+                .and_then(|logic| logic.activation(id))
+                .unwrap_or_else(|| serde_json::json!({"action":"activate", "node_id":id}));
+            Activation::Send(body)
+        };
+        self.press(id, now).then_some(activation)
+    }
+
+    pub(crate) fn each_ids(&self, id: &str) -> &[String] {
+        self.logic.as_ref().map_or(&[], |logic| logic.each_ids(id))
+    }
+
+    fn table_sort(&self, node: &Value) -> Option<&model::TableSort> {
+        let id = node.get("id")?.as_str()?;
+        self.table_sorts.get(id).filter(|sort| {
+            node.get("is_sortable").and_then(Value::as_bool) == Some(true)
+                && node
+                    .get("columns")
+                    .is_some_and(|cols| sort.column(items(cols)).is_some())
+        })
+    }
+
+    pub(crate) fn cycle_table_sort(&mut self, id: &str) -> bool {
+        let Some(sort) = model::node_at(&self.view, id).and_then(|node| self.next_table_sort(node))
+        else {
+            return false;
+        };
+        self.table_sorts.insert(id.into(), sort);
+        true
+    }
+
+    fn next_table_sort(&self, node: &Value) -> Option<model::TableSort> {
+        if node.get("type").and_then(Value::as_str) != Some("table")
+            || node.get("is_sortable").and_then(Value::as_bool) != Some(true)
+        {
+            return None;
+        }
+        let cols = items(node.get("columns")?);
+        let authored = model::TableSort::authored(node);
+        let current = self.table_sort(node).or(authored.as_ref());
+        let (index, descending) =
+            match current.and_then(|sort| Some((sort.column(cols)?, sort.descending))) {
+                Some((index, false)) => (index, true),
+                Some((index, true)) => (index.saturating_add(1) % cols.len(), false),
+                None => (0, false),
+            };
+        Some(model::TableSort {
+            by: cols.get(index)?.get("id")?.as_str()?.into(),
+            descending,
+        })
     }
 
     pub(crate) fn switch_tab(&mut self, id: &str, child: &str, now: i64) -> bool {

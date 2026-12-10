@@ -667,21 +667,51 @@ impl Runtime {
                 };
             }
             paint::Action::Row(Control::Activate(node)) => {
-                if !state
+                let Some(activation) = state
                     .panes
                     .iter_mut()
                     .find(|pane| pane.id() == id)
-                    .is_some_and(|pane| pane.press(&node, state.now_ms))
-                {
+                    .and_then(|pane| pane.activate(&node, state.now_ms))
+                else {
                     return Input::default();
-                }
-                let mut input = self.view_action(
-                    sid,
-                    id,
-                    serde_json::json!({"action":"activate", "node_id":node}),
-                );
+                };
+                let mut input = match activation {
+                    live_views::Activation::Local => Input::default(),
+                    live_views::Activation::Send(body) => self.view_action(sid, id, body),
+                };
                 input.repaint = true;
                 return input;
+            }
+            paint::Action::Row(Control::SortTable(node)) => {
+                let repaint = state
+                    .panes
+                    .iter_mut()
+                    .find(|pane| pane.id() == id)
+                    .is_some_and(|pane| pane.cycle_table_sort(&node));
+                return Input {
+                    repaint,
+                    ..Input::default()
+                };
+            }
+            paint::Action::Row(Control::MoveList(node)) => {
+                return self.open_live_moves(sid, &id, &node);
+            }
+            paint::Action::Row(Control::MoveItem {
+                node,
+                item,
+                before,
+                base_seq,
+            }) => {
+                if state
+                    .panes
+                    .iter()
+                    .any(|pane| pane.id() == id && pane.settlement.is_none())
+                {
+                    let body = serde_json::json!({"action":"reorder", "node_id":node,
+                        "item_id":item, "before_id":before, "base_seq":base_seq});
+                    return self.view_action(sid, id, body);
+                }
+                return Input::default();
             }
             paint::Action::Row(Control::Radio { node, option }) => {
                 let value = state
@@ -1005,6 +1035,41 @@ mod tests {
         let pane = &runtime.live["s"].panes[0];
         assert!(model::node_at(&pane.view, "details").is_some());
         assert_eq!(pane.view["seq"], 4);
+    }
+
+    #[test]
+    fn copy_activation_sends_explicit_keys_and_local_buttons_send_nothing() {
+        let mut runtime = Runtime::default();
+        let pane = live_views::Pane::opened(json!({"id":"v", "state":{"open":false}, "nodes":[
+            {"id":"rows/a", "type":"each", "key":"/id", "items":{"$lit":[{"id":"b/c"}]}, "children":[
+                {"id":"pick/d", "type":"button", "label":"Pick"},
+                {"id":"local", "type":"button", "label":"Local", "is_local":true, "on":[{"$toggle":"/open"}]}
+            ]},
+            {"id":"details", "type":"paragraph", "text":"Details", "when":{"$state":"/open"}}
+        ]}));
+        runtime.live.entry("s".into()).or_default().panes.push(pane);
+        let copy = runtime.live_click(
+            "s",
+            "v".into(),
+            paint::Action::Row(Control::Activate("rows/a/b/c/pick/d".into())),
+        );
+        assert!(
+            matches!(copy.requests.as_slice(), [Feature::ViewAction { body, .. }]
+            if *body == json!({"action":"activate", "node_id":"pick/d", "copy":{"each_id":"rows/a", "key":"b/c"}}))
+        );
+        let local = runtime.live_click(
+            "s",
+            "v".into(),
+            paint::Action::Row(Control::Activate("rows/a/b/c/local".into())),
+        );
+        assert!(local.repaint);
+        assert!(local.requests.is_empty());
+        let pane = runtime
+            .live
+            .get("s")
+            .and_then(|s| s.panes.first())
+            .expect("pane");
+        assert!(model::node_at(&pane.view, "details").is_some());
     }
 
     #[test]

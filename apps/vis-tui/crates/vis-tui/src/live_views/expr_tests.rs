@@ -55,12 +55,14 @@ fn actions_change_the_state_in_order() {
         let name = case["name"].as_str().unwrap_or("?");
         let actions =
             compile_actions(&case["on"], scope(case), "").unwrap_or_else(|e| panic!("{name}: {e}"));
-        let mut state = case["state"].clone();
         let item = case.get("item").cloned().unwrap_or(Value::Null);
-        for action in &actions {
-            action.apply(&mut state, &item, 0);
-        }
-        assert_eq!(state, case["expect"], "{name}");
+        let next = run(&actions, &case["state"], &item, 0);
+        assert_eq!(next.is_none(), case["is_refused"] == true, "{name}");
+        assert_eq!(
+            next.as_ref().unwrap_or(&case["state"]),
+            &case["expect"],
+            "{name}"
+        );
     }
     for case in fx["action_errors"].as_array().expect("action_errors") {
         let name = case["name"].as_str().unwrap_or("?");

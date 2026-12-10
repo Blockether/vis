@@ -1,9 +1,12 @@
 //! The local materialization of view data accepted by the gateway.
 
 use serde_json::{Map, Value};
-use std::collections::{HashMap, HashSet};
+use std::{
+    cmp::Ordering,
+    collections::{HashMap, HashSet},
+};
 
-use super::schema;
+use super::{expr, schema};
 
 pub fn items(value: &Value) -> &[Value] {
     value.as_array().map(Vec::as_slice).unwrap_or_default()
@@ -466,14 +469,148 @@ pub fn fill_log_head(view: &mut Value, id: &str, lines: &[Value], tones: &[Value
     }
 }
 
-pub fn ordered_rows(node: &Value) -> Vec<&Value> {
-    let mut rows: Vec<_> = items(&node["rows"]).iter().collect();
-    match text(&node["order"]) {
-        "newest" => rows.reverse(),
-        "id" => rows.sort_by(|a, b| text(&a["id"]).cmp(text(&b["id"]))),
-        _ => {}
+#[derive(Clone, Copy)]
+pub(super) enum SortKey<'a> {
+    Number(f64),
+    Text(&'a str),
+    Missing,
+}
+
+impl<'a> SortKey<'a> {
+    pub fn typed(value: &'a Value, numeric: bool) -> Self {
+        if numeric {
+            value.as_f64().map_or(Self::Missing, Self::Number)
+        } else {
+            value.as_str().map_or(Self::Missing, Self::Text)
+        }
     }
-    rows
+
+    pub fn compare(a: Self, b: Self, descending: bool) -> Ordering {
+        let order = match (a, b) {
+            (Self::Missing, Self::Missing) => return Ordering::Equal,
+            (Self::Missing, _) => return Ordering::Greater,
+            (_, Self::Missing) => return Ordering::Less,
+            (Self::Number(a), Self::Number(b)) => a.partial_cmp(&b).unwrap_or(Ordering::Equal),
+            (Self::Text(a), Self::Text(b)) => expr::utf16_cmp(a, b),
+            _ => Ordering::Equal,
+        };
+        if descending { order.reverse() } else { order }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct TableSort {
+    pub by: String,
+    pub descending: bool,
+}
+
+impl TableSort {
+    pub fn authored(node: &Value) -> Option<Self> {
+        let order = node.get("order")?;
+        Some(Self {
+            by: order.get("by")?.as_str()?.into(),
+            descending: order.get("dir").and_then(Value::as_str) == Some("desc"),
+        })
+    }
+
+    pub fn column(&self, columns: &[Value]) -> Option<usize> {
+        columns
+            .iter()
+            .position(|col| col.get("id").and_then(Value::as_str) == Some(&self.by))
+    }
+}
+
+fn table_cell(row: &Value, index: usize) -> &str {
+    row.get("cells")
+        .and_then(|cells| cells.get(index))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+}
+
+fn trim_cell(cell: &str) -> &str {
+    cell.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
+}
+
+fn sort_number(cell: &str) -> Option<f64> {
+    let mut chars = cell.chars();
+    let radix = match (chars.next(), chars.next()) {
+        (Some('0'), Some('x' | 'X')) => 16,
+        (Some('0'), Some('o' | 'O')) => 8,
+        (Some('0'), Some('b' | 'B')) => 2,
+        _ => return cell.parse::<f64>().ok().filter(|n| n.is_finite()),
+    };
+    radix_number(chars.as_str(), radix)
+}
+
+/// Round the integer once, with ties to even, like JavaScript's Number().
+fn radix_number(digits: &str, radix: u32) -> Option<f64> {
+    if digits.is_empty() {
+        return None;
+    }
+    let mut prefix = 0_u64;
+    let mut width = 0;
+    let mut sticky = false;
+    for digit in digits.chars() {
+        let digit = digit.to_digit(radix)?;
+        for shift in (0..radix.trailing_zeros()).rev() {
+            let bit = (digit >> shift) & 1;
+            if width == 0 && bit == 0 {
+                continue;
+            }
+            width += 1;
+            if width <= f64::MANTISSA_DIGITS + 1 {
+                prefix = (prefix << 1) | u64::from(bit);
+            } else {
+                sticky |= bit != 0;
+            }
+            if width > f64::MAX_EXP as u32 {
+                return None;
+            }
+        }
+    }
+    if width <= f64::MANTISSA_DIGITS {
+        return Some(prefix as f64);
+    }
+    let significand = prefix >> 1;
+    let round_up = prefix & 1 != 0 && (sticky || significand & 1 != 0);
+    let exponent = (width - f64::MANTISSA_DIGITS) as i32;
+    let number = (significand + u64::from(round_up)) as f64 * 2_f64.powi(exponent);
+    number.is_finite().then_some(number)
+}
+
+pub(super) fn ordered_rows<'a>(node: &'a Value, local: Option<&TableSort>) -> Vec<&'a Value> {
+    let rows = node.get("rows").map_or(&[] as &[Value], items);
+    let authored = TableSort::authored(node);
+    let order = local.or(authored.as_ref());
+    let columns = node.get("columns").map_or(&[] as &[Value], items);
+    let Some((at, order)) = order.and_then(|sort| Some((sort.column(columns)?, sort))) else {
+        return if node.get("order").and_then(Value::as_str) == Some("newest-first") {
+            rows.iter().rev().collect()
+        } else {
+            rows.iter().collect()
+        };
+    };
+    let cells = rows.iter().map(|row| table_cell(row, at));
+    let numeric = cells
+        .clone()
+        .map(trim_cell)
+        .filter(|cell| !cell.is_empty())
+        .all(|cell| sort_number(cell).is_some());
+    let mut keyed: Vec<_> = rows
+        .iter()
+        .zip(cells.map(|cell| {
+            let trimmed = trim_cell(cell);
+            if trimmed.is_empty() {
+                SortKey::Missing
+            } else if numeric {
+                sort_number(trimmed).map_or(SortKey::Missing, SortKey::Number)
+            } else {
+                SortKey::Text(cell)
+            }
+        }))
+        .collect();
+    keyed.sort_by(|(_, a), (_, b)| SortKey::compare(*a, *b, order.descending));
+    keyed.into_iter().map(|(row, _)| row).collect()
 }
 
 pub fn input_fields(nodes: &Value) -> Vec<&Value> {

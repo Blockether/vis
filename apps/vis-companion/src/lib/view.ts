@@ -121,6 +121,7 @@ export const VIEW_ACTIONS = [
   'connect',
   'draft',
   'interrupt',
+  'reorder',
   'select',
   'shortcut',
   'submit',
@@ -137,6 +138,9 @@ export interface ViewAnchor {
   start_line?: number;
   line: number;
 }
+
+export type ViewCopy = { each_id: string; key: string };
+export type ViewReorderAction = { action: 'reorder'; node_id: string; item_id: string; before_id: string | null; base_seq: number };
 
 export type ViewAction =
   | {
@@ -170,7 +174,8 @@ export type ViewAction =
   | { action: 'cancel' }
   /** A person opens an app whose owner is away: the host brings the owner back. */
   | { action: 'connect' }
-  | { action: 'activate'; node_id: string }
+  | { action: 'activate'; node_id: string; copy?: ViewCopy }
+  | ViewReorderAction
   | { action: 'select'; node_id: string; item_ids: string[] }
   /** A key that the app binds to an action of its owner. */
   | { action: 'shortcut'; key: string }

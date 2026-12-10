@@ -6,6 +6,7 @@ use serde_json::{Map, Value};
 pub mod limits {
     /// Nested operators in one expression.
     pub const DEPTH: usize = 16;
+    pub const STATE_BYTES: usize = 65_536;
     /// Operators in one expression.
     pub const OPS: usize = 256;
     /// Segments of one state path.
@@ -445,8 +446,8 @@ fn compare(cmp: Cmp, l: &Value, r: &Value) -> bool {
         _ => None,
     };
     match cmp {
-        Cmp::Eq => ord.map_or_else(|| l == r, std::cmp::Ordering::is_eq),
-        Cmp::Ne => !ord.map_or_else(|| l == r, std::cmp::Ordering::is_eq),
+        Cmp::Eq => ord.map_or_else(|| same(l, r), std::cmp::Ordering::is_eq),
+        Cmp::Ne => !ord.map_or_else(|| same(l, r), std::cmp::Ordering::is_eq),
         Cmp::Lt => ord.is_some_and(std::cmp::Ordering::is_lt),
         Cmp::Lte => ord.is_some_and(std::cmp::Ordering::is_le),
         Cmp::Gt => ord.is_some_and(std::cmp::Ordering::is_gt),
@@ -454,8 +455,22 @@ fn compare(cmp: Cmp, l: &Value, r: &Value) -> bool {
     }
 }
 
+/// Deep JSON equality where numbers compare by value, so `[1]` equals `[1.0]`.
+fn same(l: &Value, r: &Value) -> bool {
+    match (l, r) {
+        (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same(x, y))
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len() && a.iter().all(|(k, x)| b.get(k).is_some_and(|y| same(x, y)))
+        }
+        _ => l == r,
+    }
+}
+
 /// Compare strings by UTF-16 code units, as JavaScript does.
-fn utf16_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+pub(super) fn utf16_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     a.encode_utf16().cmp(b.encode_utf16())
 }
 
@@ -532,9 +547,12 @@ pub fn js_number(x: f64) -> String {
 pub enum Action {
     Set(Path, Expr),
     Toggle(Path),
+    /// Sort a slot by a key, or flip its direction when it already sorts by that key.
+    Sort(Path, String),
 }
 
-/// Check the `on` list of a node: each entry is `{"$set": [path, expr]}` or `{"$toggle": path}`.
+/// Check the `on` list of a node: `{"$set": [path, expr]}`, `{"$toggle": path}` or
+/// `{"$sort": [path, key]}`.
 pub fn compile_actions(value: &Value, scope: Scope, at: &str) -> Result<Vec<Action>, ExprError> {
     let Value::Array(items) = value else {
         return Err(fault("expr_shape", at, "on takes an array of actions"));
@@ -591,6 +609,23 @@ fn action(item: &Value, scope: Scope, here: &str) -> Result<Action, ExprError> {
             ))
         }
         "$toggle" => Ok(Action::Toggle(target(arg, here)?)),
+        "$sort" => {
+            let Some([path, Value::String(key)]) = arg
+                .as_array()
+                .map(Vec::as_slice)
+                .and_then(|a| <&[Value; 2]>::try_from(a).ok())
+            else {
+                return Err(fault("expr_shape", here, "$sort takes [path, key]"));
+            };
+            if key.is_empty() || key.chars().count() > 40 {
+                return Err(fault(
+                    "expr_shape",
+                    here,
+                    "a sort key has 1 to 40 characters",
+                ));
+            }
+            Ok(Action::Sort(target(path, here)?, key.clone()))
+        }
         _ => Err(fault("expr_op", here, format!("unknown action {op}"))),
     }
 }
@@ -599,45 +634,71 @@ impl Action {
     /// The path this action writes.
     pub fn target(&self) -> &Path {
         match self {
-            Self::Set(p, _) | Self::Toggle(p) => p,
+            Self::Set(p, _) | Self::Toggle(p) | Self::Sort(p, _) => p,
         }
     }
 
-    /// Apply this action to `state`. A write below a missing or non-object parent makes objects.
-    pub fn apply(&self, state: &mut Value, item: &Value, index: usize) {
-        let env = Env { state, item, index };
-        let value = match self {
-            Self::Set(_, e) => e.eval(&env),
+    /// The value this action writes, read against `env`.
+    fn value(&self, env: &Env<'_>) -> Value {
+        match self {
+            Self::Set(_, e) => e.eval(env),
             Self::Toggle(p) => Value::Bool(!truthy(p.read(env.state))),
-        };
-        write(state, &self.target().segments, value);
+            Self::Sort(p, key) => {
+                let slot = p.read(env.state);
+                let dir = if slot.get("by").and_then(Value::as_str) == Some(key)
+                    && slot.get("dir").and_then(Value::as_str) == Some("asc")
+                {
+                    "desc"
+                } else {
+                    "asc"
+                };
+                serde_json::json!({"by": key, "dir": dir})
+            }
+        }
     }
 }
 
-fn write(state: &mut Value, segments: &[String], value: Value) {
-    let Some((last, parents)) = segments.split_last() else {
-        return;
-    };
-    let mut at = state;
+/// Run a batch of actions in order on a copy of `state`. Each action reads the state the
+/// earlier ones left. `None` when an action writes below a value that is not a map, or the
+/// result is over [`limits::STATE_BYTES`] or deeper than [`limits::DEPTH`]: the batch then
+/// changes nothing.
+pub fn run(actions: &[Action], state: &Value, item: &Value, index: usize) -> Option<Value> {
+    let mut next = state.clone();
+    for action in actions {
+        let value = action.value(&Env {
+            state: &next,
+            item,
+            index,
+        });
+        write(&mut next, &action.target().segments, value)?;
+    }
+    let fits = depth(&next) <= limits::DEPTH
+        && serde_json::to_vec(&next).is_ok_and(|b| b.len() <= limits::STATE_BYTES);
+    fits.then_some(next)
+}
+
+/// Levels of maps and lists in a value; a scalar has depth 0.
+fn depth(v: &Value) -> usize {
+    match v {
+        Value::Array(a) => a.iter().map(depth).max().unwrap_or(0).saturating_add(1),
+        Value::Object(m) => m.values().map(depth).max().unwrap_or(0).saturating_add(1),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => 0,
+    }
+}
+
+/// Write `value` at `segments`. A missing key on the way becomes a map; any other value
+/// that is not a map refuses the write.
+fn write(state: &mut Value, segments: &[String], value: Value) -> Option<()> {
+    let (last, parents) = segments.split_last()?;
+    let mut at = state.as_object_mut()?;
     for seg in parents {
-        if !at.is_object() {
-            *at = Value::Object(Map::new());
-        }
-        at = match at {
-            Value::Object(m) => m.entry(seg.clone()).or_insert(Value::Null),
-            other @ (Value::Null
-            | Value::Bool(_)
-            | Value::Number(_)
-            | Value::String(_)
-            | Value::Array(_)) => other,
-        };
+        at = at
+            .entry(seg.clone())
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()?;
     }
-    if !at.is_object() {
-        *at = Value::Object(Map::new());
-    }
-    if let Some(m) = at.as_object_mut() {
-        m.insert(last.clone(), value);
-    }
+    at.insert(last.clone(), value);
+    Some(())
 }
 
 #[cfg(test)]

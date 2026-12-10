@@ -732,6 +732,15 @@ describe('what a table and a progress state', () => {
     ).toEqual(['b', 'c', 'a']);
   });
 
+  it('compares table text by UTF-16 units and keeps absent cells last in descending order', () => {
+    const rows = ['a', 'Z', '\uE000', '😀', ''].map((cell, index) => ({
+      id: `${index}`, cells: [cell], tone: 'idle' as const,
+    }));
+    const by = table.columns[0].id;
+    expect(orderedRows({ ...table, rows, order: { by } }).map((row) => row.id)).toEqual(['1', '0', '3', '2', '4']);
+    expect(orderedRows({ ...table, rows, order: { by, dir: 'desc' } }).map((row) => row.id)).toEqual(['2', '3', '0', '1', '4']);
+  });
+
   it('is indeterminate until a fraction is knowable', () => {
     expect(liveFraction({ id: 'p', type: 'progress' })).toBeNull();
     expect(liveFraction({ id: 'p', type: 'progress', done: 2, total: 0 })).toBeNull();

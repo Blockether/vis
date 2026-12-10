@@ -3,7 +3,13 @@ export type StatePath = readonly string[];
 export type ExprEnv = { state: State; item?: unknown; index?: number };
 type Eval = (env: ExprEnv) => unknown;
 export type Expr = { eval: Eval; reads: readonly StatePath[]; usesItem: boolean };
-export type LocalAction = { path: StatePath; value?: Expr };
+export type LocalAction = { path: StatePath; value?: Expr; sortKey?: string };
+export type SortSlot = { by: string; dir: 'asc' | 'desc' };
+
+export function flipSort(slot: unknown, key: string): SortSlot {
+  const current = jsonObject(slot);
+  return { by: key, dir: current?.by === key && current.dir === 'asc' ? 'desc' : 'asc' };
+}
 
 export class ExprError extends Error {
   readonly rule: string;
@@ -49,16 +55,37 @@ export function readPath(root: unknown, path: StatePath): unknown {
   return value ?? null;
 }
 
-export function writePath(state: State, path: StatePath, value: unknown): State {
-  const write = (current: unknown, index: number): State => {
-    const object = jsonObject(current);
+function writePath(state: State, path: StatePath, value: unknown): State | undefined {
+  const write = (object: State, index: number): State | undefined => {
     const key = path[index];
-    const hasKey = object !== undefined && Object.hasOwn(object, key);
+    const hasKey = Object.hasOwn(object, key);
     const before = hasKey ? object[key] : undefined;
-    const after = index + 1 === path.length ? value : write(before, index + 1);
+    let after = value;
+    if (index + 1 < path.length) {
+      const child = hasKey ? jsonObject(before) : {};
+      if (!child) return undefined;
+      after = write(child, index + 1);
+      if (after === undefined) return undefined;
+    }
     return hasKey && before === after ? object : { ...object, [key]: after };
   };
-  return path.length ? write(state, 0) : state;
+  return path.length ? write(state, 0) : undefined;
+}
+
+const encoder = new TextEncoder();
+function fitsState(value: unknown, depth = 0): boolean {
+  if (Array.isArray(value)) return depth < 16 && value.every((child) => fitsState(child, depth + 1));
+  const object = jsonObject(value);
+  return !object || (depth < 16 && Object.values(object).every((child) => fitsState(child, depth + 1)));
+}
+
+function boundedState(before: State, after: State): State {
+  return before === after || (fitsState(after) && encoder.encode(JSON.stringify(after)).length <= 64 * 1024)
+    ? after : before;
+}
+
+export function setStatePath(state: State, path: StatePath, value: unknown): State {
+  return boundedState(state, writePath(state, path, value) ?? state);
 }
 
 export function truthy(value: unknown): boolean {
@@ -83,6 +110,13 @@ export function jsonEqual(left: unknown, right: unknown): boolean {
 
 function order<T extends number | string>(a: T, b: T): number {
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** Missing keys go last in both directions. */
+export function compareSortKeys(a: string | number | null, b: string | number | null, descending: boolean): number {
+  if (a === null) return b === null ? 0 : 1;
+  if (b === null) return -1;
+  return descending ? order(b, a) : order(a, b);
 }
 
 function compare(op: string, a: unknown, b: unknown): boolean {
@@ -192,8 +226,13 @@ export function compileActions(value: unknown, hasItem = false, at = ''): LocalA
       return path;
     };
     if (op === '$toggle') return { path: target(arg) };
-    if (op !== '$set') throw new ExprError('expr_op', here);
+    if (op !== '$set' && op !== '$sort') throw new ExprError('expr_op', here);
     if (!Array.isArray(arg) || arg.length !== 2) throw new ExprError('expr_shape', here);
+    if (op === '$sort') {
+      const key: unknown = arg[1];
+      if (typeof key !== 'string' || !key || [...key].length > 40) throw new ExprError('expr_shape', here);
+      return { path: target(arg[0]), sortKey: key };
+    }
     return { path: target(arg[0]), value: compileExpr(arg[1], hasItem, `${here}/$set/1`) };
   });
 }
@@ -201,8 +240,12 @@ export function compileActions(value: unknown, hasItem = false, at = ''): LocalA
 export function applyActions(actions: readonly LocalAction[], env: ExprEnv): State {
   let state = env.state;
   for (const action of actions) {
-    const value = action.value ? action.value.eval({ ...env, state }) : !truthy(readPath(state, action.path));
-    state = writePath(state, action.path, value);
+    const current = readPath(state, action.path);
+    const value = action.value ? action.value.eval({ ...env, state })
+      : action.sortKey ? flipSort(current, action.sortKey) : !truthy(current);
+    const next = writePath(state, action.path, value);
+    if (!next) return env.state;
+    state = next;
   }
-  return state;
+  return boundedState(env.state, state);
 }
