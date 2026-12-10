@@ -1,6 +1,10 @@
 //! Confined child and platform-specific ownership of descendants.
 
 use super::abi::{Jail, LaunchPolicy, Started};
+use crate::native::{
+    CommandPaths, LaunchPurpose, LaunchStdio, Package, PackageEnvironment, PackageOperation,
+    StopScope, WorkerProcess,
+};
 use std::{
     fmt,
     fs::File,
@@ -14,10 +18,6 @@ use std::{
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
-};
-use crate::native::{
-    CommandPaths, LaunchPurpose, LaunchStdio, Package, PackageEnvironment, PackageOperation,
-    StopScope, WorkerProcess,
 };
 use vis_policy::{Profile, Rule};
 #[cfg(target_os = "macos")]
@@ -601,9 +601,41 @@ impl Child {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn inside_launch(mut pid: u32, root: u32) -> bool {
+    // Bubblewrap keeps its monitor and PID namespace init above the worker.
+    // Read the kernel's parent chain, not argv or a PID sent by the peer.
+    for _ in 0..8 {
+        let parent = std::fs::read_to_string(format!("/proc/{pid}/status"))
+            .ok()
+            .and_then(|status| {
+                status
+                    .lines()
+                    .find_map(|line| line.strip_prefix("PPid:")?.trim().parse::<u32>().ok())
+            });
+        match parent {
+            Some(p) if p == root => return true,
+            Some(p) if p > 1 && p != pid => pid = p,
+            _ => return false,
+        }
+    }
+    false
+}
+
 impl WorkerProcess for Child {
     fn id(&self) -> u32 {
         self.pid as u32
+    }
+
+    #[cfg(target_os = "linux")]
+    fn is_peer_pid(&self, pid: u32) -> bool {
+        // Unconfined launches use a private process group, not Bubblewrap.
+        self.status.is_none()
+            && if self.group {
+                pid == self.id()
+            } else {
+                inside_launch(pid, self.id())
+            }
     }
 
     fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {

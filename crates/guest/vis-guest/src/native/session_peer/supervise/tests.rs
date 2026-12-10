@@ -346,8 +346,8 @@ fn limit_send_buffer(socket: &UnixStream) {
     );
 }
 
-#[cfg(target_os = "macos")]
-mod macos;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod jailed;
 
 #[test]
 fn late_reply_cannot_reach_another_generation_with_same_call_ids() {

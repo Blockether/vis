@@ -7,7 +7,10 @@ pub(crate) use uds_windows::{UnixListener, UnixStream};
 
 /// The private listener alone does not distinguish same-UID local processes.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-pub(crate) fn require_pid(stream: &UnixStream, expected: u32) -> std::io::Result<()> {
+pub(crate) fn require_peer(
+    stream: &UnixStream,
+    matches: impl FnOnce(u32) -> bool,
+) -> std::io::Result<()> {
     use std::{io, os::fd::AsRawFd};
     #[cfg(target_os = "macos")]
     let (level, option, mut value) = (libc::SOL_LOCAL, libc::LOCAL_PEERPID, libc::pid_t::default());
@@ -37,13 +40,13 @@ pub(crate) fn require_pid(stream: &UnixStream, expected: u32) -> std::io::Result
     }
     #[cfg(target_os = "linux")]
     let value = value.pid;
-    check_pid(u32::try_from(value).unwrap_or_default(), expected)
+    check_pid(u32::try_from(value).unwrap_or_default(), matches)
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-fn check_pid(actual: u32, expected: u32) -> std::io::Result<()> {
+fn check_pid(actual: u32, matches: impl FnOnce(u32) -> bool) -> std::io::Result<()> {
     use std::io;
-    if actual != 0 && actual == expected {
+    if actual != 0 && matches(actual) {
         Ok(())
     } else {
         Err(io::Error::new(
@@ -54,7 +57,10 @@ fn check_pid(actual: u32, expected: u32) -> std::io::Result<()> {
 }
 
 #[cfg(windows)]
-pub(crate) fn require_pid(stream: &UnixStream, expected: u32) -> std::io::Result<()> {
+pub(crate) fn require_peer(
+    stream: &UnixStream,
+    matches: impl FnOnce(u32) -> bool,
+) -> std::io::Result<()> {
     use std::{io, os::windows::io::AsRawSocket, ptr};
     use windows_sys::Win32::Networking::WinSock::{
         SIO_AF_UNIX_GETPEERPID, SOCKET_ERROR, WSAGetLastError, WSAIoctl,
@@ -86,7 +92,7 @@ pub(crate) fn require_pid(stream: &UnixStream, expected: u32) -> std::io::Result
             "Winsock did not return a runtime peer PID",
         ));
     }
-    check_pid(actual, expected)
+    check_pid(actual, matches)
 }
 
 #[cfg(all(test, any(target_os = "macos", target_os = "linux", windows)))]
@@ -96,9 +102,9 @@ mod tests {
     #[test]
     fn authenticates_the_connected_process() {
         let (host, _peer) = UnixStream::pair().unwrap();
-        require_pid(&host, std::process::id()).unwrap();
+        require_peer(&host, |pid| pid == std::process::id()).unwrap();
         assert_eq!(
-            require_pid(&host, 0).unwrap_err().kind(),
+            require_peer(&host, |pid| pid == 0).unwrap_err().kind(),
             std::io::ErrorKind::PermissionDenied
         );
     }

@@ -67,6 +67,14 @@ impl Process {
         self.child.as_ref().map(|child| child.id())
     }
 
+    pub(crate) fn authenticate_peer(&self, stream: &UnixStream) -> io::Result<()> {
+        super::net::require_peer(stream, |pid| {
+            self.child
+                .as_ref()
+                .is_some_and(|child| child.is_peer_pid(pid))
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn id(&self) -> Option<u32> {
         self.child.as_ref().map(|child| child.id())

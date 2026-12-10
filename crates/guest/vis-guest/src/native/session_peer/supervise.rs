@@ -7,7 +7,7 @@ use super::{
 };
 use crate::native::{
     LaunchPurpose, LaunchStdio, Launcher, StopScope,
-    net::{UnixListener, UnixStream, require_pid},
+    net::{UnixListener, UnixStream},
     process::{PrivateDir, Process},
 };
 use serde::Deserialize;
@@ -488,10 +488,7 @@ impl Session {
         let stream = process
             .accept(&listener, deadline)
             .map_err(|e| SessionError::Lost(e.to_string()))?;
-        let pid = process
-            .pid()
-            .ok_or_else(|| SessionError::Lost("no worker pid".into()))?;
-        require_pid(&stream, pid)?;
+        process.authenticate_peer(&stream)?;
         let endpoint = Endpoint {
             listener,
             _socket: socket,

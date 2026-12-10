@@ -1,9 +1,11 @@
 use super::*;
 use crate::jail::Jail;
+#[cfg(target_os = "linux")]
+use vis_policy::Rule;
 use vis_policy::{Profile, WorkerPaths};
 
 #[test]
-#[ignore = "needs the pinned macOS jail release resources"]
+#[ignore = "needs the pinned jail release and, on Linux, permission to make namespaces"]
 fn direct_jail_denies_outside_access_streams_state_and_reaps_tree() {
     let resources = PathBuf::from(
         std::env::var_os("VIS_JAIL_TEST_RESOURCES").expect("pinned jail release resources"),
@@ -15,9 +17,17 @@ fn direct_jail_denies_outside_access_streams_state_and_reaps_tree() {
     fs::create_dir(&allowed).unwrap();
     fs::create_dir(&outside).unwrap();
     let jail = Jail::load(&resources, &root).unwrap();
+    #[cfg(target_os = "linux")]
+    let profile = Profile {
+        // Linux shares /tmp by default. Keep the fixture's outside path read-only.
+        deny_write: vec![Rule::literal(outside.clone()).unwrap()],
+        ..Profile::default()
+    };
+    #[cfg(target_os = "macos")]
+    let profile = Profile::default();
     let launcher = crate::jail::Launcher::new(
         jail,
-        |purpose: &LaunchPurpose| {
+        move |purpose: &LaunchPurpose| {
             let LaunchPurpose::Worker {
                 control_socket,
                 run_dir,
@@ -30,7 +40,8 @@ fn direct_jail_denies_outside_access_streams_state_and_reaps_tree() {
                 control_socket: control_socket.clone(),
                 boot_read_paths: vec![],
             };
-            Profile::default()
+            profile
+                .clone()
                 .for_worker(&manifest, &manifest, None)
                 .map_err(io::Error::other)
         },

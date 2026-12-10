@@ -51,6 +51,10 @@ pub trait Launcher: Send + Sync + 'static {
 /// Methods other than `wait` must not wait for the process to exit.
 pub trait WorkerProcess: Send + fmt::Debug {
     fn id(&self) -> u32;
+    /// Match the process identity supplied by the kernel for the control socket.
+    fn is_peer_pid(&self, pid: u32) -> bool {
+        pid == self.id()
+    }
     fn try_wait(&mut self) -> io::Result<Option<ExitStatus>>;
     /// Save stable process handles before the gateway closes the peer.
     fn capture_descendants(&mut self, scope: StopScope) -> io::Result<()>;
