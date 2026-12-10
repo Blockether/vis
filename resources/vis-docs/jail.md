@@ -93,8 +93,11 @@ are writable except rustup and skipped in default searches.
 | Linux | `XDG_CACHE_HOME` or `~/.cache` |
 | Windows | `%LOCALAPPDATA%` |
 
-Block cache access with `jail.filesystem.deny_read` or `jail.filesystem.deny_write`. Turn off all
-automatic grants with `jail.filesystem.tool_caches: false`. Declared roots keep their access.
+The jail always grants `~/.cache`, or `XDG_CACHE_HOME`, read-write. Vis makes it when it is
+missing, also with `tool_caches: false`.
+
+Block cache access with `jail.filesystem.deny_read` or `jail.filesystem.deny_write`. Turn off the
+other automatic grants with `jail.filesystem.tool_caches: false`. Declared roots keep their access.
 
 ### Runtime grants
 

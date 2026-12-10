@@ -488,16 +488,12 @@ mod mac {
             None,
         );
         let namespace = scope.namespace.clone();
-        let (cwd, run) = (root_dir.clone(), scratch.clone());
+        let (cwd, run, home) = (root_dir.clone(), scratch.clone(), temp.0.clone());
         let factory = Box::new(move |host| {
-            Box::new(PackageRuntime::new(
-                package,
-                cwd,
-                run,
-                Arc::new(launcher),
-                host,
-                namespace,
-            )) as _
+            Box::new(
+                PackageRuntime::new(package, cwd, run, Arc::new(launcher), host, namespace)
+                    .with_home(home),
+            ) as _
         });
         let activities = Rc::new(RefCell::new(Vec::new()));
         let output = Rc::clone(&activities);
@@ -669,7 +665,11 @@ mod mac {
             &started.tools,
             &[r#"sh = await bash('printf shell-wire', wait=3)
 print(sh.out)
-assert 'session_bash' not in globals() and 'session_shell' not in globals()"#],
+assert 'session_bash' not in globals() and 'session_shell' not in globals()
+import os, pathlib
+home = (await bash('printf %s "$HOME"', wait=3)).out
+assert str(pathlib.Path.home()) == home, (str(pathlib.Path.home()), home)
+assert os.environ['TMPDIR'] != home"#],
         );
         let records = script.records.borrow();
         let result = records

@@ -365,6 +365,7 @@ pub(crate) fn policy(raw: &Value, root: &Path, home: &Path, state: &Path) -> io:
             policy.read_write.push(declared.path);
         }
     }
+    grant_user_cache(&mut policy, home, &state, &|name| env::var_os(name));
     if filesystem["tool_caches"] != false {
         grant_tool_caches(&mut policy, home, &state, &|name| env::var_os(name));
     }
@@ -491,8 +492,9 @@ pub(crate) fn root_name(declared: &Declared, runtime: &str) -> Option<String> {
 
 /// The built-in cache roots that `policy` grants, for the session access view.
 pub(crate) fn builtin_roots(policy: &Policy, home: &Path) -> Vec<Value> {
-    tool_caches::candidates(home, tool_caches::Os::HOST, &|name| env::var_os(name))
-        .into_iter()
+    let env = |name: &str| env::var_os(name);
+    std::iter::once(tool_caches::user_cache(home, &env))
+        .chain(tool_caches::candidates(home, tool_caches::Os::HOST, &env))
         .filter_map(|cache| {
             let path = real_or_missing(&cache.path).ok()?;
             let mode = if policy.read_write.contains(&path) {
@@ -519,32 +521,66 @@ fn grant_tool_caches(
         return;
     };
     for cache in tool_caches::candidates(&home, tool_caches::Os::HOST, env) {
-        let Ok(path) = real_or_missing(&cache.path) else {
-            continue;
-        };
-        let declared = policy
-            .read_write
-            .iter()
-            .chain(&policy.read_only)
-            .any(|root| path.starts_with(root));
-        let denied = policy
-            .deny_read
-            .iter()
-            .chain(&policy.deny_write)
-            .any(|rule| rule.covers(&path));
-        if declared
-            || denied
-            || !path.is_dir()
-            || !vis_policy::extension_grant_permitted(&path, &home, state)
-        {
-            continue;
-        }
-        policy.no_search.push(path.clone());
-        if cache.read_only {
-            policy.read_only.push(path);
-        } else {
-            policy.read_write.push(path);
-        }
+        grant_cache(policy, &home, state, &cache);
+    }
+}
+
+/// Grant the user cache folder, made when missing, even with `tool_caches` off.
+/// Tools that follow XDG write there. A deny rule or a declared root still wins.
+fn grant_user_cache(
+    policy: &mut Policy,
+    home: &Path,
+    state: &Path,
+    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) {
+    let Ok(home) = real_or_missing(home) else {
+        return;
+    };
+    let cache = tool_caches::user_cache(&home, env);
+    if home.is_dir()
+        && let Err(error) = fs::create_dir_all(&cache.path)
+    {
+        cache_not_made(&cache.path, &error);
+    }
+    grant_cache(policy, &home, state, &cache);
+}
+
+/// Tell the gateway log that the user cache folder could not be made.
+#[expect(clippy::print_stderr, reason = "the gateway log is standard error")]
+fn cache_not_made(path: &Path, error: &io::Error) {
+    eprintln!(
+        "Cannot make the user cache folder {}: {error}",
+        path.display()
+    );
+}
+
+/// Grant one cache folder that exists and that no root or deny rule covers.
+fn grant_cache(policy: &mut Policy, home: &Path, state: &Path, cache: &tool_caches::Cache) {
+    let Ok(path) = real_or_missing(&cache.path) else {
+        return;
+    };
+    let declared = policy
+        .read_write
+        .iter()
+        .chain(&policy.read_only)
+        .any(|root| path.starts_with(root));
+    let denied = policy
+        .deny_read
+        .iter()
+        .chain(&policy.deny_write)
+        .any(|rule| rule.covers(&path));
+    if declared
+        || denied
+        || !path.is_dir()
+        || !vis_policy::extension_grant_permitted(&path, home, state)
+    {
+        return;
+    }
+    policy.no_search.push(path.clone());
+    if cache.read_only {
+        policy.read_only.push(path);
+    } else {
+        policy.read_write.push(path);
     }
 }
 
@@ -670,6 +706,30 @@ mod tests {
         assert!(
             !declared.read_write.contains(&home.join(".npm")),
             "the declared access wins"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_user_cache_is_made_and_granted_even_with_tool_caches_off() {
+        let dir = temp_home("user-cache");
+        let (home, state, work) = (dir.join("home"), dir.join("state"), dir.join("work"));
+        let raw = serde_json::json!({"jail":{"enabled":true,"filesystem":{"tool_caches":false}}});
+        let p = policy(&raw, &work, &home, &state).unwrap();
+        assert!(home.join(".cache").is_dir(), "made when missing");
+        assert!(p.read_write.contains(&home.join(".cache")));
+        assert!(p.no_search.contains(&home.join(".cache")));
+        let mut p = Policy::default();
+        let xdg = dir.join("xdg");
+        let env = |name: &str| (name == "XDG_CACHE_HOME").then(|| xdg.clone().into_os_string());
+        grant_user_cache(&mut p, &home, &state, &env);
+        assert!(p.read_write.contains(&xdg), "XDG_CACHE_HOME moves it");
+        let raw =
+            serde_json::json!({"jail":{"enabled":true,"filesystem":{"deny_write":["~/.cache"]}}});
+        let denied = policy(&raw, &work, &home, &state).unwrap();
+        assert!(
+            !denied.read_write.contains(&home.join(".cache")),
+            "a deny rule wins"
         );
         fs::remove_dir_all(dir).unwrap();
     }

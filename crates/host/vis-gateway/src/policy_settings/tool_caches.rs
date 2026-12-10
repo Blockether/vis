@@ -114,6 +114,19 @@ impl Base<'_> {
     }
 }
 
+/// The user cache folder, `XDG_CACHE_HOME` or `~/.cache`. The jail always grants it.
+pub(crate) fn user_cache(home: &Path, env: &dyn Fn(&str) -> Option<OsString>) -> Cache {
+    let path = env("XDG_CACHE_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| home.join(".cache"));
+    Cache {
+        path,
+        read_only: false,
+    }
+}
+
 /// The candidate roots for `home`. `env` reads the gateway environment.
 pub(crate) fn candidates(
     home: &Path,

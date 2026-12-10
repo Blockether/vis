@@ -71,6 +71,7 @@ pub struct PackageRuntime {
     host: Arc<dyn HostCalls>,
     namespace: Namespace,
     logs: Option<PathBuf>,
+    home: Option<PathBuf>,
 }
 
 impl fmt::Debug for PackageRuntime {
@@ -98,7 +99,16 @@ impl PackageRuntime {
             host,
             namespace,
             logs: None,
+            home: None,
         }
+    }
+
+    /// Give a session worker the user's home as `HOME`, as its shells have.
+    /// `VIS_HOME` and `TMPDIR` stay in scratch.
+    #[must_use]
+    pub fn with_home(mut self, home: PathBuf) -> Self {
+        self.home = Some(home);
+        self
     }
 
     /// Keep worker output and hang evidence in `dir`, a new directory for this worker.
@@ -131,9 +141,12 @@ impl PackageRuntime {
             .map_err(io_fault)?;
         command
             .current_dir(self.root)
-            .env("HOME", &self.scratch)
             .env("VIS_HOME", &self.scratch)
             .env("TMPDIR", &self.scratch);
+        match self.home.as_ref().filter(|_| role == Role::Session) {
+            Some(home) => command.env("HOME", home),
+            None => command.env("HOME", &self.scratch),
+        };
         let purpose = LaunchPurpose::Worker {
             control_socket: control.path().canonicalize().map_err(io_fault)?.join("ctl"),
             run_dir: self.scratch,

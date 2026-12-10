@@ -1798,10 +1798,11 @@ impl LazyWorker {
         ));
         let namespace = scope.namespace.clone();
         let descriptor = package.descriptor().clone();
-        let (cwd, run) = (scope.root.clone(), scratch.clone());
+        let (cwd, run, user) = (scope.root.clone(), scratch.clone(), scope.home.clone());
         let logs = worker_log_dir(&self.home);
         let factory: RuntimeFactory = Box::new(move |host| {
-            let runtime = PackageRuntime::new(package, cwd, run, launcher, host, namespace);
+            let runtime =
+                PackageRuntime::new(package, cwd, run, launcher, host, namespace).with_home(user);
             Box::new(match logs {
                 Some(logs) => runtime.with_logs(logs),
                 None => runtime,
