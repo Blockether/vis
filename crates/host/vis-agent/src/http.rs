@@ -65,6 +65,10 @@ impl Http {
         if !url.starts_with("https://") {
             return Err(io::Error::other(format!("Only HTTPS is allowed: {url}")));
         }
+        self.send_request(url, url, false).await
+    }
+
+    async fn send_request(&self, url: &str, label: &str, redact: bool) -> io::Result<HttpResponse> {
         let request = HttpRequest {
             method: Method::Get,
             url: url.to_owned(),
@@ -73,8 +77,16 @@ impl Http {
         };
         tokio::time::timeout(CONNECT, self.client.send(request))
             .await
-            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, format!("{url} did not answer")))?
-            .map_err(|error| transport(error, url))
+            .map_err(|_| {
+                io::Error::new(io::ErrorKind::TimedOut, format!("{label} did not answer"))
+            })?
+            .map_err(|error| {
+                if redact {
+                    io::Error::other(format!("could not reach {label}"))
+                } else {
+                    transport(error, label)
+                }
+            })
     }
 
     async fn chunk(response: &mut HttpResponse, url: &str) -> io::Result<Option<Vec<u8>>> {
@@ -87,6 +99,58 @@ impl Http {
             Ok(None) => Ok(None),
             Ok(Some(Ok(data))) => Ok(Some(data)),
             Ok(Some(Err(error))) => Err(transport(error, url)),
+        }
+    }
+
+    /// Read a runtime asset without disclosing query strings or following unsafe redirects.
+    pub(crate) fn runtime_asset(
+        &self,
+        url: url::Url,
+        allow_http: bool,
+        out: &mut impl Write,
+    ) -> io::Result<url::Url> {
+        self.runtime
+            .block_on(self.follow_asset(url, allow_http, out))
+    }
+
+    async fn follow_asset(
+        &self,
+        mut url: url::Url,
+        allow_http: bool,
+        out: &mut impl Write,
+    ) -> io::Result<url::Url> {
+        for _ in 0..REDIRECTS {
+            check_runtime_url(&url, allow_http)?;
+            let mut label = url.clone();
+            label.set_query(None);
+            let mut response = self
+                .send_request(url.as_str(), label.as_str(), true)
+                .await?;
+            if response.status == 200 {
+                return Self::copy_asset(&mut response, label.as_str(), out)
+                    .await
+                    .map(|()| url);
+            }
+            response.abort.abort();
+            url = asset_redirect(&url, &label, &response)?;
+        }
+        Err(io::Error::other("Too many runtime source redirects."))
+    }
+
+    async fn copy_asset(
+        response: &mut HttpResponse,
+        label: &str,
+        out: &mut impl Write,
+    ) -> io::Result<()> {
+        loop {
+            let part = Self::chunk(response, label)
+                .await
+                .map_err(|_| io::Error::other(format!("transfer failed from {label}")))?;
+            let Some(part) = part else { return Ok(()) };
+            if let Err(error) = out.write_all(&part) {
+                response.abort.abort();
+                return Err(error);
+            }
         }
     }
 
@@ -182,6 +246,67 @@ impl Http {
             404 => Ok(Step::Done(false)),
             status => Err(status_error(url, status)),
         }
+    }
+}
+
+fn asset_redirect(
+    from: &url::Url,
+    label: &url::Url,
+    response: &HttpResponse,
+) -> io::Result<url::Url> {
+    if !matches!(response.status, 301 | 302 | 303 | 307 | 308) {
+        return Err(io::Error::other(format!(
+            "{label} answered HTTP {}",
+            response.status
+        )));
+    }
+    let next = header(&response.headers, "location")
+        .and_then(|location| from.join(location).ok())
+        .or_else(|| s3_region(from, response))
+        .ok_or_else(|| io::Error::other(format!("Invalid redirect from {label}")))?;
+    if from.scheme() == "https" && next.scheme() != "https" {
+        return Err(io::Error::other(format!("Unsafe redirect from {label}")));
+    }
+    Ok(next)
+}
+
+fn s3_region(from: &url::Url, response: &HttpResponse) -> Option<url::Url> {
+    if from.host_str()? != "s3.amazonaws.com" || from.query().is_some() {
+        return None;
+    }
+    let region = header(&response.headers, "x-amz-bucket-region")?;
+    if !(3..=40).contains(&region.len())
+        || !region
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return None;
+    }
+    let mut next = from.clone();
+    next.set_host(Some(&format!("s3.{region}.amazonaws.com")))
+        .ok()?;
+    Some(next)
+}
+
+pub(crate) fn check_runtime_url(url: &url::Url, allow_http: bool) -> io::Result<()> {
+    if url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(io::Error::other(
+            "Runtime source URLs cannot have credentials or fragments.",
+        ));
+    }
+    match url.scheme() {
+        "https" => Ok(()),
+        "http" if allow_http => Ok(()),
+        "http" => Err(io::Error::other(
+            "HTTP runtime sources require --allow-http.",
+        )),
+        _ => Err(io::Error::other(
+            "A remote runtime source must use HTTPS or opted-in HTTP.",
+        )),
     }
 }
 

@@ -4,7 +4,41 @@ A Vis runtime runs session code or extension tools in a separate process. The ga
 worker from `vis-runtime.json`. Use any language that speaks `vis-runtime/1` over the control
 socket.
 
-## Install and test a runtime package
+## Install a runtime package
+
+Install a runtime from a manifest or archive:
+
+```sh
+vis-agent runtime install https://example.com/vis-runtime-release.json
+vis-agent runtime list --json
+```
+
+A source can be an HTTPS URL, a local path, a `file://` URL, a public `s3://bucket/key` object,
+`github:owner/repo[@tag]`, or `gitlab:group/project[@tag]`. The forge forms use the
+`vis-runtime-release.json` asset of the named or latest release. For private S3 objects, use a
+presigned HTTPS URL. Each private archive needs its own signed URL. Vis does not save URL queries;
+pass a fresh link to `vis-agent runtime update ID LINK` if the original link had a query. Plain HTTP
+needs `--allow-http`; a manifest fetched over HTTP does not authenticate its publisher.
+
+The manifest names the runtime ID and version, an inclusive runtime protocol range, and one archive
+per target. Each archive has a URL, a `tar.gz` or `zip` format, a SHA-256, and the compressed size in
+bytes. Relative archive links resolve from the manifest's final URL or local directory. Vis checks
+the target and protocol before fetching the archive, and checks its size and digest before unpacking.
+The manifest limit is 256 KiB; the compressed archive limit is 2 GiB. See the
+[manifest schema](https://github.com/Blockether/vis/blob/main/contract/schema/runtime-release.json).
+Put `vis-runtime.json` at the archive root. Use portable ASCII paths without links.
+
+Vis shows the source, runtime, release, target, archive digest and tree digest before installation.
+Approve only code you trust. A bare archive always needs `--sha256 DIGEST`. In a script pass both
+`--trust` and `--sha256 DIGEST`, even with a manifest. `--trust` does not approve CLI grants.
+
+Stop the gateway and runtime commands before changing installed versions. Restart the gateway to
+pick up changes. `vis-agent runtime update ID [LINK]` uses the saved source or a new link; the new
+release must have the same ID and a newer semantic version. Existing sessions keep their exact
+package. `vis-agent runtime remove ID VERSION` asks before removing a managed version, and refuses
+bundle-owned versions and versions retained by saved sessions. It does not choose a fallback.
+
+## Test a runtime you are writing
 
 Install only worker code you trust. Use a working [process jail](jail.md) on macOS or Linux. Build
 for the gateway's OS and CPU.

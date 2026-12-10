@@ -45,7 +45,7 @@ fn try_exclusive(path: &Path) -> io::Result<Option<File>> {
     }
 }
 
-fn entries(dir: &Path) -> io::Result<Option<ReadDir>> {
+pub(super) fn entries(dir: &Path) -> io::Result<Option<ReadDir>> {
     match fs::symlink_metadata(dir) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Ok(meta) if meta.is_dir() && dir.canonicalize()? == dir => fs::read_dir(dir).map(Some),
@@ -76,6 +76,73 @@ fn candidates(dir: &Path) -> io::Result<Vec<fs::DirEntry>> {
         }
     }
     Ok(candidates)
+}
+
+pub(super) fn exclusive(home: &Path) -> io::Result<File> {
+    let lock = try_exclusive(&home.join(".runtime-store.lock"))?.ok_or_else(|| {
+        io::Error::other(
+            "Stop the gateway and runtime commands before changing installed runtimes.",
+        )
+    })?;
+    if other_gateway(home)? {
+        return Err(io::Error::other(
+            "Stop the gateway before changing installed runtimes.",
+        ));
+    }
+    Ok(lock)
+}
+
+pub(super) fn bundle_owns(
+    home: &Path,
+    bundle: Option<&Path>,
+    id: &str,
+    version: &str,
+) -> io::Result<bool> {
+    let has_release = |root: &Path| {
+        root.join("runtimes")
+            .join(id)
+            .join(version)
+            .join("vis-runtime.json")
+            .is_file()
+    };
+    if bundle.is_some_and(has_release) {
+        return Ok(true);
+    }
+    for bundle in entries(&home.join("install/bundles"))?
+        .into_iter()
+        .flatten()
+    {
+        if has_release(&bundle?.path()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub(super) fn retained(home: &Path, id: &str, version: &str) -> io::Result<bool> {
+    let key = vis_codec::etag::sha256_hex(format!("{id}/{version}").as_bytes());
+    let pin = home.join("runtimes").join(format!(".release-{key}.pin"));
+    match fs::symlink_metadata(pin) {
+        Ok(_) => return Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error),
+    }
+    let for_version = |pin: &str| pin.split_once('/').is_some_and(|(v, _)| v == version);
+    Ok(receipts(home, id)?
+        .iter()
+        .any(|(pin, row)| for_version(pin) || for_version(&row.target)))
+}
+
+pub(super) fn tombstone(path: &Path) -> io::Result<Option<PathBuf>> {
+    let id = crate::server::NativeRandom
+        .uuid()
+        .ok_or_else(|| io::Error::other("Cannot make a runtime removal name."))?;
+    let trash = path.with_file_name(format!("{PRUNED}{id}"));
+    match fs::rename(path, &trash) {
+        Ok(()) => Ok(Some(trash)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 fn other_gateway(home: &Path) -> io::Result<bool> {
@@ -135,6 +202,7 @@ fn bundled(bundle: &Path) -> io::Result<Vec<Package>> {
 }
 
 pub(super) fn selected_packages(home: &Path, bundle: Option<&Path>) -> io::Result<Vec<Package>> {
+    let store = home.join("runtimes");
     let mut installed = discover_installed_where(home, wire_available)?;
     let Some(target) = Target::host() else {
         return Ok(installed);
@@ -150,6 +218,9 @@ pub(super) fn selected_packages(home: &Path, bundle: Option<&Path>) -> io::Resul
         });
         for p in packages {
             let d = p.descriptor();
+            if super::managed::overrides(&store, &d.id) {
+                continue;
+            }
             let Ok(selected) = Package::resolve_at(home, &d.id, &d.version, target) else {
                 continue;
             };
@@ -241,6 +312,9 @@ fn stage_and_prune(
         let _ = entries(&store)?;
         let _ = entries(&store.join(&d.id))?;
         stage_bundled(bundle, home, &d.id)?;
+        if super::managed::overrides(&store, &d.id) {
+            continue;
+        }
         let selected =
             Package::resolve_at(home, &d.id, &d.version, target)?.with_sha256(digest::sha256);
         let mut cleanup = Cleanup::new(home, &selected)?;
@@ -601,6 +675,47 @@ mod tests {
         fs::remove_dir_all(newest.root()).unwrap();
         let selected = selected_packages(&home.0, Some(&bundle)).unwrap();
         assert_eq!(selected[0].descriptor().version, "1.10.0");
+    }
+
+    #[test]
+    fn managed_pending_release_is_not_selected_and_lock_refuses_publication() {
+        use super::super::managed::{self, Receipt};
+        let home = Home::new();
+        let bundle = home.select("chosen", "");
+        let bundled = write_package(&bundle, "1.0.0", 1, &[]);
+        write_package(&home.0, "1.0.0", 1, &[]);
+        let staged_home = Home::new();
+        let package = write_package(&staged_home.0, "2.0.0", 1, &[]);
+        let tree_sha256 = managed::tree_sha256(&package).unwrap();
+        let approval = Receipt {
+            source: "https://example.test/manifest".to_owned(),
+            source_redacted: false,
+            release: None,
+            target: Target::host().unwrap().tag().to_owned(),
+            size: 1,
+            archive_sha256: "0".repeat(64),
+            tree_sha256,
+        };
+        let port = hold(&home.0).unwrap();
+        assert!(
+            managed::publish(&home.0, Some(&bundle), &package, approval.clone(), None).is_err()
+        );
+        drop(port);
+        let record = home.0.join("runtimes/.managed-toy.json");
+        let state = json!({"pending":"2.0.0","selected":null,"releases":{"2.0.0":approval}});
+        fs::write(&record, state.to_string()).unwrap();
+        let published = home.0.join("runtimes/toy/2.0.0");
+        fs::rename(package.root(), &published).unwrap();
+        assert!(
+            selected_packages(&home.0, Some(&bundle))
+                .unwrap()
+                .is_empty()
+        );
+        let package = Package::read_at(&published, Target::host().unwrap()).unwrap();
+        assert!(managed::publish(&home.0, Some(&bundle), &package, approval, None).unwrap());
+        let selected = selected_packages(&home.0, Some(&bundle)).unwrap();
+        assert_eq!(selected[0].descriptor().version, "2.0.0");
+        assert!(bundled.root().is_dir());
     }
 
     #[test]

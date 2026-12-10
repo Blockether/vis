@@ -20,6 +20,47 @@ use std::{
 use vis_codec::etag::{Sha256Hex, sha256_hex};
 
 const MAX_ENTRIES: usize = 65_536;
+
+pub(super) fn managed_release(store: &Path, id: &str) -> io::Result<Option<serde_json::Value>> {
+    let path = store.join(format!(".managed-{id}.json"));
+    let file = match input(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if file.metadata()?.len() > 4 * 1024 * 1024 {
+        return Err(bad("The runtime install record is too large."));
+    }
+    serde_json::from_reader(file).map(Some).map_err(Into::into)
+}
+
+fn managed_digest(package: &Package, store: &Path) -> io::Result<Option<String>> {
+    let d = package.descriptor();
+    let Some(state) = managed_release(store, &d.id)? else {
+        return Ok(None);
+    };
+    let rows = state
+        .get("releases")
+        .and_then(serde_json::Value::as_object)
+        .ok_or_else(|| bad("Invalid runtime install record."))?;
+    rows.get(&d.version)
+        .map(|row| {
+            row.get("tree_sha256")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .ok_or_else(|| bad("Invalid runtime install receipt."))
+        })
+        .transpose()
+}
+
+fn check_managed_digest(package: &Package, store: &Path, digest: &str) -> io::Result<()> {
+    if managed_digest(package, store)?.is_some_and(|approved| approved != digest) {
+        return Err(bad(
+            "The package does not match the approved runtime install receipt.",
+        ));
+    }
+    Ok(())
+}
 const MAX_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 
 /// The canonical byte stream for a package SHA-256 digest.
@@ -53,6 +94,10 @@ impl Package {
     /// A package that the verified cache holds unchanged keeps its digest, so a
     /// new session does not read the whole package again.
     pub fn review(&self, store: &Path) -> io::Result<String> {
+        if let Some(digest) = managed_digest(self, store)? {
+            self.verify_admission(store, &digest)?;
+            return Ok(digest);
+        }
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         return self.verified.review(self, store);
         #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
@@ -70,6 +115,7 @@ impl Package {
     pub fn reviewed_digest(&self, store: &Path) -> io::Result<String> {
         let marker = input(&self.marker(store, ".sha256")?)?;
         let digest = self.digest()?;
+        check_managed_digest(self, store, &digest)?;
         check_marker(marker, &digest)?;
         Ok(digest)
     }
@@ -83,6 +129,7 @@ impl Package {
 
     /// Recheck a stored pin without approving any other bytes for its version.
     pub fn verify(&self, store: &Path, digest: &str) -> io::Result<()> {
+        check_managed_digest(self, store, digest)?;
         if self.digest()? != digest {
             return Err(bad("Install the original runtime release bytes."));
         }
@@ -91,6 +138,7 @@ impl Package {
 
     /// Recheck a pin during admission. A new or changed package needs a full digest.
     pub fn verify_admission(&self, store: &Path, digest: &str) -> io::Result<()> {
+        check_managed_digest(self, store, digest)?;
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         return self.verified.verify(self, store, digest);
         #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]

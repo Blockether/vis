@@ -13,12 +13,18 @@ pub(super) enum Wire {
     Peer,
 }
 
+pub(super) const PEER_PROTOCOL: u8 = 2;
+
+pub(super) const fn supports_protocol(protocol: u8) -> bool {
+    protocol == PROTOCOL_VERSION
+        || (protocol == PEER_PROTOCOL && cfg!(any(target_os = "macos", target_os = "linux")))
+}
+
 fn wire(descriptor: &Descriptor) -> io::Result<Wire> {
     match descriptor.protocol_for(Role::Session) {
         Some(PROTOCOL_VERSION) => Ok(Wire::Worker),
-        Some(2)
-            if descriptor.descriptor_version == 3
-                && cfg!(any(target_os = "macos", target_os = "linux")) =>
+        Some(protocol @ PEER_PROTOCOL)
+            if descriptor.descriptor_version == 3 && supports_protocol(protocol) =>
         {
             Ok(Wire::Peer)
         }

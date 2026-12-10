@@ -211,6 +211,20 @@ mod model_cli;
 
 struct NativeLocal;
 
+#[cfg(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+/// Local runtime package operations used by the selected `vis-agent` engine.
+pub mod runtime_store {
+    pub use crate::host::runtime::managed::{
+        ListRow, Receipt, check_package, current, list, publish, remove, supports_protocol_range,
+        tree_sha256, valid_version,
+    };
+}
 pub use vis_cli;
 
 /// The name of this program as the shell knows it, for its completion script.

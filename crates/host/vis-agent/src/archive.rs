@@ -245,12 +245,54 @@ struct Writer<'a> {
     dest: &'a Path,
     out: Extracted,
     bytes: u64,
+    strict: bool,
+    entries: usize,
+    paths: std::collections::BTreeMap<String, String>,
 }
 
 impl Writer<'_> {
+    fn relative(&mut self, name: &str) -> io::Result<PathBuf> {
+        let rel = safe_relative(name)
+            .ok_or_else(|| invalid(format!("Invalid archive path: {name:?}")))?;
+        if self.strict {
+            self.entries = self.entries.saturating_add(1);
+            let name = name.trim_end_matches('/');
+            if self.entries > 65_536
+                || name.len() > 1024
+                || name.split('/').count() > 32
+                || !name.split('/').all(portable_component)
+            {
+                return Err(invalid("The archive path or entry count is not portable."));
+            }
+            self.record_paths(name)?;
+        }
+        Ok(rel)
+    }
+
+    fn record_paths(&mut self, name: &str) -> io::Result<()> {
+        // Include implicit directories: Bin/tool and bin/other alias on some hosts.
+        for prefix in name
+            .match_indices('/')
+            .filter_map(|(end, _)| name.get(..end))
+            .chain([name])
+        {
+            let folded = prefix.to_ascii_lowercase();
+            let spelling = self
+                .paths
+                .entry(folded)
+                .or_insert_with(|| prefix.to_owned());
+            if spelling != prefix {
+                return Err(invalid("Archive paths differ only in case."));
+            }
+            if self.paths.len() > 65_536 {
+                return Err(invalid("Too many paths in the runtime archive."));
+            }
+        }
+        Ok(())
+    }
+
     fn directory(&mut self, name: &str) -> io::Result<()> {
-        let rel =
-            safe_relative(name).ok_or_else(|| invalid(format!("Invalid archive path: {name}")))?;
+        let rel = self.relative(name)?;
         fs::create_dir_all(self.dest.join(rel))
     }
 
@@ -261,8 +303,7 @@ impl Writer<'_> {
         size: u64,
         data: &mut impl Read,
     ) -> io::Result<Crc> {
-        let rel =
-            safe_relative(name).ok_or_else(|| invalid(format!("Invalid archive path: {name}")))?;
+        let rel = self.relative(name)?;
         if self.out.files.len() >= MAX_FILES {
             return Err(invalid("The archive has too many files."));
         }
@@ -310,6 +351,30 @@ impl Writer<'_> {
     }
 }
 
+fn portable_component(part: &str) -> bool {
+    if part.len() > 255
+        || part.ends_with(['.', ' '])
+        || !part.is_ascii()
+        || part.bytes().any(|b| {
+            b.is_ascii_control() || matches!(b, b'<' | b'>' | b'"' | b'|' | b'?' | b'*' | b'~')
+        })
+    {
+        return false;
+    }
+    let device = part
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    !matches!(
+        device.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) && !((device.starts_with("COM") || device.starts_with("LPT"))
+        && device.len() == 4
+        && device.as_bytes().last().is_some_and(u8::is_ascii_digit))
+}
+
 #[cfg(unix)]
 fn set_mode(path: &Path, executable: bool) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
@@ -330,20 +395,42 @@ fn set_mode(_path: &Path, _executable: bool) -> io::Result<()> {
 
 /// Extract `archive` into the empty folder `dest`.
 pub(crate) fn extract(archive: &Path, dest: &Path) -> io::Result<Extracted> {
-    let name = archive.to_string_lossy();
+    extract_with(
+        archive,
+        dest,
+        archive.to_string_lossy().ends_with(".zip"),
+        false,
+    )
+}
+
+/// Extract a verified runtime archive, with portable path and expanded stream bounds.
+pub(crate) fn extract_runtime(archive: &Path, dest: &Path, zip: bool) -> io::Result<Extracted> {
+    extract_with(archive, dest, zip, true)
+}
+
+fn extract_with(archive: &Path, dest: &Path, zip: bool, strict: bool) -> io::Result<Extracted> {
     fs::create_dir_all(dest)?;
     let mut writer = Writer {
         dest,
         out: Extracted::default(),
         bytes: 0,
+        strict,
+        entries: 0,
+        paths: Default::default(),
     };
-    if name.ends_with(".zip") {
+    if zip {
         unzip(fs::File::open(archive)?, &mut writer)?;
     } else {
-        untar(
-            Gzip::new(io::BufReader::new(fs::File::open(archive)?))?,
-            &mut writer,
-        )?;
+        let gzip = Gzip::new(io::BufReader::new(fs::File::open(archive)?))?;
+        if strict {
+            let mut reader = gzip.take(MAX_BYTES + 512 * 1024 * 1024);
+            untar(&mut reader, &mut writer)?;
+            if reader.limit() == 0 {
+                return Err(invalid("The expanded tar stream is too large."));
+            }
+        } else {
+            untar(gzip, &mut writer)?;
+        }
     }
     Ok(writer.out)
 }
@@ -490,7 +577,12 @@ fn untar(mut reader: impl Read, writer: &mut Writer<'_>) -> io::Result<()> {
     let mut pax_path: Option<String> = None;
     let mut pax_size: Option<u64> = None;
     let mut header = [0u8; 512];
+    let mut headers = 0usize;
     loop {
+        headers = headers.saturating_add(1);
+        if writer.strict && headers > MAX_FILES * 2 {
+            return Err(invalid("Too many tar headers."));
+        }
         reader.read_exact(&mut header)?;
         if header.iter().all(|byte| *byte == 0) {
             // The end: drain the rest so that the gzip trailer is checked.
@@ -580,8 +672,8 @@ fn zip_entry(directory: &[u8], at: usize) -> io::Result<(ZipEntry, usize)> {
         return Err(invalid("ZIP64 archives are not supported."));
     }
     let unix_mode = le32(directory, at.saturating_add(38))?.wrapping_shr(16);
-    // A symbolic link has the Unix file type 0o120000.
-    if unix_mode & 0o170_000 == 0o120_000 {
+    let kind = unix_mode & 0o170_000;
+    if !matches!(kind, 0 | 0o100_000 | 0o040_000) || (kind == 0o040_000 && !name.ends_with('/')) {
         return Err(invalid(format!(
             "Only regular files are allowed in a release archive: {name}"
         )));

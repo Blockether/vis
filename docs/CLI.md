@@ -2,9 +2,27 @@
 
 `vis` shows `vis-agent` in help and prints engine help without arguments.
 
+## Runtime packages
+
+`vis-agent runtime install LINK` installs an archive or a `vis-runtime-release.json` manifest.
+See [Install a runtime package](../resources/vis-docs/write-runtime.md#install-a-runtime-package)
+for sources, approval and the manifest format.
+
+| Command | Effect |
+| --- | --- |
+| `vis-agent runtime list [--json]` | List installed versions, the active selection and recorded digests. |
+| `vis-agent runtime update ID [LINK]` | Install a newer version for new sessions. Use the saved source if no link is given. |
+| `vis-agent runtime remove ID VERSION` | Remove a managed version after confirmation. Bundle and saved-session versions cannot be removed. |
+| `vis-agent runtime -- ID [ARGS...]` | Run a package command when its ID matches a management verb. |
+
+Stop the gateway and runtime commands before a change. Restart the gateway after the change.
+Existing sessions keep their exact package. Removing the selected managed version does not select
+another version. Package approval does not grant CLI permissions: use `runtime --review` and
+`runtime --approve` for that.
+
 ## Launch
 
-The `vis-agent` launcher selects the release track and finds the engine and `vis-tui` in the bundle. Older layouts try the state bundle, then `PATH`. The launcher owns update, upgrade, switch, runtime, uninstall and desktop. It forwards properties such as `-Duser.home=HOME`.
+The `vis-agent` launcher selects the release track and finds the engine and `vis-tui` in the bundle. Older layouts try the state bundle, then `PATH`. The launcher owns update, upgrade, switch, uninstall and desktop. The selected engine manages runtime packages. It forwards properties such as `-Duser.home=HOME`.
 
 | Launch path | Behavior |
 | --- | --- |

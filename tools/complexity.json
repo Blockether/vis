@@ -1,12 +1,12 @@
 {
   "vis-agent": {
-    "files": 23,
-    "loc": 6300,
-    "branches": 1348
+    "files": 25,
+    "loc": 7349,
+    "branches": 1634
   },
   "vis-cli": {
     "files": 4,
-    "loc": 3802,
+    "loc": 3913,
     "branches": 286
   },
   "vis-codec": {
@@ -40,14 +40,14 @@
     "branches": 582
   },
   "vis-gateway": {
-    "files": 174,
-    "loc": 56444,
-    "branches": 10600
+    "files": 175,
+    "loc": 56913,
+    "branches": 10736
   },
   "vis-guest": {
     "files": 55,
-    "loc": 12989,
-    "branches": 2420
+    "loc": 13058,
+    "branches": 2444
   },
   "vis-inference": {
     "files": 20,

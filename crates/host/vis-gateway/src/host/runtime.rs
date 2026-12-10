@@ -13,6 +13,7 @@ mod egress;
 mod extension_scope;
 mod format;
 pub(in crate::host) mod interpreter;
+pub(crate) mod managed;
 mod migration;
 mod prompt_cache;
 mod prompt_inspector;
@@ -600,7 +601,11 @@ impl Installed {
                 }),
             ));
         }
-        if let Some(package) = self.package(id).filter(|p| migration::accepts(p, pin)) {
+        let managed = managed::overrides(&self.home.join("runtimes"), id);
+        if let Some(package) = self
+            .package(id)
+            .filter(|p| !managed && migration::accepts(p, pin))
+        {
             migration::verify_archive(&self.home, id, pin).await?;
             let migration = self
                 .reviewed_pin(&package, pin)
@@ -618,7 +623,7 @@ impl Installed {
         // A package that does not pass review leaves the session on its pin.
         if let Some(package) = self
             .package(id)
-            .filter(|package| migration::same_state(package, &old))
+            .filter(|package| !managed && migration::same_state(package, &old))
             && let Some(migration) = self.reviewed_pin(&package, pin).await
         {
             return Ok((package, Some(migration)));

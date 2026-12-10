@@ -20,6 +20,14 @@ mod parts;
 mod pathenv;
 mod paths;
 mod running;
+#[cfg(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+mod runtime_install;
 mod source;
 mod state;
 mod sums;
@@ -164,14 +172,7 @@ fn launch(ctx: &ui::Ctx, args: &[String], engine: Engine) -> io::Result<ExitCode
         return forward::run(&bundle_engine, args, &[]);
     }
     match tui::plan(args, remote).0 {
-        tui::Launch::Engine(args) => {
-            let help = matches!(args.as_slice(), [one] if matches!(one.as_str(), "help" | "--help" | "-h"));
-            engine(args)?;
-            if help {
-                ctx.print(cli::HELP_SECTION);
-            }
-            Ok(ExitCode::SUCCESS)
-        }
+        tui::Launch::Engine(args) => launch_engine(ctx, args, engine),
         tui::Launch::LocalTui { before, after } => {
             let tui = tui_path(ctx)?;
             engine(tui::local_tui_args(&before, &tui.to_string_lossy(), &after))?;
@@ -179,6 +180,25 @@ fn launch(ctx: &ui::Ctx, args: &[String], engine: Engine) -> io::Result<ExitCode
         }
         tui::Launch::RemoteTui(args) => forward::run(&tui_path(ctx)?, &args, &[]),
     }
+}
+
+fn launch_engine(ctx: &ui::Ctx, args: Vec<String>, engine: Engine) -> io::Result<ExitCode> {
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+    ))]
+    if let Some(result) = runtime_install::command(ctx, &args) {
+        return result.map(|()| ExitCode::SUCCESS);
+    }
+    let help = matches!(args.as_slice(), [one] if matches!(one.as_str(), "help" | "--help" | "-h"));
+    engine(args)?;
+    if help {
+        ctx.print(cli::HELP_SECTION);
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// The terminal client next to this engine.

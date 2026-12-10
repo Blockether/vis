@@ -19,6 +19,8 @@
 | `vis-testkit` | Check route answers with the contract | No release cost |
 | `notify` | Refresh the version-control cache by watching roots read via `GET /v1/sessions/:sid/vc`. Make the kept session prompt parts old when a skill, guidance, configuration or extension file changes | FSEvents on macOS, inotify on Linux, ReadDirectoryChanges on Windows. Defaults off except `macos_fsevent`. Unmeasured alone |
 | `qrcode` | Companion pairing QR in the terminal, using the same matrix as ZXing | Defaults off, no dependencies, unmeasured alone |
+| `windows-sys` | Rename a runtime package without replacing an existing package on Windows | Shared bindings only |
+| `serde` | Encode and decode runtime install receipts | Already linked through serialization |
 | `serde_json` | Shared cross-host discovery record | Shares the core's existing JSON dependency |
 | `libc` | Use POSIX record file locks, local PID checks, and interface addresses | POSIX calls only, shared with Tokio |
 | `vis-events` | Session and fleet event hub | Shared with `vis-core` |

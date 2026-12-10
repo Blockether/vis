@@ -4701,8 +4701,11 @@ dependencies = [
  "libc",
  "miniz_oxide 0.8.9",
  "ring",
+ "semver",
+ "serde",
  "serde_json",
  "tokio",
+ "url",
  "vis-gateway",
  "vis-guest",
  "vis-model",
@@ -4800,6 +4803,7 @@ dependencies = [
  "notify 8.2.2",
  "qrcode",
  "ring",
+ "serde",
  "serde_json",
  "tokio",
  "vis-cli",
@@ -4819,6 +4823,7 @@ dependencies = [
  "vis-store-sqlite",
  "vis-testkit",
  "vis-tools",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

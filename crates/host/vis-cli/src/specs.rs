@@ -195,6 +195,72 @@ EXIT STATUS
   Without a provider name, the exit status is 0.",
 )];
 
+const RUNTIME_LINK: Arg = Arg {
+    name: "link",
+    doc: "Runtime release URL or local path.",
+    kind: Kind::Text,
+    flag: false,
+    required: false,
+    variadic: false,
+};
+const RUNTIME_ID: Arg = Arg {
+    name: "id",
+    doc: "An installed runtime ID.",
+    kind: Kind::Text,
+    flag: false,
+    required: true,
+    variadic: false,
+};
+const RUNTIME_VERSION: Arg = Arg {
+    name: "version",
+    doc: "An installed runtime version.",
+    kind: Kind::Text,
+    flag: false,
+    required: true,
+    variadic: false,
+};
+const RUNTIME_HASH: Arg = Arg {
+    name: "sha256",
+    doc: "Expected archive SHA-256.",
+    kind: Kind::Text,
+    flag: true,
+    required: false,
+    variadic: false,
+};
+const RUNTIME_TRUST: Arg = Arg {
+    name: "trust",
+    doc: "Trust exactly the reviewed digest.",
+    kind: Kind::Bool,
+    flag: true,
+    required: false,
+    variadic: false,
+};
+const RUNTIME_HTTP: Arg = Arg {
+    name: "allow-http",
+    doc: "Allow insecure HTTP sources.",
+    kind: Kind::Bool,
+    flag: true,
+    required: false,
+    variadic: false,
+};
+const RUNTIME_JSON: Arg = Arg {
+    name: "json",
+    doc: "Write JSON instead of text.",
+    kind: Kind::Bool,
+    flag: true,
+    required: false,
+    variadic: false,
+};
+const RUNTIME_FETCH: &[Arg] = &[
+    Arg {
+        required: true,
+        ..RUNTIME_LINK
+    },
+    RUNTIME_HASH,
+    RUNTIME_TRUST,
+    RUNTIME_HTTP,
+];
+
 pub(super) const SPECS: &[Spec] = &[
     Spec {
         path: &["set"],
@@ -747,10 +813,56 @@ pub(super) const SPECS: &[Spec] = &[
     Spec {
         path: &["runtime"],
         doc: "List runtimes or run a command from a runtime package.",
-        usage: Some("vis-agent runtime <list | --review ID | --approve ID DIGEST | ID [ARGS...]>"),
+        usage: Some(
+            "vis-agent runtime <install LINK | list [--json] | update ID [LINK] | remove ID VERSION | --review ID | --approve ID DIGEST | [--] ID [ARGS...]>",
+        ),
         raw: true,
         runnable: true,
         args: &[],
+        examples: &[],
+    },
+    Spec {
+        path: &["runtime", "install"],
+        doc: "Install a runtime from a manifest or archive.",
+        usage: Some("vis-agent runtime install LINK [--sha256 DIGEST] [--trust] [--allow-http]"),
+        raw: true,
+        runnable: true,
+        args: RUNTIME_FETCH,
+        examples: &[],
+    },
+    Spec {
+        path: &["runtime", "list"],
+        doc: "List installed runtime versions.",
+        usage: Some("vis-agent runtime list [--json]"),
+        raw: true,
+        runnable: true,
+        args: &[RUNTIME_JSON],
+        examples: &[],
+    },
+    Spec {
+        path: &["runtime", "update"],
+        doc: "Select a newer release for new sessions.",
+        usage: Some(
+            "vis-agent runtime update ID [LINK] [--sha256 DIGEST] [--trust] [--allow-http]",
+        ),
+        raw: true,
+        runnable: true,
+        args: &[
+            RUNTIME_ID,
+            RUNTIME_LINK,
+            RUNTIME_HASH,
+            RUNTIME_TRUST,
+            RUNTIME_HTTP,
+        ],
+        examples: &[],
+    },
+    Spec {
+        path: &["runtime", "remove"],
+        doc: "Remove a managed release that no saved session needs.",
+        usage: Some("vis-agent runtime remove ID VERSION"),
+        raw: true,
+        runnable: true,
+        args: &[RUNTIME_ID, RUNTIME_VERSION],
         examples: &[],
     },
     Spec {

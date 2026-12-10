@@ -165,13 +165,38 @@ impl Package {
         let mut packages = Vec::new();
         for id_dir in directories(&store, 64)? {
             let id = name(&id_dir)?;
-            if valid_id(id)
-                && let Some(package) = Self::newest_installed(&id_dir, id, target, &accepts)?
-            {
-                packages.push(package);
+            if !valid_id(id) {
+                continue;
             }
+            let package = match super::review::managed_release(&store, id) {
+                Ok(None) => Self::newest_installed(&id_dir, id, target, &accepts)?,
+                Ok(Some(state)) => Self::managed_installed(&id_dir, id, target, &accepts, &state),
+                Err(_) => None,
+            };
+            packages.extend(package);
         }
         Ok(packages)
+    }
+
+    fn managed_installed(
+        id_dir: &Path,
+        id: &str,
+        target: Target,
+        accepts: &impl Fn(&Descriptor) -> bool,
+        state: &serde_json::Value,
+    ) -> Option<Self> {
+        let version = state
+            .get("selected")?
+            .as_str()
+            .filter(|version| segment(version))?;
+        let _ = state
+            .get("releases")?
+            .get(version)?
+            .get("tree_sha256")?
+            .as_str()?;
+        Self::installed(id_dir, id, version, target)
+            .ok()
+            .filter(|p| accepts(p.descriptor()))
     }
 
     fn newest_installed(

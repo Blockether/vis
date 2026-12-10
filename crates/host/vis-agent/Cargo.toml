@@ -17,7 +17,10 @@ vis-providers = { path = "../../llm/vis-providers" }
 vis-model = { path = "../../llm/vis-model", features = ["native"] }
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 ring = { version = "0.17", default-features = false, features = ["alloc"] }
+semver = "1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+url = "2.5"
 tokio = { version = "1", features = ["rt", "time"] }
 
 [dev-dependencies]

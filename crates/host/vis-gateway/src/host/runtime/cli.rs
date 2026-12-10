@@ -61,6 +61,12 @@ pub(crate) fn run(home: &Path, args: &[String]) -> io::Result<Output> {
         }
         return Ok(Output::stdout(output));
     }
+    let escaped = args.first().is_some_and(|arg| arg == "--");
+    let args = if escaped {
+        args.get(1..).unwrap_or_default()
+    } else {
+        args
+    };
     let mut launch = true;
     let mut approve = None;
     let id = match args {

@@ -7,6 +7,9 @@
 | `vis-providers`, `vis-model` (`native`) | GitHub HTTPS with the gateway trust store and proxy | Shared with `vis-gateway` |
 | `miniz_oxide` | Inflate the gzip and ZIP release archives | Already linked |
 | `ring` | Download SHA-256 and random staging names | Shared with `rustls` |
+| `semver` | Compare runtime update versions | Small parser, no dependencies |
+| `serde` | Decode runtime release manifests with exact keys | Already linked via the gateway |
+| `url` | Parse URLs and resolve relative runtime assets and redirects | URL parser and IDNA tables |
 | `serde_json` | Read `manifest.json`, `install.json` and GitHub releases | Shared |
 | `tokio` | Current-thread runtime for the HTTP client | Shared, with only `rt` and `time` |
 | `libc` | Unix open-file limit, process checks and engine `exec` | Shared |
