@@ -1,18 +1,17 @@
 use super::*;
 
-pub(super) fn start(core: &Arc<Core>, stream: UnixStream) -> io::Result<()> {
+pub(super) fn start(core: &Arc<Core>) -> io::Result<()> {
     let retire = Arc::clone(core);
     thread::Builder::new()
         .name("vis-peer-reaper".into())
         .spawn(move || retire.reap_when_closed())?;
     let reader = Arc::clone(core);
     let writer = Arc::clone(core);
-    let send = stream.try_clone()?;
     thread::Builder::new()
         .name("vis-peer-reader".into())
         .spawn(move || {
             let error =
-                read_all(&reader, BufReader::new(stream)).expect_err("reader ends on error");
+                read_all(&reader, BufReader::new(&reader.sock)).expect_err("reader ends on error");
             if error.kind() == io::ErrorKind::UnexpectedEof {
                 reader.state().clean_eof = true;
             }
@@ -21,19 +20,19 @@ pub(super) fn start(core: &Arc<Core>, stream: UnixStream) -> io::Result<()> {
     thread::Builder::new()
         .name("vis-peer-writer".into())
         .spawn(move || {
-            if let Err(error) = write_all(&writer, send) {
+            if let Err(error) = write_all(&writer) {
                 writer.fail(error.to_string());
             }
         })?;
     Ok(())
 }
 
-fn write_all(core: &Core, mut stream: UnixStream) -> io::Result<()> {
+fn write_all(core: &Core) -> io::Result<()> {
     loop {
         let Some(message) = take(core) else {
             return Ok(());
         };
-        bulk::write_to(&mut stream, &message.bytes, Instant::now() + WRITE_LIMIT)?;
+        bulk::write_to(&core.sock, &message.bytes, Instant::now() + WRITE_LIMIT)?;
     }
 }
 

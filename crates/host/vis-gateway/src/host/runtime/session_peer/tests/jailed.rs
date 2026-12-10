@@ -145,7 +145,7 @@ fn launch(
 }
 
 #[test]
-#[ignore = "needs a staged interpreter package and pinned macOS jail"]
+#[ignore = "needs a staged interpreter package and pinned jail"]
 fn real_session_peer_parks_interrupts_and_round_trips_state() {
     let calls = Arc::new(Calls::default());
     let (peer, codec, _scratch) = launch(calls.clone(), 101);

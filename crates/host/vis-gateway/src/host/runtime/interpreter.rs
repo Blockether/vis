@@ -16,6 +16,7 @@ use vis_guest::runtime::package::Interpreter;
 
 const PROBE: &str = "import sys,json;print(json.dumps({'version':list(sys.version_info[:3]),'prefix':sys.prefix,'base_prefix':sys.base_prefix,'executable':sys.executable,'gil':getattr(sys,'_is_gil_enabled',lambda:True)()}))";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+pub(super) const BB_TOKEN: &str = "bb";
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Kind {
@@ -143,7 +144,7 @@ fn resolve(spec: &Interpreter, raw: &Value) -> io::Result<Arc<SystemInterpreter>
     let minimum = spec
         .minimum()
         .ok_or_else(|| io::Error::other("Invalid system interpreter minimum version."))?;
-    let kind = if spec.token == "bb" {
+    let kind = if spec.token == BB_TOKEN {
         Kind::Bb
     } else {
         Kind::Python

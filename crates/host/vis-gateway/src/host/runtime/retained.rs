@@ -230,13 +230,13 @@ pub(super) struct Worker {
     pub session: Session,
     pub continuity: Option<Continuity>,
     pub saved: bool,
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub peer: Option<super::session_peer::live::Live>,
 }
 
 impl Worker {
     pub(super) fn has_context(&self) -> bool {
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         if self.peer.is_some() {
             return true;
         }
@@ -246,7 +246,7 @@ impl Worker {
 
     pub(super) async fn configure_context(&self, data: Value) -> io::Result<()> {
         use vis_guest::runtime::{Operation, SESSION_CONTEXT};
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         if let Some(peer) = &self.peer {
             return peer.peer.configure(data).await;
         }
@@ -262,7 +262,7 @@ impl Worker {
     pub fn retire(self, owner: AttachmentOwner) -> Option<Entry> {
         let c = self.continuity.as_ref()?;
         c.relay.replace(None);
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         if let Some(peer) = &self.peer {
             peer.peer.unbind();
         }
@@ -465,7 +465,7 @@ mod tests {
                         capabilities: None,
                     }),
                     saved: false,
-                    #[cfg(any(target_os = "macos", target_os = "linux"))]
+                    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
                     peer: None,
                 }
             };

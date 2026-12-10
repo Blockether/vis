@@ -15,7 +15,7 @@ pub(in crate::host) fn with_session_services(
 }
 
 /// Additional service doors used only by session peers.
-#[cfg(any(target_os = "macos", target_os = "linux", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
 pub(in crate::host) fn session_services(subagents: bool) -> Vec<ToolBinding> {
     use vis_guest::runtime::services::binding;
     [

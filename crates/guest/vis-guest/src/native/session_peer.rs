@@ -1,8 +1,5 @@
 //! Host half of the direct native session transport.
-//!
-//! Windows stays on the worker protocol pending qualification of direct interpreter copy-in
-//! and AF_UNIX. If it cannot be qualified, use ACL-restricted/inherited local
-//! pipes with cancellable I/O. Preserve the network-off asyncio wakeup pipe.
+//! The private control connection authenticates the launched peer by PID.
 
 pub mod bulk;
 pub mod clock;

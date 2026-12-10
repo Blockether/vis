@@ -219,8 +219,10 @@ fn checkpoint_rejects_bad_seals_oversized_writes_and_wrong_codec() {
     assert!(approve_codec(&key, &invalid).is_err());
     let (row, _) = stage(&dir, row(), capture_bytes).unwrap();
     let path = dir.join(&row.artifact);
+    #[cfg(unix)]
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
     fs::write(&path, b"other bytes").unwrap();
+    #[cfg(unix)]
     fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
     assert!(open_verified(&dir, &row).is_err());
     fs::remove_file(path).unwrap();

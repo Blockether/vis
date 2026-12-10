@@ -1,4 +1,4 @@
-//! Run installed native runtime packages. The worker transport requires Unix.
+//! Run installed native runtime packages over local stream sockets.
 
 mod environment;
 mod installed;
@@ -14,7 +14,7 @@ mod process;
 #[cfg(any(unix, windows))]
 mod pump;
 mod review;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[expect(
     clippy::arithmetic_side_effects,
     reason = "Wire caps and reservation counts bound offsets, queue bytes and clock increments"

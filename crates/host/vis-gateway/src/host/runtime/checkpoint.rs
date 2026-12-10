@@ -1,9 +1,9 @@
 //! Store verified worker checkpoints outside the guest jail.
 
 mod history;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(super) mod ledger;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) use ledger::reap_startup;
 pub(super) mod legacy;
 

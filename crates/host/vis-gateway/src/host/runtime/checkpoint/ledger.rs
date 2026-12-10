@@ -1,11 +1,17 @@
 //! Durable session peer state. No file or database key comes from the peer.
 
-use super::{STATE_BYTES, Sealing, flush, hash, lock, open_lock, target, temp};
+use super::{STATE_BYTES, Sealing, Temp, flush, hash, lock, open_lock, target, temp};
+#[cfg(windows)]
+use crate::compat::{
+    fs::{DirBuilderExt, OpenOptionsExt},
+    libc,
+};
 use crate::{host::spawn_blocking, server::NativeRandom, store::NativeStore};
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Seek, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 use vis_codec::id::is_uuid;
@@ -178,6 +184,7 @@ impl Generation {
         Ok(omissions)
     }
 
+    #[cfg(any(unix, test))]
     pub(crate) fn legacy_key(&self) -> io::Result<(&CheckpointIdentity, &str, &CheckpointCodec)> {
         if self.phase != Phase::Fresh || !self.local_origin || self.current.is_some() {
             return Err(io::Error::other(
@@ -191,6 +198,7 @@ impl Generation {
         Ok((&self.identity, pin, &self.approved.codec))
     }
 
+    #[cfg(any(unix, test))]
     pub(crate) async fn convert(
         &mut self,
         store: &NativeStore,
@@ -305,6 +313,7 @@ fn artifact_dir(home: &Path, session: &str) -> io::Result<PathBuf> {
     }
     check_private_dir(&dir)?;
     // A committed row must survive a crash even when the directory was just made.
+    #[cfg(unix)]
     for parent in dir.ancestors().skip(1).take(2) {
         flush(&File::open(parent)?)?;
     }
@@ -313,7 +322,7 @@ fn artifact_dir(home: &Path, session: &str) -> io::Result<PathBuf> {
 
 fn check_private_dir(dir: &Path) -> io::Result<()> {
     let info = fs::symlink_metadata(dir)?;
-    if !info.is_dir() || info.permissions().mode() & 0o077 != 0 {
+    if !info.is_dir() || !private_metadata(&info, 0o077) {
         return Err(io::Error::other("Use a private checkpoint directory."));
     }
     Ok(())
@@ -413,14 +422,46 @@ fn stage(
         ));
     }
     validate_omissions(&report.omissions)?;
+    #[cfg(unix)]
     file.set_permissions(fs::Permissions::from_mode(0o400))?;
     flush(&file)?;
     drop(file);
-    // Publish without replacing a prior artifact, even if its ID collides.
-    fs::hard_link(&stage.0, final_path)?;
-    drop(stage);
-    flush(&File::open(dir)?)?;
+    publish_artifact(stage, &final_path, dir)?;
     Ok((row, report.omissions))
+}
+
+// Publish without replacing a prior artifact, even if its ID collides.
+#[cfg(unix)]
+fn publish_artifact(stage: Temp, target: &Path, dir: &Path) -> io::Result<()> {
+    fs::hard_link(&stage.0, target)?;
+    drop(stage);
+    flush(&File::open(dir)?)
+}
+
+#[cfg(windows)]
+fn publish_artifact(stage: Temp, target: &Path, _: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
+    let source: Vec<_> = stage.0.as_os_str().encode_wide().chain([0]).collect();
+    let target: Vec<_> = target.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: both owned paths are NUL-terminated; neither allows replacement.
+    if unsafe { MoveFileExW(source.as_ptr(), target.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn private_metadata(info: &fs::Metadata, mode_mask: u32) -> bool {
+    info.permissions().mode() & mode_mask == 0
+}
+
+#[cfg(windows)]
+fn private_metadata(info: &fs::Metadata, _: u32) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+    // The Vis home ACL takes the place of mode bits. Never use a reparse point.
+    info.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
 }
 
 fn validate_omissions(omissions: &[Omission]) -> io::Result<()> {
@@ -453,7 +494,7 @@ fn open_verified(dir: &Path, row: &RuntimeCheckpoint) -> io::Result<File> {
         .open(artifact_path(dir, &row.artifact)?)?;
     let info = file.metadata()?;
     if !info.is_file()
-        || info.permissions().mode() & 0o377 != 0
+        || !private_metadata(&info, 0o377)
         || info.len() != row.bytes
         || row.bytes > u64::from(STATE_BYTES)
         || hash(&mut file)? != row.sha256

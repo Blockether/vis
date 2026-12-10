@@ -517,7 +517,7 @@ impl Session {
         let dispatch = calls::dispatch(config.handler)?;
         let core = Arc::new(Core {
             generation: config.generation,
-            sock: config.stream.try_clone()?,
+            sock: config.stream,
             retired: config.retired,
             retirement: Mutex::new(Retirement {
                 process: config.process,
@@ -540,7 +540,7 @@ impl Session {
             codec: config.offer.codec.clone(),
             operation: Mutex::new(()),
         };
-        peer::start(&session.core, config.stream)?;
+        peer::start(&session.core)?;
         session.hello(&config.offer, deadline)?;
         Ok(session)
     }

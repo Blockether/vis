@@ -5,7 +5,6 @@ use crate::native::net::{UnixListener, UnixStream};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    fs::File,
     io::{self, Read, Write},
     net::Shutdown,
     thread,
@@ -20,8 +19,34 @@ pub struct Seal {
 
 pub(super) fn token() -> io::Result<String> {
     let mut random = [0; 32];
-    File::open("/dev/urandom")?.read_exact(&mut random)?;
+    #[cfg(unix)]
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
+    #[cfg(windows)]
+    fill_random(&mut random)?;
     Ok(hex(&random))
+}
+
+#[cfg(windows)]
+fn fill_random(bytes: &mut [u8]) -> io::Result<()> {
+    use windows_sys::Win32::Security::Cryptography::{
+        BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
+    };
+    let size = u32::try_from(bytes.len()).map_err(io::Error::other)?;
+    // SAFETY: the preferred provider takes no handle, and `bytes` is writable.
+    let status = unsafe {
+        BCryptGenRandom(
+            std::ptr::null_mut(),
+            bytes.as_mut_ptr(),
+            size,
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        )
+    };
+    if status < 0 {
+        return Err(io::Error::other(
+            "Windows secure random provider is unavailable",
+        ));
+    }
+    Ok(())
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -44,7 +69,7 @@ pub(super) fn time_left(deadline: Instant) -> io::Result<Duration> {
 }
 
 pub(super) fn write_to(
-    socket: &mut UnixStream,
+    mut socket: &UnixStream,
     mut bytes: &[u8],
     deadline: Instant,
 ) -> io::Result<()> {
@@ -61,28 +86,12 @@ pub(super) fn write_to(
 }
 
 fn read_from(socket: &mut UnixStream, buf: &mut [u8], deadline: Instant) -> io::Result<usize> {
-    use std::os::fd::AsRawFd;
     loop {
         let millis = i32::try_from(time_left(deadline)?.as_millis().max(1)).unwrap_or(i32::MAX);
-        let mut fd = libc::pollfd {
-            fd: socket.as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        // SAFETY: socket is owned and `fd` is one initialized poll entry.
-        match unsafe { libc::poll(&raw mut fd, 1, millis) } {
-            0 => continue,
-            n if n < 0 => {
-                let error = io::Error::last_os_error();
-                if error.kind() == io::ErrorKind::Interrupted {
-                    continue;
-                }
-                return Err(error);
-            }
-            _ => {}
+        if !readable(socket, millis)? {
+            continue;
         }
-        // Bulk has exactly one reader, and readiness includes EOF. Unlike
-        // SO_RCVTIMEO, poll works when Darwin has buffered bytes after close.
+        // Bulk has one reader. Readiness includes EOF and buffered bytes after close.
         match socket.read(buf) {
             Err(e)
                 if matches!(
@@ -91,6 +100,49 @@ fn read_from(socket: &mut UnixStream, buf: &mut [u8], deadline: Instant) -> io::
                 ) => {}
             result => return result,
         }
+    }
+}
+
+#[cfg(unix)]
+fn readable(socket: &UnixStream, millis: i32) -> io::Result<bool> {
+    use std::os::fd::AsRawFd;
+    let mut fd = libc::pollfd {
+        fd: socket.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: socket is owned and `fd` is one initialized poll entry.
+    let result = unsafe { libc::poll(&raw mut fd, 1, millis) };
+    poll_result(result, io::Error::last_os_error)
+}
+
+#[cfg(windows)]
+fn readable(socket: &UnixStream, millis: i32) -> io::Result<bool> {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::{POLLIN, WSAGetLastError, WSAPOLLFD, WSAPoll};
+    let mut fd = WSAPOLLFD {
+        fd: socket.as_raw_socket() as usize,
+        events: POLLIN,
+        revents: 0,
+    };
+    // SAFETY: socket is owned and `fd` is one initialized poll entry.
+    let result = unsafe { WSAPoll(&raw mut fd, 1, millis) };
+    poll_result(result, || {
+        // SAFETY: Winsock exposes the calling thread's error code.
+        let error = unsafe { WSAGetLastError() };
+        io::Error::from_raw_os_error(error)
+    })
+}
+
+fn poll_result(result: i32, error: impl FnOnce() -> io::Error) -> io::Result<bool> {
+    if result >= 0 {
+        return Ok(result != 0);
+    }
+    let error = error();
+    if error.kind() == io::ErrorKind::Interrupted {
+        Ok(false)
+    } else {
+        Err(error)
     }
 }
 
@@ -172,7 +224,7 @@ pub(super) fn receive(
 }
 
 pub(super) fn send(
-    mut peer: UnixStream,
+    peer: UnixStream,
     mut source: impl Read,
     seal: &Seal,
     deadline: Instant,
@@ -187,14 +239,16 @@ pub(super) fn send(
         let chunk = usize::try_from(remaining.min(16 * 1024)).map_err(io::Error::other)?;
         source.read_exact(&mut buffer[..chunk])?;
         hash.update(&buffer[..chunk]);
-        write_to(&mut peer, &buffer[..chunk], deadline)?;
+        write_to(&peer, &buffer[..chunk], deadline)?;
         remaining -= u64::try_from(chunk).map_err(io::Error::other)?;
     }
     if source.read(&mut buffer[..1])? != 0 || hex(&hash.finalize()) != seal.sha256 {
         return Err(invalid("bulk input does not match its seal"));
     }
     time_left(deadline)?;
-    peer.shutdown(Shutdown::Write)
+    let result = peer.shutdown(Shutdown::Write);
+    drop(peer);
+    result
 }
 
 pub(super) fn seal(bytes: &[u8]) -> Seal {

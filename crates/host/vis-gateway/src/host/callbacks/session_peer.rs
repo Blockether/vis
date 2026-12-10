@@ -1,6 +1,6 @@
 //! Dispatch revision-bound invokes on the local gateway loop.
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod native;
 mod services;
 

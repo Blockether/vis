@@ -4,7 +4,7 @@ use super::{Package, admit_pin};
 use std::{io, path::Path};
 use vis_guest::runtime::{Descriptor, PROTOCOL_VERSION, Role};
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(super) mod live;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -17,14 +17,17 @@ pub(super) const PEER_PROTOCOL: u8 = 2;
 
 pub(super) const fn supports_protocol(protocol: u8) -> bool {
     protocol == PROTOCOL_VERSION
-        || (protocol == PEER_PROTOCOL && cfg!(any(target_os = "macos", target_os = "linux")))
+        || (protocol == PEER_PROTOCOL
+            && cfg!(any(target_os = "macos", target_os = "linux", windows)))
 }
 
 fn wire(descriptor: &Descriptor) -> io::Result<Wire> {
     match descriptor.protocol_for(Role::Session) {
         Some(PROTOCOL_VERSION) => Ok(Wire::Worker),
         Some(protocol @ PEER_PROTOCOL)
-            if descriptor.descriptor_version == 3 && supports_protocol(protocol) =>
+            if descriptor.descriptor_version == 3
+                && supports_protocol(protocol)
+                && !unqualified_interpreter(descriptor) =>
         {
             Ok(Wire::Peer)
         }
@@ -33,6 +36,15 @@ fn wire(descriptor: &Descriptor) -> io::Result<Wire> {
             "The session protocol is not supported on this platform.",
         )),
     }
+}
+
+fn unqualified_interpreter(descriptor: &Descriptor) -> bool {
+    // This system interpreter is qualified on Windows only for extensions.
+    cfg!(windows)
+        && descriptor
+            .interpreter
+            .as_ref()
+            .is_some_and(|spec| spec.token == super::interpreter::BB_TOKEN)
 }
 
 pub(super) fn available(descriptor: &Descriptor) -> bool {

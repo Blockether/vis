@@ -203,7 +203,7 @@ impl NativeStore {
         let worker = thread::Builder::new()
             .name("vis-store".into())
             .spawn(move || {
-                #[cfg(unix)]
+                #[cfg(any(unix, windows))]
                 let persistent = !matches!(backend, backend::Backend::SqliteMemory);
                 let mut worker = match backend.open() {
                     Ok(db) => Worker {
@@ -227,7 +227,7 @@ impl NativeStore {
                         return;
                     }
                 };
-                #[cfg(unix)]
+                #[cfg(any(unix, windows))]
                 if persistent
                     && let Err(error) = crate::host::runtime::checkpoint::reap_startup(
                         &worker.home,
@@ -263,7 +263,7 @@ impl NativeStore {
         self.call(move |w| w.db.session_compare_runtime_pin(&id, &old, &new))
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn claim_runtime_checkpoint(
         &self,
         identity: db::CheckpointIdentity,
@@ -275,7 +275,7 @@ impl NativeStore {
         })
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn commit_runtime_checkpoint(
         &self,
         pin: Option<String>,

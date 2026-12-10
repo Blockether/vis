@@ -281,21 +281,7 @@ fn stalled_writer_does_not_block_cancel() {
         stalled.recv_timeout(Duration::from_secs(3)).unwrap();
     });
     ready.recv_timeout(Duration::from_secs(2)).unwrap();
-    use std::os::fd::AsRawFd;
-    let size: libc::c_int = 4096;
-    // SAFETY: socket is owned and the option reads one initialized integer.
-    assert_eq!(
-        unsafe {
-            libc::setsockopt(
-                session.core.sock.as_raw_fd(),
-                libc::SOL_SOCKET,
-                libc::SO_SNDBUF,
-                (&raw const size).cast(),
-                size_of_val(&size) as libc::socklen_t,
-            )
-        },
-        0
-    );
+    limit_send_buffer(&session.core.sock);
     thread::scope(|scope| {
         let eval = scope.spawn(|| {
             session
@@ -319,6 +305,45 @@ fn stalled_writer_does_not_block_cancel() {
     });
     release.send(()).unwrap();
     fake.join().unwrap();
+}
+
+#[cfg(unix)]
+fn limit_send_buffer(socket: &UnixStream) {
+    use std::os::fd::AsRawFd;
+    let size: libc::c_int = 4096;
+    // SAFETY: socket is owned and the option reads one initialized integer.
+    assert_eq!(
+        unsafe {
+            libc::setsockopt(
+                socket.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_SNDBUF,
+                (&raw const size).cast(),
+                size_of_val(&size) as libc::socklen_t,
+            )
+        },
+        0
+    );
+}
+
+#[cfg(windows)]
+fn limit_send_buffer(socket: &UnixStream) {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::{SO_SNDBUF, SOL_SOCKET, setsockopt};
+    let size = 4096i32;
+    // SAFETY: socket is owned and the option reads one initialized integer.
+    assert_eq!(
+        unsafe {
+            setsockopt(
+                socket.as_raw_socket() as usize,
+                SOL_SOCKET,
+                SO_SNDBUF,
+                (&raw const size).cast(),
+                i32::try_from(size_of_val(&size)).unwrap(),
+            )
+        },
+        0
+    );
 }
 
 #[cfg(target_os = "macos")]

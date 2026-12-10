@@ -2,7 +2,7 @@
 
 mod automation;
 pub(in crate::host) mod bindings;
-#[cfg(any(target_os = "macos", target_os = "linux", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
 pub(in crate::host) mod catalog;
 pub(crate) mod checkpoint;
 mod cli;
@@ -26,7 +26,7 @@ pub(crate) mod scratch;
 mod sdk_shell;
 mod session_facts;
 mod session_peer;
-#[cfg(any(target_os = "macos", target_os = "linux", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
 mod session_prompt;
 pub(super) mod setting_owner;
 mod skills;
@@ -1260,7 +1260,7 @@ impl LazyWorker {
             }
             let owner = self.attachment_owner.begin(&call);
             self.fold_count.set(0);
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             if let Some(peer) = worker.peer.as_mut()
                 && let Err(error) = peer.before_eval()
             {
@@ -1270,9 +1270,9 @@ impl LazyWorker {
                 return Ok(failed("Cannot start a block in this session peer.".into()));
             }
             let mut result = worker.run(call).await;
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             let retire_peer = self.settle_peer(worker, &mut result).await;
-            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
             let retire_peer = false;
             if let Some(payload) = &mut hook {
                 hook_result(payload, &result);
@@ -1443,20 +1443,20 @@ fn extend_temp_roots(write: &mut Vec<PathBuf>, tmpdir: Option<std::ffi::OsString
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 const CHECKPOINT_WARNING: &str = "The runtime checkpoint did not advance. This live session keeps its state, but a restart would lose changes since the last saved checkpoint.";
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 const CHECKPOINT_RESTART_WARNING: &str = "The runtime checkpoint did not advance. The next block starts from the last saved state, if any.";
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn checkpoint_failure(result: &mut ToolResult, warning: &str) {
     let text = result.replay_text();
     let separator = if text.is_empty() { "" } else { "\n\n" };
     result.model_text = Some(format!("{text}{separator}Warning: {warning}"));
 }
 
-#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux", windows)))]
 #[test]
 fn checkpoint_failure_keeps_the_settled_block_result() {
     let mut result = ToolResult {
@@ -1560,7 +1560,7 @@ fn removed_program_folder(exe: &Path) -> Option<&Path> {
 }
 
 impl LazyWorker {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     async fn settle_peer(&self, worker: &mut retained::Worker, result: &mut ToolResult) -> bool {
         let fatal = result.fatal;
         let reusable = |worker: &retained::Worker| {
@@ -1585,7 +1585,7 @@ impl LazyWorker {
         retire
     }
 
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     async fn warn_checkpoint_failure(&self, warning: &str) {
         let Some(gw) = self.gateway.upgrade() else {
             return;
@@ -1940,7 +1940,7 @@ impl LazyWorker {
                     self.session_context.replace(saved.context.clone());
                     self.bound_tools.replace(saved.bound_tools.clone());
                     self.live.replace(saved.capabilities.take());
-                    #[cfg(any(target_os = "macos", target_os = "linux"))]
+                    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
                     if let Some(peer) = &entry.worker.peer {
                         peer.peer.bind(self, bindings, shell_on)?;
                         return Ok(entry.worker);
@@ -1981,7 +1981,7 @@ impl LazyWorker {
         let descriptor = package.descriptor().clone();
         let (cwd, run, user) = (scope.root.clone(), scratch.clone(), scope.home.clone());
         let logs = worker_log_dir(&self.home);
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         let peer_factory = (wire == session_peer::Wire::Peer)
             .then(|| session_peer::live::factory(package.clone(), launcher.clone(), scope.clone()));
         let worker_factory: RuntimeFactory = Box::new(move |host| {
@@ -2098,12 +2098,12 @@ impl LazyWorker {
         } else {
             None
         };
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         let (factory, started) = match peer_factory {
             Some((factory, started)) => (factory, Some(started)),
             None => (worker_factory, None),
         };
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
         let factory = worker_factory;
         let ports = ToolPorts {
             authority,
@@ -2179,7 +2179,7 @@ impl LazyWorker {
                     "filesystem_roots":filesystem_roots}),
             );
         }
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         if let Some(started) = started {
             let peer = started
                 .take()
@@ -2256,7 +2256,7 @@ impl LazyWorker {
             session,
             continuity,
             saved: false,
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             peer: None,
         })
     }
@@ -3076,7 +3076,7 @@ mod display_tests {
             session,
             continuity: None,
             saved: true,
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             peer: None,
         }
     }

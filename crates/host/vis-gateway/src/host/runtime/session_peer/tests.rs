@@ -45,7 +45,6 @@ fn exact_output_byte_limit_is_allowed() {
     assert!(validate_frame(None, &output).is_ok());
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn peer_wire_is_selected_only_from_the_admitted_session_package() {
     struct Scratch(std::path::PathBuf);
@@ -166,5 +165,19 @@ fn fake_peer_negotiates_exact_role_version_and_codec() {
     assert!(exchange(&bad).is_err());
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(windows)]
+#[test]
+fn unqualified_interpreter_stays_extension_only_on_windows() {
+    let mut descriptor = vis_guest::runtime::package::parse_descriptor(
+        &serde_json::to_vec(&peer_descriptor()).unwrap(),
+    )
+    .unwrap();
+    descriptor.interpreter = Some(vis_guest::runtime::package::Interpreter {
+        token: super::super::interpreter::BB_TOKEN.into(),
+        min_version: "1.12.214".into(),
+    });
+    assert!(!available(&descriptor));
+}
+
+#[cfg(any(target_os = "macos", windows))]
 mod jailed;
