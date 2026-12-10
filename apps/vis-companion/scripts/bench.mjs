@@ -2,6 +2,7 @@
 // Compare builds on the same host, without other benchmarks or builds running.
 // Use --check-history or --check-first-press in a separate parity run, not for timings.
 // Compare with the control report using --history-baseline <json> --check-history --runs 1.
+// Use --transcript-dom <json> to save markup digests; --transcript-dom-baseline compares them.
 // Capture idle and history heap snapshots with --heap-snapshot <path prefix> --runs 1.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -15,7 +16,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { chromium } from 'playwright';
-import { checkFirstHistoryPress, checkHistory, compareHistory, watchHistoryAnchor } from './bench-history.mjs';
+import { censusHistoryFibers } from './bench-fibers.mjs';
+import { checkFirstHistoryPress, checkHistory, compareHistory, transcriptDOM, watchHistoryAnchor } from './bench-history.mjs';
 
 // BENCH_OBSERVERS=1 counts registrations by target, outside comparison runs.
 
@@ -69,7 +71,7 @@ function scriptSizes(files, paths) {
   return sizes;
 }
 
-function history() {
+function history(richHistory) {
   return Array.from({ length: TURNS }, (_, index) => {
     const position = index + 1;
     const turn_id = `17000000-0000-4000-8000-${String(position).padStart(12, '0')}`;
@@ -79,7 +81,8 @@ function history() {
       iterations: [{
         position: 1,
         assistant_prose: `Review ${position}: **all checks passed**. The report lists the result and the next step.`,
-        forms: [],
+        forms: richHistory && [0, Math.floor(TURNS / 2), TURNS - 1].includes(index)
+          ? [{ source: `print(${position})`, duration_ms: 12 }] : [],
       }],
     };
   });
@@ -92,8 +95,8 @@ function transcriptPage(turns, search) {
   return { turns: turns.slice(offset, offset + limit), offset, total: turns.length, has_more: offset > 0 };
 }
 
-function makeGateway(protocol, capabilityFixture, frameTemplates, files) {
-  const turns = history();
+function makeGateway(protocol, capabilityFixture, frameTemplates, files, richHistory) {
+  const turns = history(richHistory);
   const root = '/bench/companion';
   const row = {
     id: SESSION, title: TITLE, root, status: 'idle', live: false,
@@ -333,7 +336,7 @@ function workMetrics(before, after) {
   };
 }
 
-async function measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, snapshotPrefix, checkHistoryParity, checkFirstPress }) {
+async function measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, snapshotPrefix, checkHistoryParity, checkFirstPress, checkDOM }) {
   const context = await browser.newContext({ viewport: VIEWPORT, serviceWorkers: 'block' });
   const errors = [];
   try {
@@ -481,7 +484,14 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
       await snapshotHeap(cdp, `${snapshotPrefix}-history.heapsnapshot`);
       assert.deepEqual(errors, [], 'Uncaught browser errors');
       assert.deepEqual([...gateway.unknown], [], 'Unmocked gateway routes');
-      return { idle_heap, history_heap, history_rows };
+      return { idle_heap, history_heap, history_rows, fiber_census: await censusHistoryFibers(transcript) };
+    }
+
+    if (checkDOM) {
+      const transcript_dom = await transcriptDOM(page, transcript, gateway.turns);
+      assert.deepEqual(errors, [], 'Uncaught browser errors');
+      assert.deepEqual([...gateway.unknown], [], 'Unmocked gateway routes');
+      return { history_rows, transcript_dom };
     }
 
     if (checkFirstPress) {
@@ -622,6 +632,8 @@ function summarize(samples) {
 async function main() {
   const { values } = parseArgs({ options: {
     dir: { type: 'string', default: 'dist-web' }, runs: { type: 'string', default: '5' },
+    'transcript-dom': { type: 'string' },
+    'transcript-dom-baseline': { type: 'string' },
     'heap-snapshot': { type: 'string' },
     'check-history': { type: 'boolean', default: false },
     'history-baseline': { type: 'string' },
@@ -636,6 +648,13 @@ async function main() {
   assert(Number.isSafeInteger(runs) && runs >= 1, '--runs must be a positive integer');
   const startupOnly = values['startup-only'];
   const snapshotPrefix = values['heap-snapshot'];
+  const domFile = values['transcript-dom'];
+  const domBaselineFile = values['transcript-dom-baseline'];
+  const checkDOM = Boolean(domFile);
+  assert(!domBaselineFile || checkDOM, '--transcript-dom-baseline needs --transcript-dom');
+  assert(!checkDOM || (runs === 1 && !startupOnly && !snapshotPrefix && !values['check-history'] &&
+    !values['check-first-press'] && !Number(values['history-idle-ms']) && !PROFILE && !TRACE),
+  '--transcript-dom runs on its own with --runs 1');
   const checkHistoryParity = values['check-history'];
   const checkFirstPress = values['check-first-press'];
   const baselineFile = values['history-baseline'];
@@ -657,7 +676,7 @@ async function main() {
   const protocol = { protocol: properties.protocol.const, min_client: properties.min_client.const,
     min_gateway: properties.min_gateway.const, version: '0.0.0-bench', build: null };
   const templates = attach.compactions.find(({ name }) => name === 'text deltas merge within one span').log;
-  const gateway = makeGateway(protocol, gatewayAnswers.answers['GET /v1/capabilities'], templates, files);
+  const gateway = makeGateway(protocol, gatewayAnswers.answers['GET /v1/capabilities'], templates, files, checkDOM);
   const origin = await gateway.start();
   try {
     const browser = await chromium.launch({ headless: true, args: ['--enable-precise-memory-info'] });
@@ -665,7 +684,7 @@ async function main() {
       const samples = [];
       for (let run = 1; run <= runs; run++) {
         console.error(`Companion benchmark: run ${run}/${runs}`);
-        samples.push(await measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, snapshotPrefix, checkHistoryParity, checkFirstPress }));
+        samples.push(await measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, snapshotPrefix, checkHistoryParity, checkFirstPress, checkDOM }));
       }
       const bundle = scriptSizes(files, files.keys());
       const result = {
@@ -673,12 +692,18 @@ async function main() {
           node: process.version, chromium: browser.version(), viewport: VIEWPORT },
         workload: { dir: values.dir, runs, startup_only: startupOnly, idle_ms: IDLE_MS,
           history_idle_ms: historyIdleMs, check_history: checkHistoryParity, check_first_press: checkFirstPress,
-          history_rows: TURNS, deltas: snapshotPrefix || checkFirstPress ? 0 : DELTAS, delta_ms: DELTA_MS },
+          history_rows: TURNS, deltas: snapshotPrefix || checkFirstPress || checkDOM ? 0 : DELTAS, delta_ms: DELTA_MS },
         // External JS only: the standalone HTML export embeds its own code.
         total_js: summarize([bundle]),
-        metrics: summarize(samples.map(({ history_parity: _historyParity, ...timing }) => timing)),
+        metrics: summarize(samples.map(({ history_parity: _historyParity, fiber_census: _fiberCensus, transcript_dom: _transcriptDOM, ...timing }) => timing)),
         samples,
       };
+      if (checkDOM) {
+        const dom = samples[0].transcript_dom;
+        await writeFile(domFile, JSON.stringify(dom, null, 2) + '\n');
+        if (domBaselineFile) assert.deepEqual(dom, JSON.parse(await readFile(domBaselineFile, 'utf8')),
+          'Transcript outerHTML changed');
+      }
       if (baseline) compareHistory(baseline, samples[0].history_parity);
       const json = `${JSON.stringify(result, null, 2)}\n`;
       await writeFile(values.out, json);

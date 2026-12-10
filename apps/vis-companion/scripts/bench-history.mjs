@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 
 // DOM text alone cannot tell what the browser can find. Search for each rendered request
 // and answer through the browser's Find implementation.
@@ -196,4 +197,43 @@ export async function checkFirstHistoryPress(page, row, forkPosts) {
   assert.ok(events.some((event) => event.type === 'pointerdown' && event.trusted && event.target === 'Fork from this turn'),
     `First press did not begin on the visible Fork button: ${JSON.stringify(events)}`);
   return { fork_posts: forkPosts() - before };
+}
+
+// Read the actual browser markup, not React's input props. React stores its
+// internal fields as DOM properties; it does not serialize them in outerHTML.
+export async function transcriptDOM(page, transcript, turns) {
+  const positions = [0, Math.floor(turns.length / 2), turns.length - 1];
+  async function visit(position) {
+    const row = transcript.locator(`[data-turn-id="${turns[position].turn_id}"]`);
+    await row.evaluate((node) => {
+      node.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+      node.scrollIntoView({ block: 'center', behavior: 'instant' });
+    });
+    await row.locator('article[aria-busy] > div').first().waitFor({ state: 'visible' });
+    return row;
+  }
+  async function read() {
+    // The paint-skip neighbourhood changes after its scroll settles.
+    await page.waitForTimeout(700);
+    const html = await transcript.evaluate((node) => node.outerHTML);
+    return { bytes: Buffer.byteLength(html), sha256: createHash('sha256').update(html).digest('hex') };
+  }
+  const closed = {};
+  for (const position of positions) {
+    await visit(position);
+    closed[position] = await read();
+  }
+  for (const position of positions) {
+    const row = await visit(position);
+    await row.getByRole('button', { name: /^Expand steps/ }).click();
+    await row.getByRole('button', { name: /^Collapse steps/ }).waitFor();
+  }
+  const expanded = {};
+  for (const position of positions) {
+    const row = await visit(position);
+    const button = row.getByRole('button', { name: /^Collapse steps/ });
+    await button.waitFor();
+    expanded[position] = await read();
+  }
+  return { closed, expanded };
 }
