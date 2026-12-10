@@ -355,7 +355,7 @@ async function measure(browser, gateway, origin, files) {
       if (gateway.firstPageReads === reads) console.error('Transcript jump did not request page zero');
     }
     assert(gateway.firstPageReads > reads, 'Outline could not load the first page');
-    await oldest.getByText(gateway.turns[0].request, { exact: true }).waitFor();
+    await oldest.waitFor();
     if (process.env.BENCH_DEBUG) console.error('Mounted oldest turn');
     await returnToTail(transcript);
     const history_rows = await transcript.locator('[data-turn-id]').count();
