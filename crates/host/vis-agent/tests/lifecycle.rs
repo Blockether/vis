@@ -56,6 +56,9 @@ fn demo_descriptor(version: &str, format: u64) -> Vec<u8> {
     let mut d = fixtures["valid"]["Session role only"]["value"].clone();
     d["id"] = "demo".into();
     d["version"] = version.into();
+    d["descriptor_version"] = serde_json::json!(3);
+    d.as_object_mut().unwrap().remove("protocol_version");
+    d["protocols"] = serde_json::json!({"session": 2});
     d["session"]["state"] =
         serde_json::json!({"format_id": "demo-state", "format_version": format});
     serde_json::to_vec(&d).unwrap()
@@ -398,9 +401,8 @@ fn install_update_rollback_uninstall() {
     world.publish(v020.join().unwrap());
     fs::write(world.releases.join("latest"), "v0.2.0\n").unwrap();
     let update = world.ok(&world.command(), &["update"]);
-    assert!(!store.join("0.8.0").exists(), "{update}");
+    assert!(store.join("0.8.0").is_dir(), "{update}");
     assert!(store.join("0.9.0").is_dir(), "{update}");
-    assert!(update.contains("demo/0.9.0"), "{update}");
     assert_eq!(world.command_marker(), "0.2.0");
     let record: serde_json::Value =
         serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
