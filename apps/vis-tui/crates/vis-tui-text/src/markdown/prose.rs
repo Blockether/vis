@@ -368,6 +368,7 @@ fn solve(
     initial: usize,
     cont: usize,
     emergency: bool,
+    fits_only: bool,
 ) -> Option<Vec<Range<usize>>> {
     let n = nodes.len();
     let mut costs = vec![
@@ -385,8 +386,11 @@ fn solve(
             let measure = if start == 0 { initial } else { cont };
             let natural = b.end_width - a.next_width;
             let gaps = b.word.saturating_sub(a.word + usize::from(!b.hyphen));
-            if natural > measure && !emergency && natural > initial.max(cont) {
+            if fits_only && natural > initial.max(cont) {
                 break;
+            }
+            if fits_only && natural > measure {
+                continue;
             }
             let (line, fitness) = line_cost(measure, natural, gaps, end == n - 1, emergency);
             if !line.is_finite() {
@@ -417,7 +421,9 @@ fn solve(
         .iter()
         .enumerate()
         .min_by(|a, b| a.1.total.total_cmp(&b.1.total))?;
-    if !best.total.is_finite() {
+    // Every overfull edge costs more than a million. A cheaper fitting
+    // path also wins the unrestricted pass, with the same tie order.
+    if !best.total.is_finite() || (emergency && fits_only && best.total >= 1e6) {
         return None;
     }
     let mut out = Vec::new();
@@ -443,8 +449,9 @@ fn optimize(text: &str, initial: usize, cont: usize) -> Option<Vec<Range<usize>>
         return Some(std::iter::once(0..text.len()).collect());
     }
     let points = candidates(text);
-    solve(&points, initial, cont, false)
-        .or_else(|| solve(&points, initial, cont, true))
+    solve(&points, initial, cont, false, true)
+        .or_else(|| solve(&points, initial, cont, true, true))
+        .or_else(|| solve(&points, initial, cont, true, false))
         .filter(|ranges| !ranges.is_empty())
 }
 
@@ -512,5 +519,41 @@ pub(super) fn run(text: impl Into<String>) -> Inline {
         text: text.into(),
         style: InlineStyle::default(),
         ..plain()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_emergency_uses_the_same_breaks_as_the_full_pass() {
+        let mut state = 0x1829_u32;
+        let mut word_len = || {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            1 + ((state >> 23) % 31) as usize
+        };
+        let words = ["word", "hy-phen", "wide‐space", "extraordinarily long"];
+        for n in 3..48 {
+            let text = (0..n)
+                .map(|i| {
+                    if i % 3 == 0 {
+                        words[i % words.len()].into()
+                    } else {
+                        "x".repeat(word_len())
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            let points = candidates(&text);
+            for first in [1, 12, 24, 31, 48, 70] {
+                for cont in [8, 24, 35, 80] {
+                    let full = solve(&points, first, cont, true, false);
+                    if let Some(bounded) = solve(&points, first, cont, true, true) {
+                        assert_eq!(Some(bounded), full, "{first}/{cont}: {text}");
+                    }
+                }
+            }
+        }
     }
 }

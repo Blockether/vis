@@ -660,7 +660,12 @@ fn live_chunks_and_session_switch_use_the_typed_trace() {
         state.messages()[1].iterations[0]["assistant_prose"],
         "Partial answer"
     );
-    assert!(state.lines.text().any(|row| row.contains("Partial answer")));
+    assert!(
+        state
+            .lines
+            .search_rows(&state.messages)
+            .any(|(_, _, row)| row.contains("Partial answer"))
+    );
     update(&mut state, TranscriptMsg::OpenFind);
     update(&mut state, TranscriptMsg::FindQuery("Partial".into()));
     let area = Rect::new(0, 0, 70, 15);
@@ -2068,6 +2073,13 @@ fn cold_history_pages_to_the_top_and_finds_the_same_rows() {
             assert_eq!(body_hits(area, lazy), body_hits(area, exact));
             assert_eq!(inline_images(area, lazy), inline_images(area, exact));
         };
+        let bar = |state: &TranscriptState| {
+            let mut buf = Buffer::empty(area);
+            if let Some(bar) = crate::shell::viewport::Bar::new(area, state) {
+                bar.paint(&mut buf, palette);
+            }
+            buf
+        };
         let init = |lazy: bool| {
             let mut state = TranscriptState {
                 session: lazy.then(|| ("cold".into(), 1)),
@@ -2103,29 +2115,47 @@ fn cold_history_pages_to_the_top_and_finds_the_same_rows() {
                 }
                 lazy.prepare_scrollbar(area);
                 same_visible(&lazy, &exact);
-                let bar = |state: &TranscriptState| {
-                    let mut buf = Buffer::empty(area);
-                    if let Some(bar) = crate::shell::viewport::Bar::new(area, state) {
-                        bar.paint(&mut buf, palette);
-                    }
-                    buf
-                };
                 assert_eq!(bar(&lazy), bar(&exact), "scroll thumb, seed {seed}");
             }
         }
         assert_eq!(lazy.scroll.desired(lazy.bottom()), 0);
 
-        let (mut lazy, mut exact) = (init(true), init(false));
-        assert!(lazy.measuring());
-        same_visible(&lazy, &exact);
-        for query in ["i\u{307}st", "find", "left bold right", "no such text"] {
+        for query in [
+            "i\u{307}st",
+            "find",
+            "left bold right",
+            "no such text",
+            "find 72",
+        ] {
+            let (mut lazy, mut exact) = (init(true), init(false));
+            assert!(lazy.measuring());
+            same_visible(&lazy, &exact);
             for state in [&mut lazy, &mut exact] {
                 update(state, TranscriptMsg::OpenFind);
                 update(state, TranscriptMsg::FindQuery(query.into()));
             }
             assert_eq!(lazy.find.matches, exact.find.matches);
+            assert!(
+                lazy.measuring(),
+                "cold Find settled the whole document for {query:?}"
+            );
             assert_eq!(lazy.find.total, exact.find.total);
             same_visible(&lazy, &exact);
+            // The real frame also paints the scrollbar and remaining-message chip.
+            lazy.prepare_scrollbar(area);
+            same_visible(&lazy, &exact);
+            assert_eq!(bar(&lazy), bar(&exact), "Find, seed {seed}, {query:?}");
+            assert_eq!(latest(area, &lazy), latest(area, &exact));
+            for action in [FindAction::Next, FindAction::Previous, FindAction::Previous] {
+                for state in [&mut lazy, &mut exact] {
+                    update(state, TranscriptMsg::Find(action));
+                }
+                assert_eq!(lazy.find.index, exact.find.index);
+                lazy.prepare_scrollbar(area);
+                same_visible(&lazy, &exact);
+                assert_eq!(bar(&lazy), bar(&exact), "Find {action:?}, seed {seed}");
+                assert_eq!(latest(area, &lazy), latest(area, &exact));
+            }
         }
     }
 }

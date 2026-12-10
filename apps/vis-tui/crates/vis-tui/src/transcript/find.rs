@@ -15,13 +15,21 @@ pub struct Find {
     pub active: bool,
     pub query: String,
     pub case_sensitive: bool,
-    pub matches: Vec<(Point, usize)>,
+    pub matches: Vec<Match>,
     pub index: usize,
     pub total: usize,
 }
 
+/// A match is stable as estimates above its bubble become exact.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Match {
+    pub(super) bubble: usize,
+    pub(super) local: Point,
+    pub(super) width: usize,
+}
+
 impl Find {
-    pub(super) fn recompute<'a>(&mut self, rows: impl Iterator<Item = &'a str>) {
+    pub(super) fn recompute<'a>(&mut self, rows: impl Iterator<Item = (usize, usize, &'a str)>) {
         self.matches.clear();
         self.total = 0;
         if self.query.trim().is_empty() {
@@ -33,18 +41,23 @@ impl Find {
         } else {
             self.query.to_lowercase()
         };
-        for (row, original) in rows.enumerate() {
+        let mut folded = String::new();
+        for (bubble, row, original) in rows {
             // Lowercase mappings can expand a scalar. Convert matching byte offsets
             // back to the original string before counting terminal columns.
             let ascii = original.is_ascii();
-            let folded = (!self.case_sensitive).then(|| {
+            let haystack = if self.case_sensitive {
+                original
+            } else {
+                folded.clear();
                 if ascii {
-                    original.to_ascii_lowercase()
+                    folded.push_str(original);
+                    folded.make_ascii_lowercase();
                 } else {
-                    original.chars().flat_map(char::to_lowercase).collect()
+                    folded.extend(original.chars().flat_map(char::to_lowercase));
                 }
-            });
-            let haystack = folded.as_deref().unwrap_or(original);
+                folded.as_str()
+            };
             let mut offsets = None;
             for (at, m) in haystack.match_indices(&needle) {
                 self.total = self.total.saturating_add(1);
@@ -61,13 +74,14 @@ impl Find {
                     let hi = offsets.partition_point(|(folded, _)| *folded < at + m.len());
                     (offsets[lo].1, offsets[hi].1)
                 };
-                self.matches.push((
-                    Point {
+                self.matches.push(Match {
+                    bubble,
+                    local: Point {
                         row,
                         col: width(&original[..lo]),
                     },
-                    width(&original[lo..hi]),
-                ));
+                    width: width(&original[lo..hi]),
+                });
             }
         }
         self.index = self.index.min(self.matches.len().saturating_sub(1));

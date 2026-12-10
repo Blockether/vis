@@ -738,8 +738,16 @@ impl TranscriptState {
         if self.find.query.trim().is_empty() {
             self.find.recompute(std::iter::empty());
         } else {
-            self.warm_measurements(usize::MAX);
-            self.find.recompute(self.lines.text());
+            self.lines.pack_search(
+                &self.messages,
+                RowLayout {
+                    cols: self.cols,
+                    folds: &self.folds,
+                    answer_band: self.answer_band,
+                    native: self.native,
+                },
+            );
+            self.find.recompute(self.lines.search_rows(&self.messages));
         }
     }
 
@@ -1008,13 +1016,17 @@ impl TranscriptState {
         }
     }
     fn reveal_match(&mut self) {
-        if let Some(&(point, _)) = self.find.matches.get(self.find.index) {
-            let bottom = self.bottom();
-            let top = self.scroll.displayed(bottom);
-            if point.row < top || point.row >= top.saturating_add(self.rows) {
-                self.scroll
-                    .jump_to(point.row.saturating_sub(self.rows / 2), bottom);
-            }
+        let Some(found) = self.find.matches.get(self.find.index).copied() else {
+            return;
+        };
+        let at = (found.bubble, found.local.row);
+        let height = self.rows;
+        self.refine(|doc, bubbles, layout| doc.ensure(at, height, height, bubbles, layout));
+        let row = self.lines.start(found.bubble).expect("match bubble") + found.local.row;
+        let bottom = self.bottom();
+        let top = self.scroll.displayed(bottom);
+        if row < top || row >= top.saturating_add(height) {
+            self.scroll.jump_to(row.saturating_sub(height / 2), bottom);
         }
     }
 }
@@ -1340,22 +1352,15 @@ fn render_view(
     }
     if state.find.active {
         let top = state.scroll.displayed(state.bottom());
-        let active = state
-            .find
-            .matches
-            .get(state.find.index)
-            .and_then(|(point, _)| state.lines.bubble_at(point.row).map(|(bubble, _)| bubble));
-        for (point, w) in &state.find.matches {
-            if point.row < top || point.row - top >= usize::from(area.height) {
+        let active = state.find.matches.get(state.find.index).map(|m| m.bubble);
+        for found in &state.find.matches {
+            let row = state.lines.start(found.bubble).expect("match bubble") + found.local.row;
+            if row < top || row - top >= usize::from(area.height) {
                 continue;
             }
-            let current = state
-                .lines
-                .bubble_at(point.row)
-                .is_some_and(|(bubble, _)| active == Some(bubble));
-            for c in point.col..point.col.saturating_add(*w) {
-                if let Some(cell) = buffer.cell_mut(((x + c) as u16, (y + point.row - top) as u16))
-                {
+            let current = active == Some(found.bubble);
+            for c in found.local.col..found.local.col.saturating_add(found.width) {
+                if let Some(cell) = buffer.cell_mut(((x + c) as u16, (y + row - top) as u16)) {
                     if current {
                         if let Some(bg) = palette.color("header-active-tab-accent") {
                             cell.bg = bg;

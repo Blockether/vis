@@ -46,22 +46,27 @@ struct Measure {
     full: usize,
     before_user: usize,
     search: Option<SearchRows>,
+    exact: bool,
 }
 
 impl Measure {
     fn new(rows: &[Row]) -> Self {
-        let full = rows.len();
-        let mut before_user = full;
-        // A bubble always ends with a separator. Hide extra padding before a request.
-        while before_user >= 2 && rows[before_user - 2].is_padding() {
-            before_user -= 1;
-        }
+        let search = SearchRows::new(rows);
         Self {
-            full,
-            before_user,
-            search: Some(SearchRows::new(rows)),
+            full: search.full(),
+            before_user: search.before_user,
+            search: Some(search),
+            exact: true,
         }
     }
+
+    fn adopt_search_height(&mut self) {
+        let search = self.search.as_ref().expect("packed search rows");
+        self.full = search.full();
+        self.before_user = search.before_user;
+        self.exact = true;
+    }
+
     fn estimate(previous: Option<&Self>, bubble: &Bubble, cols: usize) -> Self {
         let full = previous.filter(|size| size.full != 0).map_or_else(
             || 4 + bubble.text.len().div_ceil(cols - 4),
@@ -74,6 +79,7 @@ impl Measure {
             full,
             before_user,
             search: None,
+            exact: false,
         }
     }
 
@@ -90,6 +96,7 @@ impl Measure {
 struct SearchRows {
     text: String,
     ends: Vec<usize>,
+    before_user: usize,
 }
 
 impl SearchRows {
@@ -101,7 +108,28 @@ impl SearchRows {
             row.append_text(&mut text);
             ends.push(text.len());
         }
-        Self { text, ends }
+        let mut before_user = rows.len();
+        // Hide extra padding before a request, keeping the separator.
+        while before_user >= 2 && rows[before_user - 2].is_padding() {
+            before_user -= 1;
+        }
+        Self {
+            text,
+            ends,
+            before_user,
+        }
+    }
+
+    fn full(&self) -> usize {
+        self.ends.len() - 1
+    }
+
+    fn len(&self, next: Option<&Bubble>) -> usize {
+        if next.is_some_and(|bubble| bubble.role == Role::User) {
+            self.before_user
+        } else {
+            self.full()
+        }
     }
 
     fn iter(&self, len: usize) -> impl Iterator<Item = &str> {
@@ -305,16 +333,19 @@ impl Document {
             })
     }
 
-    pub fn text(&self) -> impl Iterator<Item = &str> {
+    pub fn search_rows<'a>(
+        &'a self,
+        bubbles: &'a [Bubble],
+    ) -> impl Iterator<Item = (usize, usize, &'a str)> {
         self.measures
             .iter()
             .enumerate()
             .flat_map(|(index, measure)| {
-                measure
-                    .search
-                    .as_ref()
-                    .expect("Find requires exact heights")
-                    .iter(self.span(index).len())
+                let search = measure.search.as_ref().expect("packed search rows");
+                search
+                    .iter(search.len(bubbles.get(index + 1)))
+                    .enumerate()
+                    .map(move |(row, text)| (index, row, text))
             })
     }
 
@@ -440,34 +471,49 @@ impl Document {
 
     fn measure(&mut self, index: usize, bubbles: &[Bubble], layout: Layout<'_>) -> usize {
         if self.pending.remove(&index) {
-            let rows = layout.compute(&bubbles[index]);
-            self.measures[index] = Measure::new(&rows);
-            if !rows.is_empty() {
-                self.cache.get_mut().insert(index, rows);
+            let measure = &mut self.measures[index];
+            if measure.search.is_some() {
+                measure.adopt_search_height();
+            } else {
+                let rows = layout.compute(&bubbles[index]);
+                *measure = Measure::new(&rows);
+                if !rows.is_empty() {
+                    self.cache.get_mut().insert(index, rows);
+                }
             }
         }
         self.measures[index].len(bubbles.get(index + 1))
     }
 
-    fn finish_measurements(&mut self, bubbles: &[Bubble], layout: Layout<'_>) {
-        // Find needs exact positions, including the heights of nonmatching bubbles.
-        // Large scans share the layout work without putting off-screen rows in the cache.
-        let mut pending = std::mem::take(&mut self.pending);
-        let pack = |measures: &mut [Measure], offset, pending: BTreeSet<usize>| {
-            for i in pending {
-                measures[i - offset] = Measure::new(&layout.rows(&bubbles[i]));
+    pub fn pack_search(&mut self, bubbles: &[Bubble], layout: Layout<'_>) {
+        if !self.measuring() || self.measures.iter().all(|m| m.search.is_some()) {
+            return;
+        }
+        // Search the same wrapped text as paint, including chrome, without
+        // committing off-screen heights or retaining paint rows.
+        let pack = |measures: &mut [Measure], offset| {
+            for (i, measure) in measures.iter_mut().enumerate() {
+                if measure.search.is_none() {
+                    measure.search = Some(SearchRows::new(&layout.rows(&bubbles[i + offset])));
+                }
             }
         };
-        if pending.len() < 512 {
-            pack(&mut self.measures, 0, pending);
+        if self.pending.len() < 512 {
+            pack(&mut self.measures, 0);
         } else {
-            let mid = *pending.iter().nth(pending.len() / 2).unwrap();
-            let rest = pending.split_off(&mid);
+            let mid = *self.pending.iter().nth(self.pending.len() / 2).unwrap();
             let (left, right) = self.measures.split_at_mut(mid);
             std::thread::scope(|scope| {
-                scope.spawn(|| pack(left, 0, pending));
-                pack(right, mid, rest);
+                scope.spawn(|| pack(left, 0));
+                pack(right, mid);
             });
+        }
+    }
+
+    fn finish_measurements(&mut self, bubbles: &[Bubble], layout: Layout<'_>) {
+        self.pack_search(bubbles, layout);
+        for i in std::mem::take(&mut self.pending) {
+            self.measures[i].adopt_search_height();
         }
         self.reindex(bubbles);
     }
@@ -544,7 +590,7 @@ impl Document {
                 size
             };
             self.len += size.len(new.get(index + 1));
-            if size.search.is_none() {
+            if !size.exact {
                 self.pending.insert(index);
             }
             self.measures.push(size);
@@ -643,12 +689,16 @@ mod tests {
             ..Default::default()
         };
         let mut flat = indexed.clone();
-        indexed.recompute(document.text());
-        let expected: Vec<_> = bubbles
+        indexed.recompute(document.search_rows(&bubbles));
+        let expected: Vec<Vec<_>> = bubbles
             .iter()
-            .flat_map(|b| layout.compute(b).iter().map(Row::text).collect::<Vec<_>>())
+            .map(|b| layout.compute(b).iter().map(Row::text).collect())
             .collect();
-        flat.recompute(expected.iter().map(String::as_str));
+        flat.recompute(expected.iter().enumerate().flat_map(|(index, rows)| {
+            rows.iter()
+                .enumerate()
+                .map(move |(row, text)| (index, row, text.as_str()))
+        }));
         assert_eq!(indexed.total, 256);
         assert_eq!(indexed.matches, flat.matches);
     }
