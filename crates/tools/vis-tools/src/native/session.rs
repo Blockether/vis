@@ -974,6 +974,7 @@ impl driver::Tools for Session {
                     .error
                     .as_ref()
                     .is_some_and(|fault| fault.code == "deadline"),
+                result_detail: result.error.as_ref().and_then(fault_detail),
                 error: result.error.map(|fault| fault.message),
                 activity,
                 attachments: std::mem::take(
@@ -1014,6 +1015,13 @@ fn repair_note(source: &str, replacement: &str) -> String {
     note
 }
 
+fn fault_detail(fault: &Fault) -> Option<Value> {
+    let span = fault.data.as_ref()?.get("span")?;
+    let start = span.get("start")?.as_u64()?;
+    let end = span.get("end")?.as_u64()?;
+    (start <= end).then(|| serde_json::json!({"span": {"start": start, "end": end}}))
+}
+
 fn unsettled(result: Evaluation) -> ToolResult {
     ToolResult {
         stdout: Some(result.stdout),
@@ -1021,6 +1029,7 @@ fn unsettled(result: Evaluation) -> ToolResult {
             .error
             .as_ref()
             .is_some_and(|fault| fault.code == "timeout"),
+        result_detail: result.error.as_ref().and_then(fault_detail),
         error: Some(result.error.map_or_else(
             || "The session worker did not settle the block.".into(),
             |fault| fault.message,
@@ -1067,6 +1076,33 @@ fn io_fault(error: io::Error) -> Fault {
 #[cfg(test)]
 mod evaluation_tests {
     use super::*;
+
+    #[test]
+    fn fault_detail_keeps_only_the_source_span() {
+        let evaluation = |span| Evaluation {
+            stdout: "before-error\n".into(),
+            value: None,
+            error: Some(Fault {
+                code: "eval-error".into(),
+                message: "pos-marker".into(),
+                data: Some(serde_json::json!({"span": span, "other": "not exposed"})),
+            }),
+            settled: false,
+        };
+        let span = serde_json::json!({"start": 22, "end": 54});
+        let result = unsettled(evaluation(span.clone()));
+        assert_eq!(result.stdout.as_deref(), Some("before-error\n"));
+        assert_eq!(result.error.as_deref(), Some("pos-marker"));
+        assert_eq!(
+            result.result_detail,
+            Some(serde_json::json!({"span": span}))
+        );
+        assert!(
+            unsettled(evaluation(serde_json::json!({"start": 2, "end": 1})))
+                .result_detail
+                .is_none()
+        );
+    }
 
     #[test]
     fn repair_note_names_the_added_suffix() {

@@ -178,6 +178,7 @@ impl Runtime for RuntimeStart {
                 scope: self.scope.clone(),
                 codec,
                 revision: Cell::new(0),
+                interrupt_requested: Cell::new(false),
                 binding: RefCell::new(None),
                 generation,
             });
@@ -212,6 +213,7 @@ pub(in super::super) struct Peer {
     scope: Scope,
     codec: Codec,
     revision: Cell<u64>,
+    interrupt_requested: Cell<bool>,
     binding: RefCell<Option<Binding>>,
     generation: u64,
 }
@@ -224,6 +226,15 @@ struct Binding {
 }
 
 impl Peer {
+    pub(in super::super) fn interrupt(&self) {
+        self.interrupt_requested.set(true);
+        drop(self.session.interrupt(InterruptReason::User));
+    }
+
+    pub(in super::super) fn interrupted(&self) -> bool {
+        self.interrupt_requested.get()
+    }
+
     pub(in super::super) fn bind(
         &self,
         host: &LazyWorker,
@@ -339,6 +350,7 @@ impl Live {
     }
 
     pub(in super::super) fn before_eval(&mut self) -> io::Result<()> {
+        self.peer.interrupt_requested.set(false);
         self.checkpoint.before_eval()
     }
 
@@ -444,6 +456,11 @@ impl RuntimeWorker for Worker {
                 result = &mut pending => return result.map(|report| evaluate(report, &source)).map_err(fault),
             };
             if let Some(key) = key {
+                // Cancellation can race ticket reservation on the blocking lane.
+                // Fence the reserved ticket before allowing it to reach the writer.
+                if self.0.interrupt_requested.get() {
+                    self.0.interrupt();
+                }
                 binding.scope.set(Some(callbacks::EvalScope {
                     ticket: key.into(),
                     block: CallId(eval.block),

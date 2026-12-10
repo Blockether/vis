@@ -22,6 +22,9 @@ pub struct ToolResult {
     pub stdout: Option<String>,
     /// A tool error is model input. A fatal error also ends the turn.
     pub error: Option<String>,
+    /// A structured detail for a tool result, such as a source span for a fault.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_detail: Option<Value>,
     pub fatal: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_timeout: bool,
@@ -53,8 +56,15 @@ impl ToolResult {
     pub(crate) fn display_fields(&self, row: &mut Value) {
         row["is_timeout"] = json!(self.is_timeout);
         row["is_repaired"] = json!(self.is_repaired);
+        self.write_result_detail(row);
         if let Some(code) = &self.display_code {
             row["display_code"] = json!(code);
+        }
+    }
+
+    fn write_result_detail(&self, row: &mut Value) {
+        if let Some((detail, row)) = self.result_detail.as_ref().zip(row.as_object_mut()) {
+            row.insert("result_detail".into(), detail.clone());
         }
     }
 
@@ -239,6 +249,7 @@ impl Step {
                         row.insert(field.into(), json!(value));
                     }
                 }
+                result.write_result_detail(&mut row);
                 if result.is_timeout {
                     row["is_timeout"] = json!(true);
                 }

@@ -58,7 +58,7 @@ use vis_core::{
     store::{ModelPin, NewSession, SessionFacts, Store},
 };
 use vis_engine::{
-    driver::{Invocation, Run, Tools},
+    driver::{Cancel, Invocation, Run, Tools},
     prompt,
     transcript::ToolResult,
 };
@@ -473,22 +473,25 @@ impl Installed {
                 )
             })?;
         let result = worker
-            .evaluate(Invocation {
-                run: vis_engine::driver::Run {
-                    session_id: facts.session.id,
-                    turn_id: id.clone(),
-                    run_id: id.clone(),
+            .evaluate(
+                Invocation {
+                    run: vis_engine::driver::Run {
+                        session_id: facts.session.id,
+                        turn_id: id.clone(),
+                        run_id: id.clone(),
+                    },
+                    iteration: 0,
+                    index: 0,
+                    call: vis_providers::canonical::ToolCall {
+                        id,
+                        name: definition.name,
+                        input: Value::Null,
+                    },
+                    source,
+                    provider: None,
                 },
-                iteration: 0,
-                index: 0,
-                call: vis_providers::canonical::ToolCall {
-                    id,
-                    name: definition.name,
-                    input: Value::Null,
-                },
-                source,
-                provider: None,
-            })
+                None,
+            )
             .await
             .map_err(|_| migration::failed(&facts.session.runtime_id))?;
         let mut output = result.stdout.unwrap_or_default();
@@ -1113,10 +1116,63 @@ impl Tools for LazyWorker {
     }
     fn run(&self, call: Invocation) -> LocalFuture<'_, ToolResult> {
         Box::pin(async move {
-            self.evaluate(call)
+            self.evaluate(call, None)
                 .await
                 .unwrap_or_else(|error| failed(error.to_string()))
         })
+    }
+
+    fn run_cancellable<'a>(
+        &'a self,
+        call: Invocation,
+        cancel: &'a Cancel,
+    ) -> LocalFuture<'a, Option<ToolResult>> {
+        Box::pin(async move {
+            let interrupt = EvalInterrupt::default();
+            let mut run = self.evaluate(call, Some(&interrupt));
+            if let Some(result) = cancel.race(&mut run).await {
+                return Some(result.unwrap_or_else(|error| failed(error.to_string())));
+            }
+            // Keep the invocation and activation alive for the peer's unwind fence.
+            // The supervisor reaps a peer that fails to settle within its grace period.
+            if !cancel.parking() && interrupt.send() {
+                drop(run.await);
+            }
+            None
+        })
+    }
+}
+
+#[derive(Default)]
+struct EvalInterrupt {
+    sent: Cell<bool>,
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    peer: Cell<Option<Rc<session_peer::live::Peer>>>,
+}
+
+impl EvalInterrupt {
+    fn bind(&self, worker: &retained::Worker) {
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        self.peer
+            .set(worker.peer.as_ref().map(|live| live.peer.clone()));
+        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+        let _ = worker;
+    }
+
+    fn unbind(&self) -> bool {
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        self.peer.take();
+        self.sent.get()
+    }
+
+    fn send(&self) -> bool {
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        if let Some(peer) = self.peer.take() {
+            self.sent.set(true);
+            peer.interrupt();
+            return true;
+        }
+        false
     }
 }
 
@@ -1185,10 +1241,11 @@ impl LazyWorker {
         }));
     }
 
-    fn evaluate(
-        &self,
+    fn evaluate<'a>(
+        &'a self,
         call: Invocation,
-    ) -> LocalFuture<'_, Result<ToolResult, checkpoint::Unimported>> {
+        interrupt: Option<&'a EvalInterrupt>,
+    ) -> LocalFuture<'a, Result<ToolResult, checkpoint::Unimported>> {
         Box::pin(async move {
             if let Some(error) = self.preflight(&call) {
                 return Ok(failed(error));
@@ -1269,11 +1326,17 @@ impl LazyWorker {
                 self.live.replace(None);
                 return Ok(failed("Cannot start a block in this session peer.".into()));
             }
+            if let Some(interrupt) = interrupt {
+                interrupt.bind(worker);
+            }
             let mut result = worker.run(call).await;
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             let retire_peer = self.settle_peer(worker, &mut result).await;
             #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
             let retire_peer = false;
+            if interrupt.is_some_and(EvalInterrupt::unbind) {
+                hook = None;
+            }
             if let Some(payload) = &mut hook {
                 hook_result(payload, &result);
             }
@@ -1450,6 +1513,9 @@ const CHECKPOINT_WARNING: &str = "The runtime checkpoint did not advance. This l
 const CHECKPOINT_RESTART_WARNING: &str = "The runtime checkpoint did not advance. The next block starts from the last saved state, if any.";
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+const INTERRUPT_RESTART_WARNING: &str = "The session runtime could not resume after interruption. The next block starts from the last checkpoint, if any. Unsaved changes were lost.";
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn checkpoint_failure(result: &mut ToolResult, warning: &str) {
     let text = result.replay_text();
     let separator = if text.is_empty() { "" } else { "\n\n" };
@@ -1571,6 +1637,7 @@ impl LazyWorker {
             return false;
         };
         let saved = peer.settle(self, reusable_before_capture).await;
+        let interrupted = peer.peer.interrupted();
         let retire = !reusable_before_capture || !reusable(worker);
         if let Err(error) = saved {
             glog!(session = self.facts.session.id; "Cannot save the session peer state: {error}");
@@ -1580,13 +1647,16 @@ impl LazyWorker {
                 CHECKPOINT_WARNING
             };
             checkpoint_failure(result, warning);
-            self.warn_checkpoint_failure(warning).await;
+            self.warn_runtime("runtime-checkpoint", warning).await;
+        } else if retire && interrupted {
+            self.warn_runtime("runtime-interrupt", INTERRUPT_RESTART_WARNING)
+                .await;
         }
         retire
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-    async fn warn_checkpoint_failure(&self, warning: &str) {
+    async fn warn_runtime(&self, id: &str, warning: &str) {
         let Some(gw) = self.gateway.upgrade() else {
             return;
         };
@@ -1595,7 +1665,7 @@ impl LazyWorker {
             ("text".into(), json!(warning)),
             ("level".into(), json!("warn")),
             ("scope".into(), json!("session")),
-            ("notice_id".into(), json!("runtime-checkpoint")),
+            ("notice_id".into(), json!(id)),
         ]);
         if let Some(fields) = gw.events().hold_notice(sid, fields)
             && let Err(error) = gw
@@ -1610,7 +1680,7 @@ impl LazyWorker {
                 )
                 .await
         {
-            glog!(session = sid; "Cannot publish the session checkpoint warning: {error:?}");
+            glog!(session = sid; "Cannot publish the session runtime warning: {error:?}");
         }
     }
 

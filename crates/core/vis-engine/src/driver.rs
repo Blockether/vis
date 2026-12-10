@@ -107,6 +107,16 @@ pub trait Tools {
     }
     /// On drop, stop work and revoke any authority to publish later results.
     fn run(&self, call: Invocation) -> LocalFuture<'_, ToolResult>;
+
+    /// Stop this form before returning `None`. Tools that can unwind in place
+    /// may wait for bounded cleanup rather than dropping the invocation.
+    fn run_cancellable<'a>(
+        &'a self,
+        call: Invocation,
+        cancel: &'a Cancel,
+    ) -> LocalFuture<'a, Option<ToolResult>> {
+        Box::pin(cancel.race(self.run(call)))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -349,6 +359,11 @@ impl Cancel {
 
     pub fn stopped(&self) -> bool {
         self.stopped.get()
+    }
+
+    /// Forced parking returns to the last durable step, not live partial state.
+    pub fn parking(&self) -> bool {
+        self.draining.get()
     }
 
     /// Wait for one operation until this run stops. A run has only one active wait.
@@ -1246,7 +1261,7 @@ impl<P: Policy> Driver<'_, P> {
                     self.state_event("turn.progress", progress).await?;
                 }
                 let iteration = call.iteration;
-                let Some(result) = self.cancel.race(self.ports.tools.run(call)).await else {
+                let Some(result) = self.ports.tools.run_cancellable(call, self.cancel).await else {
                     if !self.cancel.draining.get()
                         && let Some(activity) = self
                             .ports
