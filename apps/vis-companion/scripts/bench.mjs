@@ -1,0 +1,459 @@
+// Run from apps/vis-companion after npm ci, playwright install chromium and npm run build:web.
+// Compare builds on the same host, without other benchmarks or builds running.
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { arch, cpus, platform, release } from 'node:os';
+import { extname, join, relative, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { parseArgs } from 'node:util';
+import { gzipSync } from 'node:zlib';
+import { chromium } from 'playwright';
+
+const SESSION = '5adc5b34-3731-47af-8284-f8e1de11c426';
+const LIVE = 'ea83d1a8-3014-4957-aad7-835a74b48170';
+const MACHINE = '09bb6493-ec5c-4a81-ac16-fba7aad27ec5';
+const EPOCH = 'bench-epoch';
+const TITLE = 'Companion benchmark session';
+const TURNS = 2_000;
+const DELTAS = 500;
+const DELTA_MS = 10;
+const IDLE_MS = 10_000;
+const WAIT_MS = 120_000;
+const TS = Date.UTC(2026, 0, 1);
+const API = `/v1/sessions/${SESSION}`;
+const VIEWPORT = { width: 1440, height: 900 };
+const MIME = {
+  '.css': 'text/css', '.html': 'text/html', '.js': 'text/javascript',
+  '.json': 'application/json', '.mjs': 'text/javascript', '.png': 'image/png',
+  '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.woff': 'font/woff',
+  '.woff2': 'font/woff2', '.webp': 'image/webp', '.ico': 'image/x-icon',
+};
+
+const isScript = (path) => /\.m?js$/.test(path);
+const contractJson = (path) => readFile(new URL(`../../../contract/${path}`, import.meta.url), 'utf8').then(JSON.parse);
+
+async function readBuild(directory) {
+  const files = new Map();
+  for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const path = join(entry.parentPath, entry.name);
+    const name = `/${relative(directory, path).split('\\').join('/')}`;
+    files.set(name, { path, mime: MIME[extname(name)] ?? 'application/octet-stream' });
+    if (isScript(name)) {
+      const raw = await readFile(path);
+      Object.assign(files.get(name), { bytes: raw.length, gzip: gzipSync(raw).length });
+    }
+  }
+  assert(files.has('/index.html'), `${directory} has no index.html; build Companion first`);
+  return files;
+}
+
+function scriptSizes(files, paths) {
+  const sizes = { raw_bytes: 0, gzip_bytes: 0 };
+  for (const path of new Set(paths)) {
+    const file = files.get(path);
+    if (file?.bytes === undefined) continue;
+    sizes.raw_bytes += file.bytes;
+    sizes.gzip_bytes += file.gzip;
+  }
+  return sizes;
+}
+
+function history() {
+  return Array.from({ length: TURNS }, (_, index) => {
+    const position = index + 1;
+    const turn_id = `17000000-0000-4000-8000-${String(position).padStart(12, '0')}`;
+    return {
+      turn_id, position, created_at: TS + index * 6_000, status: 'completed',
+      request: `Benchmark history request ${position}. Check the example and report the result.`,
+      iterations: [{
+        position: 1,
+        assistant_prose: `Review ${position}: **all checks passed**. The report lists the result and the next step.`,
+        forms: [],
+      }],
+    };
+  });
+}
+
+function transcriptPage(turns, search) {
+  const limit = Number(search.get('limit') ?? 24);
+  const offset = Number(search.get('offset') ?? Math.max(0, turns.length - limit));
+  // Respect the client's window; do not make a short tail read paint all 2,000 rows.
+  return { turns: turns.slice(offset, offset + limit), offset, total: turns.length, has_more: offset > 0 };
+}
+
+function makeGateway(protocol, capabilityFixture, frameTemplates, files) {
+  const turns = history();
+  const root = '/bench/companion';
+  const row = {
+    id: SESSION, title: TITLE, root, status: 'idle', live: false,
+    channel: 'web', agent_name: 'Vis', goal: null, model: null, created_at: TS,
+    project_id: null, project_name: null, project_position: null, group_id: null,
+    favorite_rank: null, archived_at: null, origin: null, is_awaiting_input: false,
+    awaiting_input_count: 0, current_turn_id: null, was_interrupted: false, was_failed: false,
+    team: { active: 0, total: 0 },
+    agent: { role: 'leader', session_id: SESSION, leader_id: SESSION, interactive: true, routing_locked: false },
+    turn_count: turns.length, answer_count: turns.length, server_time_ms: TS,
+    modified_at: new Date(turns.at(-1).created_at).toISOString(),
+  };
+  const counts = { session_count: 1, live_count: 0, awaiting_count: 0, unread_count: 0, stopped_count: 0 };
+  const project = { root, project_id: null, name: '', last_activity_ms: turns.at(-1).created_at, ...counts };
+  const streams = new Map();
+  const sockets = new Set();
+  const unknown = new Set();
+  let nextStream = 0;
+  let firstPageReads = 0;
+  let target;
+  let origin;
+  const send = (stream, event) => stream.write(`data: ${JSON.stringify(event)}\n\n`);
+  const server = createServer((request, response) => {
+    serve(request, response).catch((error) => {
+      console.error(`Mock gateway ${request.method} ${request.url}:`, error);
+      if (!response.headersSent) response.writeHead(500);
+      response.end();
+    });
+  });
+  server.on('connection', (socket) => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+  });
+
+  async function serve(req, res) {
+    const url = new URL(req.url, origin);
+    const path = decodeURIComponent(url.pathname);
+    if (process.env.BENCH_DEBUG) console.error(req.method, url.pathname, url.search);
+    const json = (body, status = 200) => {
+      res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(body));
+    };
+    if (path === '/v1/attach' && req.method === 'GET') {
+      const id = `bench-${++nextStream}`;
+      streams.set(id, res);
+      const heartbeat = setInterval(() => res.write(': heartbeat\n\n'), 15_000);
+      res.once('close', () => {
+        clearInterval(heartbeat);
+        streams.delete(id);
+        if (target === res) target = undefined;
+      });
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+      send(res, { type: 'stream.ready', stream_id: id, epoch: EPOCH, server_time_ms: Date.now(), max_sessions: 32 });
+      return;
+    }
+    if (path.startsWith('/v1/attach/') && req.method === 'POST') {
+      const stream = streams.get(path.slice('/v1/attach/'.length));
+      if (!stream) return json({ message: 'No such stream' }, 404);
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const { attach, detach } = JSON.parse(Buffer.concat(chunks).toString());
+      const attached = attach.filter(({ session_id }) => session_id === SESSION);
+      if (detach.includes(SESSION) && target === stream) target = undefined;
+      for (const { attach_id } of attached) {
+        target = stream;
+        send(stream, { type: 'session.attached', session_id: SESSION,
+          attach_id, epoch: EPOCH, seq: 0, reset: true, is_live: false, server_time_ms: Date.now(), turn: null });
+      }
+      return json({ attached: attached.map(({ session_id, attach_id }) => ({ session_id, attach_id })),
+        detached: detach, missing: [] });
+    }
+    if (path === '/healthz') return json({ status: 'ok', id: MACHINE, protocol });
+    if (path === '/v1/capabilities') return json({
+      version: capabilityFixture.version, addresses: [origin], protocol,
+      features: {
+        ...capabilityFixture.features,
+        attachments: { ...capabilityFixture.features.attachments, enabled: false },
+        voice: { ...capabilityFixture.features.voice, enabled: false, selected: null, engines: [] },
+        speech: { ...capabilityFixture.features.speech, is_enabled: false, selected: null, engines: [] },
+      },
+    });
+    if (path === '/v1/machines/order') return json({ machine_ids: [MACHINE] });
+    if (path === '/v1/web/brand') return json({});
+    if (path === '/v1/proxy') return json({
+      is_enabled: false, port: null, allowed_domains: [], denied_domains: [], ports: [],
+    });
+    if (path === '/v1/router') return json({ providers: [] });
+    if (path === '/v1/apps') return json({ views: [] });
+    if (path === '/v1/session-groups') return json({
+      project_id: null, groups: [], total: 0, session_total: 0, has_more: false,
+      limit: url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : null,
+      offset: Number(url.searchParams.get('offset') ?? 0),
+    });
+    if (path === '/v1/settings') {
+      if (url.searchParams.has('ids') || url.searchParams.has('global_ids')) return json({ items: {} });
+      return json({ scope: url.searchParams.get('scope') ?? 'global',
+        target_id: url.searchParams.get('target_id'), groups: [], revision: 'bench' });
+    }
+    if (path === `${API}/read` && req.method === 'PUT') {
+      req.resume();
+      return json({ session_id: SESSION, reader: 'bench', seen_answers: TURNS, is_unread: false });
+    }
+    if (path.startsWith(`${API}/turns/`) && path.endsWith('/attachments')) return json({ attachments: [] });
+    if (path === '/v1/sessions') {
+      const matches = !url.searchParams.has('after') && url.searchParams.get('archived') !== 'only' &&
+        (!url.searchParams.has('root') || url.searchParams.get('root') === root);
+      return json({ sessions: matches ? [row] : [], total: Number(matches), has_more: false, next_cursor: null,
+        awaiting: [], grouped: [], overview: { projects: [project], project_count: 1, ...counts } });
+    }
+    if (path === API) return json({
+      ...row, attach: { epoch: EPOCH, cursor: 0 }, queued_turns: [], queue_paused: null,
+      transcript: transcriptPage(turns, url.searchParams), live_views: { views: [] },
+      input_views: { requests: [] }, model_settings: { model: null, default: null },
+    });
+    if (path === `${API}/transcript`) {
+      const page = transcriptPage(turns, url.searchParams);
+      if (page.offset === 0) firstPageReads++;
+      return json(page);
+    }
+    if (path === `${API}/forks`) return json({ turns: turns.map(({ iterations, ...point }) => point) });
+    if (path.startsWith(`${API}/turns/`) && url.searchParams.get('include') === 'trace') {
+      const turn = turns.find(({ turn_id }) => path.endsWith(`/${turn_id}`));
+      return json({ trace: { iterations: turn?.iterations ?? [] } });
+    }
+    if (path.startsWith('/v1/')) {
+      unknown.add(`${req.method} ${path.replace(API, '/v1/sessions/:sid')}`);
+      return json({ message: 'Route not in benchmark fixture' }, 404);
+    }
+    const file = files.get(path) ?? files.get(`${path.replace(/\/$/, '')}/index.html`) ??
+      (!extname(path) && req.headers.accept?.includes('text/html') ? files.get('/index.html') : undefined);
+    if (!file || !['HEAD', 'GET'].includes(req.method)) {
+      res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': file.mime, 'Cache-Control': 'no-store' });
+    res.end(req.method === 'HEAD' ? undefined : await readFile(file.path));
+  }
+
+  return {
+    turns, unknown,
+    get firstPageReads() { return firstPageReads; },
+    async start() {
+      server.listen(0, '127.0.0.1');
+      await once(server, 'listening');
+      origin = `http://127.0.0.1:${server.address().port}`;
+      return origin;
+    },
+    async close() {
+      const closed = once(server, 'close');
+      server.close();
+      for (const socket of sockets) socket.destroy();
+      await closed;
+    },
+    async replay() {
+      const stream = target;
+      assert(stream && !stream.destroyed, 'No active subscription for the benchmark session');
+      const [start, block, delta] = frameTemplates;
+      const now = Date.now();
+      const block_id = `${LIVE}:assistant-prose:1`;
+      let seq = 0;
+      const emit = (event) => {
+        assert(!stream.destroyed && target === stream, 'Client lost the session attach during replay');
+        send(stream, { ...event, session_id: SESSION, turn_id: LIVE, ts: Date.now(), seq: ++seq });
+      };
+      emit({ ...start, position: TURNS + 1, request: 'Benchmark live request', created_at: now, started_at: now });
+      emit({ ...block, block: { ...block.block, id: block_id } });
+      const begin = performance.now();
+      let offset = 0;
+      for (let index = 1; index <= DELTAS; index++) {
+        // Use absolute deadlines so timer drift does not slowly change the workload.
+        await sleep(Math.max(0, begin + index * DELTA_MS - performance.now()));
+        const text = `bench-delta-${String(index).padStart(3, '0')} `;
+        emit({ ...delta, block_id, offset, text });
+        offset += text.length;
+      }
+      // Leave the turn live: a terminal frame would replace it with a fetched row
+      // and the correctness check could pass without painting the streamed text.
+    },
+  };
+}
+
+function metrics(cdp) {
+  return cdp.send('Performance.getMetrics').then(({ metrics }) =>
+    Object.fromEntries(metrics.map(({ name, value }) => [name, value])));
+}
+
+async function heap(cdp, page) {
+  await cdp.send('HeapProfiler.collectGarbage');
+  const { usedSize, totalSize } = await cdp.send('Runtime.getHeapUsage');
+  return {
+    used_bytes: usedSize, total_bytes: totalSize,
+    performance_used_bytes: await page.evaluate(() => performance.memory.usedJSHeapSize),
+  };
+}
+
+async function returnToTail(transcript) {
+  await transcript.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await transcript.page().waitForFunction(() => {
+    const scroller = document.querySelector('[role="region"][aria-label="Transcript"]');
+    return scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 4;
+  });
+}
+
+async function measure(browser, gateway, origin, files) {
+  const context = await browser.newContext({ viewport: VIEWPORT, serviceWorkers: 'block' });
+  const errors = [];
+  try {
+    await context.route('**/*', (route) => new URL(route.request().url()).origin === origin
+      ? route.continue() : route.abort()); // Keep the workload local and disable the HTTP cache.
+    const page = await context.newPage();
+    page.setDefaultTimeout(WAIT_MS);
+    page.on('pageerror', (error) => { errors.push(error.message); console.error(error); });
+    if (process.env.BENCH_DEBUG) page.on('console', (message) => console.error(`Browser ${message.type()}:`, message.text()));
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Performance.enable');
+    await page.addInitScript(({ origin, session, machine }) => {
+      if (location.origin !== origin || window !== window.top) return;
+      for (const prefix of ['', 'CapacitorStorage.']) {
+        localStorage.setItem(`${prefix}vis.connections`, JSON.stringify([{ url: origin, token: 'bench', id: machine, label: 'Benchmark gateway' }]));
+        localStorage.setItem(`${prefix}vis.activeConnection`, origin);
+        localStorage.setItem(`${prefix}vis.primaryConnection`, origin);
+      }
+      const entries = [];
+      const observer = new PerformanceObserver((list) => entries.push(...list.getEntries()));
+      observer.observe({ type: 'longtask', buffered: true });
+      performance.setResourceTimingBufferSize(10_000);
+      window.bench = { longTasks: () => [...entries, ...observer.takeRecords()] };
+      const markVisible = () => {
+        const row = document.querySelector(`[data-session-id="${session}"]`);
+        if (row?.checkVisibility() && row.getBoundingClientRect().width > 0) {
+          window.bench.sessionsVisible = performance.now();
+        } else requestAnimationFrame(markVisible);
+      };
+      requestAnimationFrame(markVisible);
+    }, { origin, session: SESSION, machine: MACHINE });
+    await page.goto(origin, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => window.bench?.sessionsVisible && performance.getEntriesByName('first-contentful-paint').length);
+    if (process.env.BENCH_DEBUG) console.error('Sessions visible');
+    await sleep(IDLE_MS);
+    const startup = await page.evaluate(() => ({
+      first_contentful_paint_ms: performance.getEntriesByName('first-contentful-paint')[0].startTime,
+      sessions_visible_ms: window.bench.sessionsVisible,
+      paths: performance.getEntriesByType('resource')
+        .filter((entry) => entry.startTime <= window.bench.sessionsVisible && new URL(entry.name).origin === location.origin)
+        .map((entry) => decodeURIComponent(new URL(entry.name).pathname)),
+    }));
+    const { paths, ...timing } = startup;
+    const idle_heap = await heap(cdp, page);
+
+    if (process.env.BENCH_DEBUG) console.error('Opening session');
+    await page.getByText(TITLE, { exact: true }).click();
+    const transcript = page.getByRole('region', { name: 'Transcript' });
+    await transcript.getByText(gateway.turns.at(-1).request, { exact: true }).first().waitFor();
+    const outline = page.getByRole('button', { name: 'Jump to a message' });
+    const first = gateway.turns[0].turn_id;
+    const oldest = transcript.locator(`[data-turn-id="${first}"]`);
+    const reads = gateway.firstPageReads;
+    // The automatic earlier-page load can be in flight when the outline opens;
+    // its jump is ignored then. Retry only when no request for page zero was made.
+    for (let attempt = 0; attempt < 3 && gateway.firstPageReads === reads; attempt++) {
+      await outline.evaluate((button) => button.click());
+      await page.getByRole('dialog', { name: 'Jump to a message' })
+        .locator(`[data-outline-id="${first}"]`).evaluate((button) => button.click());
+      for (let waited = 0; waited < 2_000 && gateway.firstPageReads === reads; waited += 100) {
+        await sleep(100);
+      }
+      if (gateway.firstPageReads === reads) console.error('Transcript jump did not request page zero');
+    }
+    assert(gateway.firstPageReads > reads, 'Outline could not load the first page');
+    await oldest.waitFor();
+    if (process.env.BENCH_DEBUG) console.error('Mounted oldest turn');
+    await returnToTail(transcript);
+    const history_rows = await transcript.locator('[data-turn-id]').count();
+    assert.equal(history_rows, TURNS, 'The full history must be rendered before replay');
+    // Let history layout and paint settle outside the timed interval.
+    await sleep(1_000);
+    const history_heap = await heap(cdp, page);
+
+    if (process.env.BENCH_DEBUG) console.error('Replaying live turn');
+    const before = await metrics(cdp);
+    const started = await page.evaluate(() => performance.now());
+    await gateway.replay();
+    const live = transcript.locator(`[data-turn-id="${LIVE}"]`);
+    const tail = `bench-delta-${String(DELTAS).padStart(3, '0')}`;
+    await live.getByText(tail, { exact: false }).last().waitFor();
+    const rendered = (await live.textContent()).match(/bench-delta-\d{3}/g) ?? [];
+    assert.deepEqual(rendered, Array.from({ length: DELTAS }, (_, index) =>
+      `bench-delta-${String(index + 1).padStart(3, '0')}`), 'The browser must render every streamed delta in order');
+    const perf = await page.evaluate(async (start) => {
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const end = performance.now();
+      const tasks = window.bench.longTasks().filter(({ startTime }) => startTime >= start && startTime < end);
+      return { elapsed_ms: end - start, long_tasks: tasks.length,
+        long_task_ms: tasks.reduce((sum, task) => sum + task.duration, 0),
+        longest_task_ms: Math.max(0, ...tasks.map(({ duration }) => duration)) };
+    }, started);
+    const after = await metrics(cdp);
+    const stream_heap = await heap(cdp, page);
+    assert.deepEqual(errors, [], 'Uncaught browser errors');
+    assert.deepEqual([...gateway.unknown], [], 'Unmocked gateway routes');
+    return {
+      ...timing, initial_js: scriptSizes(files, paths), idle_heap, history_heap,
+      stream: { ...perf, history_rows, deltas: rendered.length,
+        script_ms: (after.ScriptDuration - before.ScriptDuration) * 1_000,
+        task_ms: (after.TaskDuration - before.TaskDuration) * 1_000,
+        layout_ms: (after.LayoutDuration - before.LayoutDuration) * 1_000,
+        style_ms: (after.RecalcStyleDuration - before.RecalcStyleDuration) * 1_000, heap: stream_heap },
+    };
+  } finally {
+    await context.close();
+  }
+}
+
+function summarize(samples) {
+  return Object.fromEntries(Object.keys(samples[0]).map((key) => {
+    const values = samples.map((sample) => sample[key]);
+    if (typeof values[0] !== 'number') return [key, summarize(values)];
+    assert(values.every(Number.isFinite), `Invalid metric: ${key}`);
+    values.sort((a, b) => a - b);
+    const middle = Math.floor(values.length / 2);
+    const median = values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2;
+    return [key, { median, min: values[0], max: values.at(-1) }];
+  }));
+}
+
+async function main() {
+  const { values } = parseArgs({ options: {
+    dir: { type: 'string', default: 'dist-web' }, runs: { type: 'string', default: '5' },
+    out: { type: 'string', default: 'bench.json' },
+  } });
+  const runs = Number(values.runs);
+  assert(Number.isSafeInteger(runs) && runs >= 1, '--runs must be a positive integer');
+  const [files, schema, attach, gatewayAnswers] = await Promise.all([
+    readBuild(resolve(values.dir)), contractJson('schema/gateway.json'),
+    contractJson('fixtures/attach-stream.json'), contractJson('fixtures/gateway-answers.json'),
+  ]);
+  const properties = schema.$defs.handshake.properties;
+  const protocol = { protocol: properties.protocol.const, min_client: properties.min_client.const,
+    min_gateway: properties.min_gateway.const, version: '0.0.0-bench', build: null };
+  const templates = attach.compactions.find(({ name }) => name === 'text deltas merge within one span').log;
+  const gateway = makeGateway(protocol, gatewayAnswers.answers['GET /v1/capabilities'], templates, files);
+  const origin = await gateway.start();
+  try {
+    const browser = await chromium.launch({ headless: true, args: ['--enable-precise-memory-info'] });
+    try {
+      const samples = [];
+      for (let run = 1; run <= runs; run++) {
+        console.error(`Companion benchmark: run ${run}/${runs}`);
+        samples.push(await measure(browser, gateway, origin, files));
+      }
+      const bundle = scriptSizes(files, files.keys());
+      const result = {
+        environment: { platform: platform(), release: release(), arch: arch(), cpu: cpus()[0]?.model,
+          node: process.version, chromium: browser.version(), viewport: VIEWPORT },
+        workload: { dir: values.dir, runs, idle_ms: IDLE_MS, history_rows: TURNS, deltas: DELTAS, delta_ms: DELTA_MS },
+        // External JS only: the standalone HTML export embeds its own code.
+        total_js: summarize([bundle]), metrics: summarize(samples), samples,
+      };
+      const json = `${JSON.stringify(result, null, 2)}\n`;
+      await writeFile(values.out, json);
+      process.stdout.write(json);
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    await gateway.close();
+    if (gateway.unknown.size) console.error('Unmocked gateway routes:', [...gateway.unknown].join(', '));
+  }
+}
+
+await main();
