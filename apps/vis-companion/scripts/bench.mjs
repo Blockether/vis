@@ -1,5 +1,7 @@
 // Run from apps/vis-companion after npm ci, playwright install chromium and npm run build:web.
 // Compare builds on the same host, without other benchmarks or builds running.
+// Use --check-history or --check-first-press in a separate parity run, not for timings.
+// Compare with the control report using --history-baseline <json> --check-history --runs 1.
 // Capture idle and history heap snapshots with --heap-snapshot <path prefix> --runs 1.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -13,6 +15,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { chromium } from 'playwright';
+import { checkFirstHistoryPress, checkHistory, compareHistory, watchHistoryAnchor } from './bench-history.mjs';
 
 // BENCH_OBSERVERS=1 counts registrations by target, outside comparison runs.
 
@@ -110,6 +113,7 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files) {
   const unknown = new Set();
   let nextStream = 0;
   let firstPageReads = 0;
+  let forkPosts = 0;
   let target;
   let origin;
   const send = (stream, event) => stream.write(`data: ${JSON.stringify(event)}\n\n`);
@@ -210,6 +214,10 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files) {
       if (page.offset === 0) firstPageReads++;
       return json(page);
     }
+    if (path === `${API}/forks` && req.method === 'POST') {
+      forkPosts++;
+      return json({ message: 'Fork recorded by benchmark' }, 409);
+    }
     if (path === `${API}/forks`) return json({ turns: turns.map(({ iterations, ...point }) => point) });
     if (path.startsWith(`${API}/turns/`) && url.searchParams.get('include') === 'trace') {
       const turn = turns.find(({ turn_id }) => path.endsWith(`/${turn_id}`));
@@ -232,6 +240,7 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files) {
   return {
     turns, unknown,
     get firstPageReads() { return firstPageReads; },
+    get forkPosts() { return forkPosts; },
     async start() {
       server.listen(0, '127.0.0.1');
       await once(server, 'listening');
@@ -324,7 +333,7 @@ function workMetrics(before, after) {
   };
 }
 
-async function measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, snapshotPrefix }) {
+async function measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, snapshotPrefix, checkHistoryParity, checkFirstPress }) {
   const context = await browser.newContext({ viewport: VIEWPORT, serviceWorkers: 'block' });
   const errors = [];
   try {
@@ -475,6 +484,14 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
       return { idle_heap, history_heap, history_rows };
     }
 
+    if (checkFirstPress) {
+      const first_press = await checkFirstHistoryPress(page, oldest, () => gateway.forkPosts);
+      assert.deepEqual(errors, [], 'Uncaught browser errors');
+      assert.deepEqual([...gateway.unknown], [], 'Unmocked gateway routes');
+      return { history_rows, first_press };
+    }
+    const history = checkHistoryParity ? await checkHistory(page, cdp, transcript, gateway.turns) : null;
+
     let historyIdle = {};
     if (historyIdleMs > 0) {
       const before = await metrics(cdp);
@@ -497,6 +514,7 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
       await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
       await cdp.send('Profiler.start');
     }
+    if (history) await watchHistoryAnchor(transcript);
     const before = await metrics(cdp);
     const started = await page.evaluate(() => performance.now());
     await gateway.replay();
@@ -528,11 +546,13 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
       printHotspots(profile);
     }
     const stream_heap = await heap(cdp, page);
+    if (history) Object.assign(history, await watchHistoryAnchor(transcript, 'stop'));
     assert.deepEqual(errors, [], 'Uncaught browser errors');
     assert.deepEqual([...gateway.unknown], [], 'Unmocked gateway routes');
     return {
       ...timing, initial_js, idle_heap, history_heap, ...historyIdle,
       ...ready,
+      ...(history && { history_parity: history }),
       stream: { ...perf, history_rows, deltas: rendered.length,
         ...workMetrics(before, after), heap: stream_heap },
     };
@@ -603,6 +623,9 @@ async function main() {
   const { values } = parseArgs({ options: {
     dir: { type: 'string', default: 'dist-web' }, runs: { type: 'string', default: '5' },
     'heap-snapshot': { type: 'string' },
+    'check-history': { type: 'boolean', default: false },
+    'history-baseline': { type: 'string' },
+    'check-first-press': { type: 'boolean', default: false },
     'startup-only': { type: 'boolean', default: false },
     'history-idle-ms': { type: 'string', default: '0' },
     out: { type: 'string', default: 'bench.json' }, profile: { type: 'string', default: '' }, trace: { type: 'string', default: '' },
@@ -613,10 +636,18 @@ async function main() {
   assert(Number.isSafeInteger(runs) && runs >= 1, '--runs must be a positive integer');
   const startupOnly = values['startup-only'];
   const snapshotPrefix = values['heap-snapshot'];
+  const checkHistoryParity = values['check-history'];
+  const checkFirstPress = values['check-first-press'];
+  const baselineFile = values['history-baseline'];
+  assert(!baselineFile || (checkHistoryParity && runs === 1), '--history-baseline needs --check-history --runs 1');
+  const baseline = baselineFile ? JSON.parse(await readFile(baselineFile, 'utf8')).samples[0].history_parity : null;
+  assert(!baselineFile || baseline, 'Baseline must come from a --check-history run');
   const historyIdleMs = Number(values['history-idle-ms']);
+  assert(!checkFirstPress || !(checkHistoryParity || snapshotPrefix || historyIdleMs || PROFILE || TRACE),
+    '--check-first-press runs on its own');
   assert(Number.isSafeInteger(historyIdleMs) && historyIdleMs >= 0, '--history-idle-ms must be a nonnegative integer');
-  assert(!startupOnly || !(historyIdleMs || PROFILE || TRACE), '--startup-only does not run the history or stream');
-  assert(snapshotPrefix === undefined || (snapshotPrefix && runs === 1 && !startupOnly && !historyIdleMs && !PROFILE && !TRACE),
+  assert(!startupOnly || !(checkHistoryParity || checkFirstPress || historyIdleMs || PROFILE || TRACE), '--startup-only does not run the history or stream');
+  assert(snapshotPrefix === undefined || (snapshotPrefix && runs === 1 && !startupOnly && !checkHistoryParity && !historyIdleMs && !PROFILE && !TRACE),
     '--heap-snapshot needs a path prefix and --runs 1, without other diagnostics');
   const [files, schema, attach, gatewayAnswers] = await Promise.all([
     readBuild(resolve(values.dir)), contractJson('schema/gateway.json'),
@@ -634,17 +665,21 @@ async function main() {
       const samples = [];
       for (let run = 1; run <= runs; run++) {
         console.error(`Companion benchmark: run ${run}/${runs}`);
-        samples.push(await measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, snapshotPrefix }));
+        samples.push(await measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, snapshotPrefix, checkHistoryParity, checkFirstPress }));
       }
       const bundle = scriptSizes(files, files.keys());
       const result = {
         environment: { platform: platform(), release: release(), arch: arch(), cpu: cpus()[0]?.model,
           node: process.version, chromium: browser.version(), viewport: VIEWPORT },
         workload: { dir: values.dir, runs, startup_only: startupOnly, idle_ms: IDLE_MS,
-          history_idle_ms: historyIdleMs, history_rows: TURNS, deltas: snapshotPrefix ? 0 : DELTAS, delta_ms: DELTA_MS },
+          history_idle_ms: historyIdleMs, check_history: checkHistoryParity, check_first_press: checkFirstPress,
+          history_rows: TURNS, deltas: snapshotPrefix || checkFirstPress ? 0 : DELTAS, delta_ms: DELTA_MS },
         // External JS only: the standalone HTML export embeds its own code.
-        total_js: summarize([bundle]), metrics: summarize(samples), samples,
+        total_js: summarize([bundle]),
+        metrics: summarize(samples.map(({ history_parity: _historyParity, ...timing }) => timing)),
+        samples,
       };
+      if (baseline) compareHistory(baseline, samples[0].history_parity);
       const json = `${JSON.stringify(result, null, 2)}\n`;
       await writeFile(values.out, json);
       process.stdout.write(json);
