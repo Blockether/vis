@@ -1,6 +1,4 @@
 use crate::native::{Error, Result};
-#[cfg(all(test, unix))]
-use std::{ffi::CString, os::unix::ffi::OsStrExt};
 use std::{
     fmt,
     fs::File,
@@ -144,70 +142,6 @@ impl<T> ReceiveDeadline<T> for mpsc::Receiver<T> {
                 mpsc::RecvTimeoutError::Timeout => Error::Deadline(phase),
                 mpsc::RecvTimeoutError::Disconnected => Error::PeerLost,
             })
-    }
-}
-
-#[cfg(test)]
-use std::fs;
-
-/// A mode-0700 directory under a host-selected parent. Keep log evidence;
-/// remove known transient files and remove only an empty directory on exit.
-#[cfg(test)]
-#[derive(Debug)]
-pub(crate) struct PrivateDir(PathBuf);
-
-#[cfg(test)]
-impl PrivateDir {
-    /// Windows: an exclusive new directory. It inherits the ACL of the user's
-    /// temporary directory. The launcher grants the jailed worker access.
-    #[cfg(windows)]
-    pub(crate) fn make(root: &Path) -> Result<Self> {
-        use std::sync::atomic::{AtomicU32, Ordering};
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |time| time.subsec_nanos());
-        for _ in 0..64 {
-            let name = format!(
-                "vis-rt-{:x}{:x}{:x}",
-                std::process::id(),
-                nanos,
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            );
-            let path = root.join(name);
-            match fs::create_dir(&path) {
-                Ok(()) => return Ok(Self(path)),
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(e.into()),
-            }
-        }
-        Err(io::Error::from(io::ErrorKind::AlreadyExists).into())
-    }
-
-    #[cfg(unix)]
-    pub(crate) fn make(root: &Path) -> Result<Self> {
-        let bytes = root.join("vis-rt-XXXXXX");
-        let mut template = CString::new(bytes.as_os_str().as_bytes())
-            .map_err(|_| io::Error::other("directory path has a NUL"))?
-            .into_bytes_with_nul();
-        // SAFETY: mkdtemp edits this owned, mutable, terminated template in place.
-        if unsafe { libc::mkdtemp(template.as_mut_ptr().cast()) }.is_null() {
-            return Err(io::Error::last_os_error().into());
-        }
-        use std::{ffi::OsString, os::unix::ffi::OsStringExt};
-        template.pop();
-        Ok(Self(PathBuf::from(OsString::from_vec(template))))
-    }
-
-    pub(crate) fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-#[cfg(test)]
-impl Drop for PrivateDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir(&self.0);
     }
 }
 

@@ -1,5 +1,5 @@
 use super::*;
-use crate::{jail::Jail, native::process::PrivateDir};
+use crate::jail::Jail;
 use std::{fs, path::PathBuf};
 #[cfg(target_os = "linux")]
 use vis_policy::Rule;
@@ -11,7 +11,7 @@ fn direct_jail_denies_outside_access_streams_state_and_reaps_tree() {
     let resources = PathBuf::from(
         std::env::var_os("VIS_JAIL_TEST_RESOURCES").expect("pinned jail release resources"),
     );
-    let private = PrivateDir::make(Path::new("/tmp")).unwrap();
+    let private = tempfile::tempdir_in("/tmp").unwrap();
     let root = private.path().canonicalize().unwrap();
     let allowed = root.join("allowed");
     let outside = root.join("outside");
