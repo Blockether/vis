@@ -295,7 +295,6 @@ fn cycle_focus(state: &mut ShellState) -> bool {
 pub struct Model<'a> {
     pub header: Header,
     pub footer: Footer,
-    pub zen: bool,
     pub subagent: bool,
     pub loading: bool,
     pub building: bool,
@@ -383,15 +382,10 @@ pub fn render(
         0
     };
     let docked = available.width.saturating_sub(panel_width) >= 60;
-    let (sidebar, base_chat, panel) =
+    let (sidebar, chat, panel) =
         layout::split_width(area, rail, if docked { panel_width } else { 0 });
-    let chat = if model.zen {
-        layout::zen_column(base_chat)
-    } else {
-        base_chat
-    };
-    let header = if model.zen { 0 } else { header::HEIGHT };
-    let footer = if model.zen { 0 } else { footer::HEIGHT };
+    let header = header::HEIGHT;
+    let footer = footer::HEIGHT;
     let composer = if model.subagent {
         0
     } else if features.shows(Slot::Composer) {

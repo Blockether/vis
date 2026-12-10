@@ -672,7 +672,6 @@ pub fn draw(
                 && (runtime.attempted_startup || !app.startup_failed())),
         loading: session.is_some_and(|session| session.is_loading()),
         cancelling: session.is_some_and(|session| session.cancelling()),
-        zen: runtime.zen,
         now_ms,
         ..Model::default()
     };

@@ -21,7 +21,6 @@ import {
   DownloadIcon,
   LivePanelIcon,
   SettingsIcon,
-  ZenIcon,
 } from './icons';
 import { Button, SidebarToggle } from '@/components/ui/button';
 import { BAND_EDGE_CLASS } from '@/components/ui/classes';
@@ -112,8 +111,6 @@ export type SessionHeaderCommands = Readonly<{
   /** Show the export formats under `anchor`. Absent for a session without turns. */
   exportSession?: (anchor: AnchorBox) => void;
   settings?: () => void;
-  /** Hide the chrome and keep only the transcript. */
-  zen?: () => void;
   /** Open the session that started this subagent session. */
   openParent?: (sid: string) => void;
 }>;
@@ -386,16 +383,6 @@ export function SessionHeader({
                 const anchor = kebab.current?.getBoundingClientRect();
                 closeMenu();
                 if (anchor) commands.exportSession?.(anchor);
-              }}
-            />
-          )}
-          {commands.zen && (
-            <DropdownMenuItem
-              title="Zen mode"
-              icon={<ZenIcon className="size-3.5" />}
-              onSelect={() => {
-                closeMenu();
-                commands.zen?.();
               }}
             />
           )}

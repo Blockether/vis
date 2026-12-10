@@ -96,7 +96,6 @@ pub struct Runtime {
     pub(super) now_ms: u64,
     pub(super) fold_labels: Option<Vec<(char, super::hit::Disclosure, Action)>>,
     pub(super) activity_search: Option<(String, String)>,
-    pub zen: bool,
     pub(super) staged_previews: Vec<tempfile::TempDir>,
 }
 
@@ -1231,10 +1230,6 @@ impl Runtime {
             "pick-file" => return self.pick_files(session),
             "focus-attachments" => return self.inspect(app),
             "view-images" | "open-newest-image" => return self.image_key(session, verb),
-            "toggle-zen-mode" => {
-                self.zen = !self.zen;
-                None
-            }
             "search-open" => Some(TranscriptMsg::OpenFind),
             "recenter" | "scroll-to-bottom" => Some(TranscriptMsg::Latest),
             "scroll-to-top" => Some(TranscriptMsg::Top),

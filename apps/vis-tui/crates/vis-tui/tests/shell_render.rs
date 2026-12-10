@@ -23,7 +23,7 @@ fn shell_keeps_chrome_in_its_rows() {
         .map(|e| e.unwrap().path())
         .collect();
     entries.sort();
-    assert_eq!(entries.len(), 13);
+    assert_eq!(entries.len(), 12);
     for input_path in &entries {
         let input: Value = serde_json::from_slice(&fs::read(input_path).unwrap()).unwrap();
         let kind = input_path.file_stem().unwrap().to_str().unwrap();
@@ -118,7 +118,6 @@ fn shell_keeps_chrome_in_its_rows() {
                                     header,
                                     footer,
                                     empty: true,
-                                    zen: input["zen"].as_bool().unwrap_or(false),
                                     loading: input["loading"].as_bool().unwrap_or(false),
                                     building: input["building"].as_bool().unwrap_or(false),
                                     subagent: input["parent"].is_string(),
@@ -148,7 +147,6 @@ fn shell_keeps_chrome_in_its_rows() {
                     "empty-agent" => &["Child", "#123e4567"],
                     "empty-loading" => &["Loading session", "cancel"],
                     "empty-building" => &["Starting session"],
-                    "empty-zen" => &["──"],
                     _ => &["Untitled session"],
                 };
                 let buffer = terminal.backend().buffer();

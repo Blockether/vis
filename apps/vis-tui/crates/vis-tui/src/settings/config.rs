@@ -20,7 +20,7 @@ static LOCK: Mutex<()> = Mutex::new(());
 static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 
 pub fn defaults() -> Preferences {
-    serde_json::json!({"theme_name":"auto", "show_code":true, "summarize_steps":true, "zen_mode":false})
+    serde_json::json!({"theme_name":"auto", "show_code":true, "summarize_steps":true})
         .as_object().cloned().unwrap_or_default()
 }
 

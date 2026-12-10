@@ -7,10 +7,8 @@ import { paintThemePref } from '../lib/theme';
 import {
   setCodeShown,
   setStepsSummarized,
-  setZenMode,
   useCodeShown,
   useStepsSummarized,
-  useZenMode,
 } from '../lib/transcript-display';
 import {
   DEFAULT_SPEECH_PREFS,
@@ -21,7 +19,6 @@ import {
 } from '../lib/storage';
 import { speechOutput } from '../lib/speech';
 import { MinusIcon, PlusIcon, SearchIcon } from '../components/icons';
-import { ZenPictureChoice } from '../components/ZenPictures';
 import { AUTO_THEME_PREF, THEMES } from '../lib/themes.generated';
 import { Alert } from '@/components/ui/alert';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
@@ -112,7 +109,6 @@ export function SettingsDialog({
   const showCode = useCodeShown();
   const local = useLocalEngine();
   const summarizeSteps = useStepsSummarized();
-  const zen = useZenMode();
   const [pref, setPref] = useState<ThemePref>(AUTO_THEME_PREF);
   // A white label with a theme has one palette, so there is nothing to choose.
   const hasBrandTheme = useBrand().theme !== undefined;
@@ -321,19 +317,6 @@ export function SettingsDialog({
           onCheckedChange={setStepsSummarized}
         />
       ),
-    },
-    {
-      label: 'Zen mode',
-      description:
-        'Show only the transcript and the composer, in a centred column. Leave it with the mark at the top corner of the session.',
-      control: <Switch label="Zen mode" checked={zen} onCheckedChange={setZenMode} />,
-    },
-    {
-      label: 'Zen pictures',
-      description:
-        'Show a picture on each side of the transcript in Zen mode. A narrow window has no space for them.',
-      control: <ZenPictureChoice />,
-      isStacked: true,
     },
     ...(thinkingModes
       ? [

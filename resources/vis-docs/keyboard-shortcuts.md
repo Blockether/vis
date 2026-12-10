@@ -36,7 +36,7 @@ Press **Ctrl+X**, a group key, then a command key. For example, **Ctrl+X s n** s
 | Ctrl+X s | Sessions: new, switch, delete, archive, fork, group, export, and metrics |
 | Ctrl+X g | Session group: new, rename, colour, settings, archive, and delete |
 | Ctrl+X m | Models and answers: model, thinking level, answer length, and providers |
-| Ctrl+X b | View: search, jump, folds, zen mode, side panel, **Projects**, and agent details |
+| Ctrl+X b | View: search, jump, folds, side panel, **Projects**, and agent details |
 | Ctrl+X a | Attachments: attach a file, review attachments, view pictures, and play recordings |
 | Ctrl+X v | Voice: recording and voice conversation |
 | Ctrl+X q | Queue: send or edit queued messages |
@@ -94,7 +94,6 @@ Groups reserve **g** and digits. If keys conflict, the first binding wins and Vi
 | `recenter` | Ctrl+X b j | Jump to the bottom |
 | `live-panel` | Ctrl+X b p | Show or hide the side panel |
 | `toggle-detail-labels` | Ctrl+X b z | Show or hide the fold labels |
-| `toggle-zen-mode` | Ctrl+X b Z (Shift+Z) | Show or hide the header and the footer |
 | `toggle-help` | Ctrl+X h | Show or hide the keyboard shortcuts |
 | `pick-file` | Ctrl+X a a | Attach a file |
 | `focus-attachments` | Ctrl+X a i | Open the attachments and apps |

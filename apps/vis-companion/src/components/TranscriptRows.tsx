@@ -17,8 +17,8 @@ export const TRANSCRIPT_SCROLLER_CLASS =
  * The reading column inside the scroller. `outline` keeps the gutter of the outline rail
  * beside the text, and `empty` centres the new-session cue instead of the turns.
  */
-export function transcriptColumnClass({ zen, outline, empty }: { zen: boolean; outline: boolean; empty: boolean }): string {
-  return `transcript-column mx-auto min-h-full w-full ${zen ? 'zen-column' : 'max-w-3xl mouse:max-w-6xl'} ${outline ? 'has-outline' : ''} ${
+export function transcriptColumnClass({ outline, empty }: { outline: boolean; empty: boolean }): string {
+  return `transcript-column mx-auto min-h-full w-full max-w-3xl mouse:max-w-6xl ${outline ? 'has-outline' : ''} ${
     empty ? 'flex flex-col py-4 sm:py-6' : 'flex flex-col justify-end pb-10'
   }`;
 }

@@ -31,7 +31,7 @@
         {
           "const": "view",
           "title": "View",
-          "description": "Search, folds, Zen mode and panels",
+          "description": "Search, folds and panels",
           "x-vis-key": "b"
         },
         {
@@ -278,14 +278,6 @@
           "x-vis-key": "z",
           "x-vis-group": "view",
           "$comment": "z is the vim fold prefix: the jump-label overlay toggles folds."
-        },
-        {
-          "const": "toggle-zen-mode",
-          "title": "zen mode",
-          "description": "Show only the transcript and the prompt",
-          "x-vis-key": "Z",
-          "x-vis-group": "view",
-          "$comment": "Zen mode shows only the transcript and the prompt."
         },
         {
           "const": "live-panel",

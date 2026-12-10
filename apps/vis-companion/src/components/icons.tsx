@@ -90,7 +90,6 @@ import {
   Ellipsis,
   EllipsisVertical,
   Eraser,
-  Focus,
   Folder,
   FolderPlus,
   GitFork,
@@ -467,11 +466,6 @@ export function RefreshIcon({ isBusy = false, className }: { isBusy?: boolean; c
 }
 export function SettingsIcon({ className }: { className?: string }) {
   return <Mark icon={Settings} className={className} />;
-}
-
-/** Zen mode: the transcript alone in the middle of the window. */
-export function ZenIcon({ className }: { className?: string }) {
-  return <Mark icon={Focus} className={className} />;
 }
 
 /** The desk's sidebar, as the one glyph every desktop app uses for putting it away. */

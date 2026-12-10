@@ -62,8 +62,8 @@ it('finds application and machine settings with one search, and Escape clears it
   expect(screen.getByText('No application settings match “compress”.')).toBeVisible();
 
   await user.clear(search);
-  await user.type(search, 'zen');
-  expect(screen.getByRole('switch', { name: /Zen mode/ })).toBeVisible();
+  await user.type(search, 'code mode');
+  expect(screen.getByRole('switch', { name: /Code mode/ })).toBeVisible();
   expect(screen.queryByRole('switch', { name: /Compact mode/ })).toBeNull();
   expect(await screen.findByText('Hidden without matches: tower')).toBeVisible();
 

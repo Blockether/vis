@@ -106,7 +106,7 @@ export function TranscriptExport({ data, client }: { data: TranscriptExportData;
         />
       ) : (
         <div className={`${TRANSCRIPT_SCROLLER_CLASS} bg-ink`} role="region" aria-label="Transcript">
-          <div className={transcriptColumnClass({ zen: false, outline: false, empty: true })}>
+          <div className={transcriptColumnClass({ outline: false, empty: true })}>
             <p className="text-body text-dialog-hint">
               This export does not hold the conversation of this subagent. To get it, export the leader session
               again with the current Vis.
@@ -172,7 +172,7 @@ function SessionTranscript({ data, client, top, onOpen }: {
         <div ref={scrollRef} className={`${TRANSCRIPT_SCROLLER_CLASS} bg-ink`} role="region" aria-label="Transcript">
           <div
             ref={columnRef}
-            className={transcriptColumnClass({ zen: false, outline: showsOutline, empty: turns.length === 0 })}
+            className={transcriptColumnClass({ outline: showsOutline, empty: turns.length === 0 })}
           >
             <div className="mb-8">
               <section aria-label="Session metrics" className="border-b border-edge-strong">

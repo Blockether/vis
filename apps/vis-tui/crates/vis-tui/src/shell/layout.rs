@@ -100,19 +100,6 @@ pub fn frame(area: Rect, h: Heights) -> Layout {
     }
 }
 
-pub fn zen_column(area: Rect) -> Rect {
-    let ratio = (1.0 + f64::sqrt(5.0)) / 2.0;
-    let width = ((f64::from(area.width) / ratio).round() as u16)
-        .max(60)
-        .min(area.width);
-    Rect::new(
-        area.x.saturating_add((area.width - width) / 2),
-        area.y,
-        width,
-        area.height,
-    )
-}
-
 pub fn split_width(area: Rect, sidebar: u16, panel: u16) -> (Rect, Rect, Rect) {
     let sidebar = sidebar.min(area.width);
     let panel = panel.min(area.width - sidebar);

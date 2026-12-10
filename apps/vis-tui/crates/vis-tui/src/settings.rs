@@ -1181,10 +1181,7 @@ fn action(state: &mut SettingsState, row: &Row) -> Effect {
     }
     if row.locked.is_none() {
         if row.kind == Kind::Local
-            && !matches!(
-                row.id.as_str(),
-                "theme_name" | "zen_left_image" | "zen_right_image"
-            )
+            && row.id != "theme_name"
         {
             let value = json!(
                 !state

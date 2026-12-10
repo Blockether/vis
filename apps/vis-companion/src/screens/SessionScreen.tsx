@@ -69,9 +69,7 @@ import { BrandLogo } from '../components/BrandLogo';
 import { Alert } from '@/components/ui/alert';
 import { Button, LoadMore } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
-import { ArrowDownIcon, MicIcon, SendIcon, StopIcon, ZenIcon } from '../components/icons';
-import { ZenPictures } from '../components/ZenPictures';
-import { setZenMode, useZenMode } from '../lib/transcript-display';
+import { ArrowDownIcon, MicIcon, SendIcon, StopIcon } from '../components/icons';
 import { useCommands } from '../lib/commands';
 import { isLiveVoiceActive, isLiveVoiceOf, useLiveVoice } from '../lib/live-voice-owner';
 import { AppRevealContext, SessionAppsReadContext, SessionAppViewsContext } from '../components/AppAttachment';
@@ -1141,8 +1139,6 @@ export function SessionScreen({
     [client, sid],
   );
   const openingTranscript = useMemo(() => client.cachedTranscript(sid), [client, sid]);
-  // Zen mode keeps only the transcript and the composer, in a golden ratio column.
-  const zen = useZenMode();
   const [session, setSession] = useState<Session | null>(() => client.cachedSession(sid));
   // An archived session is read-only: the gateway takes no new turn in it.
   const isArchived = session !== null && sessionIsArchived(session);
@@ -5108,13 +5104,10 @@ export function SessionScreen({
   // does a control that already answered it, such as a picker or the composer's menus.
   // The layer is read in the capture phase, as the key arrives, because a dialog's own
   // listener can take the dialog down before this one runs.
-  // Zen mode is the next layer down: Escape leaves it before it stops a turn. Reported:
-  // Safari's full screen window left full screen on that Escape and kept Zen, because
-  // Safari leaves full screen on every Escape the page does not claim.
   // A subagent session has no stop: the stop of its leader also stops it.
   const stopsTurn = running && session?.agent?.role !== 'subagent';
   useEffect(() => {
-    if (!isActive || (!stopsTurn && !zen)) return;
+    if (!isActive || !stopsTurn) return;
     let forLayer: KeyboardEvent | null = null;
     const onKeyArrives = (event: KeyboardEvent) => {
       forLayer = event.key === 'Escape' && isLayerUp() ? event : null;
@@ -5122,8 +5115,7 @@ export function SessionScreen({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event === forLayer) return;
       event.preventDefault();
-      if (zen) setZenMode(false);
-      else cancelRef.current();
+      cancelRef.current();
     };
     window.addEventListener('keydown', onKeyArrives, true);
     window.addEventListener('keydown', onKeyDown);
@@ -5131,7 +5123,7 @@ export function SessionScreen({
       window.removeEventListener('keydown', onKeyArrives, true);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [stopsTurn, zen, isActive]);
+  }, [stopsTurn, isActive]);
 
   const slashText = prompt.trimStart();
   const slashOpen =
@@ -6137,7 +6129,7 @@ export function SessionScreen({
   const outlineTotal = earlierRemaining + outlineEntries.length;
   // The gutter beside the text comes from the turns that the veil already holds, so the
   // reveal keeps the width of every line. Only the rail waits for the veil to drop.
-  const outlineGutter = !zen && outlineTotal >= OUTLINE_MIN_TURNS;
+  const outlineGutter = outlineTotal >= OUTLINE_MIN_TURNS;
   const showsOutline = !loading && outlineGutter;
   const readOutline = (signal: AbortSignal) =>
     client
@@ -6312,7 +6304,7 @@ export function SessionScreen({
     agentPath: isSubagent && session?.agent ? agentPath(sid, session.agent, team.agents, title) : undefined,
   };
   // The export formats hang under `anchor`: the header menu gives its own control. The key and
-  // the palette use the header, or the top of the pane in Zen mode, which has no header.
+  // the palette use the header, or the top of the pane.
   const askExport = (anchor?: AnchorBox) => {
     const surface = surfaceRef.current?.getBoundingClientRect();
     const header = surfaceRef.current?.querySelector('[data-session-header]')?.getBoundingClientRect();
@@ -6326,7 +6318,6 @@ export function SessionScreen({
     openParent: (parentId) => onOpenSession(parentId),
     exportSession: canExport ? askExport : undefined,
     settings: () => setSettingsOpen(true),
-    zen: () => setZenMode(true),
     toggleArtifacts: () => {
       setLinkedAttachmentId(null);
       setArtifactsOpen((was) => !was);
@@ -6337,9 +6328,9 @@ export function SessionScreen({
     setPanelChoice(!isPanelOpen);
   };
   const closeApp = () => setPickedAppId(null);
-  // The command toggles the only app. With more apps, or without a header, it asks the menu.
+  // The command toggles the only app. With more apps it asks the menu.
   const askApps = () => {
-    const only = listedApps.length === 1 || zen ? listedApps[0] : undefined;
+    const only = listedApps.length === 1 ? listedApps[0] : undefined;
     if (only) toggleApp(only.id);
     else setAppsAsked((count) => count + 1);
   };
@@ -6347,7 +6338,6 @@ export function SessionScreen({
   const parentId = isSubagent ? session?.agent?.parent_id : undefined;
   useCommands({
     recenter: () => scrollToEnd('smooth'),
-    'toggle-zen-mode': () => setZenMode(!zen),
     'live-panel': panelViews.length > 0 && (() => togglePanel()),
     'session-apps': listedApps.length > 0 && askApps,
     providers: onManageProviders && (() => onManageProviders()),
@@ -6378,9 +6368,8 @@ export function SessionScreen({
           ref={surfaceRef}
           // A hover note, such as the task of an agent, stays in this pane below its header.
           data-hover-note-bounds
-          className={`relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${zen ? 'zen-surface' : 'bg-ink'}`}
+          className={`relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-ink`}
         >
-          {zen && <ZenPictures />}
           {/* A run BLOCKED on the operator (`vis.request_human_input`) parks until it
            is answered. Its overlay stands in THIS pane, so a waiting question
            never covers the desk beside it — the TUI shows the same form. */}
@@ -6389,15 +6378,7 @@ export function SessionScreen({
           {settingsOpen && (
             <ScopedSettingsDialog client={client} target={{ ...settingsTarget, label: headerModel.title }} onClose={() => setSettingsOpen(false)} />
           )}
-          {zen ? (
-            // The only chrome in Zen mode: one quiet mark at the corner, which leaves it.
-            <div className="absolute right-[max(0.5rem,env(safe-area-inset-right))] top-[max(0.5rem,env(safe-area-inset-top))] z-20 opacity-50 transition-opacity duration-300 focus-within:opacity-100 hover:opacity-100 motion-reduce:transition-none">
-              <Button size="icon" aria-label="Leave Zen mode" title="Leave Zen mode" variant="ghost" onClick={() => setZenMode(false)}>
-                <ZenIcon className="size-3.5" />
-              </Button>
-            </div>
-          ) : (
-            <SessionHeader
+          <SessionHeader
               model={headerModel}
               commands={headerCommands}
               sidebar={sidebar}
@@ -6412,7 +6393,6 @@ export function SessionScreen({
                   : undefined
               }
             />
-          )}
           {pickedApp?.slot === 'sheet' && (
             <SessionAppSlot client={client} sid={sid} view={pickedApp.view} slot="sheet" onClose={closeApp} />
           )}
@@ -6480,7 +6460,7 @@ export function SessionScreen({
             actually wants: one short phase message, not the entire log re-scanned. */}
             <div
               ref={scrollRef}
-              className={`${TRANSCRIPT_SCROLLER_CLASS} ${zen ? '' : 'bg-ink'}`}
+              className={`${TRANSCRIPT_SCROLLER_CLASS} bg-ink`}
               data-keeps-reading-position
               onClickCapture={handleDisclosureClick}
               onScroll={handleScroll}
@@ -6493,7 +6473,7 @@ export function SessionScreen({
               <div ref={ballastRef} aria-hidden="true" data-scroll-ballast="" />
               <div
                 ref={transcriptRef}
-                className={transcriptColumnClass({ zen, outline: outlineGutter, empty: !turns.length && !runningTurn })}
+                className={transcriptColumnClass({ outline: outlineGutter, empty: !turns.length && !runningTurn })}
               >
                 {error && <Alert variant="destructive">{error}</Alert>}
 
@@ -6596,11 +6576,7 @@ export function SessionScreen({
             the caret and the queued turns survive a look at what the session made. */}
           <footer
             style={safeBottomStyle}
-            className={`relative z-10 shrink-0 pb-[calc(0.375rem+var(--safe-bottom,env(safe-area-inset-bottom)))] ${isSubagent ? '' : 'pt-1.5 sm:pt-2'} ${
-              zen
-                ? 'zen-footer'
-                : `${isSubagent ? '' : 'border-t border-edge-strong'} bg-ink pl-[max(0.875rem,env(safe-area-inset-left))] pr-[max(0.875rem,env(safe-area-inset-right))] sm:pl-[max(1.5rem,env(safe-area-inset-left),calc((100%_-_46rem)/2))] sm:pr-[max(1.5rem,env(safe-area-inset-right),calc((100%_-_46rem)/2))] mouse:pl-[max(1.5rem,env(safe-area-inset-left),calc((100%_-_var(--container-6xl))/2_+_1.5rem))] mouse:pr-[max(1.5rem,env(safe-area-inset-right),calc((100%_-_var(--container-6xl))/2_+_1.5rem))]`
-            } ${artifactsOpen ? 'hidden' : ''}`}
+            className={`relative z-10 shrink-0 pb-[calc(0.375rem+var(--safe-bottom,env(safe-area-inset-bottom)))] ${isSubagent ? '' : 'pt-1.5 sm:pt-2'} ${isSubagent ? '' : 'border-t border-edge-strong'} bg-ink pl-[max(0.875rem,env(safe-area-inset-left))] pr-[max(0.875rem,env(safe-area-inset-right))] sm:pl-[max(1.5rem,env(safe-area-inset-left),calc((100%_-_46rem)/2))] sm:pr-[max(1.5rem,env(safe-area-inset-right),calc((100%_-_46rem)/2))] mouse:pl-[max(1.5rem,env(safe-area-inset-left),calc((100%_-_var(--container-6xl))/2_+_1.5rem))] mouse:pr-[max(1.5rem,env(safe-area-inset-right),calc((100%_-_var(--container-6xl))/2_+_1.5rem))] ${artifactsOpen ? 'hidden' : ''}`}
           >
             {/* Anchored to the footer's top edge, so it always clears the queue
               tray and composer no matter how tall they grow. Hidden while a

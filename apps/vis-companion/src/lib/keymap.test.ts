@@ -36,7 +36,6 @@ describe('chordStep', () => {
   });
 
   it('keeps an exact capital apart from its lower case, and falls back for a held Shift', () => {
-    expect(chordStep({ group: 'view' }, key('Z'))).toEqual({ kind: 'verb', verb: verb('toggle-zen-mode') });
     expect(chordStep({ group: 'view' }, key('z'))).toEqual({ kind: 'verb', verb: verb('toggle-detail-labels') });
     expect(chordStep({ group: 'session' }, key('S'))).toEqual({ kind: 'verb', verb: verb('show-sessions') });
   });

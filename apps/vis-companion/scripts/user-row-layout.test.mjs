@@ -13,7 +13,7 @@ const turns = ['First request', 'Next request'].map((request, i) => ({
   turn_id: String(i), position: i + 1, request, content: [{ type: 'text', text: 'Reply' }],
 }));
 createRoot(document.getElementById('root')!).render(
-  <main className={transcriptColumnClass({ zen: false, outline: false, empty: false })}>
+  <main className={transcriptColumnClass({ outline: false, empty: false })}>
     {turns.map(turn => <StoredTurnRow key={turn.turn_id} turn={turn} settled />)}
   </main>,
 );

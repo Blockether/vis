@@ -172,13 +172,6 @@ impl Row {
                     .and_then(Value::as_str)
                     .unwrap_or("auto")
                     .to_owned(),
-                "zen_left_image" | "zen_right_image" => prefs
-                    .get(&self.id)
-                    .and_then(Value::as_str)
-                    .and_then(|path| std::path::Path::new(path).file_name())
-                    .and_then(|path| path.to_str())
-                    .unwrap_or("None")
-                    .to_owned(),
                 _ => yes_no(
                     prefs
                         .get(&self.id)
@@ -389,21 +382,6 @@ fn prefs() -> Vec<Row> {
             "summarize_steps",
             "Compact mode",
             "Fold the steps between progress notes into one row with their state, live views and time. Open the row to see their thinking, code and Activity. Turn off to show Activity for each step.",
-        ),
-        (
-            "zen_mode",
-            "Zen mode",
-            "Hide the header and the footer, so the screen shows only the transcript and the prompt.",
-        ),
-        (
-            "zen_left_image",
-            "Zen left picture",
-            "A picture or a text file of ASCII art in the left margin of Zen mode. Enter an empty path to remove it.",
-        ),
-        (
-            "zen_right_image",
-            "Zen right picture",
-            "A picture or a text file of ASCII art in the right margin of Zen mode. Enter an empty path to remove it.",
         ),
     ] {
         let mut row = Row::new(Kind::Local, id, label);

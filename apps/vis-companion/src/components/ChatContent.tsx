@@ -54,7 +54,6 @@ import {
   isRuntimeCodeBlock,
   useCodeShown,
   useStepsSummarized,
-  useZenMode,
 } from '../lib/transcript-display';
 import { isForkNotice, isLeaderCancelNotice } from '../lib/transcript-outline';
 import { useStickyOverlay } from '../lib/sticky-overlay';
@@ -4802,11 +4801,9 @@ export const AssistantMessage = memo(function AssistantMessage({
   // `provider/model` (the gateway stamps it from the last completed iteration's
   // routing) — a finished-looking meta line under a turn that is still working.
   const inFlight = streaming || IN_FLIGHT_STATUSES.has(String(turn.status ?? ''));
-  // Zen mode drops the turn summary, as the TUI does.
-  const zen = useZenMode();
   // /goal starts a model turn. Keep its recorded usage despite the command prefix.
   const meta =
-    !zen && !inFlight && (assistantUsage(turn) || (!commandTurn(turn) && !cancelled))
+    !inFlight && (assistantUsage(turn) || (!commandTurn(turn) && !cancelled))
       ? turnMetaSummary(turn)
       : null;
   const fallbackNote = meta && !cancelled ? turnFallbackNote(turn) : null;
