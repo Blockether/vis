@@ -58,7 +58,7 @@ const INSTALL: &str = r#"$ProgressPreference = 'SilentlyContinue'
 $installer = Join-Path ([IO.Path]::GetTempPath()) ("install-vis-" + [Guid]::NewGuid() + ".ps1")
 try {
   Invoke-WebRequest -UseBasicParsing -Uri $env:VIS_INSTALLER -OutFile $installer
-  & $installer --components web,desktop
+  & $installer --components 'web,desktop'
 } catch {
   Write-Output $_.Exception.Message
   exit 1
@@ -347,6 +347,8 @@ fn task_shell(script: &str) -> Command {
     command
 }
 
+/// The script goes as `-EncodedCommand`: Windows passes a command line as one
+/// string, and PowerShell drops the quotes of a plain `-Command` argument.
 #[cfg(windows)]
 fn task_shell(script: &str) -> Command {
     let mut command = Command::new("powershell.exe");
@@ -355,10 +357,33 @@ fn task_shell(script: &str) -> Command {
         "-NonInteractive",
         "-ExecutionPolicy",
         "Bypass",
-        "-Command",
-        script,
+        "-EncodedCommand",
+        &encoded_command(script),
     ]);
     command
+}
+
+/// Base64 of the UTF-16LE text, as `powershell.exe -EncodedCommand` reads it.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn encoded_command(script: &str) -> String {
+    const ALPHABET: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let group = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |sum, (i, byte)| sum | u32::from(*byte) << (16 - 8 * i));
+        for i in 0..4 {
+            text.push(if i <= chunk.len() {
+                ALPHABET[(group >> (18 - 6 * i) & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    text
 }
 
 /// Keep the newest lines of a task's output in its log.
@@ -730,6 +755,15 @@ mod tests {
         let started = std::time::Instant::now();
         assert!(read_login_env(&shell, Duration::from_millis(300)).is_empty());
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn encodes_a_script_as_powershell_reads_it() {
+        // [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes(...))
+        assert_eq!(encoded_command(""), "");
+        assert_eq!(encoded_command("a"), "YQA=");
+        assert_eq!(encoded_command("exit 0"), "ZQB4AGkAdAAgADAA");
+        assert_eq!(encoded_command("\"ł\""), "IgBCASIA");
     }
 
     #[test]
