@@ -180,14 +180,14 @@ def frame_grids(out, count):
         # keep the rest of the footer, including its cursor and styles.
         last = "".join(text for text, _ in lines[-1]).strip()
         provider = None
-        if last == "Loading limits…" or last.startswith("No provider configured."):
+        if last in ("Loading limits…", "No provider configured. Press C-x m p to add one."):
             provider = lines[-1]
             lines[-1] = None
         status = "".join(text for text, _ in lines[-2])
         git_status = None
         git = re.search(r" {2,}(?:No git|git …) *$", status)
         if status.lstrip().startswith("reasoning:") and git:
-            start = status.index("  ", status.index("reasoning:"))
+            start = git.start()
             git_status = lines[-2][start:]
             lines[-2] = lines[-2][:start]
         data["lines"] = lines
