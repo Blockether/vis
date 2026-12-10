@@ -108,7 +108,7 @@ struct RuntimeStart {
 impl Runtime for RuntimeStart {
     #[expect(
         clippy::excessive_nesting,
-        reason = "the blocking launch owns the confined command and its socket path"
+        reason = "the blocking launch owns the confined command and starts its pipe peer"
     )]
     #[expect(
         clippy::too_many_lines,

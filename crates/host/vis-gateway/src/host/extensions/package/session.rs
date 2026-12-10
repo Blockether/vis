@@ -1078,16 +1078,24 @@ async fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_revie
                 },
             });
         }
-        (JailMode::On(network), Some(home)) => (
-            Some(loose_review::worker::Launch::path(
-                &programs,
-                run,
-                &mut policy,
-            )?),
-            Some(Arc::new(
-                crate::host::extensions::Proxy::session(Arc::new(Rules { network, home })).await?,
-            )),
-        ),
+        (JailMode::On(network), Some(home)) => {
+            let proxy = if vis_guest::jail::userns::proxy_available() {
+                Some(Arc::new(
+                    crate::host::extensions::Proxy::session(Arc::new(Rules { network, home }))
+                        .await?,
+                ))
+            } else {
+                None
+            };
+            (
+                Some(loose_review::worker::Launch::path(
+                    &programs,
+                    run,
+                    &mut policy,
+                )?),
+                proxy,
+            )
+        }
         _ => (None, None),
     };
     let mut profile = policy

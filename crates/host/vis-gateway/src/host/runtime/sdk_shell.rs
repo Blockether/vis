@@ -552,13 +552,14 @@ mod native {
             let scope = grant.scope;
             let authority = Arc::new(LivePolicy(RwLock::new(source)));
             #[cfg(unix)]
-            let proxy = crate::host::runtime::egress::start(authority.clone(), host.home.clone())
-                .await
-                .map_err(|_| unavailable())?;
+            let proxy =
+                crate::host::runtime::egress::session_proxy(authority.clone(), host.home.clone())
+                    .await
+                    .map_err(|_| unavailable())?;
             #[cfg(unix)]
             let (environment, egress) = (
                 ShellEnv::new(scope.home.clone()).with_proxy(proxy.clone()),
-                crate::host::runtime::egress::egress(&proxy),
+                crate::host::runtime::egress::egress(proxy.as_deref()),
             );
             #[cfg(unix)]
             let shell = Box::new(vis_tools::native::PolicyShell {

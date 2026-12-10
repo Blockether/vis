@@ -39,6 +39,13 @@ pub fn probe() -> Namespaces {
     linux::child().map_or_else(Namespaces::Unavailable, |()| Namespaces::Available)
 }
 
+/// Whether the selected jail can bridge network traffic through a proxy.
+#[cfg(unix)]
+pub fn proxy_available() -> bool {
+    static NAMESPACES: std::sync::OnceLock<Namespaces> = std::sync::OnceLock::new();
+    matches!(NAMESPACES.get_or_init(probe), Namespaces::Available)
+}
+
 /// Whether the kernel can enforce the namespace-free Linux jail's path policy.
 #[cfg(all(
     target_os = "linux",

@@ -10,7 +10,7 @@ The gateway uses installed runtime packages. A missing package fails without an 
 | Child and PTY | Pinned copy-in LPAC provider with Windows Job Objects and pipe or ConPTY I/O. Used by the runtime CLI. Native Windows proof is pending. | Confined pipe launch. No PTY adapter here. Stop the whole jail tree; worker-only stop is unsupported. | Confined pipe and PTY launch with a Seatbelt owner mark for descendant stop. |
 | Network | Copy-in launches deny direct and proxy network access. | Off uses a new network namespace; open uses host networking; proxy and the first inbound port use the native bridge. | Seatbelt network rules. |
 | Private files and discovery | Inherited filesystem ACL when there is no POSIX mode, as a fallback. No owner-only DACL adapter. Registry observes live PIDs with Win32 and uses a file lock. | Owner-only Unix mode on new secret files, POSIX record lock and live PID check. | Same Unix mode, lock and PID check. |
-| Paths | Registry uses native Windows paths. Unix file tools are not available. The session peer uses local Winsock. | Unix paths and local Unix control socket. | Unix paths and local Unix control socket. |
+| Paths | Registry uses native Windows paths. Unix file tools are not available. Session and extension peers use inherited pipes. | Unix paths and inherited pipes. | Unix paths and inherited pipes. |
 | Session package | Select `windows-x64` overrides. [Built-in runtime support](../resources/vis-docs/gateway-service.md#runtime-interpreters). | Select `linux-arm64` overrides. | Select `darwin-arm64` overrides. |
 
 ## Windows journal
@@ -28,7 +28,8 @@ The pinned Windows sidecar fixture checks staging, ACLs, streams, ConPTY and Job
 Linux prefers the namespace jail. On a host that blocks unprivileged user or mount
 namespaces, it uses Landlock (ABI 3 or later) and seccomp. The latter uses host paths
 and PIDs. It exposes no shared `/tmp` unless granted and refuses nested path masks,
-Unix socket grants, proxies, and inbound port rules. The policy does not allow inode
+Unix socket grants, proxies, and inbound port rules. Session shells and installed
+extensions run without network access in this mode. The policy does not allow inode
 metadata changes or terminal job groups in that mode. With Landlock ABI 6 or later
 it scopes signals and abstract Unix sockets. On earlier kernels it denies signalling
 individual processes from inside the sandbox. Both modes stop the entire tree.
@@ -38,7 +39,7 @@ See [Linux requirements](../resources/vis-docs/distributions.md#linux-requiremen
 for the profile setup. The `linux-jail` CI job checks unprivileged namespace creation
 and confined launch on Ubuntu 24.04 x64 and arm64.
 
-The jail test checks denied writes and exercises open, off and proxy networking. With `VIS_REQUIRE_LINUX_JAIL`, missing assets or unavailable user namespaces fail. Without it they print `SKIP real jail test`. Invalid artifacts and other probe failures always fail.
+The jail test checks denied writes and exercises open, off and proxy networking. With `VIS_REQUIRE_LINUX_JAIL`, missing assets or an unavailable jail fail. Without it they print `SKIP real jail test`. Invalid artifacts and other probe failures always fail.
 
 Use a supported Linux host with `curl`, `tar`, `sha256sum` and the pinned Rust toolchain:
 

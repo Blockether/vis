@@ -57,11 +57,23 @@ pub(super) async fn start(
 }
 
 /// The jail rule that lets a command reach only the proxy.
-pub(super) fn egress(proxy: &Proxy) -> Egress {
-    Egress::Proxy {
+pub(super) fn egress(proxy: Option<&Proxy>) -> Egress {
+    proxy.map_or(Egress::Off, |proxy| Egress::Proxy {
         port: proxy.port,
         loopback: false,
         loopback_deny: Vec::new(),
+    })
+}
+
+/// A jail without a proxy bridge runs commands with network access off.
+pub(super) async fn session_proxy(
+    authority: Arc<dyn Authority + Send + Sync>,
+    home: PathBuf,
+) -> io::Result<Option<Arc<Proxy>>> {
+    if vis_guest::jail::userns::proxy_available() {
+        start(authority, home).await.map(Some)
+    } else {
+        Ok(None)
     }
 }
 
@@ -144,6 +156,11 @@ mod tests {
             }
         });
         port
+    }
+
+    #[test]
+    fn network_is_off_without_a_proxy() {
+        assert_eq!(egress(None), Egress::Off);
     }
 
     #[tokio::test]
@@ -231,7 +248,7 @@ mod tests {
         let live = Arc::new(Live(RwLock::new(policy.clone())));
         let proxy = start(live, state.clone()).await.unwrap();
         let profile = policy
-            .profile(std::slice::from_ref(&work), None, egress(&proxy))
+            .profile(std::slice::from_ref(&work), None, egress(Some(&proxy)))
             .unwrap();
         let script = format!(
             r#"

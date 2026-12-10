@@ -1759,7 +1759,7 @@ impl LazyWorker {
             capabilities: None,
         });
         #[cfg(unix)]
-        let proxy = egress::start(authority.clone(), self.home.clone()).await?;
+        let proxy = egress::session_proxy(authority.clone(), self.home.clone()).await?;
         #[cfg(unix)]
         let launcher: Box<dyn vis_tools::native::Launcher + Send> =
             Box::new(vis_tools::native::PolicyShell {
@@ -1772,7 +1772,7 @@ impl LazyWorker {
                         ShellEnv::new(scope.home.clone()).with_proxy(proxy.clone()),
                     ),
                     unix_connect: vec![],
-                    egress: egress::egress(&proxy),
+                    egress: egress::egress(proxy.as_deref()),
                 },
                 host: vis_tools::native::HostShell {
                     scope: scope.clone(),
@@ -2198,9 +2198,11 @@ impl ShellEnv {
     }
 
     #[cfg(unix)]
-    fn with_proxy(mut self, proxy: Arc<crate::host::extensions::Proxy>) -> Self {
-        self.proxy = egress::variables(&proxy).collect();
-        self._keep = Some(proxy);
+    fn with_proxy(mut self, proxy: Option<Arc<crate::host::extensions::Proxy>>) -> Self {
+        if let Some(proxy) = proxy {
+            self.proxy = egress::variables(&proxy).collect();
+            self._keep = Some(proxy);
+        }
         self
     }
 }

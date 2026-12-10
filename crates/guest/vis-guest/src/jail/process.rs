@@ -222,14 +222,7 @@ fn start(
         ..LaunchPolicy::default()
     };
     #[cfg(target_os = "linux")]
-    let namespace = {
-        static NAMESPACE: std::sync::OnceLock<super::userns::Namespaces> =
-            std::sync::OnceLock::new();
-        matches!(
-            NAMESPACE.get_or_init(super::userns::probe),
-            super::userns::Namespaces::Available
-        )
-    };
+    let namespace = super::userns::proxy_available();
     #[cfg(target_os = "linux")]
     let launch = if namespace {
         super::linux::compile(profile, home, temp, &mut command)?

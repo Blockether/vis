@@ -55,7 +55,7 @@ fn validate_frame(definition: Option<&str>, frame: &serde_json::Value) -> Result
     vis_guest::runtime::session_peer::validate_frame_limits(frame).map_err(str::to_owned)
 }
 
-/// Admit an already decoded hello reply. Phase 1 will own framing and the real transport.
+/// Check the hello negotiation independently of the transport.
 #[cfg(test)]
 fn negotiate(
     descriptor: &Descriptor,
