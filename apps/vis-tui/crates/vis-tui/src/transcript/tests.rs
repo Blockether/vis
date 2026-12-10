@@ -1657,6 +1657,7 @@ fn example() {{ println!(\"done\"); }}
             start.elapsed().as_secs_f64() * 1_000.0,
             rss_kib()
         );
+        println!("packed Find index: {} bytes", state.lines.search_bytes());
         sample("frame (paint + hits)", |_| paint(&state, &mut buffer));
     }
     let start = Instant::now();
@@ -2158,4 +2159,206 @@ fn cold_history_pages_to_the_top_and_finds_the_same_rows() {
             }
         }
     }
+}
+
+#[test]
+fn parked_height_round_trips_during_warmup() {
+    fn resize(state: &mut TranscriptState, columns: usize, rows: usize) {
+        update(
+            state,
+            TranscriptMsg::Resize {
+                columns,
+                rows,
+                answer_band: false,
+            },
+        );
+    }
+
+    fn check(lazy: &TranscriptState, exact: &TranscriptState, area: Rect, seed: usize) {
+        let palette = Theme::by_id("blockether-dark").unwrap();
+        let mut a = Buffer::empty(area);
+        let mut b = Buffer::empty(area);
+        render_body(area, &mut a, lazy, palette);
+        render_body(area, &mut b, exact, palette);
+        assert!(a == b, "paint: seed {seed}, {}x{}", area.width, area.height);
+        assert_eq!(body_hits(area, lazy), body_hits(area, exact));
+        assert_eq!(inline_images(area, lazy), inline_images(area, exact));
+    }
+
+    for seed in 1..=200 {
+        let cols = if seed % 2 == 0 { 80 } else { 200 };
+        let mut rng = seed as u64;
+        let bubbles: Vec<_> = (0..100)
+            .map(|i| {
+                rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let text = format!(
+                    "Turn {i}: 猫. {}",
+                    "**bold** right ".repeat((rng >> 32) as usize % 16)
+                );
+                if i % 3 == 0 {
+                    Bubble::user(i.to_string(), text)
+                } else {
+                    Bubble::assistant(i.to_string(), text)
+                }
+            })
+            .collect();
+        let mut lazy = TranscriptState {
+            session: Some(("height".into(), 1)),
+            ..Default::default()
+        };
+        let mut exact = TranscriptState::default();
+        for state in [&mut lazy, &mut exact] {
+            resize(state, cols, 24);
+            update(
+                state,
+                TranscriptMsg::Replace {
+                    bubbles: bubbles.clone(),
+                    has_older: false,
+                },
+            );
+            update(state, TranscriptMsg::ScrollUp(3));
+            while state.scroll.animating(state.bottom()) {
+                update(state, TranscriptMsg::Tick);
+            }
+        }
+        for mid in [false, true] {
+            if mid {
+                for state in [&mut lazy, &mut exact] {
+                    let row = state.lines.start(39 + seed % 14).unwrap();
+                    update(state, TranscriptMsg::ScrollTo(row));
+                }
+            }
+            for rows in [24, 32, 24, 16, 24] {
+                assert!(lazy.measuring(), "seed {seed}, mid={mid}, rows={rows}");
+                for state in [&mut lazy, &mut exact] {
+                    resize(state, cols, rows);
+                }
+                lazy.warm_measurements(seed % 2 + 1);
+                check(
+                    &lazy,
+                    &exact,
+                    Rect::new(0, 0, cols as u16, rows as u16),
+                    seed,
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_parked_reading_line_survives_streaming_and_the_stored_receipt() {
+    let mut state = TranscriptState::default();
+    let answer = |inserted: &str| {
+        format!(
+            "Start.\n\n{inserted}This is the reading line.\n\n{}",
+            "More answer below.\n\n".repeat(16)
+        )
+    };
+    let mut live = Bubble::assistant("turn", answer(""));
+    live.status = "running".into();
+    let replace = |state: &mut TranscriptState, bubbles| {
+        update(
+            state,
+            TranscriptMsg::Replace {
+                bubbles,
+                has_older: false,
+            },
+        );
+    };
+    update(
+        &mut state,
+        TranscriptMsg::Resize {
+            columns: 80,
+            rows: 8,
+            answer_band: false,
+        },
+    );
+    replace(&mut state, vec![live.clone()]);
+    let reading = (0..state.line_count())
+        .find(|&row| state.row_at(row).unwrap().text().trim() == "This is the reading line.")
+        .unwrap();
+    update(&mut state, TranscriptMsg::ScrollTo(reading));
+    let first = |state: &TranscriptState| visible(state).next().unwrap().1.text();
+    let expected = first(&state);
+    live.text = answer("A new paragraph above.\n\nAnother one.\n\n");
+    replace(&mut state, vec![live]);
+    assert_eq!(first(&state), expected, "streaming");
+    let receipt = json!({
+        "turn_id": "turn", "status": "completed",
+        "content": [{"type": "prose", "markdown": answer("")}],
+    });
+    let stored = Bubble::from_turn(&receipt, "session");
+    assert_eq!(stored.len(), 1);
+    replace(&mut state, stored);
+    assert_eq!(
+        first(&state),
+        expected,
+        "stored receipt removes the two paragraphs"
+    );
+}
+
+#[test]
+#[ignore = "manual latency benchmark"]
+fn perf_heavy_transcript_input() {
+    use std::{hint::black_box, time::Instant};
+
+    let mut huge = Bubble::assistant("huge", "");
+    huge.iterations
+        .push(json!({"forms": [{"stdout": "tool result\n".repeat(100_000)}]}));
+    let mut bubbles: Vec<_> = (0..100)
+        .map(|i| Bubble::assistant(i.to_string(), format!("Turn {i}")))
+        .collect();
+    bubbles.insert(80, huge);
+    let open = || {
+        let mut state = TranscriptState {
+            session: Some(("heavy".into(), 1)),
+            ..Default::default()
+        };
+        state.folds.set_all(true);
+        update(
+            &mut state,
+            TranscriptMsg::Resize {
+                columns: 80,
+                rows: 24,
+                answer_band: false,
+            },
+        );
+        update(
+            &mut state,
+            TranscriptMsg::Replace {
+                bubbles: bubbles.clone(),
+                has_older: false,
+            },
+        );
+        state
+    };
+    let measure = |state: &mut TranscriptState, samples: &mut Vec<f64>| {
+        let start = Instant::now();
+        state.warm();
+        update(state, TranscriptMsg::ScrollUp(1));
+        update(state, TranscriptMsg::Tick);
+        black_box(visible(state).count());
+        samples.push(start.elapsed().as_secs_f64() * 1_000.0);
+    };
+    let summary = |name, samples: &mut [f64]| {
+        samples.sort_by(f64::total_cmp);
+        println!(
+            "{name} ms: {:.3} [{:.3}, {:.3}]",
+            samples[samples.len() / 2],
+            samples[0],
+            samples[samples.len() - 1]
+        );
+    };
+    let mut warm = Vec::new();
+    let mut switches = Vec::new();
+    let mut tabs = [open(), open()];
+    for i in 0..31 {
+        measure(&mut tabs[0], &mut warm);
+        measure(&mut tabs[i % 2], &mut switches);
+    }
+    summary("warm + wheel input + visible rows", &mut warm);
+    summary(
+        "alternating tab warm + wheel input + visible rows",
+        &mut switches,
+    );
 }

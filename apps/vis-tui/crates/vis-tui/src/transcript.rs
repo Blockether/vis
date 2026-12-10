@@ -618,7 +618,11 @@ impl TranscriptState {
         }
         let bottom = self.bottom();
         let position = self.lines.bubble_at(self.scroll.displayed(bottom));
-        let goal = self.lines.bubble_at(self.scroll.desired(bottom));
+        // A taller viewport can hide some parked intent without changing it.
+        let goal = self
+            .scroll
+            .parked()
+            .and_then(|row| self.lines.bubble_at(row));
         work(
             &mut self.lines,
             &self.messages,
@@ -635,9 +639,7 @@ impl TranscriptState {
                 .and_then(|anchor| self.lines.anchor(anchor))
                 .unwrap_or(bottom)
                 .min(bottom),
-            goal.and_then(|anchor| self.lines.anchor(anchor))
-                .unwrap_or(bottom)
-                .min(bottom),
+            goal.and_then(|anchor| self.lines.anchor(anchor)),
         );
     }
 
@@ -766,10 +768,17 @@ impl TranscriptState {
         let anchor = (preserve_anchor
             && (!self.scroll.following() || self.scroll.animating(bottom)))
         .then(|| self.lines.bubble_at(shown))
-        .flatten()
-        .and_then(|(i, relative)| Some((self.messages.get(i)?.id.clone(), relative)));
+        .flatten();
         let cold = self.messages.is_empty();
         let old = replacement.map(|bubbles| std::mem::replace(&mut self.messages, bubbles));
+        let anchor = anchor.and_then(|(i, relative)| {
+            let previous = old.as_deref().unwrap_or(&self.messages).get(i)?;
+            let index = self.messages.iter().position(|b| b.id == previous.id)?;
+            let line = (previous != &self.messages[index])
+                .then(|| self.lines.reading_line(i, relative))
+                .flatten();
+            Some((index, relative, line))
+        });
         let estimate = self.session.is_some()
             && self.messages.len() > 64
             && self.cols > 4
@@ -787,10 +796,12 @@ impl TranscriptState {
             },
             estimate,
         );
-        if let Some((id, relative)) = anchor
-            && let Some(i) = self.messages.iter().position(|b| b.id == id)
+        if let Some((i, relative, line)) = anchor
             && let Some(start) = self.lines.start(i)
         {
+            let relative = line
+                .and_then(|line| self.lines.relocate(i, line))
+                .unwrap_or(relative);
             let last = self
                 .lines
                 .start(i + 1)

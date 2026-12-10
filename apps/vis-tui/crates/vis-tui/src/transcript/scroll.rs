@@ -22,6 +22,9 @@ impl Scroll {
     pub fn waiting(self) -> bool {
         self.owed != Debt::None
     }
+    pub fn parked(self) -> Option<usize> {
+        self.offset
+    }
     pub fn desired(self, bottom: usize) -> usize {
         self.offset.unwrap_or(bottom).min(bottom)
     }
@@ -114,8 +117,8 @@ impl Scroll {
             current.saturating_sub(step).max(target)
         });
     }
-    pub fn refine(&mut self, position: usize, goal: usize) {
-        if self.offset.is_some() {
+    pub fn refine(&mut self, position: usize, goal: Option<usize>) {
+        if let Some(goal) = goal {
             self.offset = Some(goal);
         }
         if self.position.is_some() {

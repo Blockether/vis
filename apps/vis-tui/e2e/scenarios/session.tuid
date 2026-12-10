@@ -23,7 +23,7 @@ keys j
 wait-gone "jump to bottom"
 wait-text "print(2 + 2)"
 wait-text "wc -l"
-wait-at 6 3 "RESULT ▾"
+wait-at 6 5 "RESULT ▾"
 snap transcript
 keys C-x h
 wait-text "Keyboard shortcuts"

@@ -7,10 +7,14 @@ use std::{
     sync::Arc,
 };
 
+mod bands;
+mod worker;
+
 use super::{Bubble, Disclosure, Role, bubble, paint::Row};
 
 const CACHE_BUBBLES: usize = 64;
 const CACHE_ROWS: usize = 1536;
+const PAINT_MARGIN: usize = 32;
 type Rows = Arc<Vec<Row>>;
 
 #[derive(Clone, Copy)]
@@ -46,6 +50,7 @@ struct Measure {
     full: usize,
     before_user: usize,
     search: Option<SearchRows>,
+    bands: Vec<bands::Band>,
     exact: bool,
 }
 
@@ -56,6 +61,11 @@ impl Measure {
             full: search.full(),
             before_user: search.before_user,
             search: Some(search),
+            bands: if rows.len() > CACHE_ROWS {
+                bands::Band::collect(rows)
+            } else {
+                Vec::new()
+            },
             exact: true,
         }
     }
@@ -79,6 +89,7 @@ impl Measure {
             full,
             before_user,
             search: None,
+            bands: Vec::new(),
             exact: false,
         }
     }
@@ -89,6 +100,50 @@ impl Measure {
         } else {
             self.full
         }
+    }
+}
+
+// A reading line is compared with nearby rows to disambiguate repeated text.
+// This also gives a blank first row a nearby nonblank landmark.
+pub(super) struct ReadingLine {
+    relative: usize,
+    context: [Option<String>; 5],
+}
+
+impl ReadingLine {
+    fn relocate(&self, rows: &SearchRows) -> Option<usize> {
+        let pivot = [2, 3, 1, 4, 0].into_iter().find(|&i| {
+            self.context[i]
+                .as_ref()
+                .is_some_and(|text| !text.is_empty())
+        })?;
+        let landmark = self.context[pivot].as_deref()?;
+        let score = |relative: usize| {
+            self.context
+                .iter()
+                .enumerate()
+                .filter(|(i, expected)| {
+                    relative
+                        .checked_add_signed(*i as isize - 2)
+                        .and_then(|row| rows.row(row))
+                        .map(str::trim)
+                        == expected.as_deref()
+                })
+                .count()
+        };
+        if score(self.relative) == self.context.len() {
+            return Some(self.relative);
+        }
+        rows.iter(rows.full())
+            .enumerate()
+            .filter(|(_, row)| row.trim() == landmark)
+            .filter_map(|(row, _)| row.checked_add_signed(2 - pivot as isize))
+            .max_by_key(|&relative| {
+                (
+                    score(relative),
+                    std::cmp::Reverse(relative.abs_diff(self.relative)),
+                )
+            })
     }
 }
 
@@ -113,6 +168,7 @@ impl SearchRows {
         while before_user >= 2 && rows[before_user - 2].is_padding() {
             before_user -= 1;
         }
+        text.shrink_to_fit();
         Self {
             text,
             ends,
@@ -132,6 +188,11 @@ impl SearchRows {
         }
     }
 
+    fn row(&self, index: usize) -> Option<&str> {
+        let ends = self.ends.get(index..index + 2)?;
+        Some(&self.text[ends[0]..ends[1]])
+    }
+
     fn iter(&self, len: usize) -> impl Iterator<Item = &str> {
         self.ends
             .windows(2)
@@ -140,9 +201,29 @@ impl SearchRows {
     }
 }
 
+#[derive(Clone)]
+struct Chunk {
+    start: usize,
+    rows: Rows,
+}
+
+impl Chunk {
+    fn full(rows: Rows) -> Self {
+        Self { start: 0, rows }
+    }
+
+    fn covers(&self, range: &Range<usize>) -> bool {
+        self.start <= range.start && self.start + self.rows.len() >= range.end
+    }
+
+    fn at(&self, row: usize) -> RowAt {
+        RowAt(Arc::clone(&self.rows), row - self.start)
+    }
+}
+
 #[derive(Default)]
 struct Cache {
-    entries: VecDeque<(usize, Rows)>,
+    entries: VecDeque<(usize, Chunk)>,
     rows: usize,
     visible: Range<usize>,
     #[cfg(test)]
@@ -150,16 +231,22 @@ struct Cache {
 }
 
 impl Cache {
-    fn take(&mut self, at: usize) -> Option<Rows> {
+    fn take(&mut self, at: usize) -> Option<Chunk> {
         let i = self.entries.iter().position(|(index, _)| *index == at)?;
         let (_, rows) = self.entries.remove(i)?;
-        self.rows -= rows.len();
+        self.rows -= rows.rows.len();
         Some(rows)
     }
 
     fn insert(&mut self, index: usize, rows: Rows) {
-        self.rows += rows.len();
-        self.entries.push_back((index, rows));
+        if rows.len() <= CACHE_ROWS {
+            self.put(index, Chunk::full(rows));
+        }
+    }
+
+    fn put(&mut self, index: usize, chunk: Chunk) {
+        self.rows += chunk.rows.len();
+        self.entries.push_back((index, chunk));
         self.trim();
     }
 
@@ -168,14 +255,13 @@ impl Cache {
         if self.eager {
             return;
         }
-        // Never drop a painted bubble between the cell, hit and image passes,
-        // even when a single visible bubble is larger than the normal cache.
+        // Keep the visible slices for the cell, hit and image passes.
         while self.entries.len() > CACHE_BUBBLES || self.rows > CACHE_ROWS {
             let Some(i) = self.eviction_candidate() else {
                 break;
             };
             if let Some((_, gone)) = self.entries.remove(i) {
-                self.rows -= gone.len();
+                self.rows -= gone.rows.len();
             }
         }
     }
@@ -210,14 +296,14 @@ impl Cache {
                     .is_some_and(|i| self.distance(self.entries[i].0) > self.distance(index)))
     }
 
-    fn keep_prefix(&mut self, prefix: usize) -> BTreeMap<usize, Rows> {
+    fn keep_prefix(&mut self, prefix: usize) -> BTreeMap<usize, Chunk> {
         let mut removed = BTreeMap::new();
         self.entries.retain(|(index, rows)| {
             if *index < prefix {
                 return true;
             }
-            self.rows -= rows.len();
-            removed.insert(*index, Arc::clone(rows));
+            self.rows -= rows.rows.len();
+            removed.insert(*index, rows.clone());
             false
         });
         removed
@@ -241,6 +327,7 @@ pub(super) struct Document {
     measures: Vec<Measure>,
     pending: BTreeSet<usize>,
     cache: RefCell<Cache>,
+    heavy: Option<worker::Job>,
     len: usize,
 }
 
@@ -278,11 +365,57 @@ impl Document {
         self.starts[index]..self.start(index + 1).unwrap_or(self.len)
     }
 
-    fn chunk(&self, index: usize, load: impl FnOnce() -> Rows) -> Rows {
+    fn chunk(&self, index: usize, range: Range<usize>, load: impl FnOnce() -> Rows) -> Chunk {
         let mut cache = self.cache.borrow_mut();
-        let rows = cache.take(index).unwrap_or_else(load);
-        cache.insert(index, Arc::clone(&rows));
-        rows
+        let chunk = match cache.take(index) {
+            Some(chunk) if chunk.covers(&range) => chunk,
+            _ => self.band_slice(index, &range).unwrap_or_else(|| {
+                let rows = load();
+                if rows.len() <= CACHE_ROWS || range.len() > CACHE_ROWS {
+                    Chunk::full(rows)
+                } else {
+                    let start = range.start.saturating_sub(PAINT_MARGIN);
+                    let end = range.end.saturating_add(PAINT_MARGIN).min(rows.len());
+                    Chunk {
+                        start,
+                        rows: Arc::new(rows[start..end].to_vec()),
+                    }
+                }
+            }),
+        };
+        if chunk.rows.len() <= CACHE_ROWS {
+            cache.put(index, chunk.clone());
+        }
+        chunk
+    }
+
+    fn band_slice(&self, index: usize, range: &Range<usize>) -> Option<Chunk> {
+        if range.len() > CACHE_ROWS {
+            return None;
+        }
+        let measure = self.measures.get(index)?;
+        let search = measure.search.as_ref()?;
+        let (start, rows) = measure
+            .bands
+            .iter()
+            .find_map(|band| band.paint(range.clone(), PAINT_MARGIN, search))?;
+        Some(Chunk {
+            start,
+            rows: Arc::new(rows),
+        })
+    }
+
+    #[cfg(test)]
+    pub fn search_bytes(&self) -> usize {
+        self.measures
+            .iter()
+            .filter_map(|measure| measure.search.as_ref())
+            .map(|search| {
+                std::mem::size_of::<SearchRows>()
+                    + search.text.capacity()
+                    + search.ends.capacity() * std::mem::size_of::<usize>()
+            })
+            .sum()
     }
 
     pub fn get(&self, row: usize, bubbles: &[Bubble], layout: Layout<'_>) -> Option<RowAt> {
@@ -290,8 +423,10 @@ impl Document {
             return None;
         }
         let (index, relative) = self.bubble_at(row)?;
-        let rows = self.chunk(index, || layout.compute(&bubbles[index]));
-        Some(RowAt(rows, relative))
+        let chunk = self.chunk(index, relative..relative + 1, || {
+            layout.compute(&bubbles[index])
+        });
+        Some(chunk.at(relative))
     }
 
     pub fn paint_window<'a>(
@@ -325,11 +460,11 @@ impl Document {
             .take_while(move |(_, span)| span.start < range.end)
             .flat_map(move |(index, span)| {
                 let clipped = range.start.max(span.start)..range.end.min(span.end);
-                let rows = (!clipped.is_empty())
-                    .then(|| self.chunk(index, || layout.compute(&bubbles[index])));
-                clipped.filter_map(move |row| {
-                    Some((row, RowAt(Arc::clone(rows.as_ref()?), row - span.start)))
-                })
+                let chunk = (!clipped.is_empty()).then(|| {
+                    let relative = clipped.start - span.start..clipped.end - span.start;
+                    self.chunk(index, relative, || layout.compute(&bubbles[index]))
+                });
+                clipped.filter_map(move |row| Some((row, chunk.as_ref()?.at(row - span.start))))
             })
     }
 
@@ -407,6 +542,19 @@ impl Document {
                 && (bottom - top).saturating_mul(span) < min_bottom)
     }
 
+    pub fn reading_line(&self, index: usize, relative: usize) -> Option<ReadingLine> {
+        let rows = self.measures.get(index)?.search.as_ref()?;
+        let context = std::array::from_fn(|i| {
+            let row = relative.checked_add_signed(i as isize - 2)?;
+            Some(rows.row(row)?.trim().to_owned())
+        });
+        Some(ReadingLine { relative, context })
+    }
+
+    pub fn relocate(&self, index: usize, line: ReadingLine) -> Option<usize> {
+        line.relocate(self.measures.get(index)?.search.as_ref()?)
+    }
+
     pub fn anchor(&self, (index, relative): (usize, usize)) -> Option<usize> {
         let span = self.span(index);
         (!span.is_empty()).then(|| span.start + relative.min(span.len() - 1))
@@ -450,6 +598,10 @@ impl Document {
             self.finish_measurements(bubbles, layout);
             return;
         }
+        let pending = self.pending.len();
+        if !self.take_heavy_measurement() {
+            return;
+        }
         let start = std::time::Instant::now();
         for i in 0..limit {
             let before = self.pending.range(..index).next_back().copied();
@@ -461,12 +613,35 @@ impl Document {
             }) else {
                 break;
             };
+            if self.measures[next].search.is_none() && worker::heavy(&bubbles[next]) {
+                self.heavy = worker::Job::start(next, &bubbles[next], layout);
+                break;
+            }
             self.measure(next, bubbles, layout);
             if start.elapsed() >= std::time::Duration::from_millis(2) {
                 break;
             }
         }
-        self.reindex(bubbles);
+        if self.pending.len() != pending {
+            self.reindex(bubbles);
+        }
+    }
+
+    fn take_heavy_measurement(&mut self) -> bool {
+        use std::sync::mpsc::TryRecvError;
+        if let Some(job) = &self.heavy {
+            match job.result.try_recv() {
+                Ok(size) => {
+                    if self.pending.remove(&job.index) {
+                        self.measures[job.index] = size;
+                    }
+                }
+                Err(TryRecvError::Empty) if self.pending.contains(&job.index) => return false,
+                Err(_) => (),
+            }
+            self.heavy = None;
+        }
+        true
     }
 
     fn measure(&mut self, index: usize, bubbles: &[Bubble], layout: Layout<'_>) -> usize {
@@ -494,7 +669,11 @@ impl Document {
         let pack = |measures: &mut [Measure], offset| {
             for (i, measure) in measures.iter_mut().enumerate() {
                 if measure.search.is_none() {
-                    measure.search = Some(SearchRows::new(&layout.rows(&bubbles[i + offset])));
+                    let rows = layout.rows(&bubbles[i + offset]);
+                    if rows.len() > CACHE_ROWS {
+                        measure.bands = bands::Band::collect(&rows);
+                    }
+                    measure.search = Some(SearchRows::new(&rows));
                 }
             }
         };
@@ -511,6 +690,7 @@ impl Document {
     }
 
     fn finish_measurements(&mut self, bubbles: &[Bubble], layout: Layout<'_>) {
+        self.heavy = None;
         self.pack_search(bubbles, layout);
         for i in std::mem::take(&mut self.pending) {
             self.measures[i].adopt_search_height();
@@ -527,6 +707,7 @@ impl Document {
     }
 
     pub fn rebuild(&mut self, old: &[Bubble], new: &[Bubble], layout: Layout<'_>, estimate: bool) {
+        self.heavy = None;
         #[cfg(test)]
         let old = if self.cache.get_mut().eager {
             &[][..]
@@ -575,8 +756,8 @@ impl Document {
             let size = if let Some((at, previous, size)) = measures.remove(bubble.id.as_str())
                 && previous == bubble
             {
-                if let Some(rows) = chunks.remove(&at) {
-                    cache.insert(index, rows);
+                if let Some(chunk) = chunks.remove(&at) {
+                    cache.put(index, chunk);
                 }
                 size
             } else if estimate {
@@ -704,17 +885,79 @@ mod tests {
     }
 
     #[test]
-    fn an_oversize_visible_chunk_stays_cached_between_paint_passes() {
-        let mut cache = Cache {
-            visible: 7..9,
-            ..Cache::default()
+    fn a_huge_visible_result_keeps_only_the_paint_window() {
+        let mut document = Document::default();
+        let mut bubble = Bubble::assistant("huge", "");
+        bubble.iterations.push(serde_json::json!({
+            "forms": [{"stdout": "tool result\n".repeat(100_000)}]
+        }));
+        let bubbles = [bubble];
+        let mut folds = Disclosure::default();
+        folds.set_all(true);
+        let layout = Layout {
+            cols: 80,
+            folds: &folds,
+            answer_band: false,
+            native: false,
         };
-        let wide = Arc::new(vec![Row::new(); CACHE_ROWS + 1]);
-        cache.insert(7, Arc::clone(&wide));
-        cache.insert(8, Arc::new(vec![Row::new()]));
-        cache.insert(9, Arc::new(vec![Row::new()]));
-        assert_eq!(cache.entries.len(), 2);
-        assert!(Arc::ptr_eq(&cache.take(7).unwrap(), &wide));
+        document.rebuild(&[], &bubbles, layout, false);
+        assert!(document.len() >= 100_000);
+        let exact = layout.rows(&bubbles[0]);
+        for start in [400, 50_000, 99_900] {
+            let paint = || {
+                document
+                    .paint_window(start..start + 24, &bubbles, layout)
+                    .map(|(_, row)| row)
+                    .collect::<Vec<_>>()
+            };
+            let reconstructed = document.chunk(0, start..start + 24, || {
+                panic!("relayout of the packed output")
+            });
+            for (i, row) in exact[start..start + 24].iter().enumerate() {
+                let painted = reconstructed.at(start + i);
+                assert_eq!(painted.runs, row.runs);
+                assert_eq!(painted.fill, row.fill);
+            }
+            let first = paint();
+            let hit_pass = paint();
+            assert_eq!(first.len(), 24);
+            assert!(first.iter().all(|row| row.text().trim() == "tool result"));
+            assert!(Arc::ptr_eq(&first[0].0, &hit_pass[0].0));
+            assert!(document.cache.borrow().rows <= 24 + 64);
+        }
+    }
+
+    #[test]
+    fn warmup_accepts_a_large_measurement_only_for_the_original_layout() {
+        let mut bubble = Bubble::assistant("large", "");
+        bubble.iterations.push(serde_json::json!({"forms": [{"stdout": "long result line ".repeat(12) + &"\nresult".repeat(7_000)}]}));
+        let bubbles = [bubble];
+        let mut folds = Disclosure::default();
+        folds.set_all(true);
+        let mut layout = Layout {
+            cols: 80,
+            folds: &folds,
+            answer_band: false,
+            native: false,
+        };
+        let mut doc = Document::default();
+        doc.rebuild(&[], &bubbles, layout, true);
+        doc.warm(0, 1, &bubbles, layout);
+        assert!(doc.heavy.is_some());
+        assert!(doc.measuring());
+        layout.cols = 40;
+        doc.rebuild(&[], &bubbles, layout, true);
+        assert!(doc.heavy.is_none());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while doc.measuring() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "worker did not finish"
+            );
+            doc.warm(0, 1, &bubbles, layout);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(doc.len(), layout.rows(&bubbles[0]).len());
     }
 
     #[test]
