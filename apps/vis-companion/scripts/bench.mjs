@@ -1,6 +1,7 @@
 // Run from apps/vis-companion after npm ci, playwright install chromium and npm run build:web.
 // Compare builds on the same host, without other benchmarks or builds running.
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -8,8 +9,10 @@ import { arch, cpus, platform, release } from 'node:os';
 import { extname, join, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
+import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { chromium } from 'playwright';
+import { replayPage, snapshot, turnDetail, loadCapture } from './replay-capture.mjs';
 
 // BENCH_OBSERVERS=1 counts registrations by target, outside comparison runs.
 
@@ -24,7 +27,6 @@ const DELTA_MS = 10;
 const IDLE_MS = 10_000;
 const WAIT_MS = 120_000;
 const TS = Date.UTC(2026, 0, 1);
-const API = `/v1/sessions/${SESSION}`;
 const VIEWPORT = { width: 1440, height: 900 };
 const MIME = {
   '.css': 'text/css', '.html': 'text/html', '.js': 'text/javascript',
@@ -86,10 +88,12 @@ function transcriptPage(turns, search) {
   return { turns: turns.slice(offset, offset + limit), offset, total: turns.length, has_more: offset > 0 };
 }
 
-function makeGateway(protocol, capabilityFixture, frameTemplates, files) {
-  const turns = history();
-  const root = '/bench/companion';
-  const row = {
+function makeGateway(protocol, capabilityFixture, frameTemplates, files, replay, clientFixture) {
+  const session = replay?.session.id ?? SESSION;
+  const api = `/v1/sessions/${session}`;
+  const turns = replay?.turns ?? history();
+  const root = replay?.session.root ?? '/bench/companion';
+  const row = replay?.session ?? {
     id: SESSION, title: TITLE, root, status: 'idle', live: false,
     channel: 'web', agent_name: 'Vis', goal: null, model: null, created_at: TS,
     project_id: null, project_name: null, project_position: null, group_id: null,
@@ -101,7 +105,7 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files) {
     modified_at: new Date(turns.at(-1).created_at).toISOString(),
   };
   const counts = { session_count: 1, live_count: 0, awaiting_count: 0, unread_count: 0, stopped_count: 0 };
-  const project = { root, project_id: null, name: '', last_activity_ms: turns.at(-1).created_at, ...counts };
+  const project = { root, project_id: null, name: '', last_activity_ms: turns.at(-1)?.created_at ?? TS, ...counts };
   const streams = new Map();
   const sockets = new Set();
   const unknown = new Set();
@@ -149,11 +153,11 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files) {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
       const { attach, detach } = JSON.parse(Buffer.concat(chunks).toString());
-      const attached = attach.filter(({ session_id }) => session_id === SESSION);
-      if (detach.includes(SESSION) && target === stream) target = undefined;
+      const attached = attach.filter(({ session_id }) => session_id === session);
+      if (detach.includes(session) && target === stream) target = undefined;
       for (const { attach_id } of attached) {
         target = stream;
-        send(stream, { type: 'session.attached', session_id: SESSION,
+        send(stream, { type: 'session.attached', session_id: session,
           attach_id, epoch: EPOCH, seq: 0, reset: true, is_live: false, server_time_ms: Date.now(), turn: null });
       }
       return json({ attached: attached.map(({ session_id, attach_id }) => ({ session_id, attach_id })),
@@ -175,6 +179,19 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files) {
       is_enabled: false, port: null, allowed_domains: [], denied_domains: [], ports: [],
     });
     if (path === '/v1/router') return json({ providers: [] });
+    if (replay && req.method === 'GET') {
+      if (path === '/v1/devices') return json({ devices: [] });
+      if (path === '/v1/projects') return json({ projects: [], session_groups: [] });
+      if (path === '/v1/models') return json({ models: [], providers: [] });
+      if (path.startsWith('/v1/providers/') && path.endsWith('/limits')) return json({ report: null });
+      if (path === `${api}/vc`) return json(replay.vc);
+      if (path === `${api}/turns` && url.searchParams.get('status') === 'queued') return json(replay.queue);
+    }
+    if (replay && path === '/v1/clients' && req.method === 'POST') {
+      req.resume();
+      return json({ ...clientFixture, client_id: randomUUID(), status: { ...clientFixture.status, id: MACHINE, protocol } });
+    }
+    if (replay && path.startsWith('/v1/clients/') && req.method === 'DELETE') return json({ released: true });
     if (path === '/v1/apps') return json({ views: [] });
     if (path === '/v1/session-groups') return json({
       project_id: null, groups: [], total: 0, session_total: 0, has_more: false,
@@ -186,34 +203,41 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files) {
       return json({ scope: url.searchParams.get('scope') ?? 'global',
         target_id: url.searchParams.get('target_id'), groups: [], revision: 'bench' });
     }
-    if (path === `${API}/read` && req.method === 'PUT') {
+    if (path === `${api}/read` && req.method === 'PUT') {
       req.resume();
-      return json({ session_id: SESSION, reader: 'bench', seen_answers: TURNS, is_unread: false });
+      return json({ session_id: session, reader: 'bench', seen_answers: turns.length, is_unread: false });
     }
-    if (path.startsWith(`${API}/turns/`) && path.endsWith('/attachments')) return json({ attachments: [] });
-    if (path === '/v1/sessions') {
+    if (path.startsWith(`${api}/turns/`) && path.endsWith('/attachments')) return json({ attachments: [] });
+    if (path === '/v1/sessions' || (replay && path === '/v1/sessions/actions/search')) {
       const matches = !url.searchParams.has('after') && url.searchParams.get('archived') !== 'only' &&
         (!url.searchParams.has('root') || url.searchParams.get('root') === root);
       return json({ sessions: matches ? [row] : [], total: Number(matches), has_more: false, next_cursor: null,
         awaiting: [], grouped: [], overview: { projects: [project], project_count: 1, ...counts } });
     }
-    if (path === API) return json({
+    if (path === api && replay) return json(snapshot(replay, url.searchParams, EPOCH));
+    if (path === api) return json({
       ...row, attach: { epoch: EPOCH, cursor: 0 }, queued_turns: [], queue_paused: null,
       transcript: transcriptPage(turns, url.searchParams), live_views: { views: [] },
       input_views: { requests: [] }, model_settings: { model: null, default: null },
     });
-    if (path === `${API}/transcript`) {
-      const page = transcriptPage(turns, url.searchParams);
+    if (path === `${api}/transcript`) {
+      const page = replay ? replayPage(turns, url.searchParams) : transcriptPage(turns, url.searchParams);
       if (page.offset === 0) firstPageReads++;
       return json(page);
     }
-    if (path === `${API}/forks`) return json({ turns: turns.map(({ iterations, ...point }) => point) });
-    if (path.startsWith(`${API}/turns/`) && url.searchParams.get('include') === 'trace') {
-      const turn = turns.find(({ turn_id }) => path.endsWith(`/${turn_id}`));
-      return json({ trace: { iterations: turn?.iterations ?? [] } });
+    if (path === `${api}/forks`) return json(replay?.forks ?? { turns: turns.map(({ iterations, ...point }) => point) });
+    if (req.method === 'GET' && path.startsWith(`${api}/turns/`)) {
+      const id = path.slice(`${api}/turns/`.length);
+      if (replay) {
+        const captured = replay.details.get(id);
+        if (captured) return json(turnDetail(captured, url.searchParams));
+      } else if (url.searchParams.get('include') === 'trace') {
+        const turn = turns.find(({ turn_id }) => turn_id === id);
+        return json({ trace: { iterations: turn?.iterations ?? [] } });
+      }
     }
     if (path.startsWith('/v1/')) {
-      unknown.add(`${req.method} ${path.replace(API, '/v1/sessions/:sid')}`);
+      unknown.add(`${req.method} ${path.replace(api, '/v1/sessions/:sid')}`);
       return json({ message: 'Route not in benchmark fixture' }, 404);
     }
     const file = files.get(path) ?? files.get(`${path.replace(/\/$/, '')}/index.html`) ??
@@ -229,8 +253,8 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files) {
   return {
     turns, unknown,
     get firstPageReads() { return firstPageReads; },
-    async start() {
-      server.listen(0, '127.0.0.1');
+    async start(port = 0) {
+      server.listen(port, '127.0.0.1');
       await once(server, 'listening');
       origin = `http://127.0.0.1:${server.address().port}`;
       return origin;
@@ -621,4 +645,16 @@ async function main() {
   }
 }
 
-await main();
+export async function replayGateway(directory, capture) {
+  const [files, schema, answers, replay] = await Promise.all([
+    directory ? readBuild(resolve(directory)) : new Map(),
+    contractJson('schema/gateway.json'), contractJson('fixtures/gateway-answers.json'), loadCapture(capture),
+  ]);
+  const properties = schema.$defs.handshake.properties;
+  const protocol = { protocol: properties.protocol.const, min_client: properties.min_client.const,
+    min_gateway: properties.min_gateway.const, version: '0.0.0-bench', build: null };
+  return { machine: MACHINE, session: replay.session.id, gateway: makeGateway(protocol,
+    answers.answers['GET /v1/capabilities'], [], files, replay, answers.answers['POST /v1/clients']) };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
