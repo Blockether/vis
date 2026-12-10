@@ -242,7 +242,7 @@ impl Live {
     }
 
     fn cancel_closed_call(&self, call: CallId, name: String) -> Result<(), Fault> {
-        let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        let writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
         let seq = self
             .seq
             .load(Ordering::Relaxed)
@@ -258,7 +258,7 @@ impl Live {
             .retired
             .insert(id);
         send(
-            &mut writer,
+            &writer,
             &Request {
                 id,
                 op: Operation::Cancel {
