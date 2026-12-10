@@ -1098,7 +1098,7 @@ impl LazyWorker {
         self.facts.session.runtime_artifact_digest = Some(pin.new.clone());
         let files = self.files().await.map_err(|_| migration::failed(id))?;
         let worker = self.start(&files, Some(pin)).await.map_err(|error| {
-            eprintln!("Cannot migrate the session runtime: {error}");
+            glog!(session = self.facts.session.id; "Cannot migrate the session runtime: {error}");
             migration::failed(id)
         })?;
         *self.worker.get_mut() = Some((worker, files));
@@ -1150,7 +1150,7 @@ impl LazyWorker {
                 match self.start(&files, None).await {
                     Ok(worker) => *slot = Some((worker, files)),
                     Err(error) => {
-                        eprintln!("Cannot start the confined worker: {error}");
+                        glog!(session = self.facts.session.id; "Cannot start the confined worker: {error}");
                         if let Some(refusal) = checkpoint::Unimported::from_io(&error) {
                             return Err(refusal);
                         }
@@ -1186,7 +1186,7 @@ impl LazyWorker {
                 && cap.supports(runtime::SESSION_CONTEXT)
                 && let Err(error) = self.refresh_session_context(worker, &call).await
             {
-                eprintln!("Cannot bind the session context: {error}");
+                glog!(session = self.facts.session.id; "Cannot bind the session context: {error}");
                 *slot = None;
                 self.live.replace(None);
                 return Ok(failed("Cannot bind the session context.".into()));
@@ -1600,7 +1600,7 @@ impl LazyWorker {
                 .merge_turn_context(call.run.clone(), public)
                 .await
         {
-            eprintln!("Cannot save the session context: {error:?}");
+            glog!(session = call.run.session_id; "Cannot save the session context: {error:?}");
         }
         Ok(())
     }

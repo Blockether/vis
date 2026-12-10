@@ -1,6 +1,8 @@
 //! The word-wrapped CLI table of Vis: a header, a rule, and rows whose cells
 //! wrap inside their columns. The table grows to the terminal width.
 
+use vis_guest::log::utc_parts;
+
 /// One table column.
 #[derive(Clone, Copy)]
 pub(super) struct Column {
@@ -222,47 +224,6 @@ fn local_parts(ms: i64) -> (i64, i64, i64, i64, i64) {
 #[cfg(not(unix))]
 fn local_parts(ms: i64) -> (i64, i64, i64, i64, i64) {
     utc_parts(ms)
-}
-
-/// Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
-fn utc_parts(ms: i64) -> (i64, i64, i64, i64, i64) {
-    let seconds = ms.div_euclid(1000);
-    let days = seconds.div_euclid(86_400);
-    let of_day = seconds.rem_euclid(86_400);
-    let z = days.saturating_add(719_468);
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    // All values are small and not negative here: saturating steps keep the
-    // arithmetic total.
-    let yoe = doe
-        .saturating_sub(doe.div_euclid(1460))
-        .saturating_add(doe.div_euclid(36_524))
-        .saturating_sub(doe.div_euclid(146_096))
-        .div_euclid(365);
-    let doy = doe.saturating_sub(
-        yoe.saturating_mul(365)
-            .saturating_add(yoe.div_euclid(4))
-            .saturating_sub(yoe.div_euclid(100)),
-    );
-    let mp = doy.saturating_mul(5).saturating_add(2).div_euclid(153);
-    let day = doy
-        .saturating_sub(mp.saturating_mul(153).saturating_add(2).div_euclid(5))
-        .saturating_add(1);
-    let month = if mp < 10 {
-        mp.saturating_add(3)
-    } else {
-        mp.saturating_sub(9)
-    };
-    let year = yoe
-        .saturating_add(era.saturating_mul(400))
-        .saturating_add(i64::from(month <= 2));
-    (
-        year,
-        month,
-        day,
-        of_day.div_euclid(3600),
-        of_day.rem_euclid(3600).div_euclid(60),
-    )
 }
 
 #[cfg(test)]

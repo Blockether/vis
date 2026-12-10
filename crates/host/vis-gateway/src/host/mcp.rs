@@ -118,7 +118,7 @@ pub(super) fn supervise(registry: &Rc<Registry>) {
                 break;
             };
             if let Err(error) = registry.reconcile_global().await {
-                eprintln!("Cannot reconcile MCP servers (status {}).", error.status);
+                glog!("Cannot reconcile MCP servers (status {}).", error.status);
             }
         }
     }));

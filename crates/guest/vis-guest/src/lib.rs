@@ -7,6 +7,7 @@ pub mod block;
 pub mod codec;
 #[cfg(feature = "native")]
 pub mod jail;
+pub mod log;
 #[cfg(feature = "native")]
 pub mod native;
 pub mod runtime;

@@ -15,7 +15,6 @@ pub(crate) mod usage;
 mod voice;
 use crate::{events::NativeEvents, server::NativeRandom, store::NativeStore};
 use serde_json::{Value, json};
-use std::io::Write as _;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -483,8 +482,8 @@ impl NativeTurns {
             if let Some(folds) = &folds {
                 match this.0.store.saved_folds(sid.clone()).await {
                     Ok(Ok(saved)) => { folds.replace(saved); }
-                    Ok(Err(error)) => eprintln!("Cannot load the saved folds: {}", error.message),
-                    Err(error) => eprintln!("Cannot read the saved folds: {error:?}"),
+                    Ok(Err(error)) => glog!(session = sid; "Cannot load the saved folds: {}", error.message),
+                    Err(error) => glog!(session = sid; "Cannot read the saved folds: {error:?}"),
                 }
             }
             let mut prior = None;
@@ -522,7 +521,7 @@ impl NativeTurns {
                             history,
                         });
                     }
-                    Err(error) => eprintln!("Cannot load the prior conversation: {error:?}"),
+                    Err(error) => glog!(session = sid; "Cannot load the prior conversation: {error:?}"),
                 }
             }
             if group.is_some() {
@@ -554,7 +553,7 @@ impl NativeTurns {
                     .bind_council(sid.clone(), id.clone(), entry)
                     .await
             {
-                eprintln!("Council delivery write failed: {error:?}");
+                glog!(session = sid; "Council delivery write failed: {error:?}");
             }
             let voice = turn.input.turn_features.as_ref().is_some_and(|features| {
                 features.get("voice_projection") == Some(&Value::Bool(true))
@@ -770,7 +769,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                     return;
                 }
                 Err(error) => {
-                    eprintln!("Turn {id} stopped: {error:?}");
+                    glog!(session = sid; "Turn {id} stopped: {error:?}");
                     if let Ok((_, Some(finish), _)) = this
                         .0
                         .store
@@ -831,7 +830,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 .transition(&mut slot, queue, effects, &facts, state.clone())
                 .await
             {
-                eprintln!("Queue {sid} transition failed: {error:?}");
+                glog!(session = sid; "Queue transition failed: {error:?}");
             } else if let Some(observation) = slot.observations.get_mut(&id) {
                 observation.terminal_content = None;
             }
@@ -847,7 +846,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                     _ => "failed",
                 };
                 if let Err(error) = agents::finish(&gw, &sid, &row, status).await {
-                    eprintln!("Subagent {sid} finish failed: {error:?}");
+                    glog!(session = sid; "Subagent finish failed: {error:?}");
                 }
             }
         });
@@ -920,7 +919,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
         slot.queue = queue;
         slot.keep_committed_receipts();
         if let Err(error) = self.effects(sid, effects.events).await {
-            eprintln!("Queue {sid} publication failed: {error:?}");
+            glog!(session = sid; "Queue publication failed: {error:?}");
         }
         Ok(started)
     }
@@ -1105,7 +1104,7 @@ fn queue_unavailable() -> ApiError {
 }
 
 fn store_warning(operation: &str, error: vis_core::store::StoreError) {
-    eprintln!("Cannot {operation}: {error:?}");
+    glog!("Cannot {operation}: {error:?}");
 }
 
 fn run_error(_: RunError) -> ApiError {
@@ -1252,7 +1251,7 @@ impl Turns for NativeTurns {
             if self.running_count() != 0 {
                 let result = self.drain_turns(0, 8_000).await?;
                 if result.running != 0 {
-                    eprintln!("{} turns did not park before shutdown.", result.running);
+                    glog!("{} turns did not park before shutdown.", result.running);
                 }
             }
             let mut tasks = self.0.tasks.take();
@@ -1336,7 +1335,7 @@ impl NativeTurns {
         if let Some(gw) = self.gateway()
             && let Err(error) = agents::stop_children(&gw, sid).await
         {
-            eprintln!("Cannot stop the leader's subagents ({source}): {error:?}");
+            glog!(session = sid; "Cannot stop the leader's subagents ({source}): {error:?}");
         }
     }
 
@@ -2086,7 +2085,7 @@ impl driver::Policy for TurnPolicy {
         match goals::halt(self).await {
             Ok(halt) => halt,
             Err(error) => {
-                eprintln!("Cannot check the session goal: {error:?}");
+                glog!(session = self.sid; "Cannot check the session goal: {error:?}");
                 Some(driver::Halt {
                     status: Status::Failed,
                     content: vec![],
@@ -2196,7 +2195,7 @@ impl driver::Policy for TurnPolicy {
         })
         .await
         {
-            eprintln!("Cannot account for the goal reply: {error:?}");
+            glog!(session = self.sid; "Cannot account for the goal reply: {error:?}");
         }
         let ids = self.unacked.take();
         if let Some(after) = ids.last().copied()
@@ -2236,7 +2235,7 @@ impl driver::Policy for TurnPolicy {
         })
         .await
         {
-            eprintln!("Cannot settle the session goal: {error:?}");
+            glog!(session = self.sid; "Cannot settle the session goal: {error:?}");
         }
     }
 
@@ -2302,10 +2301,7 @@ impl driver::Policy for TurnPolicy {
                 && let (Some(gw), Some(row)) = (self.host.gateway(), row.as_ref())
                 && let Err(error) = agents::child_started(&gw, row).await
             {
-                let _ = writeln!(
-                    std::io::stderr().lock(),
-                    "Cannot publish the child start: {error:?}"
-                );
+                glog!(session = self.sid; "Cannot publish the child start: {error:?}");
             }
             self.handoff.set(false);
             self.exhausted.set(false);

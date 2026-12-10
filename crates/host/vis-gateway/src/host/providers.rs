@@ -525,7 +525,7 @@ impl Observer for Journal {
                 .await
                 .is_err()
             {
-                eprintln!("Cannot save a provider retry event.");
+                glog!(session = sid; "Cannot save a provider retry event.");
             }
         });
     }

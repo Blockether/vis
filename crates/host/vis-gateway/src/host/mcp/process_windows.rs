@@ -141,7 +141,7 @@ impl stdio::Jail for Jail {
             let started = match start {
                 Ok(Ok(started)) => started,
                 Ok(Err(error)) => {
-                    eprintln!("Cannot start the MCP server: {error}");
+                    glog!("Cannot start the MCP server: {error}");
                     return Err(start_fault(confined));
                 }
                 Err(_) => return Err(start_fault(confined)),

@@ -21,7 +21,7 @@ pub(super) fn cached(cache: &Cache, asset: &Path) -> Option<Arc<O200k>> {
         .get_or_init(|| match load(asset) {
             Ok(tokenizer) => Some(Arc::new(tokenizer)),
             Err(error) => {
-                eprintln!("Cannot load the prompt tokenizer: {error}");
+                glog!("Cannot load the prompt tokenizer: {error}");
                 None
             }
         })

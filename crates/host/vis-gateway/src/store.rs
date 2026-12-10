@@ -163,7 +163,7 @@ impl Worker {
         // The store writer also publishes checkpoints and copies fork state.
         for id in &deleted {
             if let Err(error) = remove_checkpoints(&self.home, id) {
-                eprintln!("Cannot remove a deleted session checkpoint: {error}");
+                glog!(session = id; "Cannot remove a deleted session checkpoint: {error}");
             }
             // Logs of a deleted session go at once, not at the next log maintenance.
             crate::session_logs::remove(&self.home.join("logs"), id);

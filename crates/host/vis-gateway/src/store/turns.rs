@@ -186,11 +186,7 @@ fn log_routing(home: &Path, run: &Run, iteration: &str, events: Vec<Value>) {
         })
         .collect();
     if let Err(error) = db::logs::append_routing(&home.join("logs"), &lines) {
-        use std::io::Write as _;
-        let _ = writeln!(
-            io::stderr().lock(),
-            "vis: cannot write the routing log: {error}"
-        );
+        glog!("vis: cannot write the routing log: {error}");
     }
 }
 
@@ -877,7 +873,7 @@ impl NativeStore {
                     &restart::replay_filter(&run.session_id, &run.run_id),
                 )?;
                 if let Some(error) = forgot {
-                    eprintln!("Cannot clear the finished turn checkpoint: {error}");
+                    glog!(session = run.session_id; "Cannot clear the finished turn checkpoint: {error}");
                 }
                 Ok((written, written.then_some(finish), vec![]))
             }

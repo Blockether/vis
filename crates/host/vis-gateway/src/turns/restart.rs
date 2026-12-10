@@ -52,7 +52,7 @@ impl NativeTurns {
                         return;
                     }
                     if let Err(error) = this.load_pending().await {
-                        eprintln!("Cannot retry turn recovery: {error:?}");
+                        glog!("Cannot retry turn recovery: {error:?}");
                     }
                 }
             });

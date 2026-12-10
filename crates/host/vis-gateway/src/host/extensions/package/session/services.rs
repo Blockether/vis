@@ -495,7 +495,11 @@ impl HostCalls for Services {
                     _ => "info",
                 };
                 let message = message.as_str().ok_or(HostFailure)?;
-                eprintln!("extension {:?} {level}: {message:?}", self.owner);
+                let session = self.caller.as_ref().map(|(sid, _)| sid.as_str());
+                vis_guest::log::line(
+                    session,
+                    format_args!("extension {:?} {level}: {message:?}", self.owner),
+                );
                 Value::Null
             }
             Service::UiMedia => {

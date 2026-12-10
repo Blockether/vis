@@ -25,10 +25,7 @@ pub(super) fn save(home: &Path, sid: &str, step: &mut vis_engine::transcript::St
         if raw.len() > vis_core::tool_output::MAX_INLINE_BYTES
             && let Err(error) = write(home, sid, raw, step.position, index.saturating_add(1))
         {
-            let _ = writeln!(
-                io::stderr().lock(),
-                "vis: cannot retain tool execution log: {error}"
-            );
+            glog!(session = sid; "vis: cannot retain tool execution log: {error}");
         }
         // Replay must not change after a restart. Only store a separate model
         // projection if it cannot be derived from the display text.

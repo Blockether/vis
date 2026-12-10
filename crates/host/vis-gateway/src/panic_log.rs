@@ -1,11 +1,13 @@
 use std::{io::Write, panic::PanicHookInfo};
 
 pub(crate) fn write(info: &PanicHookInfo<'_>) {
+    let mut text = Vec::new();
     let _ = line(
-        &mut std::io::stderr().lock(),
+        &mut text,
         info.payload_as_str().unwrap_or("non-text panic"),
         info.location().map(|loc| (loc.file(), loc.line())),
     );
+    glog!("{}", String::from_utf8_lossy(&text));
 }
 
 fn line(out: &mut dyn Write, message: &str, location: Option<(&str, u32)>) -> std::io::Result<()> {
@@ -44,7 +46,8 @@ mod tests {
             .unwrap();
         assert!(!output.status.success());
         let stderr = String::from_utf8(output.stderr).unwrap();
-        assert!(stderr.starts_with("panic: "), "{stderr:?}");
+        assert!(stderr.starts_with("20"), "{stderr:?}");
+        assert!(stderr.contains("Z panic: "), "{stderr:?}");
         assert!(stderr.contains("panic_log.rs:"), "{stderr:?}");
         assert!(stderr.ends_with(": first second third\n"), "{stderr:?}");
         assert_eq!(stderr.lines().count(), 1);

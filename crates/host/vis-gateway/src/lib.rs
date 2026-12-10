@@ -6,6 +6,19 @@
     allow(dead_code, unused_imports)
 )]
 
+/// Write one gateway log line: the UTC time, `session=<id>` when given, the text.
+macro_rules! glog {
+    (session = $sid:expr; $($arg:tt)+) => {
+        ::vis_guest::log::line(
+            Some(::core::convert::AsRef::<str>::as_ref(&$sid)),
+            format_args!($($arg)+),
+        )
+    };
+    ($($arg:tt)+) => {
+        ::vis_guest::log::line(None, format_args!($($arg)+))
+    };
+}
+
 mod awake;
 mod client;
 #[cfg(windows)]

@@ -546,9 +546,8 @@ fn grant_user_cache(
 }
 
 /// Tell the gateway log that the user cache folder could not be made.
-#[expect(clippy::print_stderr, reason = "the gateway log is standard error")]
 fn cache_not_made(path: &Path, error: &io::Error) {
-    eprintln!(
+    glog!(
         "Cannot make the user cache folder {}: {error}",
         path.display()
     );

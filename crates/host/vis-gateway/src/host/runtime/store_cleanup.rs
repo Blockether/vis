@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions, ReadDir},
-    io::{self, Write},
+    io,
     path::{Path, PathBuf},
 };
 use vis_core::ports::Random;
@@ -137,8 +137,7 @@ pub(super) fn selected_packages(home: &Path, bundle: Option<&Path>) -> io::Resul
     if let Some(bundle) = bundle {
         // A broken bundle must not hide valid packages in the home store.
         let packages = bundled(bundle).unwrap_or_else(|error| {
-            let _ = writeln!(
-                io::stderr(),
+            glog!(
                 "Cannot read bundled runtimes in {}: {error}",
                 bundle.display()
             );
@@ -162,7 +161,7 @@ pub(super) fn selected_packages(home: &Path, bundle: Option<&Path>) -> io::Resul
 
 pub(super) fn at_startup(home: &Path, bundle: &Path) {
     if let Err(error) = selected(home, bundle, false) {
-        let _ = writeln!(io::stderr(), "Cannot clean the runtime store: {error}");
+        glog!("Cannot clean the runtime store: {error}");
     }
 }
 
@@ -202,8 +201,7 @@ pub(crate) fn selected(home: &Path, bundle: &Path, report: bool) -> io::Result<(
         .filter(|_| matches!(other_gateway(&home), Ok(false)))
     else {
         if report {
-            let _ = writeln!(
-                io::stderr(),
+            glog!(
                 "Kept old runtimes: a gateway or runtime command may still be using them. Cleanup will retry on gateway startup."
             );
         }
@@ -211,8 +209,7 @@ pub(crate) fn selected(home: &Path, bundle: &Path, report: bool) -> io::Result<(
     };
     let notes = stage_and_prune(&home, bundle, rollback.as_deref(), &packages)?;
     if report && !notes.is_empty() {
-        let _ = writeln!(
-            io::stderr(),
+        glog!(
             "Kept runtimes needed for saved sessions or rollback: {}.",
             notes.join(", ")
         );

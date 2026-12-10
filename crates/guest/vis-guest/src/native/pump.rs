@@ -158,7 +158,10 @@ impl PackageRuntime {
         };
         let mut process = Process::spawn_package(self.launcher, command, purpose, stdio, deadline)
             .map_err(|error| {
-                eprintln!("Cannot launch the runtime package: {error}");
+                crate::log::line(
+                    None,
+                    format_args!("Cannot launch the runtime package: {error}"),
+                );
                 start_process_fault(role, error, "Cannot launch the confined runtime package.")
             })?;
         // The session socket and hello share the startup time after spawn.
@@ -640,7 +643,10 @@ impl Live {
             sample.as_ref().and_then(StackSample::sample),
         );
         if let Err(error) = written {
-            eprintln!("Cannot write the runtime hang report: {error}");
+            crate::log::line(
+                None,
+                format_args!("Cannot write the runtime hang report: {error}"),
+            );
         }
     }
 

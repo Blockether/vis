@@ -612,7 +612,7 @@ fn inference_port(home: &std::path::Path) -> Option<Rc<vis_inference::NativeInfe
     match vis_inference::NativeInference::open(home, &dir) {
         Ok(port) => Some(Rc::new(port)),
         Err(error) => {
-            eprintln!("Local inference is unavailable: {error}");
+            glog!("Local inference is unavailable: {error}");
             None
         }
     }
@@ -835,12 +835,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
         && let Some(found) =
             vis_guest::jail::userns::diagnose(&vis_guest::jail::userns::probe(), &exe)
     {
-        let _ = writeln!(
-            io::stderr().lock(),
-            "vis-agent: warning: {}\n{}",
-            found.problem,
-            found.fix
-        );
+        glog!("vis-agent: warning: {}\n{}", found.problem, found.fix);
     }
     let mut tasks = JoinSet::new();
     let (stop, _) = watch::channel(false);
@@ -976,10 +971,6 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
 }
 
 /// Interrupt the running turns of an old gateway once it exits, for at most 24 seconds.
-#[expect(
-    clippy::print_stderr,
-    reason = "the gateway log is its stderr, and this runs after startup with no caller to answer"
-)]
 async fn settle_old_owners(store: Rc<NativeStore>) {
     let message = match store.settle_owners(Duration::from_secs(2), 12).await {
         Ok(left) if left.is_empty() => return,
@@ -988,7 +979,7 @@ async fn settle_old_owners(store: Rc<NativeStore>) {
         ),
         Err(error) => format!("Cannot reconcile abandoned turns: {error:?}"),
     };
-    eprintln!("{message}");
+    glog!("{message}");
 }
 
 async fn accept(

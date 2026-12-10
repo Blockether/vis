@@ -253,9 +253,8 @@ fn detach(call: impl Future<Output = Option<Value>> + 'static) {
 }
 
 /// Write a hook failure to the gateway log. The operation goes on.
-#[expect(clippy::print_stderr, reason = "the gateway log is standard error")]
-fn hook_failed(owner: &str, target: &str, message: &str) -> Option<Value> {
-    eprintln!("{owner}: {target} failed: {message}");
+fn hook_failed(session: &str, owner: &str, target: &str, message: &str) -> Option<Value> {
+    glog!(session = session; "{owner}: {target} failed: {message}");
     None
 }
 
@@ -1833,11 +1832,8 @@ impl Extensions {
     ) -> impl Future<Output = Option<Value>> + 'static {
         let worker = self.workers.get(hook.worker).cloned();
         let target = hook.target.clone();
-        let call = views::callback(
-            target.clone(),
-            self.session.as_deref().unwrap_or_default(),
-            payload,
-        );
+        let session = self.session.clone().unwrap_or_default();
+        let call = views::callback(target.clone(), &session, payload);
         async move {
             let (worker, call) = (worker?, call?);
             // The worker gets the same budget. Its own short default ended the
@@ -1849,8 +1845,8 @@ impl Extensions {
             .await;
             match reply {
                 Ok(Ok(value)) => Some(value),
-                Ok(Err(fault)) => hook_failed(&worker.owner, &target, &fault.message),
-                Err(_) => hook_failed(&worker.owner, &target, "The hook timed out."),
+                Ok(Err(fault)) => hook_failed(&session, &worker.owner, &target, &fault.message),
+                Err(_) => hook_failed(&session, &worker.owner, &target, "The hook timed out."),
             }
         }
     }

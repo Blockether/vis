@@ -103,9 +103,8 @@ async fn finish(gateway: &Weak<vis_core::Gateway>, lines: &[String]) {
     let _ = vis_core::extensions::reload(&gw, None).await;
 }
 
-#[expect(clippy::print_stderr, reason = "the gateway log is standard error")]
 fn log(text: &str) {
-    eprintln!("extension rebuild: {text}");
+    glog!("extension rebuild: {text}");
 }
 
 fn failure_notice(lines: &[String]) -> Option<String> {

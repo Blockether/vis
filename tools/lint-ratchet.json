@@ -629,7 +629,7 @@
       "vis-core": 39,
       "vis-engine": 9,
       "vis-events": 11,
-      "vis-gateway": 209,
+      "vis-gateway": 200,
       "vis-guest": 21,
       "vis-inference": 29,
       "vis-inference-ffi": 2,
@@ -702,8 +702,7 @@
       "xtask": 3
     },
     "clippy::print_stderr": {
-      "vis-gateway": 29,
-      "vis-guest": 2,
+      "vis-gateway": 3,
       "vis-inference-ffi": 3,
       "xtask": 4
     },

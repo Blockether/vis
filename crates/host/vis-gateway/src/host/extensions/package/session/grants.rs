@@ -209,9 +209,8 @@ pub(super) fn policy(
 }
 
 /// Tell the gateway log that a session root grant was skipped.
-#[expect(clippy::print_stderr, reason = "the gateway log is standard error")]
 fn skipped_workspace(path: &Path) {
-    eprintln!(
+    glog!(
         "Skipped the session root grant {}: it covers the root, the user home or gateway state.",
         path.display()
     );
