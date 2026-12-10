@@ -699,6 +699,22 @@ impl TranscriptState {
         self.warm_measurements(8);
     }
 
+    pub(crate) fn prepare_scrollbar(&mut self, area: Rect) {
+        let top = self.scroll.displayed(self.bottom());
+        if area.width >= 5
+            && area.height >= 3
+            && !self
+                .lines
+                .thumb_is_exact(top, self.rows, area.height.into())
+        {
+            self.finish_measurements();
+        }
+    }
+
+    pub(crate) fn finish_measurements(&mut self) {
+        self.warm_measurements(usize::MAX);
+    }
+
     fn warm_measurements(&mut self, limit: usize) {
         let index = self
             .lines

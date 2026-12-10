@@ -257,10 +257,17 @@ fn candidates(text: &str) -> Vec<Candidate> {
     let mut start = 0;
     let mut cols = 0;
     for (word, body) in text.split(' ').enumerate() {
-        let letters: Vec<_> = body.char_indices().collect();
-        for &[(_, a), (h, hyphen), (_, b)] in letters.array_windows() {
-            if a.is_alphanumeric() && b.is_alphanumeric() && matches!(hyphen, '-' | '‐') {
-                let part = h + hyphen.len_utf8();
+        for (h, hyphen) in body.match_indices(['-', '‐']) {
+            let part = h + hyphen.len();
+            if body[..h]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_alphanumeric)
+                && body[part..]
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_alphanumeric)
+            {
                 let w = cols + width(&body[..part]);
                 let point = Break {
                     end: start + part,
@@ -306,6 +313,12 @@ fn line_cost(
     };
     let gaps = gaps as f64;
     let capacity = if delta < 0.0 { 0.0 } else { gaps * 0.6 };
+    // In the normal pass, overfull lines fail and underfull lines must fit
+    // within the cubic badness cutoff of two. Reject before computing the cost.
+    const CUBE_ROOT_TWO: f64 = 1.259_921_049_894_873_2;
+    if !emergency && (delta < 0.0 || delta > capacity * CUBE_ROOT_TWO + 0.01) {
+        return (f64::INFINITY, 0);
+    }
     let ratio = if capacity != 0.0 {
         (delta.abs() / capacity).min(1.0)
     } else {
@@ -331,9 +344,6 @@ fn line_cost(
     } else {
         3
     };
-    if !emergency && (delta > capacity * 2f64.cbrt() + 0.01 || relaxed_residual.abs() > 0.01) {
-        return (f64::INFINITY, fitness);
-    }
     let failure = if relaxed_residual < -0.01 {
         1e6 + relaxed_residual * relaxed_residual * 1e4
     } else if relaxed_residual > 0.01 {

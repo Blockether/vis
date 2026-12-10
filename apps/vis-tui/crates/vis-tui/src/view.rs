@@ -259,6 +259,7 @@ impl Features for PromptView<'_> {
                         answer_band: palette.color("answer-bg") != palette.color("terminal-bg"),
                     },
                 );
+                state.prepare_scrollbar(area);
                 transcript::render_body(content, buf, state, palette);
                 if let Some(bar) = viewport::Bar::new(area, state) {
                     bar.paint(buf, palette);

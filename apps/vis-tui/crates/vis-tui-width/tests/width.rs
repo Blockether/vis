@@ -2,6 +2,18 @@ use serde_json::Value;
 use vis_tui_width::*;
 
 #[test]
+fn paint_iteration_preserves_controls_and_grapheme_boundaries() {
+    assert_eq!(
+        graphemes("a\r\n\t\u{7f}").collect::<Vec<_>>(),
+        [("a", 1), ("\r", 1), ("\n", 1), ("\t", 1), ("\u{7f}", 1)]
+    );
+    assert_eq!(
+        graphemes("\n\u{301}猫\u{e110}👩‍💻").collect::<Vec<_>>(),
+        [("\n\u{301}", 1), ("猫", 2), ("\u{e110}", 0), ("👩‍💻", 2)]
+    );
+}
+
+#[test]
 fn width_and_columns_follow_expected_unicode_rules() {
     let corpus: Vec<Value> =
         serde_json::from_str(include_str!("../../../fixtures/text/width.json")).unwrap();

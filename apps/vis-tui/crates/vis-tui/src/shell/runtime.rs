@@ -966,10 +966,20 @@ impl Runtime {
         mouse: MouseEvent,
         wheel_count: i32,
     ) -> Input {
-        let Some(state) = self.transcript.get(sid) else {
+        let Some(state) = self.transcript.get_mut(sid) else {
             return Input::default();
         };
         use super::viewport::{Bar, content};
+        let needs_offset = match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                Bar::new(area, state).is_some_and(|bar| bar.owns(mouse.column, mouse.row))
+            }
+            MouseEventKind::Drag(MouseButton::Left) => self.scrollbar_grip.is_some(),
+            _ => false,
+        };
+        if needs_offset {
+            state.finish_measurements();
+        }
         if let Some(bar) = Bar::new(area, state) {
             let row = mouse.row;
             let next = match mouse.kind {

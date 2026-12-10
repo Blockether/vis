@@ -2036,5 +2036,96 @@ fn estimated_history_paints_exactly_and_keeps_the_reading_row_when_it_refines() 
         }
         assert_eq!(approx.find.matches, exact.find.matches);
         assert_eq!(approx.find.total, exact.find.total);
+        same_visible(&approx, &exact, Rect { width: 65, ..area });
+    }
+}
+
+#[test]
+fn cold_history_pages_to_the_top_and_finds_the_same_rows() {
+    for (seed, cols, rows) in [(7, 80, 19), (17, 200, 30), (23, 39, 13)] {
+        let bubbles: Vec<_> = (0..145)
+            .flat_map(|i| {
+                [
+                    Bubble::user(format!("{i}:user"), format!("Question {i} 😃")),
+                    Bubble::assistant(
+                        i.to_string(),
+                        format!(
+                            "Turn {i}: İST 猫. {}\n\n```text\nfind {i}\n```",
+                            "left **bold** right ".repeat((seed * i) % 17)
+                        ),
+                    ),
+                ]
+            })
+            .collect();
+        let area = Rect::new(0, 0, cols, rows);
+        let palette = Theme::by_id("blockether-dark").unwrap();
+        let same_visible = |lazy: &TranscriptState, exact: &TranscriptState| {
+            let mut a = Buffer::empty(area);
+            let mut b = Buffer::empty(area);
+            render_body(area, &mut a, lazy, palette);
+            render_body(area, &mut b, exact, palette);
+            assert_eq!(a, b, "seed {seed}");
+            assert_eq!(body_hits(area, lazy), body_hits(area, exact));
+            assert_eq!(inline_images(area, lazy), inline_images(area, exact));
+        };
+        let init = |lazy: bool| {
+            let mut state = TranscriptState {
+                session: lazy.then(|| ("cold".into(), 1)),
+                ..Default::default()
+            };
+            update(
+                &mut state,
+                TranscriptMsg::Resize {
+                    columns: usize::from(cols),
+                    rows: usize::from(rows),
+                    answer_band: false,
+                },
+            );
+            update(
+                &mut state,
+                TranscriptMsg::Replace {
+                    bubbles: bubbles.clone(),
+                    has_older: false,
+                },
+            );
+            state
+        };
+        let (mut lazy, mut exact) = (init(true), init(false));
+        assert!(lazy.measuring());
+        same_visible(&lazy, &exact);
+        while exact.scroll.desired(exact.bottom()) > 0 {
+            for state in [&mut lazy, &mut exact] {
+                update(state, TranscriptMsg::ScrollUp(usize::from(rows)));
+            }
+            while exact.scroll.animating(exact.bottom()) {
+                for state in [&mut lazy, &mut exact] {
+                    update(state, TranscriptMsg::Tick);
+                }
+                lazy.prepare_scrollbar(area);
+                same_visible(&lazy, &exact);
+                let bar = |state: &TranscriptState| {
+                    let mut buf = Buffer::empty(area);
+                    if let Some(bar) = crate::shell::viewport::Bar::new(area, state) {
+                        bar.paint(&mut buf, palette);
+                    }
+                    buf
+                };
+                assert_eq!(bar(&lazy), bar(&exact), "scroll thumb, seed {seed}");
+            }
+        }
+        assert_eq!(lazy.scroll.desired(lazy.bottom()), 0);
+
+        let (mut lazy, mut exact) = (init(true), init(false));
+        assert!(lazy.measuring());
+        same_visible(&lazy, &exact);
+        for query in ["i\u{307}st", "find", "left bold right", "no such text"] {
+            for state in [&mut lazy, &mut exact] {
+                update(state, TranscriptMsg::OpenFind);
+                update(state, TranscriptMsg::FindQuery(query.into()));
+            }
+            assert_eq!(lazy.find.matches, exact.find.matches);
+            assert_eq!(lazy.find.total, exact.find.total);
+            same_visible(&lazy, &exact);
+        }
     }
 }

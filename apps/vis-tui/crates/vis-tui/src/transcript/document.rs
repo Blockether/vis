@@ -23,7 +23,11 @@ pub(super) struct Layout<'a> {
 
 impl Layout<'_> {
     fn compute(self, bubble: &Bubble) -> Rows {
-        Arc::new(if self.cols > 4 {
+        Arc::new(self.rows(bubble))
+    }
+
+    fn rows(self, bubble: &Bubble) -> Vec<Row> {
+        if self.cols > 4 {
             bubble::layout(
                 bubble,
                 self.cols - 4,
@@ -33,7 +37,7 @@ impl Layout<'_> {
             )
         } else {
             Vec::new()
-        })
+        }
     }
 }
 
@@ -357,6 +361,21 @@ impl Document {
         !self.pending.is_empty()
     }
 
+    pub fn thumb_is_exact(&self, top: usize, height: usize, track: usize) -> bool {
+        let bottom = self.len.saturating_sub(height);
+        if !self.measuring() || top == 0 || top >= bottom {
+            return true;
+        }
+        let (index, _) = self.bubble_at(top).expect("interior row");
+        // Every bubble has a header and separator. Far from the opposite edge,
+        // a known prefix/suffix pins the thumb to one cell even at this lower bound.
+        let min_bottom = self.measures.len().saturating_mul(2).saturating_sub(height);
+        let span = track.saturating_sub(1);
+        (self.pending.first().is_some_and(|&i| i > index) && top.saturating_mul(span) < min_bottom)
+            || (self.pending.last().is_some_and(|&i| i < index)
+                && (bottom - top).saturating_mul(span) < min_bottom)
+    }
+
     pub fn anchor(&self, (index, relative): (usize, usize)) -> Option<usize> {
         let span = self.span(index);
         (!span.is_empty()).then(|| span.start + relative.min(span.len() - 1))
@@ -396,6 +415,10 @@ impl Document {
     }
 
     pub fn warm(&mut self, index: usize, limit: usize, bubbles: &[Bubble], layout: Layout<'_>) {
+        if limit == usize::MAX {
+            self.finish_measurements(bubbles, layout);
+            return;
+        }
         let start = std::time::Instant::now();
         for i in 0..limit {
             let before = self.pending.range(..index).next_back().copied();
@@ -408,7 +431,7 @@ impl Document {
                 break;
             };
             self.measure(next, bubbles, layout);
-            if limit != usize::MAX && start.elapsed() >= std::time::Duration::from_millis(2) {
+            if start.elapsed() >= std::time::Duration::from_millis(2) {
                 break;
             }
         }
@@ -424,6 +447,29 @@ impl Document {
             }
         }
         self.measures[index].len(bubbles.get(index + 1))
+    }
+
+    fn finish_measurements(&mut self, bubbles: &[Bubble], layout: Layout<'_>) {
+        // Find needs exact positions, including the heights of nonmatching bubbles.
+        // Large scans share the layout work without putting off-screen rows in the cache.
+        let mut pending = std::mem::take(&mut self.pending);
+        let pack = |measures: &mut [Measure], offset, pending: BTreeSet<usize>| {
+            for i in pending {
+                measures[i - offset] = Measure::new(&layout.rows(&bubbles[i]));
+            }
+        };
+        if pending.len() < 512 {
+            pack(&mut self.measures, 0, pending);
+        } else {
+            let mid = *pending.iter().nth(pending.len() / 2).unwrap();
+            let rest = pending.split_off(&mid);
+            let (left, right) = self.measures.split_at_mut(mid);
+            std::thread::scope(|scope| {
+                scope.spawn(|| pack(left, 0, pending));
+                pack(right, mid, rest);
+            });
+        }
+        self.reindex(bubbles);
     }
 
     fn reindex(&mut self, bubbles: &[Bubble]) {

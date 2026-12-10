@@ -51,9 +51,8 @@ pub fn graphemes(text: &str) -> impl Iterator<Item = (&str, usize)> {
     measured(text).map(|(_, text, cols)| (text, cols.min(2)))
 }
 
-fn cells(text: &str, measure: bool) -> impl DoubleEndedIterator<Item = (usize, &str, usize)> {
-    // The paint measure counts CR and LF separately, even in a non-ASCII string.
-    let separate_crlf = measure || text.is_ascii();
+fn cells(text: &str) -> impl DoubleEndedIterator<Item = (usize, &str, usize)> {
+    let separate_crlf = text.is_ascii();
     let mode = width_mode();
     text.grapheme_indices(true).flat_map(move |(offset, g)| {
         if g == "\r\n" && separate_crlf {
@@ -69,7 +68,39 @@ fn cells(text: &str, measure: bool) -> impl DoubleEndedIterator<Item = (usize, &
     })
 }
 
+type MeasuredCell<'a> = (usize, &'a str, usize);
+
+enum Measured<'a> {
+    Ascii { text: &'a str, offset: usize },
+    Unicode(unicode_segmentation::GraphemeIndices<'a>, WidthMode),
+    Sanitized(std::vec::IntoIter<MeasuredCell<'a>>),
+}
+
+impl<'a> Iterator for Measured<'a> {
+    type Item = MeasuredCell<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Ascii { text, offset } => {
+                // The paint measure counts ASCII controls as single cells, including CRLF.
+                let text = text.get(*offset..*offset + 1)?;
+                let index = *offset;
+                *offset += 1;
+                Some((index, text, 1))
+            }
+            Self::Unicode(iter, mode) => {
+                let (index, g) = iter.next()?;
+                Some((index, g, cluster_width(g, *mode)))
+            }
+            Self::Sanitized(iter) => iter.next(),
+        }
+    }
+}
+
 fn cluster_width(g: &str, mode: WidthMode) -> usize {
+    if g.len() == 1 {
+        return 1;
+    }
     let mut chars = g.chars();
     let first = chars.next().expect("Nonempty cluster");
     let second = chars.next();
@@ -128,22 +159,25 @@ pub fn width(text: &str) -> usize {
     }
 }
 
-fn measured(text: &str) -> impl Iterator<Item = (usize, &str, usize)> {
+fn measured(text: &str) -> Measured<'_> {
+    if text.is_ascii() {
+        return Measured::Ascii { text, offset: 0 };
+    }
+    let mode = width_mode();
+    if !text.bytes().any(|b| b < 0x20) {
+        return Measured::Unicode(text.grapheme_indices(true), mode);
+    }
     // Replacing a C0 byte with a slash can join a following combining mark.
-    let sanitized = (!text.is_ascii() && text.bytes().any(|b| b < 0x20)).then(|| {
-        let safe: String = text
-            .chars()
-            .map(|c| if c < '\u{20}' { '/' } else { c })
-            .collect();
-        cells(&safe, true)
-            .map(|(i, g, w)| (i, &text[i..i + g.len()], w))
+    let safe: String = text
+        .chars()
+        .map(|c| if c < '\u{20}' { '/' } else { c })
+        .collect();
+    Measured::Sanitized(
+        safe.grapheme_indices(true)
+            .map(|(i, g)| (i, &text[i..i + g.len()], cluster_width(g, mode)))
             .collect::<Vec<_>>()
-    });
-    let raw = sanitized.is_none().then(|| cells(text, true));
-    sanitized
-        .into_iter()
-        .flatten()
-        .chain(raw.into_iter().flatten())
+            .into_iter(),
+    )
 }
 
 /// Byte offset of the longest fitting prefix. A wide cell is not split.
@@ -196,12 +230,12 @@ pub fn truncate_columns(text: &str, columns: usize) -> Cow<'_, str> {
     if text.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
         return Cow::Borrowed(&text[..columns.min(text.len())]);
     }
-    let (end, used) = fit(cells(text, false), columns, text.len());
+    let (end, used) = fit(cells(text), columns, text.len());
     if end == text.len() {
         return Cow::Borrowed(text);
     }
     let mut out = String::with_capacity(end + 1);
-    for (_, cell, _) in cells(text, false).take_while(|(offset, _, _)| *offset < end) {
+    for (_, cell, _) in cells(text).take_while(|(offset, _, _)| *offset < end) {
         append_cell(&mut out, cell);
     }
     if used < columns {
@@ -245,7 +279,7 @@ pub fn truncate_middle(text: &str, columns: usize) -> Cow<'_, str> {
     let mut out = truncate_columns(text, columns - 1 - tail_budget).into_owned();
     out.push('…');
     let mut remaining = tail_budget;
-    let from = cells(text, false)
+    let from = cells(text)
         .rev()
         .take_while(|&(_, _, w)| {
             let w = w.max(1);
@@ -258,7 +292,7 @@ pub fn truncate_middle(text: &str, columns: usize) -> Cow<'_, str> {
         })
         .last()
         .map_or(text.len(), |(offset, _, _)| offset);
-    for (_, cell, _) in cells(&text[from..], false) {
+    for (_, cell, _) in cells(&text[from..]) {
         append_cell(&mut out, cell);
     }
     Cow::Owned(out)
@@ -268,7 +302,7 @@ fn plain_width(text: &str) -> usize {
     if text.chars().all(|c| c < '\u{0300}') {
         text.chars().count()
     } else {
-        cells(text, false).map(|(_, _, w)| w.max(1)).sum()
+        cells(text).map(|(_, _, w)| w.max(1)).sum()
     }
 }
 
@@ -303,7 +337,7 @@ fn hard_split(line: &str, columns: usize) -> Vec<Cow<'_, str>> {
     let mut out = Vec::new();
     let mut row = String::new();
     let mut used = 0;
-    for (_, cell, w) in cells(line, false) {
+    for (_, cell, w) in cells(line) {
         let w = w.max(1);
         if used > 0 && used + w > columns {
             out.push(Cow::Owned(std::mem::take(&mut row)));

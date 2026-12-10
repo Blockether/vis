@@ -94,6 +94,26 @@ impl Row {
             text.push_str(component.text().trim_end());
             return;
         }
+        let mut end = 0;
+        let contiguous_ascii = self.runs.iter().all(|(col, run)| {
+            let fits = *col >= end && run.text.is_ascii();
+            end = col + run.text.len();
+            fits
+        });
+        if contiguous_ascii {
+            for (col, run) in &self.runs {
+                // An empty run never extends the old cell array.
+                if !run.text.is_empty() {
+                    text.extend(std::iter::repeat_n(
+                        ' ',
+                        col.saturating_sub(text.len() - start),
+                    ));
+                    text.push_str(&run.text);
+                }
+            }
+            text.truncate(start + text[start..].trim_end().len());
+            return;
+        }
         let mut cells = Vec::new();
         for (start, run) in &self.runs {
             let mut col = *start;
@@ -114,6 +134,33 @@ impl Row {
     }
 }
 
+fn modifiers(style: Style) -> Modifier {
+    let mut mods = Modifier::empty();
+    mods.set(Modifier::BOLD, style.bold);
+    mods.set(Modifier::ITALIC, style.italic);
+    mods.set(Modifier::UNDERLINED, style.underline);
+    mods.set(Modifier::CROSSED_OUT, style.strike);
+    mods.set(Modifier::REVERSED, style.reverse);
+    mods
+}
+
+fn paint_cell(
+    cell: &mut ratatui::buffer::Cell,
+    symbol: &str,
+    width: usize,
+    fg: Color,
+    bg: Color,
+    mods: Modifier,
+) {
+    cell.set_symbol(symbol);
+    cell.diff_option = CellDiffOption::ForcedWidth(
+        std::num::NonZeroU16::new(width as u16).expect("nonzero width"),
+    );
+    cell.fg = fg;
+    cell.bg = bg;
+    cell.modifier = mods;
+}
+
 pub(super) struct Painter<'a> {
     area: Rect,
     buffer: &'a mut Buffer,
@@ -130,8 +177,13 @@ impl<'a> Painter<'a> {
     }
 
     pub fn put(&mut self, col: usize, row: usize, text: &str, style: Style) {
+        let (fg, bg) = self.colors(style);
+        self.put_colors(col, row, text, fg, bg, style);
+    }
+
+    fn colors(&self, style: Style) -> (Color, Color) {
         let color = |role| self.palette.color(role).unwrap_or(Color::Reset);
-        let (fg, bg) = match style.bg {
+        match style.bg {
             "table-head-band" => {
                 let bg = self.palette.table_head_bg(color(CODE.bg));
                 let ink = self.palette.contrast_ink(bg);
@@ -144,8 +196,7 @@ impl<'a> Painter<'a> {
             }
             "table-zebra-band" => (color(style.fg), self.palette.zebra_bg(color(CODE.bg))),
             _ => (color(style.fg), color(style.bg)),
-        };
-        self.put_colors(col, row, text, fg, bg, style);
+        }
     }
 
     pub fn put_colors(
@@ -163,12 +214,29 @@ impl<'a> Painter<'a> {
         else {
             return;
         };
-        let mut mods = Modifier::empty();
-        mods.set(Modifier::BOLD, style.bold);
-        mods.set(Modifier::ITALIC, style.italic);
-        mods.set(Modifier::UNDERLINED, style.underline);
-        mods.set(Modifier::CROSSED_OUT, style.strike);
-        mods.set(Modifier::REVERSED, style.reverse);
+        let mods = modifiers(style);
+        if text.is_ascii() {
+            let left = col.max(usize::from(self.area.left()));
+            let end = col
+                .saturating_add(text.len())
+                .min(usize::from(self.area.right()));
+            if left < end {
+                let offset = self.buffer.index_of(left as u16, y);
+                let text = &text[left - col..end - col];
+                for (i, cell) in self.buffer.content[offset..offset + text.len()]
+                    .iter_mut()
+                    .enumerate()
+                {
+                    let symbol = if text.as_bytes()[i].is_ascii_control() {
+                        " "
+                    } else {
+                        &text[i..i + 1]
+                    };
+                    paint_cell(cell, symbol, 1, fg, bg, mods);
+                }
+            }
+            return;
+        }
         let mut at = col;
         for (symbol, w) in graphemes(text) {
             if w == 0 {
@@ -178,18 +246,12 @@ impl<'a> Painter<'a> {
                 break;
             }
             if at >= usize::from(self.area.left()) {
-                let c = &mut self.buffer[(at as u16, y)];
-                c.set_symbol(if symbol.chars().any(char::is_control) {
+                let symbol = if symbol.chars().any(char::is_control) {
                     " "
                 } else {
                     symbol
-                });
-                c.diff_option = CellDiffOption::ForcedWidth(
-                    std::num::NonZeroU16::new(w as u16).expect("nonzero width"),
-                );
-                c.fg = fg;
-                c.bg = bg;
-                c.modifier = mods;
+                };
+                paint_cell(&mut self.buffer[(at as u16, y)], symbol, w, fg, bg, mods);
                 for i in 1..w {
                     self.buffer[((at + i) as u16, y)].reset();
                 }
@@ -199,12 +261,20 @@ impl<'a> Painter<'a> {
     }
 
     pub fn fill(&mut self, col: usize, row: usize, cols: usize, style: Style) {
-        self.put(
-            col,
-            row,
-            &" ".repeat(cols.min(usize::from(self.area.width))),
-            style,
-        );
+        let left = col.max(usize::from(self.area.left()));
+        let cols = cols.min(usize::from(self.area.width));
+        let end = col.saturating_add(cols).min(usize::from(self.area.right()));
+        if left >= end
+            || !(usize::from(self.area.top())..usize::from(self.area.bottom())).contains(&row)
+        {
+            return;
+        }
+        let offset = self.buffer.index_of(left as u16, row as u16);
+        let (fg, bg) = self.colors(style);
+        let mods = modifiers(style);
+        for cell in &mut self.buffer.content[offset..offset + end - left] {
+            paint_cell(cell, " ", 1, fg, bg, mods);
+        }
     }
 
     #[cfg(test)]
