@@ -12,7 +12,7 @@ import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { chromium } from 'playwright';
-import { replayPage, snapshot, turnDetail, loadCapture } from './replay-capture.mjs';
+import { replayPage, snapshot, turnDetail, loadCapture, replayArchiveMatches } from './replay-capture.mjs';
 
 // BENCH_OBSERVERS=1 counts registrations by target, outside comparison runs.
 
@@ -209,7 +209,9 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files, replay,
     }
     if (path.startsWith(`${api}/turns/`) && path.endsWith('/attachments')) return json({ attachments: [] });
     if (path === '/v1/sessions' || (replay && path === '/v1/sessions/actions/search')) {
-      const matches = !url.searchParams.has('after') && url.searchParams.get('archived') !== 'only' &&
+      const archived = url.searchParams.get('archived');
+      const visible = replay ? replayArchiveMatches(row, archived) : archived !== 'only';
+      const matches = !url.searchParams.has('after') && visible &&
         (!url.searchParams.has('root') || url.searchParams.get('root') === root);
       return json({ sessions: matches ? [row] : [], total: Number(matches), has_more: false, next_cursor: null,
         awaiting: [], grouped: [], overview: { projects: [project], project_count: 1, ...counts } });

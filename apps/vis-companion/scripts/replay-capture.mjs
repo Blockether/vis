@@ -91,3 +91,8 @@ export function turnDetail({ row, trace }, query) {
   }
   return { ...row, trace: { ...trace, trace_revision: current } };
 }
+
+export function replayArchiveMatches(session, filter) {
+  const archived = session.archived_at != null;
+  return filter === 'include' || archived === (filter === 'only');
+}

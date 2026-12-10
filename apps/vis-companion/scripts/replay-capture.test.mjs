@@ -38,3 +38,12 @@ test('wraps protocol-24 reads with the selected protocol-25 snapshot sections', 
     live_views: { views: [] }, input_views: { requests: [] },
   });
 });
+
+test('keeps the archived session out of the default list without losing it', async () => {
+  const { replayArchiveMatches } = await import('./replay-capture.mjs');
+  const archived = { archived_at: '2026-01-01T00:00:00Z' };
+  expect(replayArchiveMatches(archived, null)).toBe(false);
+  expect(replayArchiveMatches(archived, 'only')).toBe(true);
+  expect(replayArchiveMatches(archived, 'include')).toBe(true);
+  expect(replayArchiveMatches({ archived_at: null }, 'only')).toBe(false);
+});
