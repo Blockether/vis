@@ -76,16 +76,11 @@ pub(super) fn launcher(
     Launcher::new(
         jail,
         move |purpose: &LaunchPurpose| {
-            let LaunchPurpose::Worker {
-                control_socket,
-                run_dir,
-            } = purpose
-            else {
+            let Some(run_dir) = purpose.run_dir() else {
                 return Err(bad("Expected a worker launch."));
             };
             let paths = WorkerPaths {
-                run_directory: run_dir.clone(),
-                control_socket: control_socket.clone(),
+                run_directory: run_dir.to_owned(),
                 boot_read_paths: boot.clone(),
             };
             profile

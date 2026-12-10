@@ -2,7 +2,7 @@
 
 use super::abi::{Jail, LaunchPolicy, Started};
 use crate::native::{
-    CommandPaths, LaunchPurpose, LaunchStdio, Package, PackageEnvironment, PackageOperation,
+    CommandPaths, ControlPipes, LaunchPurpose, LaunchStdio, Package, PackageEnvironment, PackageOperation,
     StopScope, WorkerProcess,
 };
 use std::{
@@ -263,6 +263,7 @@ fn child_streams(
         preserve: false,
         stop: Stop::new()?,
         pumps: Vec::new(),
+        control: None,
     };
     // SAFETY: the PID is held by the child until it is reaped.
     if group && unsafe { libc::getpgid(pid) } != pid {
@@ -323,7 +324,17 @@ impl crate::native::Launcher for Launcher {
         stdio: LaunchStdio,
     ) -> io::Result<Box<dyn WorkerProcess>> {
         let profile = self.policy.profile(&purpose)?;
-        self.spawn_command(command, &profile, stdio, None)
+        if purpose.run_dir().is_none() {
+            return self.spawn_command(command, &profile, stdio, None);
+        }
+        let (mut child, streams) = self.start(command, &profile, false)?;
+        let write = streams.stdin.ok_or_else(|| io::Error::other("Missing child input"))?;
+        let read = streams.stdout.ok_or_else(|| io::Error::other("Missing child output"))?;
+        child.control = Some(ControlPipes::new(write, read));
+        if let Some(stderr) = streams.stderr {
+            child.pumps.push(pump(stderr, stdio.stderr.into_iter().collect(), Arc::clone(&child.stop))?);
+        }
+        Ok(Box::new(child))
     }
 }
 
@@ -520,6 +531,7 @@ struct Child {
     preserve: bool,
     stop: Arc<Stop>,
     pumps: Vec<JoinHandle<io::Result<()>>>,
+    control: Option<ControlPipes>,
 }
 
 impl Child {
@@ -601,41 +613,14 @@ impl Child {
     }
 }
 
-#[cfg(target_os = "linux")]
-fn inside_launch(mut pid: u32, root: u32) -> bool {
-    // Bubblewrap keeps its monitor and PID namespace init above the worker.
-    // Read the kernel's parent chain, not argv or a PID sent by the peer.
-    for _ in 0..8 {
-        let parent = std::fs::read_to_string(format!("/proc/{pid}/status"))
-            .ok()
-            .and_then(|status| {
-                status
-                    .lines()
-                    .find_map(|line| line.strip_prefix("PPid:")?.trim().parse::<u32>().ok())
-            });
-        match parent {
-            Some(p) if p == root => return true,
-            Some(p) if p > 1 && p != pid => pid = p,
-            _ => return false,
-        }
-    }
-    false
-}
 
 impl WorkerProcess for Child {
     fn id(&self) -> u32 {
         self.pid as u32
     }
 
-    #[cfg(target_os = "linux")]
-    fn is_peer_pid(&self, pid: u32) -> bool {
-        // Unconfined launches use a private process group, not Bubblewrap.
-        self.status.is_none()
-            && if self.group {
-                pid == self.id()
-            } else {
-                inside_launch(pid, self.id())
-            }
+    fn take_control(&mut self) -> Option<ControlPipes> {
+        self.control.take()
     }
 
     fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {

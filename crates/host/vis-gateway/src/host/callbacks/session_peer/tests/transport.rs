@@ -1,20 +1,20 @@
 use super::*;
 use std::{
+    fs::File,
     io::{self, BufRead, BufReader, Write},
-    os::unix::net::UnixStream,
+    os::fd::FromRawFd,
     path::Path,
     process::{Child, Command, ExitStatus},
     time::Instant,
 };
 use vis_guest::native::{
-    LaunchPurpose, LaunchStdio, Launcher, StopScope, WorkerProcess,
+    ControlPipes, LaunchPurpose, LaunchStdio, Launcher, StopScope, WorkerProcess,
     session_peer::{
         supervise::{InterruptReason, Launch, Offer, Session, SessionError},
         wire::{Codec, Limits},
     },
 };
 
-const SOCKET: &str = "VIS_TEST_SESSION_PEER_SOCKET";
 const FOREGROUND: Duration = Duration::from_secs(1);
 const IO_LIMIT: Duration = Duration::from_secs(8);
 
@@ -24,10 +24,10 @@ impl Launcher for TestLauncher {
     fn spawn(
         &self,
         mut command: Command,
-        _: LaunchPurpose,
+        purpose: LaunchPurpose,
         stdio: LaunchStdio,
     ) -> io::Result<Box<dyn WorkerProcess>> {
-        stdio.apply(&mut command);
+        stdio.apply_for(&mut command, &purpose);
         Ok(Box::new(TestChild(command.spawn()?)))
     }
 }
@@ -36,6 +36,13 @@ impl Launcher for TestLauncher {
 struct TestChild(Child);
 
 impl WorkerProcess for TestChild {
+    fn take_control(&mut self) -> Option<ControlPipes> {
+        Some(ControlPipes::new(
+            self.0.stdin.take()?,
+            self.0.stdout.take()?,
+        ))
+    }
+
     fn id(&self) -> u32 {
         self.0.id()
     }
@@ -61,11 +68,11 @@ impl WorkerProcess for TestChild {
     }
 }
 
-struct Peer(BufReader<UnixStream>);
+struct Peer(BufReader<io::Stdin>, File);
 
 impl Peer {
     fn send(&mut self, frame: Value) {
-        writeln!(self.0.get_mut(), "{frame}").unwrap();
+        writeln!(self.1, "{frame}").unwrap();
     }
 
     fn frame(&mut self) -> Value {
@@ -90,10 +97,10 @@ impl Peer {
 #[test]
 #[ignore = "started by the transport test"]
 fn peer_process() {
-    let socket = UnixStream::connect(std::env::var_os(SOCKET).unwrap()).unwrap();
-    socket.set_read_timeout(Some(IO_LIMIT)).unwrap();
-    socket.set_write_timeout(Some(IO_LIMIT)).unwrap();
-    let mut peer = Peer(BufReader::new(socket));
+    // SAFETY: the test launcher passes original stdout on descriptor 3 and
+    // gives this fixture ownership. The libtest harness writes to stderr.
+    let output = unsafe { File::from_raw_fd(3) };
+    let mut peer = Peer(BufReader::new(io::stdin()), output);
     let hello = peer.recv("hello");
     peer.send(json!({"id":hello["id"],"value":{"protocol_version":2,"role":"session","limits":hello["limits"],"features":[],"codec":{"id":"fake","version":1}}}));
     let config = peer.recv("configure");
@@ -128,7 +135,6 @@ fn connect(bridge: Bridge, tools: Value) -> Session {
         Launch {
             generation: 1,
             launcher: Arc::new(TestLauncher),
-            control_root: None,
             run_dir: Path::new("/tmp"),
             offer: Offer {
                 codec: Codec {
@@ -142,12 +148,13 @@ fn connect(bridge: Bridge, tools: Value) -> Session {
             calls: Arc::new(bridge),
             retired: Arc::new(|_| {}),
         },
-        |socket| {
-            let mut command = Command::new(std::env::current_exe()?);
+        || {
+            let mut command = Command::new("/bin/sh");
             let (_, path) = module_path!().split_once("::").unwrap();
             command
-                .args(["--ignored", "--exact", &format!("{path}::peer_process")])
-                .env(SOCKET, socket);
+                .args(["-c", r#"exec "$@" 3>&1 1>&2"#, "fixture"])
+                .arg(std::env::current_exe()?)
+                .args(["--ignored", "--exact", &format!("{path}::peer_process")]);
             Ok(command)
         },
     )

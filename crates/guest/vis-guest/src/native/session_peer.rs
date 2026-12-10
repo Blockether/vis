@@ -1,5 +1,5 @@
 //! Host half of the direct native session transport.
-//! The private control connection authenticates the launched peer by PID.
+//! Control and bounded bulk frames share the launched peer’s stdio pipes.
 
 pub mod bulk;
 pub mod clock;

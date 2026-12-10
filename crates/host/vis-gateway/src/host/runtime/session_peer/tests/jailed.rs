@@ -105,7 +105,6 @@ fn launch(
         Launch {
             generation,
             launcher: Arc::new(launcher),
-            control_root: None,
             run_dir: &scratch,
             offer: Offer {
                 codec: codec.clone(),
@@ -116,11 +115,10 @@ fn launch(
             calls,
             retired: Arc::new(|_| {}),
         },
-        |socket| -> io::Result<_> {
+        || -> io::Result<_> {
             let mut command = package.command(
                 CommandKind::Session,
                 CommandPaths {
-                    control_socket: Some(socket),
                     scratch_dir: Some(&scratch),
                     package_dir: Some(package.root()),
                 },

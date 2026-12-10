@@ -289,7 +289,6 @@ pub struct Profile {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorkerPaths {
     pub run_directory: PathBuf,
-    pub control_socket: PathBuf,
     pub boot_read_paths: Vec<PathBuf>,
 }
 
@@ -310,11 +309,8 @@ impl Profile {
         host: &WorkerPaths,
         ca: Option<&Path>,
     ) -> Result<Self, WorkerPolicyRefused> {
-        let parent = host.control_socket.parent().ok_or(WorkerPolicyRefused)?;
         if manifest.run_directory != host.run_directory
-            || manifest.control_socket != host.control_socket
             || !canonical_path(&host.run_directory)
-            || !canonical_path(&host.control_socket)
             || host.boot_read_paths.iter().any(|p| !canonical_path(p))
             || !subset(&manifest.boot_read_paths, &host.boot_read_paths)
             || ca.is_some_and(|p| !canonical_path(p))
@@ -328,10 +324,8 @@ impl Profile {
                 .boot_read_paths
                 .iter()
                 .cloned()
-                .chain([parent.to_owned()])
                 .chain(ca.map(Path::to_owned)),
         );
-        self.unix_connect = vec![host.control_socket.clone()];
         Ok(self)
     }
 }

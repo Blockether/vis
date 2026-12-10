@@ -1,15 +1,24 @@
 use strict;
 use warnings;
-use IO::Socket::UNIX;
 use JSON::PP;
 use POSIX ();
 
-my ($path, $outside) = @ARGV;
-sub connect_peer { IO::Socket::UNIX->new(Peer => $path, Type => SOCK_STREAM) or die $!; }
-my $control = connect_peer();
-sub reply { print {$control} encode_json({id => $_[0], value => $_[1]}), "\n" or die $!; }
+my ($outside) = @ARGV;
+binmode STDIN;
+binmode STDOUT;
+$| = 1;
+sub reply { print encode_json({id => $_[0], value => $_[1]}), "\n" or die $!; }
+sub exact {
+    my ($length) = @_;
+    my $bytes = '';
+    while (length $bytes < $length) {
+        read(STDIN, $bytes, $length - length($bytes), length($bytes)) or die 'short frame';
+    }
+    return $bytes;
+}
+sub chunk { print pack('CQ>N', 0, $_[0], length($_[1])), $_[1] or die $!; }
 my $state;
-while (my $line = <$control>) {
+while (my $line = <STDIN>) {
     my $frame = decode_json($line);
     my ($id, $op) = @{$frame}{qw(id op)};
     if ($op eq 'hello') {
@@ -18,23 +27,26 @@ while (my $line = <$control>) {
     } elsif ($op eq 'configure') {
         reply($id, {});
     } elsif ($op eq 'restore') {
-        my $bulk = connect_peer();
-        print {$bulk} $frame->{source}->{token}, "\n" or die $!;
-        { local $/; $state = <$bulk>; }
-        close($bulk);
+        $state = '';
+        while (1) {
+            my ($marker, $stream, $size) = unpack('CQ>N', exact(13));
+            die 'bad stream' if $marker != 0 || $stream != $id;
+            last unless $size;
+            $state .= exact($size);
+        }
         die 'bad restore' unless $state eq 'checkpoint';
         reply($id, {});
     } elsif ($op eq 'capture') {
-        my $bulk = connect_peer();
-        print {$bulk} $frame->{sink}->{token}, "\n", $state or die $!;
-        close($bulk);
+        chunk($id, $state);
+        chunk($id, '');
         reply($id, { omissions => [] });
     } elsif ($op eq 'eval') {
         if (open(my $denied, '>', "$outside/blocked")) { close($denied); die 'outside was writable'; }
         my $child = fork();
         die $! unless defined $child;
         if (!$child) {
-            close($control);
+            close(STDIN);
+            close(STDOUT);
             POSIX::setsid() or die $!;
             for (1..200) {
                 open(my $beat, '>>', 'heartbeat') or die $!;

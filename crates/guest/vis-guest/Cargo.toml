@@ -11,7 +11,6 @@ native = [
     "dep:libc",
     "dep:rustix",
     "dep:sha2",
-    "dep:uds_windows",
     "dep:vis-codec",
     "dep:vis-policy",
     "dep:windows-sys",
@@ -31,8 +30,7 @@ libc = { version = "0.2", optional = true }
 rustix = { version = "1", features = ["fs"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
-uds_windows = { version = "1", optional = true }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Threading"], optional = true }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Threading"], optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true

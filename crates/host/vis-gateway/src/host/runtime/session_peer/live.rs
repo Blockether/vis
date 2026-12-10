@@ -145,17 +145,15 @@ impl Runtime for RuntimeStart {
                     Launch {
                         generation,
                         launcher,
-                        control_root: None,
                         run_dir: &scratch,
                         offer,
                         calls,
                         retired: Arc::new(|_| {}),
                     },
-                    |socket| {
+                    || {
                         let mut command = package.command(
                             CommandKind::Session,
                             CommandPaths {
-                                control_socket: Some(socket),
                                 scratch_dir: Some(&scratch),
                                 package_dir: Some(package.root()),
                             },

@@ -177,7 +177,6 @@ pub(crate) fn run(home: &Path, args: &[String]) -> io::Result<Output> {
             CommandPaths {
                 scratch_dir: Some(&scratch.0),
                 package_dir: Some(package.root()),
-                control_socket: None,
             },
         )?;
         command
@@ -328,7 +327,6 @@ fn run_windows(
             CommandPaths {
                 scratch_dir: Some(&scratch),
                 package_dir: Some(staged.root()),
-                control_socket: None,
             },
         )?;
         command

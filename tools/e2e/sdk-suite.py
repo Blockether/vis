@@ -23,11 +23,7 @@ TEMP_ROOT = Path("/tmp")
 TEMP_PREFIX = "vis-sdk-suite-"
 TEMP_LEASE = ".sdk-suite-lease"
 STALE_SECONDS = 2 * 60 * 60
-QUICK = (
-    "test_real_local_engine or test_local_engine_starts_stdio_command or "
-    "test_local_event_polling_uses_the_canonical_cursor_key or "
-    "test_threads_sharing_an_engine_each_get_their_own_reply"
-)
+QUICK = "test_real_local_service or test_second_ensure_reuses_the_running_gateway_fast"
 
 
 def interpreter(stage):
@@ -147,7 +143,7 @@ def run_suite(stage, pin, name, binary, quick):
         options = ["-k", QUICK] if quick else []
         return subprocess.run([
             interpreter(stage), "-m", "pytest", "-q", "-rA", "-p", "no:cacheprovider",
-            "--junitxml", report, sdk / "tests/test_engine.py", sdk / "tests/test_local.py",
+            "--junitxml", report, sdk / "tests/test_engine.py", sdk / "tests/test_local_service.py",
             *options,
         ], cwd=home, env=test_env, pass_fds=(lease.fileno(),)).returncode
 
@@ -164,7 +160,7 @@ def check_results(report, status, pin):
         print(f"Cannot read SDK test results: {error}", file=sys.stderr)
         return 1
     names = {(case.attrib.get("classname"), case.attrib.get("name")) for case in cases}
-    files = {"tests.test_engine", "tests.test_local"}
+    files = {"tests.test_engine", "tests.test_local_service"}
     if (len(cases) != expected_cases or len(names) != expected_cases
             or {file for file, _ in names} != files or any(not name for _, name in names)):
         print(f"Expected {expected_cases} distinct SDK tests.", file=sys.stderr)

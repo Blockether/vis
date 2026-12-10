@@ -37,7 +37,6 @@ pub enum PackageOperation {
 /// The host supplies these paths, not the package.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CommandPaths<'a> {
-    pub control_socket: Option<&'a Path>,
     pub scratch_dir: Option<&'a Path>,
     pub package_dir: Option<&'a Path>,
 }
@@ -680,7 +679,6 @@ fn check_descriptor(d: &Descriptor) -> io::Result<()> {
                 arg,
                 preview,
                 CommandPaths {
-                    control_socket: Some(preview),
                     scratch_dir: Some(preview),
                     package_dir: Some(preview),
                 },
@@ -717,7 +715,6 @@ fn expand(
             .ok_or_else(|| bad("Close the command placeholder in vis-runtime.json"))?;
         let path = match key {
             "runtime_dir" => Some(root),
-            "control_socket" => paths.control_socket,
             "scratch_dir" => paths.scratch_dir,
             "package_dir" => paths.package_dir,
             _ => {

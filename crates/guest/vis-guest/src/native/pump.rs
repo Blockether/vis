@@ -1,4 +1,4 @@
-//! Run the extension package protocol over a private Unix socket.
+//! Run the extension package protocol over inherited pipes.
 
 mod evidence;
 mod shared;
@@ -8,9 +8,8 @@ pub use shared::{SharedExtension, SharedPackage};
 
 use crate::native::{
     CallbackCancel, Error, HostCalls, HostRequest, LaunchPurpose, LaunchStdio, Launcher, Package,
-    net::{UnixListener, UnixStream},
     package::{CommandKind, CommandPaths},
-    process::{PrivateDir, Process},
+    process::Process,
 };
 use crate::{
     CallId, FrameId, HostArguments, HostResult, Namespace,
@@ -26,11 +25,10 @@ use serde::Serialize;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt, fs,
+    fmt,
     future::poll_fn,
     io,
     io::{Read, Write},
-    net::Shutdown,
     path::PathBuf,
     sync::{
         Arc, Mutex, PoisonError,
@@ -100,16 +98,11 @@ impl PackageRuntime {
     fn spawn(self, role: Role, sharing: Sharing) -> Result<Worker, Fault> {
         check_worker_protocol(role, self.package.descriptor().protocol_for(role))?;
         let deadline = Instant::now() + EXTENSION_START;
-        let root = PrivateDir::control_root(None).map_err(|_| stopped())?;
-        let control = PrivateDir::make(&root).map_err(|_| stopped())?;
-        let path = SocketPath(control.path().join("ctl"));
-        let listener = UnixListener::bind(&path.0).map_err(io_fault)?;
         let mut command = self
             .package
             .command(
                 CommandKind::Extension,
                 CommandPaths {
-                    control_socket: Some(&path.0),
                     scratch_dir: Some(&self.scratch),
                     package_dir: Some(self.package.root()),
                 },
@@ -120,8 +113,7 @@ impl PackageRuntime {
             .env("VIS_HOME", &self.scratch)
             .env("TMPDIR", &self.scratch)
             .env("HOME", &self.scratch);
-        let purpose = LaunchPurpose::Worker {
-            control_socket: control.path().canonicalize().map_err(io_fault)?.join("ctl"),
+        let purpose = LaunchPurpose::Extension {
             run_dir: self.scratch,
         };
         let stdio = match &self.logs {
@@ -136,12 +128,9 @@ impl PackageRuntime {
                 );
                 start_process_fault(error, "Cannot launch the confined runtime package.")
             })?;
-        let stream = process
-            .accept(&listener, deadline)
-            .map_err(|error| start_process_fault(error, "The runtime package did not connect."))?;
+        let pipes = process.take_control().map_err(io_fault)?;
         let live = Arc::new(Live {
-            shut: stream.try_clone().map_err(io_fault)?,
-            writer: Arc::new(Mutex::new(stream.try_clone().map_err(io_fault)?)),
+            writer: start_writer(pipes.write)?,
             seq: Arc::default(),
             sharing,
             state: Mutex::new(State::default()),
@@ -155,7 +144,7 @@ impl PackageRuntime {
         thread::Builder::new()
             .name("vis-runtime-reader".into())
             .spawn(move || {
-                let reason = reader.read(stream).err().unwrap_or_else(stopped);
+                let reason = reader.read(pipes.read).err().unwrap_or_else(stopped);
                 reader.close(reason);
             })
             .map_err(io_fault)?;
@@ -221,14 +210,6 @@ fn off_thread<'a, T: Send + 'static>(
     }))
 }
 
-struct SocketPath(PathBuf);
-
-impl Drop for SocketPath {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
-}
-
 struct Worker(Arc<Live>);
 
 impl Worker {
@@ -251,23 +232,21 @@ impl RuntimeWorker for Worker {
                 active.block.clone()
             })
         };
-        if let Some(call) = call {
-            let cleanup = Arc::clone(&live);
-            let task = thread::Builder::new()
-                .name("vis-runtime-abort".into())
-                .spawn(move || {
+        let cleanup = Arc::clone(&live);
+        let task = thread::Builder::new()
+            .name("vis-runtime-abort".into())
+            .spawn(move || {
+                if let Some(call) = call {
                     let _ = cleanup.request(Operation::Cancel {
                         call,
                         package: None,
                     });
-                    cleanup.close(stopped());
-                });
-            if task.is_ok() {
-                return;
-            }
+                }
+                cleanup.close(stopped());
+            });
+        if task.is_err() {
+            live.close(stopped());
         }
-        let _ = live.shut.shutdown(Shutdown::Both);
-        // The socket reader also reaps the process, without blocking the host.
     }
 
     fn is_active(&self) -> bool {
@@ -310,8 +289,7 @@ impl Drop for Worker {
 }
 
 struct Live {
-    shut: UnixStream,
-    writer: Arc<Mutex<UnixStream>>,
+    writer: Arc<Mutex<Writer>>,
     seq: Arc<AtomicU64>,
     sharing: Sharing,
     state: Mutex<State>,
@@ -437,9 +415,9 @@ impl Live {
     fn request_mode(&self, op: Operation, mode: CallMode) -> Answer {
         let (body, id, wait, until) = {
             // Serialize admission and writes to keep request IDs in wire order.
-            let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+            let writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
             let (body, id, wait, until) = self.admit(op, mode)?;
-            if let Err(error) = send(&mut writer, &body) {
+            if let Err(error) = send(&writer, &body) {
                 drop(writer);
                 self.close(error.clone());
                 return Err(error);
@@ -590,7 +568,6 @@ impl Live {
             }
             return;
         }
-        let _ = self.shut.shutdown(Shutdown::Both);
         self.close_lane(&reason);
         if let Sharing::Process(packages) = &self.sharing {
             for lane in packages
@@ -647,7 +624,7 @@ impl Live {
         calls
     }
 
-    fn read(self: &Arc<Self>, mut stream: UnixStream) -> Result<(), Fault> {
+    fn read(self: &Arc<Self>, mut stream: impl Read) -> Result<(), Fault> {
         let mut decoder = Decoder::new(Framing::Lines, Some(FRAME_BYTES));
         let mut bytes = vec![0; 16384];
         loop {
@@ -784,7 +761,7 @@ impl Live {
             Err(error) => Reply::Error { id, error },
         };
         send(
-            &mut self.writer.lock().unwrap_or_else(PoisonError::into_inner),
+            &self.writer.lock().unwrap_or_else(PoisonError::into_inner),
             &reply,
         )
     }
@@ -995,26 +972,38 @@ fn valid_text(value: &str, max: usize) -> bool {
     !value.trim().is_empty() && value.chars().count() <= max
 }
 
-fn send(stream: &mut UnixStream, frame: &impl Serialize) -> Result<(), Fault> {
-    let out = encode(frame, Framing::Lines).map_err(|_| protocol())?;
-    if out.len() > FRAME_BYTES + 1 {
+type WriteJob = (Vec<u8>, mpsc::SyncSender<Result<(), Fault>>);
+type Writer = mpsc::SyncSender<WriteJob>;
+
+fn start_writer(mut pipe: impl Write + Send + 'static) -> Result<Arc<Mutex<Writer>>, Fault> {
+    let (writer, pending) = mpsc::sync_channel::<WriteJob>(1);
+    thread::Builder::new()
+        .name("vis-extension-writer".into())
+        .spawn(move || {
+            while let Ok((bytes, ack)) = pending.recv() {
+                let result = pipe.write_all(&bytes).map_err(io_fault);
+                let failed = result.is_err();
+                let _ = ack.send(result);
+                if failed {
+                    break;
+                }
+            }
+        })
+        .map_err(io_fault)?;
+    Ok(Arc::new(Mutex::new(writer)))
+}
+
+fn send(writer: &Writer, frame: &impl Serialize) -> Result<(), Fault> {
+    let bytes = encode(frame, Framing::Lines).map_err(|_| protocol())?;
+    if bytes.len() > FRAME_BYTES + 1 {
         return Err(protocol());
     }
-    let deadline = Instant::now() + REQUEST;
-    let mut bytes = out.as_slice();
-    while !bytes.is_empty() {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err(timeout());
-        }
-        stream.set_write_timeout(Some(left)).map_err(io_fault)?;
-        let count = stream.write(bytes).map_err(io_fault)?;
-        if count == 0 {
-            return Err(stopped());
-        }
-        bytes = bytes.get(count..).unwrap_or_default();
-    }
-    Ok(())
+    let (ack, done) = mpsc::sync_channel(1);
+    writer.try_send((bytes, ack)).map_err(|_| stopped())?;
+    done.recv_timeout(REQUEST).map_err(|error| match error {
+        mpsc::RecvTimeoutError::Timeout => timeout(),
+        mpsc::RecvTimeoutError::Disconnected => stopped(),
+    })?
 }
 
 #[cold]
@@ -1084,7 +1073,9 @@ mod tests {
     use super::*;
     use crate::runtime::Hello;
     use serde_json::json;
-    use std::io::{BufRead, BufReader};
+    use std::io::{BufRead, BufReader, PipeReader, PipeWriter, pipe};
+
+    pub(super) struct Peer(BufReader<PipeReader>, PipeWriter);
 
     #[derive(Debug)]
     struct Host(mpsc::Sender<String>);
@@ -1131,39 +1122,38 @@ mod tests {
         }
     }
 
-    pub(super) fn wire_read(stream: &mut BufReader<UnixStream>) -> Value {
+    pub(super) fn wire_read(stream: &mut Peer) -> Value {
         let mut line = String::new();
-        stream.read_line(&mut line).unwrap();
+        stream.0.read_line(&mut line).unwrap();
         serde_json::from_str(&line).unwrap()
     }
 
-    pub(super) fn wire_send(stream: &mut BufReader<UnixStream>, value: Value) {
-        send(stream.get_mut(), &value).unwrap();
+    pub(super) fn wire_send(stream: &mut Peer, value: Value) {
+        stream
+            .1
+            .write_all(&encode(&value, Framing::Lines).unwrap())
+            .unwrap();
     }
 
-    fn socket_pair_for(role: Role) -> (Arc<Live>, BufReader<UnixStream>, mpsc::Receiver<String>) {
+    fn pipe_pair_for(role: Role) -> (Arc<Live>, Peer, mpsc::Receiver<String>) {
         let (host, callbacks) = mpsc::channel();
-        let (live, guest) = socket_pair_with(role, Arc::new(Host(host)));
+        let (live, guest) = pipe_pair_with(role, Arc::new(Host(host)));
         (live, guest, callbacks)
     }
 
-    fn socket_pair_with(
-        role: Role,
-        host: Arc<dyn HostCalls>,
-    ) -> (Arc<Live>, BufReader<UnixStream>) {
-        socket_pair_sharing(role, host, Sharing::None)
+    fn pipe_pair_with(role: Role, host: Arc<dyn HostCalls>) -> (Arc<Live>, Peer) {
+        pipe_pair_sharing(role, host, Sharing::None)
     }
 
-    pub(super) fn socket_pair_sharing(
+    pub(super) fn pipe_pair_sharing(
         role: Role,
         host: Arc<dyn HostCalls>,
         sharing: Sharing,
-    ) -> (Arc<Live>, BufReader<UnixStream>) {
-        let (stream, guest) = UnixStream::pair().unwrap();
-        guest.set_read_timeout(Some(REQUEST)).unwrap();
+    ) -> (Arc<Live>, Peer) {
+        let (input, guest_write) = pipe().unwrap();
+        let (guest_read, output) = pipe().unwrap();
         let live = Arc::new(Live {
-            shut: stream.try_clone().unwrap(),
-            writer: Arc::new(Mutex::new(stream.try_clone().unwrap())),
+            writer: start_writer(output).unwrap(),
             seq: Arc::default(),
             sharing,
             state: Mutex::default(),
@@ -1175,10 +1165,10 @@ mod tests {
         });
         let reader = Arc::clone(&live);
         thread::spawn(move || {
-            let reason = reader.read(stream).err().unwrap_or_else(stopped);
+            let reason = reader.read(input).err().unwrap_or_else(stopped);
             reader.close(reason);
         });
-        (live, BufReader::new(guest))
+        (live, Peer(BufReader::new(guest_read), guest_write))
     }
 
     pub(super) fn request(live: &Arc<Live>, op: Operation) -> thread::JoinHandle<Answer> {
@@ -1186,7 +1176,7 @@ mod tests {
         thread::spawn(move || live.request(op))
     }
 
-    pub(super) fn handshake(live: &Arc<Live>, guest: &mut BufReader<UnixStream>) {
+    pub(super) fn handshake(live: &Arc<Live>, guest: &mut Peer) {
         let hello = request(
             live,
             Operation::Hello(Hello {
@@ -1207,7 +1197,7 @@ mod tests {
     #[test]
     fn extension_hello_and_bind_have_a_startup_budget() {
         use crate::runtime::Bind;
-        let (live, mut guest, _) = socket_pair_for(Role::Extension);
+        let (live, mut guest, _) = pipe_pair_for(Role::Extension);
         let before = Instant::now();
         let (_, _, answer, deadline) = live
             .admit(
@@ -1249,7 +1239,7 @@ mod tests {
     #[test]
     fn extension_binds_before_call_and_uses_only_admitted_services() {
         use crate::runtime::{Bind, Call, CallKind};
-        let (live, mut guest, callbacks) = socket_pair_for(Role::Extension);
+        let (live, mut guest, callbacks) = pipe_pair_for(Role::Extension);
         handshake(&live, &mut guest);
         let bind = Operation::Bind(Bind {
             package: None,
@@ -1365,7 +1355,7 @@ mod tests {
         for capability in [Some(CALL_OWNED_BUS), Some(GATEWAY_STREAM), None] {
             let owns_calls = capability.is_some();
             let (send, close) = mpsc::channel();
-            let (live, mut guest) = socket_pair_with(Role::Extension, Arc::new(Streams(send)));
+            let (live, mut guest) = pipe_pair_with(Role::Extension, Arc::new(Streams(send)));
             let hello = request(
                 &live,
                 Operation::Hello(Hello {

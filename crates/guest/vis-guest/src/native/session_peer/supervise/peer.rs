@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn start(core: &Arc<Core>) -> io::Result<()> {
+pub(super) fn start(core: &Arc<Core>, pipes: ControlPipes) -> io::Result<()> {
     let retire = Arc::clone(core);
     thread::Builder::new()
         .name("vis-peer-reaper".into())
@@ -11,7 +11,7 @@ pub(super) fn start(core: &Arc<Core>) -> io::Result<()> {
         .name("vis-peer-reader".into())
         .spawn(move || {
             let error =
-                read_all(&reader, BufReader::new(&reader.sock)).expect_err("reader ends on error");
+                read_all(&reader, BufReader::new(pipes.read)).expect_err("reader ends on error");
             if error.kind() == io::ErrorKind::UnexpectedEof {
                 reader.state().clean_eof = true;
             }
@@ -20,36 +20,67 @@ pub(super) fn start(core: &Arc<Core>) -> io::Result<()> {
     thread::Builder::new()
         .name("vis-peer-writer".into())
         .spawn(move || {
-            if let Err(error) = write_all(&writer) {
+            if let Err(error) = write_all(&writer, pipes.write) {
                 writer.fail(error.to_string());
             }
         })?;
     Ok(())
 }
 
-fn write_all(core: &Core) -> io::Result<()> {
+fn write_all(core: &Core, mut pipe: impl Write) -> io::Result<()> {
+    let mut active = None;
     loop {
-        let Some(message) = take(core) else {
+        let Some(message) = take(core, &mut active)? else {
             return Ok(());
         };
-        bulk::write_to(&core.sock, &message.bytes, Instant::now() + WRITE_LIMIT)?;
+        pipe.write_all(&message.bytes)?;
     }
 }
 
-fn take(core: &Core) -> Option<Message> {
+fn take(core: &Core, active: &mut Option<ReplyBlob>) -> io::Result<Option<Message>> {
     let mut state = core.state();
     loop {
         if state.closed.is_some() {
-            return None;
+            return Ok(None);
         }
         if let Some(message) = state.urgent.pop_front() {
             state.urgent_bytes -= message.bytes.capacity();
             commit(core, &mut state, &message);
-            return Some(message);
+            return Ok(Some(message));
         }
         if let Some(message) = state.normal.take() {
             commit(core, &mut state, &message);
-            return Some(message);
+            return Ok(Some(message));
+        }
+        if let Some(bytes) = state.outbound.take() {
+            core.changed.notify_all();
+            return Ok(Some(Message {
+                request: None,
+                bytes,
+            }));
+        }
+        if let Some(blob) = active {
+            let end = (blob.offset + bulk::CHUNK_BYTES).min(blob.bytes.len());
+            let mut bytes = Vec::with_capacity(end - blob.offset + 13);
+            bulk::write_chunk(&mut bytes, blob.id, &blob.bytes[blob.offset..end])?;
+            if end == blob.offset {
+                state.urgent_bytes -= blob.charge;
+                *active = None;
+            } else {
+                blob.offset = end;
+            }
+            return Ok(Some(Message {
+                request: None,
+                bytes,
+            }));
+        }
+        if let Some(mut blob) = state.blobs.pop_front() {
+            let bytes = std::mem::take(&mut blob.header);
+            *active = Some(blob);
+            return Ok(Some(Message {
+                request: None,
+                bytes,
+            }));
         }
         state = core
             .changed
@@ -69,14 +100,128 @@ fn commit(core: &Core, state: &mut State, message: &Message) {
 }
 
 fn read_all(core: &Arc<Core>, mut input: impl io::BufRead) -> io::Result<()> {
+    let mut incoming = None;
     loop {
         let mut limits = core.state().limits;
         limits.inbound_work_bytes = limits
             .inbound_work_bytes
             .saturating_sub(core.work.load(Ordering::Acquire));
+        if input.fill_buf()?.first() == Some(&0) {
+            input.consume(1);
+            let (id, chunk) = bulk::read_chunk(&mut input)?;
+            if incoming.is_some() {
+                invoke_chunk(core, &mut incoming, id, chunk, limits)?;
+            } else {
+                core.capture_chunk(id, chunk)?;
+            }
+            continue;
+        }
         let (frame, charge) = wire::read(&mut input, limits)?;
-        dispatch(core, frame, charge)?;
+        if frame.get("args_blob").is_some() {
+            open_invoke(core, &mut incoming, frame, charge, limits)?;
+        } else {
+            if incoming
+                .as_ref()
+                .is_some_and(|stream| stream.frame["eval"] == frame["id"])
+                && frame.get("op").is_none()
+            {
+                return Err(wire::invalid("eval settled with unfinished invoke stream"));
+            }
+            dispatch(core, frame, charge)?;
+        }
     }
+}
+
+struct InvokeStream {
+    frame: Value,
+    seal: Seal,
+    bytes: Vec<u8>,
+    charge: usize,
+}
+
+fn open_invoke(
+    core: &Core,
+    incoming: &mut Option<InvokeStream>,
+    mut frame: Value,
+    charge: usize,
+    limits: Limits,
+) -> io::Result<()> {
+    wire::validate("invoke", &frame)?;
+    if incoming.is_some() {
+        return Err(wire::invalid("overlapping invoke streams"));
+    }
+    let id = note_request(core, &frame)?;
+    {
+        let state = core.state();
+        if state.capture.is_some()
+            || !state
+                .eval
+                .as_ref()
+                .is_some_and(|eval| frame["eval"] == eval.id && frame["revision"] == eval.revision)
+        {
+            return Err(wire::invalid("invoke stream outside its eval"));
+        }
+    }
+    let seal: Seal = serde_json::from_value(
+        frame
+            .as_object_mut()
+            .expect("validated object")
+            .remove("args_blob")
+            .expect("stream seal"),
+    )?;
+    let size = usize::try_from(seal.bytes).map_err(io::Error::other)?;
+    if id == 0 || size > limits.args_bytes || size > limits.inbound_work_bytes / 4 {
+        return Err(wire::invalid("invoke stream bound exceeded"));
+    }
+    *incoming = Some(InvokeStream {
+        frame,
+        seal,
+        bytes: Vec::with_capacity(size),
+        charge,
+    });
+    Ok(())
+}
+
+fn invoke_chunk(
+    core: &Arc<Core>,
+    incoming: &mut Option<InvokeStream>,
+    id: u64,
+    chunk: Vec<u8>,
+    limits: Limits,
+) -> io::Result<()> {
+    let stream = incoming.as_mut().expect("active invoke stream");
+    if stream.frame["id"] != id || (stream.bytes.len() + chunk.len()) as u64 > stream.seal.bytes {
+        return Err(wire::invalid("unknown invoke stream or size overflow"));
+    }
+    if !chunk.is_empty() {
+        stream.bytes.extend(chunk);
+        return Ok(());
+    }
+    let InvokeStream {
+        mut frame,
+        bytes,
+        seal,
+        charge,
+    } = incoming.take().expect("active invoke stream");
+    if bulk::seal(&bytes) != seal {
+        return Err(wire::invalid("invoke stream seal mismatch"));
+    }
+    let budget = limits
+        .inbound_work_bytes
+        .saturating_sub(bytes.capacity() + charge);
+    let (args, args_charge) = wire::decode(&bytes, limits.depth, budget)?;
+    frame["args"] = args;
+    calls::invoke(core, frame, charge + args_charge)
+}
+
+fn note_request(core: &Core, frame: &Value) -> io::Result<u64> {
+    let id = frame["id"].as_u64().expect("validated peer id");
+    let mut state = core.state();
+    if id <= state.peer_id {
+        return Err(wire::invalid("peer request id not increasing"));
+    }
+    state.peer_id = id;
+    Ok(id)
 }
 
 fn dispatch(core: &Arc<Core>, frame: Value, charge: usize) -> io::Result<()> {
@@ -89,14 +234,7 @@ fn dispatch(core: &Arc<Core>, frame: Value, charge: usize) -> io::Result<()> {
             "invoke" | "invoke_cancel" => wire::validate(op, &frame)?,
             _ => return Err(wire::invalid("unexpected peer request")),
         }
-        let id = frame["id"].as_u64().expect("validated peer id");
-        {
-            let mut state = core.state();
-            if id <= state.peer_id {
-                return Err(wire::invalid("peer request id not increasing"));
-            }
-            state.peer_id = id;
-        }
+        note_request(core, &frame)?;
         return if op == "invoke" {
             calls::invoke(core, frame, charge)
         } else {
@@ -187,6 +325,15 @@ fn reply(core: &Core, mut frame: Value) -> io::Result<()> {
             .is_some_and(|c| Instant::now() >= c.expires)
     {
         return Err(wire::invalid("interrupt grace expired before peer proof"));
+    }
+    if definition == "capture_reply"
+        && body.is_ok()
+        && state
+            .capture
+            .as_ref()
+            .is_none_or(|capture| capture.id != id || !capture.ended)
+    {
+        return Err(wire::invalid("capture replied before bulk end"));
     }
     if definition == "eval_reply" {
         terminal(&mut state, id, &body)?;

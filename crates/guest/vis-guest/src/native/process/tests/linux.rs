@@ -66,8 +66,7 @@ fn packaged_process_survives_the_request_thread_on_linux() {
         Process::spawn_package(
             Arc::new(LinuxLauncher),
             command,
-            LaunchPurpose::Worker {
-                control_socket: "/unused/socket".into(),
+            LaunchPurpose::Session {
                 run_dir: "/unused".into(),
             },
             LaunchStdio::default(),

@@ -1,21 +1,9 @@
-use crate::native::{
-    Error, Result,
-    net::{UnixListener, UnixStream},
-};
-#[cfg(unix)]
-use std::{
-    ffi::CString,
-    os::{
-        fd::AsRawFd,
-        unix::{
-            ffi::OsStrExt,
-            fs::{MetadataExt, PermissionsExt},
-        },
-    },
-};
+use crate::native::{Error, Result};
+#[cfg(all(test, unix))]
+use std::{ffi::CString, os::unix::ffi::OsStrExt};
 use std::{
     fmt,
-    fs::{self, File},
+    fs::File,
     io,
     path::{Path, PathBuf},
     process::{Command, ExitStatus, Stdio},
@@ -63,12 +51,11 @@ impl Process {
         receive.receive_by(deadline, "spawn")?.map_err(Error::Io)
     }
 
-    pub(crate) fn authenticate_peer(&self, stream: &UnixStream) -> io::Result<()> {
-        super::net::require_peer(stream, |pid| {
-            self.child
-                .as_ref()
-                .is_some_and(|child| child.is_peer_pid(pid))
-        })
+    pub(crate) fn take_control(&mut self) -> io::Result<ControlPipes> {
+        self.child
+            .as_mut()
+            .and_then(|child| child.take_control())
+            .ok_or_else(|| io::Error::other("Missing worker protocol pipes"))
     }
 
     #[cfg(test)]
@@ -126,54 +113,6 @@ impl Process {
         }
         captured.and(term).and(kill).map_err(Error::Io)
     }
-
-    pub(crate) fn accept(
-        &mut self,
-        listener: &UnixListener,
-        deadline: Instant,
-    ) -> Result<UnixStream> {
-        listener.set_nonblocking(true)?;
-        loop {
-            if let Some(child) = self.child.as_mut()
-                && child.try_wait()?.is_some()
-            {
-                return Err(Error::Exited);
-            }
-            if Instant::now() >= deadline {
-                return Err(Error::Deadline("connection"));
-            }
-            match listener.accept() {
-                Ok((stream, _)) => {
-                    stream.set_nonblocking(false)?;
-                    return Ok(stream);
-                }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) => return Err(e.into()),
-            }
-            #[cfg(windows)]
-            thread::sleep(POLL.min(deadline.saturating_duration_since(Instant::now())));
-            #[cfg(unix)]
-            let mut fd = libc::pollfd {
-                fd: listener.as_raw_fd(),
-                events: libc::POLLIN,
-                revents: 0,
-            };
-            #[cfg(unix)]
-            let timeout = deadline
-                .saturating_duration_since(Instant::now())
-                .as_millis()
-                .min(100) as i32;
-            // SAFETY: fd lives for this call and listener owns the descriptor.
-            #[cfg(unix)]
-            if unsafe { libc::poll(&mut fd, 1, timeout) } < 0 {
-                let error = io::Error::last_os_error();
-                if error.kind() != io::ErrorKind::Interrupted {
-                    return Err(error.into());
-                }
-            }
-        }
-    }
 }
 
 fn wait_reaped(child: &mut dyn WorkerProcess, deadline: Instant) -> bool {
@@ -208,11 +147,16 @@ impl<T> ReceiveDeadline<T> for mpsc::Receiver<T> {
     }
 }
 
+#[cfg(test)]
+use std::fs;
+
 /// A mode-0700 directory under a host-selected parent. Keep log evidence;
 /// remove known transient files and remove only an empty directory on exit.
+#[cfg(test)]
 #[derive(Debug)]
 pub(crate) struct PrivateDir(PathBuf);
 
+#[cfg(test)]
 impl PrivateDir {
     /// Windows: an exclusive new directory. It inherits the ACL of the user's
     /// temporary directory. The launcher grants the jailed worker access.
@@ -240,20 +184,11 @@ impl PrivateDir {
         Err(io::Error::from(io::ErrorKind::AlreadyExists).into())
     }
 
-    #[cfg(windows)]
-    pub(crate) fn control_root(configured: Option<&Path>) -> Result<PathBuf> {
-        let root = configured.map_or_else(std::env::temp_dir, Path::to_path_buf);
-        if !root.is_absolute() {
-            return Err(Error::InvalidConfig("VIS_RUNTIME_DIR must be absolute"));
-        }
-        Ok(root)
-    }
-
     #[cfg(unix)]
     pub(crate) fn make(root: &Path) -> Result<Self> {
         let bytes = root.join("vis-rt-XXXXXX");
         let mut template = CString::new(bytes.as_os_str().as_bytes())
-            .map_err(|_| Error::InvalidConfig("directory path has a NUL"))?
+            .map_err(|_| io::Error::other("directory path has a NUL"))?
             .into_bytes_with_nul();
         // SAFETY: mkdtemp edits this owned, mutable, terminated template in place.
         if unsafe { libc::mkdtemp(template.as_mut_ptr().cast()) }.is_null() {
@@ -267,48 +202,9 @@ impl PrivateDir {
     pub(crate) fn path(&self) -> &Path {
         &self.0
     }
-
-    #[cfg(unix)]
-    pub(crate) fn control_root(configured: Option<&Path>) -> Result<PathBuf> {
-        let Some(path) = configured else {
-            return Ok("/tmp".into());
-        };
-        if !path.is_absolute() {
-            return Err(Error::InvalidConfig("VIS_RUNTIME_DIR must be absolute"));
-        }
-        let canonical = path.canonicalize()?;
-        let mut normalized = PathBuf::new();
-        for part in path.components() {
-            if part == std::path::Component::ParentDir {
-                normalized.pop();
-            } else {
-                normalized.push(part.as_os_str());
-            }
-        }
-        if canonical != normalized {
-            return Err(Error::InvalidConfig(
-                "VIS_RUNTIME_DIR must not contain a symbolic link",
-            ));
-        }
-        let metadata = fs::metadata(&canonical)?;
-        // SAFETY: geteuid takes no inputs and returns the effective user ID.
-        if !metadata.is_dir()
-            || metadata.uid() != unsafe { libc::geteuid() }
-            || metadata.permissions().mode() & 0o022 != 0
-        {
-            return Err(Error::InvalidConfig(
-                "VIS_RUNTIME_DIR must be a directory writable only by its owner",
-            ));
-        }
-        if cfg!(target_os = "macos")
-            && let Ok(short) = canonical.strip_prefix("/private/tmp")
-        {
-            return Ok(Path::new("/tmp").join(short));
-        }
-        Ok(canonical)
-    }
 }
 
+#[cfg(test)]
 impl Drop for PrivateDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir(&self.0);

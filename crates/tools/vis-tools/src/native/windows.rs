@@ -19,8 +19,8 @@ use std::{
 };
 use vis_guest::jail::{Sealed, WindowsJail, WindowsProcess, WindowsStdio, files::Authority};
 use vis_guest::native::{
-    CommandPaths, LaunchPurpose, LaunchStdio, Package, PackageEnvironment, PackageOperation,
-    StopScope, WorkerProcess, windows_python_jail_error,
+    CommandPaths, ControlPipes, LaunchPurpose, LaunchStdio, Package, PackageEnvironment,
+    PackageOperation, StopScope, WorkerProcess, windows_python_jail_error,
 };
 use vis_policy::{Egress, Profile};
 
@@ -37,6 +37,13 @@ impl fmt::Debug for Jailed {
 }
 
 impl WorkerProcess for Jailed {
+    fn take_control(&mut self) -> Option<ControlPipes> {
+        Some(ControlPipes::new(
+            self.process.stdin.take()?,
+            self.process.stdout.take()?,
+        ))
+    }
+
     fn id(&self) -> u32 {
         self.process.id()
     }
@@ -556,7 +563,7 @@ fn copy_output(
     tty: bool,
 ) -> io::Result<Vec<std::sync::mpsc::Receiver<()>>> {
     if tty {
-        drain(process, Some(output.log))?;
+        drain_output(process.stdout.take(), Some(output.log))?;
         return Ok(Vec::new());
     }
     let (stdout, stderr) = output.sinks()?;
@@ -571,8 +578,11 @@ fn copy_output(
 }
 
 /// Copy merged output to the host file, or discard it.
-fn drain(process: &mut WindowsProcess, output: Option<File>) -> io::Result<()> {
-    if let Some(mut source) = process.stdout.take() {
+fn drain_output(
+    source: Option<vis_guest::jail::WindowsStream>,
+    output: Option<File>,
+) -> io::Result<()> {
+    if let Some(mut source) = source {
         thread::Builder::new()
             .name("vis-jail-output".into())
             .spawn(move || match output {
@@ -665,7 +675,7 @@ impl vis_guest::native::Launcher for WorkerLauncher {
         if let Source::Session(_, live) = &self.source
             && !live.policy().enabled
         {
-            return host_worker(command, stdio);
+            return host_worker(command, &purpose, stdio);
         }
         let profile = match &self.source {
             Source::Session(scope, live) => profile(scope, live.as_ref()),
@@ -680,13 +690,8 @@ impl vis_guest::native::Launcher for WorkerLauncher {
         })?;
         offline(&profile)?;
         let mut write = profile.read_write.clone();
-        if let LaunchPurpose::Worker {
-            control_socket,
-            run_dir,
-        } = &purpose
-        {
-            write.push(run_dir.clone());
-            write.extend(control_socket.parent().map(Path::to_owned));
+        if let Some(run_dir) = purpose.run_dir() {
+            write.push(run_dir.to_owned());
         }
         // The installed package is immutable after review: grant it in place.
         // A copy of the whole runtime on each spawn exceeds the start deadline.
@@ -704,11 +709,19 @@ impl vis_guest::native::Launcher for WorkerLauncher {
         let mut jail = open(&self.resources, &write, &read).map_err(refusal)?;
         let command = staged(&mut jail, &command, self.package.as_deref())?;
         let mut jail = jail.seal()?;
-        let mut process = jail
-            .spawn(&command, WindowsStdio::Merged)
-            .map_err(refusal)?;
-        drop(process.stdin.take());
-        drain(&mut process, stdio.stdout)?;
+        let protocol = purpose.run_dir().is_some();
+        let streams = if protocol {
+            WindowsStdio::Pipes
+        } else {
+            WindowsStdio::Merged
+        };
+        let mut process = jail.spawn(&command, streams).map_err(refusal)?;
+        if protocol {
+            drain_output(process.stderr.take(), stdio.stderr)?;
+        } else {
+            drop(process.stdin.take());
+            drain_output(process.stdout.take(), stdio.stdout)?;
+        }
         Ok(Box::new(Jailed {
             process,
             _jail: jail,
@@ -807,6 +820,13 @@ impl Host {
 }
 
 impl WorkerProcess for Host {
+    fn take_control(&mut self) -> Option<ControlPipes> {
+        Some(ControlPipes::new(
+            self.child.stdin.take()?,
+            self.child.stdout.take()?,
+        ))
+    }
+
     fn id(&self) -> u32 {
         self.child.id()
     }
@@ -868,9 +888,13 @@ fn user_environment(command: &mut Command) {
 }
 
 /// Start a session worker with the rights of the user.
-fn host_worker(mut command: Command, stdio: LaunchStdio) -> io::Result<Box<dyn WorkerProcess>> {
+fn host_worker(
+    mut command: Command,
+    purpose: &LaunchPurpose,
+    stdio: LaunchStdio,
+) -> io::Result<Box<dyn WorkerProcess>> {
     user_environment(&mut command);
-    stdio.apply(&mut command);
+    stdio.apply_for(&mut command, purpose);
     Ok(Box::new(Host::spawn(&mut command)?))
 }
 

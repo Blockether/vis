@@ -1,3 +1,4 @@
-mod bulk;
 mod clock;
 mod wire;
+
+mod pipe;

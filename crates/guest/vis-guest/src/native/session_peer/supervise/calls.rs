@@ -102,8 +102,8 @@ fn finish(lease: &Arc<Lease>, result: Reply) -> bool {
         }
         state.limits
     };
-    let bytes = encoded_reply(id, result, limits).or_else(|_| {
-        encoded_reply(
+    let encoded = encode_call_result(id, result, limits).or_else(|_| {
+        encode_call_result(
             id,
             Err(PeerError::new(
                 "limit",
@@ -117,11 +117,16 @@ fn finish(lease: &Arc<Lease>, result: Reply) -> bool {
         return false;
     }
     state.calls.remove(&id);
-    let queued = bytes.and_then(|bytes| {
-        state.urgent(Message {
+    let queued = encoded.and_then(|encoded| match encoded {
+        CallResult::Inline(bytes) => state.urgent(Message {
             request: None,
             bytes,
-        })
+        }),
+        CallResult::Bulk(blob) => {
+            state.charge_urgent(blob.charge, false)?;
+            state.blobs.push_back(blob);
+            Ok(())
+        }
     });
     core.changed.notify_all();
     drop(state);
@@ -131,6 +136,33 @@ fn finish(lease: &Arc<Lease>, result: Reply) -> bool {
     } else {
         true
     }
+}
+
+enum CallResult {
+    Inline(Vec<u8>),
+    Bulk(ReplyBlob),
+}
+
+fn encode_call_result(id: u64, result: Reply, limits: Limits) -> io::Result<CallResult> {
+    if let Ok(value) = &result
+        && wire::fits(value, limits.tool_result_bytes, limits.depth)
+    {
+        let bytes = serde_json::to_vec(value)?;
+        if bytes.len() > bulk::CHUNK_BYTES || bytes.len() + 512 > limits.frame_bytes {
+            let frame = json!({"id":id,"value_blob":bulk::seal(&bytes)});
+            wire::validate("invoke_blob_reply", &frame)?;
+            let header = wire::encode(&frame, limits)?;
+            let charge = header.capacity() + bytes.capacity();
+            return Ok(CallResult::Bulk(ReplyBlob {
+                header,
+                id,
+                bytes,
+                offset: 0,
+                charge,
+            }));
+        }
+    }
+    encoded_reply(id, result, limits).map(CallResult::Inline)
 }
 
 fn encoded_reply(id: u64, result: Reply, limits: Limits) -> io::Result<Vec<u8>> {

@@ -1,11 +1,12 @@
 use super::*;
-use crate::jail::Jail;
+use crate::{jail::Jail, native::process::PrivateDir};
+use std::{fs, path::PathBuf};
 #[cfg(target_os = "linux")]
 use vis_policy::Rule;
 use vis_policy::{Profile, WorkerPaths};
 
 #[test]
-#[ignore = "needs the pinned jail release and, on Linux, permission to make namespaces"]
+#[ignore = "needs the pinned jail release"]
 fn direct_jail_denies_outside_access_streams_state_and_reaps_tree() {
     let resources = PathBuf::from(
         std::env::var_os("VIS_JAIL_TEST_RESOURCES").expect("pinned jail release resources"),
@@ -28,16 +29,11 @@ fn direct_jail_denies_outside_access_streams_state_and_reaps_tree() {
     let launcher = crate::jail::Launcher::new(
         jail,
         move |purpose: &LaunchPurpose| {
-            let LaunchPurpose::Worker {
-                control_socket,
-                run_dir,
-            } = purpose
-            else {
+            let LaunchPurpose::Session { run_dir } = purpose else {
                 panic!("expected direct worker launch");
             };
             let manifest = WorkerPaths {
                 run_directory: run_dir.clone(),
-                control_socket: control_socket.clone(),
                 boot_read_paths: vec![],
             };
             profile
@@ -58,7 +54,6 @@ fn direct_jail_denies_outside_access_streams_state_and_reaps_tree() {
         Launch {
             generation: 71,
             launcher: Arc::new(launcher),
-            control_root: None,
             run_dir: &allowed,
             offer: Offer {
                 codec: codec.clone(),
@@ -69,13 +64,12 @@ fn direct_jail_denies_outside_access_streams_state_and_reaps_tree() {
             calls: Arc::new(Calls(tx)),
             retired: Arc::new(move |generation| retired.send(generation).unwrap()),
         },
-        |socket| {
+        || {
             let mut command = Command::new("/usr/bin/perl");
             command
                 .env_clear()
                 .current_dir(&allowed)
                 .args(["-e", include_str!("direct-peer.pl"), "--"])
-                .arg(socket)
                 .arg(&outside);
             Ok(command)
         },

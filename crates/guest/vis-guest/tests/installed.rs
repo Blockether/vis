@@ -64,27 +64,15 @@ fn resolves_explicit_and_newest_revisions_and_replaces_only_one_command() {
     assert_eq!(selected.len(), 1);
     let package = &selected[0];
     assert_eq!(package.descriptor().version, "1.10.0");
-    let socket = home.0.join("test channel");
-    let paths = CommandPaths {
-        control_socket: Some(&socket),
-        ..CommandPaths::default()
-    };
+    let paths = CommandPaths::default();
     let command = package.command(CommandKind::Session, paths).unwrap();
     assert_eq!(
         command.get_program(),
         package.root().join("bin/example.exe")
     );
-    assert_eq!(
-        command.get_args().collect::<Vec<_>>(),
-        vec![socket.as_os_str()]
-    );
+    assert_eq!(command.get_args().count(), 0);
     let command = package.command(CommandKind::Extension, paths).unwrap();
     assert_eq!(command.get_program(), package.root().join("bin/example"));
-    assert!(
-        package
-            .command(CommandKind::Extension, CommandPaths::default())
-            .is_err()
-    );
     for target in [Target::DarwinArm64, Target::LinuxArm64, Target::LinuxX64] {
         let old = Package::resolve_at(&home.0, "example", "1.9.0", target).unwrap();
         assert_eq!(old.descriptor().version, "1.9.0");
@@ -171,7 +159,8 @@ fn windows_arm64_selects_its_own_override_among_six_platforms() {
         ["Both roles with platform overrides and unavailable operations"]["value"]
         .clone();
     let platforms = &mut value["platforms"];
-    platforms["windows-arm64"] = serde_json::json!({"commands": {"session": ["bin/example-arm64.exe", "${control_socket}"]}});
+    platforms["windows-arm64"] =
+        serde_json::json!({"commands": {"session": ["bin/example-arm64.exe"]}});
     platforms["linux-arm64"] = serde_json::json!({"unavailable": ["tool"]});
     platforms["linux-x64"] = serde_json::json!({"unavailable": ["tool"]});
     assert_eq!(platforms.as_object().map(serde_json::Map::len), Some(6));
@@ -182,11 +171,7 @@ fn windows_arm64_selects_its_own_override_among_six_platforms() {
         "fixture executable (never started)",
     )
     .unwrap();
-    let socket = home.0.join("test channel");
-    let paths = CommandPaths {
-        control_socket: Some(&socket),
-        ..CommandPaths::default()
-    };
+    let paths = CommandPaths::default();
     for (target, program) in [
         (Target::WindowsArm64, "bin/example-arm64.exe"),
         (Target::WindowsX64, "bin/example.exe"),

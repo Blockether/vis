@@ -74,16 +74,10 @@ impl Session {
             let state = self.core.state();
             (state.revision, state.limits)
         };
-        let transfer = if source.len() > limits.source_inline_bytes {
-            if self.endpoint.is_none() {
-                return Err(wire::invalid("eval bulk endpoint unavailable").into());
-            }
-            Some((bulk::token()?, bulk::seal(source.as_bytes())))
-        } else {
-            None
-        };
-        let reference = if let Some((token, seal)) = &transfer {
-            json!({"blob":{"token":token,"bytes":seal.bytes,"sha256":seal.sha256}})
+        let transfer =
+            (source.len() > limits.source_inline_bytes).then(|| bulk::seal(source.as_bytes()));
+        let reference = if let Some(seal) = &transfer {
+            json!({"blob":seal})
         } else {
             json!({"text":source.as_ref()})
         };
@@ -105,31 +99,19 @@ impl Session {
             state.used = true;
             self.core.changed.notify_all();
         }
-        if let Some((token, seal)) = transfer {
-            self.send_eval_blob(id, token, seal, source);
+        if let Some(seal) = transfer {
+            self.send_eval_blob(id, seal, source);
         }
         Ok(())
     }
 
-    fn send_eval_blob(&self, id: u64, token: String, seal: Seal, source: Arc<str>) {
+    fn send_eval_blob(&self, id: u64, seal: Seal, source: Arc<str>) {
         let core = Arc::clone(&self.core);
-        let endpoint = self.endpoint.as_ref().expect("checked bulk endpoint");
-        let listener = match endpoint.listener.try_clone() {
-            Ok(listener) => listener,
-            Err(error) => {
-                self.core.fail(error.to_string());
-                return;
-            }
-        };
         let started = thread::Builder::new()
             .name("vis-peer-eval-blob".into())
             .spawn(move || {
                 let deadline = Instant::now() + START_LIMIT;
-                let stream = bulk::bind(&listener, &token, deadline, || core.state().check_open());
-                if let Err(error) = stream.and_then(|stream| {
-                    bulk::send(stream, source.as_bytes(), &seal, deadline)
-                        .map_err(SessionError::from)
-                }) {
+                if let Err(error) = core.send_blob(id, source.as_bytes(), &seal, deadline) {
                     core.fail(error.to_string());
                     return;
                 }

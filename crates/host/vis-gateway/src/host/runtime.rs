@@ -2078,14 +2078,9 @@ fn launcher(
                         "The worker jail is not enabled.",
                     )
                 })?;
-            if let LaunchPurpose::Worker {
-                control_socket,
-                run_dir,
-            } = purpose
-            {
+            if let Some(run_dir) = purpose.run_dir() {
                 let paths = WorkerPaths {
-                    run_directory: run_dir.clone(),
-                    control_socket: control_socket.clone(),
+                    run_directory: run_dir.to_owned(),
                     boot_read_paths: boot.clone(),
                 };
                 profile = profile

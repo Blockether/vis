@@ -1,23 +1,13 @@
 use super::*;
 
 fn make_bulk_session(
-    body: impl FnOnce(Fake, PathBuf) + Send + 'static,
+    body: impl FnOnce(Fake) + Send + 'static,
 ) -> (Session, thread::JoinHandle<()>) {
-    let root = PrivateDir::control_root(None).unwrap();
-    let private = PrivateDir::make(&root).unwrap();
-    let path = private.path().join("ctl");
-    let listener = UnixListener::bind(&path).unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let endpoint = Endpoint {
-        listener,
-        _socket: SocketPath(path.clone()),
-        _private: private,
-    };
     let (tx, _) = mpsc::channel();
-    connect_fake(Arc::new(Calls(tx)), Some(endpoint), move |mut peer| {
+    make_session(Arc::new(Calls(tx)), move |mut peer| {
         peer.hello(|_| {});
         peer.configure();
-        body(peer, path);
+        body(peer);
     })
 }
 
@@ -27,10 +17,8 @@ fn capture_error(peer: &mut Fake, request: &Value) {
     }}));
 }
 
-fn open_bulk(path: &Path, token: &Value) -> UnixStream {
-    let mut stream = UnixStream::connect(path).unwrap();
-    writeln!(stream, "{}", token.as_str().unwrap()).unwrap();
-    stream
+fn send_bulk(peer: &mut Fake, request: &Value, bytes: &[u8]) {
+    bulk::write_chunk(&mut peer.write, request["id"].as_u64().unwrap(), bytes).unwrap();
 }
 
 fn finish(peer: &mut Fake) {
@@ -41,15 +29,13 @@ fn finish(peer: &mut Fake) {
 #[test]
 fn capture_refusal_keeps_live_state_with_or_without_a_stream() {
     for stream in [false, true] {
-        let (session, fake) = make_bulk_session(move |mut peer, path| {
+        let (session, fake) = make_bulk_session(move |mut peer| {
             let set = peer.recv("eval");
             let state = set["source"]["text"].as_str().unwrap();
             peer.terminal(&set["id"], 0);
             let request = peer.recv("capture");
             if stream {
-                open_bulk(&path, &request["sink"]["token"])
-                    .write_all(state.as_bytes())
-                    .unwrap();
+                send_bulk(&mut peer, &request, state.as_bytes());
             }
             capture_error(&mut peer, &request);
             let read = peer.recv("eval");
@@ -70,18 +56,17 @@ fn capture_refusal_keeps_live_state_with_or_without_a_stream() {
 }
 
 #[test]
-fn a_refusal_with_a_half_open_stream_retires_and_fresh_peer_restores() {
-    let (session, fake) = make_bulk_session(|mut peer, path| {
+fn a_success_without_an_end_retires_and_fresh_peer_restores() {
+    let (session, fake) = make_bulk_session(|mut peer| {
         let saved = peer.recv("capture");
-        open_bulk(&path, &saved["sink"]["token"])
-            .write_all(b"saved head")
-            .unwrap();
+        send_bulk(&mut peer, &saved, b"saved head");
+        send_bulk(&mut peer, &saved, b"");
         peer.send(json!({"id":saved["id"],"value":{"omissions":[]}}));
         let set = peer.recv("eval");
         peer.terminal(&set["id"], 0);
         let request = peer.recv("capture");
-        let _stream = open_bulk(&path, &request["sink"]["token"]);
-        capture_error(&mut peer, &request);
+        send_bulk(&mut peer, &request, b"partial");
+        peer.send(json!({"id":request["id"],"value":{"omissions":[]}}));
         let mut rest = Vec::new();
         peer.read.read_to_end(&mut rest).unwrap();
         assert!(rest.is_empty());
@@ -90,16 +75,25 @@ fn a_refusal_with_a_half_open_stream_retires_and_fresh_peer_restores() {
     let saved = session.capture(&mut head, 100, deadline()).unwrap();
     assert!(session.eval("unsaved", None, FOREGROUND).unwrap().reusable);
     let result = session.capture(Vec::new(), 100, Instant::now() + Duration::from_millis(250));
-    assert!(matches!(result, Err(SessionError::Io(_))));
+    assert!(matches!(result, Err(SessionError::Lost(_))));
     assert!(!session.is_active());
     fake.join().unwrap();
 
-    let (fresh, fake) = make_bulk_session(|mut peer, path| {
+    let (fresh, fake) = make_bulk_session(|mut peer| {
         let request = peer.recv("restore");
-        let source = &request["source"];
-        let mut stream = open_bulk(&path, &source["token"]);
-        let mut state = String::new();
-        stream.read_to_string(&mut state).unwrap();
+        let mut state = Vec::new();
+        loop {
+            let mut marker = [0xff];
+            peer.read.read_exact(&mut marker).unwrap();
+            assert_eq!(marker, [0]);
+            let (id, chunk) = bulk::read_chunk(&mut peer.read).unwrap();
+            assert_eq!(request["id"], id);
+            if chunk.is_empty() {
+                break;
+            }
+            state.extend(chunk);
+        }
+        let state = String::from_utf8(state).unwrap();
         peer.send(json!({"id": request["id"], "value": {}}));
         let read = peer.recv("eval");
         peer.output(&read["id"], 1, &state);
@@ -133,11 +127,10 @@ fn a_failed_host_sink_still_drains_and_settles_capture() {
         }
     }
 
-    let (session, fake) = make_bulk_session(|mut peer, path| {
+    let (session, fake) = make_bulk_session(|mut peer| {
         let request = peer.recv("capture");
-        open_bulk(&path, &request["sink"]["token"])
-            .write_all(b"saved state")
-            .unwrap();
+        send_bulk(&mut peer, &request, b"saved state");
+        send_bulk(&mut peer, &request, b"");
         peer.send(json!({"id":request["id"],"value":{"omissions":[]}}));
         let read = peer.recv("eval");
         peer.terminal(&read["id"], 0);

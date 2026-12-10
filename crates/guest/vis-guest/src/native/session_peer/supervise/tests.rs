@@ -1,25 +1,13 @@
 use super::super::clock::FOREGROUND;
 use super::*;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, PipeReader, PipeWriter, pipe};
 use std::sync::mpsc;
 
 struct Fake {
-    read: BufReader<UnixStream>,
-    write: UnixStream,
+    read: BufReader<PipeReader>,
+    write: PipeWriter,
 }
 impl Fake {
-    fn new(socket: UnixStream) -> Self {
-        socket
-            .set_read_timeout(Some(Duration::from_secs(3)))
-            .unwrap();
-        socket
-            .set_write_timeout(Some(Duration::from_secs(3)))
-            .unwrap();
-        Self {
-            read: BufReader::new(socket.try_clone().unwrap()),
-            write: socket,
-        }
-    }
     fn recv(&mut self, op: &str) -> Value {
         let frame = self.frame();
         assert_eq!(frame["op"], op, "{frame}");
@@ -69,22 +57,19 @@ fn make_session(
     handler: Arc<dyn CallHandler>,
     body: impl FnOnce(Fake) + Send + 'static,
 ) -> (Session, thread::JoinHandle<()>) {
-    connect_fake(handler, None, body)
-}
-
-fn connect_fake(
-    handler: Arc<dyn CallHandler>,
-    endpoint: Option<Endpoint>,
-    body: impl FnOnce(Fake) + Send + 'static,
-) -> (Session, thread::JoinHandle<()>) {
     static GENERATION: AtomicUsize = AtomicUsize::new(1);
-    let (host, peer) = UnixStream::pair().unwrap();
-    let fake = thread::spawn(move || body(Fake::new(peer)));
+    let (host_read, peer_write) = pipe().unwrap();
+    let (peer_read, host_write) = pipe().unwrap();
+    let fake = thread::spawn(move || {
+        body(Fake {
+            read: BufReader::new(peer_read),
+            write: peer_write,
+        })
+    });
     let session = Session::connect(
         Connection {
             generation: GENERATION.fetch_add(1, Ordering::Relaxed) as u64,
-            stream: host,
-            endpoint,
+            pipes: ControlPipes::new(host_write, host_read),
             process: None,
             offer: Offer {
                 codec: Codec {
@@ -281,7 +266,6 @@ fn stalled_writer_does_not_block_cancel() {
         stalled.recv_timeout(Duration::from_secs(3)).unwrap();
     });
     ready.recv_timeout(Duration::from_secs(2)).unwrap();
-    limit_send_buffer(&session.core.sock);
     thread::scope(|scope| {
         let eval = scope.spawn(|| {
             session
@@ -305,45 +289,6 @@ fn stalled_writer_does_not_block_cancel() {
     });
     release.send(()).unwrap();
     fake.join().unwrap();
-}
-
-#[cfg(unix)]
-fn limit_send_buffer(socket: &UnixStream) {
-    use std::os::fd::AsRawFd;
-    let size: libc::c_int = 4096;
-    // SAFETY: socket is owned and the option reads one initialized integer.
-    assert_eq!(
-        unsafe {
-            libc::setsockopt(
-                socket.as_raw_fd(),
-                libc::SOL_SOCKET,
-                libc::SO_SNDBUF,
-                (&raw const size).cast(),
-                size_of_val(&size) as libc::socklen_t,
-            )
-        },
-        0
-    );
-}
-
-#[cfg(windows)]
-fn limit_send_buffer(socket: &UnixStream) {
-    use std::os::windows::io::AsRawSocket;
-    use windows_sys::Win32::Networking::WinSock::{SO_SNDBUF, SOL_SOCKET, setsockopt};
-    let size = 4096i32;
-    // SAFETY: socket is owned and the option reads one initialized integer.
-    assert_eq!(
-        unsafe {
-            setsockopt(
-                socket.as_raw_socket() as usize,
-                SOL_SOCKET,
-                SO_SNDBUF,
-                (&raw const size).cast(),
-                i32::try_from(size_of_val(&size)).unwrap(),
-            )
-        },
-        0
-    );
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -389,3 +334,52 @@ fn late_reply_cannot_reach_another_generation_with_same_call_ids() {
 }
 
 mod capture;
+
+#[test]
+fn a_reverse_invoke_stream_keeps_control_live_and_returns_a_blob() {
+    let (tx, rx) = mpsc::channel();
+    let (session, fake) = make_session(Arc::new(Calls(tx)), |mut peer| {
+        peer.hello(|_| {});
+        peer.configure();
+        let eval = peer.recv("eval")["id"].clone();
+        let args = serde_json::to_vec(&json!({"text":"a".repeat(70_000)})).unwrap();
+        peer.send(json!({"id":1,"op":"invoke","eval":eval,"revision":1,"tool":"echo","args_blob":bulk::seal(&args)}));
+        bulk::write_chunk(&mut peer.write, 1, &args[..bulk::CHUNK_BYTES]).unwrap();
+        peer.output(&eval, 1, "routed between chunks");
+        bulk::write_chunk(&mut peer.write, 1, &args[bulk::CHUNK_BYTES..]).unwrap();
+        bulk::write_chunk(&mut peer.write, 1, b"").unwrap();
+        let header = peer.frame();
+        assert_eq!(header["id"], 1);
+        let mut bytes = Vec::new();
+        loop {
+            let mut marker = [1];
+            peer.read.read_exact(&mut marker).unwrap();
+            assert_eq!(marker, [0]);
+            let (id, chunk) = bulk::read_chunk(&mut peer.read).unwrap();
+            assert_eq!(id, 1);
+            if chunk.is_empty() {
+                break;
+            }
+            bytes.extend(chunk);
+        }
+        assert_eq!(header["value_blob"], json!(bulk::seal(&bytes)));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap(),
+            json!("b".repeat(70_000))
+        );
+        peer.terminal(&eval, 1);
+        let stop = peer.recv("shutdown");
+        peer.send(json!({"id":stop["id"],"value":{}}));
+    });
+    thread::scope(|scope| {
+        let eval = scope.spawn(|| session.eval("", None, FOREGROUND).unwrap());
+        let (call, reply) = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(call.args["text"], "a".repeat(70_000));
+        assert!(reply.finish(Ok(json!("b".repeat(70_000)))));
+        let report = eval.join().unwrap();
+        assert!(report.reusable);
+        assert_eq!(report.output[0].text, "routed between chunks");
+    });
+    session.shutdown(deadline()).unwrap();
+    fake.join().unwrap();
+}

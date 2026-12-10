@@ -6,18 +6,16 @@ use super::{
     wire::{self, Codec, Limits, PeerError},
 };
 use crate::native::{
-    LaunchPurpose, LaunchStdio, Launcher, StopScope,
-    net::{UnixListener, UnixStream},
-    process::{PrivateDir, Process},
+    ControlPipes, LaunchPurpose, LaunchStdio, Launcher, StopScope, process::Process,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, VecDeque},
-    fmt, fs,
+    fmt,
     io::{self, BufReader, Read, Write},
-    net::Shutdown,
-    path::{Path, PathBuf},
+    path::Path,
     process::Command,
     sync::{
         Arc, Condvar, Mutex, MutexGuard, Weak,
@@ -33,9 +31,9 @@ mod eval;
 mod peer;
 #[cfg(test)]
 mod tests;
+mod transfer;
 pub use calls::{Call, CallHandler, CallReply};
 
-const WRITE_LIMIT: Duration = Duration::from_secs(1);
 const START_LIMIT: Duration = Duration::from_secs(10);
 const GRACE: Duration = Duration::from_millis(250);
 const CALL_GRACE: Duration = Duration::from_secs(1);
@@ -78,7 +76,6 @@ type Retired = dyn Fn(u64) + Send + Sync;
 pub struct Launch<'a> {
     pub generation: u64,
     pub launcher: Arc<dyn Launcher>,
-    pub control_root: Option<&'a Path>,
     pub run_dir: &'a Path,
     pub offer: Offer,
     pub calls: Arc<dyn CallHandler>,
@@ -173,29 +170,14 @@ impl Drop for Permit {
     }
 }
 
-struct SocketPath(PathBuf);
-impl Drop for SocketPath {
-    fn drop(&mut self) {
-        drop(fs::remove_file(&self.0));
-    }
-}
-
-struct Endpoint {
-    listener: UnixListener,
-    _socket: SocketPath,
-    _private: PrivateDir,
-}
-
 pub struct Session {
     core: Arc<Core>,
-    endpoint: Option<Endpoint>,
     codec: Codec,
     operation: Mutex<()>,
 }
 
 struct Core {
     generation: u64,
-    sock: UnixStream,
     retired: Arc<Retired>,
     retirement: Mutex<Retirement>,
     offer: Offer,
@@ -222,7 +204,10 @@ struct State {
     recover: bool,
     clean_eof: bool,
     normal: Option<Message>,
+    outbound: Option<Vec<u8>>,
+    capture: Option<CaptureStream>,
     urgent: VecDeque<Message>,
+    blobs: VecDeque<ReplyBlob>,
     urgent_bytes: usize,
     pending: BTreeMap<u64, Pending>,
     eval: Option<Eval>,
@@ -235,10 +220,27 @@ struct Retirement {
     result: Option<std::result::Result<(), String>>,
 }
 
+struct CaptureStream {
+    id: u64,
+    total: u64,
+    max: u64,
+    deadline: Instant,
+    ended: bool,
+    chunks: VecDeque<Vec<u8>>,
+}
+
 struct Pending {
     def: &'static str,
     sent: bool,
     result: Option<Reply>,
+}
+
+struct ReplyBlob {
+    header: Vec<u8>,
+    id: u64,
+    bytes: Vec<u8>,
+    offset: usize,
+    charge: usize,
 }
 
 struct Message {
@@ -298,7 +300,9 @@ impl Core {
             state.closed = Some(reason.into());
             state.recover = !state.shutting_down;
             state.normal = None;
+            state.outbound = None;
             state.urgent.clear();
+            state.blobs.clear();
             state.urgent_bytes = 0;
             (std::mem::take(&mut state.calls), state.dispatch.take())
         };
@@ -309,21 +313,14 @@ impl Core {
     }
 
     fn reap(&self) -> Result<()> {
-        // Capture stable descendant handles before EOF can make the worker exit.
         let mut retired = lock(&self.retirement);
         if let Some(result) = &retired.result {
             return result.clone().map_err(SessionError::Lost);
         }
-        let close = || {
-            drop(self.sock.shutdown(Shutdown::Both));
-        };
         let result = retired.process.take().map_or_else(
-            || {
-                close();
-                Ok(())
-            },
+            || Ok(()),
             |mut process| {
-                let stop = process.stop(StopScope::Tree, close);
+                let stop = process.stop(StopScope::Tree, || {});
                 if stop.is_ok() && self.state().recover {
                     (self.retired)(self.generation);
                 }
@@ -385,7 +382,17 @@ impl Core {
         }
     }
 
-    fn enqueue(&self, op: &str, def: &'static str, mut fields: Value) -> Result<u64> {
+    fn enqueue(&self, op: &str, def: &'static str, fields: Value) -> Result<u64> {
+        self.enqueue_with(op, def, fields, |_, _| {})
+    }
+
+    fn enqueue_with(
+        &self,
+        op: &str,
+        def: &'static str,
+        mut fields: Value,
+        admit: impl FnOnce(&mut State, u64),
+    ) -> Result<u64> {
         let mut state = self.state();
         state.check_open()?;
         let id = state.next()?;
@@ -397,6 +404,7 @@ impl Core {
         let bytes = wire::encode(&fields, limits)?;
         let mut state = self.state();
         state.check_open()?;
+        admit(&mut state, id);
         state.register(id, def, bytes);
         self.changed.notify_all();
         Ok(id)
@@ -432,24 +440,27 @@ impl State {
     }
 
     fn urgent(&mut self, message: Message) -> io::Result<()> {
-        let charge = message.bytes.capacity();
+        self.charge_urgent(message.bytes.capacity(), message.request.is_some())?;
+        if message.request.is_some() {
+            self.urgent.push_front(message);
+        } else {
+            self.urgent.push_back(message);
+        }
+        Ok(())
+    }
+
+    fn charge_urgent(&mut self, charge: usize, interrupt: bool) -> io::Result<()> {
         // Separate from inbound decode/work. One reserved message and 4 KiB
         // are for the interrupt; replies may not fill that reserve.
-        let interrupt = message.request.is_some();
         let cap = self
             .limits
             .inbound_work_bytes
             .saturating_add(if interrupt { 4096 } else { 0 });
         let count = self.limits.pending_invokes * 2 + 4 + usize::from(interrupt);
-        if self.urgent.len() >= count || self.urgent_bytes + charge > cap {
+        if self.urgent.len() + self.blobs.len() >= count || self.urgent_bytes + charge > cap {
             return Err(wire::invalid("control writer overload"));
         }
         self.urgent_bytes += charge;
-        if interrupt {
-            self.urgent.push_front(message);
-        } else {
-            self.urgent.push_back(message);
-        }
         Ok(())
     }
 }
@@ -457,23 +468,17 @@ impl State {
 impl Session {
     pub fn launch(
         config: Launch<'_>,
-        command: impl FnOnce(&Path) -> io::Result<Command>,
+        command: impl FnOnce() -> io::Result<Command>,
     ) -> Result<Self> {
         let permit = Permit::reserve()?;
         validate_offer(&config.offer)?;
-        let root = PrivateDir::control_root(config.control_root)
-            .map_err(|e| SessionError::Lost(e.to_string()))?;
-        let private = PrivateDir::make(&root).map_err(|e| SessionError::Lost(e.to_string()))?;
-        let socket = SocketPath(private.path().join("ctl"));
-        let listener = UnixListener::bind(&socket.0)?;
-        let command = command(&socket.0)?;
+        let command = command()?;
         if !Path::new(command.get_program()).is_absolute() || !config.run_dir.is_absolute() {
             return Err(
                 wire::invalid("session worker command and run directory must be absolute").into(),
             );
         }
-        let purpose = LaunchPurpose::Worker {
-            control_socket: private.path().canonicalize()?.join("ctl"),
+        let purpose = LaunchPurpose::Session {
             run_dir: config.run_dir.into(),
         };
         let deadline = Instant::now() + START_LIMIT;
@@ -485,20 +490,11 @@ impl Session {
             deadline,
         )
         .map_err(|e| SessionError::Lost(e.to_string()))?;
-        let stream = process
-            .accept(&listener, deadline)
-            .map_err(|e| SessionError::Lost(e.to_string()))?;
-        process.authenticate_peer(&stream)?;
-        let endpoint = Endpoint {
-            listener,
-            _socket: socket,
-            _private: private,
-        };
+        let pipes = process.take_control()?;
         Self::connect(
             Connection {
                 generation: config.generation,
-                stream,
-                endpoint: Some(endpoint),
+                pipes,
                 process: Some(process),
                 offer: config.offer,
                 handler: config.calls,
@@ -514,7 +510,6 @@ impl Session {
         let dispatch = calls::dispatch(config.handler)?;
         let core = Arc::new(Core {
             generation: config.generation,
-            sock: config.stream,
             retired: config.retired,
             retirement: Mutex::new(Retirement {
                 process: config.process,
@@ -533,11 +528,10 @@ impl Session {
         });
         let session = Self {
             core,
-            endpoint: config.endpoint,
             codec: config.offer.codec.clone(),
             operation: Mutex::new(()),
         };
-        peer::start(&session.core)?;
+        peer::start(&session.core, config.pipes)?;
         session.hello(&config.offer, deadline)?;
         Ok(session)
     }
@@ -594,28 +588,75 @@ impl Session {
 
     pub fn capture(
         &self,
-        sink: impl Write + Send,
+        mut sink: impl Write + Send,
         max_bytes: u64,
         deadline: Instant,
     ) -> Result<Capture> {
         let _op = self.operation()?;
         self.check_bulk(max_bytes)?;
-        let token = bulk::token()?;
-        let id = self.core.enqueue(
+        let id = self.core.enqueue_with(
             "capture",
             "capture_reply",
-            json!({"sink":{"token":token,"max_bytes":max_bytes}}),
+            json!({"sink":{"max_bytes":max_bytes}}),
+            |state, id| {
+                state.capture = Some(CaptureStream {
+                    id,
+                    total: 0,
+                    max: max_bytes,
+                    deadline,
+                    ended: false,
+                    chunks: VecDeque::new(),
+                });
+            },
         )?;
-        let result = (|| {
-            let stream = self.bind(&token, deadline, Some(id))?;
-            let (seal, sink_error) = bulk::receive(stream, sink, max_bytes, deadline)?;
-            let reply = self.core.wait_reply(id, deadline)?;
-            let omissions =
-                serde_json::from_value(reply["omissions"].clone()).map_err(io::Error::other)?;
-            Ok((Capture { seal, omissions }, sink_error))
-        })();
-        let (capture, sink_error) = self.bulk_result(result, true)?;
-        sink_error.map_or(Ok(capture), |error| Err(error.into()))
+        let result = self.read_capture(id, &mut sink, deadline);
+        self.core.state().capture = None;
+        self.core.changed.notify_all();
+        let (capture, io_error) = self.bulk_result(result, true)?;
+        io_error.map_or(Ok(capture), |error| Err(error.into()))
+    }
+
+    fn read_capture(
+        &self,
+        id: u64,
+        sink: &mut impl Write,
+        deadline: Instant,
+    ) -> Result<(Capture, Option<io::Error>)> {
+        let mut hash = Sha256::new();
+        let mut sink_error = None;
+        let total = loop {
+            let mut state = self.core.state();
+            let capture = state.capture.as_mut().expect("capture admitted");
+            if let Some(chunk) = capture.chunks.pop_front() {
+                self.core.changed.notify_all();
+                drop(state);
+                hash.update(&chunk);
+                if sink_error.is_none() {
+                    sink_error = sink.write_all(&chunk).err();
+                }
+                continue;
+            }
+            let total = capture.total;
+            if state.pending.get(&id).is_some_and(|p| p.result.is_some()) {
+                break total;
+            }
+            state.check_open()?;
+            if Instant::now() >= deadline {
+                return Err(io::Error::from(io::ErrorKind::TimedOut).into());
+            }
+            drop(self.core.deadline(state, deadline));
+        };
+        let reply = self.core.wait_reply(id, deadline)?;
+        let omissions =
+            serde_json::from_value(reply["omissions"].clone()).map_err(io::Error::other)?;
+        let seal = Seal {
+            bytes: total,
+            sha256: bulk::hex(&hash.finalize()),
+        };
+        Ok((
+            Capture { seal, omissions },
+            sink_error.or_else(|| sink.flush().err()),
+        ))
     }
 
     pub fn restore(
@@ -627,25 +668,20 @@ impl Session {
     ) -> Result<()> {
         let _op = self.operation()?;
         self.check_bulk(seal.bytes)?;
-        if self.core.state().used || codec != self.codec {
+        if self.core.state().used || codec != self.codec || !wire::sha256(&seal.sha256) {
             return Err(wire::invalid(
-                "restore requires a fresh configured generation and its reviewed codec",
+                "restore requires a fresh configured generation and its reviewed codec and seal",
             )
             .into());
         }
-        let token = bulk::token()?;
-        let codec = serde_json::to_value(codec).map_err(io::Error::other)?;
-        let id = self.core.enqueue(
-            "restore",
-            "ack",
-            json!({"source":{"token":token,"bytes":seal.bytes,"sha256":seal.sha256},"codec":codec}),
-        )?;
+        let id = self
+            .core
+            .enqueue("restore", "ack", json!({"source":seal,"codec":codec}))?;
         self.core.state().used = true;
-        let result = (|| {
-            bulk::send(self.bind(&token, deadline, None)?, source, seal, deadline)?;
-            self.core.wait_reply(id, deadline)?;
-            Ok(())
-        })();
+        let result = self
+            .core
+            .send_blob(id, source, seal, deadline)
+            .and_then(|()| self.core.wait_reply(id, deadline).map(|_| ()));
         self.bulk_result(result, false)
     }
 
@@ -654,7 +690,6 @@ impl Session {
         state.check_open()?;
         if state.revision == 0
             || !usize::try_from(bytes).is_ok_and(|n| n <= state.limits.state_bytes)
-            || self.endpoint.is_none()
         {
             return Err(
                 wire::invalid("bulk operation unavailable or exceeds negotiated limit").into(),
@@ -663,45 +698,12 @@ impl Session {
         Ok(())
     }
 
-    fn bind(&self, token: &str, deadline: Instant, capture: Option<u64>) -> Result<UnixStream> {
-        let endpoint = self
-            .endpoint
-            .as_ref()
-            .ok_or_else(|| wire::invalid("no private bulk endpoint"))?;
-        let bound = bulk::bind(&endpoint.listener, token, deadline, || {
-            let state = self.core.state();
-            state.check_open()?;
-            if let Some(Err(error)) = capture
-                .and_then(|id| state.pending.get(&id))
-                .and_then(|pending| pending.result.as_ref())
-            {
-                return Err(SessionError::Peer(error.clone()));
-            }
-            Ok(())
-        });
-        if let (Err(SessionError::Peer(_)), Some(id)) = (&bound, capture) {
-            self.core.wait_reply(id, deadline)?;
-        }
-        bound
-    }
-
     fn bulk_result<T>(&self, result: Result<T>, capture: bool) -> Result<T> {
-        // A validated capture refusal is terminal once the stream is closed or
-        // was never opened. Restore failure still poisons the fresh peer.
         if let Err(error) = &result
             && !(capture && matches!(error, SessionError::Peer(_)))
         {
             self.core.fail(error.to_string());
             self.core.reap()?;
-        } else if let Some(endpoint) = &self.endpoint {
-            match endpoint.listener.accept() {
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
-                _ => {
-                    self.core.fail("unexpected extra bulk connection");
-                    self.core.reap()?;
-                    return Err(wire::invalid("unexpected extra bulk connection").into());
-                }
-            }
         }
         result
     }
@@ -730,8 +732,7 @@ impl Drop for Session {
 
 struct Connection {
     generation: u64,
-    stream: UnixStream,
-    endpoint: Option<Endpoint>,
+    pipes: ControlPipes,
     process: Option<Process>,
     offer: Offer,
     handler: Arc<dyn CallHandler>,

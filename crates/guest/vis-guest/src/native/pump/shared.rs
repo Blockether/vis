@@ -83,7 +83,6 @@ impl SharedExtension {
             return Err(protocol());
         }
         let live = Arc::new(Live {
-            shut: process.shut.try_clone().map_err(io_fault)?,
             writer: Arc::clone(&process.writer),
             seq: Arc::clone(&process.seq),
             sharing: Sharing::Lane {
@@ -323,7 +322,7 @@ impl Live {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{handshake, request, socket_pair_sharing, wire_read, wire_send};
+    use super::super::tests::{handshake, pipe_pair_sharing, request, wire_read, wire_send};
     use super::*;
     use crate::native::HostFailure;
     use serde_json::json;
@@ -345,7 +344,7 @@ mod tests {
 
     #[test]
     fn late_replies_and_calls_on_a_stopped_package_leave_its_sibling_running() {
-        let (live, mut peer) = socket_pair_sharing(
+        let (live, mut peer) = pipe_pair_sharing(
             Role::Extension,
             Arc::new(Service("bootstrap")),
             Sharing::Process(Mutex::default()),

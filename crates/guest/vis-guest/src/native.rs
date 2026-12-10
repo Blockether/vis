@@ -3,7 +3,6 @@
 mod environment;
 mod installed;
 #[cfg(any(unix, windows))]
-mod net;
 mod package;
 #[cfg(any(unix, windows))]
 mod package_calls;
@@ -43,7 +42,7 @@ pub use package_calls::{
 #[cfg(any(unix, windows))]
 pub use peer::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 #[cfg(any(unix, windows))]
-pub use process::{LaunchPurpose, LaunchStdio, Launcher, StopScope, WorkerProcess};
+pub use process::{ControlPipes, LaunchPurpose, LaunchStdio, Launcher, StopScope, WorkerProcess};
 #[cfg(any(unix, windows))]
 pub use pump::{PackageRuntime, SharedExtension, SharedPackage};
 pub use review::{PackageDigestInput, PackageSha256};
@@ -58,8 +57,6 @@ pub(crate) enum Error {
     Io(io::Error),
     PeerLost,
     Deadline(&'static str),
-    Exited,
-    InvalidConfig(&'static str),
 }
 
 #[cfg(any(unix, windows))]
@@ -79,10 +76,6 @@ impl fmt::Display for Error {
                 out,
                 "The runtime worker did not finish {phase} before its deadline."
             ),
-            Self::Exited => out.write_str("The runtime worker exited during startup."),
-            Self::InvalidConfig(reason) => {
-                write!(out, "Invalid runtime worker configuration: {reason}")
-            }
         }
     }
 }

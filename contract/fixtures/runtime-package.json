@@ -48,7 +48,7 @@
           },
           "requires": ["module-worker", "sandbox", "wasm-jspi"]
         },
-        "commands": {"package": ["bin/quartz", "package"], "extension": ["bin/quartz", "${control_socket}"]}
+        "commands": {"package": ["bin/quartz", "package"], "extension": ["bin/quartz"]}
       }
     },
     "A browser extension has an install launch": {
@@ -87,7 +87,7 @@
         "language": "example",
         "protocol_version": 1,
         "roles": ["extension"],
-        "commands": {"package": ["bin/example"], "extension": ["bin/example", "${control_socket}"]},
+        "commands": {"package": ["bin/example"], "extension": ["bin/example"]},
         "cli": {
           "operation": "cli",
           "help": "Run an Example command.",
@@ -110,7 +110,7 @@
         "roles": ["extension"],
         "commands": {
           "package": ["${runtime_dir}/bin/example", "package-tool"],
-          "extension": ["${runtime_dir}/bin/example", "${control_socket}"]
+          "extension": ["${runtime_dir}/bin/example"]
         }
       }
     },
@@ -156,12 +156,12 @@
         "roles": ["session", "extension"],
         "commands": {
           "package": ["${runtime_dir}/bin/example", "package-tool"],
-          "extension": ["${runtime_dir}/bin/example", "${control_socket}"],
-          "session": ["${runtime_dir}/bin/example", "${control_socket}"]
+          "extension": ["${runtime_dir}/bin/example"],
+          "session": ["${runtime_dir}/bin/example"]
         },
         "platforms": {
-          "windows-x64": {"commands": {"session": ["bin/example.exe", "${control_socket}"]}},
-          "windows-arm64": {"commands": {"session": ["bin/example.exe", "${control_socket}"]}},
+          "windows-x64": {"commands": {"session": ["bin/example.exe"]}},
+          "windows-arm64": {"commands": {"session": ["bin/example.exe"]}},
           "darwin-arm64": {"commands": {}, "unavailable": ["tool"]},
           "darwin-x64": {"unavailable": ["session", "extension"]}
         },
@@ -537,7 +537,7 @@
         "language": "example",
         "protocol_version": 1,
         "roles": ["extension"],
-        "commands": {"extension": ["${runtime_dir}/bin/example", "${control_socket}"]}
+        "commands": {"extension": ["${runtime_dir}/bin/example"]}
       }
     },
     "The extension role needs an extension command": {
@@ -637,8 +637,8 @@
         "roles": ["extension"],
         "commands": {
           "package": ["${runtime_dir}/bin/example", "package-tool"],
-          "extension": ["${runtime_dir}/bin/example", "${control_socket}"],
-          "session": ["${runtime_dir}/bin/example", "${control_socket}"]
+          "extension": ["${runtime_dir}/bin/example"],
+          "session": ["${runtime_dir}/bin/example"]
         }
       }
     },
@@ -658,7 +658,7 @@
           "state": {"ephemeral": "This runtime does not save state."},
           "prompts": {"core": "Use the example syntax.\nKeep one result per block.", "capabilities": "Use the example tool to run code."}
         },
-        "platforms": {"linux-x64": {"commands": {"extension": ["${runtime_dir}/bin/example", "${control_socket}"]}}}
+        "platforms": {"linux-x64": {"commands": {"extension": ["${runtime_dir}/bin/example"]}}}
       }
     },
     "The platform key is not supported": {
@@ -692,11 +692,11 @@
         "roles": ["session", "extension"],
         "commands": {
           "package": ["${runtime_dir}/bin/example", "package-tool"],
-          "extension": ["${runtime_dir}/bin/example", "${control_socket}"],
-          "session": ["${runtime_dir}/bin/example", "${control_socket}"]
+          "extension": ["${runtime_dir}/bin/example"],
+          "session": ["${runtime_dir}/bin/example"]
         },
         "platforms": {
-          "windows-x64": {"commands": {"session": ["bin/example.exe", "${control_socket}"]}},
+          "windows-x64": {"commands": {"session": ["bin/example.exe"]}},
           "darwin-arm64": {"commands": {}}
         },
         "sandbox": {
@@ -723,7 +723,7 @@
         "roles": ["extension"],
         "commands": {
           "package": ["${runtime_dir}/bin/example", "package-tool"],
-          "extension": ["${runtime_dir}/bin/example", "${control_socket}"]
+          "extension": ["${runtime_dir}/bin/example"]
         },
         "extension": {"markers": ["example/extension.ex"], "implementation_schema": "schema/implementation.json"}
       }

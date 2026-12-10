@@ -25,14 +25,14 @@ def entry(root, desc, script):
     raise ValueError(f"Review the new {desc['id']} extension entry point")
 
 
-def python_services(root, peer):
-    sdk = root / "sdk/blockether/vis"
+def python_services(peer):
+    sdk = peer.parent / "sdk/blockether/vis"
     backend = sdk / "_backend"
     catalog = json.loads((sdk / "_extension_services.json").read_text())
     calls = set()
     sources = (
         (peer, {"host_call": 1}),
-        (root / "vis_extension_access.py", {"exchange": 1}),
+        (peer.with_name("vis_extension_access.py"), {"exchange": 1}),
         (backend / "_extension_services.py", {"_invoke": 0}),
         (backend / "_package_views.py", {"_invoke": 0}),
         (backend / "_extension_waits.py", {"invoke": 0}),
@@ -93,7 +93,7 @@ def staged_services(packages):
     py, py_desc = descriptor(packages, "python")
     bb, bb_desc = descriptor(packages, "babashka")
     return {
-        "python": python_services(py, entry(py, py_desc, "vis_extension_peer.py")),
+        "python": python_services(entry(py, py_desc, "extension/vis_extension_peer.py")),
         "babashka": babashka_services(bb, entry(bb, bb_desc, "extension_worker.clj")),
     }
 

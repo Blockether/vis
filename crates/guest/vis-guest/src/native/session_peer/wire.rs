@@ -123,13 +123,21 @@ pub(crate) fn read(input: &mut impl BufRead, limits: Limits) -> io::Result<(Valu
     }
     // Vec may reserve up to twice its length. JSON's scratch buffer can also
     // reach the encoded line size (e.g. one long escaped string).
-    let mut remaining = limits
+    let remaining = limits
         .inbound_work_bytes
         .saturating_sub(line.capacity() + line.len());
+    decode(&line, limits.depth, remaining)
+}
+
+pub(super) fn decode(
+    bytes: &[u8],
+    depth: usize,
+    mut remaining: usize,
+) -> io::Result<(Value, usize)> {
     let budget = remaining;
-    let mut json = serde_json::Deserializer::from_slice(&line);
+    let mut json = serde_json::Deserializer::from_slice(bytes);
     let frame = Strict {
-        depth: limits.depth,
+        depth,
         remaining: &mut remaining,
     }
     .deserialize(&mut json)?;

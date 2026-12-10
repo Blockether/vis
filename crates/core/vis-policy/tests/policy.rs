@@ -135,7 +135,6 @@ fn project_ceiling_and_worker_manifest_do_not_add_authority() {
     ));
     let host = WorkerPaths {
         run_directory: "/tmp/run".into(),
-        control_socket: "/tmp/sock/ctl".into(),
         boot_read_paths: vec!["/approved/boot".into()],
     };
     let mut requested = host.clone();
@@ -146,11 +145,8 @@ fn project_ceiling_and_worker_manifest_do_not_add_authority() {
             .is_err()
     );
     let profile = Profile::default().for_worker(&host, &host, None).unwrap();
-    assert_eq!(profile.unix_connect, [Path::new("/tmp/sock/ctl")]);
-    assert_eq!(
-        profile.read_only,
-        [Path::new("/approved/boot"), Path::new("/tmp/sock")]
-    );
+    assert!(profile.unix_connect.is_empty());
+    assert_eq!(profile.read_only, [Path::new("/approved/boot")]);
     assert_eq!(profile.read_write, [Path::new("/tmp/run")]);
 }
 
