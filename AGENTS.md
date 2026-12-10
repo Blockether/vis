@@ -18,6 +18,8 @@ Only what the code does not tell you.
   `.agents/skills/vis-docs/SKILL.md` before you change it. `apps/vis-docs/` is the public site.
 
 ## Work
+- Before changing, building or releasing Vis, fetch and sync local main with origin/main.
+  Preserve local work, reconcile diverged commits, and push checked commits before continuing.
 Each line: situation -> what to do. Commands run from the repo root with 2 jobs at most.
 
 - Asked to change files -> commit; done = checks pass and pushed straight to `main`, without asking
