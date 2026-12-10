@@ -433,7 +433,12 @@ mod tests {
                 }
             };
             worker.saved = true;
-            let entry = worker.retire(AttachmentOwner::default()).unwrap();
+            let owner = AttachmentOwner::default();
+            let entry = worker.retire(owner.clone()).unwrap();
+            assert!(entry.owner.same(&owner));
+            // User report: after extension workers restarted, every attach said
+            // "Attachments require an active session block".
+            assert!(!entry.owner.same(&AttachmentOwner::default()));
             let ttl = Duration::from_millis(DEFAULT_TTL_MS as u64);
             let expires = entry.idle_since + ttl;
             assert!(entry.live_at(expires - Duration::from_millis(1), Some(ttl)));

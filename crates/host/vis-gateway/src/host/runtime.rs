@@ -1752,6 +1752,8 @@ impl LazyWorker {
         if let Some(mut entry) = prior
             && let Some(pin) = pin
             && entry.live()
+            // The worker reads attachments through the owner it started with.
+            && entry.owner.same(&self.attachment_owner)
             && let Some(saved) = entry.worker.continuity.as_mut()
         {
             let key = &saved.key;

@@ -45,6 +45,11 @@ impl Active {
             .replace(owner);
         Activation(self)
     }
+    /// Whether both handles mark the same block.
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     pub(crate) fn invocation(&self, session: &str) -> Option<(Run, u64)> {
         let owner = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let owner = owner
