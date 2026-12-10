@@ -572,16 +572,15 @@ export function useProviderAuth(
   const setApiKey = useCallback((value: string) => {
     setApiKeyValue(value);
     if (!value) {
-      fieldValuesRef.current = {};
-      setFieldValues({});
+      const cleared = {};
+      fieldValuesRef.current = cleared;
+      setFieldValues(cleared);
     }
   }, []);
   const setFieldValue = useCallback((id: string, value: string) => {
-    setFieldValues((current) => {
-      const next = { ...current, [id]: value };
-      fieldValuesRef.current = next;
-      return next;
-    });
+    const next = { ...fieldValuesRef.current, [id]: value };
+    fieldValuesRef.current = next;
+    setFieldValues(next);
   }, []);
   const [presets, setPresets] = useState<ProviderPreset[] | null>(null);
   const watchRef = useRef<AuthWatch | null>(null);

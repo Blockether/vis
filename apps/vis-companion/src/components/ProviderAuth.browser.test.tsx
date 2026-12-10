@@ -69,6 +69,23 @@ it('does not request removal of an extension-managed provider', async () => {
   expect(result.current.pending).toBeNull();
 });
 
+it('submits the latest extra key fields before React renders again', async () => {
+  const started: AuthFlow = { ...flow, kind: 'api-key', url: undefined };
+  const client = { ...clientFor(started), submitProviderKey: vi.fn().mockResolvedValue({ status: 'ok' }) };
+  const { result } = renderHook(() => useProviderAuth(client as unknown as GatewayClient));
+  await act(async () => result.current.signIn(provider));
+  act(() => result.current.setApiKey('test-key'));
+  await act(async () => {
+    result.current.setFieldValue('region', 'cn-beijing');
+    result.current.setFieldValue('workspace', 'test-workspace');
+    await result.current.finishApiKey();
+  });
+  expect(client.submitProviderKey).toHaveBeenCalledWith(provider.id, started.flow_id, 'test-key', {
+    region: 'cn-beijing',
+    workspace: 'test-workspace',
+  });
+});
+
 describe('browser-flow lifecycle in the shared Companion UI', () => {
   it('polls a fresh PKCE flow, closes the sign-in form and refreshes the fleet automatically', async () => {
     vi.useFakeTimers();
