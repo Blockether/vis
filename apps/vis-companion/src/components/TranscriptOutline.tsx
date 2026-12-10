@@ -26,6 +26,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -124,6 +125,24 @@ type Scrub = {
   index: number;
 };
 
+/** The reading turn changes more often than the rail's painted line. */
+function readingTurnStore() {
+  let id: string | null = null;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => id,
+    set(next: string | null) {
+      if (id === next) return;
+      id = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+}
+
 export function TranscriptOutline({
   entries,
   total,
@@ -148,7 +167,7 @@ export function TranscriptOutline({
   /** Position only. */
   className?: string;
 }) {
-  const [currentId, setCurrentId] = useState<string | null>(null);
+  const [readingTurn] = useState(readingTurnStore);
   const [preview, setPreview] = useState<Preview | null>(null);
   // A jump PINS its turn. The end of the transcript can stop the scroller before the
   // turn gets to the top, and the outline must still name the turn that the reader
@@ -162,7 +181,7 @@ export function TranscriptOutline({
     let frame: number | null = null;
     const read = () => {
       frame = null;
-      setCurrentId(pinnedRef.current ?? readingTurnId(viewport, column.current));
+      readingTurn.set(pinnedRef.current ?? readingTurnId(viewport, column.current));
     };
     const schedule = () => {
       if (frame === null) frame = window.requestAnimationFrame(read);
@@ -178,17 +197,10 @@ export function TranscriptOutline({
       for (const type of READER_INPUT) viewport.removeEventListener(type, release);
       if (frame !== null) window.cancelAnimationFrame(frame);
     };
-  }, [scroller, column, entries.length, newestId]);
+  }, [scroller, column, entries.length, newestId, readingTurn]);
 
   // The held turns are the newest end of the session, after `offset` older turns.
   const offset = Math.max(0, total - entries.length);
-  const heldIndex = currentId === null ? -1 : entries.findIndex((entry) => entry.id === currentId);
-  // A scrub marks the line of the turn that it names, also a turn that is not held.
-  const rail = railLines(
-    total,
-    preview?.scrub ? preview.index : heldIndex < 0 ? -1 : offset + heldIndex,
-  );
-
   const railRef = useRef<HTMLButtonElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const readRef = useRef<AbortController | null>(null);
@@ -202,6 +214,19 @@ export function TranscriptOutline({
   const [listing, setListing] = useState<Listing>('reading');
   const [resizes, setResizes] = useState(0);
   const isOpen = place !== null;
+  const lineFor = (id: string | null) => {
+    const index = id === null ? -1 : entries.findIndex((entry) => entry.id === id);
+    return railLines(total, index < 0 ? -1 : offset + index).active;
+  };
+  // Subscribe to exactly what this view paints: the card needs the exact row,
+  // the closed rail only its line, and a scrub preview already owns the line.
+  const reading = useSyncExternalStore(readingTurn.subscribe, () => {
+    const id = readingTurn.get();
+    return isOpen ? id : preview?.scrub ? -1 : lineFor(id);
+  });
+  const currentId = typeof reading === 'string' ? reading : null;
+  const rail = railLines(total, preview?.scrub ? preview.index : -1);
+  const activeLine = preview?.scrub ? rail.active : typeof reading === 'number' ? reading : lineFor(currentId);
   const previewRef = useRef<HTMLDivElement>(null);
   const [previewHeight, setPreviewHeight] = useState(0);
   const answerRef = useRef<HTMLDivElement>(null);
@@ -224,8 +249,10 @@ export function TranscriptOutline({
   }, []);
 
   const reveal = useCallback(() => {
-    shownRef.current = true;
-    setShown(true);
+    if (!shownRef.current) {
+      shownRef.current = true;
+      setShown(true);
+    }
     if (hideRef.current !== null) window.clearTimeout(hideRef.current);
     hideRef.current = window.setTimeout(() => {
       hideRef.current = null;
@@ -324,7 +351,7 @@ export function TranscriptOutline({
     returnFocus();
     close();
     pinnedRef.current = id;
-    setCurrentId(id);
+    readingTurn.set(id);
     onJump(id, index);
   };
 
@@ -431,7 +458,7 @@ export function TranscriptOutline({
     scrubRef.current = {
       pointerId: event.pointerId,
       startY: event.clientY,
-      startId: currentId,
+      startId: readingTurn.get(),
       active: false,
       step: 0,
       id: null,
@@ -472,7 +499,7 @@ export function TranscriptOutline({
     scrub.index = first + at;
     if (!entries.some((held) => held.id === entry.id)) return;
     pinnedRef.current = entry.id;
-    setCurrentId(entry.id);
+    readingTurn.set(entry.id);
     onJump(entry.id, first + at);
   };
 
@@ -609,9 +636,9 @@ export function TranscriptOutline({
           <span
             key={line}
             aria-hidden
-            data-active={line === rail.active ? '' : undefined}
+            data-active={line === activeLine ? '' : undefined}
             className={`block h-0.5 bg-current transition-[color,width] duration-150 motion-reduce:transition-none ${
-              line === rail.active ? 'w-5 text-dialog-foreground' : 'w-4 text-dialog-hint/50'
+              line === activeLine ? 'w-5 text-dialog-foreground' : 'w-4 text-dialog-hint/50'
             }`}
           />
         ))}

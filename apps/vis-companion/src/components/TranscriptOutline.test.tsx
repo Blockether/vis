@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { useRef } from 'react';
+import { Profiler, useRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NARROW_SCREEN, RAIL_SHOW_MS, type OutlineEntry } from '../lib/transcript-outline';
 import { TranscriptOutline } from './TranscriptOutline';
@@ -13,19 +13,19 @@ const ENTRIES: OutlineEntry[] = [
   { id: 't2', label: 'Is it fixed now?', answer: 'Yes.', status: 'done', isCouncil: false },
 ];
 
-function Outline() {
+function Outline({ entries = ENTRIES }: { entries?: OutlineEntry[] }) {
   const scroller = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
   return (
     <div ref={scroller}>
       <div ref={column}>
-        {ENTRIES.map((entry) => (
+        {entries.map((entry) => (
           <div key={entry.id} data-turn-id={entry.id}>
             {entry.label}
           </div>
         ))}
       </div>
-      <TranscriptOutline entries={ENTRIES} total={ENTRIES.length} scroller={scroller} column={column} onJump={() => {}} />
+      <TranscriptOutline entries={entries} total={entries.length} scroller={scroller} column={column} onJump={() => {}} />
     </div>
   );
 }
@@ -93,4 +93,47 @@ describe('TranscriptOutline rail on a narrow screen', () => {
     expect(screen.getByRole('dialog', { name: 'Jump to a message' })).toBeInTheDocument();
   });
 
+});
+
+
+describe('TranscriptOutline rail with grouped turns', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('updates the exact reading turn without repainting the same closed rail line', () => {
+    vi.useFakeTimers();
+    const entries = Array.from({ length: 24 }, (_, i) => ({
+      ...ENTRIES[0], id: `row-${i}`, label: `Turn ${i + 1}`,
+    }));
+    const onRender = vi.fn();
+    const { container } = render(<Profiler id="outline" onRender={onRender}><Outline entries={entries} /></Profiler>);
+    const scroller = container.firstElementChild as HTMLElement;
+    Object.defineProperty(scroller, 'scrollHeight', { value: 2400 });
+    Object.defineProperty(scroller, 'clientHeight', { value: 300 });
+    for (const [i, row] of [...scroller.querySelectorAll('[data-turn-id]')].entries()) {
+      vi.spyOn(row, 'getBoundingClientRect').mockImplementation(
+        () => ({ bottom: (i + 1) * 100 - scroller.scrollTop }) as DOMRect,
+      );
+    }
+    const rail = screen.getByRole('button', { name: 'Jump to a message' });
+    act(() => vi.advanceTimersByTime(20));
+    expect(rail.children[0]).toHaveAttribute('data-active');
+    onRender.mockClear();
+
+    scroller.scrollTop = 100;
+    fireEvent.scroll(scroller);
+    act(() => vi.advanceTimersByTime(20));
+    expect(rail.children[0]).toHaveAttribute('data-active');
+    expect(onRender).not.toHaveBeenCalled();
+
+    fireEvent.click(rail);
+    expect(screen.getByRole('button', { name: 'Turn 2' })).toHaveAttribute('aria-current', 'true');
+    scroller.scrollTop = 200;
+    fireEvent.scroll(scroller);
+    act(() => vi.advanceTimersByTime(20));
+    expect(screen.getByRole('button', { name: 'Turn 3' })).toHaveAttribute('aria-current', 'true');
+    expect(rail.children[1]).toHaveAttribute('data-active');
+  });
 });
