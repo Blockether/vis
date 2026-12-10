@@ -239,7 +239,7 @@ For an app that stays open after the block, use `from blockether.vis import ui` 
 
 ## Runtime locations
 
-The runtime package holds the session worker and Python sources. The interpreter is installed
+The runtime package holds the session peer and Python sources. The interpreter is installed
 separately. Set its path under [Python interpreter](configuration.md#python-interpreter).
 
 ## TLS compatibility

@@ -754,7 +754,7 @@ interpreter they use system `python3` (3.12 or later).
 
 `runtime_settings.python.environment: shared` was removed. Remove it from your config and
 install dependencies in the project `.venv` instead. For example, run `uv sync` in a uv project.
-The `vis-agent python` command was removed. Run `python` from your environment or use `uv run`.
+Run `python` from your environment or use `uv run`.
 
 `py.repl_start` installs project dependencies before opening. Set
 `runtime_settings.python.dependency_sync` to `never` to keep a prepared environment.

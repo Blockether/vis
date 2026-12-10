@@ -7,7 +7,7 @@ A provider extension adds an LLM service with its own sign-in or model list. Reg
 ## Declare and load a provider
 
 1. Save `.vis/extensions/example_provider.py` in your project. Use a service you may access and
-   substitute its endpoint and model. The example needs only bundled Python packages.
+   substitute its endpoint and model. The example needs no extra Python packages.
 
 ```python
 import os

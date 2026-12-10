@@ -12,7 +12,9 @@ use std::{
 use vis_guest::native::{
     CommandKind, CommandPaths,
     session_peer::{
-        supervise::{Call, CallHandler, CallReply, InterruptReason, Launch, Offer, Session},
+        supervise::{
+            Call, CallHandler, CallReply, InterruptReason, Launch, Offer, Session, SessionError,
+        },
         wire::{Codec, Limits},
     },
 };
@@ -189,4 +191,44 @@ fn real_session_peer_parks_interrupts_and_round_trips_state() {
     let output: String = report.output.into_iter().map(|event| event.text).collect();
     assert_eq!(output.trim(), "42");
     fresh.shutdown(deadline()).unwrap();
+}
+
+/// A timed-out block may keep its names only after it has stopped.
+#[test]
+#[ignore = "needs a staged interpreter package and pinned jail"]
+fn released_session_block_past_its_deadline() {
+    let (peer, _, _scratch) = launch(Arc::new(Calls::default()), 103);
+    let late = peer
+        .eval(
+            "kept = 41\nprint('started')\nwhile True:\n    pass",
+            None,
+            Duration::from_secs(1),
+        )
+        .unwrap();
+    assert!(
+        late.reusable && late.cancelled == Some(InterruptReason::Deadline),
+        "{late:?}"
+    );
+    assert!(
+        late.output
+            .iter()
+            .any(|event| event.text.contains("started"))
+    );
+    let next = peer.eval("print(kept + 1)", None, FOREGROUND).unwrap();
+    assert!(next.reusable && next.cancelled.is_none(), "{next:?}");
+    let output: String = next.output.into_iter().map(|event| event.text).collect();
+    assert_eq!(output.trim(), "42");
+
+    let stuck = peer
+        .eval("import time\ntime.sleep(30)", None, Duration::from_secs(1))
+        .unwrap();
+    assert_eq!(stuck.cancelled, Some(InterruptReason::Deadline));
+    assert!(
+        !stuck.reusable && matches!(stuck.result, Err(SessionError::Lost(_))),
+        "{stuck:?}"
+    );
+    assert!(matches!(
+        peer.eval("pass", None, FOREGROUND),
+        Err(SessionError::Lost(_))
+    ));
 }

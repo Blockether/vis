@@ -53,11 +53,7 @@ fn contract_fixture_shapes_agree_with_native_admission() {
                 } else {
                     "success_reply"
                 });
-            if name == "v1 output frame" {
-                assert!(validate("output", frame).is_err());
-            } else {
-                assert_eq!(validate(definition, frame).is_ok(), valid, "{name}");
-            }
+            assert_eq!(validate(definition, frame).is_ok(), valid, "{name}");
         }
     }
 }

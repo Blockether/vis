@@ -12,10 +12,10 @@ Paths below start in the dated folder. Parts in angle brackets vary by run.
 | --- | --- | --- |
 | Output of a managed gateway start, startup failures included | `gateway-boot-<database-hash>-<time>-<PID>.log` | Text |
 | Model call retries and fallbacks of a session, with the provider error | `routing/<session>.jsonl` | JSON Lines |
-| Startup output and errors of a session worker | `runtime-<id>/worker.log` | Text |
-| Standard output of a session worker | `runtime-<id>/worker-stdout.log` | Text |
-| Hang evidence of a session worker | `runtime-<id>/hang.json` | JSON |
-| Stack sample of a session worker, when the worker sends one | `runtime-<id>/runtime-stacks.txt` | Text |
+| Startup output and errors of a legacy runtime worker | `runtime-<id>/worker.log` | Text |
+| Standard output of a legacy runtime worker | `runtime-<id>/worker-stdout.log` | Text |
+| Hang evidence of a legacy runtime worker | `runtime-<id>/hang.json` | JSON |
+| Stack sample of a legacy runtime worker, when available | `runtime-<id>/runtime-stacks.txt` | Text |
 
 | Other logs | Where to look |
 | --- | --- |
@@ -36,7 +36,9 @@ failed steps. `read_session(view="logs")` lists and pages through Bash, runtime,
 
 ## Hang reports
 
-Vis creates `runtime-<id>/` at worker startup.
+For a legacy runtime worker, Vis creates `runtime-<id>/` at startup. A session peer instead
+streams its block output to the gateway. If a timed-out peer unwinds safely, it can keep live
+state, including changes made before the interrupt.
 
 ### When a sandbox worker stops answering
 

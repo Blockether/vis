@@ -25,7 +25,7 @@ flowchart LR
 | `vis-core` | Gateway behavior from request to response or event stream. |
 | `vis-providers` | Model wire styles, OAuth, routing and error classes through `Http`. |
 | `vis-store`, `vis-store-sqlite` | The sole durable state port, `Store`, and its native SQLite backend. |
-| `vis-guest` | Worker frames. With `native`: installed descriptors and `vis-runtime/1` workers. |
+| `vis-guest` | Runtime frames. With `native`: installed descriptors, session peers and extension workers. |
 | `vis-inference`, `vis-inference-ffi` | Local speech and decisions in `vis`. |
 | `vis-gateway` | Native sockets, timers, files and CLI. Builds `vis`. |
 

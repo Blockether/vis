@@ -10,8 +10,8 @@ The gateway uses installed runtime packages. A missing package fails without an 
 | Child and PTY | Pinned copy-in LPAC provider with Windows Job Objects and pipe or ConPTY I/O. Used by the runtime CLI. Native Windows proof is pending. | Confined pipe launch. No PTY adapter here. Stop the whole jail tree; worker-only stop is unsupported. | Confined pipe and PTY launch with a Seatbelt owner mark for descendant stop. |
 | Network | Copy-in launches deny direct and proxy network access. | Off uses a new network namespace; open uses host networking; proxy and the first inbound port use the native bridge. | Seatbelt network rules. |
 | Private files and discovery | Inherited filesystem ACL when there is no POSIX mode, as a fallback. No owner-only DACL adapter. Registry observes live PIDs with Win32 and uses a file lock. | Owner-only Unix mode on new secret files, POSIX record lock and live PID check. | Same Unix mode, lock and PID check. |
-| Paths | Registry uses native Windows paths. Unix file tools and Unix control socket driver are not available. | Unix paths and local Unix control socket. | Unix paths and local Unix control socket. |
-| `vis-runtime/1` package | Select `windows-x64` overrides. Descriptor and command resolution work without starting a worker. | Select `linux-arm64` overrides. | Select `darwin-arm64` overrides. |
+| Paths | Registry uses native Windows paths. Unix file tools are not available. The session peer uses local Winsock. | Unix paths and local Unix control socket. | Unix paths and local Unix control socket. |
+| Session package | Select `windows-x64` overrides. [Built-in runtime support](../resources/vis-docs/gateway-service.md#runtime-interpreters). | Select `linux-arm64` overrides. | Select `darwin-arm64` overrides. |
 
 ## Windows journal
 
@@ -32,7 +32,7 @@ Ubuntu 23.10+ can block worker startup with `kernel.apparmor_restrict_unprivileg
 | `vis-agent apparmor` | Uses sudo to write and load `/etc/apparmor.d/vis-agent` for installed engines, which load the jail library. `vis-agent install` offers it in a terminal (`--apparmor`, `--no-apparmor`). |
 | Change the sysctl | Disables the AppArmor namespace restriction for all programs. The `linux-jail` job does this when the setting exists on Ubuntu 24.04 x64 and arm64 and checks unprivileged namespace creation and confined launch. |
 
-The jail test runs the pinned worker, checks denied writes and exercises open, off and proxy networking. With `VIS_REQUIRE_LINUX_JAIL`, missing assets or unavailable user namespaces fail. Without it they print `SKIP real jail test`. Invalid artifacts and other probe failures always fail.
+The jail test runs the pinned runtime, checks denied writes and exercises open, off and proxy networking. With `VIS_REQUIRE_LINUX_JAIL`, missing assets or unavailable user namespaces fail. Without it they print `SKIP real jail test`. Invalid artifacts and other probe failures always fail.
 
 Use a supported Linux host with `curl`, `tar`, `sha256sum` and the pinned Rust toolchain:
 
@@ -60,7 +60,7 @@ The resolver checks `<vis-home>/runtimes/<id>/<version>/vis-runtime.json` agains
 
 | Interface | Caller and runtime |
 | --- | --- |
-| `Package::command` | Builds argv only. Apply approved file, network and environment policy, choose a confined launcher, keep the revision immutable and negotiate `vis-runtime/1`. |
+| `Package::command` | Builds argv only. Apply approved file, network and environment policy, choose a confined launcher, keep the pin immutable and confirm the reviewed session wire before eval. |
 | `Package::package_command` | Selects `inspect`, `files` or `prepare` without a shell. |
 | `Package::environment` | Accepts approved values. Grant returned paths read-only before launch. |
 | `Launcher::run_package_tool` | Applies grants and exchanges one JSON request and reply in jail. The host checks snapshots, artifacts and approval. Both roles use the same descriptor. |

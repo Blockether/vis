@@ -6,7 +6,7 @@ Companion, and script clients. For local terminal use, `vis-agent tui` starts it
 
 ## Install the runtime
 
-Install Vis on the gateway machine. The Python SDK can install a private copy for its client.
+Install Vis on the gateway machine. The SDK can install a private copy for its client.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh
@@ -251,8 +251,18 @@ extension workers), `extension_workers` (each extension in a shared process coun
 | Authentication fails | Check the client has this gateway's token. Keep the token out of output. |
 | Client reports an incompatible protocol, or an HTTP client receives `HTTP 426` | Update the SDK and gateway to compatible versions. |
 | Requests work but progress stalls | Proxy SSE buffering, idle timeouts, and client transport timeout |
-| Python tools fail after a manual install | Launcher, bundled Python runtime, file permissions, and service environment |
+| Runtime tools fail after a manual install | Check file permissions, the service environment, and [runtime interpreters](#runtime-interpreters). |
 | A session cannot find the project | Check that the path exists on the gateway machine and the service account can access it. |
+
+### Runtime interpreters
+
+Install interpreters on the gateway machine. The runtime packages do not include them. Make sure
+that the service account can find and run the interpreter.
+
+| Runtime | Interpreter | Session support |
+| --- | --- | --- |
+| Python | System interpreter, 3.12 or later | macOS, Linux, and Windows |
+| Babashka | `bb` 1.12.214 or later | macOS and Linux; extensions only on Windows |
 
 ### Tokens and HTTP 401
 

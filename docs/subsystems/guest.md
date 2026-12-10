@@ -71,7 +71,7 @@ Windows x64 and arm64 use [vis-jail v0.2.2][windows-jail] on Windows 11 or Serve
 
 `WindowsJail::load` verifies `visjail.dll` and `visjail-ui.exe` against pinned hashes and sidecars. It loads a private copy with restricted DLL lookup and requires ABI 1, copy-in fields and `host_grant`. `WindowsJail<Preparing>` accepts `stage` and grants. `seal` returns `WindowsJail<Sealed>` for `spawn`, which returns `WorkerProcess` with Windows streams. The loader refuses Wine before any LPAC call. A failed jail blocks launch.
 
-`vis-tools` with `native` uses a fresh context for each session worker, model shell, package tool, loose extension worker and hardened MCP stdio server. Direct network profiles fail. Proxy profiles run offline without TCP fallback.
+`vis-tools` with `native` uses a fresh context for each session peer, model shell, package tool, loose extension worker and hardened MCP stdio server. Direct network profiles fail. Proxy profiles run offline without TCP fallback.
 
 Before seal, call `WindowsJail::grant_project_root` per approved absolute root. It grants a writable ACL and low-integrity label. Overlaps, drive roots and the Windows directory fail and prevent seal. Grant individual project roots and close the jail to revoke them. Unix held-inode rules use a different API.
 

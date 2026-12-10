@@ -1,8 +1,9 @@
 # Write a runtime
 
-A Vis runtime runs session code or extension tools in a separate process. The gateway starts the
-worker from `vis-runtime.json`. Use any language that speaks `vis-runtime/1` over the control
-socket.
+A session runtime is a small language peer in a confined process. It runs code, holds live
+language state, renders values, binds tool names, and handles local interrupts. The gateway
+starts and supervises the peer from `vis-runtime.json`. It owns tasks, shell, park credit,
+and durable checkpoints. A package can also provide extension tools.
 
 ## Install a runtime package
 
@@ -40,10 +41,10 @@ bundle-owned versions and versions retained by saved sessions. It does not choos
 
 ## Test a runtime you are writing
 
-Install only worker code you trust. Use a working [process jail](jail.md) on macOS or Linux. Build
+Install only runtime code you trust. Use a working [process jail](jail.md). Build
 for the gateway's OS and CPU.
 
-1. Copy the descriptor and worker to `<vis-home>/runtimes/<id>/<version>/`. `VIS_HOME` defaults to
+1. Copy the descriptor and peer to `<vis-home>/runtimes/<id>/<version>/`. `VIS_HOME` defaults to
    `~/.vis`.
 2. Restart the gateway. Authenticate to `GET /v1/runtimes` and check its `id` and `tool_name`
    against your descriptor's `id` and `session.tool.name`.
@@ -51,7 +52,7 @@ for the gateway's OS and CPU.
    default, set `runtime: <id>` in [`vis.yml`](configuration.md#choose-the-session-runtime) and omit
    `runtime_id`. Existing sessions keep their runtime.
 4. Send `{"code":"Hello, Vis!"}` to `POST /v1/sessions/{sid}/run` with the new session ID. Check the
-   worker's `result`.
+   peer's `result`.
 
 [HTTP credentials and request fields](sessions-api.md)
 
@@ -62,10 +63,12 @@ Match directory names to the descriptor. At startup, Vis finds the newest versio
 ```text
 my-runtime/1.0.0/
   vis-runtime.json
-  my-worker
+  my-peer
 ```
 
-Commands start regular package files. Vis rejects symlinks in their paths and skips `PATH` lookup.
+Commands start regular package files or a declared system interpreter. Vis rejects symlinks in
+package paths. It resolves a declared interpreter before launch; the jailed command does not
+look it up on `PATH`.
 
 ## Descriptor fields
 
@@ -73,18 +76,19 @@ Commands start regular package files. Vis rejects symlinks in their paths and sk
 
 | Field | Value |
 | --- | --- |
-| `descriptor_version` | `1` |
+| `descriptor_version` | `3` for a native session peer |
 | `id` | A lowercase letter, then up to 39 lowercase letters, digits, or hyphens |
 | `version` | Release number, such as `1.0.0` |
 | `display_name` | Runtime name in Vis |
-| `language` | Worker's language label |
-| `protocol_version` | `1` for `vis-runtime/1` |
+| `language` | Peer language label |
+| `protocols` | Set `session` to `2`. If the package also has the `extension` role, set `extension` to `1`. |
+| `interpreter` | Optional system interpreter: `token` and `min_version`. Use the matching interpreter variable as a whole argument. See the descriptor schema for allowed tokens. |
 | `roles` | `session` for session code, `extension` for tools and callbacks |
 | `commands` | Argument arrays. The `session` role needs `session`. The `extension` role needs `package` and `extension`. |
 | `platforms` | Optional [platform settings](#platform-settings) |
 | `sandbox` | Optional [access requests](#sandbox-requests) |
 | `session.tool` | Model tool `name`, `source_parameter`, and inline `description` |
-| `session.state` | For unsaved state, give a reason in `ephemeral`. For saved state, set `format_id` and `format_version`. |
+| `session.state` | The peer needs a state codec. Set `format_id` and `format_version`; the peer confirms them at startup. |
 | `session.prompts` | Inline `core` and `capabilities` in the session prompt. Vis adds common rules, so list runtime rules only. |
 
 Write the description and prompts in `vis-runtime.json`. Each needs at least one non-whitespace
@@ -95,7 +99,7 @@ The gateway starts commands without a shell and expands these paths.
 | Variable | Path |
 | --- | --- |
 | `${runtime_dir}` | Runtime package |
-| `${control_socket}` | Worker control socket |
+| `${control_socket}` | Private control endpoint |
 | `${scratch_dir}`, `${package_dir}` | Scratch or package directory, if supplied by the launch operation |
 
 ### Platform settings
@@ -105,65 +109,72 @@ Keys in `platforms` are `darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`
 `commands` or disable it in `unavailable`. Disable `session`, `extension`, or `tool`
 (`commands.package`).
 
-Set `platforms.windows-x64.unavailable` to `["session"]` for a Unix-socket worker. Session requests
-there return `409 runtime-unsupported-platform` before launch. The setting leaves other operations
-available.
+See [built-in runtime support](gateway-service.md#runtime-interpreters) for interpreter
+requirements and supported roles on Windows.
+To disable sessions for a target, put `"session"` in its `unavailable` list. Session requests return
+`409 runtime-unsupported-platform` before launch. Other operations stay available.
 
 ## Session frames
 
-The gateway opens a Unix socket and passes its path to the worker. Connect as a client and send one
-UTF-8 JSON object per line on the socket. Use a separate `id` sequence on each side.
+The gateway opens a private control channel per peer process. Connect to the endpoint it passes
+in `${control_socket}` and send one strict UTF-8 JSON object per line, with no duplicate keys.
+Standard input, output, and error are not the control channel. Each side assigns its own increasing
+positive, JavaScript-safe request `id`. A reply echoes the request `id` and carries either `value`
+or `error` (`code`, `message`, optional `data`). Events have `event` instead of `id`.
 
-| Frame | Fields |
-| --- | --- |
-| Request | `id`, `op` |
-| Reply | Matching `id` and either `value` or `error` |
+See the [session frame schema](https://github.com/Blockether/vis/blob/main/contract/schema/runtime-session.json)
+and [examples](https://github.com/Blockether/vis/blob/main/contract/fixtures/runtime-session/valid.json).
+The gateway sends `hello` first. Confirm the session role, protocol, and descriptor codec. Select
+limits at or below the offered values and only features the gateway offered. Do not run user code yet.
 
-[Protocol schema](https://github.com/Blockether/vis/blob/main/contract/schema/runtime-protocol.json). The examples use short block IDs in place of UUIDs and show only the `echo_text` binding.
+### Configure and run a block
 
-### Start the worker and bind tools
+After `hello`, the gateway sends `configure`, followed here by `eval`. The peer acknowledges the
+configuration, calls the tool, reports output, and sends a final eval reply. The gateway sends
+lines 1, 3, and 5; the peer sends the rest.
 
-```json
-{"id":1,"op":"hello","protocol_version":1,"role":"session","limits":{"frame_bytes":20971520}}
-{"id":1,"value":{"protocol_version":1,"capabilities":[]}}
-{"id":2,"op":"bind_tools","add":[{"tool":"echo_text","contract":{},"summary":""}],"remove":[]}
-{"id":2,"value":null}
+```jsonl
+{"id":2,"op":"configure","revision":1,"context":{},"tools":[{"id":"echo_text","path":["echo_text"],"params":[{"name":"text","kind":"positional_or_keyword","required":true}]}]}
+{"id":2,"value":{}}
+{"id":3,"op":"eval","revision":1,"source":{"text":"print(await echo_text('Hello, Vis!'))"}}
+{"id":1,"op":"invoke","eval":3,"revision":1,"tool":"echo_text","args":{"text":"Hello, Vis!"}}
+{"id":1,"value":"Hello, Vis!"}
+{"event":"output","eval":3,"seq":1,"stream":"stdout","text":"Hello, Vis!\n"}
+{"id":3,"value":{"status":"ok","reusable":true,"last_seq":1,"truncated":false}}
 ```
 
-The gateway sends `hello` first. Reply with the protocol version and supported optional operations.
-`bind_tools` adds or removes names for `host_call`. Read session values from `bind_data.slots` if
-needed.
+- Replace bindings and context atomically while idle. Use the same `revision` in `eval` and
+  its tool calls. The gateway checks tool names, arguments, results, and access.
+- The `eval` field in an `invoke` or `output` frame is the active eval request ID. Number
+  output from 1 across both streams. The final eval reply marks the last output and any truncation.
+  Do not repeat stdout in that reply.
+- Keep reading control frames while code runs or a tool call waits. The gateway gives deadline
+  credit only during an eligible external wait, such as user input. Park does not suspend code
+  and needs no peer operation.
 
-### Run a block and call a tool
+### Interrupt and shut down
 
-```json
-{"id":4,"op":"eval","block":"block-1","source":"tool echo_text Hello, Vis!","limits":{"timeout_ms":300000}}
-{"event":"output","block":"block-1","stream":"stdout","data":"Hello, Vis!"}
-{"id":1,"op":"host_call","call":"block-1","service":"echo_text","payload":"Hello, Vis!"}
-{"id":1,"value":"Host: Hello, Vis!"}
-{"id":4,"value":{"stdout":"Hello, Vis!","value":"Host: Hello, Vis!","settled":true}}
-```
+`interrupt` targets an eval by request ID. Reply `accepted` or `already_done`. That reply is
+not proof that the eval has stopped. Send the final eval reply after local work has unwound
+and no more output or calls can escape. Set `reusable: true` only if the peer is safe to reuse.
+The gateway can terminate the process tree if the peer cannot stop in time. `shutdown` closes
+an idle peer.
 
-`eval` supplies code and a timeout. Match `output.block` and `host_call.call` to the active block
-ID. The host checks that ID and the tool binding. Always return final `stdout`. A finished block
-sets `settled` to `true`.
+### Capture and restore state
 
-### Stop or cancel the worker
+The gateway asks for `capture` while idle and sends `restore` to a fresh configured peer before
+its first eval. The peer encodes or decodes language values; the gateway owns storage and
+publication. Declare values you cannot encode in the capture reply's `omissions`.
 
-```json
-{"id":5,"op":"stop"}
-{"id":2,"op":"eval","block":"block-2","source":"wait","limits":{"timeout_ms":300000}}
-{"event":"output","block":"block-2","stream":"stdout","data":"wait"}
-{"id":3,"op":"cancel","call":"block-2"}
-```
-
-Handle `stop` and `cancel` without blocking. The gateway sends `stop` to close the worker.
-`cancel.call` identifies the active block. Send the `eval` reply when it finishes, even after
-replying to `cancel`. The gateway waits up to 250 ms for that reply before terminating the worker.
+Use the separate private bulk stream, not base64 or a file path in a control frame. For capture,
+the gateway sends a one-use `sink` with a token and byte limit. For restore it sends `source`
+with a token, byte count and SHA-256, plus the codec in a separate field. The gateway accepts
+a capture only after the stream ends and the capture reply succeeds. Finish decoding verified
+input before acknowledging a restore. The same bulk lane carries larger eval source.
 
 ## Sandbox requests
 
-The descriptor requests access. The session jail gives the worker a read-only package and writable
+The descriptor requests access. The session jail gives the peer a read-only package and writable
 scratch directory.
 
 | Field | Request |
@@ -177,9 +188,7 @@ Keep secrets out of the descriptor.
 
 ## Current limits
 
-- For saved state, implement `capture` and `restore`. Send base64 strings. Vis stores the raw bytes.
-- Session workers need Unix sockets and a supported jail. Windows is unsupported.
-- The extension installer rejects new runtime IDs for the `extension` role.
+The extension installer rejects new runtime IDs for the `extension` role.
 
 ## Find runtime manuals
 
