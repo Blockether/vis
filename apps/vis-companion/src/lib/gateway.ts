@@ -780,13 +780,12 @@ export const TURN_STREAM_EVENT_TYPES: ReadonlySet<string> = new Set(
  * what a stall watchdog has to count.
  */
 async function readSseFrames(
-  body: ReadableStream<Uint8Array>,
+  reader: ReadableStreamDefaultReader<Uint8Array>,
   onData: (json: string, event: string | null) => void | Promise<void>,
   onChunk?: () => void,
   signal?: AbortSignal,
   onHeartbeat?: () => void,
 ): Promise<void> {
-  const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
   // A CR at the end of a read can start a CRLF that the next read ends.
@@ -3014,7 +3013,7 @@ export class GatewayClient {
       }
       await raceAbort(
         readSseFrames(
-          response.body,
+          response.body.getReader(),
           async (json, event) => {
             // This stream carries frames of one name and nothing else. Any other
             // name is not this job's progress and must never be reported as it.
@@ -7196,6 +7195,7 @@ export class GatewayClient {
         let stallExpired = false;
         let closed = false;
         let retryAfterMs = 0;
+        let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
         let stallTimer: ReturnType<typeof setTimeout> | null = null;
         const armStall = (ms: number) => {
           if (stallTimer) clearTimeout(stallTimer);
@@ -7225,16 +7225,19 @@ export class GatewayClient {
 
           activity.opened();
           let ready = false;
+          reader = response.body.getReader();
 
           await raceAbort(
             readSseFrames(
-              response.body,
+              reader,
               (json, frameName) => {
                 if (frameName === VOICE_JOB_EVENT || attemptSignal.aborted) return;
                 let event: SseEvent;
                 try {
                   event = JSON.parse(json) as SseEvent;
                 } catch {
+                  // The frame can contain private transcript text.
+                  console.warn('Gateway attach stream sent an invalid JSON frame');
                   return;
                 }
                 if (!ready) {
@@ -7279,12 +7282,24 @@ export class GatewayClient {
           });
           if (stallTimer) clearTimeout(stallTimer);
           attempt.abort();
+          // WebKit can leave cancel pending after a handoff. Release without waiting.
+          void reader?.cancel?.().catch((error: unknown) =>
+            console.warn('Gateway attach reader cancellation failed', error),
+          );
+          try {
+            reader?.releaseLock?.();
+          } catch (error) {
+            // Older WebKit refuses to release a reader while a read is pending.
+            console.warn('Gateway attach reader release failed', error);
+          }
         }
         reason = activity.retryReason(status, stallExpired, closed);
         if (retryAfterMs > 0) await abortableDelay(retryAfterMs, signal);
       }
+    })().finally(() => {
+      controller.abort();
       opts.onClosed?.();
-    })();
+    }).catch((error: unknown) => console.warn('Gateway attach stream stopped unexpectedly', error));
 
     return () => controller.abort();
   }
