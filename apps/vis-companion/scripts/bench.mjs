@@ -1,11 +1,14 @@
 // Run from apps/vis-companion after npm ci, playwright install chromium and npm run build:web.
 // Compare builds on the same host, without other benchmarks or builds running.
+// Capture idle and history heap snapshots with --heap-snapshot <path prefix> --runs 1.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { createWriteStream } from 'node:fs';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { arch, cpus, platform, release } from 'node:os';
 import { extname, join, relative, resolve } from 'node:path';
+import { finished } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
@@ -283,6 +286,27 @@ async function heap(cdp, page) {
   };
 }
 
+// Snapshots include content from the page. Store them locally, not in git.
+async function snapshotHeap(cdp, path) {
+  const file = createWriteStream(path, { mode: 0o600, flags: 'wx' });
+  await once(file, 'open');
+  const onChunk = ({ chunk }) => file.write(chunk);
+  cdp.on('HeapProfiler.addHeapSnapshotChunk', onChunk);
+  const capture = async () => {
+    try {
+      await cdp.send('HeapProfiler.takeHeapSnapshot', { exposeInternals: true });
+      file.end();
+    } catch (error) {
+      file.destroy();
+      throw error;
+    } finally {
+      cdp.off('HeapProfiler.addHeapSnapshotChunk', onChunk);
+    }
+  };
+  await Promise.all([finished(file), capture()]);
+  console.error(`Wrote ${path}`);
+}
+
 async function returnToTail(transcript) {
   await transcript.evaluate((element) => { element.scrollTop = element.scrollHeight; });
   await transcript.page().waitForFunction(() => {
@@ -300,7 +324,7 @@ function workMetrics(before, after) {
   };
 }
 
-async function measure(browser, gateway, origin, files, { startupOnly, historyIdleMs }) {
+async function measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, snapshotPrefix }) {
   const context = await browser.newContext({ viewport: VIEWPORT, serviceWorkers: 'block' });
   const errors = [];
   try {
@@ -410,6 +434,7 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
       return { ...timing, initial_js };
     }
     const idle_heap = await heap(cdp, page);
+    if (snapshotPrefix) await snapshotHeap(cdp, `${snapshotPrefix}-idle.heapsnapshot`);
 
     if (process.env.BENCH_DEBUG) console.error('Opening session');
     await page.getByText(TITLE, { exact: true }).click();
@@ -442,6 +467,13 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
     // Let history layout and paint settle outside the timed interval.
     await sleep(1_000);
     const history_heap = await heap(cdp, page);
+    // Snapshot pauses can run into the session's stream deadline. Stop before replay.
+    if (snapshotPrefix) {
+      await snapshotHeap(cdp, `${snapshotPrefix}-history.heapsnapshot`);
+      assert.deepEqual(errors, [], 'Uncaught browser errors');
+      assert.deepEqual([...gateway.unknown], [], 'Unmocked gateway routes');
+      return { idle_heap, history_heap, history_rows };
+    }
 
     let historyIdle = {};
     if (historyIdleMs > 0) {
@@ -570,6 +602,7 @@ function summarize(samples) {
 async function main() {
   const { values } = parseArgs({ options: {
     dir: { type: 'string', default: 'dist-web' }, runs: { type: 'string', default: '5' },
+    'heap-snapshot': { type: 'string' },
     'startup-only': { type: 'boolean', default: false },
     'history-idle-ms': { type: 'string', default: '0' },
     out: { type: 'string', default: 'bench.json' }, profile: { type: 'string', default: '' }, trace: { type: 'string', default: '' },
@@ -579,9 +612,12 @@ async function main() {
   const runs = Number(values.runs);
   assert(Number.isSafeInteger(runs) && runs >= 1, '--runs must be a positive integer');
   const startupOnly = values['startup-only'];
+  const snapshotPrefix = values['heap-snapshot'];
   const historyIdleMs = Number(values['history-idle-ms']);
   assert(Number.isSafeInteger(historyIdleMs) && historyIdleMs >= 0, '--history-idle-ms must be a nonnegative integer');
   assert(!startupOnly || !(historyIdleMs || PROFILE || TRACE), '--startup-only does not run the history or stream');
+  assert(snapshotPrefix === undefined || (snapshotPrefix && runs === 1 && !startupOnly && !historyIdleMs && !PROFILE && !TRACE),
+    '--heap-snapshot needs a path prefix and --runs 1, without other diagnostics');
   const [files, schema, attach, gatewayAnswers] = await Promise.all([
     readBuild(resolve(values.dir)), contractJson('schema/gateway.json'),
     contractJson('fixtures/attach-stream.json'), contractJson('fixtures/gateway-answers.json'),
@@ -598,14 +634,14 @@ async function main() {
       const samples = [];
       for (let run = 1; run <= runs; run++) {
         console.error(`Companion benchmark: run ${run}/${runs}`);
-        samples.push(await measure(browser, gateway, origin, files, { startupOnly, historyIdleMs }));
+        samples.push(await measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, snapshotPrefix }));
       }
       const bundle = scriptSizes(files, files.keys());
       const result = {
         environment: { platform: platform(), release: release(), arch: arch(), cpu: cpus()[0]?.model,
           node: process.version, chromium: browser.version(), viewport: VIEWPORT },
         workload: { dir: values.dir, runs, startup_only: startupOnly, idle_ms: IDLE_MS,
-          history_idle_ms: historyIdleMs, history_rows: TURNS, deltas: DELTAS, delta_ms: DELTA_MS },
+          history_idle_ms: historyIdleMs, history_rows: TURNS, deltas: snapshotPrefix ? 0 : DELTAS, delta_ms: DELTA_MS },
         // External JS only: the standalone HTML export embeds its own code.
         total_js: summarize([bundle]), metrics: summarize(samples), samples,
       };
