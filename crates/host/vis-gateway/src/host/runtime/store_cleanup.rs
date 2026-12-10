@@ -563,7 +563,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn disabled_session_wire_does_not_shadow_an_installed_or_pinned_release() {
+    async fn select_supported_session_peers_without_replacing_worker_pins() {
         let home = Home::new();
         let pinned = write_package(&home.0, "1.0.0", 2, &[]);
         write_package(&home.0, "1.9.0", 1, &[]);
@@ -582,7 +582,12 @@ mod tests {
             super::super::Installed::discover(home.0.clone(), Default::default(), store).await;
         let package = host.package("toy").unwrap();
         assert!(can_run(&package));
-        assert_eq!(package.descriptor().version, "1.10.0");
+        let preferred = if cfg!(any(target_os = "macos", target_os = "linux")) {
+            "99.0.0"
+        } else {
+            "1.10.0"
+        };
+        assert_eq!(package.descriptor().version, preferred);
         let pin = format!("1.0.0/{}", pinned.digest().unwrap());
         let (package, migration) = host.select_pin("toy", &pin).await.unwrap();
         assert_eq!(package.descriptor().version, "1.0.0");
@@ -590,10 +595,10 @@ mod tests {
         drop(host);
         worker.join().unwrap();
 
-        let bundle = home.select("v2-only", "");
+        let bundle = home.select("peer-only", "");
         let staged = write_package(&bundle, "99.0.0", 1, &[]);
         fs::copy(&manifest, staged.root().join("vis-runtime.json")).unwrap();
-        fs::remove_file(newest.root().join("bin/toy")).unwrap();
+        fs::remove_dir_all(newest.root()).unwrap();
         let selected = selected_packages(&home.0, Some(&bundle)).unwrap();
         assert_eq!(selected[0].descriptor().version, "1.10.0");
     }

@@ -69,9 +69,8 @@ impl Catalog {
         Ok(Self(tools))
     }
 
-    pub(in crate::host) fn configure(&self, id: u64, revision: u64, context: &Object) -> Value {
-        json!({"id":id,"op":"configure","revision":revision,"context":context,
-            "tools":self.0.values().map(Tool::wire).collect::<Vec<_>>()})
+    pub(in crate::host) fn tools(&self) -> Value {
+        Value::Array(self.0.values().map(Tool::wire).collect())
     }
 
     pub(in crate::host) fn documented(&self) -> impl Iterator<Item = (&str, &str)> {

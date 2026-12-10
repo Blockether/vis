@@ -182,7 +182,7 @@ async fn supervisor_routes_replies_and_cancels_a_parked_input() {
                     started,
                 }),
             );
-            let tools = catalog.configure(1, 1, &Object::new())["tools"].take();
+            let tools = catalog.tools();
             let session = Arc::new(
                 tokio::task::spawn_blocking(move || connect(bridge, tools))
                     .await

@@ -45,6 +45,7 @@ fn exact_output_byte_limit_is_allowed() {
     assert!(validate_frame(None, &output).is_ok());
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn peer_wire_is_selected_only_from_the_admitted_session_package() {
     struct Scratch(std::path::PathBuf);
@@ -79,28 +80,27 @@ fn peer_wire_is_selected_only_from_the_admitted_session_package() {
     let digest = worker.review(store).unwrap();
     let pin = format!("{}/{digest}", worker.descriptor().version);
     assert_eq!(
-        reviewed_wire(&worker, store, Some(&pin), false, Gate::Off).unwrap(),
+        reviewed_wire(&worker, store, Some(&pin), false).unwrap(),
         Wire::Worker
     );
-    assert!(reviewed_wire(&worker, store, Some("1/wrong"), false, Gate::Off).is_err());
+    assert!(reviewed_wire(&worker, store, Some("1/wrong"), false).is_err());
     let peer = read(&peer_descriptor());
-    assert!(reviewed_wire(&peer, store, None, false, Gate::Off).is_err());
-    assert!(reviewed_wire(&peer, store, Some(&pin), false, Gate::FakePeer).is_err());
+    assert!(reviewed_wire(&peer, store, None, false).is_err());
+    assert!(reviewed_wire(&peer, store, Some(&pin), false).is_err());
     let digest = peer.digest().unwrap();
     let peer_pin = format!("{}/{digest}", peer.descriptor().version);
-    assert!(reviewed_wire(&peer, store, None, false, Gate::FakePeer).is_err());
-    assert!(reviewed_wire(&peer, store, Some(&peer_pin), false, Gate::FakePeer).is_err());
-    assert!(reviewed_wire(&peer, store, None, false, Gate::FakePeer).is_err());
+    assert!(reviewed_wire(&peer, store, None, false).is_err());
+    assert!(reviewed_wire(&peer, store, Some(&peer_pin), false).is_err());
+    assert!(reviewed_wire(&peer, store, None, false).is_err());
     assert_eq!(peer.review(store).unwrap(), digest);
-    let selected = reviewed_wire(&peer, store, None, false, Gate::FakePeer).unwrap();
+    let selected = reviewed_wire(&peer, store, None, false).unwrap();
     assert_eq!(
-        reviewed_wire(&peer, store, Some(&peer_pin), false, Gate::FakePeer).unwrap(),
+        reviewed_wire(&peer, store, Some(&peer_pin), false).unwrap(),
         Wire::Peer
     );
     std::fs::write(peer.root().join("bin/toy"), b"changed after review").unwrap();
-    assert!(reviewed_wire(&peer, store, None, false, Gate::FakePeer).is_err());
+    assert!(reviewed_wire(&peer, store, None, false).is_err());
     assert_eq!(selected, Wire::Peer);
-    assert!(selected.require_worker().is_err());
 }
 
 #[test]
@@ -165,3 +165,6 @@ fn fake_peer_negotiates_exact_role_version_and_codec() {
     bad["id"] = json!(2);
     assert!(exchange(&bad).is_err());
 }
+
+#[cfg(target_os = "macos")]
+mod jailed;

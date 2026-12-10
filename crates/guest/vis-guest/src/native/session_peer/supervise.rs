@@ -551,6 +551,16 @@ impl Session {
         Ok(())
     }
 
+    pub fn is_active(&self) -> bool {
+        self.core.alive()
+    }
+
+    /// Close admission immediately. The supervisor reaps on its own thread.
+    pub fn abort(&self) {
+        self.core.state().shutting_down = true;
+        self.core.fail("session stopped");
+    }
+
     pub fn limits(&self) -> Limits {
         self.core.state().limits
     }

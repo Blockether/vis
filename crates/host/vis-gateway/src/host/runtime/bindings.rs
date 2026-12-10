@@ -14,11 +14,8 @@ pub(in crate::host) fn with_session_services(
     declarations
 }
 
-/// Additional service doors used only by the thin peers.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "native session activation is gated until phase 2")
-)]
+/// Additional service doors used only by session peers.
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 pub(in crate::host) fn session_services(subagents: bool) -> Vec<ToolBinding> {
     use vis_guest::runtime::services::binding;
     [

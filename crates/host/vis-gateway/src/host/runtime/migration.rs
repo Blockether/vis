@@ -9,10 +9,7 @@ use std::{fs::OpenOptions, io::Read, sync::OnceLock};
 use vis_codec::etag::Sha256Hex;
 
 #[cfg(unix)]
-#[expect(
-    dead_code,
-    reason = "the production session peer activation gate is off"
-)]
+#[expect(dead_code, reason = "no state conversion codec has been qualified")]
 pub(super) mod conversion;
 
 pub(super) struct Pin {

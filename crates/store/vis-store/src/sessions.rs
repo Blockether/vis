@@ -23,6 +23,7 @@ pub enum CheckpointProvenance {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RuntimeCheckpoint {
     pub identity: CheckpointIdentity,
+    /// Empty for a manual block outside a model turn.
     pub turn: String,
     pub generation: String,
     pub pin: String,

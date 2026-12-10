@@ -44,6 +44,7 @@ struct State {
     reaping: bool,
 }
 
+#[derive(Clone)]
 pub(super) struct Lease {
     state: Weak<RefCell<State>>,
     id: String,
@@ -229,12 +230,42 @@ pub(super) struct Worker {
     pub session: Session,
     pub continuity: Option<Continuity>,
     pub saved: bool,
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub peer: Option<super::session_peer::live::Live>,
 }
 
 impl Worker {
+    pub(super) fn has_context(&self) -> bool {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if self.peer.is_some() {
+            return true;
+        }
+        self.package_capabilities()
+            .is_some_and(|cap| cap.supports(vis_guest::runtime::SESSION_CONTEXT))
+    }
+
+    pub(super) async fn configure_context(&self, data: Value) -> io::Result<()> {
+        use vis_guest::runtime::{Operation, SESSION_CONTEXT};
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if let Some(peer) = &self.peer {
+            return peer.peer.configure(data).await;
+        }
+        self.worker()
+            .request(Operation::BindData {
+                slots: Object::from_iter([(SESSION_CONTEXT.into(), data)]),
+            })
+            .await
+            .map_err(|fault| io::Error::other(fault.message))?;
+        Ok(())
+    }
+
     pub fn retire(self, owner: AttachmentOwner) -> Option<Entry> {
         let c = self.continuity.as_ref()?;
         c.relay.replace(None);
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if let Some(peer) = &self.peer {
+            peer.peer.unbind();
+        }
         if !self.can_park() {
             return None;
         }
@@ -434,6 +465,8 @@ mod tests {
                         capabilities: None,
                     }),
                     saved: false,
+                    #[cfg(any(target_os = "macos", target_os = "linux"))]
+                    peer: None,
                 }
             };
             worker.saved = true;

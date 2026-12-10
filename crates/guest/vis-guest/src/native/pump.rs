@@ -1471,7 +1471,7 @@ fn check_worker_protocol(role: Role, version: Option<u8>) -> Result<(), Fault> {
     };
     let message = version.map_or_else(
         || format!("The runtime does not declare a native {name} worker protocol."),
-        |v| format!("The native {name} worker protocol v{v} is not supported by this pump."),
+        |revision| format!("The native {name} worker protocol revision {revision} is not supported by this pump."),
     );
     Err(fault("runtime-protocol", &message))
 }

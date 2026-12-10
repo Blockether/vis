@@ -2,7 +2,7 @@
 
 mod automation;
 pub(in crate::host) mod bindings;
-#[expect(dead_code, reason = "native session activation is gated until phase 2")]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 pub(in crate::host) mod catalog;
 pub(crate) mod checkpoint;
 mod cli;
@@ -25,7 +25,7 @@ pub(crate) mod scratch;
 mod sdk_shell;
 mod session_facts;
 mod session_peer;
-#[expect(dead_code, reason = "native session activation is gated until phase 2")]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 mod session_prompt;
 pub(super) mod setting_owner;
 mod skills;
@@ -1228,8 +1228,7 @@ impl LazyWorker {
                     return Ok(failed(fault.message));
                 }
             }
-            if let Some(cap) = worker.package_capabilities()
-                && cap.supports(runtime::SESSION_CONTEXT)
+            if worker.has_context()
                 && let Err(error) = self.refresh_session_context(worker, &call).await
             {
                 glog!(session = self.facts.session.id; "Cannot bind the session context: {error}");
@@ -1249,7 +1248,35 @@ impl LazyWorker {
             }
             let owner = self.attachment_owner.begin(&call);
             self.fold_count.set(0);
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            if let Some(peer) = worker.peer.as_mut()
+                && let Err(error) = peer.before_eval()
+            {
+                glog!(session = self.facts.session.id; "Cannot begin a session checkpoint: {error}");
+                *slot = None;
+                self.live.replace(None);
+                return Ok(failed("Cannot start a block in this session peer.".into()));
+            }
             let mut result = worker.run(call).await;
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[expect(
+                clippy::excessive_nesting,
+                reason = "the active slot must settle or close before another block starts"
+            )]
+            {
+                let reusable = self.lease.current()
+                    && !result.fatal
+                    && !worker.is_stopped()
+                    && worker.worker().is_active();
+                if let Some(peer) = worker.peer.as_mut()
+                    && let Err(error) = peer.settle(self, reusable).await
+                {
+                    glog!(session = self.facts.session.id; "Cannot save the session peer state: {error}");
+                    *slot = None;
+                    self.live.replace(None);
+                    return Ok(failed("Cannot save the session runtime state.".into()));
+                }
+            }
             if let Some(payload) = &mut hook {
                 hook_result(payload, &result);
             }
@@ -1522,7 +1549,11 @@ impl LazyWorker {
         })
     }
 
-    async fn refresh_session_context(&self, worker: &Session, call: &Invocation) -> io::Result<()> {
+    async fn refresh_session_context(
+        &self,
+        worker: &retained::Worker,
+        call: &Invocation,
+    ) -> io::Result<()> {
         let Some(gw) = self.gateway.upgrade() else {
             return Ok(());
         };
@@ -1539,6 +1570,7 @@ impl LazyWorker {
         {
             fields.insert("utilization".into(), measured);
         }
+        self.shell_context.sample(sid).await;
         fields.insert("shells".into(), self.shell_context.current(sid));
         if let Some(position) = self.position {
             fields.insert("turn".into(), json!(position));
@@ -1633,13 +1665,7 @@ impl LazyWorker {
             "session_council".into(),
             fields.get("council").cloned().unwrap_or(Value::Null),
         );
-        worker
-            .worker()
-            .request(Operation::BindData {
-                slots: Object::from_iter([(runtime::SESSION_CONTEXT.into(), data)]),
-            })
-            .await
-            .map_err(|fault| io::Error::other(fault.message))?;
+        worker.configure_context(data).await?;
         if self.live_turn
             && let Err(error) = self
                 .store
@@ -1775,24 +1801,17 @@ impl LazyWorker {
         let sid = self.facts.session.id.clone();
         let files = files.clone();
         let pinned = self.facts.session.runtime_artifact_digest.as_deref();
-        {
+        let wire = {
             let package = self.package.clone();
             let store = self.home.join("runtimes");
             let pin = pinned.map(str::to_owned);
             let migrate = migration.is_some();
-            let wire = crate::host::spawn_blocking(move || {
-                session_peer::reviewed_wire(
-                    &package,
-                    &store,
-                    pin.as_deref(),
-                    migrate,
-                    session_peer::Gate::Off,
-                )
+            crate::host::spawn_blocking(move || {
+                session_peer::reviewed_wire(&package, &store, pin.as_deref(), migrate)
             })
             .await
-            .map_err(io::Error::other)??;
-            wire.require_worker()?;
-        }
+            .map_err(io::Error::other)??
+        };
         let mut bindings = self.bindings().await;
         let declarations = bindings.declarations();
         let shell_on = shell_on(&self.gateway, &sid).await;
@@ -1836,10 +1855,15 @@ impl LazyWorker {
                     bindings.handles = saved.handles.clone();
                     let root_dir = self.facts.root.as_ref().map(|_| root.as_path());
                     bindings.mcp_roots = super::mcp::session_roots(root_dir, &policy);
-                    saved.relay.replace(Some(self.callbacks(bindings)));
                     self.session_context.replace(saved.context.clone());
                     self.bound_tools.replace(saved.bound_tools.clone());
                     self.live.replace(saved.capabilities.take());
+                    #[cfg(any(target_os = "macos", target_os = "linux"))]
+                    if let Some(peer) = &entry.worker.peer {
+                        peer.peer.bind(self, bindings, shell_on)?;
+                        return Ok(entry.worker);
+                    }
+                    saved.relay.replace(Some(self.callbacks(bindings)));
                     return Ok(entry.worker);
                 }
             }
@@ -1875,7 +1899,10 @@ impl LazyWorker {
         let descriptor = package.descriptor().clone();
         let (cwd, run, user) = (scope.root.clone(), scratch.clone(), scope.home.clone());
         let logs = worker_log_dir(&self.home);
-        let factory: RuntimeFactory = Box::new(move |host| {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let peer_factory = (wire == session_peer::Wire::Peer)
+            .then(|| session_peer::live::factory(package.clone(), launcher.clone(), scope.clone()));
+        let worker_factory: RuntimeFactory = Box::new(move |host| {
             let runtime =
                 PackageRuntime::new(package, cwd, run, launcher, host, namespace).with_home(user);
             Box::new(match logs {
@@ -1904,7 +1931,7 @@ impl LazyWorker {
             self.facts.root.as_ref().map(|_| root_dir.as_path()),
             &policy,
         );
-        let continuity = pin.map(|pin| retained::Continuity {
+        let mut continuity = pin.map(|pin| retained::Continuity {
             key: retained::Key {
                 home: scope.home.clone(),
                 root: root_dir.clone(),
@@ -1971,13 +1998,31 @@ impl LazyWorker {
         // The `bash` setting off binds no shell verb and lets no process start.
         let shell = shell.filter(|_| shell_on);
         let has_shell = shell.is_some();
-        let bridge = self.callbacks(bindings);
-        let callbacks = if let Some(saved) = &continuity {
-            saved.relay.replace(Some(bridge));
-            saved.relay.clone()
+        let mut bindings = Some(bindings);
+        #[expect(
+            clippy::excessive_nesting,
+            reason = "retained worker callbacks must replace the existing relay before publication"
+        )]
+        let callbacks = if wire == session_peer::Wire::Worker {
+            bindings.take().map(|bindings| {
+                let bridge = self.callbacks(bindings);
+                if let Some(saved) = &continuity {
+                    saved.relay.replace(Some(bridge));
+                    saved.relay.clone()
+                } else {
+                    bridge
+                }
+            })
         } else {
-            bridge
+            None
         };
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let (factory, started) = match peer_factory {
+            Some((factory, started)) => (factory, Some(started)),
+            None => (worker_factory, None),
+        };
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        let factory = worker_factory;
         let ports = ToolPorts {
             authority,
             random: Box::new(NativeRandom),
@@ -1991,7 +2036,7 @@ impl LazyWorker {
                 store: self.store.clone(),
                 active: self.attachment_owner.clone(),
             })),
-            other_callbacks: Some(callbacks),
+            other_callbacks: callbacks,
             skills: Some(self.skills.clone()),
         };
         let mut session = Session::start(
@@ -2014,16 +2059,25 @@ impl LazyWorker {
             read.extend(policy.read_only.iter().cloned());
         }
         limits.insert("filesystem".into(), json!({"read":read, "write":write}));
-        let cap = session
-            .worker()
-            .hello(runtime::Hello {
-                role: Role::Session,
-                protocol_version: runtime::PROTOCOL_VERSION,
-                limits,
-            })
-            .await
-            .map_err(|fault| start_fault("Worker hello", fault))?;
-        if cap.supports(runtime::SESSION_CONTEXT) {
+        let cap = if wire == session_peer::Wire::Worker {
+            Some(
+                session
+                    .worker()
+                    .hello(runtime::Hello {
+                        role: Role::Session,
+                        protocol_version: runtime::PROTOCOL_VERSION,
+                        limits,
+                    })
+                    .await
+                    .map_err(|fault| start_fault("Worker hello", fault))?,
+            )
+        } else {
+            None
+        };
+        if cap
+            .as_ref()
+            .is_none_or(|cap| cap.supports(runtime::SESSION_CONTEXT))
+        {
             let filesystem_roots = if can_read {
                 let mut rows = vec![
                     json!({"name":"project_root_path","path":root_dir,"mode":if can_write { "read-write" } else { "read-only" }}),
@@ -2043,6 +2097,27 @@ impl LazyWorker {
                     "filesystem_roots":filesystem_roots}),
             );
         }
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if let Some(started) = started {
+            let peer = started
+                .take()
+                .ok_or_else(|| io::Error::other("Session peer did not start."))?;
+            let bindings = bindings
+                .take()
+                .ok_or_else(|| io::Error::other("Missing session peer bindings."))?;
+            peer.bind(self, bindings, has_shell)?;
+            let context = self.session_context.borrow().clone();
+            peer.configure(context).await?;
+            let live = session_peer::live::Live::start(peer, self).await?;
+            self.save_context(&mut continuity);
+            return Ok(retained::Worker {
+                session,
+                continuity,
+                saved: false,
+                peer: Some(live),
+            });
+        }
+        let cap = cap.ok_or_else(|| io::Error::other("Missing worker capabilities."))?;
         let add = if cap.supports(runtime::SESSION_SERVICES) {
             bindings::with_session_services(declarations, has_shell)
         } else {
@@ -2094,15 +2169,21 @@ impl LazyWorker {
                 "The session package pin changed during migration.",
             ));
         }
+        self.save_context(&mut continuity);
         Ok(retained::Worker {
             session,
-            continuity: continuity.map(|mut saved| {
-                saved.context = self.session_context.borrow().clone();
-                saved.bound_tools = self.bound_tools.borrow().clone();
-                saved
-            }),
+            continuity,
             saved: false,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            peer: None,
         })
+    }
+
+    fn save_context(&self, continuity: &mut Option<retained::Continuity>) {
+        if let Some(saved) = continuity {
+            saved.context.clone_from(&self.session_context.borrow());
+            saved.bound_tools.clone_from(&self.bound_tools.borrow());
+        }
     }
 }
 
@@ -2913,6 +2994,8 @@ mod display_tests {
             session,
             continuity: None,
             saved: true,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            peer: None,
         }
     }
 

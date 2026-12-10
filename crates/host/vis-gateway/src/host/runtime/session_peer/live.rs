@@ -1,0 +1,562 @@
+//! Run the direct peer behind the native tool actor, without a guest worker.
+
+use super::super::{LazyWorker, Package, Scope, checkpoint::ledger, session_prompt};
+use crate::host::callbacks::{Bindings, session_peer as callbacks};
+use crate::host::runtime::catalog::Catalog;
+use serde_json::{Value, json};
+use std::{
+    cell::{Cell, RefCell},
+    io,
+    rc::Rc,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
+};
+use vis_guest::{
+    CallId,
+    native::{
+        CommandKind, CommandPaths, HostCalls, Launcher,
+        session_peer::{
+            bulk::Seal,
+            supervise::{
+                Call, CallHandler, CallReply, EvalReport, InterruptReason, Launch, Offer, Session,
+                SessionError,
+            },
+            wire::{Codec, Limits, PeerError},
+        },
+    },
+    runtime::{
+        Descriptor, Eval, Evaluation, Fault, Operation, Role, Runtime, RuntimeFuture, RuntimeWorker,
+    },
+};
+use vis_store::{CheckpointCodec, CheckpointIdentity};
+use vis_tools::native::RuntimeFactory;
+
+const CONTROL_LIMIT: Duration = Duration::from_secs(10);
+const STATE_LIMIT: Duration = Duration::from_secs(30);
+const FOREGROUND: Duration = Duration::from_secs(300);
+static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Default)]
+struct Relay(Mutex<Option<Arc<callbacks::Bridge>>>);
+
+impl Relay {
+    fn current(&self) -> Option<Arc<callbacks::Bridge>> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set(&self, bridge: Option<callbacks::Bridge>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = bridge.map(Arc::new);
+    }
+}
+
+impl CallHandler for Relay {
+    fn invoke(&self, call: Call, reply: CallReply) {
+        if let Some(bridge) = self.current() {
+            CallHandler::invoke(bridge.as_ref(), call, reply);
+        } else {
+            reply.finish(Err(PeerError {
+                code: "stale-call".into(),
+                message: "The session has no active call scope.".into(),
+                data: None,
+            }));
+        }
+    }
+
+    fn cancel(&self, call: &Call) {
+        if let Some(bridge) = self.current() {
+            CallHandler::cancel(bridge.as_ref(), call);
+        }
+    }
+}
+
+pub(in super::super) type Started = Rc<RefCell<Option<Rc<Peer>>>>;
+
+pub(in super::super) fn factory(
+    package: Arc<Package>,
+    launcher: Arc<dyn Launcher>,
+    scope: Scope,
+) -> (RuntimeFactory, Started) {
+    let started: Started = Rc::default();
+    let slot = started.clone();
+    let factory = Box::new(move |native| -> Box<dyn Runtime> {
+        Box::new(RuntimeStart {
+            package,
+            launcher,
+            native,
+            scope,
+            slot,
+        })
+    });
+    (factory, started)
+}
+
+struct RuntimeStart {
+    package: Arc<Package>,
+    launcher: Arc<dyn Launcher>,
+    native: Arc<dyn HostCalls>,
+    scope: Scope,
+    slot: Started,
+}
+
+impl Runtime for RuntimeStart {
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "the blocking launch owns the confined command and its socket path"
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the reviewed package, codec, and live connection are published together"
+    )]
+    fn start(&self, descriptor: Descriptor, _: Role) -> RuntimeFuture<'_, Box<dyn RuntimeWorker>> {
+        Box::pin(async move {
+            let codec = codec(&descriptor).map_err(fault)?;
+            let features = descriptor
+                .session
+                .and_then(|s| s.required_features)
+                .unwrap_or_default();
+            // Advertise only implementable features. The currently shipped peers require none.
+            let offer = Offer {
+                codec: codec.clone(),
+                features: vec![],
+                required_features: features,
+                limits: Limits::default(),
+            };
+            let scratch = self
+                .scope
+                .scratch
+                .clone()
+                .ok_or_else(|| fault("Missing runtime scratch directory."))?;
+            let root = self.scope.root.clone();
+            let home = self.scope.home.clone();
+            let launcher = self.launcher.clone();
+            let package = self.package.clone();
+            let relay = Arc::<Relay>::default();
+            let calls = relay.clone();
+            let generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
+            let session = blocking(move || {
+                Session::launch(
+                    Launch {
+                        generation,
+                        launcher,
+                        control_root: None,
+                        run_dir: &scratch,
+                        offer,
+                        calls,
+                        retired: Arc::new(|_| {}),
+                    },
+                    |socket| {
+                        let mut command = package.command(
+                            CommandKind::Session,
+                            CommandPaths {
+                                control_socket: Some(socket),
+                                scratch_dir: Some(&scratch),
+                                package_dir: Some(package.root()),
+                            },
+                        )?;
+                        command
+                            .current_dir(root)
+                            .env("HOME", home)
+                            .env("VIS_HOME", &scratch)
+                            .env("TMPDIR", &scratch);
+                        Ok(command)
+                    },
+                )
+            })
+            .await
+            .map_err(fault)?;
+            let peer = Rc::new(Peer {
+                session: Arc::new(session),
+                relay,
+                native: self.native.clone(),
+                scope: self.scope.clone(),
+                codec,
+                revision: Cell::new(0),
+                binding: RefCell::new(None),
+                generation,
+            });
+            self.slot.replace(Some(peer.clone()));
+            let worker: Box<dyn RuntimeWorker> = Box::new(Worker(peer));
+            Ok(worker)
+        })
+    }
+}
+
+fn codec(descriptor: &Descriptor) -> io::Result<Codec> {
+    use vis_guest::runtime::package::State;
+    if let Some(session) = &descriptor.session
+        && let State::Stored {
+            format_id,
+            format_version,
+            ..
+        } = &session.state
+    {
+        return Ok(Codec {
+            id: format_id.clone(),
+            version: *format_version,
+        });
+    }
+    Err(io::Error::other("The session peer requires a state codec."))
+}
+
+pub(in super::super) struct Peer {
+    session: Arc<Session>,
+    relay: Arc<Relay>,
+    native: Arc<dyn HostCalls>,
+    scope: Scope,
+    codec: Codec,
+    revision: Cell<u64>,
+    binding: RefCell<Option<Binding>>,
+    generation: u64,
+}
+
+#[derive(Clone)]
+struct Binding {
+    scope: callbacks::ScopeControl,
+    catalog: Rc<Catalog>,
+    current: Rc<dyn Fn() -> bool>,
+}
+
+impl Peer {
+    pub(in super::super) fn bind(
+        &self,
+        host: &LazyWorker,
+        bindings: Bindings,
+        shell: bool,
+    ) -> io::Result<()> {
+        let catalog = Rc::new(
+            Catalog::for_bindings(&bindings, shell)
+                .map_err(|error| io::Error::other(error.envelope().to_string()))?,
+        );
+        let lease = host.lease.clone();
+        let (bridge, scope) = callbacks::start(callbacks::Ports {
+            gateway: host.gateway.clone(),
+            session: self.scope.session.clone(),
+            activation: host.activation.clone(),
+            namespace: self.scope.namespace.clone(),
+            bindings,
+            native: self.native.clone(),
+            view_owner: format!("{}-peer-{}", self.scope.namespace.0, self.generation),
+        });
+        host.live
+            .replace(Some(session_prompt::sections(&catalog).capabilities));
+        self.binding.replace(Some(Binding {
+            scope,
+            catalog,
+            current: Rc::new(move || lease.current()),
+        }));
+        self.relay.set(Some(bridge));
+        Ok(())
+    }
+
+    pub(in super::super) fn unbind(&self) {
+        self.binding.replace(None);
+        self.relay.set(None);
+    }
+
+    pub(in super::super) async fn configure(&self, context: Value) -> io::Result<()> {
+        if !context.is_object() {
+            return Err(io::Error::other("Missing session context."));
+        }
+        let revision = self
+            .revision
+            .get()
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("Session revision limit reached."))?;
+        let tools = self
+            .binding
+            .borrow()
+            .as_ref()
+            .ok_or_else(|| io::Error::other("The session peer has no binding."))?
+            .catalog
+            .tools();
+        let session = self.session.clone();
+        blocking(move || session.configure(revision, context, tools, deadline(CONTROL_LIMIT)))
+            .await?;
+        self.revision.set(revision);
+        Ok(())
+    }
+
+    async fn restore(&self, generation: &mut ledger::Generation) -> io::Result<()> {
+        let session = self.session.clone();
+        let codec = self.codec.clone();
+        generation
+            .restore(false, move |file, row| {
+                session
+                    .restore(
+                        file,
+                        &Seal {
+                            bytes: row.bytes,
+                            sha256: row.sha256,
+                        },
+                        codec,
+                        deadline(STATE_LIMIT),
+                    )
+                    .map_err(io::Error::other)
+            })
+            .await
+    }
+}
+
+pub(in super::super) struct Live {
+    pub peer: Rc<Peer>,
+    checkpoint: ledger::Generation,
+}
+
+impl Live {
+    pub(in super::super) async fn start(peer: Rc<Peer>, host: &LazyWorker) -> io::Result<Self> {
+        let facts = &host.facts.session;
+        let identity = CheckpointIdentity {
+            owner: facts.owner_id.as_deref().unwrap_or("local").into(),
+            session: facts.id.clone(),
+            runtime: facts.runtime_id.clone(),
+        };
+        let pin = facts
+            .runtime_artifact_digest
+            .clone()
+            .ok_or_else(|| io::Error::other("The session peer needs a reviewed runtime pin."))?;
+        // A live peer is created only after the package review and pin check.
+        // Restore only this package's own host-sealed data, never imported bytes.
+        let approved = ledger::ApprovedCodec {
+            runtime: identity.runtime.clone(),
+            pin: pin.clone(),
+            codec: CheckpointCodec {
+                id: peer.codec.id.clone(),
+                version: peer.codec.version,
+            },
+        };
+        let mut checkpoint =
+            ledger::Generation::claim(&host.store, &host.home, identity, Some(pin), approved)
+                .await?;
+        peer.restore(&mut checkpoint).await?;
+        Ok(Self { peer, checkpoint })
+    }
+
+    pub(in super::super) fn before_eval(&mut self) -> io::Result<()> {
+        self.checkpoint.before_eval()
+    }
+
+    pub(in super::super) async fn settle(
+        &mut self,
+        host: &LazyWorker,
+        reusable: bool,
+    ) -> io::Result<()> {
+        self.checkpoint.settled(reusable)?;
+        if reusable {
+            let peer = self.peer.session.clone();
+            let omissions = self
+                .checkpoint
+                .capture(
+                    &host.store,
+                    host.turn_id.clone().unwrap_or_default(),
+                    move |sink| {
+                        let result = peer
+                            .capture(
+                                sink,
+                                u64::try_from(peer.limits().state_bytes)
+                                    .map_err(io::Error::other)?,
+                                deadline(STATE_LIMIT),
+                            )
+                            .map_err(io::Error::other)?;
+                        Ok(ledger::Report {
+                            bytes: result.seal.bytes,
+                            sha256: result.seal.sha256,
+                            omissions: result
+                                .omissions
+                                .into_iter()
+                                .map(|item| ledger::Omission {
+                                    name: item.name,
+                                    reason: item.reason,
+                                })
+                                .collect(),
+                        })
+                    },
+                )
+                .await?;
+            if !omissions.is_empty() {
+                glog!(session = host.facts.session.id; "Session checkpoint omitted {} bindings", omissions.len());
+            }
+        }
+        Ok(())
+    }
+}
+
+struct Worker(Rc<Peer>);
+
+impl RuntimeWorker for Worker {
+    fn abort(&self) {
+        self.0.session.abort();
+    }
+    fn is_active(&self) -> bool {
+        self.0.session.is_active()
+    }
+    fn request(&self, op: Operation) -> RuntimeFuture<'_, Value> {
+        Box::pin(async move {
+            if let Operation::Cancel { .. } = op {
+                return self
+                    .0
+                    .session
+                    .interrupt(InterruptReason::User)
+                    .map(|accepted| json!(accepted))
+                    .map_err(fault);
+            }
+            Err(fault("This operation is not part of the session peer."))
+        })
+    }
+
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "ticket admission must run on the blocking lane before the eval starts"
+    )]
+    fn eval_with_repair(&self, eval: Eval) -> RuntimeFuture<'_, (Evaluation, Option<String>)> {
+        Box::pin(async move {
+            let binding = self
+                .0
+                .binding
+                .borrow()
+                .clone()
+                .ok_or_else(|| fault("Missing peer bindings."))?;
+            let _guard = ScopeGuard(binding.scope.clone());
+            let source = eval.source;
+            let input = source.clone();
+            let session = self.0.session.clone();
+            let (ticket_tx, ticket_rx) = tokio::sync::oneshot::channel();
+            let (admit_tx, admit_rx) = mpsc::sync_channel(1);
+            let pending = blocking(move || {
+                session.eval_with(&input, None, FOREGROUND, move |key| {
+                    ticket_tx
+                        .send(key)
+                        .map_err(|_| SessionError::Lost("eval scope closed".into()))?;
+                    admit_rx
+                        .recv_timeout(CONTROL_LIMIT)
+                        .map_err(|_| SessionError::Lost("eval scope not installed".into()))
+                })
+            });
+            tokio::pin!(pending);
+            let key = tokio::select! {
+                key = ticket_rx => key.ok(),
+                result = &mut pending => return result.map(|report| evaluate(report, &source)).map_err(fault),
+            };
+            if let Some(key) = key {
+                binding.scope.set(Some(callbacks::EvalScope {
+                    ticket: key.into(),
+                    block: CallId(eval.block),
+                    catalog: binding.catalog,
+                    current: binding.current,
+                }));
+                admit_tx.send(()).unwrap_or_default();
+            }
+            pending
+                .await
+                .map(|report| evaluate(report, &source))
+                .map_err(fault)
+        })
+    }
+}
+
+struct ScopeGuard(callbacks::ScopeControl);
+impl Drop for ScopeGuard {
+    fn drop(&mut self) {
+        self.0.set(None);
+    }
+}
+
+async fn blocking<T: Send + 'static>(
+    run: impl FnOnce() -> Result<T, SessionError> + Send + 'static,
+) -> io::Result<T> {
+    crate::host::spawn_blocking(run)
+        .await
+        .map_err(io::Error::other)?
+        .map_err(io::Error::other)
+}
+
+fn deadline(duration: Duration) -> Instant {
+    let now = Instant::now();
+    now.checked_add(duration).unwrap_or(now)
+}
+
+fn fault(error: impl std::fmt::Display) -> Fault {
+    Fault {
+        code: "session-peer".into(),
+        message: error.to_string(),
+        data: None,
+    }
+}
+
+fn evaluate(report: EvalReport, source: &str) -> (Evaluation, Option<String>) {
+    let mut stdout: String = report
+        .output
+        .into_iter()
+        .map(|output| output.text)
+        .collect();
+    if report.truncated {
+        stdout.push_str("\n[Output truncated.]\n");
+    }
+    if report.incomplete {
+        stdout.push_str("\n[Output incomplete.]\n");
+    }
+    let mut error = report.cancelled.map(|reason| match reason {
+        InterruptReason::Deadline => Fault {
+            code: "deadline".into(),
+            message: "The block passed its time limit.".into(),
+            data: None,
+        },
+        InterruptReason::User | InterruptReason::Stop => Fault {
+            code: "interrupted".into(),
+            message: "The block was interrupted.".into(),
+            data: None,
+        },
+    });
+    let mut value = None;
+    let mut repaired = None;
+    match report.result {
+        Ok(mut result) => {
+            if let Some(display) = result.get("display").and_then(Value::as_str) {
+                stdout.push_str(display);
+            }
+            value = result.as_object_mut().and_then(|row| row.remove("value"));
+            if error.is_none() {
+                error = result.get("fault").map(|fault_value| Fault {
+                    code: fault_value["code"].as_str().unwrap_or("eval-error").into(),
+                    message: fault_value["message"]
+                        .as_str()
+                        .unwrap_or("The block failed.")
+                        .into(),
+                    data: Some(fault_value.clone()),
+                });
+            }
+            repaired = result
+                .get("repair")
+                .and_then(|change| repair(source, change));
+        }
+        Err(lost) if error.is_none() => error = Some(fault(lost)),
+        Err(_) => (),
+    }
+    (
+        Evaluation {
+            stdout,
+            value,
+            error,
+            settled: report.reusable,
+        },
+        repaired,
+    )
+}
+
+fn repair(source: &str, change: &Value) -> Option<String> {
+    let start = usize::try_from(change["start"].as_u64()?).ok()?;
+    let end = usize::try_from(change["end"].as_u64()?).ok()?;
+    let text = change["text"].as_str()?;
+    source.get(start..end)?;
+    Some(format!(
+        "{}{text}{}",
+        source.get(..start)?,
+        source.get(end..)?
+    ))
+}

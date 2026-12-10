@@ -86,8 +86,9 @@ pub(super) fn commit(
           WHERE id=?1 AND owner_id=?2 AND runtime_id=?3 AND runtime_artifact_digest IS ?4
             AND (NOT ?9 OR imported_from IS NULL)
             AND EXISTS (SELECT 1 FROM runtime_checkpoint_writer WHERE session_id=?1 AND generation=?5)
-            AND EXISTS (SELECT 1 FROM session_turn_soul t JOIN session_state s ON s.id=t.session_state_id
-                        WHERE t.id=?6 AND s.session_soul_id=?1)
+            AND ((?6 = '' AND NOT ?9) OR EXISTS (SELECT 1 FROM session_turn_soul t
+                        JOIN session_state s ON s.id=t.session_state_id
+                        WHERE t.id=?6 AND s.session_soul_id=?1))
             AND (SELECT artifact FROM runtime_checkpoint WHERE session_id=?1 ORDER BY sequence DESC LIMIT 1) IS ?8",
         params![key.session,key.owner,key.runtime,pin,row.generation,row.turn,row.pin,artifact,converting],
     )?;

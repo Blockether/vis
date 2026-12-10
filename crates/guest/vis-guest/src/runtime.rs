@@ -479,6 +479,10 @@ pub trait RuntimeWorker {
     fn eval(&self, eval: Eval) -> RuntimeFuture<'_, Evaluation> {
         self.eval_input(eval.into())
     }
+    /// Return the admitted source if the runtime repaired it before execution.
+    fn eval_with_repair(&self, eval: Eval) -> RuntimeFuture<'_, (Evaluation, Option<String>)> {
+        Box::pin(async move { self.eval(eval).await.map(|result| (result, None)) })
+    }
     fn eval_input(&self, request: EvalRequest) -> RuntimeFuture<'_, Evaluation> {
         decode(self.request(Operation::Eval(request)))
     }

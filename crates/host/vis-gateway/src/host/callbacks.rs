@@ -1,7 +1,7 @@
 //! Move admitted worker calls onto the local gateway loop.
 
 mod history;
-#[expect(dead_code, reason = "native session activation is gated until phase 2")]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 pub(in crate::host) mod session_peer;
 mod tasks;
 
@@ -236,10 +236,7 @@ impl Bindings {
         )
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "native session activation is gated until phase 2")
-    )]
+    #[cfg(any(target_os = "macos", target_os = "linux", test))]
     pub(crate) fn session_declarations(&self) -> Vec<ToolBinding> {
         self.declarations()
             .into_iter()

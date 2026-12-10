@@ -675,13 +675,12 @@ impl Session {
         let Some(cap) = &self.package else {
             return self
                 .worker
-                .eval(Eval {
+                .eval_with_repair(Eval {
                     block,
                     source,
                     limits: self.limits.clone(),
                 })
-                .await
-                .map(|evaluation| (evaluation, None));
+                .await;
         };
         let original = source.clone();
         if cap.supports(CHECK_SOURCE) {

@@ -125,8 +125,8 @@ impl HostCalls for Host {
 }
 
 #[test]
-fn v1_pump_refuses_a_v2_session_before_spawn() {
-    let root = env::temp_dir().join(format!("vis-guest-v2-{}", std::process::id()));
+fn worker_pump_refuses_a_session_peer_before_spawn() {
+    let root = env::temp_dir().join(format!("vis-guest-peer-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
     let temp = Temp(root);
     let mut d =
@@ -150,12 +150,12 @@ fn v1_pump_refuses_a_v2_session_before_spawn() {
         Namespace("test-session".into()),
     );
     let Err(fault) = wait(runtime.start(descriptor, Role::Session)) else {
-        panic!("the v1 pump accepted a v2 worker");
+        panic!("the worker pump accepted a session peer");
     };
     assert_eq!(fault.code, "runtime-protocol");
     assert_eq!(
         fault.message,
-        "The native session worker protocol v2 is not supported by this pump."
+        "The native session worker protocol revision 2 is not supported by this pump."
     );
 }
 

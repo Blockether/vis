@@ -253,13 +253,6 @@ impl NativeStore {
     }
 
     #[cfg(unix)]
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the production session peer activation gate is off"
-        )
-    )]
     pub(crate) fn claim_runtime_checkpoint(
         &self,
         identity: db::CheckpointIdentity,
@@ -272,13 +265,6 @@ impl NativeStore {
     }
 
     #[cfg(unix)]
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the production session peer activation gate is off"
-        )
-    )]
     pub(crate) fn commit_runtime_checkpoint(
         &self,
         pin: Option<String>,

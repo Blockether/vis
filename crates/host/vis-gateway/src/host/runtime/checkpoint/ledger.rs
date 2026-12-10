@@ -105,6 +105,11 @@ impl Generation {
             ));
         }
         if let Some(row) = self.current.clone() {
+            if !self.local_origin && !matches!(row.provenance, CheckpointProvenance::LocalCapture) {
+                return Err(io::Error::other(
+                    "An imported session cannot restore converted state.",
+                ));
+            }
             if row.codec != self.approved.codec || row.pin != self.approved.pin {
                 return Err(io::Error::other(
                     "The saved state does not match the reviewed codec and pin.",

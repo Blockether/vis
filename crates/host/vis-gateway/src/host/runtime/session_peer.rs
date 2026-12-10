@@ -4,33 +4,33 @@ use super::{Package, admit_pin};
 use std::{io, path::Path};
 use vis_guest::runtime::{Descriptor, PROTOCOL_VERSION, Role};
 
-#[derive(Clone, Copy)]
-pub(super) enum Gate {
-    Off,
-    #[cfg(test)]
-    FakePeer,
-}
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(super) mod live;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Wire {
     Worker,
-    #[cfg(test)]
     Peer,
 }
 
-impl Wire {
-    pub(super) fn require_worker(self) -> io::Result<()> {
-        if self == Self::Worker {
-            Ok(())
-        } else {
-            Err(disabled())
+fn wire(descriptor: &Descriptor) -> io::Result<Wire> {
+    match descriptor.protocol_for(Role::Session) {
+        Some(PROTOCOL_VERSION) => Ok(Wire::Worker),
+        Some(2)
+            if descriptor.descriptor_version == 3
+                && cfg!(any(target_os = "macos", target_os = "linux")) =>
+        {
+            Ok(Wire::Peer)
         }
+        _ => Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "The session protocol is not supported on this platform.",
+        )),
     }
 }
 
-/// The production host only advertises native session worker in this phase.
 pub(super) fn available(descriptor: &Descriptor) -> bool {
-    descriptor.protocol_for(Role::Session) == Some(PROTOCOL_VERSION)
+    wire(descriptor).is_ok()
 }
 
 pub(super) fn reviewed_wire(
@@ -38,38 +38,28 @@ pub(super) fn reviewed_wire(
     store: &Path,
     pin: Option<&str>,
     migrate: bool,
-    gate: Gate,
 ) -> io::Result<Wire> {
     let descriptor = package.descriptor();
-    match (descriptor.protocol_for(Role::Session), gate) {
-        (Some(PROTOCOL_VERSION), _) => {
-            if let Some(pin) = pin {
-                admit_pin(package, store, pin, migrate)?;
-            } else {
-                package.review(store)?;
-            }
-            Ok(Wire::Worker)
+    let selected = wire(descriptor)?;
+    if selected == Wire::Peer {
+        if migrate {
+            return Err(io::Error::other(
+                "Session peer state requires an approved conversion.",
+            ));
         }
-        #[cfg(test)]
-        (Some(2), Gate::FakePeer) => {
-            let digest = package.reviewed_digest(store)?;
-            let expected = (descriptor.version.as_str(), digest.as_str());
-            if pin.is_some_and(|pin| pin.split_once('/') != Some(expected)) {
-                return Err(io::Error::other(
-                    "Session peer pin does not match the reviewed release.",
-                ));
-            }
-            Ok(Wire::Peer)
+        let digest = package.reviewed_digest(store)?;
+        let expected = (descriptor.version.as_str(), digest.as_str());
+        if pin.is_some_and(|pin| pin.split_once('/') != Some(expected)) {
+            return Err(io::Error::other(
+                "The session pin does not match the reviewed release.",
+            ));
         }
-        _ => Err(disabled()),
+    } else if let Some(pin) = pin {
+        admit_pin(package, store, pin, migrate)?;
+    } else {
+        package.review(store)?;
     }
-}
-
-fn disabled() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::Unsupported,
-        "The session worker wire is not enabled.",
-    )
+    Ok(selected)
 }
 
 /// Check both the JSON shape and the byte limits of a decoded session frame.

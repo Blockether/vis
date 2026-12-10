@@ -6,7 +6,7 @@ use vis_guest::runtime::services::binding;
 fn configure_uses_the_same_declarations_as_legacy() {
     let rows = crate::host::runtime::bindings::with_session_services(vec![], true);
     let catalog = Catalog::new(rows.clone()).unwrap();
-    let frame = catalog.configure(7, 3, &Object::new());
+    let frame = json!({"id":7,"op":"configure","revision":3,"context":{},"tools":catalog.tools()});
     vis_testkit::validate_schema("runtime-session", "configure", &frame).unwrap();
     assert_eq!(frame["tools"].as_array().unwrap().len(), rows.len());
     let ask = frame["tools"]
