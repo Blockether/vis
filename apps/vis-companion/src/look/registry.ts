@@ -1,25 +1,27 @@
-import { createElement, type ReactNode } from 'react';
-import { FilePanelScene } from './file-panel';
-import { ImageViewerScene } from './image-viewer';
-import { RunCasesScene } from './run-cases';
-import { SessionsLiveScene } from './sessions-live';
+import type { ComponentType } from 'react';
 
-export type Scene = { states: readonly string[]; render: (state: string, ready: () => void) => ReactNode };
+/** One scene: a real component in a named state. It calls `ready` once it is drawn. */
+export type SceneView = ComponentType<{ state: string; ready: () => void }>;
+/**
+ * A scene loads its module only when it is shown, so a page compiles one scene, not all.
+ * Add a scene here with the same `load` form.
+ */
+export type Scene = { states: readonly string[]; load: () => Promise<SceneView> };
 export const SCENES: Record<string, Scene> = {
   FilePanel: {
     states: ['code', 'preview', 'links'],
-    render: (state, ready) => createElement(FilePanelScene, { state, ready }),
+    load: async () => (await import('./file-panel')).FilePanelScene,
   },
   ImageViewer: {
     states: ['gallery', 'edit'],
-    render: (state, ready) => createElement(ImageViewerScene, { state, ready }),
+    load: async () => (await import('./image-viewer')).ImageViewerScene,
   },
   SessionsLive: {
     states: ['menu', 'select', 'actions', 'shift'],
-    render: (state, ready) => createElement(SessionsLiveScene, { state, ready }),
+    load: async () => (await import('./sessions-live')).SessionsLiveScene,
   },
   RunCases: {
     states: ['closed', 'open', 'live'],
-    render: (state, ready) => createElement(RunCasesScene, { state, ready }),
+    load: async () => (await import('./run-cases')).RunCasesScene,
   },
 };

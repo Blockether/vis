@@ -91,6 +91,8 @@ const DEV_BLANK_PAGE_RECOVERY = [
 ].join('\n');
 // https://vite.dev/config/
 export default defineConfig(async ({ command, mode }) => {
+  // `npm run look` (scripts/look.mjs) sets VIS_LOOK=1: it opens look.html, never the app.
+  const look = process.env.VIS_LOOK === '1';
   // The transcript export is a document of a session, not the app: it keeps the Vis look.
   const brand = mode === 'export' ? null : buildBrand();
   const devGateways = command === 'serve' ? await discoverDevGatewayConnections() : [];
@@ -227,9 +229,15 @@ export default defineConfig(async ({ command, mode }) => {
       // 'critical_errors'` makes a real Rules-of-React violation FAIL the build
       // instead of silently bailing out of memoization, while still tolerating
       // syntax the compiler simply cannot lower yet (e.g. try/finally).
-      babel({
-        presets: [reactCompilerPreset({ target: '19', panicThreshold: 'critical_errors' })],
-      }),
+      // Look only takes screenshots. The compiler memoizes and checks, it draws nothing, and it
+      // is most of look's first page (about 18 of 20 s), so look runs without it.
+      ...(look
+        ? []
+        : [
+            babel({
+              presets: [reactCompilerPreset({ target: '19', panicThreshold: 'critical_errors' })],
+            }),
+          ]),
       tailwindcss(),
     ],
     optimizeDeps: {
@@ -263,7 +271,8 @@ export default defineConfig(async ({ command, mode }) => {
       port: 5273,
       // The React Compiler makes the first transform of the app slow (about 6 s for 250
       // modules). The server does it at start, so the first page waits 0.7 s, not 8 s.
-      warmup: { clientFiles: ['./src/main.tsx'] },
+      // Look warms its own page instead: on a busy machine the app's warmup doubles its wait.
+      warmup: { clientFiles: [look ? './src/look/main.tsx' : './src/main.tsx'] },
     },
   };
 });
