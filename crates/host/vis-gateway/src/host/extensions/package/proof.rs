@@ -199,7 +199,7 @@ async fn released_extension_worker() {
         ("hello.greet", json!({"name":"Vis"}), "Hello, Vis!"),
     ] {
         let value = loaded
-            .call(
+            .call_cancellable(
                 target,
                 HostArguments {
                     session: None,
@@ -208,6 +208,7 @@ async fn released_extension_worker() {
                     tool_args: None,
                     call_display: None,
                 },
+                &Default::default(),
             )
             .await
             .unwrap();

@@ -13,7 +13,7 @@ mod views;
 pub(in crate::host) use automation::{AutomationCall, run_automation};
 
 use super::*;
-use crate::host::extensions::loose_review;
+use crate::host::extensions::{builtin, loose_review};
 use crate::server::Canonical;
 use crate::store::{NativeStore, guest_files::Active};
 use std::{
@@ -280,8 +280,13 @@ fn callback_slot(
         .find(|field| field.is_some())
 }
 
+enum Backend {
+    Worker(usize),
+    Builtin(Rc<dyn builtin::BuiltinSession>),
+}
+
 struct Export {
-    worker: usize,
+    backend: Backend,
     target: String,
     declaration: Value,
     /// The runtime name of a loose tool with a declared signature, such as `search/pages`.
@@ -1599,14 +1604,15 @@ impl Extensions {
     ) -> vis_core::ports::LocalBoxFuture<'a, io::Result<LoadReport>> {
         Box::pin(async move {
             if !can_extend(&runtime) {
-                return Ok((Self::default(), vec![], vec![]));
+                return Ok((Self::builtin_only(home, &host), vec![], vec![]));
             }
             let id = runtime.descriptor().id.clone();
+            let builtin_home = home.clone();
             let runtime = match interpreter::bind_scope(runtime, &home).await {
                 Ok(runtime) => runtime,
                 Err(error) => {
                     return Ok((
-                        Self::default(),
+                        Self::builtin_only(builtin_home, &host),
                         vec![],
                         vec![LoadFailure::new(Some(id), None, &error)],
                     ));
@@ -1616,16 +1622,7 @@ impl Extensions {
                 review(home, root.clone(), resources, realm, &runtime).await?;
             let worker_settings =
                 hello_settings(&home, root.as_deref(), realm, &runtime.descriptor().id).await;
-            let mut result = Self {
-                session: (!host.session.is_empty()).then(|| host.session.clone()),
-                active: host.attachments.clone(),
-                activity: Some(services::activity::Activity::new(
-                    host.gateway.clone(),
-                    host.attachments.clone(),
-                    host.session.clone(),
-                )),
-                ..Self::default()
-            };
+            let mut result = Self::in_scope(&host);
             let mut admitted = Vec::new();
             // The loader owns the tool map. The map is shared only after the last worker.
             let mut tools = BTreeMap::new();
@@ -1644,6 +1641,7 @@ impl Extensions {
             }
             // Start the workers that the session needs at once at the same time.
             // Admit them in declaration order after all have answered.
+            let claimed_extensions = snapshots.iter().map(|row| row.name().to_owned()).collect();
             let mut rows = Vec::new();
             let mut starts = Vec::new();
             let load = Load {
@@ -1666,12 +1664,72 @@ impl Extensions {
                     result.admit(&mut tools, row, &mut admitted);
                 }
             }
+            result.add_builtins(&mut tools, builtin_home, &claimed_extensions);
             result.tools = Rc::new(tools);
             if let Some(dispatcher) = dispatcher {
                 dispatcher.start(&result);
             }
             Ok((result, admitted, failed))
         })
+    }
+
+    fn in_scope(host: &HostContext) -> Self {
+        Self {
+            session: (!host.session.is_empty()).then(|| host.session.clone()),
+            active: host.attachments.clone(),
+            activity: Some(services::activity::Activity::new(
+                host.gateway.clone(),
+                host.attachments.clone(),
+                host.session.clone(),
+            )),
+            ..Self::default()
+        }
+    }
+
+    pub(in crate::host) fn builtin_only(home: PathBuf, host: &HostContext) -> Self {
+        let mut result = Self::in_scope(host);
+        let mut tools = BTreeMap::new();
+        result.add_builtins(&mut tools, home, &BTreeSet::new());
+        result.tools = Rc::new(tools);
+        result
+    }
+
+    fn add_builtins(
+        &mut self,
+        tools: &mut BTreeMap<String, Export>,
+        home: PathBuf,
+        claimed: &BTreeSet<String>,
+    ) {
+        if self.session.is_none() {
+            return;
+        }
+        let scope = builtin::ExtensionScope { vis_home: home };
+        for extension in builtin::registry() {
+            let rows: Vec<_> = extension
+                .tools()
+                .filter_map(|row| Some((builtin::public_name(extension, row)?, row)))
+                .collect();
+            if claimed.contains(extension.name()) || builtin_collision(tools, &rows) {
+                builtin::shadowed(extension.name());
+                continue;
+            }
+            let instance = extension.open(&scope);
+            for (name, declaration) in rows {
+                tools.insert(
+                    name.clone(),
+                    Export {
+                        backend: Backend::Builtin(instance.clone()),
+                        target: name,
+                        declaration: declaration.clone(),
+                        binding: None,
+                    },
+                );
+            }
+            self.prompts.push(Prompt {
+                worker: None,
+                text: extension.prompt(),
+            });
+        }
     }
 
     /// One worker, with its tools shared at once.
@@ -1738,7 +1796,7 @@ impl Extensions {
             }
             let binding = declared_binding(loose, group, id, tool);
             tools.entry(public).or_insert_with(|| Export {
-                worker: index,
+                backend: Backend::Worker(index),
                 target,
                 declaration: tool.clone(),
                 binding,
@@ -1927,10 +1985,17 @@ impl Extensions {
         self.export(name).is_some()
     }
 
-    pub(in crate::host) async fn call(
+    #[cfg(test)]
+    async fn call(&self, name: &str, args: HostArguments) -> Result<Value, vis_core::ApiError> {
+        self.call_cancellable(name, args, &vis_guest::native::CallbackCancel::default())
+            .await
+    }
+
+    pub(in crate::host) async fn call_cancellable(
         &self,
         name: &str,
         args: HostArguments,
+        cancel: &vis_guest::native::CallbackCancel,
     ) -> Result<Value, vis_core::ApiError> {
         use vis_core::ApiError;
         let unavailable = || {
@@ -1942,13 +2007,15 @@ impl Extensions {
         };
         let export = self.export(name).ok_or_else(unavailable)?;
         nested::invoke(
-            self.workers.get(export.worker).ok_or_else(unavailable)?,
+            |index| self.workers.get(index).cloned(),
             export,
             args,
+            cancel,
             nested::Scope {
                 session: self.session.as_deref(),
                 active: &self.active,
                 chains: &self.chains,
+                activity: self.activity.as_deref(),
             },
             Vec::new(),
         )
@@ -2017,19 +2084,43 @@ fn arguments(tool: &Value, args: HostArguments) -> Option<Object> {
             }
         }
         if let Some(value) = value.or_else(|| param.get("default").cloned()) {
-            let ty = &param["type"];
-            if !ty.as_array().map_or_else(
-                || matches_type(ty, &value),
-                |allowed| allowed.iter().any(|ty| matches_type(ty, &value)),
-            ) {
-                return None;
-            }
             out.insert(key.into(), value);
         } else if param["required"] == true {
             return None;
         }
     }
     input.is_empty().then_some(out)
+}
+
+fn builtin_collision(tools: &BTreeMap<String, Export>, rows: &[(String, &Value)]) -> bool {
+    rows.iter().enumerate().any(|(index, (name, _))| {
+        use crate::host::callbacks::{reserved, same_binding};
+        reserved(name)
+            || rows
+                .iter()
+                .take(index)
+                .any(|(other, _)| same_binding(other, name))
+            || tools.iter().any(|(public, export)| {
+                same_binding(public, name)
+                    || export
+                        .binding
+                        .as_deref()
+                        .is_some_and(|binding| same_binding(binding, name))
+            })
+    })
+}
+
+fn invalid_type<'a>(tool: &'a Value, input: &Object) -> Option<&'a str> {
+    items(tool.get("parameters")?).find_map(|param| {
+        let key = param.get("name")?.as_str()?;
+        let value = input.get(key)?;
+        let ty = param.get("type").unwrap_or(&Value::Null);
+        let valid = ty.as_array().map_or_else(
+            || matches_type(ty, value),
+            |allowed| allowed.iter().any(|ty| matches_type(ty, value)),
+        );
+        (!valid).then_some(key)
+    })
 }
 
 fn matches_type(ty: &Value, value: &Value) -> bool {
@@ -2048,6 +2139,110 @@ fn matches_type(ty: &Value, value: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn session_only_runtime_gets_spel_without_extension_workers() {
+        use crate::host::callbacks::Bindings;
+        use vis_guest::native::Target;
+        let scratch = Scratch(env::temp_dir().join(crate::server::NativeRandom.uuid().unwrap()));
+        fs::create_dir_all(scratch.0.join("bin")).unwrap();
+        let fixture = vis_testkit::load_fixture("runtime-package");
+        let mut descriptor = fixture
+            .pointer("/valid/Session role only/value")
+            .unwrap()
+            .clone();
+        descriptor["protocol_version"] = json!(PROTOCOL_VERSION);
+        fs::write(scratch.0.join("vis-runtime.json"), descriptor.to_string()).unwrap();
+        fs::write(scratch.0.join("bin/toy"), "not started").unwrap();
+        let runtime = Arc::new(Package::read_at(&scratch.0, Target::host().unwrap()).unwrap());
+        assert_eq!(runtime.descriptor().roles, [Role::Session]);
+        let (store, opened, worker) =
+            NativeStore::start(":memory:".into(), scratch.0.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        let (extensions, _, failures) = Extensions::load_report(
+            scratch.0.clone(),
+            None,
+            &scratch.0,
+            ConfigSources::default(),
+            runtime,
+            HostContext {
+                store,
+                session: "session-only".into(),
+                attachments: Default::default(),
+                gateway: Default::default(),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(failures.is_empty());
+        assert!(extensions.workers.is_empty());
+        assert_eq!(
+            extensions.static_prompts()[0].alias.as_deref(),
+            Some("spel")
+        );
+        let mut bindings = Bindings::default();
+        bindings.installed = Some(Rc::new(extensions));
+        let tools = bindings.declarations();
+        let tool = tools.iter().find(|row| row.tool == "spel.help").unwrap();
+        assert_eq!(tool.contract["path"], json!(["spel", "help"]));
+        assert!(!tools.iter().any(|row| row.tool == "spel.open"));
+        let owners = bindings.installed.as_ref().unwrap();
+        let cancel = vis_guest::native::CallbackCancel::default();
+        let value = owners
+            .call_cancellable(&tool.tool, host_args(vec![]), &cancel)
+            .await
+            .unwrap();
+        assert!(value.as_str().unwrap().starts_with("Spel browser tools."));
+        let invalid = owners
+            .call_cancellable(&tool.tool, host_args(vec![json!(42)]), &cancel)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            invalid.envelope()["error"]["message"],
+            "Catalog name must be a string"
+        );
+        worker.join().unwrap();
+    }
+
+    fn host_args(args: Vec<Value>) -> HostArguments {
+        HostArguments {
+            session: None,
+            args,
+            kwargs: None,
+            tool_args: None,
+            call_display: None,
+        }
+    }
+
+    #[test]
+    fn same_name_or_binding_keeps_the_whole_external_namespace() {
+        let mut extensions = Extensions {
+            session: Some("session".into()),
+            ..Extensions::default()
+        };
+        let mut tools = BTreeMap::new();
+        extensions.add_builtins(
+            &mut tools,
+            PathBuf::new(),
+            &BTreeSet::from(["vis-spel".into()]),
+        );
+        assert!(tools.is_empty());
+        assert!(extensions.prompts.is_empty());
+
+        tools.insert(
+            "spel/help".into(),
+            Export {
+                backend: Backend::Worker(0),
+                target: "help".into(),
+                declaration: Value::Null,
+                binding: None,
+            },
+        );
+        extensions.add_builtins(&mut tools, PathBuf::new(), &BTreeSet::new());
+        assert_eq!(tools.len(), 1);
+        assert!(matches!(tools["spel/help"].backend, Backend::Worker(0)));
+        assert!(extensions.prompts.is_empty());
+    }
 
     #[tokio::test]
     async fn worker_starts_overlap_and_keep_their_order() {

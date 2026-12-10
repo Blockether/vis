@@ -16,6 +16,7 @@
     "apps/vis-tui/fixtures/syntax/inputs/python/strings.py",
     "apps/vis-tui/fixtures/transcript/inputs/code-python-36.json",
     "crates/guest/vis-guest/src/babashka.rs",
+    "crates/tools/vis-tool-spel/data/python-parity.json",
     "resources/vis-docs/python-sandbox.md",
     "resources/vis-docs/python-sdk.md"
   ],
@@ -464,6 +465,10 @@
     "crates/llm/vis-providers/tests/fixtures/chat.sse": 1,
     "crates/llm/vis-providers/tests/provider_wire.rs": 1,
     "crates/store/vis-store-sqlite/src/sql.rs": 1,
+    "crates/tools/vis-tool-spel/data/README.md": 3,
+    "crates/tools/vis-tool-spel/data/catalog.json": 6,
+    "crates/tools/vis-tool-spel/data/declaration.json": 2,
+    "crates/tools/vis-tool-spel/src/catalog.rs": 2,
     "crates/xtask/src/openapi.rs": 1,
     "docs/CLI.md": 3,
     "docs/PORTABILITY.md": 3,

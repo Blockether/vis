@@ -1,0 +1,14 @@
+[package]
+name = "vis-tool-spel"
+description = "Offline Spel tool catalog and managed installation reader."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1"
+rusqlite = { version = "0.41", features = ["bundled"] }
+
+[lints]
+workspace = true

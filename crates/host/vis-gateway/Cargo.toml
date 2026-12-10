@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 vis-cli = { path = "../vis-cli" }
+vis-tool-spel = { path = "../../tools/vis-tool-spel" }
 vis-engine = { path = "../../core/vis-engine" }
 vis-providers = { path = "../../llm/vis-providers" }
 vis-model = { path = "../../llm/vis-model", features = ["native"] }

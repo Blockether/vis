@@ -29,6 +29,12 @@ flowchart LR
 | `vis-inference`, `vis-inference-ffi` | Local speech and decisions in `vis`. |
 | `vis-gateway` | Native sockets, timers, files and CLI. Builds `vis`. |
 
+## Compiled extensions
+
+The gateway binds compiled extensions to every session runtime through `BindTools`. A session runtime does not need the extension role. An installed or loose extension with the same name takes precedence over the whole built-in extension.
+
+The built-in Spel binds `spel.help`, `spel.spec` and `spel.installed`. Help and spec describe the full Spel API; browser actions still require the separate Spel extension. `spel.installed` reads `~/.vis/spel/sessions.sqlite3` without running the binary. Its `browsers` flag records the install setting, not the current contents of the browser cache.
+
 ## The core is single-threaded
 
 `async` core code is `!Send`. Keep state in `Rc<RefCell<..>>` and keep `Arc<Mutex<..>>` out of the core. A Tokio `current_thread` runtime with a `LocalSet` runs it. Host threads handle blocking SQLite, guest FFI, large zstd blobs and file trees. Ports return futures.
