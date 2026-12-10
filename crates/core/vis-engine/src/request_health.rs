@@ -312,9 +312,16 @@ impl Calibration {
     }
 
     /// Take a sample from a reply. Short requests and images give poor ratios.
-    pub fn observe(&mut self, route: &str, request: &CanonicalRequest, estimate: u64, input: u64) {
+    /// True when the factor of `route` changed.
+    pub fn observe(
+        &mut self,
+        route: &str,
+        request: &CanonicalRequest,
+        estimate: u64,
+        input: u64,
+    ) -> bool {
         if estimate < 256 || input == 0 || has_images(request) {
-            return;
+            return false;
         }
         let ratio = u128::from(input)
             .saturating_mul(1000)
@@ -327,7 +334,27 @@ impl Calibration {
                 .checked_div(10)
                 .unwrap_or(sample)
         });
-        self.0.insert(route.into(), next);
+        self.0.insert(route.into(), next) != Some(next)
+    }
+
+    /// The factors as a JSON object of route to thousandths.
+    pub fn to_json(&self) -> Value {
+        Value::Object(
+            self.0
+                .iter()
+                .map(|(k, v)| (k.clone(), Value::from(*v)))
+                .collect(),
+        )
+    }
+
+    /// Read saved factors. Drop entries outside the sample bounds.
+    pub fn from_json(value: &Value) -> Self {
+        let rows = value.as_object().into_iter().flatten();
+        Self(
+            rows.filter_map(|(route, v)| Some((route.clone(), v.as_u64()?)))
+                .filter(|(_, v)| (500..=4000).contains(v))
+                .collect(),
+        )
     }
 }
 
@@ -552,6 +579,21 @@ mod tests {
         assert_eq!(calibration.tokens("openai/gpt", 1000), 1010);
         calibration.observe("x/y", &request, 1000, 90_000);
         assert_eq!(calibration.tokens("x/y", 1000), 4000);
+    }
+
+    #[test]
+    fn calibration_round_trips_through_json() {
+        let mut calibration = Calibration::default();
+        let request = CanonicalRequest::default();
+        assert!(calibration.observe("a/b", &request, 1000, 2450));
+        assert!(!calibration.observe("a/b", &request, 1000, 2450));
+        let mut saved = calibration.to_json();
+        saved["bad/range"] = json!(9000);
+        saved["bad/type"] = json!("x");
+        let loaded = Calibration::from_json(&saved);
+        assert_eq!(loaded.tokens("a/b", 1000), 2450);
+        assert_eq!(loaded.tokens("bad/range", 1000), 1600);
+        assert_eq!(loaded.to_json(), json!({"a/b": 2450}));
     }
 
     #[test]

@@ -10,6 +10,7 @@ use vis_providers::ports::{
 };
 use wire::Body;
 
+mod calibration;
 mod client;
 mod credentials;
 mod h2;

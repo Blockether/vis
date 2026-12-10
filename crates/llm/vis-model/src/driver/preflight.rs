@@ -13,7 +13,7 @@ impl ModelDriver {
         route: &str,
     ) -> Result<(Option<ExactInputCount>, u64), Failed> {
         let estimate = vis_engine::request_health::estimate_input_with_history(request, history);
-        let tokens = self.0.calibration.borrow().tokens(route, estimate);
+        let tokens = self.0.calibration.table.borrow().tokens(route, estimate);
         // This check does not reserve output tokens by default.
         let limit = model.input_budget(0);
         let direct =
@@ -30,10 +30,7 @@ impl ModelDriver {
             tokens: count.tokens,
         });
         if let Some(exact) = &exact {
-            self.0
-                .calibration
-                .borrow_mut()
-                .observe(route, request, estimate, exact.tokens);
+            self.0.learn(route, request, estimate, exact.tokens);
         }
         Ok((exact, estimate))
     }

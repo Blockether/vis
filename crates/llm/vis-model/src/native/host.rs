@@ -259,6 +259,8 @@ pub(crate) fn native_routes(
 ) -> (ModelDriver, Rc<Routes>) {
     let time = Rc::new(NativeTime(Instant::now()));
     let threads = Rc::new(crate::native::threads::ThreadFiles::new(&options.vis_home));
+    let saved = crate::native::calibration::load(&options.vis_home);
+    let home = options.vis_home.clone();
     let credentials = Rc::new(NativeCredentials::new(
         options.vis_home,
         options.oauth_clients,
@@ -277,7 +279,11 @@ pub(crate) fn native_routes(
     )
     .with_policy(options.observer, options.timeouts)
     .with_retry_policy(options.retry)
-    .with_thread_cursors(threads);
+    .with_thread_cursors(threads)
+    .with_calibration(
+        saved,
+        Rc::new(move |calibration| crate::native::calibration::save(&home, calibration)),
+    );
     #[cfg(feature = "native-websocket")]
     let driver = driver.with_websocket(Rc::new(crate::native::NativeWebSocket::default()));
     let driver = driver.build();

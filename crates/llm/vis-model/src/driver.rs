@@ -301,7 +301,29 @@ struct Driver {
     spend: Rc<RefCell<(u64, f64)>>,
     /// Input tokens per byte-estimate unit of each route, learned from usage.
     /// Shared with the project-scoped drivers, like `spend`.
-    calibration: Rc<RefCell<vis_engine::request_health::Calibration>>,
+    calibration: Rc<Learned>,
+}
+
+/// The learned token factors and where a change goes. The host saves them so
+/// a restart keeps them.
+#[derive(Default)]
+struct Learned {
+    table: RefCell<vis_engine::request_health::Calibration>,
+    save: Option<Rc<dyn Fn(&vis_engine::request_health::Calibration)>>,
+}
+
+impl Driver {
+    /// Take one usage sample and save the factors when they change.
+    fn learn(&self, route: &str, request: &CanonicalRequest, estimate: u64, input: u64) {
+        let learned = &self.calibration;
+        let changed = learned
+            .table
+            .borrow_mut()
+            .observe(route, request, estimate, input);
+        if changed && let Some(save) = &learned.save {
+            save(&learned.table.borrow());
+        }
+    }
 }
 
 /// The options of a driver that is not shared yet. Only `ModelDriverBuilder::build` makes a
@@ -349,6 +371,19 @@ impl ModelDriverBuilder {
     /// Install a native thread store.
     pub fn with_thread_cursors(mut self, store: Rc<dyn thread::ThreadCursors>) -> Self {
         self.0.threads = thread::Pool::persistent(store, self.0.clock.clone()).into();
+        self
+    }
+
+    /// Start from saved token factors and save each change.
+    pub fn with_calibration(
+        mut self,
+        saved: vis_engine::request_health::Calibration,
+        save: Rc<dyn Fn(&vis_engine::request_health::Calibration)>,
+    ) -> Self {
+        self.0.calibration = Rc::new(Learned {
+            table: RefCell::new(saved),
+            save: Some(save),
+        });
         self
     }
 
@@ -1299,10 +1334,7 @@ impl ModelDriver {
             let failed = match result {
                 Ok((mut reply, can_replay)) => {
                     let input = reply.usage.as_ref().map_or(0, |usage| usage.input);
-                    self.0
-                        .calibration
-                        .borrow_mut()
-                        .observe(&route, sent, estimate, input);
+                    self.0.learn(&route, sent, estimate, input);
                     reply.continuation.exact_input_count = exact_count;
                     self.0.health.borrow_mut().accepted(id);
                     if can_replay {

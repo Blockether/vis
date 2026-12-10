@@ -31,8 +31,8 @@
   },
   "vis-engine": {
     "files": 22,
-    "loc": 8051,
-    "branches": 1322
+    "loc": 8073,
+    "branches": 1323
   },
   "vis-events": {
     "files": 15,
@@ -66,8 +66,8 @@
   },
   "vis-model": {
     "files": 28,
-    "loc": 8882,
-    "branches": 1553
+    "loc": 8933,
+    "branches": 1558
   },
   "vis-policy": {
     "files": 4,
