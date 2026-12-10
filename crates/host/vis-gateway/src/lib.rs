@@ -28,6 +28,8 @@ mod discovery;
 mod events;
 mod host;
 mod log_retention;
+#[cfg(unix)]
+mod login_env;
 #[cfg(any(vis_small_std, test))]
 mod panic_log;
 #[cfg(any(unix, windows))]
@@ -370,10 +372,7 @@ impl vis_cli::Local for NativeLocal {
             Ok(options) => options,
             Err(err) => return vis_cli::Output::user_error(err),
         };
-        match (|| {
-            let rt = gateway_runtime()?;
-            tokio::task::LocalSet::new().block_on(&rt, server::serve(options))
-        })() {
+        match serve(options) {
             Ok(()) => vis_cli::Output::default(),
             Err(err) => vis_cli::Output {
                 code: 1,
@@ -382,6 +381,17 @@ impl vis_cli::Local for NativeLocal {
             },
         }
     }
+}
+
+/// Take the login shell environment, then run the gateway until it stops.
+fn serve(options: Options) -> io::Result<()> {
+    // SAFETY: the gateway runtime and its threads start after this.
+    #[cfg(unix)]
+    unsafe {
+        login_env::adopt();
+    }
+    let rt = gateway_runtime()?;
+    tokio::task::LocalSet::new().block_on(&rt, server::serve(options))
 }
 
 fn gateway_runtime() -> std::io::Result<tokio::runtime::Runtime> {

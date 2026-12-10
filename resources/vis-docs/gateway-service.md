@@ -189,7 +189,20 @@ sudo journalctl -u vis-gateway.service -n 50 --no-pager
 ```
 
 Confirm the service stays active and listens. Run `vis-agent gateway status` as `visgw`.
-Services skip your login shell profile.
+
+### Login shell environment
+
+launchd, systemd and the desktop app start the gateway with a bare environment. At start, the
+gateway runs the login shell of its user once: `$SHELL -l -i -c`, then `$SHELL -l -c` if that
+fails, 10 s each. Bash, `py3` and the runtimes then see what a terminal sees.
+
+- Variables the gateway lacks, such as `JAVA_HOME` or `LANG`, come from the shell.
+- Values set in the unit stay. `VIS_*`, `HOME`, `TMPDIR` and loader variables never come from
+  the shell.
+- The shell `PATH` goes before the unit `PATH`. A gateway started from a terminal keeps its own
+  `PATH` first.
+- The shell sees `VIS_LOGIN_ENV=1`. Skip slow profile steps when it is set.
+- Set `VIS_LOGIN_ENV=0` to turn this off. Restart the gateway after you change a profile.
 
 | Setting | Where to set it |
 | --- | --- |

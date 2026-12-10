@@ -2357,17 +2357,28 @@ impl vis_tools::native::Environment for UserEnv {
     }
 }
 
-/// The jailed Bash `PATH`: the user Rust tools and the package managers come
-/// first when they exist, then the system folders. The jail still decides what
-/// can run.
+/// The jailed Bash `PATH`: the user Rust tools first, then the gateway `PATH`
+/// (the login shell `PATH`, see `login_env`) and the package managers, then the
+/// system folders. The jail still decides what can run.
 #[cfg(not(windows))]
 fn jailed_path(home: &Path) -> String {
-    let user = [home.join(".cargo/bin")];
-    let system = ["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from);
-    user.into_iter()
-        .chain(system)
-        .filter(|dir| dir.is_dir())
-        .chain(["/usr/bin", "/bin"].map(PathBuf::from))
+    let system = ["/usr/bin", "/bin"].map(PathBuf::from);
+    let inherited: Vec<PathBuf> = env::var_os("PATH")
+        .map(|path| env::split_paths(&path).collect())
+        .unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for dir in [home.join(".cargo/bin")]
+        .into_iter()
+        .chain(inherited)
+        .chain(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from))
+        .filter(|dir| dir.is_absolute() && dir.is_dir() && !system.contains(dir))
+        .chain(system.clone())
+    {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    dirs.iter()
         .map(|dir| dir.to_string_lossy().into_owned())
         .collect::<Vec<_>>()
         .join(":")
@@ -2430,11 +2441,14 @@ impl vis_tools::native::Environment for ShellEnv {
         }
         #[cfg(not(windows))]
         {
-            let mut env: BTreeMap<String, String> = [
-                ("HOME".into(), self.home.to_string_lossy().into_owned()),
-                ("PATH".into(), jailed_path(&self.home)),
-            ]
-            .into();
+            // The gateway variables that a jailed command may read: no secret,
+            // proxy, loader or Vis name (`requestable_cli_env`), so `JAVA_HOME`
+            // and the locale reach Bash as in a terminal.
+            let mut env: BTreeMap<String, String> = env::vars()
+                .filter(|(key, _)| vis_guest::native::requestable_cli_env(key))
+                .collect();
+            env.insert("HOME".into(), self.home.to_string_lossy().into_owned());
+            env.insert("PATH".into(), jailed_path(&self.home));
             env.extend(self.proxy.iter().cloned());
             if let Ok(developer) = env::var("DEVELOPER_DIR") {
                 env.insert("DEVELOPER_DIR".into(), developer);
@@ -2468,7 +2482,20 @@ mod file_gate_tests {
         let _ = fs::remove_dir_all(&home);
         assert!(path.starts_with(&format!("{}:", home.join(".cargo/bin").display())));
         assert!(path.ends_with(":/usr/bin:/bin"));
-        assert!(!bare.contains(".cargo"));
+        assert!(!bare.contains(&home.join("none/.cargo").display().to_string()));
+        // The gateway PATH (the login shell PATH) reaches the jail.
+        let inherited = env::var_os("PATH")
+            .map(|path| env::split_paths(&path).collect::<Vec<_>>())
+            .unwrap_or_default();
+        for dir in inherited
+            .iter()
+            .filter(|dir| dir.is_absolute() && dir.is_dir())
+        {
+            assert!(
+                bare.split(':').any(|part| Path::new(part) == dir),
+                "{dir:?} in {bare}"
+            );
+        }
     }
 
     #[test]

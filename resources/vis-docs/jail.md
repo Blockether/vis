@@ -145,8 +145,10 @@ in managed children.
 
 | Jail | Child environment |
 | --- | --- |
-| On | Nonsecret defaults (`PATH`, `HOME`, `LANG`, `TERM`, `TZ`, `TMPDIR`), project values (`.env`, `.env.local`, top-level `environment:`), and session proxy and CA variables |
-| Off | Host environment with project overrides |
+| On | `HOME`, a `PATH` of `~/.cargo/bin`, the gateway `PATH`, Homebrew and `/usr/bin:/bin`, gateway variables without secret, proxy, loader or `VIS_*` names (such as `JAVA_HOME`, `LANG`, `TZ`), project values (`.env`, `.env.local`, top-level `environment:`), and session proxy and CA variables |
+| Off | Gateway environment with project overrides |
+
+The gateway environment includes your [login shell environment](gateway-service.md#login-shell-environment).
 
 Vis always drops inherited variables that could run code before jail setup. Declare needed values
 such as `NODE_OPTIONS` in [`environment:`](configuration.md#environment) or `.env`.

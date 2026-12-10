@@ -30,6 +30,7 @@ impl Drop for TestHome {
 fn cli(home: &std::path::Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_vis"));
     cmd.env_clear()
+        .env("VIS_LOGIN_ENV", "0")
         .env("HOME", home)
         .env("VIS_HOME", home.join("vis-home"));
     cmd
@@ -310,6 +311,7 @@ fn vis_starts_on_its_assigned_port_and_cleans_up_on_term() {
         .arg(format!("-Duser.home={}", test.root.display()))
         .args(["gateway", "start", "--port", "0"])
         .env_clear()
+        .env("VIS_LOGIN_ENV", "0")
         .env("HOME", &test.root)
         .env("VIS_MACHINE_NAME", "  Fixture Machine  ")
         .stdout(Stdio::piped())
@@ -435,6 +437,7 @@ fn vis_starts_on_its_assigned_port_and_cleans_up_on_term() {
     let duplicate = Command::new(env!("CARGO_BIN_EXE_vis"))
         .args(["gateway", "start", "--port", "0"])
         .env_clear()
+        .env("VIS_LOGIN_ENV", "0")
         .env("HOME", &test.root)
         .output()
         .unwrap();
@@ -460,6 +463,7 @@ fn vis_starts_on_its_assigned_port_and_cleans_up_on_term() {
 fn engine_help_and_version_have_the_pinned_shape() {
     let result = Command::new(env!("CARGO_BIN_EXE_vis"))
         .env_clear()
+        .env("VIS_LOGIN_ENV", "0")
         .arg("--help")
         .output()
         .unwrap();
@@ -471,6 +475,7 @@ fn engine_help_and_version_have_the_pinned_shape() {
     );
     let result = Command::new(env!("CARGO_BIN_EXE_vis"))
         .env_clear()
+        .env("VIS_LOGIN_ENV", "0")
         .arg("--version")
         .output()
         .unwrap();
@@ -529,6 +534,7 @@ fn doctor_reads_a_running_gateway() {
 fn runtime_dir_refusal_precedes_version() {
     let result = Command::new(env!("CARGO_BIN_EXE_vis"))
         .env_clear()
+        .env("VIS_LOGIN_ENV", "0")
         .env("VIS_RUNTIME_DIR", "relative-dir")
         .arg("--version")
         .output()
