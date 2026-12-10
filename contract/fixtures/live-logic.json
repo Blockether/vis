@@ -1,5 +1,5 @@
 {
-  "description": "A view with client state. Each step applies one local input to the state, then lists the visible node ids in document order and the bound fields. A copy of an each child has id <each id>/<item key>/<child id>. A tab that is not open, a closed dialog and a node whose `when` is false hide their subtree. `$index` counts all items, also hidden ones.",
+  "description": "A view with client state. Each step applies one local input to the state, then lists the visible node ids in document order and the bound fields. A copy of an each child has id <each id>/<item key>/<child id>. A tab that is not open, a closed dialog and a node whose `when` is false hide their subtree. `$index` counts all items, also hidden ones. An each with `sort` shows its items in the order of its state slot; `$index` stays the place in the owner's order. A press on a button with `is_local` changes only the client state and sends nothing.",
   "view": {
     "title": "Live logic",
     "state": {
@@ -17,7 +17,8 @@
           "name": "Bob",
           "done": false
         }
-      ]
+      ],
+      "order": null
     },
     "nodes": [
       {
@@ -55,6 +56,22 @@
             "$set": [
               "/open",
               true
+            ]
+          }
+        ]
+      },
+      {
+        "id": "sort-name",
+        "type": "button",
+        "label": "Sort by name",
+        "action": "activate",
+        "is_disabled": false,
+        "is_local": true,
+        "on": [
+          {
+            "$sort": [
+              "/order",
+              "name"
             ]
           }
         ]
@@ -126,7 +143,15 @@
                       }
                     }
                   }
-                ]
+                ],
+                "sort": {
+                  "state": "/order",
+                  "keys": {
+                    "name": {
+                      "path": "/name"
+                    }
+                  }
+                }
               }
             ]
           },
@@ -209,6 +234,7 @@
       "visible": [
         "toggle-done",
         "open-drawer",
+        "sort-name",
         "tabs",
         "list",
         "count",
@@ -241,6 +267,7 @@
       "visible": [
         "toggle-done",
         "open-drawer",
+        "sort-name",
         "tabs",
         "list",
         "count",
@@ -268,6 +295,7 @@
       "visible": [
         "toggle-done",
         "open-drawer",
+        "sort-name",
         "tabs",
         "list",
         "count",
@@ -295,6 +323,7 @@
       "visible": [
         "toggle-done",
         "open-drawer",
+        "sort-name",
         "tabs",
         "list",
         "count",
@@ -318,6 +347,7 @@
       "visible": [
         "toggle-done",
         "open-drawer",
+        "sort-name",
         "tabs",
         "people",
         "ada",
@@ -325,6 +355,89 @@
         "pick"
       ],
       "fields": {}
+    },
+    {
+      "input": {
+        "tab": [
+          "tabs",
+          "list"
+        ]
+      },
+      "state": {
+        "tab": "list"
+      },
+      "visible": [
+        "toggle-done",
+        "open-drawer",
+        "sort-name",
+        "tabs",
+        "list",
+        "count",
+        "rows",
+        "rows/a/name",
+        "rows/b/name",
+        "pick"
+      ],
+      "fields": {}
+    },
+    {
+      "input": {
+        "press": "sort-name"
+      },
+      "state": {
+        "order": {
+          "by": "name",
+          "dir": "asc"
+        }
+      },
+      "visible": [
+        "toggle-done",
+        "open-drawer",
+        "sort-name",
+        "tabs",
+        "list",
+        "count",
+        "rows",
+        "rows/a/name",
+        "rows/b/name",
+        "pick"
+      ],
+      "fields": {
+        "rows/a/name": {
+          "text": "0. Ada"
+        }
+      }
+    },
+    {
+      "input": {
+        "press": "sort-name"
+      },
+      "state": {
+        "order": {
+          "by": "name",
+          "dir": "desc"
+        }
+      },
+      "visible": [
+        "toggle-done",
+        "open-drawer",
+        "sort-name",
+        "tabs",
+        "list",
+        "count",
+        "rows",
+        "rows/b/name",
+        "rows/a/name",
+        "pick"
+      ],
+      "fields": {
+        "rows/b/name": {
+          "text": "1. Bob"
+        },
+        "rows/a/name": {
+          "text": "0. Ada"
+        }
+      }
     }
   ]
 }

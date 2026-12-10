@@ -109,6 +109,15 @@ fn state_is_a_bounded_map() {
     assert!(check(&json!([1]), &json!([])).is_err());
     let big = json!({"s": "x".repeat(70_000)});
     assert!(check(&big, &json!([])).expect_err("size").contains("bytes"));
+    let mut deep = json!(1);
+    for _ in 0..17 {
+        deep = json!({ "a": deep });
+    }
+    assert!(
+        check(&deep, &json!([]))
+            .expect_err("depth")
+            .contains("deeper")
+    );
 }
 
 #[test]
@@ -123,11 +132,113 @@ fn the_logic_fixture_is_a_valid_view() {
 }
 
 #[test]
-fn a_copy_id_finds_its_template() {
+fn a_copy_names_its_each_and_template() {
     let nodes = json!([{"id":"rows","type":"each","items":{"$lit":[]},"key":"/id","children":[
-        {"id":"row","type":"section","children":[{"id":"go","type":"button","label":"Go"}]}]}]);
-    let found = super::copy_template(&nodes, "rows/b/go").map(|n| n["label"].clone());
+        {"id":"row","type":"section","children":[{"id":"go","type":"button","label":"Go"}]}]},
+        {"id":"go2","type":"button","label":"Out"}]);
+    let found = super::copy_template(&nodes, "rows", "go").map(|n| n["label"].clone());
     assert_eq!(found, Some(json!("Go")));
-    assert!(super::copy_template(&nodes, "rows//go").is_none());
-    assert!(super::copy_template(&nodes, "other/b/go").is_none());
+    assert!(super::copy_template(&nodes, "rows", "go2").is_none());
+    assert!(super::copy_template(&nodes, "row", "go").is_none());
+}
+
+#[test]
+fn an_input_cannot_sit_in_an_each() {
+    let state = json!({"rows": []});
+    let view = nodes(
+        json!({"id":"e","type":"each","items":{"$state":"/rows"},"key":"/id",
+        "children":[{"id":"c","type":"checkbox","label":"x"}]}),
+    );
+    assert!(
+        check(&state, &view)
+            .expect_err("input")
+            .contains("cannot sit in an each")
+    );
+}
+
+#[test]
+fn a_reorderable_each_needs_literal_unique_keys() {
+    let state = json!({"rows": [], "s": null});
+    let each = |items: Value| {
+        nodes(
+            json!({"id":"e","type":"each","items":items,"key":"/id","is_reorderable":true,
+            "sort":{"state":"/s","keys":{"name":{"path":"/name"}}},
+            "children":[{"id":"p","type":"divider"}]}),
+        )
+    };
+    let lit = json!({"$lit":[{"id":"a"},{"id":"b"}]});
+    assert_eq!(check(&state, &each(lit.clone())), Ok(()));
+    assert_eq!(
+        super::order_ids(&each(lit)[0]),
+        Some(vec!["a".to_owned(), "b".to_owned()])
+    );
+    assert!(
+        check(&state, &each(json!({"$state":"/rows"})))
+            .expect_err("lit")
+            .contains("literal")
+    );
+    let twice = json!({"$lit":[{"id":"a"},{"id":"a"}]});
+    assert!(
+        check(&state, &each(twice))
+            .expect_err("dup")
+            .contains("not unique")
+    );
+}
+
+#[test]
+fn a_sort_slot_is_declared() {
+    let view = |slot: &str| {
+        nodes(
+            json!({"id":"e","type":"each","items":{"$lit":[]},"key":"/id",
+            "sort":{"state":slot,"keys":{"name":{"path":"/name"}}},
+            "children":[{"id":"p","type":"divider"}]}),
+        )
+    };
+    let state = json!({"s": null});
+    assert_eq!(check(&state, &view("/s")), Ok(()));
+    assert!(
+        check(&state, &view("/t"))
+            .expect_err("slot")
+            .contains("expr_state")
+    );
+}
+
+#[test]
+fn a_reorder_names_known_items() {
+    let table = json!({"id":"t","type":"table","is_reorderable":true,
+        "rows":[{"id":"a"},{"id":"b"}]});
+    let body = |item: &str, before: Value| json!({"item_id": item, "before_id": before});
+    let ok = super::reorder(Some(&table), Some("t"), &body("b", json!("a")));
+    assert_eq!(ok, Ok(json!({"node_id":"t","item_id":"b","before_id":"a"})));
+    assert!(super::reorder(Some(&table), Some("t"), &body("b", Value::Null)).is_ok());
+    assert_eq!(
+        super::reorder(Some(&table), Some("t"), &body("z", Value::Null)),
+        Err("unknown_item")
+    );
+    assert_eq!(
+        super::reorder(Some(&table), Some("t"), &body("a", json!("a"))),
+        Err("unknown_item")
+    );
+    let fixed = json!({"id":"t","type":"table","rows":[{"id":"a"}]});
+    assert_eq!(
+        super::reorder(Some(&fixed), Some("t"), &body("a", Value::Null)),
+        Err("not_reorderable")
+    );
+    assert_eq!(
+        super::reorder(None, Some("t"), &body("a", Value::Null)),
+        Err("unknown_node")
+    );
+}
+
+#[test]
+fn a_local_button_sends_no_press() {
+    assert!(super::sends_press(&json!({"type":"button"})));
+    assert!(!super::sends_press(
+        &json!({"type":"button","is_local":true})
+    ));
+    assert!(!super::sends_press(&json!({"type":"paragraph"})));
+    assert_eq!(
+        super::press_event("go", Some(&json!({"each_id":"rows","key":"b"}))),
+        json!({"node_id":"go","copy":{"each_id":"rows","key":"b"}})
+    );
 }

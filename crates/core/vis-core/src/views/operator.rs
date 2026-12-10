@@ -477,14 +477,21 @@ impl ViewRegistry {
             let node_id = nonblank(&body["node_id"]);
             let view = entry.picture();
             let nodes = &view["nodes"];
-            let authored = node_id.and_then(|id| node(nodes, id));
-            // A press on an `each` copy acts on its template and reports the copy id.
-            let is_copy = authored.is_none() && name == "activate";
-            let target = authored.or_else(|| {
-                node_id
-                    .filter(|_| is_copy)
-                    .and_then(|id| super::logic::copy_template(nodes, id))
-            });
+            // A press in an `each` copy names the template and the copy: the each and its key.
+            let copy = body.get("copy").filter(|c| c.is_object());
+            let is_copy = copy.is_some();
+            if is_copy && name != "activate" {
+                return Err(invalid_action(entry, "only activate takes copy"));
+            }
+            let target = match (node_id, copy) {
+                (Some(id), Some(c)) => super::logic::copy_template(
+                    nodes,
+                    c.get("each_id").and_then(Value::as_str).unwrap_or_default(),
+                    id,
+                ),
+                (Some(id), None) => node(nodes, id),
+                (None, _) => None,
+            };
             let now = gw.ports().clock.wall_ms();
             let supported = match name {
                 "submit" => entry.is_input || is_app || node_id.is_some(),
@@ -515,7 +522,7 @@ impl ViewRegistry {
                     return Ok(answer);
                 }
             }
-            if is_app
+            if (is_app || name == "reorder")
                 && let Some(base) = body["base_seq"].as_u64()
                 && base != entry.sequence()
             {
@@ -755,7 +762,7 @@ impl ViewRegistry {
                     if target["is_disabled"] == true {
                         return Ok(refuse("disabled"));
                     }
-                    if !matches!(target["type"].as_str(), Some("button" | "card" | "menu")) {
+                    if !super::logic::sends_press(target) {
                         return Ok(refuse("unsupported"));
                     }
                     if let Some(outcome) = self.guest(gw, entry, &body).await? {
@@ -772,8 +779,14 @@ impl ViewRegistry {
                         )
                         .await?;
                     }
-                    entry.event("activate", json!({"node_id":id}), now);
+                    entry.event("activate", super::logic::press_event(id, copy), now);
                     answer["node_id"] = json!(id);
+                }
+                "reorder" => {
+                    return match super::logic::reorder(target, node_id, &body) {
+                        Ok(event) => self.reorder(gw, entry, &body, event, answer).await,
+                        Err(reason) => Ok(refuse(reason)),
+                    };
                 }
                 "shortcut" => {
                     let key = &body["key"];
@@ -836,6 +849,25 @@ impl ViewRegistry {
         } else {
             None
         }
+    }
+
+    /// Give a checked reorder to a guest owner, or record its event.
+    async fn reorder(
+        &self,
+        gw: &Gateway,
+        entry: &Entry,
+        body: &Value,
+        event: Value,
+        mut answer: Value,
+    ) -> Result<Value, ApiError> {
+        if let Some(outcome) = self.guest(gw, entry, body).await? {
+            return Ok(outcome);
+        }
+        if let (Some(m), Some(id)) = (answer.as_object_mut(), event.get("node_id")) {
+            m.insert("node_id".into(), id.clone());
+        }
+        entry.event("reorder", event, gw.ports().clock.wall_ms());
+        Ok(answer)
     }
 
     async fn guest(

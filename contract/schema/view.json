@@ -163,6 +163,25 @@
         ]
       }
     },
+    "each_copy": {
+      "description": "The copy of an `each` template that the person pressed. `node_id` is then the template id.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "each_id": {
+          "$ref": "common.json#/$defs/non_blank_string"
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "each_id",
+        "key"
+      ]
+    },
     "operator_action": {
       "oneOf": [
         {
@@ -261,11 +280,52 @@
             },
             "node_id": {
               "$ref": "common.json#/$defs/non_blank_string"
+            },
+            "copy": {
+              "$ref": "#/$defs/each_copy"
             }
           },
           "required": [
             "action",
             "node_id"
+          ]
+        },
+        {
+          "description": "Move one item of a reorderable `each` or table before another item, or to the end when `before_id` is null.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "const": "reorder"
+            },
+            "node_id": {
+              "$ref": "common.json#/$defs/non_blank_string"
+            },
+            "item_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "before_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "base_seq": {
+              "description": "The state version the client moved. A newer write to the same node refuses with `conflict`.",
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "action",
+            "node_id",
+            "item_id",
+            "before_id",
+            "base_seq"
           ]
         },
         {
@@ -2228,6 +2288,16 @@
               },
               "minItems": 0,
               "uniqueItems": true
+            },
+            "is_sortable": {
+              "description": "A person can sort the rows by a column header. The sort is local to the client and replaces `order` there.",
+              "type": "boolean",
+              "default": false
+            },
+            "is_reorderable": {
+              "description": "A person can move a row. The client sends `reorder`; the owner moves the row and replaces `rows`.",
+              "type": "boolean",
+              "default": false
             }
           },
           "required": [
@@ -3218,6 +3288,11 @@
             },
             "on": {
               "$ref": "#/$defs/actions"
+            },
+            "is_local": {
+              "description": "True when a press only runs `on` in the client. The owner gets no event.",
+              "type": "boolean",
+              "default": false
             },
             "label": {
               "$ref": "common.json#/$defs/non_blank_string"
@@ -4674,7 +4749,7 @@
           ],
           "type": "object",
           "additionalProperties": false,
-          "description": "Repeats its children for each item of the `items` list. The client builds one copy per item, keyed by the `key` path of the item; a child's id becomes `<each id>/<key>/<child id>`. At most 500 items show.",
+          "description": "Repeats its children for each item of the `items` list. The client builds one copy per item, keyed by the `key` path of the item; a child's id becomes `<each id>/<key>/<child id>`. A press in a copy sends the template id and `copy`: the each id and the item key. Only buttons and cards act in a copy. At most 500 items show.",
           "properties": {
             "id": {
               "$ref": "common.json#/$defs/non_blank_string"
@@ -4696,6 +4771,14 @@
             },
             "empty": {
               "$ref": "common.json#/$defs/non_blank_string"
+            },
+            "sort": {
+              "$ref": "#/$defs/each_sort"
+            },
+            "is_reorderable": {
+              "description": "True when the person can drag an item to a new place. The client sends a `reorder` action; the owner checks it and sets the new `items`. Needs literal `items`: `{\"$lit\": [...]}`.",
+              "type": "boolean",
+              "default": false
             },
             "children": {
               "type": "array",
@@ -4941,9 +5024,66 @@
           "required": [
             "$toggle"
           ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "$sort": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "$sort"
+          ]
         }
       ],
-      "description": "A local change of the view state: `{\"$set\": [path, expr]}` or `{\"$toggle\": path}`."
+      "description": "A local change of the view state: `{\"$set\": [path, expr]}`, `{\"$toggle\": path}` or `{\"$sort\": [path, key]}`. `$sort` sets the slot to `{\"by\": key, \"dir\": \"asc\"}`, or flips `dir` when the slot already sorts by that key. A batch that leaves the state over 64 KiB or deeper than 16 levels, or writes below a value that is not a map, changes nothing."
+    },
+    "each_sort": {
+      "description": "Local sorting of an `each`. The `state` slot holds null for the owner's order, or `{\"by\": key, \"dir\": \"asc\" | \"desc\"}`. `$sort` actions change it. The sort is stable; a missing value or a value of another kind sorts last. Text compares by UTF-16 code units, numbers as numbers. `$index` stays the place in the owner's order.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/state_path"
+        },
+        "keys": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 8,
+          "propertyNames": {
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "path": {
+                "$ref": "#/$defs/state_path"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "text",
+                  "number"
+                ],
+                "default": "text"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          }
+        }
+      },
+      "required": [
+        "state",
+        "keys"
+      ]
     },
     "actions": {
       "type": "array",
@@ -5635,7 +5775,11 @@
           "password": ["label"],
           "plaintext": ["label"],
           "range": ["label"],
-          "select": ["label"]
+          "select": ["label"],
+          "each": ["empty", "items", "label"],
+          "tabs": ["default", "label"],
+          "avatar": ["size", "text", "tone"],
+          "skeleton": ["lines", "variant"]
         },
         "append": {
           "log": ["lines", "tone"],

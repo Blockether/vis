@@ -17716,6 +17716,7 @@
             "invalid",
             "missing_values",
             "not_cancellable",
+            "not_reorderable",
             "stale",
             "stale_revision",
             "unbound",
@@ -22224,6 +22225,7 @@
             "activate",
             "change",
             "draft",
+            "reorder",
             "select",
             "shortcut",
             "submit",
@@ -22293,6 +22295,16 @@
         },
         "is_removed": {
           "type": "boolean"
+        },
+        "copy": {
+          "$ref": "view.json#/$defs/each_copy"
+        },
+        "before_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
         }
       },
       "required": [
