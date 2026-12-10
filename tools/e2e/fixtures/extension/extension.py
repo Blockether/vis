@@ -8,12 +8,12 @@ def public_helper(name):
 
 
 @ext.tool
-def echo(value):
+async def echo(value):
     return value
 
 
 class Hello:
-    def greet(self, name, punctuation="!"):
+    async def greet(self, name, punctuation="!"):
         return public_helper(name) + punctuation
 
 

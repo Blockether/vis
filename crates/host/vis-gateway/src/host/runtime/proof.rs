@@ -408,7 +408,7 @@ async fn discovered_project_extensions_refuse_client_collisions_before_session_c
         sources.join("greeting.py"),
         r#"from blockether import vis
 ext = vis.Extension("greeting", description="A loose greeting.")
-def greet() -> str:
+async def greet() -> str:
     """Return a greeting."""
     return "hello"
 ext.expose(greet, name="greet")

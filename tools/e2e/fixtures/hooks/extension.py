@@ -11,7 +11,7 @@ def record(row):
 
 
 class Probe:
-    def environment(self):
+    async def environment(self):
         return {
             "executables": json.loads(os.environ.get("VIS_EXTENSION_EXECUTABLES", "{}")),
             "state": os.environ.get("VIS_HOME"),

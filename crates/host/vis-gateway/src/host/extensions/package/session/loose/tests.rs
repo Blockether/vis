@@ -53,7 +53,7 @@ except PermissionError:
 else:
     raise AssertionError("the parent directory is readable")
 
-def greet() -> str:
+async def greet() -> str:
     """Return the test message."""
     return {answer:?} + message
 
@@ -401,7 +401,7 @@ async fn pinned_discovery_honors_scope_globs_reload_and_manifest_precedence() {
     let explicit = root_dir.join("glob/pack");
     let greet = |prefix| {
         format!(
-            "from __future__ import annotations\nfrom blockether import vis\next = vis.Extension('hello', description={prefix:?})\ndef greet() -> str:\n    \"\"\"Return the test message.\"\"\"\n    return {prefix:?}\next.expose(greet, name='greet')\n"
+            "from __future__ import annotations\nfrom blockether import vis\next = vis.Extension('hello', description={prefix:?})\nasync def greet() -> str:\n    \"\"\"Return the test message.\"\"\"\n    return {prefix:?}\next.expose(greet, name='greet')\n"
         )
     };
     source(&global, "global.py", greet("global"));
@@ -442,7 +442,7 @@ async fn pinned_discovery_honors_scope_globs_reload_and_manifest_precedence() {
     source(
         &manifest,
         "greeter.py",
-        "def greet():\n    return 'manifest'\n",
+        "async def greet():\n    return 'manifest'\n",
     );
     let (state, operator, jail, packages, stage) = (
         home.clone(),
@@ -763,7 +763,7 @@ from blockether.vis._binding import get
 ext = vis.Extension()
 
 @ext.tool(name="proof")
-def proof() -> str:
+async def proof() -> str:
     """Call a logging service."""
     get("sync").backend.log("info", "Metadata service proof", None)
     return "logged"
@@ -777,7 +777,7 @@ def proof() -> str:
             "proof.clj",
             "proof.clj#proof",
             r#"(ns proof (:require [vis :as vis]))
-(defn proof []
+(vis/defasync proof []
   (vis/notify! "Worker notice" {:level "success" :notice-id "metadata-test"})
   (let [caller (vis/caller)
         models (vis/list-models! {:provider "one" :is_available true})

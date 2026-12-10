@@ -4,5 +4,5 @@ ext = Extension()
 
 
 @ext.tool
-def greet(name: str) -> str:
+async def greet(name: str) -> str:
     return f"Hello, {name}!"

@@ -3,6 +3,7 @@
 The fake transport checks commands and typed results without SSH or network access.
 """
 
+import asyncio
 import importlib.util
 import os
 import re
@@ -127,7 +128,7 @@ def test_run_builds_a_command_result(monkeypatch):
     configure(monkeypatch)
     spawn, calls = fake_spawn([(0, b"out\n", b"warn", False)])
     monkeypatch.setattr(uplink, "_spawn", spawn)
-    result = uplink.uplink.run("printf hi", timeout_s=7)
+    result = asyncio.run(uplink.uplink.run("printf hi", timeout_s=7))
     assert isinstance(result, uplink.CommandResult)
     assert result.command == "printf hi"
     assert result.exit_code == 0
@@ -144,7 +145,7 @@ def test_run_timeout_reports_none_exit(monkeypatch):
     configure(monkeypatch)
     spawn, _ = fake_spawn([(None, b"", b"killed", True)])
     monkeypatch.setattr(uplink, "_spawn", spawn)
-    result = uplink.uplink.run("sleep 999")
+    result = asyncio.run(uplink.uplink.run("sleep 999"))
     assert result.exit_code is None
     assert result.is_timed_out is True
 
@@ -153,7 +154,7 @@ def test_run_truncates_oversized_capture(monkeypatch):
     configure(monkeypatch)
     spawn, _ = fake_spawn([(0, b"a" * (uplink._MAX_CAPTURE_BYTES + 5), b"", False)])
     monkeypatch.setattr(uplink, "_spawn", spawn)
-    result = uplink.uplink.run("yes")
+    result = asyncio.run(uplink.uplink.run("yes"))
     assert len(result.stdout) == uplink._MAX_CAPTURE_BYTES
     assert result.is_truncated is True
 
@@ -183,7 +184,7 @@ def test_service_parses_systemctl_show(monkeypatch):
     )
     spawn, calls = fake_spawn([(0, show, b"", False)])
     monkeypatch.setattr(uplink, "_spawn", spawn)
-    status = uplink.uplink.service("visgw")
+    status = asyncio.run(uplink.uplink.service("visgw"))
     assert isinstance(status, uplink.ServiceStatus)
     assert status.load_state == "loaded"
     assert status.active_state == "active"
@@ -197,7 +198,7 @@ def test_service_main_pid_zero_becomes_none(monkeypatch):
     configure(monkeypatch)
     spawn, _ = fake_spawn([(0, b"MainPID=0\nActiveState=inactive\n", b"", False)])
     monkeypatch.setattr(uplink, "_spawn", spawn)
-    status = uplink.uplink.service("visgw")
+    status = asyncio.run(uplink.uplink.service("visgw"))
     assert status.main_pid is None
     assert status.is_enabled is False
 
@@ -209,7 +210,7 @@ def test_health_parses_body_and_code(monkeypatch):
     configure(monkeypatch)
     spawn, _ = fake_spawn([(0, b'{"status":"ok"}\n200', b"", False)])
     monkeypatch.setattr(uplink, "_spawn", spawn)
-    check = uplink.uplink.health(port=7890, path="/healthz")
+    check = asyncio.run(uplink.uplink.health(port=7890, path="/healthz"))
     assert isinstance(check, uplink.HealthCheck)
     assert check.url == "http://127.0.0.1:7890/healthz"
     assert check.status_code == 200
@@ -222,7 +223,7 @@ def test_health_reports_connection_failures(monkeypatch):
     configure(monkeypatch)
     spawn, _ = fake_spawn([(7, b"\n000", b"curl: (7) Failed to connect", False)])
     monkeypatch.setattr(uplink, "_spawn", spawn)
-    check = uplink.uplink.health(port=1)
+    check = asyncio.run(uplink.uplink.health(port=1))
     assert check.status_code is None
     assert check.is_ok is False
     assert "Failed to connect" in (check.error or "")
@@ -239,7 +240,7 @@ def test_info_parses_linux_facts(monkeypatch):
     )
     spawn, _ = fake_spawn([(0, facts, b"", False)])
     monkeypatch.setattr(uplink, "_spawn", spawn)
-    info = uplink.uplink.info()
+    info = asyncio.run(uplink.uplink.info())
     assert isinstance(info, uplink.HostInfo)
     assert info.host == "root@10.0.0.5"
     assert info.hostname == "gw"
@@ -254,7 +255,7 @@ def test_info_truncates_decimal_uptime(monkeypatch):
     facts = b"hostname=gw\nkernel=Linux\nuptime_s=983256.91\nmem_total_kb=\nmem_available_kb=\n"
     spawn, _ = fake_spawn([(0, facts, b"", False)])
     monkeypatch.setattr(uplink, "_spawn", spawn)
-    assert uplink.uplink.info().uptime_seconds == 983256
+    assert asyncio.run(uplink.uplink.info()).uptime_seconds == 983256
 
 
 def test_info_answers_none_where_proc_is_missing(monkeypatch):
@@ -262,7 +263,7 @@ def test_info_answers_none_where_proc_is_missing(monkeypatch):
     facts = b"hostname=gw\nkernel=Linux\nuptime_s=\nmem_total_kb=\nmem_available_kb=\n"
     spawn, _ = fake_spawn([(0, facts, b"", False)])
     monkeypatch.setattr(uplink, "_spawn", spawn)
-    info = uplink.uplink.info()
+    info = asyncio.run(uplink.uplink.info())
     assert info.uptime_seconds is None
     assert info.mem_total_mb is None
     assert info.mem_available_mb is None
@@ -287,7 +288,7 @@ def test_put_streams_local_bytes_into_remote_cat(monkeypatch, tmp_path):
     local.write_bytes(b"\x00\x01hello")
     transfer, calls = fake_transfer([(0, b"", "")])
     monkeypatch.setattr(uplink, "_stream_transfer", transfer)
-    result = uplink.uplink.put(str(local), "/srv/app/payload.bin")
+    result = asyncio.run(uplink.uplink.put(str(local), "/srv/app/payload.bin"))
     assert isinstance(result, uplink.TransferResult)
     assert result.size_bytes == 7
     assert calls[0]["input"] == b"\x00\x01hello"
@@ -302,7 +303,7 @@ def test_put_failure_raises_with_remote_stderr(monkeypatch, tmp_path):
     transfer, _ = fake_transfer([(1, b"", "disk full")])
     monkeypatch.setattr(uplink, "_stream_transfer", transfer)
     with pytest.raises(RuntimeError, match="disk full"):
-        uplink.uplink.put(str(local), "/srv/x")
+        asyncio.run(uplink.uplink.put(str(local), "/srv/x"))
 
 
 def test_put_accepts_files_larger_than_64_mib(monkeypatch, large_file):
@@ -311,7 +312,7 @@ def test_put_accepts_files_larger_than_64_mib(monkeypatch, large_file):
     monkeypatch.setattr(
         uplink, "_ssh_argv", lambda *_: ([sys.executable, "-c", command], {})
     )
-    result = uplink.uplink.put(str(large_file), "/srv/model.onnx.data")
+    result = asyncio.run(uplink.uplink.put(str(large_file), "/srv/model.onnx.data"))
     assert result.size_bytes == large_file.stat().st_size
 
 
@@ -322,10 +323,10 @@ def test_put_accepts_cap_inclusively(monkeypatch, tmp_path):
     local.write_bytes(b"data")
     transfer, _ = fake_transfer([(0, b"", "")])
     monkeypatch.setattr(uplink, "_stream_transfer", transfer)
-    assert uplink.uplink.put(str(local), "/srv/payload").size_bytes == 4
+    assert asyncio.run(uplink.uplink.put(str(local), "/srv/payload")).size_bytes == 4
     local.write_bytes(b"extra")
     with pytest.raises(ValueError, match="copy cap"):
-        uplink.uplink.put(str(local), "/srv/payload")
+        asyncio.run(uplink.uplink.put(str(local), "/srv/payload"))
 
 
 def test_put_rejects_more_than_16_gib_before_spawning(monkeypatch, tmp_path):
@@ -340,13 +341,13 @@ def test_put_rejects_more_than_16_gib_before_spawning(monkeypatch, tmp_path):
         lambda *_args, **_kwargs: pytest.fail("started transfer"),
     )
     with pytest.raises(ValueError, match="copy cap"):
-        uplink.uplink.put(str(local), "/srv/too-large")
+        asyncio.run(uplink.uplink.put(str(local), "/srv/too-large"))
 
 
 def test_put_rejects_nonregular_file(monkeypatch):
     configure(monkeypatch)
     with pytest.raises(ValueError, match="regular file"):
-        uplink.uplink.put(os.devnull, "/srv/not-a-file")
+        asyncio.run(uplink.uplink.put(os.devnull, "/srv/not-a-file"))
 
 
 def test_get_writes_remote_bytes_to_local_parents(monkeypatch, tmp_path):
@@ -354,7 +355,7 @@ def test_get_writes_remote_bytes_to_local_parents(monkeypatch, tmp_path):
     transfer, calls = fake_transfer([(0, b"\x00\x01binary", "")])
     monkeypatch.setattr(uplink, "_stream_transfer", transfer)
     target = tmp_path / "deep/dir/out.bin"
-    result = uplink.uplink.get("/etc/app.conf", str(target))
+    result = asyncio.run(uplink.uplink.get("/etc/app.conf", str(target)))
     assert result.size_bytes == 8
     assert target.read_bytes() == b"\x00\x01binary"
     assert (
@@ -368,7 +369,7 @@ def test_get_missing_file_raises(monkeypatch, tmp_path):
     transfer, _ = fake_transfer([(1, b"", "cat: /nope: No such file")])
     monkeypatch.setattr(uplink, "_stream_transfer", transfer)
     with pytest.raises(RuntimeError, match="No such file"):
-        uplink.uplink.get("/nope", str(tmp_path / "out"))
+        asyncio.run(uplink.uplink.get("/nope", str(tmp_path / "out")))
 
 
 def test_get_accepts_files_larger_than_64_mib(monkeypatch, large_file, tmp_path):
@@ -380,7 +381,7 @@ def test_get_accepts_files_larger_than_64_mib(monkeypatch, large_file, tmp_path)
         lambda *_: ([sys.executable, "-c", command, str(large_file)], {}),
     )
     target = tmp_path / "download.bin"
-    result = uplink.uplink.get("/srv/model.onnx.data", str(target))
+    result = asyncio.run(uplink.uplink.get("/srv/model.onnx.data", str(target)))
     assert result.size_bytes == large_file.stat().st_size
     assert target.stat().st_size == result.size_bytes
     with target.open("rb") as handle:
@@ -394,7 +395,7 @@ def test_get_accepts_cap_inclusively(monkeypatch, tmp_path):
     transfer, _ = fake_transfer([(0, b"data", "")])
     monkeypatch.setattr(uplink, "_stream_transfer", transfer)
     target = tmp_path / "out.bin"
-    assert uplink.uplink.get("/srv/payload", str(target)).size_bytes == 4
+    assert asyncio.run(uplink.uplink.get("/srv/payload", str(target))).size_bytes == 4
     assert target.read_bytes() == b"data"
 
 
@@ -406,7 +407,7 @@ def test_get_rejects_over_cap_without_replacing_existing_file(monkeypatch, tmp_p
     target = tmp_path / "out.bin"
     target.write_bytes(b"original")
     with pytest.raises(ValueError, match="copy cap"):
-        uplink.uplink.get("/srv/too-large", str(target))
+        asyncio.run(uplink.uplink.get("/srv/too-large", str(target)))
     assert calls[0]["argv"][-1] == "head -c 5 /srv/too-large"
     assert target.read_bytes() == b"original"
     assert not list(tmp_path.glob(".uplink-*"))
@@ -419,7 +420,7 @@ def test_get_failure_preserves_existing_file(monkeypatch, tmp_path):
     target = tmp_path / "out.bin"
     target.write_bytes(b"original")
     with pytest.raises(RuntimeError, match="disk full"):
-        uplink.uplink.get("/srv/partial", str(target))
+        asyncio.run(uplink.uplink.get("/srv/partial", str(target)))
     assert target.read_bytes() == b"original"
     assert not list(tmp_path.glob(".uplink-*"))
 
@@ -433,7 +434,7 @@ def test_get_timeout_removes_partial_download(monkeypatch, tmp_path):
     target = tmp_path / "out.bin"
     target.write_bytes(b"original")
     with pytest.raises(RuntimeError, match="timed out"):
-        uplink.uplink.get("/srv/partial", str(target), timeout_s=1)
+        asyncio.run(uplink.uplink.get("/srv/partial", str(target), timeout_s=1))
     assert target.read_bytes() == b"original"
     assert not list(tmp_path.glob(".uplink-*"))
 

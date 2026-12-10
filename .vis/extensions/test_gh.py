@@ -7,6 +7,7 @@ one job that fails and two that are still running when the first poll lands.
 `fixtures/ops.json` records the updates sent to the engine; `view.json` is the final picture.
 """
 
+import asyncio
 import json
 import pathlib
 import re
@@ -282,7 +283,7 @@ def test_the_head_says_when_the_run_began(monkeypatch):
 
     monkeypatch.setattr(gh, "watch", capture)
 
-    assert gh.gh.watch(run=32146686161) == settled(32146686161)
+    assert asyncio.run(gh.gh.watch(run=32146686161)) == settled(32146686161)
 
     # Regression, session a64d44c2-8228-455f-926e-b3381f19a93b: a live run showed progress
     # and elapsed durations but never the calendar date and time it began, so a run opened
@@ -1100,7 +1101,7 @@ def test_an_explicit_running_run_still_yields_to_its_replacement(monkeypatch):
 
     monkeypatch.setattr(gh, "watch", capture_watch)
 
-    assert gh.gh.watch(32146686161) == settled(32146686161)
+    assert asyncio.run(gh.gh.watch(32146686161)) == settled(32146686161)
     assert received["superseded_by"](first) == replacement
 
 
@@ -1242,7 +1243,7 @@ def test_a_watch_follows_the_run_that_replaced_the_watched_one(recorder, monkeyp
     monkeypatch.setattr(gh, "job_log", lambda owner, job_id, lines: failing_log())
     monkeypatch.setattr(gh, "newer_run", newer)
 
-    result = gh.gh.watch(32146686161)
+    result = asyncio.run(gh.gh.watch(32146686161))
 
     assert (result.run_id, result.ending, result.conclusion) == (
         32146699999,
@@ -1275,7 +1276,7 @@ def test_a_replacement_that_cannot_be_opened_is_named_with_the_reason(monkeypatc
     monkeypatch.setattr(gh, "repo_of", lambda payload, repo=None: "Blockether/vis")
     monkeypatch.setattr(gh, "watch", one_watch)
 
-    result = gh.gh.watch(32146686161)
+    result = asyncio.run(gh.gh.watch(32146686161))
 
     assert (result.ending, result.replacement_run_id, result.superseded_run_ids) == (
         "superseded",
@@ -1539,7 +1540,7 @@ def test_device_login_keeps_the_oauth_code_inside_human_input(monkeypatch):
     monkeypatch.setattr(gh, "_Bash", start)
     monkeypatch.setattr(gh.vis.hitl, "ask", ask)
 
-    result = gh.gh.login()
+    result = asyncio.run(gh.gh.login())
 
     assert result == gh.Account(
         hostname="github.com", is_authenticated=True, was_already_authenticated=False
@@ -1583,11 +1584,11 @@ def test_login_returns_without_hitl_when_the_cli_is_already_authenticated(monkey
         ),
     )
 
-    assert gh.gh.login() == gh.Account(
+    assert asyncio.run(gh.gh.login()) == gh.Account(
         hostname="github.com", is_authenticated=True, was_already_authenticated=True
     )
     with pytest.raises(ValueError, match="host name"):
-        gh.gh.login("github.com; echo unsafe")
+        asyncio.run(gh.gh.login("github.com; echo unsafe"))
 
 
 def test_cancelling_device_login_stops_the_waiting_process(monkeypatch):
@@ -1609,7 +1610,7 @@ def test_cancelling_device_login_stops_the_waiting_process(monkeypatch):
     monkeypatch.setattr(gh.vis.hitl, "ask", lambda *args, **kwargs: Cancelled())
 
     with pytest.raises(gh.GhMissing, match="cancelled by the human"):
-        gh.gh.login()
+        asyncio.run(gh.gh.login())
 
     assert process.stopped is True
 
@@ -1624,7 +1625,7 @@ def test_missing_auth_uses_login_hitl_before_a_view_opens(recorder, monkeypatch)
     monkeypatch.setattr(gh, "_login", login)
 
     with pytest.raises(gh.GhMissing) as refusal:
-        gh.gh.watch(32146686161)
+        asyncio.run(gh.gh.watch(32146686161))
 
     assert "\n" not in str(refusal.value)
     assert "cancelled by the human" in str(refusal.value)
@@ -1651,12 +1652,12 @@ def test_one_public_watcher_routes_pull_request_checks(monkeypatch):
     monkeypatch.setattr(gh, "fetch_checks", fetch)
     monkeypatch.setattr(gh, "watch", capture)
 
-    assert gh.gh.watch(pr=1421, repo="o/r") == "watched"
+    assert asyncio.run(gh.gh.watch(pr=1421, repo="o/r")) == "watched"
     assert received["fetch"] == (1421, "o/r")
     assert received["watch"][:2] == ("Checks · 1421", "Checks on 1421")
     assert not hasattr(gh.gh, "watch_checks")
     with pytest.raises(ValueError, match="either run or pr"):
-        gh.gh.watch(run=7, pr=1421)
+        asyncio.run(gh.gh.watch(run=7, pr=1421))
 
 
 def test_a_pull_requests_checks_read_as_the_same_run():
@@ -1768,7 +1769,7 @@ def test_runs_lists_recent_runs_as_typed_rows(monkeypatch):
 
     monkeypatch.setattr(gh, "_capture", capture)
 
-    assert gh.gh.runs() == (
+    assert asyncio.run(gh.gh.runs()) == (
         gh.RunSummary(
             run_id=32146686161,
             workflow="CI",
@@ -1790,7 +1791,7 @@ def test_runs_preserves_missing_head_sha_as_empty(monkeypatch):
     monkeypatch.setattr(
         gh, "_capture", lambda command, seconds=120: (0, '[{"databaseId": 1}]')
     )
-    assert gh.gh.runs()[0].head_sha == ""
+    assert asyncio.run(gh.gh.runs())[0].head_sha == ""
 
 
 def test_runs_clamps_limit_and_reports_ghs_own_failure(monkeypatch):
@@ -1803,7 +1804,7 @@ def test_runs_clamps_limit_and_reports_ghs_own_failure(monkeypatch):
     monkeypatch.setattr(gh, "_capture", capture)
 
     with pytest.raises(RuntimeError, match="gh run list failed: gh: rate limit"):
-        gh.gh.runs(repo="o/r", limit=5000)
+        asyncio.run(gh.gh.runs(repo="o/r", limit=5000))
     assert commands == [f"gh run list --repo o/r -L 50 --json {gh.RUN_LIST_FIELDS}"]
 
 

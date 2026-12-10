@@ -14,16 +14,16 @@ class TestResult:
 
 
 class Py:
-    def test_result(self) -> TestResult:
+    async def test_result(self) -> TestResult:
         return TestResult(37)
 
-    def passed_count(self, result: TestResult) -> int:
+    async def passed_count(self, result: TestResult) -> int:
         return result.passed
 
-    def shout_text(self, text, mark="!"):
+    async def shout_text(self, text, mark="!"):
         return text.upper() + mark
 
-    def count_words(self, text):
+    async def count_words(self, text):
         return len(text.split())
 
 

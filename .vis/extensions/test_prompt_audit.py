@@ -1,5 +1,6 @@
 """Tests for prompt_audit — a fake prompt route and the real loopback server."""
 
+import asyncio
 import importlib.util
 import json
 import os
@@ -44,7 +45,7 @@ def home(tmp_path, monkeypatch):
 
 
 def test_snapshots_cover_each_runtime_and_role(home):
-    snaps = audit.PromptAudit().snapshots()
+    snaps = asyncio.run(audit.PromptAudit().snapshots())
     assert [s.variant for s in snaps] == [
         "alpha/leader/interactive", "alpha/subagent/interactive",
         "beta/leader/interactive", "beta/subagent/interactive",
@@ -55,18 +56,18 @@ def test_snapshots_cover_each_runtime_and_role(home):
 
 def test_accept_then_drift_names_the_changed_part(home):
     pa = audit.PromptAudit()
-    pa.accept("first audit")
-    assert all(d.is_clean for d in pa.drift())
+    asyncio.run(pa.accept("first audit"))
+    assert all(d.is_clean for d in asyncio.run(pa.drift()))
     home["text"] = "Core rules, longer."
-    drift = pa.drift()[0]
+    drift = asyncio.run(pa.drift())[0]
     assert drift.changed == ("runtime:alpha | Vis core system prompt",)
-    assert pa.snapshot().parts[0].status == "changed"
+    assert asyncio.run(pa.snapshot()).parts[0].status == "changed"
 
 
 def test_old_baseline_with_new_vis_rules(home, monkeypatch):
-    audit.PromptAudit().accept("Before the split")
+    asyncio.run(audit.PromptAudit().accept("Before the split"))
     monkeypatch.setattr(audit, "_raw_prompt", lambda r, a, i: raw(r or "alpha", a or "leader", common=True))
-    variant = audit._state_payload()["variants"][0]
+    variant = asyncio.run(audit._state_payload())["variants"][0]
     assert variant["baseline_at"] is not None
     assert variant["by_owner"] == {"vis": 6, "runtime:alpha": 5, "extension:demo": 2}
     common = variant["parts"][0]
@@ -76,21 +77,21 @@ def test_old_baseline_with_new_vis_rules(home, monkeypatch):
 
 def test_decision_goes_stale_when_its_text_changes_and_resolve_closes_it(home):
     pa = audit.PromptAudit()
-    d = pa.decide("runtime:alpha | Vis core system prompt", "rewrite", " shorter ")
+    d = asyncio.run(pa.decide("runtime:alpha | Vis core system prompt", "rewrite", " shorter "))
     assert (d.verdict, d.note, d.by) == ("rewrite", "shorter", "agent")
-    assert not pa.decisions()[0].stale
+    assert not asyncio.run(pa.decisions())[0].stale
     home["text"] = "Other."
-    assert pa.decisions()[0].stale
-    pa.resolve(d.id, "done in abc1234")
-    assert pa.decisions() == ()
-    assert pa.decisions(open_only=False)[0].resolved == "done in abc1234"
+    assert asyncio.run(pa.decisions())[0].stale
+    asyncio.run(pa.resolve(d.id, "done in abc1234"))
+    assert asyncio.run(pa.decisions()) == ()
+    assert asyncio.run(pa.decisions(open_only=False))[0].resolved == "done in abc1234"
     for unknown in ("maybe", "cut"):
         with pytest.raises(ValueError):
-            pa.decide("runtime:alpha | Vis core system prompt", unknown)
+            asyncio.run(pa.decide("runtime:alpha | Vis core system prompt", unknown))
 
 
 def test_page_reads_state_and_writes_a_human_decision(home):
-    page = audit.PromptAudit().open()
+    page = asyncio.run(audit.PromptAudit().open())
     base, token = page.url.split("/?t=")
 
     def call(path, body=None, tok=token):
@@ -105,7 +106,7 @@ def test_page_reads_state_and_writes_a_human_decision(home):
     assert len(state["variants"]) == 4 and state["decisions"] == []
     call("/api/decision", {"variant": "beta/leader/interactive", "key": "extension:demo | Extension: demo (leader)",
                            "verdict": "rewrite", "note": "not for beta"})
-    (row,) = audit.PromptAudit().decisions()
+    (row,) = asyncio.run(audit.PromptAudit().decisions())
     assert (row.by, row.verdict, row.variant) == ("human", "rewrite", "beta/leader/interactive")
     with pytest.raises(urllib.error.HTTPError) as refused:
         call("/api/state", tok="wrong")
@@ -116,13 +117,13 @@ def test_page_reads_state_and_writes_a_human_decision(home):
 
 def test_request_carries_its_part_until_the_change_is_applied(home):
     pa = audit.PromptAudit()
-    asked = pa.decide("extension:demo | Extension: demo (leader)", "rewrite", "say it in one word", "beta/leader/interactive")
-    (request,) = pa.requests()
+    asked = asyncio.run(pa.decide("extension:demo | Extension: demo (leader)", "rewrite", "say it in one word", "beta/leader/interactive"))
+    (request,) = asyncio.run(pa.requests())
     assert (request.id, request.owner, request.label) == (asked.id, "extension:demo", "Extension: demo (leader)")
     assert (request.variant, request.note, request.content, request.stale) == (
         "beta/leader/interactive", "say it in one word", "Lead.", False)
-    core = pa.decide("runtime:alpha | Vis core system prompt", "rewrite", "shorter")
+    core = asyncio.run(pa.decide("runtime:alpha | Vis core system prompt", "rewrite", "shorter"))
     home["text"] = "Core."
-    assert [r.stale for r in pa.requests()] == [False, True]
-    pa.resolve(asked.id, "done in abc1234")
-    assert [r.id for r in pa.requests()] == [core.id]
+    assert [r.stale for r in asyncio.run(pa.requests())] == [False, True]
+    asyncio.run(pa.resolve(asked.id, "done in abc1234"))
+    assert [r.id for r in asyncio.run(pa.requests())] == [core.id]

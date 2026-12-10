@@ -431,7 +431,7 @@ class Uplink:
             label="Run remote command", show_start=True, render=_command_activity
         ),
     )
-    def run(self, command: str, timeout_s: int = 60) -> CommandResult:
+    async def run(self, command: str, timeout_s: int = 60) -> CommandResult:
         """Execute one shell command on the remote server.
 
         The command runs through the remote login shell exactly as ssh
@@ -447,7 +447,7 @@ class Uplink:
             label="Check service", show_start=True, render=_service_activity
         ),
     )
-    def service(self, unit: str, timeout_s: int = 30) -> ServiceStatus:
+    async def service(self, unit: str, timeout_s: int = 30) -> ServiceStatus:
         """Read one systemd unit's state, without a systemctl action.
 
         Requires systemd on the remote machine. The unit name goes to
@@ -482,7 +482,7 @@ class Uplink:
             label="Check service health", show_start=True, render=_health_activity
         ),
     )
-    def health(
+    async def health(
         self,
         port: int = 80,
         path: str = "/healthz",
@@ -526,7 +526,7 @@ class Uplink:
             label="Inspect server", show_start=True, render=_info_activity
         ),
     )
-    def info(self, timeout_s: int = 30) -> HostInfo:
+    async def info(self, timeout_s: int = 30) -> HostInfo:
         """Collect identity, uptime and memory facts in one round trip.
 
         Linux guests answer everything. On other guests (a BSD guest, a
@@ -570,7 +570,7 @@ class Uplink:
             label="Upload file", show_start=True, render=_upload_activity
         ),
     )
-    def put(
+    async def put(
         self, local_path: str, remote_path: str, timeout_s: int = 120
     ) -> TransferResult:
         """Copy one local file to a remote path, creating remote parents.
@@ -613,7 +613,7 @@ class Uplink:
             label="Download file", show_start=True, render=_download_activity
         ),
     )
-    def get(
+    async def get(
         self, remote_path: str, local_path: str, timeout_s: int = 120
     ) -> TransferResult:
         """Copy one remote file to a local path, creating local parents.

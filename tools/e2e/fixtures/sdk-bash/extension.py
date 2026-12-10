@@ -4,7 +4,7 @@ from blockether.vis import Bash, Extension
 
 
 class Shell:
-    def run(self, directory):
+    async def run(self, directory):
         target = shlex.quote(f"{directory}/written.txt")
         result = Bash(
             f"printf granted > {target} && cat {target}",

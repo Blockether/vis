@@ -13,7 +13,7 @@ fn snapshot(
     fs::write(
         frozen.join("proof.py"),
         r#"import os
-def proof():
+async def proof():
     return [
         os.getpid(),
         os.environ["VIS_HOME"],
@@ -103,7 +103,7 @@ async fn loose(home: &Path, runtime: &Arc<Package>, resources: &Path) -> Snapsho
 from blockether.vis import Extension
 ext = Extension("gamma", description="Inspect this worker.")
 
-def proof() -> list:
+async def proof() -> list:
     """Inspect this worker."""
     return [
         os.getpid(),

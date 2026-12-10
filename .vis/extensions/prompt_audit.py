@@ -20,6 +20,7 @@ The digest of the text tells if a part changed after its decision.
 """
 
 import base64
+import asyncio
 import contextvars
 import hashlib
 import json
@@ -257,7 +258,7 @@ def _append(row: dict) -> None:
 class PromptAudit:
     """Read the system prompt of this session per runtime and role, and keep the audit."""
 
-    def snapshot(
+    async def snapshot(
         self, runtime: str | None = None, audience: str = "leader", interactive: bool | None = None
     ) -> PromptSnapshot:
         """The system prompt of one variant, each part with its owner and its status
@@ -265,22 +266,22 @@ class PromptAudit:
         gateway has; absent uses the runtime of this session."""
         return _snapshot(_raw_prompt(runtime, audience, interactive), _read_baseline())
 
-    def snapshots(self) -> tuple[PromptSnapshot, ...]:
+    async def snapshots(self) -> tuple[PromptSnapshot, ...]:
         """Each variant that this gateway can render: every available runtime, as
         leader and as subagent, for this session's interactive flag."""
-        first = self.snapshot()
+        first = await self.snapshot()
         out = [first]
         for runtime in first.runtimes:
             for audience in AUDIENCES:
                 if (runtime, audience) != (first.runtime, first.audience):
-                    out.append(self.snapshot(runtime, audience, first.interactive))
+                    out.append(await self.snapshot(runtime, audience, first.interactive))
         return tuple(out)
 
-    def drift(self) -> tuple[Drift, ...]:
+    async def drift(self) -> tuple[Drift, ...]:
         """What changed since the last accepted baseline, per variant."""
         baseline = _read_baseline()
         out = []
-        for snap in self.snapshots():
+        for snap in await self.snapshots():
             audited = baseline.get(snap.variant, {}).get("parts", {})
             keys = {p.key for p in snap.parts}
             out.append(
@@ -293,12 +294,12 @@ class PromptAudit:
             )
         return tuple(out)
 
-    def accept(self, note: str = "") -> tuple[str, ...]:
+    async def accept(self, note: str = "") -> tuple[str, ...]:
         """Store the current parts of each variant as the audited baseline. Returns the
         variants. Run it after the person accepts the page or after a prompt change
         that the decisions asked for."""
         baseline = _read_baseline()
-        for snap in self.snapshots():
+        for snap in await self.snapshots():
             baseline[snap.variant] = {
                 "at": int(time.time()),
                 "digest": snap.digest,
@@ -309,22 +310,22 @@ class PromptAudit:
         (_home() / "baseline.json").write_text(json.dumps(baseline, indent=2, sort_keys=True) + "\n")
         return tuple(baseline)
 
-    def decide(self, key: str, verdict: str, note: str = "", variant: str | None = None) -> Decision:
+    async def decide(self, key: str, verdict: str, note: str = "", variant: str | None = None) -> Decision:
         """Record a decision of the model about the part `key` (`owner | label`)."""
-        return _decide(self.snapshot(), key, verdict, note, variant, by="agent")
+        return _decide(await self.snapshot(), key, verdict, note, variant, by="agent")
 
-    def decisions(self, open_only: bool = True) -> tuple[Decision, ...]:
+    async def decisions(self, open_only: bool = True) -> tuple[Decision, ...]:
         """The decisions of the ledger, oldest first. `open_only` drops resolved ones.
         A `stale` decision is about text that has changed since."""
-        current = {p.key: p.digest for p in self.snapshot().parts}
+        current = {p.key: p.digest for p in (await self.snapshot()).parts}
         rows = _decisions(current)
         return tuple(d for d in rows if not (open_only and d.resolved))
 
-    def requests(self) -> tuple[ChangeRequest, ...]:
+    async def requests(self) -> tuple[ChangeRequest, ...]:
         """The open changes that a person or the model asked for, oldest first, each
         with its part. Apply each one in the source of the part, then close it with
         `resolve(id, "done in <sha>")`."""
-        parts = {(s.variant, p.key): p for s in self.snapshots() for p in s.parts}
+        parts = {(s.variant, p.key): p for s in await self.snapshots() for p in s.parts}
         out = []
         for d in _decisions():
             if d.resolved:
@@ -347,7 +348,7 @@ class PromptAudit:
             )
         return tuple(out)
 
-    def resolve(self, decision_id: str, note: str) -> Decision:
+    async def resolve(self, decision_id: str, note: str) -> Decision:
         """Close a decision, for example with `done in abc1234` or `rejected: why`."""
         known = {d.id: d for d in _decisions()}
         if decision_id not in known:
@@ -355,11 +356,11 @@ class PromptAudit:
         _append({"type": "resolve", "id": decision_id, "note": note, "at": int(time.time())})
         return {d.id: d for d in _decisions()}[decision_id]
 
-    def open(self) -> AuditPage:
+    async def open(self) -> AuditPage:
         """Start the local page, or give its address again. The page reads the prompt
         live through this extension and writes each decision to the ledger."""
         server = _serve(contextvars.copy_context())
-        snaps = self.snapshots()
+        snaps = await self.snapshots()
         return AuditPage(
             url=server.url,
             variants=tuple(s.variant for s in snaps),
@@ -403,7 +404,7 @@ class _Server:
 
     def call(self, fn):
         """Run `fn` with the Vis binding of the call that opened the page."""
-        return self.ctx.copy().run(fn)
+        return self.ctx.copy().run(lambda: asyncio.run(fn()))
 
 
 def _serve(ctx: contextvars.Context) -> _Server:
@@ -416,9 +417,9 @@ def _serve(ctx: contextvars.Context) -> _Server:
         return _SERVER
 
 
-def _state_payload() -> dict:
+async def _state_payload() -> dict:
     audit = PromptAudit()
-    snaps = audit.snapshots()
+    snaps = await audit.snapshots()
     current = {p.key: p.digest for p in snaps[0].parts}
     for snap in snaps[1:]:
         for p in snap.parts:
@@ -493,15 +494,15 @@ def _handler(server: _Server):
             body = json.loads(self.rfile.read(length) or b"{}")
             try:
                 if route == "/api/decision":
-                    def act():
-                        snap = next(s for s in PromptAudit().snapshots() if s.variant == body["variant"])
+                    async def act():
+                        snap = next(s for s in await PromptAudit().snapshots() if s.variant == body["variant"])
                         return asdict(_decide(snap, body["key"], body["verdict"], body.get("note", ""), None, "human"))
                 elif route == "/api/resolve":
-                    def act():
-                        return asdict(PromptAudit().resolve(body["id"], body.get("note") or "closed in the page"))
+                    async def act():
+                        return asdict(await PromptAudit().resolve(body["id"], body.get("note") or "closed in the page"))
                 elif route == "/api/accept":
-                    def act():
-                        return {"variants": list(PromptAudit().accept(body.get("note", "")))}
+                    async def act():
+                        return {"variants": list(await PromptAudit().accept(body.get("note", "")))}
                 else:
                     self._ok(b'{"error":"not found"}', status=404)
                     return

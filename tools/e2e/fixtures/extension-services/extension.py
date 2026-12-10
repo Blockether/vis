@@ -21,7 +21,7 @@ external = ext.setting("fixture_service_external", read=read_local, write=write_
 
 
 @ext.tool
-def write():
+async def write():
     note = vis.Attachment.publish("notes.txt")
     data = vis.Attachment.publish(b"Keep this message.", filename="message.tsv")
     view = vis.View.open("Extension proof", vis.ui.paragraph("message", "View from the extension."))
@@ -33,7 +33,7 @@ def write():
 
 
 @ext.tool
-def read():
+async def read():
     snapshot = vis.context.routes().get_session_context(vis.Session.current().id)
     assert snapshot["session_utilization"]["latest_measured_input_tokens"] == 30, snapshot
     item = vis.Attachment.get(vis.state.get("attachment"))
@@ -41,13 +41,13 @@ def read():
 
 
 @ext.tool
-def upload():
+async def upload():
     item = vis.Attachment.upload(b"Use this file in a later turn.", filename="staged note.txt", media_type="text/plain")
     return {"upload": item.id, "filename": item.filename, "media_type": item.media_type, "size": item.size}
 
 
 @ext.tool(name="open-signal")
-def open_signal():
+async def open_signal():
     # Use the service receipt to leave a stream open after this call returns.
     invoke = _binding.current.get().backend._invoke
     handle = invoke("bus-subscribe", {"op": "open", "pattern": "proof.*"})["id"]
@@ -58,7 +58,7 @@ def open_signal():
 
 
 @ext.tool(name="check-signal")
-def check_signal():
+async def check_signal():
     assert vis.events.publish("proof.signal", {}) == 0
     invoke = _binding.current.get().backend._invoke
     try:

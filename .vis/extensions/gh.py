@@ -2053,7 +2053,7 @@ class Gh:
             label="Sign in to GitHub", show_start=True, render=_login_activity
         ),
     )
-    def login(self, hostname: str = "github.com") -> Account:
+    async def login(self, hostname: str = "github.com") -> Account:
         """Authenticate GitHub CLI on one host through GitHub's browser device flow.
 
         Returns immediately when already signed in. Otherwise, GitHub shows a short-lived code in a
@@ -2071,7 +2071,7 @@ class Gh:
             label="List workflow runs", show_start=True, render=_runs_activity
         )
     )
-    def runs(self, repo: str | None = None, limit: int = 10) -> tuple[RunSummary, ...]:
+    async def runs(self, repo: str | None = None, limit: int = 10) -> tuple[RunSummary, ...]:
         """List recent Actions runs, newest first, without watching anything.
 
         Use it to answer "which run is this" and "what ran lately". Each `run_id` is what
@@ -2085,7 +2085,7 @@ class Gh:
             label="Watch workflow", show_start=True, render=_watch_activity
         )
     )
-    def watch(
+    async def watch(
         self, run: str | int | None = None, repo: str | None = None, pr=None
     ) -> WatchOutcome:
         """What is this CI activity doing, and how did it end? Watch one run or PR checks.
