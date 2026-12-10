@@ -597,10 +597,10 @@
     },
     "clippy::indexing_slicing_keyed": {
       "vis-config": 35,
-      "vis-core": 682,
+      "vis-core": 681,
       "vis-engine": 83,
       "vis-events": 29,
-      "vis-gateway": 476,
+      "vis-gateway": 473,
       "vis-guest": 3,
       "vis-inference": 106,
       "vis-mcp": 31,
@@ -635,7 +635,7 @@
       "vis-mcp": 3,
       "vis-model": 15,
       "vis-providers": 5,
-      "vis-tools": 47,
+      "vis-tools": 45,
       "xtask": 39
     },
     "clippy::manual_let_else": {

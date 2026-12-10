@@ -905,7 +905,7 @@ pub(crate) fn host_shell(
         .current_dir(plain(cwd))
         .env_clear()
         .envs(env)
-        .stdin(if request.stdin.is_some() {
+        .stdin(if request.stdin_open || request.stdin.is_some() {
             Stdio::piped()
         } else {
             Stdio::null()
@@ -1328,8 +1328,7 @@ impl crate::native::Launcher for JailedShell {
                 open(&self.resources, &profile.read_write, &profile.read_only)?.seal()?;
             let mut process = jail.spawn(&plain_command(&command), stdio(request.tty))?;
             let input = process.stdin.take();
-            // Without a terminal, the input lives only to carry the request's stdin.
-            let input = if request.tty || request.stdin.is_some() {
+            let input = if request.tty || request.stdin_open || request.stdin.is_some() {
                 input.map(|stream| Box::new(stream) as Box<dyn Write + Send>)
             } else {
                 drop(input);
@@ -1574,14 +1573,19 @@ mod tests {
             jail_requests: serde_json::Map::new(),
             tty: false,
             stdin: None,
+            stdin_open: false,
             args: Vec::new(),
             timeout_ms: None,
             timeout_secs: None,
         };
         let log = root.join("shell.log");
-        let mut child =
-            crate::native::Launcher::launch(&shell, &caller, &request, File::create(&log).unwrap())
-                .unwrap();
+        let mut child = crate::native::Launcher::launch(
+            &shell,
+            &caller,
+            &request,
+            crate::native::Output::create(&log).unwrap(),
+        )
+        .unwrap();
         assert!(child.child.wait().unwrap().success());
         let out = fs::read_to_string(&log).unwrap();
         assert!(out.contains("outside"), "{out}");

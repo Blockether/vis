@@ -9174,7 +9174,7 @@
           ]
         },
         "stdin": {
-          "description": "Bytes for stdin: text, or base64 for binary data. Without a terminal, stdin ends after them. The old modes tty and null are refused.",
+          "description": "Bytes for stdin: text, or base64 for binary data. Without a terminal, stdin ends after them unless is_stdin_open is true. The old modes tty and null are refused.",
           "anyOf": [
             {
               "type": "string",
@@ -9205,6 +9205,11 @@
         "is_tty": {
           "type": "boolean",
           "description": "Run the command on a real terminal of 40 rows by 120 columns. Input then goes through the input route."
+        },
+        "is_stdin_open": {
+          "type": "boolean",
+          "default": false,
+          "description": "Keep the stdin pipe open after the initial bytes. Only applies without a terminal."
         },
         "args": {
           "type": "array",
@@ -9400,6 +9405,16 @@
       "properties": {
         "text": {
           "type": "string"
+        },
+        "is_enter": {
+          "type": "boolean",
+          "default": true,
+          "description": "Append a newline, except when closing a pipe with empty text."
+        },
+        "is_last": {
+          "type": "boolean",
+          "default": false,
+          "description": "Close the pipe after writing text. Empty text only closes it. Ignored for a terminal."
         }
       },
       "required": [

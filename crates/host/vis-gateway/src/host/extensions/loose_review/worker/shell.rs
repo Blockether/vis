@@ -294,7 +294,8 @@ impl Shells {
             .call(
                 ShellCall::Start(json!({
                     "command":command, "is_jailed":true,"id":opts[id], "stdin":opts["stdin"],
-                    "is_tty":opts["is_tty"],"timeout":opts["timeout"]
+                    "is_tty":opts["is_tty"],"is_stdin_open":opts["is_stdin_open"],
+                    "timeout":opts["timeout"]
                 })),
                 cancel,
             )
@@ -454,13 +455,8 @@ impl Shells {
             "shell-send" => {
                 return self
                     .call(
-                        ShellCall::Input {
-                            id: resolve()?,
-                            text: payload[1]["text"]
-                                .as_str()
-                                .ok_or("Give Shell input text.")?
-                                .into(),
-                        },
+                        ShellCall::input(resolve()?, &payload[1])
+                            .ok_or("Give valid Shell input.")?,
                         cancel,
                     )
                     .map_err(message);
@@ -555,13 +551,9 @@ impl Shells {
                     })
                     .collect(),
             },
-            ("POST", ["shell" | "bash", id, "input"]) => ShellCall::Input {
-                id: (*id).into(),
-                text: body()["text"]
-                    .as_str()
-                    .ok_or("Give valid Shell input.")?
-                    .into(),
-            },
+            ("POST", ["shell" | "bash", id, "input"]) => {
+                ShellCall::input((*id).into(), &body()).ok_or("Give valid Shell input.")?
+            }
             ("POST", ["shell" | "bash", id, "stop"]) => ShellCall::Stop { id: (*id).into() },
             _ => {
                 return Ok(sdk_response(Err(problem(

@@ -54,6 +54,7 @@ fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
             "env",
             "stdin",
             "is_tty",
+            "is_stdin_open",
             "args",
             "id",
             "allow_read_write",
@@ -67,7 +68,9 @@ fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
                 .all(|key| body[key].is_null() || body[key].is_string())
             || body["id"].as_str() == Some("")
             || !stdin_shape(object.get("stdin").unwrap_or(&Value::Null))
-            || object.get("is_tty").is_some_and(|v| !v.is_boolean())
+            || ["is_tty", "is_stdin_open"]
+                .into_iter()
+                .any(|key| object.get(key).is_some_and(|v| !v.is_boolean()))
             || object.get("args").is_some_and(|v| {
                 !v.as_array()
                     .is_some_and(|words| words.iter().all(Value::is_string))
@@ -161,22 +164,9 @@ fn logs<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
 }
 fn input<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let body = req.body_json().await?;
-        let text = body["text"]
-            .as_str()
-            .filter(|_| body.as_object().is_some_and(|obj| obj.len() == 1))
+        let input = ShellCall::input(id(&p), &req.body_json().await?)
             .ok_or_else(|| invalid("Check the SDK request arguments."))?;
-        let id = id(&p);
-        call(
-            g,
-            req,
-            p,
-            ShellCall::Input {
-                id,
-                text: text.into(),
-            },
-        )
-        .await
+        call(g, req, p, input).await
     })
 }
 fn stop<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {

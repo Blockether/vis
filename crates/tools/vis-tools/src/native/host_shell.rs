@@ -73,7 +73,7 @@ fn bash(
         return pty::spawn(command, output.log).map_err(failed);
     }
     command
-        .stdin(if request.stdin.is_some() {
+        .stdin(if request.stdin_open || request.stdin.is_some() {
             Stdio::piped()
         } else {
             Stdio::null()
@@ -364,6 +364,7 @@ mod tests {
             jail_requests: Map::new(),
             tty: false,
             stdin: None,
+            stdin_open: false,
             args: Vec::new(),
             timeout_ms: None,
             timeout_secs: None,
@@ -432,6 +433,7 @@ mod tests {
             jail_requests: Map::new(),
             tty: false,
             stdin: None,
+            stdin_open: false,
             args: Vec::new(),
             timeout_ms: None,
             timeout_secs: None,
@@ -515,6 +517,7 @@ mod tests {
                 jail_requests: Map::new(),
                 tty: false,
                 stdin: None,
+                stdin_open: false,
                 args: Vec::new(),
                 timeout_ms: None,
                 timeout_secs: None,

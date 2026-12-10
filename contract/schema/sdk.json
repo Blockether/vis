@@ -1372,6 +1372,7 @@
           "env",
           "stdin",
           "is_tty",
+          "is_stdin_open",
           "args",
           "timeout",
           "id",
@@ -1392,6 +1393,7 @@
           "env",
           "stdin",
           "is_tty",
+          "is_stdin_open",
           "args",
           "timeout",
           "id",
@@ -1501,7 +1503,9 @@
         "kind": "method",
         "scope": "session",
         "params": [
-          "text"
+          "text",
+          "is_enter",
+          "is_last"
         ],
         "returns": "ShellStatus",
         "stream": false,
@@ -1512,7 +1516,9 @@
         },
         "query": [],
         "body": [
-          "text"
+          "text",
+          "is_enter",
+          "is_last"
         ],
         "host_mode": "background"
       },

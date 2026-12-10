@@ -336,10 +336,33 @@ pub enum ShellCall {
     Input {
         id: String,
         text: String,
+        is_enter: bool,
+        is_last: bool,
     },
     Stop {
         id: String,
     },
+}
+
+impl ShellCall {
+    /// Parse SDK shell input, shared by HTTP and extension bridges.
+    #[must_use]
+    pub fn input(id: String, body: &Value) -> Option<Self> {
+        let fields = body.as_object()?;
+        let flag = |name, default| fields.get(name).map_or(Some(default), Value::as_bool);
+        if fields
+            .keys()
+            .any(|key| !matches!(key.as_str(), "text" | "is_enter" | "is_last"))
+        {
+            return None;
+        }
+        Some(Self::Input {
+            id,
+            text: fields.get("text")?.as_str()?.into(),
+            is_enter: flag("is_enter", true)?,
+            is_last: flag("is_last", false)?,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

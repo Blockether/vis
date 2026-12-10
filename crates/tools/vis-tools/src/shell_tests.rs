@@ -74,7 +74,8 @@ impl Processes for Fake<'_> {
     fn cancel(&self, _: &str) -> Result<bool, Error> {
         Ok(!self.stop.replace(true))
     }
-    fn send(&self, _: &str, data: &[u8]) -> Result<(), Error> {
+    fn send(&self, _: &str, data: &[u8], last: bool) -> Result<(), Error> {
+        assert!(!last, "TTY input must stay open");
         self.input.borrow_mut().extend_from_slice(data);
         Ok(())
     }
@@ -289,7 +290,7 @@ fn send_defaults_to_enter_and_labels_control_keys() {
         &owner,
         "send",
         json!([started]),
-        json!({"text":"n","is_enter":false}),
+        json!({"text":"n","is_enter":false,"is_last":true}),
     );
     assert_eq!(sent["keys"], "\"n\"");
     assert_eq!(process.input.borrow().as_slice(), b"y\x03\nn");
@@ -317,6 +318,7 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
         json!({"stdin": {"base64": "%%"}}),
         json!({"stdin": 3}),
         json!({"is_tty": "yes"}),
+        json!({"is_stdin_open": "yes"}),
         json!({"args": ["ok", 1]}),
     ] {
         assert!(refused(&mut tools, bad.clone()).contains("bash"), "{bad}");
@@ -334,7 +336,7 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
     assert_eq!(request.args, ["a b", "$x"]);
     assert!(!request.tty);
     let sent = tools.call(&owner, "send", args(json!([started]), json!({"text": "y"})));
-    assert!(format!("{sent:?}").contains("start the command with is_tty=True"));
+    assert!(format!("{sent:?}").contains("stdin is closed"));
     assert!(process.input.borrow().is_empty());
     call(
         &mut tools,

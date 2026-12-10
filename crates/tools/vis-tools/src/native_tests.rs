@@ -209,6 +209,7 @@ impl Launcher for TestLauncher<'_> {
                 | "printf proof"
                 | "printf '%s' \"$HOME\""
                 | "printf out1; printf err1 >&2; printf out2"
+                | "/bin/cat; /bin/sleep 1"
         ));
         let mut command = Command::new("/bin/bash");
         command
@@ -218,7 +219,11 @@ impl Launcher for TestLauncher<'_> {
             .env("HOME", self.0)
             .env("VIS_HOME", self.0)
             .current_dir(self.0)
-            .stdin(Stdio::null())
+            .stdin(if request.stdin_open || request.stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .process_group(0);
         spawn_copied(&mut command, output, |command| {
             command
@@ -336,6 +341,70 @@ fn a_finished_shell_reports_each_stream_and_the_merged_log() {
             json!({"handle":handle,"operation":"logs","options":{"stream":stream,"max_pages":1}}),
         );
         assert_eq!(page, result[stream]);
+    }
+}
+
+#[test]
+fn a_shell_without_a_terminal_accepts_input_until_eof() {
+    let root = Scratch::new();
+    let ids = Ids::default();
+    let clock = Time(Instant::now());
+    let launcher = TestLauncher(&root.0);
+    let processes = NativeProcesses::new(&launcher, root.0.clone());
+    let files = NativeFiles::new(&root, &ids);
+    let mut tools = Tools::new(&files, &root, &ids).with_processes(&processes, &clock);
+    let owner = caller("owner");
+    for (initial, writes, expected) in [
+        (
+            Some("pre"),
+            [
+                json!({"text":"a","is_enter":false}),
+                json!({"text":"b","is_enter":false,"is_last":true}),
+            ],
+            "preab",
+        ),
+        (
+            None,
+            [json!({"text":"a"}), json!({"text":"","is_last":true})],
+            "a\n",
+        ),
+    ] {
+        let started = call(
+            &mut tools,
+            &owner,
+            "session.shell",
+            json!([]),
+            json!({"options":{"command":"/bin/cat; /bin/sleep 1","stdin":initial,"is_stdin_open":true}}),
+        );
+        let handle = json!({"id":started["id"],"token":started["token"]});
+        for options in writes {
+            call(
+                &mut tools,
+                &owner,
+                "session.shell_operation",
+                json!([]),
+                json!({"handle":handle,"operation":"send","options":options}),
+            );
+        }
+        let sent = tools.call(
+            &owner,
+            "session.shell_operation",
+            args(
+                json!([]),
+                json!({"handle":handle,"operation":"send","options":{"text":"c"}}),
+            ),
+        );
+        assert!(format!("{sent:?}").contains("stdin is closed"));
+        let waited = call(
+            &mut tools,
+            &owner,
+            "session.shell_wait",
+            json!([]),
+            json!({"handles":[handle],"timeout":3}),
+        );
+        let result = &waited["finished"][0]["snapshot"];
+        assert_eq!(result["exit"], 0);
+        assert_eq!(result["stdout"], expected);
     }
 }
 

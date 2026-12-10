@@ -171,13 +171,18 @@ print(sh in pending, snapshot.status, snapshot.out)
 | --- | --- |
 | Read current state without waiting | `sh.snapshot()`. Live reads omit `timed_out` and `timeout_secs`. |
 | Read the last 50 lines or stop the command | `sh.logs(-50)` or `sh.cancel()` |
-| Give the command input | `stdin="text"` or `stdin=b"bytes"`. The command reads it, then end of input. Without `stdin`, input is empty. |
-| Run on a terminal | `is_tty=True` gives a real terminal of 40 rows by 120 columns. Type with `sh.type("text")`; a command without it cannot take typed input. |
+| Give the command input | `stdin="text"` or `stdin=b"bytes"`. A pipe closes after those bytes by default. Without `stdin`, input is empty. |
+| Run on a terminal | `is_tty=True` gives a real terminal of 40 rows by 120 columns. Type with `sh.type("text")`. |
 | Pass words to the command | `args=["a b", "$HOME"]`. Bash gets them as `"$@"`, PowerShell as single-quoted literals. They are not expanded. |
 | Check for terminal input | On Linux with `is_tty=True`, read `snapshot.waiting_for_input`. On macOS it's false. |
 | Read an idle-process note | `snapshot.note` needs no output and less than one second of process-tree CPU over at least 30 seconds. |
 
 `doc("bash")` lists all controls.
+
+For shell service callers, `is_stdin_open: true` keeps a non-terminal pipe open after the initial
+`stdin` bytes. Call `send` with `text` to write to the pipe. Set `is_enter: false` to omit the
+newline, and `is_last: true` to close the pipe after writing. Empty text with `is_last: true`
+only closes the pipe. Another send fails once the pipe is closed.
 
 `session["shells"]` lists shells still running after 30 seconds. Vis updates it before each model
 iteration. `uptime_s` and `idle_s` are rounded down to 30-second steps; `new_bytes` counts output

@@ -444,6 +444,7 @@ fn shell_call(frame: &Value, sid: &str) -> Result<ShellCall, ApiError> {
                 "env",
                 "stdin",
                 "is_tty",
+                "is_stdin_open",
                 "args",
                 "id",
                 "allow_read_write",
@@ -483,10 +484,9 @@ fn shell_call(frame: &Value, sid: &str) -> Result<ShellCall, ApiError> {
                 })
                 .collect(),
         },
-        ("POST", ["shell" | "bash", id, "input"]) => ShellCall::Input {
-            id: (*id).into(),
-            text: body()?["text"].as_str().ok_or_else(invalid)?.into(),
-        },
+        ("POST", ["shell" | "bash", id, "input"]) => {
+            ShellCall::input((*id).into(), &body()?).ok_or_else(invalid)?
+        }
         ("POST", ["shell" | "bash", id, "stop"]) => ShellCall::Stop { id: (*id).into() },
         _ => {
             let message = "This Shell operation is not available.";

@@ -1038,6 +1038,7 @@
                   ]
                 },
                 "is_tty": {"type": ["boolean", "null"]},
+                "is_stdin_open": {"type": ["boolean", "null"], "default": false},
                 "timeout": {"anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]}
               },
               "additionalProperties": false

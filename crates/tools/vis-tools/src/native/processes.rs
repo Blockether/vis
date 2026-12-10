@@ -281,7 +281,8 @@ enum Life {
     StopRequested,
     Settled(ProcessState),
 }
-type Input = Arc<Mutex<Box<dyn Write + Send>>>;
+type Writer = Box<dyn Write + Send>;
+type Input = Arc<Mutex<Option<Writer>>>;
 type UsageCache = Mutex<Option<(Instant, Option<Sample>)>>;
 
 struct Active {
@@ -362,6 +363,9 @@ fn exit(status: ExitStatus) -> i32 {
 fn missing() -> Error {
     Error::tool("This bash handle has no process generation.")
 }
+fn stdin_closed() -> Error {
+    Error::tool("Shell process stdin is closed.")
+}
 fn unavailable() -> Error {
     Error::tool("The process registry is not available.")
 }
@@ -435,8 +439,9 @@ fn supervise(
         }
         if let Some((bridge, input)) = &mut bridge
             && let Ok(mut input) = input.lock()
+            && let Some(input) = input.as_deref_mut()
         {
-            bridge.tick(input.as_mut());
+            bridge.tick(input);
         }
         thread::sleep(wait);
         wait = next_wait(wait, bridge.is_some());
@@ -466,48 +471,44 @@ fn request_stop(state: &Mutex<Life>) -> Result<bool, Error> {
     }
 }
 
-/// Write the request's stdin bytes in a thread. Without a terminal, drop the
-/// writer after them, so the program reads end of file.
-fn feed(input: Option<Box<dyn Write + Send>>, request: &ShellRequest) -> Option<Input> {
-    let data = request.stdin.clone().unwrap_or_default();
-    if !request.tty {
-        if let Some(mut input) = input
-            && !data.is_empty()
-        {
-            let _ = thread::Builder::new()
-                .name("vis-bash-stdin".into())
-                .spawn(move || write_patiently(input.as_mut(), &data));
-        }
-        return None;
-    }
-    let input = Arc::new(Mutex::new(input?));
-    if !data.is_empty() {
+/// Feed the initial bytes without waiting on the child to read. The feeder
+/// takes the lock before the handle is published, so sends cannot overtake it.
+fn feed(input: Option<Writer>, request: &ShellRequest) -> Option<Input> {
+    let input = Arc::new(Mutex::new(Some(input?)));
+    let keep = request.tty || request.stdin_open;
+    if let Some(data) = request.stdin.clone().filter(|data| !data.is_empty()) {
         let shared = Arc::clone(&input);
+        let (ready, locked) = mpsc::channel();
         let _ = thread::Builder::new()
             .name("vis-bash-stdin".into())
             .spawn(move || {
-                if let Ok(mut input) = shared.lock() {
-                    write_patiently(input.as_mut(), &data);
+                let Ok(mut input) = shared.lock() else {
+                    return;
+                };
+                let _ready = ready.send(());
+                if let Some(writer) = input.as_deref_mut() {
+                    drop(write_patiently(writer, &data));
                 }
             });
+        let _locked = locked.recv();
     }
-    Some(input)
+    keep.then_some(input)
 }
 
 /// Write all bytes to a writer that may be non-blocking. Stop when the reader is gone.
-fn write_patiently(input: &mut (dyn Write + Send), mut data: &[u8]) {
+fn write_patiently(input: &mut (dyn Write + Send), mut data: &[u8]) -> io::Result<()> {
     while !data.is_empty() {
         match input.write(data) {
-            Ok(0) => return,
+            Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero)),
             Ok(n) => data = data.get(n..).unwrap_or_default(),
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(5));
             }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            Err(_) => return,
+            Err(error) => return Err(error),
         }
     }
-    let _ = input.flush();
+    input.flush()
 }
 
 impl Active {
@@ -662,6 +663,7 @@ impl Processes for NativeProcesses<'_> {
         let bridge = self
             .bridge
             .as_deref()
+            .filter(|_| request.tty)
             .zip(stdin.as_ref())
             .and_then(|(dir, input)| {
                 Bridge::start(dir, &id, &request.id, &path)
@@ -824,21 +826,23 @@ impl Processes for NativeProcesses<'_> {
         request_stop(&active.get(process).ok_or_else(missing)?.state)
     }
 
-    fn send(&self, process: &str, data: &[u8]) -> Result<(), Error> {
-        let input = self
-            .active
-            .lock()
-            .map_err(|_| unavailable())?
-            .get(process)
-            .ok_or_else(missing)?
-            .stdin
-            .clone()
-            .ok_or_else(|| Error::tool("Shell process does not have a terminal stdin."))?;
+    fn send(&self, process: &str, data: &[u8], last: bool) -> Result<(), Error> {
+        let (input, tty) = {
+            let active = self.active.lock().map_err(|_| unavailable())?;
+            let entry = active.get(process).ok_or_else(missing)?;
+            (entry.stdin.clone().ok_or_else(stdin_closed)?, entry.tty)
+        };
         let mut input = input.lock().map_err(|_| unavailable())?;
-        input
-            .write_all(data)
-            .and_then(|_| input.flush())
-            .map_err(|e| Error::tool(format!("Could not write bash input: {e}")))
+        let writer = input.as_deref_mut().ok_or_else(stdin_closed)?;
+        let result = if tty {
+            writer.write_all(data).and_then(|_| writer.flush())
+        } else {
+            write_patiently(writer, data)
+        };
+        if last && !tty {
+            drop(input.take());
+        }
+        result.map_err(|e| Error::tool(format!("Could not write bash input: {e}")))
     }
 
     fn pause(&self, millis: u64) {

@@ -24,8 +24,10 @@ pub struct ShellRequest {
     pub jail_requests: Map<String, Value>,
     /// Run the command on a real terminal (a PTY or ConPTY, 40 rows by 120 columns).
     pub tty: bool,
-    /// Bytes for stdin. Without a terminal, stdin ends after them.
+    /// Initial bytes for stdin.
     pub stdin: Option<Vec<u8>>,
+    /// Keep a non-terminal stdin pipe open after the initial bytes.
+    pub stdin_open: bool,
     /// Words after the command, as `"$@"` in Bash. They are not quoted again.
     pub args: Vec<String>,
     pub timeout_ms: Option<u64>,
@@ -105,7 +107,7 @@ pub trait Processes {
         })
     }
     fn cancel(&self, process: &str) -> Result<bool, Error>;
-    fn send(&self, process: &str, data: &[u8]) -> Result<(), Error>;
+    fn send(&self, process: &str, data: &[u8], last: bool) -> Result<(), Error>;
     fn pause(&self, millis: u64);
     fn retire(&self, process: &str);
 }
@@ -496,6 +498,7 @@ fn start(
             "env",
             "stdin",
             "is_tty",
+            "is_stdin_open",
             "args",
             "timeout",
             "allow_read_write",
@@ -503,7 +506,15 @@ fn start(
         ]
     } else {
         &[
-            "command", "cwd", "id", "env", "stdin", "is_tty", "args", "timeout",
+            "command",
+            "cwd",
+            "id",
+            "env",
+            "stdin",
+            "is_tty",
+            "is_stdin_open",
+            "args",
+            "timeout",
         ]
     };
     for (key, value) in &opts {
@@ -522,7 +533,7 @@ fn start(
                 "stdin" => {
                     !matches!(value.as_str(), Some("tty" | "null")) && stdin_bytes(value).is_some()
                 }
-                "is_tty" => value.is_boolean(),
+                "is_tty" | "is_stdin_open" => value.is_boolean(),
                 "args" => value
                     .as_array()
                     .is_some_and(|items| items.iter().all(Value::is_string)),
@@ -653,6 +664,10 @@ fn start(
                     .unwrap_or_default(),
                 tty: opts.get("is_tty").and_then(Value::as_bool).unwrap_or(false),
                 stdin: opts.get("stdin").and_then(stdin_bytes),
+                stdin_open: opts
+                    .get("is_stdin_open")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
                 args: opts
                     .get("args")
                     .and_then(Value::as_array)
@@ -965,6 +980,13 @@ fn keys_label(payload: &[u8]) -> Option<String> {
     (!keys.is_empty()).then(|| keys.join(" "))
 }
 
+fn input_flag(value: Option<&Value>, key: &str, default: bool) -> Result<bool, Error> {
+    value.filter(|v| !v.is_null()).map_or(Ok(default), |v| {
+        v.as_bool()
+            .ok_or_else(|| Error::tool(format!("bash `{key}` must be a bool.")))
+    })
+}
+
 fn handle_operation(
     tools: &crate::Tools<'_>,
     caller: &Caller,
@@ -1024,26 +1046,24 @@ fn handle_operation(
                 .unwrap_or_default()
                 .to_owned();
             let mut data = keys.as_bytes().to_vec();
-            let enter = opts
-                .get("is_enter")
-                .filter(|v| !v.is_null())
-                .or_else(|| opts.get("enter").filter(|v| !v.is_null()))
-                .map(|v| {
-                    v.as_bool()
-                        .ok_or_else(|| Error::tool("bash `is_enter` must be a bool."))
-                })
-                .transpose()?
-                .unwrap_or(true);
-            if enter {
+            let enter = input_flag(
+                opts.get("is_enter")
+                    .filter(|v| !v.is_null())
+                    .or_else(|| opts.get("enter")),
+                "is_enter",
+                true,
+            )?;
+            let last = input_flag(opts.get("is_last"), "is_last", false)? && !task.request.tty;
+            if enter && !(last && data.is_empty()) {
                 data.push(b'\n');
             }
-            if !task.request.tty {
+            if !task.request.tty && !task.request.stdin_open {
                 return Err(Error::tool(format!(
-                    "Shell process '{}' has no terminal, and its stdin is closed. To type into it, start the command with is_tty=True.",
+                    "Shell process '{}' stdin is closed. Start the command with is_stdin_open=True for a pipe or is_tty=True for a terminal.",
                     task.alias
                 )));
             }
-            adapter.send(&task.started.process, &data)?;
+            adapter.send(&task.started.process, &data, last)?;
             let mut result = stage(task, &snap, clock, "send");
             result["keys"] = json!(keys_label(&data));
             Ok(result)
@@ -1650,14 +1670,23 @@ pub(crate) fn sdk(
             result["id"] = json!(id);
             Ok(result)
         }
-        ShellCall::Input { id, text } => {
+        ShellCall::Input {
+            id,
+            text,
+            is_enter,
+            is_last,
+        } => {
             let task = find(&id, false)?;
             let mut result = handle_operation(
                 tools,
                 caller,
                 &task,
                 "send",
-                &Map::from_iter([("text".into(), json!(text))]),
+                &Map::from_iter([
+                    ("text".into(), json!(text)),
+                    ("is_enter".into(), json!(is_enter)),
+                    ("is_last".into(), json!(is_last)),
+                ]),
             )
             .map_err(sdk_error)?;
             result["id"] = json!(id);
