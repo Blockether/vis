@@ -116,7 +116,7 @@ impl Runtime {
                 if record.seq > pane.view["seq"].as_i64().unwrap_or_default()
                     && record.patches.is_empty()
                 {
-                    pane.view = model::materialize(view_value(id, &record.data, record.seq));
+                    pane.replace_view(view_value(id, &record.data, record.seq));
                 }
             } else {
                 let seq = record.data["seq"]
@@ -655,12 +655,48 @@ impl Runtime {
                 }
                 LiveViewsMsg::LogSearchOpen { id, node }
             }
+            paint::Action::Row(Control::Tab { node, child }) => {
+                let repaint = state
+                    .panes
+                    .iter_mut()
+                    .find(|pane| pane.id() == id)
+                    .is_some_and(|pane| pane.switch_tab(&node, &child, state.now_ms));
+                return Input {
+                    repaint,
+                    ..Input::default()
+                };
+            }
             paint::Action::Row(Control::Activate(node)) => {
-                return self.view_action(
+                if !state
+                    .panes
+                    .iter_mut()
+                    .find(|pane| pane.id() == id)
+                    .is_some_and(|pane| pane.press(&node, state.now_ms))
+                {
+                    return Input::default();
+                }
+                let mut input = self.view_action(
                     sid,
                     id,
                     serde_json::json!({"action":"activate", "node_id":node}),
                 );
+                input.repaint = true;
+                return input;
+            }
+            paint::Action::Row(Control::Radio { node, option }) => {
+                let value = state
+                    .panes
+                    .iter()
+                    .find(|pane| pane.id() == id && pane.settlement.is_none())
+                    .and_then(|pane| model::node_at(&pane.view, &node))
+                    .and_then(|field| live_views::form::radio_choice(field, option));
+                return value.map_or_else(Input::default, |value| {
+                    self.view_action(
+                        sid,
+                        id,
+                        serde_json::json!({"action":"change", "node_id":node, "value":value}),
+                    )
+                });
             }
             paint::Action::Row(Control::Select { node, item }) => {
                 return self.view_action(
@@ -945,6 +981,30 @@ mod tests {
         assert_eq!(runtime.visible_motion("s", 0), (true, true));
         runtime.open_help();
         assert_eq!(runtime.visible_motion("s", 0), (false, false));
+    }
+
+    #[test]
+    fn button_click_updates_the_pane_before_sending_activate() {
+        let mut runtime = Runtime::default();
+        let pane =
+            live_views::Pane::opened(json!({"id":"v", "seq":4, "state":{"open":false}, "nodes":[
+                {"id":"open", "type":"button", "label":"Open", "on":[{"$toggle":"/open"}]},
+                {"id":"details", "type":"paragraph", "text":"Details", "when":{"$state":"/open"}}
+            ]}));
+        runtime.live.entry("s".into()).or_default().panes.push(pane);
+        let input = runtime.live_click(
+            "s",
+            "v".into(),
+            paint::Action::Row(Control::Activate("open".into())),
+        );
+        assert!(input.repaint);
+        assert!(
+            matches!(input.requests.as_slice(), [Feature::ViewAction { id, sid, body }]
+            if id == "v" && sid == "s" && *body == json!({"action":"activate", "node_id":"open"}))
+        );
+        let pane = &runtime.live["s"].panes[0];
+        assert!(model::node_at(&pane.view, "details").is_some());
+        assert_eq!(pane.view["seq"], 4);
     }
 
     #[test]

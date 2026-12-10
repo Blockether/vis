@@ -1,0 +1,645 @@
+//! Terminal client evaluator. Keep its behavior in sync with the shared fixtures.
+
+use serde_json::{Map, Value};
+
+/// Bounds of one expression and one view.
+pub mod limits {
+    /// Nested operators in one expression.
+    pub const DEPTH: usize = 16;
+    /// Operators in one expression.
+    pub const OPS: usize = 256;
+    /// Segments of one state path.
+    pub const PATH_SEGMENTS: usize = 8;
+    /// Items that one `each` node shows.
+    pub const EACH_ITEMS: usize = 500;
+    /// Nodes that all `each` nodes of a view make together.
+    pub const EXPANDED_NODES: usize = 5_000;
+    /// Characters of one `$text` result.
+    pub const TEXT_CHARS: usize = 20_000;
+}
+
+/// Why an expression or action is refused. `rule` names the contract rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExprError {
+    pub rule: &'static str,
+    pub path: String,
+    pub text: String,
+}
+
+impl ExprError {
+    fn new(rule: &'static str, path: &str, text: impl Into<String>) -> Self {
+        Self {
+            rule,
+            path: path.to_owned(),
+            text: text.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for ExprError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} - {} ({})", self.path, self.text, self.rule)
+    }
+}
+
+/// Where a value comes from: the client state or the current item of an `each`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Root {
+    State,
+    Item,
+}
+
+/// One pointer segment with `~0` and `~1` decoded.
+fn unescape(raw: &str, at: &str) -> Result<String, ExprError> {
+    let mut parts = raw.split('~');
+    let mut seg = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let (c, rest) = part
+            .strip_prefix('0')
+            .map(|r| ('~', r))
+            .or_else(|| part.strip_prefix('1').map(|r| ('/', r)))
+            .ok_or_else(|| ExprError::new("expr_path", at, "~ must be ~0 or ~1"))?;
+        seg.push(c);
+        seg.push_str(rest);
+    }
+    Ok(seg)
+}
+
+/// A checked JSON Pointer, such as `/filter/text`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Path {
+    pub root: Root,
+    pub segments: Vec<String>,
+}
+
+impl Path {
+    /// Check `text` as a path from `root`; `at` names its place for errors.
+    pub fn parse(root: Root, text: &str, at: &str) -> Result<Self, ExprError> {
+        if text.is_empty() {
+            return Ok(Self {
+                root,
+                segments: Vec::new(),
+            });
+        }
+        let Some(rest) = text.strip_prefix('/') else {
+            return Err(ExprError::new("expr_path", at, "a path starts with /"));
+        };
+        let mut segments = Vec::new();
+        for raw in rest.split('/') {
+            let seg = unescape(raw, at)?;
+            if seg.is_empty() {
+                return Err(ExprError::new(
+                    "expr_path",
+                    at,
+                    "a path has an empty segment",
+                ));
+            }
+            segments.push(seg);
+        }
+        if segments.len() > limits::PATH_SEGMENTS {
+            return Err(ExprError::new(
+                "expr_path",
+                at,
+                "a path has more than 8 segments",
+            ));
+        }
+        Ok(Self { root, segments })
+    }
+
+    /// The value at this path, or null.
+    pub fn read<'a>(&self, base: &'a Value) -> &'a Value {
+        let mut at = base;
+        for seg in &self.segments {
+            at = match at {
+                Value::Object(m) => m.get(seg).unwrap_or(&Value::Null),
+                Value::Array(a) => seg
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|i| a.get(i))
+                    .unwrap_or(&Value::Null),
+                Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => &Value::Null,
+            };
+        }
+        at
+    }
+}
+
+/// A compiled expression.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Expr {
+    Lit(Value),
+    Read(Path),
+    Index,
+    Not(Box<Expr>),
+    And(Vec<Expr>),
+    Or(Vec<Expr>),
+    Cmp(Cmp, Box<Expr>, Box<Expr>),
+    If(Box<Expr>, Box<Expr>, Box<Expr>),
+    Text(Vec<Expr>),
+    Count(Box<Expr>),
+    Contains(Box<Expr>, Box<Expr>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cmp {
+    Eq,
+    Ne,
+    Lt,
+    Lte,
+    Gt,
+    Gte,
+}
+
+/// What a compiled expression may read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Scope {
+    /// True inside the template of an `each` node, where `$item` and `$index` exist.
+    pub has_item: bool,
+}
+
+struct Budget {
+    ops: usize,
+}
+
+/// Check `value` as an expression at JSON path `at`.
+pub fn compile(value: &Value, scope: Scope, at: &str) -> Result<Expr, ExprError> {
+    let mut budget = Budget { ops: 0 };
+    build(value, scope, at, 0, &mut budget)
+}
+
+fn fault(rule: &'static str, at: &str, text: impl Into<String>) -> ExprError {
+    ExprError::new(rule, at, text)
+}
+
+/// The one operator of an expression object, after the depth and size checks.
+/// `None` means `value` is a plain literal.
+fn head<'v>(
+    value: &'v Value,
+    at: &str,
+    depth: usize,
+    budget: &mut Budget,
+) -> Result<Option<(&'v String, &'v Value)>, ExprError> {
+    let map = match value {
+        Value::Object(map) => map,
+        Value::Array(_) => return Err(fault("expr_shape", at, "an array literal needs $lit")),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => return Ok(None),
+    };
+    if depth >= limits::DEPTH {
+        return Err(fault(
+            "expr_depth",
+            at,
+            "the expression nests more than 16 operators",
+        ));
+    }
+    budget.ops = budget.ops.saturating_add(1);
+    if budget.ops > limits::OPS {
+        return Err(fault(
+            "expr_size",
+            at,
+            "the expression has more than 256 operators",
+        ));
+    }
+    let mut entries = map.iter();
+    match (entries.next(), entries.next()) {
+        (Some(entry), None) => Ok(Some(entry)),
+        _ => Err(fault(
+            "expr_shape",
+            at,
+            "an operator object has exactly one key",
+        )),
+    }
+}
+
+/// Where one operator sits, for its arguments and errors.
+struct Site<'a> {
+    op: &'a str,
+    here: String,
+    scope: Scope,
+    depth: usize,
+}
+
+impl Site<'_> {
+    fn one(&self, v: &Value, b: &mut Budget) -> Result<Box<Expr>, ExprError> {
+        build(v, self.scope, &self.here, self.depth.saturating_add(1), b).map(Box::new)
+    }
+
+    fn list(
+        &self,
+        v: &Value,
+        min: usize,
+        max: usize,
+        b: &mut Budget,
+    ) -> Result<Vec<Expr>, ExprError> {
+        let Value::Array(items) = v else {
+            return Err(fault(
+                "expr_shape",
+                &self.here,
+                format!("{} takes an array", self.op),
+            ));
+        };
+        if items.len() < min || items.len() > max {
+            return Err(fault(
+                "expr_shape",
+                &self.here,
+                format!("{} takes {min} to {max} arguments", self.op),
+            ));
+        }
+        items
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                build(
+                    v,
+                    self.scope,
+                    &format!("{}/{i}", self.here),
+                    self.depth.saturating_add(1),
+                    b,
+                )
+            })
+            .collect()
+    }
+
+    fn pair(&self, v: &Value, b: &mut Budget) -> Result<(Box<Expr>, Box<Expr>), ExprError> {
+        let mut two = self.list(v, 2, 2, b)?.into_iter();
+        let left = Box::new(two.next().unwrap_or_default());
+        Ok((left, Box::new(two.next().unwrap_or_default())))
+    }
+
+    fn path(&self, v: &Value, root: Root) -> Result<Path, ExprError> {
+        let Value::String(text) = v else {
+            return Err(fault(
+                "expr_shape",
+                &self.here,
+                format!("{} takes a path string", self.op),
+            ));
+        };
+        Path::parse(root, text, &self.here)
+    }
+}
+
+fn comparison(op: &str) -> Option<Cmp> {
+    Some(match op {
+        "$eq" => Cmp::Eq,
+        "$ne" => Cmp::Ne,
+        "$lt" => Cmp::Lt,
+        "$lte" => Cmp::Lte,
+        "$gt" => Cmp::Gt,
+        "$gte" => Cmp::Gte,
+        _ => return None,
+    })
+}
+
+fn build(
+    value: &Value,
+    scope: Scope,
+    at: &str,
+    depth: usize,
+    budget: &mut Budget,
+) -> Result<Expr, ExprError> {
+    let Some((op, arg)) = head(value, at, depth, budget)? else {
+        return Ok(Expr::Lit(value.clone()));
+    };
+    let site = Site {
+        op,
+        here: format!("{at}/{}", op.replace('~', "~0").replace('/', "~1")),
+        scope,
+        depth,
+    };
+    if matches!(op.as_str(), "$item" | "$index") && !scope.has_item {
+        return Err(fault(
+            "expr_scope",
+            &site.here,
+            format!("{op} is only valid inside an each node"),
+        ));
+    }
+    if let Some(cmp) = comparison(op) {
+        let (l, r) = site.pair(arg, budget)?;
+        return Ok(Expr::Cmp(cmp, l, r));
+    }
+    Ok(match op.as_str() {
+        "$lit" => Expr::Lit(arg.clone()),
+        "$state" => Expr::Read(site.path(arg, Root::State)?),
+        "$item" => Expr::Read(site.path(arg, Root::Item)?),
+        "$index" if *arg == Value::Bool(true) => Expr::Index,
+        "$index" => return Err(fault("expr_shape", &site.here, "$index takes true")),
+        "$not" => Expr::Not(site.one(arg, budget)?),
+        "$and" => Expr::And(site.list(arg, 1, 16, budget)?),
+        "$or" => Expr::Or(site.list(arg, 1, 16, budget)?),
+        "$if" => {
+            let mut three = site.list(arg, 3, 3, budget)?.into_iter();
+            let mut next = || Box::new(three.next().unwrap_or_default());
+            let (c, t, e) = (next(), next(), next());
+            Expr::If(c, t, e)
+        }
+        "$text" => Expr::Text(site.list(arg, 1, 32, budget)?),
+        "$count" => Expr::Count(site.one(arg, budget)?),
+        "$contains" => {
+            let (l, r) = site.pair(arg, budget)?;
+            Expr::Contains(l, r)
+        }
+        _ => {
+            return Err(fault(
+                "expr_op",
+                &site.here,
+                format!("unknown operator {op}"),
+            ));
+        }
+    })
+}
+
+impl Default for Expr {
+    fn default() -> Self {
+        Self::Lit(Value::Null)
+    }
+}
+
+/// What an expression reads when it runs.
+#[derive(Debug, Clone, Copy)]
+pub struct Env<'a> {
+    pub state: &'a Value,
+    pub item: &'a Value,
+    pub index: usize,
+}
+
+/// JSON truth: null, false, 0, "" and [] are false; every other value is true.
+pub fn truthy(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().is_some_and(|x| x != 0.0 && !x.is_nan()),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(_) => true,
+    }
+}
+
+impl Expr {
+    /// The value of this expression. Never fails: a missing path reads null.
+    pub fn eval(&self, env: &Env<'_>) -> Value {
+        match self {
+            Self::Lit(v) => v.clone(),
+            Self::Read(p) => p
+                .read(if p.root == Root::State {
+                    env.state
+                } else {
+                    env.item
+                })
+                .clone(),
+            Self::Index => Value::from(env.index),
+            Self::Not(e) => Value::Bool(!truthy(&e.eval(env))),
+            Self::And(items) => Value::Bool(items.iter().all(|e| truthy(&e.eval(env)))),
+            Self::Or(items) => Value::Bool(items.iter().any(|e| truthy(&e.eval(env)))),
+            Self::Cmp(cmp, l, r) => Value::Bool(compare(*cmp, &l.eval(env), &r.eval(env))),
+            Self::If(c, t, e) => {
+                if truthy(&c.eval(env)) {
+                    t.eval(env)
+                } else {
+                    e.eval(env)
+                }
+            }
+            Self::Text(parts) => {
+                let out: String = parts.iter().map(|part| text(&part.eval(env))).collect();
+                Value::String(if out.chars().count() > limits::TEXT_CHARS {
+                    out.chars().take(limits::TEXT_CHARS).collect()
+                } else {
+                    out
+                })
+            }
+            Self::Count(e) => match e.eval(env) {
+                Value::Array(a) => Value::from(a.len()),
+                Value::String(s) => Value::from(s.chars().count()),
+                Value::Object(m) => Value::from(m.len()),
+                Value::Null | Value::Bool(_) | Value::Number(_) => Value::from(0),
+            },
+            Self::Contains(hay, needle) => Value::Bool(contains(&hay.eval(env), &needle.eval(env))),
+        }
+    }
+
+    /// The paths this expression reads, for dependency tracking.
+    pub fn reads(&self, out: &mut Vec<Path>) {
+        match self {
+            Self::Lit(_) | Self::Index => {}
+            Self::Read(p) => out.push(p.clone()),
+            Self::Not(e) | Self::Count(e) => e.reads(out),
+            Self::And(v) | Self::Or(v) | Self::Text(v) => v.iter().for_each(|e| e.reads(out)),
+            Self::Cmp(_, a, b) | Self::Contains(a, b) => {
+                a.reads(out);
+                b.reads(out);
+            }
+            Self::If(a, b, c) => {
+                a.reads(out);
+                b.reads(out);
+                c.reads(out);
+            }
+        }
+    }
+}
+
+fn compare(cmp: Cmp, l: &Value, r: &Value) -> bool {
+    let ord = match (l, r) {
+        (Value::Number(a), Value::Number(b)) => a
+            .as_f64()
+            .zip(b.as_f64())
+            .and_then(|(a, b)| a.partial_cmp(&b)),
+        (Value::String(a), Value::String(b)) => Some(utf16_cmp(a, b)),
+        _ => None,
+    };
+    match cmp {
+        Cmp::Eq => ord.map_or_else(|| l == r, std::cmp::Ordering::is_eq),
+        Cmp::Ne => !ord.map_or_else(|| l == r, std::cmp::Ordering::is_eq),
+        Cmp::Lt => ord.is_some_and(std::cmp::Ordering::is_lt),
+        Cmp::Lte => ord.is_some_and(std::cmp::Ordering::is_le),
+        Cmp::Gt => ord.is_some_and(std::cmp::Ordering::is_gt),
+        Cmp::Gte => ord.is_some_and(std::cmp::Ordering::is_ge),
+    }
+}
+
+/// Compare strings by UTF-16 code units, as JavaScript does.
+fn utf16_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    a.encode_utf16().cmp(b.encode_utf16())
+}
+
+fn contains(hay: &Value, needle: &Value) -> bool {
+    match hay {
+        Value::String(h) => match needle {
+            Value::String(n) => h.to_lowercase().contains(&n.to_lowercase()),
+            Value::Null
+            | Value::Bool(_)
+            | Value::Number(_)
+            | Value::Array(_)
+            | Value::Object(_) => false,
+        },
+        Value::Array(items) => items.iter().any(|v| compare(Cmp::Eq, v, needle)),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_) => false,
+    }
+}
+
+/// The text of a value: strings as is, numbers as JavaScript prints them, null as "".
+pub fn text(v: &Value) -> String {
+    match v {
+        Value::Bool(b) => b.to_string(),
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.as_f64().map_or_else(|| n.to_string(), js_number),
+        Value::Null | Value::Array(_) | Value::Object(_) => String::new(),
+    }
+}
+
+/// Format `x` like JavaScript `Number.prototype.toString()`.
+pub fn js_number(x: f64) -> String {
+    if x.is_nan() {
+        return "NaN".into();
+    }
+    if x == 0.0 {
+        return "0".into();
+    }
+    if x.is_infinite() {
+        return if x > 0.0 {
+            "Infinity".into()
+        } else {
+            "-Infinity".into()
+        };
+    }
+    let sign = if x < 0.0 { "-" } else { "" };
+    // Shortest round-trip digits and exponent, such as "1.25e2".
+    let sci = format!("{:e}", x.abs());
+    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let k = i64::try_from(digits.len()).unwrap_or(i64::MAX);
+    let n = exp.parse::<i64>().unwrap_or(0).saturating_add(1);
+    let zeros = |count: i64| "0".repeat(usize::try_from(count).unwrap_or(0));
+    let body = if k <= n && n <= 21 {
+        format!("{digits}{}", zeros(n.saturating_sub(k)))
+    } else if 0 < n && n <= 21 {
+        let (whole, part) = digits.split_at(usize::try_from(n).unwrap_or(0));
+        format!("{whole}.{part}")
+    } else if -6 < n && n <= 0 {
+        format!("0.{}{digits}", zeros(n.saturating_neg()))
+    } else {
+        let e = n.saturating_sub(1);
+        let sign_e = if e >= 0 { "+" } else { "-" };
+        if k == 1 {
+            format!("{digits}e{sign_e}{}", e.abs())
+        } else {
+            let (first, rest) = digits.split_at(1);
+            format!("{first}.{rest}e{sign_e}{}", e.abs())
+        }
+    };
+    format!("{sign}{body}")
+}
+
+/// A local action: what a press or an input does to the client state.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    Set(Path, Expr),
+    Toggle(Path),
+}
+
+/// Check the `on` list of a node: each entry is `{"$set": [path, expr]}` or `{"$toggle": path}`.
+pub fn compile_actions(value: &Value, scope: Scope, at: &str) -> Result<Vec<Action>, ExprError> {
+    let Value::Array(items) = value else {
+        return Err(fault("expr_shape", at, "on takes an array of actions"));
+    };
+    if items.is_empty() || items.len() > 8 {
+        return Err(fault("expr_shape", at, "on takes 1 to 8 actions"));
+    }
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| action(item, scope, &format!("{at}/{i}")))
+        .collect()
+}
+
+fn target(v: &Value, here: &str) -> Result<Path, ExprError> {
+    let Value::String(s) = v else {
+        return Err(fault("expr_shape", here, "an action writes a state path"));
+    };
+    let p = Path::parse(Root::State, s, here)?;
+    if p.segments.is_empty() {
+        return Err(fault(
+            "expr_path",
+            here,
+            "an action cannot replace the whole state",
+        ));
+    }
+    Ok(p)
+}
+
+fn action(item: &Value, scope: Scope, here: &str) -> Result<Action, ExprError> {
+    let Some((op, arg)) = item
+        .as_object()
+        .filter(|m| m.len() == 1)
+        .and_then(|m| m.iter().next())
+    else {
+        return Err(fault(
+            "expr_shape",
+            here,
+            "an action object has exactly one key",
+        ));
+    };
+    match op.as_str() {
+        "$set" => {
+            let Some([path, value]) = arg
+                .as_array()
+                .map(Vec::as_slice)
+                .and_then(|a| <&[Value; 2]>::try_from(a).ok())
+            else {
+                return Err(fault("expr_shape", here, "$set takes [path, value]"));
+            };
+            Ok(Action::Set(
+                target(path, here)?,
+                compile(value, scope, &format!("{here}/$set/1"))?,
+            ))
+        }
+        "$toggle" => Ok(Action::Toggle(target(arg, here)?)),
+        _ => Err(fault("expr_op", here, format!("unknown action {op}"))),
+    }
+}
+
+impl Action {
+    /// The path this action writes.
+    pub fn target(&self) -> &Path {
+        match self {
+            Self::Set(p, _) | Self::Toggle(p) => p,
+        }
+    }
+
+    /// Apply this action to `state`. A write below a missing or non-object parent makes objects.
+    pub fn apply(&self, state: &mut Value, item: &Value, index: usize) {
+        let env = Env { state, item, index };
+        let value = match self {
+            Self::Set(_, e) => e.eval(&env),
+            Self::Toggle(p) => Value::Bool(!truthy(p.read(env.state))),
+        };
+        write(state, &self.target().segments, value);
+    }
+}
+
+fn write(state: &mut Value, segments: &[String], value: Value) {
+    let Some((last, parents)) = segments.split_last() else {
+        return;
+    };
+    let mut at = state;
+    for seg in parents {
+        if !at.is_object() {
+            *at = Value::Object(Map::new());
+        }
+        at = match at {
+            Value::Object(m) => m.entry(seg.clone()).or_insert(Value::Null),
+            other @ (Value::Null
+            | Value::Bool(_)
+            | Value::Number(_)
+            | Value::String(_)
+            | Value::Array(_)) => other,
+        };
+    }
+    if !at.is_object() {
+        *at = Value::Object(Map::new());
+    }
+    if let Some(m) = at.as_object_mut() {
+        m.insert(last.clone(), value);
+    }
+}
+
+#[cfg(test)]
+#[path = "expr_tests.rs"]
+mod tests;

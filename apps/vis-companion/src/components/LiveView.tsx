@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
   type CSSProperties,
   type HTMLAttributes,
@@ -27,6 +28,12 @@ import {
 } from './ViewLayout';
 import { BandSlotContext } from '@/components/ui/band-slot';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
+import { Avatar } from '@/components/ui/avatar';
+import { Sheet } from '@/components/ui/sheet';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Tabs } from '@/components/ui/tabs';
+import { jsonEqual } from '../lib/live-expr';
+import { LiveState, projectLiveNodes, type LiveProjection } from '../lib/live-logic';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Input } from '@/components/ui/input';
@@ -1589,6 +1596,9 @@ function LinkRows({ node }: { node: LiveLinkNode }) {
 
 type NodePresentation = {
   isSettled: boolean;
+  entries: LiveProjection['entries'];
+  onTab: (nodeId: string, childId: string) => void;
+  onLocalPress: (nodeId: string) => void;
   expanded: Record<string, boolean>;
   toggle: (id: string, value: boolean) => void;
   onActivate?: (id: string) => Promise<void> | void;
@@ -1672,6 +1682,7 @@ function LiveInput({
         isCompact
         isInline={isInline}
         field={node.field}
+        selectDisplay={node.display}
         values={{ [node.field.id]: liveInputValue(node, presentation.values) }}
         errors={presentation.errors?.[node.id] ? { [node.field.id]: presentation.errors[node.id] } : {}}
         disabled={presentation.isSettled || !onChange}
@@ -1752,6 +1763,15 @@ const BUTTON_RANK = {
   destructive: 'destructive',
 } as const satisfies Record<ViewButtonVariant, ComponentProps<typeof Button>['variant']>;
 
+function buttonLabel(node: Extract<LiveNode, { type: 'button' }>, shortcut: LiveShortcut | undefined, isBare: boolean) {
+  return {
+    // The key cap is decorative: the name stays the label, never `Nextn`.
+    'aria-label': shortcut || isBare ? node.label : undefined,
+    'aria-keyshortcuts': shortcut ? ariaShortcut(shortcut.key) : undefined,
+    title: node.hint ?? (isBare ? node.label : undefined),
+  };
+}
+
 function ActionButton({
   node,
   onActivate,
@@ -1769,6 +1789,7 @@ function ActionButton({
   const [pending, setPending] = useState(false);
   const Icon = node.icon ? COMMAND_ICONS[node.icon] : undefined;
   const isBare = Boolean(Icon) && isIconOnly;
+  const accessible = buttonLabel(node, shortcut, isBare);
   const activate = async () => {
     if (!onActivate || pending) return;
     setPending(true);
@@ -1783,9 +1804,7 @@ function ActionButton({
       <Toggle
         pressed={node.is_selected}
         data-node-id={node.id}
-        aria-label={shortcut || isBare ? node.label : undefined}
-        aria-keyshortcuts={shortcut ? ariaShortcut(shortcut.key) : undefined}
-        title={isBare ? node.label : undefined}
+        {...accessible}
         disabled={isSettled || node.is_disabled || pending || !onActivate}
         aria-busy={pending}
         onClick={activate}
@@ -1801,13 +1820,10 @@ function ActionButton({
       variant={BUTTON_RANK[node.variant]}
       className={isIconOnly ? 'flex items-center justify-center' : undefined}
       data-node-id={node.id}
-      // The key cap is decorative: the name stays the label, never `Nextn`.
-      aria-label={shortcut ? node.label : undefined}
-      aria-keyshortcuts={shortcut ? ariaShortcut(shortcut.key) : undefined}
+      {...accessible}
       disabled={isSettled || node.is_disabled || pending || !onActivate}
       aria-busy={pending}
       onClick={activate}
-      {...(isBare ? { 'aria-label': node.label, title: node.label } : {})}
     >
       {Icon && <Icon className="size-4" />}
       {!isBare && node.label}
@@ -1829,30 +1845,23 @@ function ViewDialog({
 }) {
   if (!node.is_open || presentation.isSettled) return null;
   const close = () => void presentation.onActivate?.(node.id);
-  return (
-    <Dialog variant="fit" onOpenChange={close}>
-      <DialogContent title={node.label} subtitle={node.description} describeWithSubtitle onClose={close} manageFocus>
-          <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
-            <ViewFlex>
-              {node.children.map((child) => (
-                <NodeCell key={child.id} node={child} load={load} onSelect={onSelect} presentation={presentation} />
-              ))}
-            </ViewFlex>
-          </div>
-      </DialogContent>
-    </Dialog>
+  const content = (
+    <DialogContent title={node.label} subtitle={node.description} describeWithSubtitle onClose={close} manageFocus>
+      <div title={node.hint} className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
+        <ViewFlex>
+          {node.children.map((child) => (
+            <NodeCell key={child.id} node={child} load={load} onSelect={onSelect} presentation={presentation} />
+          ))}
+        </ViewFlex>
+      </div>
+    </DialogContent>
   );
+  return node.side && node.side !== 'center'
+    ? <Sheet side={node.side} onOpenChange={close}>{content}</Sheet>
+    : <Dialog variant="fit" onOpenChange={close}>{content}</Dialog>;
 }
 
-function NodeCell({
-  node,
-  load,
-  onSelect,
-  presentation,
-  statusAction,
-  inRow = false,
-  compact = false,
-}: {
+type NodeCellProps = {
   node: LiveNode;
   load?: (nodeId: string, from: number, limit: number, query?: string) => Promise<LiveLogPage>;
   onSelect?: (nodeId: string, itemIds: string[]) => void;
@@ -1861,7 +1870,48 @@ function NodeCell({
   statusAction?: ReactNode;
   inRow?: boolean;
   compact?: boolean;
-}) {
+};
+
+function NodeLayout({ node, load, onSelect, presentation }: Pick<NodeCellProps, 'load' | 'onSelect' | 'presentation'> & { node: Exclude<LiveContainerNode, { type: 'dialog' }> }) {
+  const children = node.children.map((child) => (
+    <div key={child.id} className={node.type === 'flex' ? viewFlexChildClass(node.direction, child.type, child.is_growing) : 'min-w-0'}>
+      <NodeCell node={child} load={load} onSelect={onSelect} presentation={presentation} inRow={node.type === 'flex' && node.direction === 'row'} />
+    </div>
+  ));
+  if (node.type === 'each') return children.length ? <ViewFlex>{children}</ViewFlex> : node.empty && <Empty>{node.empty}</Empty>;
+  if (node.type === 'tabs') {
+    const tabs = presentation.entries.get(node.id)?.tabs;
+    if (!tabs) return null;
+    return <Tabs label={node.label} choices={tabs.choices} selected={tabs.selected}
+      onSelect={(id) => presentation.onTab(node.id, id)}>{children}</Tabs>;
+  }
+  if (node.type === 'flex') return <ViewFlex direction={node.direction} is_wrapping={node.is_wrapping} gap={node.gap} align={node.align} justify={node.justify}>{children}</ViewFlex>;
+  if (node.type === 'grid') return <ViewGrid columns={node.columns} min_width={node.min_width} gap={node.gap}>{children}</ViewGrid>;
+  const Icon = node.icon && COMMAND_ICONS[node.icon];
+  const icon = Icon && <Icon className="size-4 shrink-0" />;
+  if (node.type === 'section') {
+    return <ViewSection label={node.label} description={node.description} icon={icon}><ViewFlex>{children}</ViewFlex></ViewSection>;
+  }
+  const open = presentation.expanded[node.id] ?? (!presentation.isSettled && node.default_expanded === true);
+  return <ViewCollapsible label={node.label} description={node.description} icon={icon} isOpen={open} onToggle={() => presentation.toggle(node.id, !open)}><ViewFlex>{children}</ViewFlex></ViewCollapsible>;
+}
+
+function NodeCell(props: NodeCellProps) {
+  const { node } = props;
+  const body = <NodeBody {...props} />;
+  if (!node.hint || node.type === 'button' || node.type === 'dialog' || node.type === 'menu') return body;
+  return <div title={node.hint} className="min-w-0">{body}</div>;
+}
+
+function NodeBody({
+  node,
+  load,
+  onSelect,
+  presentation,
+  statusAction,
+  inRow = false,
+  compact = false,
+}: NodeCellProps) {
   const contentId = useId();
   if (node.type === 'dialog') {
     return <ViewDialog node={node} load={load} onSelect={onSelect} presentation={presentation} />;
@@ -1869,22 +1919,7 @@ function NodeCell({
   if (node.type === 'menu') {
     return <AppCommandMenu node={node} isSettled={presentation.isSettled} onActivate={presentation.onActivate} keys={presentation.keys} />;
   }
-  if (isLiveContainer(node)) {
-    const children = node.children.map((child) => (
-      <div key={child.id} className={node.type === 'flex' ? viewFlexChildClass(node.direction, child.type, child.is_growing) : 'min-w-0'}>
-        <NodeCell node={child} load={load} onSelect={onSelect} presentation={presentation} inRow={node.type === 'flex' && node.direction === 'row'} />
-      </div>
-    ));
-    if (node.type === 'flex') return <ViewFlex direction={node.direction} is_wrapping={node.is_wrapping} gap={node.gap} align={node.align} justify={node.justify}>{children}</ViewFlex>;
-    if (node.type === 'grid') return <ViewGrid columns={node.columns} min_width={node.min_width} gap={node.gap}>{children}</ViewGrid>;
-    const Icon = node.icon && COMMAND_ICONS[node.icon];
-    const icon = Icon && <Icon className="size-4 shrink-0" />;
-    if (node.type === 'section') {
-      return <ViewSection label={node.label} description={node.description} icon={icon}><ViewFlex>{children}</ViewFlex></ViewSection>;
-    }
-    const open = presentation.expanded[node.id] ?? (!presentation.isSettled && node.default_expanded === true);
-    return <ViewCollapsible label={node.label} description={node.description} icon={icon} isOpen={open} onToggle={() => presentation.toggle(node.id, !open)}><ViewFlex>{children}</ViewFlex></ViewCollapsible>;
-  }
+  if (isLiveContainer(node)) return <NodeLayout {...{ node, load, onSelect, presentation }} />;
   const isDisclosure = node.type === 'log';
   const isOpen = Object.hasOwn(presentation.expanded, node.id)
     ? presentation.expanded[node.id]
@@ -1946,7 +1981,8 @@ function NodeCell({
         <ActionButton
           node={node}
           isSettled={presentation.isSettled}
-          onActivate={node.action === 'submit' ? presentation.onSubmit : presentation.onActivate}
+          onActivate={(node.action === 'submit' ? presentation.onSubmit : presentation.onActivate)
+            ?? (presentation.entries.get(node.id)?.actions ? presentation.onLocalPress : undefined)}
           shortcut={presentation.keys?.get(node.id)}
           isIconOnly={compact}
         />
@@ -2010,6 +2046,8 @@ function NodeCell({
         ))}
       {node.type === 'image' && <ImageNodeView node={node} />}
       {node.type === 'media' && <MediaNodeView node={node} />}
+      {node.type === 'avatar' && <Avatar name={node.text} size={node.size} className={node.tone && rowInk(node.tone)} />}
+      {node.type === 'skeleton' && <Skeleton lines={node.lines} variant={node.variant} />}
     </div>
   );
   return (
@@ -2075,10 +2113,23 @@ function findNode<T extends LiveNode>(
   return undefined;
 }
 
-/**
- * ONE view, painted. Pure: everything it knows arrived as a prop, which is what
- * lets the whole picture be rendered from the engine's own fixture in a test.
- */
+function useLiveLogic(view: LiveViewModel, isSettled: boolean) {
+  const [held, setHeld] = useState(() => ({ id: view.id, initial: view.state, store: new LiveState(view.state ?? {}) }));
+  if (held.id !== view.id || !jsonEqual(held.initial, view.state)) {
+    setHeld({ id: view.id, initial: view.state, store: new LiveState(view.state ?? {}) });
+  }
+  const store = held.store;
+  const local = useSyncExternalStore(store.subscribe, store.get, store.get);
+  const projection = useMemo(() => projectLiveNodes(view.nodes, local.state, local.tabs, isSettled), [view.nodes, local, isSettled]);
+  const { entries } = projection;
+  return {
+    ...projection,
+    press: (id: string) => { if (!isSettled) store.press(entries.get(id)); },
+    tab: (id: string, child: string) => store.tab(entries.get(id), child),
+  };
+}
+
+/** Paint one view from its definition and the local state of this panel. */
 export function LiveViewPanel({
   view,
   onInterrupt,
@@ -2134,10 +2185,11 @@ export function LiveViewPanel({
   // was stopped and not merely that it was. `null` is "not armed" — an empty
   // string is an armed stop nobody has typed into yet.
   const phase = `${view.id}:${isSettled}`;
+  const { nodes, entries, press, tab } = useLiveLogic(view, isSettled);
   // The header nodes that an app declares stand in its band, when the frame has one.
   const band = useContext(BandSlotContext);
   const headerNodes = band
-    ? (view.header ?? []).flatMap((id) => view.nodes.filter((node) => node.id === id))
+    ? (view.header ?? []).flatMap((id) => nodes.filter((node) => node.id === id))
     : [];
   const inBand = new Set(headerNodes.map((node) => node.id));
   const [disclosures, setDisclosures] = useState<{
@@ -2185,7 +2237,7 @@ export function LiveViewPanel({
   // keeps no value of it, so its typed value stays.
   const shown = useMemo(() => {
     const secrets = new Set(
-      liveInputNodes(view.nodes)
+      liveInputNodes(nodes)
         .filter(isLiveSecretInput)
         .map((node) => node.id),
     );
@@ -2197,13 +2249,17 @@ export function LiveViewPanel({
         )
         .map(([id, entry]) => [id, entry.value]),
     ) as Record<string, HumanInputValue>;
-  }, [typed, view.seq, view.nodes]);
+  }, [typed, view.seq, nodes]);
   const presentation: NodePresentation = {
     isSettled,
+    entries,
+    onTab: tab,
+    onLocalPress: press,
     app,
     keys,
     onActivate: onActivate
       ? async (id) => {
+          press(id);
           // The owner reads every typed value before the press that follows it.
           for (const held of [...unsent.current.keys()]) sendChange(held);
           await onActivate(id);
@@ -2225,8 +2281,9 @@ export function LiveViewPanel({
     onCommit: sendChange,
     onSubmit: onSubmit
       ? async (id) => {
+          press(id);
           for (const held of [...unsent.current.keys()]) sendChange(held);
-          await onSubmit(id, liveSubmitValues(submitScope(view.nodes, id) ?? view.nodes, shown));
+          await onSubmit(id, liveSubmitValues(submitScope(nodes, id) ?? nodes, shown));
         }
       : undefined,
     expanded: disclosures.phase === phase ? disclosures.values : {},
@@ -2238,7 +2295,7 @@ export function LiveViewPanel({
   };
   const [opened, setOpened] = useState(false);
   // What the row SAYS while the picture is folded away — see `runSummary`.
-  const summary = embedded ? runSummary(view.nodes) : '';
+  const summary = embedded ? runSummary(nodes) : '';
   const [note, setNote] = useState<string | null>(null);
   const isArmed = note !== null;
   const noteText = note ?? '';
@@ -2256,7 +2313,7 @@ export function LiveViewPanel({
   const headlineHoldsStop =
     inDialog &&
     canInterrupt &&
-    (view.nodes[0]?.type === 'status' || view.nodes[0]?.type === 'progress');
+    (nodes[0]?.type === 'status' || nodes[0]?.type === 'progress');
   const stopButton = (
     <Button
       variant="outline"
@@ -2419,8 +2476,8 @@ export function LiveViewPanel({
             reading, keeps a rule above it. */}
         {!embedded && (
           <ul className={`space-y-6 ${inDialog ? 'pt-2 pb-4' : 'py-4'}`}>
-            {view.nodes.map((node, index) => {
-              if (inBand.has(node.id) || (node.type === 'dialog' && (!node.is_open || isSettled))) return null;
+            {nodes.map((node, index) => {
+              if (inBand.has(node.id)) return null;
               return (
                 <li
                   key={node.id}

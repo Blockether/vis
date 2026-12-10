@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import fixture from '../../../../contract/fixtures/live-primitives.json';
+import logic from '../../../../contract/fixtures/live-logic.json';
 import viewSchema from '../../../../contract/schema/view.json';
 import type { AppActionResult } from '../lib/app-actions';
 import { Markdown } from './ChatContent';
@@ -17,7 +18,7 @@ describe('the complete live vocabulary', () => {
   it('decodes every declared primitive and exposes every heading level', () => {
     expect(
       new Set(
-        all(view().nodes)
+        all([...view().nodes, ...liveViewFromWire({ id: 'logic', ...logic.view })!.nodes])
           .map((n) => n.type),
       ),
     ).toEqual(

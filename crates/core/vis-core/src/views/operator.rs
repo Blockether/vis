@@ -476,7 +476,14 @@ impl ViewRegistry {
             let is_app = entry.is_app();
             let node_id = nonblank(&body["node_id"]);
             let view = entry.picture();
-            let target = node_id.and_then(|id| node(&view["nodes"], id));
+            let authored = node_id.and_then(|id| node(&view["nodes"], id));
+            // A press on an `each` copy acts on its template and reports the copy id.
+            let is_copy = authored.is_none() && name == "activate";
+            let target = authored.or_else(|| {
+                node_id
+                    .filter(|_| is_copy)
+                    .and_then(|id| super::logic::copy_template(&view["nodes"], id))
+            });
             let now = gw.ports().clock.wall_ms();
             let supported = match name {
                 "submit" => entry.is_input || is_app || node_id.is_some(),
@@ -756,7 +763,7 @@ impl ViewRegistry {
                     let Some(id) = node_id else {
                         return Ok(refuse("unknown_node"));
                     };
-                    if let Some(n) = target["clicks"].as_u64() {
+                    if let Some(n) = target["clicks"].as_u64().filter(|_| !is_copy) {
                         self.apply(
                             gw,
                             entry,

@@ -25,6 +25,42 @@ fn repaint() -> Input {
     }
 }
 
+fn push_control(
+    pane: &crate::live_views::Pane,
+    row: &layout::Row,
+    rows: &mut Vec<(String, Control)>,
+) {
+    if row.control.is_none() && !row.log_search {
+        return;
+    }
+    let node = row
+        .anchor
+        .as_ref()
+        .and_then(|a| model::node_at(&pane.view, &a.node_id));
+    if let Some(action) = &row.control
+        && !rows.iter().any(|(_, existing)| existing == action)
+    {
+        let mut label = row.text();
+        if let Some(hint) = node.and_then(|n| n["hint"].as_str()) {
+            label.push_str(" · ");
+            label.push_str(hint);
+        }
+        rows.push((label, action.clone()));
+    }
+    if row.log_search
+        && let Some(anchor) = &row.anchor
+    {
+        let action = Control::SearchLog(anchor.node_id.clone());
+        if !rows.iter().any(|(_, existing)| existing == &action) {
+            let label = node
+                .map(|n| model::text(&n["label"]))
+                .filter(|label| !label.is_empty())
+                .unwrap_or("Output");
+            rows.push((format!("Search {label}"), action));
+        }
+    }
+}
+
 impl Runtime {
     pub(super) fn live_panel_key(&mut self, sid: &str, event: &Event) -> Option<Input> {
         let Event::Key(key) = event else {
@@ -80,7 +116,20 @@ impl Runtime {
             .rev()
             .find(|pane| pane.viewer || pane.reopened);
         let Some(pane) = pane else {
-            return (key.code == KeyCode::F(3)).then(Input::default);
+            if key.code != KeyCode::F(3) {
+                return None;
+            }
+            if let Some(id) = state
+                .panes
+                .iter()
+                .rev()
+                .find(|pane| pane.placement() == "inline" && !pane.dormant())
+                .map(|pane| pane.id().to_owned())
+            {
+                self.open_live_controls(sid, &id);
+                return Some(repaint());
+            }
+            return Some(Input::default());
         };
         let id = pane.id().to_owned();
         match key.code {
@@ -112,26 +161,9 @@ impl Runtime {
             )
             .rows
             {
-                if let Some(action) = row.control.clone()
-                    && !rows.iter().any(|(_, existing)| existing == &action)
-                {
-                    rows.push((row.text(), action));
-                }
-                if row.log_search
-                    && let Some(anchor) = row.anchor
-                {
-                    let action = Control::SearchLog(anchor.node_id);
-                    if !rows.iter().any(|(_, existing)| existing == &action) {
-                        let Control::SearchLog(node) = &action else {
-                            unreachable!()
-                        };
-                        let label = model::node_at(&pane.view, node)
-                            .map(|node| model::text(&node["label"]))
-                            .filter(|label| !label.is_empty())
-                            .unwrap_or("Output");
-                        rows.push((format!("Search {label}"), action));
-                    }
-                }
+                row.visit(&mut |row| {
+                    push_control(pane, row, &mut rows);
+                });
             }
             rows
         };

@@ -1,8 +1,12 @@
 //! Gateway-owned live views, Ask forms, and shell-independent layout.
+#[path = "live_views/expr.rs"]
+mod expr;
 #[path = "live_views/form.rs"]
 pub mod form;
 #[path = "live_views/layout.rs"]
 pub mod layout;
+#[path = "live_views/logic.rs"]
+mod logic;
 #[path = "live_views/model.rs"]
 pub mod model;
 #[path = "live_views/paint.rs"]
@@ -80,6 +84,7 @@ pub struct PanelState {
 #[derive(Clone, Debug, Default)]
 pub struct Pane {
     pub view: Value,
+    logic: Option<logic::Logic>,
     pub offset: usize,
     pub following: bool,
     pub widths: BTreeMap<String, Vec<usize>>,
@@ -141,11 +146,60 @@ pub fn panel_geometry(cols: u16) -> PanelGeometry {
 
 impl Pane {
     pub fn opened(view: Value) -> Self {
-        Self {
-            view: model::materialize(view),
+        let mut pane = Self {
             following: true,
             ..Self::default()
+        };
+        pane.replace_view(view);
+        pane
+    }
+
+    pub(crate) fn replace_view(&mut self, view: Value) {
+        self.set_source(model::materialize(view));
+    }
+
+    fn set_source(&mut self, view: Value) {
+        if let Some(logic) = &mut self.logic {
+            logic.source = view;
+            logic.compile();
+            self.view = logic.project(None);
+        } else if logic::Logic::needed(&view) {
+            let mut logic = logic::Logic::new(view);
+            self.view = logic.project(None);
+            self.logic = Some(logic);
+        } else {
+            self.view = view;
         }
+    }
+
+    pub(crate) fn press(&mut self, id: &str, now: i64) -> bool {
+        if self.settlement.is_some()
+            || model::node_at(&self.view, id).is_none_or(|n| flag(&n["is_disabled"]))
+        {
+            return false;
+        }
+        if let Some(view) = self.logic.as_mut().and_then(|logic| logic.press(id)) {
+            self.view = view;
+            self.retarget_scenes(now);
+        }
+        true
+    }
+
+    pub(crate) fn switch_tab(&mut self, id: &str, child: &str, now: i64) -> bool {
+        let Some(view) = self
+            .logic
+            .as_mut()
+            .and_then(|logic| logic.choose(id, child))
+        else {
+            return false;
+        };
+        self.view = view;
+        self.retarget_scenes(now);
+        true
+    }
+
+    fn tabs(&self, id: &str) -> Option<&logic::Tabs> {
+        self.logic.as_ref()?.tabs(id)
     }
 
     pub fn id(&self) -> &str {
@@ -200,7 +254,12 @@ impl Pane {
         if count(&patch["seq"]) <= count(&self.view["seq"]) {
             return Ok(());
         }
-        self.view = model::apply_patch(&self.view, patch)?;
+        let source = self
+            .logic
+            .as_ref()
+            .map_or(&self.view, |logic| &logic.source);
+        let next = model::apply_patch(source, patch)?;
+        self.set_source(next);
         self.fresh_nodes.clear();
         self.fresh_items.clear();
         self.unread.clear();
@@ -237,7 +296,17 @@ impl Pane {
     }
 
     pub fn settle(&mut self, result: &Value, ended_at: i64) {
-        model::merge(&mut self.view, &result["view"], &[]);
+        if let Some(logic) = &self.logic {
+            let mut source = logic.source.clone();
+            model::merge(&mut source, &result["view"], &[]);
+            self.set_source(source);
+        } else if logic::Logic::needed(&result["view"]) {
+            let mut source = std::mem::take(&mut self.view);
+            model::merge(&mut source, &result["view"], &[]);
+            self.set_source(source);
+        } else {
+            model::merge(&mut self.view, &result["view"], &[]);
+        }
         self.stop = None;
         self.minimized = false;
         self.disclosures.clear();
@@ -481,7 +550,7 @@ pub fn update(state: &mut LiveViewsState, msg: LiveViewsMsg) -> Vec<Effect> {
             let id = text(&view["id"]);
             if let Some(pane) = state.panes.iter_mut().find(|p| p.id() == id) {
                 if count(&view["seq"]) >= count(&pane.view["seq"]) {
-                    pane.view = model::materialize(view);
+                    pane.replace_view(view);
                     pane.retarget_scenes(state.now_ms);
                 }
             } else {
@@ -700,3 +769,7 @@ pub fn render_band(
         );
     }
 }
+
+#[cfg(test)]
+#[path = "live_views/logic_tests.rs"]
+mod logic_tests;

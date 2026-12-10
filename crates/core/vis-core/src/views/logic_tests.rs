@@ -121,3 +121,13 @@ fn the_logic_fixture_is_a_valid_view() {
     assert_eq!(check(&view["state"], &nodes), Ok(()));
     assert!(materialize::matches("view", view));
 }
+
+#[test]
+fn a_copy_id_finds_its_template() {
+    let nodes = json!([{"id":"rows","type":"each","items":{"$lit":[]},"key":"/id","children":[
+        {"id":"row","type":"section","children":[{"id":"go","type":"button","label":"Go"}]}]}]);
+    let found = super::copy_template(&nodes, "rows/b/go").map(|n| n["label"].clone());
+    assert_eq!(found, Some(json!("Go")));
+    assert!(super::copy_template(&nodes, "rows//go").is_none());
+    assert!(super::copy_template(&nodes, "other/b/go").is_none());
+}

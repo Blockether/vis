@@ -54,6 +54,14 @@ pub enum Control {
         item: String,
     },
     Activate(String),
+    Radio {
+        node: String,
+        option: usize,
+    },
+    Tab {
+        node: String,
+        child: String,
+    },
     Edit(String),
     Menu(String),
     OpenLink {
@@ -125,6 +133,19 @@ impl Row {
             self.segments.iter().map(|s| s.text.as_str()).collect()
         }
     }
+    pub(crate) fn visit(&self, visit: &mut impl FnMut(&Row)) {
+        visit(self);
+        match &self.body {
+            Body::SectionChild(row) => row.visit(visit),
+            Body::Columns { rows, .. } => {
+                for row in rows.iter().flatten() {
+                    row.visit(visit);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub fn with_item(mut self, item: impl Into<String>) -> Self {
         if let Some(anchor) = &mut self.anchor {
             anchor.item_id = Some(item.into());
@@ -1157,6 +1178,8 @@ fn leaves(
             }
             vec![row]
         }
+        "avatar" => avatar(node, id),
+        "skeleton" => skeleton(node, id, cols),
         "card" => card(pane, node, id, cols),
         "list" | "chart" | "thread" => super::primitives::layout(pane, node, id, cols),
         "scene" => {
@@ -1195,6 +1218,88 @@ fn leaves(
         kind if schema::is_input(kind) => super::form::field_for_live(pane, node, cols),
         _ => vec![],
     }
+}
+
+fn avatar(node: &Value, id: &str) -> Vec<Row> {
+    let name = text(&node["text"]);
+    let initials: String = name
+        .split_whitespace()
+        .take(2)
+        .filter_map(|word| word.chars().next())
+        .flat_map(char::to_uppercase)
+        .collect();
+    let badge = match text(&node["size"]) {
+        "small" => format!("({initials})"),
+        "large" => format!("[  {initials}  ]"),
+        _ => format!("[ {initials} ]"),
+    };
+    vec![row(
+        id,
+        vec![
+            ink(badge, tone(&node["tone"], KEY), B),
+            ink(format!(" {name}"), DEFAULT_FG, Modifier::empty()),
+        ],
+    )]
+}
+
+fn skeleton(node: &Value, id: &str, cols: usize) -> Vec<Row> {
+    let default = schema::number("skeleton", "lines").unwrap_or(3.0) as usize;
+    let lines = if node["lines"].is_number() {
+        count(&node["lines"]).clamp(1, 12)
+    } else {
+        default
+    };
+    (0..lines)
+        .map(|i| {
+            let width = if node["variant"] == "block" {
+                cols
+            } else {
+                cols.min(48) * (4 - i % 3) / 5
+            };
+            plain(id, "░".repeat(width.max(1)), HINT, Modifier::DIM)
+        })
+        .collect()
+}
+
+fn local_container(
+    pane: &Pane,
+    node: &Value,
+    cols: usize,
+    now: i64,
+    widths: &mut BTreeMap<String, Vec<usize>>,
+) -> Vec<Row> {
+    let id = text(&node["id"]);
+    let mut rows = Vec::new();
+    if let Some(tabs) = pane.tabs(id) {
+        rows.extend(tabs.choices.iter().map(|tab| {
+            let open = tab.id == tabs.open;
+            Row {
+                control: (!open).then(|| Control::Tab {
+                    node: id.into(),
+                    child: tab.id.clone(),
+                }),
+                ..plain(
+                    id,
+                    format!("{} {}", if open { "●" } else { "○" }, tab.label),
+                    if open { DEFAULT_FG } else { KEY },
+                    if open { B } else { Modifier::empty() },
+                )
+            }
+        }));
+    }
+    let children = items(&node["children"]);
+    if node["type"] == "each"
+        && pane
+            .logic
+            .as_ref()
+            .is_some_and(|logic| logic.each_is_empty(id))
+    {
+        rows.extend(words(id, text(&node["empty"]), cols, HINT, I));
+    }
+    for child in children {
+        rows.extend(part(pane, child, cols, now, widths).rows);
+    }
+    rows
 }
 
 fn card(pane: &Pane, node: &Value, id: &str, cols: usize) -> Vec<Row> {
@@ -1261,13 +1366,22 @@ fn part(
     let id = text(&node["id"]);
     let kind = text(&node["type"]);
     let disclosure = matches!(kind, "log" | "collapsible");
-    let section = kind == "section";
+    let section = matches!(kind, "section" | "dialog");
     let indent = if disclosure { 2 } else { 0 };
-    let body_w = cols.saturating_sub(if section { 5 } else { indent }).max(1);
+    let body_cols = if kind == "dialog" && node["side"] != "bottom" {
+        (cols * 2 / 3).max(cols.min(24))
+    } else {
+        cols
+    };
+    let body_w = body_cols
+        .saturating_sub(if section { 5 } else { indent })
+        .max(1);
     let open = !disclosure || pane.disclosure(node);
     let mut body = if !open {
         vec![]
-    } else if matches!(kind, "grid" | "flex" | "section" | "collapsible") {
+    } else if matches!(kind, "tabs" | "each") {
+        local_container(pane, node, body_w, now, widths)
+    } else if matches!(kind, "grid" | "flex" | "section" | "collapsible" | "dialog") {
         let align = enum_align(node);
         let justify = match text(&node["justify"]) {
             "end" => Justify::End,
@@ -1304,7 +1418,6 @@ fn part(
         };
         let children: Vec<_> = items(&node["children"])
             .iter()
-            .filter(|n| n["type"] != "dialog")
             .map(|n| {
                 let mut n = n.clone();
                 if matches!(mode, Layout::FlexRow { .. }) && n["type"] == "divider" {
@@ -1414,6 +1527,28 @@ fn part(
             );
         }
     }
+    if body_cols < cols {
+        let x = match text(&node["side"]) {
+            "left" => 0,
+            "right" => cols - body_cols,
+            _ => (cols - body_cols) / 2,
+        };
+        body = body
+            .into_iter()
+            .map(|row| Row {
+                anchor: row.anchor.clone(),
+                body: Body::Columns {
+                    slots: vec![columns::Slot {
+                        x,
+                        width: body_cols,
+                    }],
+                    rows: vec![Some(row)],
+                },
+                ..Row::default()
+            })
+            .collect();
+        stretch = None;
+    }
     columns::Part {
         rows: body,
         stretch,
@@ -1426,9 +1561,12 @@ pub fn plan(pane: &Pane, cols: usize, now: i64) -> Plan {
     let description = words("", text(&pane.view["description"]), cols, HINT, I);
     let mut rows = description;
     let mut started = !rows.is_empty();
-    for node in items(&pane.view["nodes"])
+    let nodes = items(&pane.view["nodes"]);
+    let bottom = |node: &Value| node["type"] == "dialog" && node["side"] == "bottom";
+    for node in nodes
         .iter()
-        .filter(|n| n["type"] != "dialog")
+        .filter(|n| !bottom(n))
+        .chain(nodes.iter().filter(|n| bottom(n)))
     {
         if started {
             rows.push(Row::default());

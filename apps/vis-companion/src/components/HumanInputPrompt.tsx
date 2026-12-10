@@ -16,6 +16,7 @@ import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { ItemGroup, ItemChoice } from '@/components/ui/item';
 import { Select } from '@/components/ui/select';
+import { RadioGroup } from '@/components/ui/radio-group';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { COMMAND_ICONS } from './icons';
 import { Clipboard } from '@capacitor/clipboard';
@@ -494,6 +495,60 @@ function FieldShell({
  * A field row uses a drawn checkbox for inclusive choices and circular marks for
  * exclusive choices, while keeping the values and validation supplied by the engine.
  */
+function SelectFieldRow({ field, controlId, error, disabled, describedBy, isInline, onChange, chosen, picked, selectDisplay }: {
+  field: HumanInputField;
+  controlId: string;
+  error?: string;
+  disabled: boolean;
+  describedBy?: string;
+  isInline: boolean;
+  onChange: (id: string, value: HumanInputValues[string]) => void;
+  chosen: string[];
+  picked: string;
+  selectDisplay?: 'menu' | 'radio';
+}) {
+  const isMulti = field.is_multiple;
+  const options = field.options ?? [];
+  if (selectDisplay === 'radio') {
+    return (
+      <FieldShell field={field} controlId={controlId} error={error}>
+        <RadioGroup id={controlId} label={field.label} options={options} disabled={disabled}
+          describedBy={describedBy} value={isMulti ? chosen : picked} onChange={(next) => onChange(field.id, next)} />
+      </FieldShell>
+    );
+  }
+  // In a compact slot every choice is one line that opens a list; the label names it.
+  const empty = field.placeholder ?? field.label;
+  return (
+    <FieldShell field={field} controlId={controlId} isInline={isInline} {...(error ? { error } : {})}>
+      {isMulti ? (
+        <Select
+          id={controlId}
+          disabled={disabled}
+          aria-describedby={describedBy}
+          options={options}
+          value={chosen}
+          noneLabel={empty}
+          onValueChange={(next) => {
+            const selected = new Set(next);
+            onChange(field.id, options.map(({ value }) => value).filter((value) => selected.has(value)));
+          }}
+        />
+      ) : (
+        <Select
+          id={controlId}
+          disabled={disabled}
+          aria-describedby={describedBy}
+          options={options}
+          value={picked}
+          placeholder={empty}
+          onValueChange={(next) => onChange(field.id, next)}
+        />
+      )}
+    </FieldShell>
+  );
+}
+
 export function HumanInputFieldRow({
   field,
   values,
@@ -501,6 +556,7 @@ export function HumanInputFieldRow({
   disabled,
   isCompact = false,
   isInline = false,
+  selectDisplay,
   onChange,
   onSubmit,
 }: {
@@ -518,6 +574,7 @@ export function HumanInputFieldRow({
    * line, and only a checkbox shows its label.
    */
   isInline?: boolean;
+  selectDisplay?: 'menu' | 'radio';
   onChange: (id: string, value: HumanInputValues[string]) => void;
   onSubmit: () => void;
 }) {
@@ -641,37 +698,8 @@ export function HumanInputFieldRow({
   if (field.type === 'select') {
     const isMulti = field.is_multiple;
     const picked = typeof value === 'string' ? value : '';
-    // In a compact slot every choice is one line that opens a list; the label names it.
-    if (isInline) {
-      const empty = field.placeholder ?? field.label;
-      return (
-        <FieldShell field={field} controlId={controlId} isInline {...(error ? { error } : {})}>
-          {isMulti ? (
-            <Select
-              id={controlId}
-              disabled={disabled}
-              aria-describedby={describedBy}
-              options={options}
-              value={chosen}
-              noneLabel={empty}
-              onValueChange={(next) => {
-                const selected = new Set(next);
-                onChange(field.id, options.map(({ value }) => value).filter((value) => selected.has(value)));
-              }}
-            />
-          ) : (
-            <Select
-              id={controlId}
-              disabled={disabled}
-              aria-describedby={describedBy}
-              options={options}
-              value={picked}
-              placeholder={empty}
-              onValueChange={(next) => onChange(field.id, next)}
-            />
-          )}
-        </FieldShell>
-      );
+    if (isInline || selectDisplay) {
+      return <SelectFieldRow {...{ field, controlId, error, disabled, describedBy, isInline, onChange, chosen, picked, selectDisplay }} />;
     }
     // Three faces for one exclusive choice. A few short words are a strip of cells.
     // Many choices fold into one line that opens a list, in a view and in a question,

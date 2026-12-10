@@ -166,6 +166,36 @@ fn container(
     }
 }
 
+/// The template node of an `each` copy id `<each id>/<key>/<child id>`.
+pub(super) fn copy_template<'a>(nodes: &'a Value, id: &str) -> Option<&'a Value> {
+    nodes.as_array()?.iter().find_map(|n| {
+        let own = n.get("id").and_then(Value::as_str).unwrap_or_default();
+        let children = n.get("children").unwrap_or(&Value::Null);
+        if n.get("type").is_some_and(|t| t == "each")
+            && let Some(rest) = id.strip_prefix(own).and_then(|r| r.strip_prefix('/'))
+        {
+            return template(children, rest);
+        }
+        copy_template(children, id)
+    })
+}
+
+/// A node in `nodes` whose id ends `rest` after a non-empty key and a slash.
+fn template<'a>(nodes: &'a Value, rest: &str) -> Option<&'a Value> {
+    nodes.as_array()?.iter().find_map(|n| {
+        let child = n.get("id").and_then(Value::as_str).unwrap_or_default();
+        let hit = rest
+            .strip_suffix(child)
+            .and_then(|key| key.strip_suffix('/'))
+            .is_some_and(|key| !key.is_empty());
+        if hit {
+            Some(n)
+        } else {
+            template(n.get("children").unwrap_or(&Value::Null), rest)
+        }
+    })
+}
+
 #[cfg(test)]
 #[path = "logic_tests.rs"]
 mod tests;

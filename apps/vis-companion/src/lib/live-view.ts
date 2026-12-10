@@ -8,6 +8,7 @@ import type { SseEvent } from './types';
 import { isViewTone, validCodeLines, validCompareRows, validTally, type CodeLines, type CompareRow, type TallyDetail, type ViewTone } from './view-detail';
 import { LIVE_VOCABULARY } from './live-vocabulary.generated';
 import viewSchema from '../../../../contract/schema/view.json';
+import { ExprError, parsePath, type StatePath } from './live-expr';
 
 import type { ActivityProjection, ActivityRow } from './activity';
 import {
@@ -129,6 +130,9 @@ export type LiveOrder = (typeof LIVE_ORDERS)[number] | { by: string; dir?: LiveS
 
 interface LiveNodeBase {
   id: string;
+  when?: unknown;
+  bind?: Record<string, unknown>;
+  hint?: string;
   is_growing?: boolean;
   /** Absent on a bare status line: the sentence is its own label. */
   label?: string;
@@ -322,6 +326,7 @@ export interface LiveSpinnerNode extends LiveNodeBase {
 export interface LiveButtonNode extends LiveNodeBase {
   type: 'button';
   label: string;
+  on?: unknown;
   /** `activate` sends one click; `submit` sends the inputs of the nearest container. */
   action: 'activate' | 'submit';
   /** The rank of the action. Only one primary action stands in a container. */
@@ -356,6 +361,7 @@ export interface LiveCardNode extends LiveNodeBase {
 export interface LiveInputNode extends LiveNodeBase {
   type: LiveInputType;
   field: HumanInputField;
+  display?: 'menu' | 'radio';
   value?: unknown;
   is_set?: boolean;
 }
@@ -369,7 +375,9 @@ export type LiveContainerNode = LiveBranch & (
   | ({ type: 'grid' } & ViewGridLayout)
   | { type: 'section'; description?: string; icon?: ViewCommandIcon }
   | { type: 'collapsible'; label: string; description?: string; icon?: ViewCommandIcon; default_expanded?: boolean }
-  | { type: 'dialog'; label: string; description?: string; is_open: boolean }
+  | { type: 'dialog'; label: string; description?: string; is_open: boolean; side?: 'center' | 'left' | 'right' | 'bottom' }
+  | { type: 'each'; items: unknown; key: string; empty?: string }
+  | { type: 'tabs'; state?: string; default?: string }
 );
 
 export interface LiveMenuNode extends LiveBranch {
@@ -379,7 +387,7 @@ export interface LiveMenuNode extends LiveBranch {
 }
 
 export function isLiveContainer(node: LiveNode): node is LiveContainerNode {
-  return isViewContainerType(node.type);
+  return isViewContainerType(node.type) || node.type === 'each' || node.type === 'tabs';
 }
 
 /** Who wrote a message. The host sets it; a client never sends it. */
@@ -615,7 +623,9 @@ export type LiveLeafNode =
   | LiveSceneNode
   | LiveCanvasNode
   | LiveImageNode
-  | LiveMediaNode;
+  | LiveMediaNode
+  | (LiveNodeBase & { type: 'avatar'; text: string; tone?: LiveTone; size: 'small' | 'medium' | 'large' })
+  | (LiveNodeBase & { type: 'skeleton'; lines: number; variant: 'text' | 'block' });
 
 /** A node either paints something, or arranges the nodes it holds. */
 export type LiveNode = LiveLeafNode | LiveContainerNode | LiveMenuNode;
@@ -650,6 +660,7 @@ export interface LiveView {
   title: string;
   description?: string;
   nodes: LiveNode[];
+  state?: Record<string, unknown>;
   /** The last patch this picture has folded in. */
   seq: number;
   created_at?: number;
@@ -1347,6 +1358,21 @@ function keyed<T>(value: unknown, parse: (raw: Record<string, unknown>) => T | n
  * One node, or `null` when the app cannot paint it: an unknown type is a NEWER
  * engine talking to an older phone, and half a node is worse than none.
  */
+export function bindingAllowed(type: string, key: string): boolean {
+  return Object.hasOwn(componentFields.get(type) ?? {}, key);
+}
+
+const componentFields = new Map(LIVE_COMPONENTS.map(({ properties }) => [properties.type.const, properties]));
+
+export function liveLogicPath(raw: unknown): StatePath | undefined {
+  try {
+    return parsePath(raw);
+  } catch (error) {
+    if (!(error instanceof ExprError)) throw error;
+    return undefined;
+  }
+}
+
 function liveNodeFromWire(raw: unknown): LiveNode | null {
   const node = record(raw);
   if (!node) return null;
@@ -1355,8 +1381,15 @@ function liveNodeFromWire(raw: unknown): LiveNode | null {
   if (id === '') return null;
   // What every node carries whatever it paints: its address and its heading.
   const label = optionalText(node.label);
-  const base = { id, label, ...(node.is_growing === true ? { is_growing: true } : {}) };
-  if (isViewContainerType(type) || type === 'menu') {
+  const bind = record(node.bind);
+  const base = {
+    id, label,
+    ...('when' in node ? { when: node.when } : {}),
+    ...(bind ? { bind } : {}),
+    ...(typeof node.hint === 'string' ? { hint: [...node.hint].slice(0, 200).join('') } : {}),
+    ...(node.is_growing === true ? { is_growing: true } : {}),
+  };
+  if (isViewContainerType(type) || type === 'menu' || type === 'each' || type === 'tabs') {
     const nested = liveNodesFromWire(node.children);
     const children = type === 'menu' ? nested.filter(isMenuItem) : nested;
     if (children.length === 0) return null;
@@ -1368,7 +1401,13 @@ function liveNodeFromWire(raw: unknown): LiveNode | null {
       case 'section': return { ...branch, type, description, ...viewCommandIcon(node.icon) };
       case 'collapsible':
         return label ? { ...branch, type, label, description, ...viewCommandIcon(node.icon), default_expanded: node.default_expanded === true } : null;
-      case 'dialog': return label ? { ...branch, type, label, description, is_open: node.is_open === true } : null;
+      case 'dialog': {
+        const side = inVocabulary(['left', 'right', 'bottom'] as const, node.side) ? node.side : 'center';
+        return label ? { ...branch, type, label, description, is_open: node.is_open === true, side } : null;
+      }
+      case 'each': return typeof node.key === 'string' && liveLogicPath(node.key)
+        ? { ...branch, type, items: node.items, key: node.key, empty: optionalText(node.empty) } : null;
+      case 'tabs': return { ...branch, type, state: optionalText(node.state), default: optionalText(node.default) };
       case 'menu': return label ? { ...branch, type, label, ...viewCommandIcon(node.icon) } : null;
     }
   }
@@ -1380,12 +1419,22 @@ function liveNodeFromWire(raw: unknown): LiveNode | null {
       label: field.label,
       type: field.type as LiveInputType,
       field,
+      ...(type === 'select' && inVocabulary(['menu', 'radio'] as const, node.display) ? { display: node.display } : {}),
       ...('value' in node ? { value: node.value } : {}),
       ...(node.is_set === undefined ? {} : { is_set: node.is_set === true }),
     };
   }
   if (!LIVE_NODE_TYPES.includes(type)) return null;
   switch (type) {
+    case 'avatar': return {
+      ...base, type, text: text(node.text),
+      tone: isViewTone(node.tone) ? node.tone : undefined,
+      size: inVocabulary(['small', 'medium', 'large'] as const, node.size) ? node.size : 'medium',
+    };
+    case 'skeleton': return {
+      ...base, type, lines: Math.max(1, Math.min(12, count(node.lines, 3))),
+      variant: node.variant === 'block' ? 'block' : 'text',
+    };
     case 'divider':
       return { id, type: 'divider', ...(base.is_growing ? { is_growing: true } : {}) };
     case 'paragraph':
@@ -1428,6 +1477,7 @@ function liveNodeFromWire(raw: unknown): LiveNode | null {
         type: 'button',
         label: base.label || id,
         action: node.action === 'submit' ? 'submit' : 'activate',
+        ...('on' in node ? { on: node.on } : {}),
         variant: viewButtonVariant(node.variant),
         is_disabled: node.is_disabled === true,
         ...reveals(node.reveals),
@@ -1678,6 +1728,7 @@ export function liveViewFromWire(raw: unknown): LiveView | null {
   if (view.classification !== undefined || view.activity !== undefined) return null;
 
   const isSummary = view.is_summary === true;
+  const state = record(view.state);
   const nodes = isSummary ? [] : liveNodesFromWire(view.nodes);
   if (!isSummary && nodes.length === 0) return null;
 
@@ -1686,6 +1737,7 @@ export function liveViewFromWire(raw: unknown): LiveView | null {
     title,
     description: optionalText(view.description),
     nodes,
+    ...(state ? { state } : {}),
     seq: count(view.seq, 0),
     created_at: optionalNumber(view.created_at),
     source: optionalText(view.source),
@@ -1963,6 +2015,7 @@ function setBranch(node: LiveContainerNode | LiveMenuNode, op: Record<string, un
   if (node.type === 'flex' || node.type === 'grid') return node;
   const label = 'label' in op ? optionalText(op.label) : node.label;
   if (node.type === 'menu') return { ...node, label: label ?? node.label };
+  if (node.type === 'each' || node.type === 'tabs') return { ...node, label };
   const description = 'description' in op ? optionalText(op.description) : node.description;
   if (node.type === 'section') return { ...node, label, description };
   const heading = label ?? node.label;
@@ -1985,6 +2038,8 @@ function applySet(node: LiveLeafNode, op: Record<string, unknown>): LiveNode {
     case 'spinner':
     case 'button':
     case 'card':
+    case 'avatar':
+    case 'skeleton':
     case 'image':
       return liveNodeFromWire({ ...node, ...op }) ?? node;
     case 'media':

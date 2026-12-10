@@ -34,6 +34,7 @@ type DialogLayerProps = ComponentPropsWithoutRef<'div'> & {
   variant?: NonNullable<VariantProps<typeof dialogVariants>['variant']>;
   /** Use the session pane to keep the session list and header available. */
   within?: 'app' | 'session';
+  paneClassName?: string;
 };
 
 type DialogProps = DialogLayerProps & {
@@ -54,6 +55,7 @@ const DialogLayer = forwardRef<HTMLDivElement, DialogLayerProps>(function Dialog
   within = 'app',
   children,
   className,
+  paneClassName,
   onPointerDown,
   onClick,
   ...props
@@ -95,7 +97,7 @@ const DialogLayer = forwardRef<HTMLDivElement, DialogLayerProps>(function Dialog
     >
       <div
         ref={edgeBack}
-        className={dialogVariants({ variant: fillsPane ? null : variant, fillsPane })}
+        className={cn(dialogVariants({ variant: fillsPane ? null : variant, fillsPane }), paneClassName)}
         role="presentation"
         onClick={(event) => event.stopPropagation()}
       >

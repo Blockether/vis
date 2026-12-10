@@ -70,7 +70,12 @@ fn multiple(field: &Value) -> bool {
     flag(&field["is_multiple"])
 }
 fn folded(field: &Value) -> bool {
-    !multiple(field) && items(&field["options"]).len() >= schema::select_fold_at()
+    !multiple(field)
+        && match text(&field["display"]) {
+            "radio" => false,
+            "menu" => true,
+            _ => items(&field["options"]).len() >= schema::select_fold_at(),
+        }
 }
 fn stops(request: &Value) -> Vec<Stop<'_>> {
     let mut stops = vec![];
@@ -881,6 +886,32 @@ pub fn field_for_live(pane: &Pane, field: &Value, cols: usize) -> Vec<Row> {
         rows.push(Row::default());
         return rows;
     }
+    if kind == "select" && field["display"] == "radio" {
+        let mut rows = vec![layout::plain(id, label(field), DEFAULT_FG, B)];
+        rows.extend(
+            items(&field["options"])
+                .iter()
+                .enumerate()
+                .map(|(index, option)| {
+                    let on = selected(&value, &option["value"], multiple(field));
+                    Row {
+                        control: (pane.settlement.is_none() && !flag(&field["is_disabled"])).then(
+                            || layout::Control::Radio {
+                                node: id.into(),
+                                option: index,
+                            },
+                        ),
+                        ..layout::plain(
+                            id,
+                            format!("{}{}", mark(false, on), text(&option["label"])),
+                            DEFAULT_FG,
+                            NO,
+                        )
+                    }
+                }),
+        );
+        return rows;
+    }
     let s = match kind {
         "checkbox" => format!("{}{}", mark(true, flag(&value)), label(field)),
         "select" => items(&field["options"])
@@ -896,4 +927,25 @@ pub fn field_for_live(pane: &Pane, field: &Value, cols: usize) -> Vec<Row> {
         control: Some(layout::Control::Edit(id.to_owned())),
         ..layout::plain(id, ellipsize(s, cols), DEFAULT_FG, NO)
     }]
+}
+
+/// The gateway owns form values. Send a choice as a normal change action.
+pub(crate) fn radio_choice(field: &Value, index: usize) -> Option<Value> {
+    if field["type"] != "select" || field["display"] != "radio" || flag(&field["is_disabled"]) {
+        return None;
+    }
+    let options = items(&field["options"]);
+    let choice = &options.get(index)?["value"];
+    if !multiple(field) {
+        return Some(choice.clone());
+    }
+    let value = &field["value"];
+    Some(Value::Array(
+        options
+            .iter()
+            .map(|o| &o["value"])
+            .filter(|option| selected(value, option, true) != (*option == choice))
+            .cloned()
+            .collect(),
+    ))
 }

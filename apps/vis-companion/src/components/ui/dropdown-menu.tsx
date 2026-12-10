@@ -37,6 +37,7 @@ export type DropdownMenuEntry = {
   checked?: boolean;
   variant?: 'default' | 'destructive';
   shortcut?: string;
+  hint?: string;
   children?: readonly DropdownMenuEntry[];
   isSeparator?: boolean;
 };
@@ -128,7 +129,7 @@ function DropdownPanel({ id, label, items, branch, onSubmenu, onChoose, onBack, 
         </DropdownMenuItem>
       )}
       {items.map((item) => item.isSeparator ? (
-        <DropdownMenuSeparator key={item.id} />
+        <DropdownMenuSeparator key={item.id} title={item.hint} />
       ) : (
         <DropdownMenuItem
           key={item.id}
@@ -142,6 +143,7 @@ function DropdownPanel({ id, label, items, branch, onSubmenu, onChoose, onBack, 
           aria-haspopup={item.children ? 'menu' : undefined}
           aria-expanded={item.children ? branch === item.id : undefined}
           aria-keyshortcuts={item.shortcut}
+          tooltip={item.hint}
           onClick={(event) => item.children ? onSubmenu(item, event.currentTarget) : onChoose(item.id)}
           onKeyDown={(event) => {
             if (event.key !== 'ArrowRight' || !item.children) return;
@@ -201,6 +203,7 @@ type DropdownMenuWithItemsProps = {
   disabled?: boolean;
   onSelect: (id: string) => void;
   nodeId?: string;
+  hint?: string;
 };
 
 type DropdownMenuProps = DropdownMenuWithItemsProps | {
@@ -217,7 +220,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
 
 /** A command menu with nested levels and keyboard focus. */
 function DropdownMenuWithItems({
-  label, icon, items, disabled, onSelect, nodeId, variant = 'outline', className, align = 'start',
+  label, icon, items, disabled, onSelect, nodeId, hint, variant = 'outline', className, align = 'start',
 }: DropdownMenuWithItemsProps) {
   const menuId = useId();
   const [open, setOpen] = useState(false);
@@ -282,7 +285,7 @@ function DropdownMenuWithItems({
         aria-controls={isOpen ? menuId : undefined}
         aria-expanded={isOpen}
         aria-label={icon ? label : undefined}
-        title={icon ? label : undefined}
+        title={hint ?? (icon ? label : undefined)}
         disabled={disabled}
         onClick={() => isOpen ? dismiss() : setOpen(true)}
         onKeyDown={(event) => {
@@ -399,6 +402,7 @@ function DropdownMenuItemText({ title, meta, note, hint, badge, icon, isNavigati
 type DropdownMenuItemProps = Omit<ButtonHTMLAttributes<HTMLElement>, 'onSelect'> & DropdownMenuItemTextProps & {
   size?: 'default' | 'sm';
   asChild?: boolean;
+  tooltip?: string;
   /** Place a second action beside the row so the controls are siblings. */
   action?: ReactNode;
   /** Show the keyboard selection. */
@@ -410,7 +414,7 @@ type DropdownMenuItemProps = Omit<ButtonHTMLAttributes<HTMLElement>, 'onSelect'>
 export const DropdownMenuItem = forwardRef<HTMLElement, DropdownMenuItemProps>(
   function DropdownMenuItem({
     title, meta, note, hint, badge, icon, isNavigation, variant, size, asChild, children,
-    action, isCurrent, onSelect, onClick, disabled, className, type = 'button', ...props
+    action, isCurrent, onSelect, onClick, disabled, className, tooltip, type = 'button', ...props
   }, ref) {
     const isButton = size === 'sm' || Boolean(onClick || onSelect);
     const Row = asChild ? Slot : isButton ? 'button' : 'div';
@@ -420,6 +424,7 @@ export const DropdownMenuItem = forwardRef<HTMLElement, DropdownMenuItemProps>(
         {...(isButton && { type, disabled })}
         ref={ref as Ref<HTMLButtonElement> & Ref<HTMLDivElement>}
         data-slot="dropdown-menu-item"
+        title={tooltip}
         className={cn(dropdownMenuItemVariants({ variant, size, hasAction: Boolean(action) }), className)}
         onClick={onSelect ? (event) => {
           onClick?.(event);

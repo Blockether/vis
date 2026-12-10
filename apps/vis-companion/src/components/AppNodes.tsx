@@ -1701,10 +1701,10 @@ export interface DiffCommandActions {
 
 function menuItems(nodes: readonly LiveNode[], keys?: ReadonlyMap<string, LiveShortcut>): DropdownMenuEntry[] {
   return nodes.flatMap<DropdownMenuEntry>((node) => {
-    if (node.type === 'divider') return [{ id: node.id, label: '', isSeparator: true }];
+    if (node.type === 'divider') return [{ id: node.id, label: '', hint: node.hint, isSeparator: true }];
     if (node.type !== 'menu' && node.type !== 'button') return [];
     const Icon = node.icon && COMMAND_ICONS[node.icon];
-    const item = { id: node.id, label: node.label, icon: Icon && <Icon className="size-3.5 shrink-0" /> };
+    const item = { id: node.id, label: node.label, hint: node.hint, icon: Icon && <Icon className="size-3.5 shrink-0" /> };
     if (node.type === 'menu') return [{ ...item, children: menuItems(node.children, keys) }];
     const shortcut = keys?.get(node.id);
     return [{ ...item, disabled: node.is_disabled, checked: node.is_selected, variant: node.variant === 'destructive' ? 'destructive' : undefined, shortcut: shortcut && ariaShortcut(shortcut.key) }];
@@ -1717,6 +1717,7 @@ export function AppCommandMenu({ node, isSettled, onActivate, keys }: DiffComman
   return (
     <DropdownMenu
       nodeId={node.id}
+      hint={node.hint}
       label={node.label}
       icon={Icon && <Icon className="size-4" />}
       items={menuItems(node.children, keys)}
@@ -1734,9 +1735,13 @@ export function AppCommandMenu({ node, isSettled, onActivate, keys }: DiffComman
   );
 }
 
+function commandTooltip(node: Extract<LiveNode, { type: 'button' }>, shortcut?: LiveShortcut) {
+  return node.hint ?? (shortcut ? `${node.label} (${shortcut.key})` : node.label);
+}
+
 function DiffCommand({ node, commands }: { node: LiveNode; commands?: DiffCommandActions }) {
   const [pending, setPending] = useState(false);
-  if (node.type === 'toggle') return <span data-view-control className="min-w-0">{commands?.renderToggle?.(node)}</span>;
+  if (node.type === 'toggle') return <span data-view-control title={node.hint} className="min-w-0">{commands?.renderToggle?.(node)}</span>;
   if (node.type === 'menu') return <span data-view-control className="min-w-0"><AppCommandMenu node={node} isSettled={commands?.isSettled ?? true} keys={commands?.keys} onActivate={commands?.onActivate} /></span>;
   if (node.type !== 'button') return null;
   const Icon = node.icon && COMMAND_ICONS[node.icon];
@@ -1751,7 +1756,7 @@ function DiffCommand({ node, commands }: { node: LiveNode; commands?: DiffComman
       data-variant={node.variant}
       aria-label={Icon ? node.label : undefined}
       aria-pressed={node.is_selected}
-      title={shortcut ? `${node.label} (${shortcut.key})` : node.label}
+      title={commandTooltip(node, shortcut)}
       aria-keyshortcuts={shortcut ? ariaShortcut(shortcut.key) : undefined}
       aria-busy={pending}
       disabled={commands?.isSettled || !commands?.onActivate || pending || node.is_disabled}
