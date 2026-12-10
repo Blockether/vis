@@ -2526,7 +2526,7 @@ mod tests {
             "{}session[\"shells\"][\"t1\"] = {{}}",
             vis_engine::context::SHELL_UPDATE_HEADER
         );
-        let history = delegation_history(vec![text_message(Role::User, private)], vec![]);
+        let history = delegation_history(vec![text_message(Role::User, private)], vec![], None);
         assert!(history.is_empty());
     }
 
