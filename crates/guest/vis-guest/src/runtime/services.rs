@@ -89,19 +89,15 @@ pub const SESSION_GREP: &str = "session.grep";
 pub const GREP_DOC: &str = "Search text in the session root.
 
 grep({\"query\": [r\"def \\w+\"], \"paths\": [\"src\"], \"include\": [\"*.py\"]})
-A query is a regex. A line matches when any query matches.
-A query without capitals ignores case.
-
-Keys:
-- query: a regex or a list of them.
-- paths: files or folders to search; default \".\".
-- include, exclude: globs on the path or the file name.
-- is_literal: True matches the exact text, not a regex.
-- is_files_only: True lists the files with their hit counts.
-- context: lines around each hit, default 1; before, after set one side.
-- limit: hits on a page, default 50 (500 files); offset: where the page starts.
-- is_hidden: True also searches dot files; is_ignored: True also searches ignored files.
-- max_pages: read that many pages as one text.";
+query: regex or list; any match wins. Lowercase query ignores case.
+is_literal: match plain text, not a regex.
+paths: files or directories (default \".\").
+include/exclude: globs on path or file name.
+is_files_only: files with hit counts.
+context: lines per side (1); before/after set one side.
+limit: hits per page (50; 500 files with is_files_only). offset: first hit (0).
+is_hidden/is_ignored: also search hidden or ignored files.
+max_pages: join that many pages as one text.";
 
 /// The search takes the open set of spec keys as named arguments.
 pub fn grep_binding() -> ToolBinding {
