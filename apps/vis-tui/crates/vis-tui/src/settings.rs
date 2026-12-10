@@ -1180,9 +1180,7 @@ fn action(state: &mut SettingsState, row: &Row) -> Effect {
         };
     }
     if row.locked.is_none() {
-        if row.kind == Kind::Local
-            && row.id != "theme_name"
-        {
+        if row.kind == Kind::Local && row.id != "theme_name" {
             let value = json!(
                 !state
                     .preferences
