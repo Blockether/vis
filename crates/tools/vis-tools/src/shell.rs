@@ -1055,10 +1055,9 @@ pub(crate) const SESSION_SERVICES: &[(&str, &[&str], &str)] = &[
 ];
 
 pub(crate) fn session_service(name: &str) -> bool {
-    name == "session.bash"
-        || SESSION_SERVICES
-            .iter()
-            .any(|(service, _, _)| *service == name)
+    SESSION_SERVICES
+        .iter()
+        .any(|(service, _, _)| *service == name)
 }
 
 fn write_bounded(out: &mut String, text: &str, field: &str, limit: usize) {
@@ -1150,7 +1149,7 @@ fn session_service_call(
 ) -> Result<Window, Error> {
     let get = |key| request.options.get(key).unwrap_or(&Value::Null);
     let value = match request.tool.as_str() {
-        "session.shell" | "session.bash" => {
+        "session.shell" => {
             let options = get("options")
                 .as_object()
                 .filter(|opts| !opts.contains_key("wait"))

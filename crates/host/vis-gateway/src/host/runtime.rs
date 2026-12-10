@@ -1992,7 +1992,7 @@ impl LazyWorker {
         if cap.supports(runtime::SESSION_SERVICES) {
             add.extend(file_bindings());
             if has_shell {
-                add.extend(vis_tools::Tools::session_shell_bindings(&descriptor));
+                add.extend(vis_tools::Tools::session_shell_bindings());
             }
             add.push(super::input::binding());
         }

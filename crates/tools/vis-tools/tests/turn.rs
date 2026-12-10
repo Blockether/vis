@@ -538,7 +538,7 @@ mod mac {
         .unwrap();
         tools.use_package(caps);
         let mut add = vis_guest::native::file_bindings();
-        add.extend(vis_tools::Tools::session_shell_bindings(&descriptor));
+        add.extend(vis_tools::Tools::session_shell_bindings());
         wait(tools.worker().request(Operation::BindTools {
             add,
             remove: vec![],
