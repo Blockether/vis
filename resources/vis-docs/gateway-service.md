@@ -262,7 +262,7 @@ that the service account can find and run the interpreter.
 | Runtime | Interpreter | Session support |
 | --- | --- | --- |
 | Python | System interpreter, 3.12 or later | macOS, Linux, and Windows |
-| Babashka | `bb` 1.12.214 or later | macOS and Linux; extensions only on Windows |
+| Babashka | `bb` 1.12.214 or later | macOS, Linux, and Windows x64 |
 
 ### Tokens and HTTP 401
 

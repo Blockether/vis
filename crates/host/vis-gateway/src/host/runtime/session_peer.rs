@@ -39,8 +39,8 @@ fn wire(descriptor: &Descriptor) -> io::Result<Wire> {
 }
 
 fn unqualified_interpreter(descriptor: &Descriptor) -> bool {
-    // This system interpreter is qualified on Windows only for extensions.
-    cfg!(windows)
+    // This Windows build of the system interpreter is x64 only.
+    cfg!(all(windows, not(target_arch = "x86_64")))
         && descriptor
             .interpreter
             .as_ref()

@@ -167,7 +167,7 @@ fn fake_peer_negotiates_exact_role_version_and_codec() {
 
 #[cfg(windows)]
 #[test]
-fn unqualified_interpreter_stays_extension_only_on_windows() {
+fn session_peer_is_available_for_windows_x64_system_interpreter() {
     let mut descriptor = vis_guest::runtime::package::parse_descriptor(
         &serde_json::to_vec(&peer_descriptor()).unwrap(),
     )
@@ -176,7 +176,7 @@ fn unqualified_interpreter_stays_extension_only_on_windows() {
         token: super::super::interpreter::BB_TOKEN.into(),
         min_version: "1.12.214".into(),
     });
-    assert!(!available(&descriptor));
+    assert_eq!(available(&descriptor), cfg!(target_arch = "x86_64"));
 }
 
 #[cfg(any(target_os = "macos", windows))]
