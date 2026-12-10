@@ -1,7 +1,13 @@
 //! Store verified worker checkpoints outside the guest jail.
 
 mod history;
-mod legacy;
+#[cfg(unix)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the production session v2 activation gate is off")
+)]
+pub(super) mod ledger;
+pub(super) mod legacy;
 
 pub(crate) use history::{ForkState, fork_state};
 
@@ -160,14 +166,15 @@ struct Sealing<'a> {
 
 impl Write for Sealing<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        if size > u64::from(STATE_BYTES).saturating_sub(self.len) {
+            return Err(io::Error::other("The stored checkpoint exceeds its limit."));
+        }
         let n = self.file.write(bytes)?;
         let written = bytes.get(..n).unwrap_or_default();
         self.len = self
             .len
             .saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
-        if self.len > u64::from(STATE_BYTES) {
-            return Err(io::Error::other("The stored checkpoint exceeds its limit."));
-        }
         self.hash.update(written);
         Ok(n)
     }

@@ -4,6 +4,7 @@ mod agents;
 mod aggregates;
 mod attachments;
 mod automation;
+mod checkpoints;
 mod connection;
 mod council;
 mod forks;

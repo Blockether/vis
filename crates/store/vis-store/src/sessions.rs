@@ -1,5 +1,44 @@
 use crate::prelude::*;
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckpointIdentity {
+    pub owner: String,
+    pub session: String,
+    pub runtime: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckpointCodec {
+    pub id: String,
+    pub version: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CheckpointProvenance {
+    LocalCapture,
+    LocalConversion { source_pin: String },
+}
+
+/// The host seals the artifact before publishing this row. It is not snapshot data.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RuntimeCheckpoint {
+    pub identity: CheckpointIdentity,
+    pub turn: String,
+    pub generation: String,
+    pub pin: String,
+    pub codec: CheckpointCodec,
+    pub bytes: u64,
+    pub sha256: String,
+    pub artifact: String,
+    pub provenance: CheckpointProvenance,
+}
+
+#[derive(Debug)]
+pub struct CheckpointHead {
+    pub current: Option<RuntimeCheckpoint>,
+    pub local_origin: bool,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct NewSession {
     pub id: Option<String>,

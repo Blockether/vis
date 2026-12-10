@@ -59,7 +59,9 @@ fn remove_checkpoints(home: &Path, id: &str) -> io::Result<()> {
     };
     let single = missing_ok(fs::remove_file(&path));
     let history = missing_ok(fs::remove_dir_all(path.with_extension("history")));
-    single.and(history)
+    single
+        .and(history)
+        .and(missing_ok(fs::remove_dir_all(path.with_extension("v2"))))
 }
 
 #[cfg(any(
@@ -248,6 +250,38 @@ impl NativeStore {
         new: String,
     ) -> StoreFuture<'_, bool> {
         self.call(move |w| w.db.session_compare_runtime_pin(&id, &old, &new))
+    }
+
+    #[cfg(unix)]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the production session v2 activation gate is off")
+    )]
+    pub(crate) fn claim_runtime_checkpoint(
+        &self,
+        identity: db::CheckpointIdentity,
+        generation: String,
+        pin: Option<String>,
+    ) -> StoreFuture<'_, Option<db::CheckpointHead>> {
+        self.call(move |w| {
+            w.db.session_claim_checkpoint(&identity, &generation, pin.as_deref())
+        })
+    }
+
+    #[cfg(unix)]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the production session v2 activation gate is off")
+    )]
+    pub(crate) fn commit_runtime_checkpoint(
+        &self,
+        pin: Option<String>,
+        artifact: Option<String>,
+        row: db::RuntimeCheckpoint,
+    ) -> StoreFuture<'_, bool> {
+        self.call(move |w| {
+            w.db.session_commit_checkpoint(pin.as_deref(), artifact.as_deref(), &row)
+        })
     }
 
     pub(crate) fn recent_root_sessions(&self, limit: u32) -> StoreFuture<'_, Vec<String>> {

@@ -49,7 +49,7 @@ fn creates_store_without_changing_old_file() {
             assert_eq!(
                 db.query_row("SELECT generation FROM vis_schema WHERE id=1", [], |r| r
                     .get::<_, i64>(0))?,
-                32
+                GENERATION
             );
             assert_eq!(
                 db.query_row("SELECT NULL", [], |r| r.get::<_, Option<String>>(0))?,
@@ -88,7 +88,7 @@ fn refuses_schema_without_modifying_file() {
     for (generation, kind) in [
         (26, "persistance/older-schema"),
         (30, "persistance/older-schema"),
-        (33, "persistance/newer-schema"),
+        (GENERATION + 1, "persistance/newer-schema"),
     ] {
         let temp = Temp::new();
         let path = temp.0.join("store.db");
@@ -107,7 +107,7 @@ fn refuses_schema_without_modifying_file() {
         };
         assert_eq!(
             serde_json::to_value(error).unwrap(),
-            serde_json::json!({"type":kind,"vis/user-error":true,"generation":32,"stored-generation":generation})
+            serde_json::json!({"type":kind,"vis/user-error":true,"generation":GENERATION,"stored-generation":generation})
         );
         assert_eq!(fs::read(&path).unwrap(), before);
     }
@@ -119,7 +119,9 @@ fn upgrades_generation_31_with_display_request() {
     SqliteStore::open(&temp.0).unwrap().close();
     let conn = Connection::open(temp.0.join("store.db")).unwrap();
     conn.execute_batch(
-        "ALTER TABLE session_turn_soul DROP COLUMN display_request;
+        "DROP TABLE runtime_checkpoint;
+         DROP TABLE runtime_checkpoint_writer;
+         ALTER TABLE session_turn_soul DROP COLUMN display_request;
          UPDATE vis_schema SET generation=31 WHERE id=1;",
     )
     .unwrap();
@@ -130,7 +132,7 @@ fn upgrades_generation_31_with_display_request() {
             assert_eq!(
                 db.query_row("SELECT generation FROM vis_schema WHERE id=1", [], |r| r
                     .get::<_, i64>(0))?,
-                32
+                GENERATION
             );
             db.prepare("SELECT display_request FROM session_turn_soul")?;
             Ok(())

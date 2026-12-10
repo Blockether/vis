@@ -1,0 +1,376 @@
+use super::*;
+use std::io::Read;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+use vis_store::{NewSession, NewTurn, RestoreSnapshot, SessionStore as _, TurnStore as _};
+use vis_store_sqlite::SqliteStore;
+
+struct Root(PathBuf);
+impl Drop for Root {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn test_root() -> Root {
+    let home = std::env::temp_dir().join(id().unwrap());
+    fs::DirBuilder::new().mode(0o700).create(&home).unwrap();
+    Root(home)
+}
+
+fn session(db: &SqliteStore) -> (CheckpointIdentity, String) {
+    let session = db
+        .session_create(&NewSession {
+            root: "/work".into(),
+            runtime_artifact_digest: Some("v2".into()),
+            runtime_id: Some("toy".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let turn = db
+        .turn_create(&NewTurn {
+            session_id: session.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+    (
+        CheckpointIdentity {
+            owner: "local".into(),
+            runtime: "toy".into(),
+            session,
+        },
+        turn,
+    )
+}
+
+fn codec() -> CheckpointCodec {
+    CheckpointCodec {
+        id: "toy-data".into(),
+        version: 1,
+    }
+}
+
+fn approved(pin: &str) -> ApprovedCodec {
+    ApprovedCodec {
+        runtime: "toy".into(),
+        pin: pin.into(),
+        codec: codec(),
+    }
+}
+
+fn capture_bytes(sink: &mut (dyn Write + Send)) -> io::Result<Report> {
+    sink.write_all(b"tagged data")?;
+    Ok(Report {
+        bytes: 11,
+        sha256: vis_codec::etag::sha256_hex(b"tagged data"),
+        omissions: vec![],
+    })
+}
+
+#[tokio::test]
+async fn generation_captures_only_settled_state_and_restore_is_one_shot() {
+    let home = test_root();
+    let (key, turn) = session(&SqliteStore::open(&home.0).unwrap());
+    let (store, opened, worker) =
+        NativeStore::start(home.0.to_string_lossy().into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let pin = Some("v2".to_owned());
+    let mut generation =
+        Generation::claim(&store, &home.0, key.clone(), pin.clone(), approved("v2"))
+            .await
+            .unwrap();
+    assert!(generation.before_eval().is_err());
+    assert!(
+        generation
+            .capture(&store, turn.clone(), |_| panic!(
+                "capture before a settled eval"
+            ))
+            .await
+            .is_err()
+    );
+    generation
+        .restore(false, |_, _| panic!("there is no checkpoint yet"))
+        .await
+        .unwrap();
+    generation.before_eval().unwrap();
+    generation.settled(true).unwrap();
+    assert!(generation.before_eval().is_err());
+    generation
+        .capture(&store, turn, capture_bytes)
+        .await
+        .unwrap();
+    drop(generation);
+    let mut fresh = Generation::claim(&store, &home.0, key, pin, approved("v2"))
+        .await
+        .unwrap();
+    fresh
+        .restore(true, |mut file, row| {
+            let mut bytes = [0; 11];
+            file.read_exact(&mut bytes)?;
+            assert_eq!(&bytes, b"tagged data");
+            assert_eq!(row.bytes, 11);
+            assert_eq!(row.codec, codec());
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(
+        fresh
+            .restore(true, |_, _| panic!("restore was already attempted"))
+            .await
+            .is_err()
+    );
+    fresh.before_eval().unwrap();
+    fresh.settled(false).unwrap();
+    assert!(fresh.before_eval().is_err());
+    drop(fresh);
+    drop(store);
+    worker.join().unwrap();
+}
+
+#[test]
+fn checkpoint_rejects_bad_seals_oversized_writes_and_wrong_codec() {
+    let home = test_root();
+    let (key, turn) = session(&SqliteStore::memory().unwrap());
+    let dir = artifact_dir(&home.0, &key.session).unwrap();
+    let row = || RuntimeCheckpoint {
+        identity: key.clone(),
+        turn: turn.clone(),
+        generation: "one".into(),
+        pin: "v2".into(),
+        codec: codec(),
+        bytes: 0,
+        sha256: String::new(),
+        artifact: id().unwrap(),
+        provenance: CheckpointProvenance::LocalCapture,
+    };
+    assert!(
+        stage(&dir, row(), |sink| {
+            let mut report = capture_bytes(sink)?;
+            report.sha256 = "a".repeat(64);
+            Ok(report)
+        })
+        .is_err()
+    );
+    let (_unused, mut file) = temp(&dir.join("oversize")).unwrap();
+    let mut sink = Sealing {
+        file: &mut file,
+        hash: Default::default(),
+        len: u64::from(STATE_BYTES),
+    };
+    assert!(sink.write_all(b"x").is_err());
+    assert_eq!(file.metadata().unwrap().len(), 0);
+    assert!(
+        validate_omissions(&[Omission {
+            name: "value".into(),
+            reason: "\n".repeat(32 * 1024)
+        }])
+        .is_err()
+    );
+    let mut invalid = approved("v2");
+    invalid.codec.version = 0;
+    assert!(approve_codec(&key, &invalid).is_err());
+    let (row, _) = stage(&dir, row(), capture_bytes).unwrap();
+    let path = dir.join(&row.artifact);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(&path, b"other bytes").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+    assert!(open_verified(&dir, &row).is_err());
+    fs::remove_file(path).unwrap();
+    assert!(open_verified(&dir, &row).is_err());
+}
+
+#[test]
+fn crash_after_artifact_before_checkpoint_row() {
+    const STAGE_ROOT: &str = "VIS_TEST_CHECKPOINT_CRASH_ROOT";
+    const SESSION: &str = "VIS_TEST_CHECKPOINT_CRASH_SESSION";
+    if let Some(home) = std::env::var_os(STAGE_ROOT) {
+        let home = PathBuf::from(home);
+        let key = CheckpointIdentity {
+            owner: "local".into(),
+            runtime: "toy".into(),
+            session: std::env::var(SESSION).unwrap(),
+        };
+        let dir = artifact_dir(&home, &key.session).unwrap();
+        let row = RuntimeCheckpoint {
+            identity: key,
+            turn: "unused".into(),
+            generation: "crash".into(),
+            pin: "next".into(),
+            codec: codec(),
+            bytes: 0,
+            sha256: String::new(),
+            artifact: id().unwrap(),
+            provenance: CheckpointProvenance::LocalConversion {
+                source_pin: "v2".into(),
+            },
+        };
+        let (row, _) = stage(&dir, row, capture_bytes).unwrap();
+        let ready = home.join("ready");
+        let staged = ready.with_extension("tmp");
+        fs::write(&staged, row.artifact).unwrap();
+        fs::rename(staged, ready).unwrap();
+        loop {
+            thread::park();
+        }
+    }
+    let home = test_root();
+    let db = SqliteStore::open(&home.0).unwrap();
+    let (key, turn) = session(&db);
+    let dir = artifact_dir(&home.0, &key.session).unwrap();
+    db.session_claim_checkpoint(&key, "before", Some("v2"))
+        .unwrap()
+        .unwrap();
+    let (row, _) = stage(
+        &dir,
+        RuntimeCheckpoint {
+            identity: key.clone(),
+            turn,
+            generation: "before".into(),
+            pin: "v2".into(),
+            codec: codec(),
+            bytes: 0,
+            sha256: String::new(),
+            artifact: id().unwrap(),
+            provenance: CheckpointProvenance::LocalCapture,
+        },
+        capture_bytes,
+    )
+    .unwrap();
+    assert!(
+        db.session_commit_checkpoint(Some("v2"), None, &row)
+            .unwrap()
+    );
+    drop(db);
+    // Select just this test in the child, then kill it after the stage is durable.
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .arg("crash_after_artifact_before_checkpoint_row")
+        .env(STAGE_ROOT, &home.0)
+        .env(SESSION, &key.session)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    let ready = home.0.join("ready");
+    while !ready.exists() && start.elapsed() < Duration::from_secs(10) {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "crash child exited before sealing"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    child.kill().unwrap();
+    assert!(!child.wait().unwrap().success());
+    let orphan = fs::read_to_string(ready).unwrap();
+    assert!(dir.join(orphan).is_file());
+    let db = SqliteStore::open(&home.0).unwrap();
+    assert_eq!(
+        db.session_get(&key.session)
+            .unwrap()
+            .unwrap()
+            .runtime_artifact_digest
+            .as_deref(),
+        Some("v2")
+    );
+    let head = db
+        .session_claim_checkpoint(&key, "reopen", Some("v2"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(head.current, Some(row));
+}
+
+#[test]
+fn snapshot_cannot_export_or_import_checkpoint_state() {
+    let db = SqliteStore::memory().unwrap();
+    let (key, turn) = session(&db);
+    db.session_claim_checkpoint(&key, "one", Some("v2"))
+        .unwrap()
+        .unwrap();
+    let row = RuntimeCheckpoint {
+        identity: key.clone(),
+        turn,
+        generation: "one".into(),
+        pin: "v2".into(),
+        codec: codec(),
+        bytes: 11,
+        sha256: "a".repeat(64),
+        artifact: "must-not-export".into(),
+        provenance: CheckpointProvenance::LocalCapture,
+    };
+    assert!(
+        db.session_commit_checkpoint(Some("v2"), None, &row)
+            .unwrap()
+    );
+    let mut tree = db.snapshot_tree(&key.session, 1024).unwrap().unwrap();
+    assert!(!tree.to_string().contains(&row.artifact));
+    tree["sessions"][0]["soul"]["runtime_artifact_digest"] = serde_json::json!("must-not-import");
+    tree["sessions"][0]["soul"]["checkpoint"] =
+        serde_json::json!({"artifact":row.artifact,"source":"not executed"});
+    let (session, _) = db
+        .restore_snapshot(
+            &tree,
+            &RestoreSnapshot {
+                root: "/new".into(),
+                sha256: "b".repeat(64),
+                group_id: None,
+                key: None,
+                is_atif: false,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        db.session_get(&session)
+            .unwrap()
+            .unwrap()
+            .runtime_artifact_digest,
+        None
+    );
+    let destination = CheckpointIdentity { session, ..key };
+    let head = db
+        .session_claim_checkpoint(&destination, "new", None)
+        .unwrap()
+        .unwrap();
+    assert!(head.current.is_none());
+    assert!(!head.local_origin);
+}
+
+#[tokio::test]
+async fn failed_candidate_restore_keeps_the_legacy_pin_and_checkpoint() {
+    let home = test_root();
+    let db = SqliteStore::open(&home.0).unwrap();
+    let (key, turn) = session(&db);
+    let (store, opened, worker) =
+        NativeStore::start(home.0.to_string_lossy().into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let mut generation = Generation::claim(
+        &store,
+        &home.0,
+        key.clone(),
+        Some("v2".into()),
+        approved("next"),
+    )
+    .await
+    .unwrap();
+    assert!(
+        generation
+            .convert(&store, turn, "next".into(), capture_bytes, |_, _| {
+                Err(io::Error::other("candidate refused restore"))
+            })
+            .await
+            .is_err()
+    );
+    assert!(generation.before_eval().is_err());
+    assert!(generation.legacy_key().is_err());
+    assert_eq!(
+        db.session_get(&key.session)
+            .unwrap()
+            .unwrap()
+            .runtime_artifact_digest
+            .as_deref(),
+        Some("v2")
+    );
+    drop(generation);
+    drop(store);
+    worker.join().unwrap();
+}

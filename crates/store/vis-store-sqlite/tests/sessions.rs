@@ -69,6 +69,117 @@ fn runtime_pin_changes_only_from_the_reviewed_source() {
 }
 
 #[test]
+fn checkpoint_pin_commit_is_fenced_and_rolls_back_on_insert_failure() {
+    let store = SqliteStore::memory().unwrap();
+    let id = store
+        .session_create(&NewSession {
+            root: "/work".into(),
+            runtime_artifact_digest: Some("old".into()),
+            runtime_id: Some("toy".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let turn = store
+        .turn_create(&NewTurn {
+            session_id: id.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+    let identity = CheckpointIdentity {
+        owner: "local".into(),
+        session: id.clone(),
+        runtime: "toy".into(),
+    };
+    let begin = |generation: &str, pin| store.session_claim_checkpoint(&identity, generation, pin);
+    let mut row = RuntimeCheckpoint {
+        identity: identity.clone(),
+        turn,
+        generation: "first".into(),
+        pin: "v2".into(),
+        codec: CheckpointCodec {
+            id: "toy-data".into(),
+            version: 1,
+        },
+        bytes: 42,
+        sha256: "a".repeat(64),
+        artifact: "artifact-1".into(),
+        provenance: CheckpointProvenance::LocalConversion {
+            source_pin: "old".into(),
+        },
+    };
+    let wrong = CheckpointIdentity {
+        owner: "other".into(),
+        ..identity.clone()
+    };
+    assert!(
+        store
+            .session_claim_checkpoint(&wrong, "wrong", Some("old"))
+            .unwrap()
+            .is_none()
+    );
+    assert!(begin("first", Some("old")).unwrap().is_some());
+    assert!(begin("second", Some("old")).unwrap().is_some());
+    assert!(
+        !store
+            .session_commit_checkpoint(Some("old"), None, &row)
+            .unwrap()
+    );
+    row.generation = "second".into();
+    row.sha256 = "bad".into();
+    assert!(
+        store
+            .session_commit_checkpoint(Some("old"), None, &row)
+            .is_err()
+    );
+    assert_eq!(
+        store
+            .session_get(&id)
+            .unwrap()
+            .unwrap()
+            .runtime_artifact_digest
+            .as_deref(),
+        Some("old")
+    );
+    row.sha256 = "a".repeat(64);
+    assert!(
+        store
+            .session_commit_checkpoint(Some("old"), None, &row)
+            .unwrap()
+    );
+    assert!(
+        !store
+            .session_compare_runtime_pin(&id, "v2", "another")
+            .unwrap()
+    );
+    assert_eq!(
+        begin("third", Some("v2")).unwrap().unwrap().current,
+        Some(row.clone())
+    );
+    row.provenance = CheckpointProvenance::LocalCapture;
+    assert!(
+        !store
+            .session_commit_checkpoint(Some("v2"), Some("artifact-1"), &row)
+            .unwrap()
+    );
+    row.generation = "third".into();
+    row.artifact = "artifact-2".into();
+    assert!(
+        !store
+            .session_commit_checkpoint(Some("v2"), None, &row)
+            .unwrap()
+    );
+    assert!(
+        store
+            .session_commit_checkpoint(Some("v2"), Some("artifact-1"), &row)
+            .unwrap()
+    );
+    assert_eq!(
+        begin("fourth", Some("v2")).unwrap().unwrap().current,
+        Some(row)
+    );
+}
+
+#[test]
 fn session_identity_listing_and_state_forks() {
     let store = SqliteStore::memory().unwrap();
     let sid = session(&store, "api", true);

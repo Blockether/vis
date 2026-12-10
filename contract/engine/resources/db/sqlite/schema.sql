@@ -1420,3 +1420,29 @@ CREATE TABLE vis_schema (
   generation INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
+
+-- Runtime checkpoint ledger (generation 33).
+CREATE TABLE runtime_checkpoint_writer (
+  session_id TEXT PRIMARY KEY NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
+  generation TEXT NOT NULL CHECK (generation <> '')
+);
+
+CREATE TABLE runtime_checkpoint (
+  sequence INTEGER PRIMARY KEY,
+  owner_id TEXT NOT NULL REFERENCES owner(id),
+  session_id TEXT NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
+  turn_id TEXT NOT NULL,
+  generation TEXT NOT NULL,
+  runtime_id TEXT NOT NULL,
+  pin TEXT NOT NULL CHECK (pin <> ''),
+  codec_id TEXT NOT NULL CHECK (length(CAST(codec_id AS BLOB)) BETWEEN 1 AND 128),
+  codec_version INTEGER NOT NULL CHECK (codec_version BETWEEN 1 AND 9007199254740991),
+  bytes INTEGER NOT NULL CHECK (bytes BETWEEN 0 AND 268435456),
+  sha256 TEXT NOT NULL CHECK (length(sha256) = 64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
+  artifact TEXT NOT NULL UNIQUE,
+  provenance TEXT NOT NULL CHECK (provenance IN ('local-capture', 'local-conversion')),
+  source_pin TEXT,
+  CHECK ((provenance = 'local-capture' AND source_pin IS NULL) OR
+         (provenance = 'local-conversion' AND source_pin IS NOT NULL AND source_pin <> pin))
+);
+CREATE INDEX idx_runtime_checkpoint_session ON runtime_checkpoint(session_id, sequence DESC);

@@ -400,10 +400,30 @@ impl SessionStore for SqliteStore {
         self.write(|db| {
             Ok(db.execute(
                 "UPDATE session_soul SET runtime_artifact_digest=?3
-                 WHERE id=?1 AND runtime_artifact_digest IN (?2,?3)",
+                 WHERE id=?1 AND runtime_artifact_digest IN (?2,?3)
+                   AND (runtime_artifact_digest=?3 OR NOT EXISTS
+                        (SELECT 1 FROM runtime_checkpoint WHERE session_id=?1))",
                 params![id, old, new],
             )? == 1)
         })
+    }
+
+    fn session_claim_checkpoint(
+        &self,
+        identity: &CheckpointIdentity,
+        generation: &str,
+        pin: Option<&str>,
+    ) -> vis_store::Result<Option<CheckpointHead>> {
+        self.write(|db| crate::checkpoints::claim(db, identity, generation, pin))
+    }
+
+    fn session_commit_checkpoint(
+        &self,
+        pin: Option<&str>,
+        artifact: Option<&str>,
+        row: &RuntimeCheckpoint,
+    ) -> vis_store::Result<bool> {
+        self.write(|db| crate::checkpoints::commit(db, pin, artifact, row))
     }
 
     fn session_set_model_pref(

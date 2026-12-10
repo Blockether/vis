@@ -44,6 +44,20 @@ pub trait SessionStore {
     fn session_compare_goal(&self, id: &str, revision: i64, goal: Option<&Value>) -> Result<bool>;
     /// Change the saved release only if no other migration has changed it.
     fn session_compare_runtime_pin(&self, id: &str, old: &str, new: &str) -> Result<bool>;
+    /// Replace the previous writer after taking exclusive session ownership.
+    fn session_claim_checkpoint(
+        &self,
+        identity: &CheckpointIdentity,
+        generation: &str,
+        pin: Option<&str>,
+    ) -> Result<Option<CheckpointHead>>;
+    /// Publish the new pair only from the claimed generation and expected pair.
+    fn session_commit_checkpoint(
+        &self,
+        expected_pin: Option<&str>,
+        expected_artifact: Option<&str>,
+        row: &RuntimeCheckpoint,
+    ) -> Result<bool>;
     fn session_set_model_pref(
         &self,
         id: &str,
