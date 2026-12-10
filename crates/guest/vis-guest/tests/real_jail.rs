@@ -288,7 +288,33 @@ fn linux_shell(
 
 #[cfg(target_os = "linux")]
 #[test]
-fn linux_jail_namespace_feature() {
+fn linux_jail_denies_network_and_writes_outside_scratch() {
+    if matches!(
+        vis_guest::jail::userns::probe(),
+        vis_guest::jail::userns::Namespaces::Available
+    ) {
+        return;
+    }
+    let temp = Temp::new();
+    let work = temp.0.join("work");
+    fs::create_dir(&work).unwrap();
+    let Some(jail) = linux_jail(&work) else {
+        return;
+    };
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let script = format!(
+        "printf test > inside || exit 1; (printf test > ../outside) 2>/dev/null && exit 2; \
+         (exec 3<>/dev/tcp/127.0.0.1/{port}) 2>/dev/null && exit 3; exit 0"
+    );
+    let (status, error) = linux_shell(&jail, &work, Profile::default(), &script);
+    assert!(status.success(), "{status}: {error}");
+    assert!(!temp.0.join("outside").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_jail_host_feature() {
     let temp = Temp::new();
     // CI sets VIS_REQUIRE_LINUX_JAIL. A probe that cannot run fails CI.
     let _jail = linux_jail(&temp.0);
@@ -297,6 +323,13 @@ fn linux_jail_namespace_feature() {
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_jail_enforces_path_masks_and_network() {
+    if !matches!(
+        vis_guest::jail::userns::probe(),
+        vis_guest::jail::userns::Namespaces::Available
+    ) {
+        eprintln!("Namespace-only policy cannot run on this host");
+        return;
+    }
     use std::{
         io::{BufRead, BufReader, Write},
         net::TcpListener,
@@ -481,11 +514,13 @@ esac
     .unwrap();
     fs::set_permissions(program, fs::Permissions::from_mode(0o700)).unwrap();
     let package = Package::read_at(&package_root, Target::LinuxArm64).unwrap();
+    let scratch = root.join("scratch");
+    fs::create_dir(&scratch).unwrap();
     let launcher = Launcher::new(
         jail,
         |_: &LaunchPurpose| Ok(Profile::default()),
         root.clone(),
-        root.clone(),
+        scratch,
     );
     let input = serde_json::json!({"root":package_root,"implementation":"toy"});
     let environment = PackageEnvironment::default();

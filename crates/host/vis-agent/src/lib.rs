@@ -6,7 +6,6 @@
 //! for each engine command. Anywhere else (in a bundle, a Cargo build, a
 //! download) it is the engine itself. The commands of this crate run in place
 //! in both roles. See `docs/RELEASE.md`.
-mod apparmor;
 mod archive;
 mod cli;
 mod commands;

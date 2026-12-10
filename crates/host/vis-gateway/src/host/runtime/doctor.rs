@@ -108,10 +108,11 @@ async fn run_async(inputs: &Inputs<'_>, config: Option<Config>, gateway: Gateway
         .map(PathBuf::from)
         .unwrap_or_else(|| inputs.home.to_owned());
     let mut out = checks::system(inputs.db);
-    if cfg!(target_os = "linux")
-        && let Ok(exe) = std::env::current_exe()
-    {
-        out.extend(checks::jail(&vis_guest::jail::userns::probe(), &exe));
+    if cfg!(target_os = "linux") {
+        out.extend(checks::jail(
+            &vis_guest::jail::userns::probe(),
+            vis_guest::jail::userns::landlock_available(),
+        ));
     }
     if let Some(config) = &config {
         out.extend(checks::config(&crate::config::host_notices(config)));

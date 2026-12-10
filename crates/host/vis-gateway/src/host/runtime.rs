@@ -1291,12 +1291,24 @@ fn failed_start(error: &io::Error) -> ToolResult {
     failed("Cannot start the confined session worker.".into())
 }
 
-/// When Linux refuses the user namespace of the jail, no worker of this session can
-/// start. End the turn with the cause and the fix, so the model cannot hide it.
+/// End the turn when neither Linux jail can run the worker policy.
 fn worker_start_failure(error: &io::Error) -> ToolResult {
     if error
         .get_ref()
         .is_some_and(|cause| cause.is::<interpreter::Unavailable>())
+    {
+        return ToolResult {
+            fatal: true,
+            ..failed(error.to_string())
+        };
+    }
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ))]
+    if error
+        .get_ref()
+        .is_some_and(|cause| cause.is::<vis_guest::jail::LinuxPolicyRefusal>())
     {
         return ToolResult {
             fatal: true,
@@ -1308,15 +1320,21 @@ fn worker_start_failure(error: &io::Error) -> ToolResult {
     } else {
         vis_guest::jail::userns::Namespaces::Available
     };
-    start_failure(error, &namespaces, &env::current_exe().unwrap_or_default())
+    start_failure(
+        error,
+        &namespaces,
+        vis_guest::jail::userns::landlock_available(),
+        &env::current_exe().unwrap_or_default(),
+    )
 }
 
 fn start_failure(
     error: &io::Error,
     namespaces: &vis_guest::jail::userns::Namespaces,
+    landlock: bool,
     exe: &Path,
 ) -> ToolResult {
-    match vis_guest::jail::userns::diagnose(namespaces, exe) {
+    match vis_guest::jail::userns::diagnose(namespaces, landlock) {
         Some(found) => ToolResult {
             fatal: true,
             ..failed(format!(
@@ -2489,21 +2507,21 @@ mod start_failure_tests {
     use vis_guest::jail::userns::Namespaces;
 
     #[test]
-    fn a_refused_user_namespace_ends_the_turn_with_the_fix() {
+    fn a_refused_user_namespace_ends_the_turn_with_the_cause() {
         let error = io::Error::other("bwrap: setting up uid map: Permission denied");
-        let exe = Path::new("/home/ann/.vis/install/bundles/v1.vis.2/vis-agent-native");
-        let result = start_failure(&error, &Namespaces::AppArmor, exe);
+        let exe = env::current_exe().unwrap();
+        let unavailable = Namespaces::Unavailable("cannot change mounts in the namespace".into());
+        let result = start_failure(&error, &unavailable, false, &exe);
         assert!(result.fatal, "the model must not drop the tool and go on");
         let text = result.error.unwrap();
         assert!(
-            text.contains("apparmor_restrict_unprivileged_userns"),
+            text.contains("cannot change mounts in the namespace"),
             "{text}"
         );
-        assert!(text.contains("vis-agent apparmor"), "{text}");
-        assert!(!text.contains("sysctl -w"), "{text}");
+        assert!(text.contains("Run Vis on a Linux host or VM"), "{text}");
 
         let present = env::current_exe().unwrap();
-        let other = start_failure(&error, &Namespaces::Available, &present);
+        let other = start_failure(&error, &Namespaces::Available, false, &present);
         assert!(!other.fatal);
         assert_eq!(
             other.error.as_deref(),
@@ -2518,7 +2536,7 @@ mod start_failure_tests {
         let error = io::Error::other("No such file or directory");
         let folder = env::temp_dir().join(format!("vis-removed-bundle-{}", std::process::id()));
         let exe = folder.join("vis-agent-native (deleted)");
-        let result = start_failure(&error, &Namespaces::Available, &exe);
+        let result = start_failure(&error, &Namespaces::Available, false, &exe);
         assert!(result.fatal);
         let text = result.error.unwrap();
         assert!(text.contains(&folder.display().to_string()), "{text}");

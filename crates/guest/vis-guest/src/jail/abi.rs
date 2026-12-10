@@ -19,8 +19,8 @@ use std::{
 };
 use crate::native::blocked_env;
 
-pub const RELEASE_TAG: &str = "v0.2.2";
-pub const RELEASE_COMMIT: &str = "9ebe8038d206e8e90db3efbff389c2da8cdf6b63";
+pub const RELEASE_TAG: &str = "v0.2.4";
+pub const RELEASE_COMMIT: &str = "629eebfbe477e897a8e2f09050e469c1ce588e36";
 #[cfg(target_os = "macos")]
 const LIBRARY: &str = "libvisjail.dylib";
 #[cfg(target_os = "linux")]
@@ -32,23 +32,23 @@ const PTY: c_int = 1;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const PLATFORM: (&str, &str) = (
     "darwin-arm64",
-    "2f7d3926e327605cb18190b7a99fa26199614b2b0e43a2055587767c466ceee2",
+    "a708064f69aeb3911fd8ec73899757129d6a3033677fee24101916ee4225fd05",
 );
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 const PLATFORM: (&str, &str) = (
     "darwin-x64",
-    "51efefba3d25d4e9deafcd3892f5c96ab2e7518376f1af8eda430cf644b88168",
+    "3d1c44f5ca07d16065b3625a04552491e9f041832ce8ba0f500d1a4fa4ed95c1",
 );
 
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 const PLATFORM: (&str, &str) = (
     "linux-arm64",
-    "23aefd3c749dd9469efde2aabc729e449b8eb4ea78592e8122996be26dadb306",
+    "200dbfb1c85db3e520d96d46a133d9db07425a4eb66fd2090671d8b0f5a641b9",
 );
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const PLATFORM: (&str, &str) = (
     "linux-x64",
-    "1172af66fcc82b3f1b3f5b879eb34a0d624c0ec35a3f4c71a25daa52377013a3",
+    "077279a366566de3f151ffebddd6225215699ea71807a0b72464a3c41adc7861",
 );
 
 #[derive(Default)]

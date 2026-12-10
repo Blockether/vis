@@ -25,7 +25,14 @@ The pinned Windows sidecar fixture checks staging, ACLs, streams, ConPTY and Job
 
 `vis-policy::Profile` feeds Seatbelt and bubblewrap. Linux uses Landlock signal scope on ABI 6 or later. `Jail::signal_scope_gap()` reports when it is missing. WSL1 is unsupported. Load or launch failure blocks the child. Host file doors still check live rules after launch. [Linux jail rules](subsystems/guest.md#linux-bubblewrap)
 
-Ubuntu 23.10+ can block worker startup with `kernel.apparmor_restrict_unprivileged_userns = 1`. `vis_guest::jail::userns::probe` tries user and mount namespaces in a child. Startup and failed turns report the error and fix. `vis-agent doctor` reports it as an error.
+Linux prefers the namespace jail. On a host that blocks unprivileged user or mount
+namespaces, it uses Landlock (ABI 3 or later) and seccomp. The latter uses host paths
+and PIDs. It exposes no shared `/tmp` unless granted and refuses nested path masks,
+Unix socket grants, proxies, and inbound port rules. The policy does not allow inode
+metadata changes or terminal job groups in that mode. With Landlock ABI 6 or later
+it scopes signals and abstract Unix sockets. On earlier kernels it denies signalling
+individual processes from inside the sandbox. Both modes stop the entire tree.
+`vis-agent doctor` reports when neither mode is available.
 
 See [Linux requirements](../resources/vis-docs/distributions.md#linux-requirements)
 for the profile setup. The `linux-jail` CI job checks unprivileged namespace creation

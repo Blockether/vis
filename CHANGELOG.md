@@ -109,8 +109,8 @@ All notable changes to Vis are in this file.
   a running handle. <!-- f1b8b152c -->
 - Set `jail.enabled` to `true` to turn on the jail for workers and Bash. On macOS and Linux,
   jailed Bash applies the configured network, keychain, and inbound port rules. <!-- 6e70d281b fedfd7970 -->
-- The gateway and `vis-agent doctor` report when AppArmor blocks the Linux jail from
-  creating a user namespace. <!-- 7495354cf -->
+- The gateway and `vis-agent doctor` report when the host blocks the Linux namespaces
+  required by the jail. <!-- 7495354cf -->
 
 ### Removed
 

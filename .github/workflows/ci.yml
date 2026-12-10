@@ -220,14 +220,6 @@ jobs:
         run: rm -rf target/sdk-suite
       - name: Stage the pinned SDK suite
         run: tools/e2e/sdk-suite.sh --stage-only
-      - name: Enable the user namespace for the jailed native tests
-        run: |
-          # Ubuntu 24.04 restricts unprivileged user namespaces under AppArmor.
-          # Without them the session worker cannot start in the jail.
-          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
-          unshare --user --map-root-user --mount true
       - run: VIS_BUILD_JOBS=2 bin/check --strict
   linux-jail:
     name: Linux jail and gateway (${{ matrix.runner }})
@@ -243,17 +235,6 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: Swatinem/rust-cache@v2
-      - name: Enable the user namespace for this runner
-        run: |
-          # Ubuntu 24.04 restricts unprivileged user namespaces under AppArmor.
-          # This runner is disposable. The worker runs without sudo.
-          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
-          if [ -e /proc/sys/kernel/unprivileged_userns_clone ]; then
-            sudo sysctl -w kernel.unprivileged_userns_clone=1
-          fi
-          unshare --user --map-root-user --mount true
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'

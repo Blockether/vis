@@ -119,9 +119,9 @@ pub(super) fn system(db: &str) -> Vec<Message> {
 /// The Linux jail needs a user namespace. Report a refusal with its fix.
 pub(super) fn jail(
     namespaces: &vis_guest::jail::userns::Namespaces,
-    exe: &Path,
+    landlock: bool,
 ) -> Option<Message> {
-    let found = vis_guest::jail::userns::diagnose(namespaces, exe)?;
+    let found = vis_guest::jail::userns::diagnose(namespaces, landlock)?;
     Some(vis(Level::Error, "jail", found.problem).fix(found.fix))
 }
 
@@ -567,20 +567,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_refused_jail_namespace_is_an_error_with_its_fix() {
+    fn a_refused_jail_namespace_is_an_error_with_its_cause() {
         use vis_guest::jail::userns::Namespaces;
-        let exe = Path::new("/home/ann/.vis/install/bundles/v1.vis.2/vis-agent-native");
-        let message = jail(&Namespaces::AppArmor, exe).unwrap();
+        let unavailable = Namespaces::Unavailable("cannot make a user namespace".into());
+        let message = jail(&unavailable, false).unwrap();
         assert_eq!(message.level, Level::Error);
         assert_eq!(message.check, Some("jail"));
+        assert!(message.message.contains("cannot make a user namespace"));
         assert!(
             message
-                .message
-                .contains("apparmor_restrict_unprivileged_userns")
+                .remediation
+                .unwrap()
+                .contains("Run Vis on a Linux host or VM")
         );
-        assert!(message.remediation.unwrap().contains("vis-agent apparmor"));
-        assert_eq!(jail(&Namespaces::Available, exe), None);
+        assert_eq!(jail(&Namespaces::Available, false), None);
+        assert_eq!(jail(&unavailable, true), None);
     }
+
     use serde_json::json;
 
     #[test]

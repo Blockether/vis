@@ -222,13 +222,37 @@ fn start(
         ..LaunchPolicy::default()
     };
     #[cfg(target_os = "linux")]
-    let launch = super::linux::compile(profile, home, temp, &mut command)?;
-    child_streams(
+    let namespace = {
+        static NAMESPACE: std::sync::OnceLock<super::userns::Namespaces> =
+            std::sync::OnceLock::new();
+        matches!(
+            NAMESPACE.get_or_init(super::userns::probe),
+            super::userns::Namespaces::Available
+        )
+    };
+    #[cfg(target_os = "linux")]
+    let launch = if namespace {
+        super::linux::compile(profile, home, temp, &mut command)?
+    } else {
+        super::linux::landlock::compile(profile, temp, &mut command)?
+    };
+    #[cfg(target_os = "linux")]
+    let group = !namespace;
+    #[cfg(target_os = "macos")]
+    let group = terminal;
+    let (child, streams) = child_streams(
         owned.jail.spawn(&command, launch, terminal)?,
-        cfg!(target_os = "macos") && terminal,
+        group,
         #[cfg(target_os = "macos")]
         Some((Arc::clone(owned), owner)),
-    )
+    )?;
+    #[cfg(target_os = "linux")]
+    let child = {
+        let mut child = child;
+        child.landlock = !namespace;
+        child
+    };
+    Ok((child, streams))
 }
 
 fn unconfined(owned: &Arc<Owned>, mut command: Command) -> io::Result<(Child, Streams)> {
@@ -258,6 +282,8 @@ fn child_streams(
         owner,
         pid,
         group: false,
+        #[cfg(target_os = "linux")]
+        landlock: false,
         status: None,
         #[cfg(target_os = "macos")]
         preserve: false,
@@ -303,14 +329,18 @@ impl Launcher {
                 .push(pump_input(input, stdin, Arc::clone(&child.stop))?);
         }
         if let Some(stdout) = stdout {
-            child
-                .pumps
-                .push(pump(stdout, stdio.stdout.into_iter().collect(), Arc::clone(&child.stop))?);
+            child.pumps.push(pump(
+                stdout,
+                stdio.stdout.into_iter().collect(),
+                Arc::clone(&child.stop),
+            )?);
         }
         if let Some(stderr) = stderr {
-            child
-                .pumps
-                .push(pump(stderr, stdio.stderr.into_iter().collect(), Arc::clone(&child.stop))?);
+            child.pumps.push(pump(
+                stderr,
+                stdio.stderr.into_iter().collect(),
+                Arc::clone(&child.stop),
+            )?);
         }
         Ok(Box::new(child))
     }
@@ -526,6 +556,8 @@ struct Child {
     owner: Option<(Arc<Owned>, CString)>,
     pid: libc::pid_t,
     group: bool,
+    #[cfg(target_os = "linux")]
+    landlock: bool,
     status: Option<ExitStatus>,
     #[cfg(target_os = "macos")]
     preserve: bool,
@@ -538,6 +570,10 @@ impl Child {
     fn reap(&mut self, nohang: bool) -> io::Result<Option<ExitStatus>> {
         if self.status.is_some() {
             return Ok(self.status);
+        }
+        #[cfg(target_os = "linux")]
+        if self.landlock && !self.end_landlock_group(nohang)? {
+            return Ok(None);
         }
         loop {
             let mut status = 0;
@@ -567,6 +603,40 @@ impl Child {
                 self.stop.set();
             }
             return Err(error);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn end_landlock_group(&self, nohang: bool) -> io::Result<bool> {
+        let flags = libc::WEXITED | libc::WNOWAIT | if nohang { libc::WNOHANG } else { 0 };
+        let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
+        loop {
+            // SAFETY: this child belongs to us, and waitid writes a siginfo_t.
+            if unsafe {
+                libc::waitid(
+                    libc::P_PID,
+                    self.pid as libc::id_t,
+                    info.as_mut_ptr(),
+                    flags,
+                )
+            } == 0
+            {
+                // SAFETY: waitid succeeded. Zero si_pid means no child was ready.
+                let ready = unsafe { info.assume_init().si_pid() } != 0;
+                if ready {
+                    // SAFETY: WNOWAIT keeps the child slot and its private group ID reserved.
+                    unsafe { libc::kill(-self.pid, libc::SIGKILL) };
+                }
+                return Ok(ready);
+            }
+            let error = io::Error::last_os_error();
+            // Let the main reap path record that this PID is no longer ours.
+            if error.raw_os_error() == Some(libc::ECHILD) {
+                return Ok(true);
+            }
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
+            }
         }
     }
 

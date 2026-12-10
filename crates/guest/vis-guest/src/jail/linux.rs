@@ -1,5 +1,8 @@
 //! Compile live paths for the bubblewrap in the pinned jail library.
 
+#[path = "linux_landlock.rs"]
+pub(super) mod landlock;
+
 use crate::jail::{abi::LaunchPolicy, files::real_or_missing};
 use std::{
     collections::BTreeSet,

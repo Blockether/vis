@@ -800,11 +800,12 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
         let mut out = io::stdout().lock();
         let _ = out.write_all(banner.as_bytes()).and_then(|()| out.flush());
     }
-    // Linux can refuse the user namespace of the jail. Tell it at start, not at the first tool call.
+    // Report hosts that cannot run either Linux jail before the first tool call.
     if cfg!(target_os = "linux")
-        && let Ok(exe) = std::env::current_exe()
-        && let Some(found) =
-            vis_guest::jail::userns::diagnose(&vis_guest::jail::userns::probe(), &exe)
+        && let Some(found) = vis_guest::jail::userns::diagnose(
+            &vis_guest::jail::userns::probe(),
+            vis_guest::jail::userns::landlock_available(),
+        )
     {
         glog!("vis-agent: warning: {}\n{}", found.problem, found.fix);
     }

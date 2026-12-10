@@ -42,20 +42,12 @@ Set `VIS_AGENT_TAG` to choose the launcher release, or download `vis-agent-<targ
 
 ### Linux requirements
 
-On Ubuntu 23.10 and later, AppArmor can block the user namespaces that Vis needs
-for session tools and shells. If `vis-agent doctor` reports this, run as the user
-who installed Vis:
-
-```sh
-vis-agent apparmor
-vis-agent gateway stop
-```
-
-The first command uses `sudo` to load `/etc/apparmor.d/vis-agent`. The profile
-matches only `vis-agent-native` in your installed bundles, including later updates.
-It does not change the system-wide user namespace restriction. Start the gateway
-again the way you normally do. The installer asks before adding the profile in a
-terminal. Pass `--apparmor` to agree or `--no-apparmor` to skip it.
+Vis installs without elevated privileges and does not change host security settings.
+The Linux process jail uses namespaces when the host allows them. Otherwise it uses
+Landlock ABI 3 or later and seccomp. This mode limits file and network access without
+a private PID list, mount tree, or `/tmp`. It refuses policies that
+need a denied path inside an allowed directory, a Unix socket, or network forwarding.
+`vis-agent doctor` reports when neither mode can run.
 
 ### Pin an exact version
 
