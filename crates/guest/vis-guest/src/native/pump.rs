@@ -17,9 +17,10 @@ use crate::{
     codec::{Decoder, Framing, encode},
     runtime::{
         BindOrigin, Bound, CALL_OWNED_BUS, Call, CallKind, Capabilities, DISCOVER, DISCOVER_BYTES,
-        Descriptor, EVAL_PARK, FRAME_BYTES, Fault, GATEWAY_STREAM, Operation, PARK_BUDGET_MS,
-        PROTOCOL_VERSION, ParkAck, ParkBudget, Reply, Request, Role, Runtime, RuntimeFuture,
-        RuntimeWorker, STACK_DIAGNOSTICS, StackSample, ToolBinding, VIEW_EVENTS, discovery_entry,
+        Descriptor, EVAL_PARK, FRAME_BYTES, Fault, GATEWAY_STREAM, MAX_PENDING_HOST_CALLS,
+        Operation, PARK_BUDGET_MS, PROTOCOL_VERSION, ParkAck, ParkBudget, Reply, Request, Role,
+        Runtime, RuntimeFuture, RuntimeWorker, STACK_DIAGNOSTICS, StackSample, ToolBinding,
+        VIEW_EVENTS, discovery_entry,
     },
 };
 use serde::Serialize;
@@ -401,7 +402,7 @@ struct Active {
     cancel: CallbackCancel,
     frames: u32,
     frame_window: Instant,
-    callbacks: u8,
+    callbacks: usize,
     stdout: String,
     output_bytes: usize,
     output_frames: usize,
@@ -437,7 +438,7 @@ impl Active {
         if !bound || self.block != *call || self.cancel.is_cancelled() {
             return Ok(None);
         }
-        if self.callbacks >= 8 {
+        if self.callbacks >= MAX_PENDING_HOST_CALLS {
             return Err(protocol());
         }
         self.callbacks = self.callbacks.saturating_add(1);
@@ -2019,6 +2020,65 @@ mod tests {
             eval.join().unwrap().unwrap_err().code,
             "runtime-frame-limit"
         );
+    }
+
+    #[test]
+    fn socket_reader_admits_a_burst_of_pending_host_calls() {
+        struct Held(mpsc::Sender<(FrameId, mpsc::Sender<()>)>);
+        impl HostCalls for Held {
+            fn call(
+                &self,
+                request: HostRequest,
+                _: CallbackCancel,
+            ) -> Result<HostResult, crate::native::HostFailure> {
+                let (ready, release) = mpsc::channel();
+                self.0.send((request.id, ready)).unwrap();
+                release.recv_timeout(REQUEST).unwrap();
+                Ok(HostResult::Value { value: json!(42) })
+            }
+        }
+        const CALLS: u64 = 12;
+        let (send, started) = mpsc::channel();
+        let (live, mut guest) = socket_pair_with(Role::Session, Arc::new(Held(send)));
+        handshake(&live, &mut guest);
+        live.state
+            .lock()
+            .unwrap()
+            .bound
+            .insert("session.show".into());
+        let eval = request(&live, eval());
+        let frame = wire_read(&mut guest);
+        assert_eq!(frame["op"], "eval");
+        for id in 1..=CALLS {
+            wire_send(
+                &mut guest,
+                json!({"id":id,"op":"host_call","call":"block-1",
+                "service":"session.show","payload":{"path":"file"}}),
+            );
+        }
+        let held: Vec<_> = (0..CALLS)
+            .map_while(|_| started.recv_timeout(Duration::from_secs(2)).ok())
+            .collect();
+        let pending: BTreeSet<_> = held
+            .into_iter()
+            .map(|(id, ready)| {
+                ready.send(()).unwrap();
+                id
+            })
+            .collect();
+        assert_eq!(pending.len() as u64, CALLS);
+        let mut replies = BTreeSet::new();
+        for _ in 0..CALLS {
+            let reply = wire_read(&mut guest);
+            assert_eq!(reply["value"], 42);
+            replies.insert(FrameId::new(reply["id"].as_u64().unwrap()).unwrap());
+        }
+        assert_eq!(pending, replies);
+        wire_send(
+            &mut guest,
+            json!({"id":frame["id"],"value":{"stdout":"","settled":true}}),
+        );
+        eval.join().unwrap().unwrap();
     }
 
     #[test]

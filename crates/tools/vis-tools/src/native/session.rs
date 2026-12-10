@@ -41,16 +41,16 @@ pub use shell_context::ShellContext;
 
 pub type RuntimeFactory = Box<dyn FnOnce(Arc<dyn HostCalls>) -> Box<dyn Runtime>>;
 
-/// The host supplies live authority and native service adapters. Tool state is
-/// confined to the dispatcher thread; the engine retains a local worker port.
+/// The host supplies live authority and native service adapters. Read-only calls use the
+/// callback threads. The dispatcher owns shell, edit and attachment state.
 #[expect(
     missing_debug_implementations,
     reason = "trait object fields have no Debug"
 )]
 pub struct ToolPorts {
     pub authority: Arc<dyn Authority + Send + Sync>,
-    pub random: Box<dyn Random + Send>,
-    pub clock: Box<dyn Clock + Send>,
+    pub random: Box<dyn Random + Send + Sync>,
+    pub clock: Box<dyn Clock + Send + Sync>,
     pub shell: Option<(Box<dyn Launcher + Send>, std::path::PathBuf)>,
     pub bridge: Option<std::path::PathBuf>,
     pub shell_logs: Option<Box<ProcessLog>>,
@@ -153,6 +153,7 @@ impl Drop for Sdk {
 
 struct Host {
     scope: Scope,
+    files: Arc<FileTools>,
     active: Active,
     commands: mpsc::Sender<Command>,
     other: Option<Arc<dyn HostCalls>>,
@@ -199,6 +200,11 @@ impl HostCalls for Host {
         }
         if let Some(other) = self.other.as_ref().filter(|other| other.claims(&request)) {
             return other.call(request, cancel);
+        }
+        if read_only(&request) {
+            return self
+                .files
+                .call(&self.scope, &lease, &caller, request, &cancel);
         }
         let (reply, result) = mpsc::channel();
         self.commands
@@ -295,21 +301,138 @@ impl Attachments for AttachmentOutput<'_> {
     }
 }
 
+/// Only callers of these verbs may use a per-call dispatcher. Page replay can
+/// also run shell operations, so it stays on the stateful dispatcher.
+fn read_only(request: &HostRequest) -> bool {
+    match request.tool.as_str() {
+        "show" | "grep" | "ls" | "doc" | "apropos" | "__vis_ls_page__" => true,
+        "__vis_file_call__" => request
+            .arguments
+            .args
+            .first()
+            .is_some_and(|args| args["tool"] == "show"),
+        _ => false,
+    }
+}
+
+struct FileTools {
+    authority: Arc<dyn Authority + Send + Sync>,
+    random: Box<dyn Random + Send + Sync>,
+    clock: Box<dyn Clock + Send + Sync>,
+    library: crate::native::NativeLibrary,
+    pages: crate::Pages,
+}
+
+impl FileTools {
+    fn call(
+        &self,
+        scope: &Scope,
+        lease: &Arc<Lease>,
+        caller: &Caller,
+        request: HostRequest,
+        cancel: &CallbackCancel,
+    ) -> Result<HostResult, HostFailure> {
+        let reports = Reports(RefCell::new(Some(Arc::clone(lease))));
+        self.with_tools(scope, &reports, |mut tools| {
+            run_call(
+                &mut tools,
+                scope,
+                lease,
+                caller,
+                &request.tool,
+                request.arguments,
+                cancel,
+            )
+        })
+        .filter(|_| !lease.revoked() && !cancel.is_cancelled())
+        .ok_or(HostFailure)
+    }
+
+    fn with_tools<R>(
+        &self,
+        scope: &Scope,
+        reports: &Reports,
+        run: impl FnOnce(Tools<'_>) -> R,
+    ) -> R {
+        let authority = FileAuthority {
+            scope,
+            live: self.authority.as_ref(),
+        };
+        let files = NativeFiles::new(&authority, self.random.as_ref());
+        let search = NativeSearch::new(scope.root.clone(), &authority, &files, self.clock.as_ref());
+        let mut tools = Tools::new(&files, &authority, self.random.as_ref())
+            .with_display_home(&scope.home)
+            .with_search(&search, self.clock.as_ref())
+            .with_activity(reports)
+            .with_library(&self.library);
+        tools.pages = self.pages.clone();
+        run(tools)
+    }
+}
+
+struct StatefulPorts {
+    shell: Option<(Box<dyn Launcher + Send>, std::path::PathBuf)>,
+    bridge: Option<std::path::PathBuf>,
+    shell_logs: Option<Box<ProcessLog>>,
+    task_number: Option<Box<TaskNumber>>,
+    attachments: Option<Box<dyn Attachments + Send>>,
+}
+
+impl ToolPorts {
+    fn split(self, scope: &Scope) -> (Arc<FileTools>, StatefulPorts) {
+        let files = Arc::new(FileTools {
+            authority: self.authority,
+            random: self.random,
+            clock: self.clock,
+            library: crate::native::NativeLibrary {
+                manual: crate::native::manual_dir(),
+                root: scope.root.clone(),
+                home: scope.home.clone(),
+                skills: self.skills,
+            },
+            pages: crate::Pages::default(),
+        });
+        let stateful = StatefulPorts {
+            shell: self.shell,
+            bridge: self.bridge,
+            shell_logs: self.shell_logs,
+            task_number: self.task_number,
+            attachments: self.attachments,
+        };
+        (files, stateful)
+    }
+}
+
 fn serve(
-    scope: Scope,
-    ports: ToolPorts,
-    input: mpsc::Receiver<Command>,
+    scope: &Scope,
+    files: &FileTools,
+    ports: StatefulPorts,
+    input: &mpsc::Receiver<Command>,
     context: Option<shell_context::Registration>,
 ) {
-    let authority = FileAuthority {
-        scope: &scope,
-        live: ports.authority.as_ref(),
-    };
-    let random = ports.random.as_ref();
-    let clock = ports.clock.as_ref();
-    let files = NativeFiles::new(&authority, random);
-    let search = NativeSearch::new(scope.root.clone(), &authority, &files, clock);
     let reports = Reports::default();
+    files.with_tools(scope, &reports, |dispatcher| {
+        serve_state(
+            scope,
+            ports,
+            input,
+            context,
+            files.clock.as_ref(),
+            &reports,
+            dispatcher,
+        );
+    });
+}
+
+fn serve_state(
+    scope: &Scope,
+    ports: StatefulPorts,
+    input: &mpsc::Receiver<Command>,
+    context: Option<shell_context::Registration>,
+    clock: &dyn Clock,
+    reports: &Reports,
+    dispatcher: Tools<'_>,
+) {
     let processes = ports.shell.as_ref().map(|(launcher, path)| {
         NativeProcesses::new(launcher.as_ref(), path.clone())
             .with_bridge(ports.bridge)
@@ -318,27 +441,22 @@ fn serve(
     let attachment = ports
         .attachments
         .as_deref()
-        .map(|store| AttachmentOutput(store, &reports));
-    let library = crate::native::NativeLibrary {
-        manual: crate::native::manual_dir(),
-        root: scope.root.clone(),
-        home: scope.home.clone(),
-        skills: ports.skills.clone(),
+        .map(|store| AttachmentOutput(store, reports));
+    let dispatcher = if let Some(reserve) = ports.task_number.as_deref() {
+        dispatcher.with_task_number(reserve)
+    } else {
+        dispatcher
     };
-    let mut dispatcher = Tools::new(&files, &authority, random)
-        .with_display_home(&scope.home)
-        .with_search(&search, clock)
-        .with_activity(&reports)
-        .with_library(&library);
-    if let Some(reserve) = ports.task_number.as_deref() {
-        dispatcher = dispatcher.with_task_number(reserve);
-    }
-    if let Some(processes) = &processes {
-        dispatcher = dispatcher.with_processes(processes, clock);
-    }
-    if let Some(attachment) = &attachment {
-        dispatcher = dispatcher.with_attachments(attachment);
-    }
+    let dispatcher = if let Some(processes) = &processes {
+        dispatcher.with_processes(processes, clock)
+    } else {
+        dispatcher
+    };
+    let mut dispatcher = if let Some(attachment) = &attachment {
+        dispatcher.with_attachments(attachment)
+    } else {
+        dispatcher
+    };
     let sample = |dispatcher: &Tools<'_>, settle: bool| {
         if let (Some(context), Some(processes)) = (&context, &processes) {
             if settle {
@@ -349,38 +467,12 @@ fn serve(
     };
     while let Ok(command) = input.recv() {
         let command = match command {
-            Command::Sdk(sdk) if !sdk.cancelled.load(Ordering::Acquire) => {
-                let caller = Caller {
-                    session: scope.session.clone(),
-                    namespace: scope.namespace.clone(),
-                    call: None,
-                };
-                let cancelled = Arc::clone(&sdk.cancelled);
-                let result = match &sdk.call {
-                    ActorCall::Shell(call) => {
-                        dispatcher.sdk_shell(&caller, call.clone(), move || {
-                            cancelled.load(Ordering::Acquire)
-                        })
-                    }
-                    ActorCall::SampleShells => {
-                        sample(&dispatcher, false);
-                        Ok(Value::Null)
-                    }
-                    ActorCall::Work(call) => {
-                        let result = dispatcher.managed_work(&scope.session, call.clone());
-                        if matches!(call, WorkCall::OwnerEnded) {
-                            sample(&dispatcher, true);
-                        }
-                        result
-                    }
-                };
-                sdk.reply
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .answer = Some(result);
+            Command::Sdk(sdk) => {
+                if !sdk.cancelled.load(Ordering::Acquire) {
+                    serve_sdk(&mut dispatcher, scope, &sdk, &sample);
+                }
                 continue;
             }
-            Command::Sdk(_) => continue,
             command => command,
         };
         let Command::Call {
@@ -398,16 +490,16 @@ fn serve(
             continue;
         }
         reports.0.replace(Some(Arc::clone(&lease)));
-        let check = Arc::clone(&lease);
-        let flag = cancel.clone();
-        let result = dispatcher.call_with_cancel(&caller, &name, *args, move || {
-            check.revoked() || flag.is_cancelled()
-        });
+        let result = run_call(
+            &mut dispatcher,
+            scope,
+            &lease,
+            &caller,
+            &name,
+            *args,
+            &cancel,
+        );
         reports.0.replace(None);
-        let result = result.map(|mut result| {
-            crate::tilde_result(&mut result, &scope.home);
-            result
-        });
         if !lease.revoked() && !cancel.is_cancelled() {
             let _ = reply.send(result);
         }
@@ -415,6 +507,63 @@ fn serve(
     sample(&dispatcher, true);
     drop(context);
     dispatcher.close();
+}
+
+fn serve_sdk(
+    dispatcher: &mut Tools<'_>,
+    scope: &Scope,
+    sdk: &Sdk,
+    sample: &impl Fn(&Tools<'_>, bool),
+) {
+    let caller = Caller {
+        session: scope.session.clone(),
+        namespace: scope.namespace.clone(),
+        call: None,
+    };
+    let cancelled = Arc::clone(&sdk.cancelled);
+    let result = match &sdk.call {
+        ActorCall::Shell(call) => dispatcher.sdk_shell(&caller, call.clone(), move || {
+            cancelled.load(Ordering::Acquire)
+        }),
+        ActorCall::SampleShells => {
+            sample(dispatcher, false);
+            Ok(Value::Null)
+        }
+        ActorCall::Work(call) => {
+            let result = dispatcher.managed_work(&scope.session, call.clone());
+            if matches!(call, WorkCall::OwnerEnded) {
+                sample(dispatcher, true);
+            }
+            result
+        }
+    };
+    sdk.reply
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .answer = Some(result);
+}
+
+fn run_call(
+    tools: &mut Tools<'_>,
+    scope: &Scope,
+    lease: &Arc<Lease>,
+    caller: &Caller,
+    name: &str,
+    args: vis_guest::HostArguments,
+    cancel: &CallbackCancel,
+) -> Option<HostResult> {
+    if lease.revoked() || cancel.is_cancelled() {
+        return None;
+    }
+    let (check, flag) = (Arc::clone(lease), cancel.clone());
+    tools
+        .call_with_cancel(caller, name, args, move || {
+            check.revoked() || flag.is_cancelled()
+        })
+        .map(|mut result| {
+            crate::tilde_result(&mut result, &scope.home);
+            result
+        })
 }
 
 struct Dispatcher {
@@ -466,26 +615,8 @@ impl Session {
         publish: impl Fn(&Run, Vec<ActivityRecord>) + 'static,
     ) -> Result<Self, Fault> {
         let active = Active::default();
-        let (commands, input) = mpsc::channel();
-        let host = Arc::new(Host {
-            scope: scope.clone(),
-            active: Arc::clone(&active),
-            commands: commands.clone(),
-            other: ports.other_callbacks.clone(),
-        });
         let session = scope.session.clone();
-        let context = ports
-            .shell_context
-            .as_ref()
-            .map(|view| view.register(&session, &commands, true));
-        let thread = thread::Builder::new()
-            .name("vis-tools-session".into())
-            .spawn(move || serve(scope, ports, input, context))
-            .map_err(io_fault)?;
-        let dispatcher = Dispatcher {
-            commands,
-            thread: Some(thread),
-        };
+        let (dispatcher, host) = Dispatcher::start(scope, ports, Arc::clone(&active))?;
         let worker = factory(host).start(descriptor, Role::Session).await?;
         Ok(Self {
             worker,
@@ -649,11 +780,12 @@ impl ShellActor {
             .shell_context
             .as_ref()
             .map(|view| view.register(&scope.session, &commands, false));
+        let (files, stateful) = ports.split(&scope);
         let thread = thread::Builder::new()
             .name("vis-sdk-shell".into())
             .spawn(move || {
                 let scratch = scope.scratch.clone();
-                serve(scope, ports, input, context);
+                serve(&scope, &files, stateful, &input, context);
                 if let Some(path) = scratch {
                     let _ = std::fs::remove_dir_all(path);
                 }
@@ -674,6 +806,38 @@ impl ShellActor {
 }
 
 impl Dispatcher {
+    fn start(
+        scope: Scope,
+        mut ports: ToolPorts,
+        active: Active,
+    ) -> Result<(Self, Arc<Host>), Fault> {
+        let (commands, input) = mpsc::channel();
+        let context = ports
+            .shell_context
+            .as_ref()
+            .map(|view| view.register(&scope.session, &commands, true));
+        let other = ports.other_callbacks.take();
+        let (files, stateful) = ports.split(&scope);
+        let host = Arc::new(Host {
+            scope: scope.clone(),
+            files: Arc::clone(&files),
+            active,
+            commands: commands.clone(),
+            other,
+        });
+        let thread = thread::Builder::new()
+            .name("vis-tools-session".into())
+            .spawn(move || serve(&scope, &files, stateful, &input, context))
+            .map_err(io_fault)?;
+        Ok((
+            Self {
+                commands,
+                thread: Some(thread),
+            },
+            host,
+        ))
+    }
+
     async fn request(&self, call: ActorCall) -> Result<Value, ApiError> {
         Self::ask(&self.commands, call).await
     }
@@ -959,23 +1123,139 @@ mod evaluation_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vis_guest::{FrameId, HostArguments, Namespace};
+    use std::{path::Path, time::Duration};
+    use vis_guest::{FrameId, HostArguments, Namespace, jail::files::Identity};
+
+    struct Slow;
+    impl Authority for Slow {
+        fn policy(&self) -> vis_policy::Policy {
+            vis_policy::Policy::default()
+        }
+        fn held(&self, _: &Path, _: Option<Identity>) -> bool {
+            false
+        }
+        fn gate(&self, _: vis_policy::Access, _: &Path) -> Result<(), String> {
+            thread::sleep(Duration::from_millis(100));
+            Ok(())
+        }
+    }
+    impl Random for Slow {
+        fn fill(&self, bytes: &mut [u8]) -> bool {
+            static NEXT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+            bytes.fill(NEXT.fetch_add(1, Ordering::Relaxed));
+            true
+        }
+    }
+    impl Clock for Slow {
+        fn wall_ms(&self) -> u64 {
+            0
+        }
+        fn monotonic_ms(&self) -> u64 {
+            0
+        }
+        fn sleep(&self, _: u64) -> vis_core::ports::LocalBoxFuture<'_, ()> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    fn slow_ports() -> ToolPorts {
+        ToolPorts {
+            authority: Arc::new(Slow),
+            random: Box::new(Slow),
+            clock: Box::new(Slow),
+            shell: None,
+            bridge: None,
+            shell_logs: None,
+            task_number: None,
+            shell_context: None,
+            attachments: None,
+            other_callbacks: None,
+            skills: None,
+        }
+    }
+
+    #[test]
+    fn slow_file_calls_in_one_block_overlap() {
+        use std::{sync::Barrier, time::Instant};
+
+        let root = std::env::current_dir().unwrap().canonicalize().unwrap();
+        let scope = Scope {
+            session: "session".into(),
+            namespace: Namespace("worker".into()),
+            root: root.clone(),
+            scratch: None,
+            home: root,
+        };
+        let lease = Arc::new(Lease {
+            id: CallId("eval".into()),
+            revoked: AtomicBool::new(false),
+            activity: Mutex::default(),
+            attachments: Mutex::default(),
+        });
+        let ports = slow_ports();
+        let (dispatcher, host) =
+            Dispatcher::start(scope, ports, Arc::new(Mutex::new(Some(lease)))).unwrap();
+        let call = |id| {
+            host.call(
+                HostRequest {
+                    caller: host.scope.namespace.clone(),
+                    active_block: CallId("eval".into()),
+                    id: FrameId::new(id).unwrap(),
+                    tool: "show".into(),
+                    arguments: HostArguments {
+                        session: None,
+                        args: vec!["Cargo.toml".into()],
+                        kwargs: None,
+                        tool_args: None,
+                        call_display: None,
+                    },
+                },
+                CallbackCancel::default(),
+            )
+            .unwrap()
+        };
+        let start = Instant::now();
+        assert!(matches!(call(1), HostResult::Value { .. }));
+        let single = start.elapsed();
+        const CALLS: usize = 12;
+        let gate = Barrier::new(CALLS + 1);
+        let batch = thread::scope(|scope| {
+            let calls: Vec<_> = (0..CALLS)
+                .map(|id| {
+                    let (gate, call) = (&gate, &call);
+                    scope.spawn(move || {
+                        gate.wait();
+                        call(id as u64 + 2)
+                    })
+                })
+                .collect();
+            let start = Instant::now();
+            gate.wait();
+            for call in calls {
+                assert!(matches!(call.join().unwrap(), HostResult::Value { .. }));
+            }
+            start.elapsed()
+        });
+        drop(host);
+        drop(dispatcher);
+        assert!(
+            batch < single * 3,
+            "{CALLS} calls took {batch:?}; one took {single:?}"
+        );
+    }
 
     #[test]
     fn shell_wait_parks_the_eval_without_a_gateway_bridge() {
         let namespace = Namespace("worker".into());
-        let host = Host {
-            scope: Scope {
-                session: "session".into(),
-                namespace: namespace.clone(),
-                root: Default::default(),
-                scratch: None,
-                home: Default::default(),
-            },
-            active: Default::default(),
-            commands: mpsc::channel().0,
-            other: None,
+        let scope = Scope {
+            session: "session".into(),
+            namespace: namespace.clone(),
+            root: Default::default(),
+            scratch: None,
+            home: Default::default(),
         };
+        let (_dispatcher, host) =
+            Dispatcher::start(scope, slow_ports(), Active::default()).unwrap();
         let mut request = HostRequest {
             caller: namespace,
             active_block: CallId("eval".into()),

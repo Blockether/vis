@@ -547,12 +547,12 @@ impl<'a> Tools<'a> {
         let saved = self.pages.admit(caller, request)?;
         match request["door"].as_str() {
             Some("page_next") => {
-                let next = saved.next.clone().ok_or_else(page::expired)?;
+                let next = saved.next.ok_or_else(page::expired)?;
                 let window = self.invoke(caller, &next)?;
                 self.seal(caller, window)
             }
             Some("page_all") => {
-                let mut all = saved.all.clone();
+                let mut all = saved.all;
                 let count = request.get("max_pages").cloned().unwrap_or_else(|| {
                     if all.tool == "grep" {
                         json!(10)
@@ -578,7 +578,7 @@ impl<'a> Tools<'a> {
                         .parse()
                         .unwrap_or(usize::MAX),
                 };
-                let mut next = saved.next.clone();
+                let mut next = saved.next;
                 let mut result = Vec::new();
                 for _ in 1..count {
                     let Some(request) = next else {

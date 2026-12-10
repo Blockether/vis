@@ -7,12 +7,12 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct CallbackCancel(Arc<AtomicBool>);
 
 impl CallbackCancel {
     pub(crate) fn new() -> Self {
-        Self(Arc::new(AtomicBool::new(false)))
+        Self::default()
     }
 
     pub fn is_cancelled(&self) -> bool {

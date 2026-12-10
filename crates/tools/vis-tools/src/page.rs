@@ -1,6 +1,9 @@
 use crate::{Caller, Error, Random, integer};
 use serde_json::{Map, Value, json};
-use std::collections::VecDeque;
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 #[derive(Clone, Debug)]
 pub(crate) struct Replay {
@@ -49,36 +52,33 @@ struct Saved {
     replay: Replays,
 }
 
+#[derive(Clone)]
 pub(crate) struct Replays {
     pub next: Option<Replay>,
     pub all: Replay,
 }
 
-#[derive(Default)]
-pub(crate) struct Pages(VecDeque<Saved>);
+#[derive(Clone, Default)]
+pub(crate) struct Pages(Arc<Mutex<VecDeque<Saved>>>);
 
 impl Pages {
-    pub fn seal(
-        &mut self,
-        random: &dyn Random,
-        caller: &Caller,
-        page: Page,
-    ) -> Result<Value, Error> {
+    pub fn seal(&self, random: &dyn Random, caller: &Caller, page: Page) -> Result<Value, Error> {
         let token = random
             .uuid()
             .ok_or_else(|| Error::tool("The host could not make a page token."))?;
-        if self.0.iter().any(|entry| entry.token == token) {
-            return Err(Error::tool("The host could not make a page token."));
-        }
-        if self.0.len() == 256 {
-            self.0.pop_front();
-        }
         let next = page
             .next
             .is_some()
             .then(|| json!({"door":"page_next", "token":token}));
         let all = json!({"door":"page_all", "token":token});
-        self.0.push_back(Saved {
+        let mut saved = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if saved.iter().any(|entry| entry.token == token) {
+            return Err(Error::tool("The host could not make a page token."));
+        }
+        if saved.len() == 256 {
+            saved.pop_front();
+        }
+        saved.push_back(Saved {
             token,
             owner: caller.session.clone(),
             namespace: caller.namespace.clone(),
@@ -87,24 +87,27 @@ impl Pages {
                 all: page.all,
             },
         });
+        drop(saved);
         Ok(
             json!({"__vis_page__":{"text":page.text,"next_offset":page.cursor,"next":next,"all":all,"data":page.data}}),
         )
     }
 
-    pub fn admit(&self, caller: &Caller, request: &Value) -> Result<&Replays, Error> {
+    pub fn admit(&self, caller: &Caller, request: &Value) -> Result<Replays, Error> {
         if request.get("replay").is_some() {
             return Err(expired());
         }
         let token = request["token"].as_str().ok_or_else(expired)?;
         self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .find(|saved| {
                 saved.token == token
                     && saved.owner == caller.session
                     && saved.namespace == caller.namespace
             })
-            .map(|saved| &saved.replay)
+            .map(|saved| saved.replay.clone())
             .ok_or_else(expired)
     }
 }

@@ -10,12 +10,15 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::{
+    sync::{Mutex, mpsc, oneshot},
+    task::JoinSet,
+};
 use vis_core::{
     ApiError, Gateway, agents, council, extensions::client::Binding, store::SettingOwner,
 };
 use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
-use vis_guest::runtime::ToolBinding;
+use vis_guest::runtime::{MAX_PENDING_HOST_CALLS, ToolBinding};
 use vis_guest::{HostArguments, HostResult};
 
 const TASK: &str = "council:";
@@ -391,37 +394,24 @@ pub(super) fn start(
         bindings.task_door,
         bindings.history,
     );
-    let (send, mut recv) = mpsc::channel::<Call>(16);
+    let (send, mut recv) = mpsc::channel::<Call>(MAX_PENDING_HOST_CALLS);
+    let target = Rc::new(Dispatch {
+        gw,
+        sid,
+        activation,
+        bindings,
+        fold: Mutex::default(),
+    });
     crate::server::spawn_local(Box::pin(async move {
-        while let Some(call) = recv.recv().await {
-            if call.cancel.is_cancelled() {
-                continue;
-            }
-            let value = if super::input::claims(&call.name) {
-                super::input::dispatch(gw.clone(), &sid, call.args, &call.cancel).await
-            } else {
-                let Some(gw) = gw.upgrade() else { break };
-                tokio::select! {
-                    value = dispatch(&gw, &sid, &activation, &call.name, call.args, &bindings, &call.cancel) => value,
-                    () = cancelled(&call.cancel) => continue,
+        let mut active = JoinSet::new();
+        loop {
+            tokio::select! {
+                _ = active.join_next(), if !active.is_empty() => {},
+                call = recv.recv() => {
+                    let Some(call) = call else { break };
+                    let target = Rc::clone(&target);
+                    active.spawn_local(async move { target.call(call).await });
                 }
-            };
-            if !call.cancel.is_cancelled() {
-                let answer = match value {
-                    Ok(value) => HostResult::Value { value },
-                    Err(error) => {
-                        let data = error.envelope();
-                        HostResult::Error {
-                            error: data["error"]["message"]
-                                .as_str()
-                                .unwrap_or("Host call failed.")
-                                .into(),
-                            error_data: data["error"].as_object().cloned(),
-                            cancelled: None,
-                        }
-                    }
-                };
-                let _ = call.answer.send(answer);
             }
         }
     }));
@@ -436,6 +426,76 @@ pub(super) fn start(
         task_door: bridge.6,
         history: bridge.7,
     })
+}
+
+struct Dispatch {
+    gw: Weak<Gateway>,
+    sid: String,
+    activation: String,
+    bindings: Bindings,
+    // Publish each fold ledger before another fold can replace it.
+    fold: Mutex<()>,
+}
+
+impl Dispatch {
+    async fn call(&self, call: Call) {
+        let Call {
+            name,
+            args,
+            cancel,
+            answer,
+        } = call;
+        if cancel.is_cancelled() {
+            return;
+        }
+        let value = if super::input::claims(&name) {
+            super::input::dispatch(self.gw.clone(), &self.sid, args, &cancel).await
+        } else {
+            let Some(gw) = self.gw.upgrade() else { return };
+            let dispatch = async {
+                let _fold = if name == PACKAGE_FOLD {
+                    Some(self.fold.lock().await)
+                } else {
+                    None
+                };
+                dispatch(
+                    &gw,
+                    &self.sid,
+                    &self.activation,
+                    &name,
+                    args,
+                    &self.bindings,
+                    &cancel,
+                )
+                .await
+            };
+            tokio::select! {
+                biased;
+                () = cancelled(&cancel) => return,
+                value = dispatch => value,
+            }
+        };
+        if !cancel.is_cancelled() {
+            let _ = answer.send(host_result(value));
+        }
+    }
+}
+
+fn host_result(value: Result<Value, ApiError>) -> HostResult {
+    match value {
+        Ok(value) => HostResult::Value { value },
+        Err(error) => {
+            let data = error.envelope();
+            HostResult::Error {
+                error: data["error"]["message"]
+                    .as_str()
+                    .unwrap_or("Host call failed.")
+                    .into(),
+                error_data: data["error"].as_object().cloned(),
+                cancelled: None,
+            }
+        }
+    }
 }
 
 pub(super) async fn cancelled(cancel: &CallbackCancel) {

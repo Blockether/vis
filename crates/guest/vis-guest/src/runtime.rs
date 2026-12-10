@@ -15,6 +15,8 @@ pub use transfer::*;
 pub type Object = Map<String, Value>;
 pub type CheckpointValues = BTreeMap<String, String>;
 pub const PROTOCOL_VERSION: u8 = 1;
+/// Match the session worker's `MAX_PENDING` reverse-request limit.
+pub const MAX_PENDING_HOST_CALLS: usize = 128;
 pub const SESSION_CONTEXT: &str = "session_context";
 pub const SESSION_SERVICES: &str = "session_services";
 pub const CHECK_SOURCE: &str = "check_source";
