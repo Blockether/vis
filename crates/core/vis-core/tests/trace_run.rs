@@ -48,3 +48,22 @@ fn an_event_of_an_older_step_or_another_turn_resets_or_is_ignored() {
             .is_none()
     );
 }
+
+#[test]
+fn the_last_failed_step_of_a_failed_turn_shows_the_turn_error() {
+    use serde_json::json;
+    let error = json!({"message": "Provider request timed out (300000ms)."});
+    let mut steps = vec![
+        json!({"position": 1, "status": "done", "assistant_prose": "x"}),
+        json!({"position": 2, "status": "error"}),
+    ];
+    vis_core::trace_run::stamp_turn_error(&mut steps, Some(&error));
+    assign(&mut steps);
+    assert_eq!(steps[1]["run"]["error"], error);
+    assert!(steps[0].get("error").is_none());
+    // A step that already has its own error keeps it.
+    let own = json!({"message": "own"});
+    let mut steps = vec![json!({"position": 1, "status": "error", "error": own})];
+    vis_core::trace_run::stamp_turn_error(&mut steps, Some(&error));
+    assert_eq!(steps[0]["error"], own);
+}

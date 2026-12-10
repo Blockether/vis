@@ -198,6 +198,8 @@ impl Reducer {
                     .unwrap_or("stream-truncated")
             }
             Category::TransportDrop => "stream-dropped",
+            // The wall-clock limit cut a reply that was still streaming.
+            Category::UpstreamTimeout => "request-timeout",
             _ => return None,
         };
         let delay = *REPLAY_DELAYS.get(self.retries)?;

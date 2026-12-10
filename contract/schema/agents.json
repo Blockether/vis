@@ -941,6 +941,11 @@
           "items": {
             "$ref": "#/$defs/model_pair"
           }
+        },
+        "next": {
+          "description": "For a failed child: the council.run call that continues it in its own session, with its context.",
+          "type": "string",
+          "minLength": 1
         }
       },
       "required": [

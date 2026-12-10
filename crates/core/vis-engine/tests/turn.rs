@@ -436,6 +436,26 @@ fn retries_partial_output_only_and_never_admits_partial_tool_input() {
     assert_eq!(result.iteration_count, 1);
 }
 
+// A request that hit its wall-clock limit while it streamed is replayed like a drop.
+#[test]
+fn request_timeout_after_output_replays_the_step() {
+    let timed_out = Script::Frames(vec![
+        delta("partial"),
+        ProviderFrame::Failure(StreamFailure {
+            code: Some("request_timeout".into()),
+            message: "Provider request timed out (300000ms).".into(),
+            status: None,
+            reached_output: true,
+        }),
+    ]);
+    let host = Scripted::new(vec![timed_out, reply("done")]);
+    let result =
+        terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
+    assert_eq!(host.requests.borrow().len(), 2);
+    assert_eq!(&*host.sleeps.borrow(), &[2000]);
+    assert_eq!(result.content[0]["markdown"], "done");
+}
+
 #[test]
 fn reasoning_only_and_content_filter_do_not_retry() {
     for (frames, _label) in [

@@ -1295,6 +1295,13 @@ async fn record(gw: &Gateway, row: &Value) -> Result<Value, ApiError> {
             let failure = turn_failure(&route, content.as_ref(), str_field(row, "result"));
             result.insert("error".into(), failure);
             result.insert(
+                "next".into(),
+                format!(
+                    "Continue this child in its own session, with its context: council.run([{{\"task\": \"...\", \"child\": \"{sid}\"}}])."
+                )
+                .into(),
+            );
+            result.insert(
                 "alternatives".into(),
                 json!(alternatives(gw, &row["allowed_models"]).await),
             );
@@ -1755,7 +1762,8 @@ pub fn role_guide(child: bool) -> &'static str {
 - Give each new task a role: research, implement or verify.
 - Keep working while children run. Wait for one child. For several children, wait for the first child or a council.changed watch. Keep the watch if a child finishes first. Cancel it when done.
 - Stop one child with council.cancel(task), using its task id such as a18 or its session id. No Task handle is needed.
-- When a child finishes, check its files and tests. Run each failing case it reports. Use council.run for follow-up work."
+- When a child finishes, check its files and tests. Run each failing case it reports. Use council.run for follow-up work.
+- A failed or stopped child keeps its context. Continue it with council.run([{\"task\": ..., \"child\": its session id}]); do not start a new child."
     }
 }
 
@@ -3078,6 +3086,13 @@ mod tests {
         assert_eq!(
             value["alternatives"],
             json!([{"provider":"standby","model":"c"}])
+        );
+        assert!(
+            value["next"]
+                .as_str()
+                .unwrap()
+                .contains(r#"council.run([{"task": "...", "child": "child"}])"#),
+            "{value}"
         );
     }
 

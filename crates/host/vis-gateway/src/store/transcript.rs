@@ -89,6 +89,7 @@ pub(super) fn load(
                 .into_iter()
                 .map(|it| display_iteration(it, &mut step_attachments, &activity, &mut routing))
                 .collect();
+            vis_core::trace_run::stamp_turn_error(&mut iterations, fields.get("error"));
             vis_core::trace_run::assign(&mut iterations);
             Some(TranscriptTurn {
                 id,

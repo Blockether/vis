@@ -37,7 +37,7 @@ const CALLS: &[(&str, &[&str], &str)] = &[
     (
         "council.run",
         &["tasks"],
-        "Start child tasks. tasks: a list of strings or {\"task\": ..., \"role\": \"research|implement|verify\", \"title\": ...}. Returns one Task per child; await it for the answer.",
+        "Start child tasks. tasks: a list of strings or {\"task\": ..., \"role\": \"research|implement|verify\", \"title\": ...}. {\"task\": ..., \"child\": session_id} continues a finished, failed or stopped child in its own session, with its context. Returns one Task per child; await it for the answer.",
     ),
     (
         "council.cancel",

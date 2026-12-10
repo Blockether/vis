@@ -125,6 +125,21 @@ impl Runs {
     }
 }
 
+/// Give the last failed step of a failed turn the error of the turn. The store keeps
+/// only the status of a failed step, so without it the step says only that it failed.
+pub fn stamp_turn_error(steps: &mut [Value], turn_error: Option<&Value>) {
+    let Some(error) = error_object(turn_error) else {
+        return;
+    };
+    let Some(fields) = steps.last_mut().and_then(Value::as_object_mut) else {
+        return;
+    };
+    let failed = fields.get("status").and_then(Value::as_str) == Some("error");
+    if failed && error_object(fields.get("error")).is_none() {
+        fields.insert("error".into(), error);
+    }
+}
+
 /// Write `run` into each step of one turn, in order.
 pub fn assign(steps: &mut [Value]) {
     let mut runs = Runs::default();
