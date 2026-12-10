@@ -7,7 +7,7 @@ use vis_tui_theme::Palette;
 
 use super::{
     FindAction, Hit, Point, Target,
-    paint::{BUTTON, Painter, Row},
+    paint::{BUTTON, Painter},
 };
 
 #[derive(Clone, Debug, Default)]
@@ -21,7 +21,7 @@ pub struct Find {
 }
 
 impl Find {
-    pub(super) fn recompute<'a>(&mut self, rows: impl Iterator<Item = &'a Row>) {
+    pub(super) fn recompute<'a>(&mut self, rows: impl Iterator<Item = &'a str>) {
         self.matches.clear();
         self.total = 0;
         if self.query.trim().is_empty() {
@@ -33,13 +33,12 @@ impl Find {
         } else {
             self.query.to_lowercase()
         };
-        for (row, line) in rows.enumerate() {
-            let original = line.text();
+        for (row, original) in rows.enumerate() {
             // Lowercase mappings can expand a scalar. Convert matching byte offsets
             // back to the original string before counting terminal columns.
             let mut offsets = Vec::new();
             let haystack = if self.case_sensitive {
-                original.clone()
+                original.to_owned()
             } else {
                 let mut lower = String::with_capacity(original.len());
                 for (i, c) in original.char_indices() {

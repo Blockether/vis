@@ -43,7 +43,7 @@ use vis_tui_theme::Palette;
 use vis_tui_wire::model::Session;
 
 use crate::state::{App, SessionState};
-use document::Document;
+use document::{Document, Layout as RowLayout, RowAt};
 use model::{list, text};
 use paint::{PAPER, Painter, Row};
 use selection::take_columns;
@@ -494,9 +494,8 @@ impl TranscriptState {
         let (index, _) = self.lines.bubble_at(point.row)?;
         let bubble = self.messages.get(index)?;
         // The last row is the separator, not part of the bubble.
-        if self.lines.get(point.row + 1).is_none()
+        if point.row.saturating_add(1) >= self.lines.len()
             || self.lines.start(index + 1) == Some(point.row + 1)
-            || self.lines.get(point.row).is_none()
             || point.col >= self.cols.saturating_sub(4)
         {
             return None;
@@ -514,7 +513,7 @@ impl TranscriptState {
     }
 
     fn select_line(&mut self, point: Point) {
-        let Some(hit) = self.lines.get(point.row) else {
+        let Some(hit) = self.row_at(point.row) else {
             return;
         };
         let (left, width) = (usize::from(hit.selection.0), usize::from(hit.selection.1));
@@ -524,7 +523,7 @@ impl TranscriptState {
         }
         // Rebuild wrap groups from adjacent visible text.
         let continues = |a, b| {
-            let (Some(a), Some(b)) = (self.lines.get(a), self.lines.get(b)) else {
+            let (Some(a), Some(b)) = (self.row_at(a), self.row_at(b)) else {
                 return false;
             };
             if a.selection != hit.selection || b.selection != hit.selection {
@@ -562,9 +561,14 @@ impl TranscriptState {
         self.line_selection = Some(cols);
     }
 
-    fn selection_range(&self, row: usize, columns: usize) -> Option<std::ops::Range<usize>> {
+    fn selection_range(
+        &self,
+        row: usize,
+        line: &Row,
+        columns: usize,
+    ) -> Option<std::ops::Range<usize>> {
         let mut range = self.selection?.range(row, columns)?;
-        let (left, width) = self.lines.get(row)?.selection;
+        let (left, width) = line.selection;
         let left = usize::from(left);
         range.start = range.start.max(left);
         range.end = range.end.min(left + usize::from(width));
@@ -582,15 +586,38 @@ impl TranscriptState {
         let end = hi.row.saturating_add(1).min(self.lines.len());
         let text = self
             .lines
-            .window(start..end)
+            .window(start..end, &self.messages, self.row_layout())
             .filter_map(|(i, row)| {
-                let range = self.selection_range(i, self.cols.saturating_sub(4))?;
+                let range = self.selection_range(i, &row, self.cols.saturating_sub(4))?;
                 Some(take_columns(&row.text(), range.start, range.end))
             })
             .collect::<Vec<_>>()
             .join("\n");
         Some(clean_copied_text(&text))
     }
+    fn row_layout(&self) -> RowLayout<'_> {
+        RowLayout {
+            cols: self.cols,
+            folds: &self.folds,
+            answer_band: self.answer_band,
+            native: self.native,
+        }
+    }
+
+    fn row_at(&self, row: usize) -> Option<RowAt> {
+        self.lines.get(row, &self.messages, self.row_layout())
+    }
+
+    fn recompute_find(&mut self) {
+        let layout = RowLayout {
+            cols: self.cols,
+            folds: &self.folds,
+            answer_band: self.answer_band,
+            native: self.native,
+        };
+        self.find.recompute(self.lines.text(&self.messages, layout));
+    }
+
     fn layout(&mut self, replacement: Option<Vec<Bubble>>, preserve_anchor: bool) {
         let bottom = self.bottom();
         let shown = self.scroll.displayed(bottom);
@@ -603,13 +630,15 @@ impl TranscriptState {
         self.lines.rebuild(
             old.as_deref().unwrap_or_default(),
             &self.messages,
-            self.cols,
-            &self.folds,
-            self.answer_band,
-            self.native,
+            RowLayout {
+                cols: self.cols,
+                folds: &self.folds,
+                answer_band: self.answer_band,
+                native: self.native,
+            },
         );
         if self.find.active {
-            self.find.recompute(self.lines.rows());
+            self.recompute_find();
         }
         if let Some((id, relative)) = anchor
             && let Some(i) = self.messages.iter().position(|b| b.id == id)
@@ -820,7 +849,7 @@ impl TranscriptState {
             FindAction::Case => {
                 self.find.case_sensitive = !self.find.case_sensitive;
                 self.find.index = 0;
-                self.find.recompute(self.lines.rows());
+                self.recompute_find();
             }
             FindAction::Previous if !self.find.matches.is_empty() => {
                 self.find.index =
@@ -912,12 +941,12 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
         }
         TranscriptMsg::OpenFind => {
             state.find.active = true;
-            state.find.recompute(state.lines.rows());
+            state.recompute_find();
         }
         TranscriptMsg::FindQuery(query) => {
             state.find.query = query;
             state.find.index = 0;
-            state.find.recompute(state.lines.rows());
+            state.recompute_find();
             state.reveal_match();
         }
         TranscriptMsg::Find(action) => state.find_move(action),
@@ -1004,9 +1033,13 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
     effects
 }
 
-fn visible(state: &TranscriptState) -> impl Iterator<Item = (usize, &Row)> {
+fn visible(state: &TranscriptState) -> impl Iterator<Item = (usize, RowAt)> + '_ {
     let top = state.scroll.displayed(state.bottom());
-    state.lines.window(top..top.saturating_add(state.rows))
+    state.lines.paint_window(
+        top..top.saturating_add(state.rows),
+        &state.messages,
+        state.row_layout(),
+    )
 }
 
 /// Use the same row window and left margin as the cell painter.
@@ -1133,11 +1166,13 @@ fn render_view(
         Painter::new(area, buffer, palette).visible_row(
             x,
             y + screen,
-            row,
+            &row,
             state.clock_ms,
             screen == 0 && doc > 0,
         );
-        if let Some(range) = state.selection_range(doc, usize::from(area.width).saturating_sub(4)) {
+        if let Some(range) =
+            state.selection_range(doc, &row, usize::from(area.width).saturating_sub(4))
+        {
             for col in range {
                 if let Some(cell) = buffer.cell_mut((x as u16 + col as u16, area.y + screen as u16))
                 {

@@ -663,8 +663,8 @@ fn live_chunks_and_session_switch_use_the_typed_trace() {
     assert!(
         state
             .lines
-            .rows()
-            .any(|row| row.text().contains("Partial answer"))
+            .text(&state.messages, state.row_layout())
+            .any(|row| row.contains("Partial answer"))
     );
     update(&mut state, TranscriptMsg::OpenFind);
     update(&mut state, TranscriptMsg::FindQuery("Partial".into()));
@@ -805,13 +805,13 @@ fn progress_clock_changes_the_last_row_without_rebuilding_the_trace() {
             has_older: false,
         },
     );
-    let first = state.lines.get(0).unwrap() as *const Row;
+    let first = state.row_at(0).unwrap();
     let at = |ms| ticker.runs(ms, 170).map(|(s, _)| s).concat();
     assert!(at(now).contains("no response for 30s · connection alive · retry in 3m 29s"));
     assert!(at(now + 5100).contains("no response for 35s · connection alive · retry in 3m 24s"));
     assert_ne!(at(now).chars().next(), at(now + 5100).chars().next());
     assert!(update(&mut state, TranscriptMsg::Clock(now + 5100)).is_empty());
-    assert_eq!(first, state.lines.get(0).unwrap() as *const Row);
+    assert!(std::ptr::eq(&*first, &*state.row_at(0).unwrap()));
 }
 
 #[test]
@@ -1541,6 +1541,306 @@ fn clicking_a_file_requests_its_line_from_the_active_session_host() {
         let input = runtime.apply_transcript(sid, TranscriptMsg::Activate(target));
         assert!(
             matches!(input.requests.as_slice(), [Feature::SessionFile {sid: session, path, line: Some(42)}] if session == sid && path == expected)
+        );
+    }
+}
+
+/// Run this ignored test alone for each width; the fixture is built before RSS sampling.
+#[test]
+#[ignore = "manual transcript benchmark"]
+fn perf_long_transcript() {
+    use crate::state::{ActiveTurn, Turn, TurnStatus, iteration::Chunk};
+    use std::{hint::black_box, time::Instant};
+
+    fn rss_kib() -> u64 {
+        let output = std::process::Command::new("ps")
+            .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .parse()
+            .unwrap()
+    }
+
+    fn sample(name: &str, mut work: impl FnMut(usize)) {
+        let mut times: Vec<_> = (0..7)
+            .map(|i| {
+                let start = Instant::now();
+                work(i);
+                start.elapsed().as_secs_f64() * 1_000.0
+            })
+            .collect();
+        times.sort_by(f64::total_cmp);
+        println!(
+            "{name} ms: {:.3} [{:.3}, {:.3}]",
+            times[3], times[0], times[6]
+        );
+    }
+
+    let cols: u16 = std::env::var("VIS_TRANSCRIPT_BENCH_COLS")
+        .unwrap_or_else(|_| "80".into())
+        .parse()
+        .unwrap();
+    let mut session = session("perf");
+    for i in 1..=2000 {
+        let paragraph = format!(
+            "Turn {i}: Καλημέρα and some **bold** text with a [link](https://example.com/). {}
+
+```rs
+fn example() {{ println!(\"done\"); }}
+```",
+            "A longer paragraph wraps into more than a single row. ".repeat(i % 5 + 2)
+        );
+        session.turns.push(Turn::from_wire(
+            &json!({"turn_id":format!("turn-{i}"),"position":i,"created_at":i,
+                "request":format!("Check the result for turn {i} 😃"),
+                "content":[{"type":"prose","markdown":paragraph}]}),
+            TurnStatus::Completed,
+        ));
+    }
+    let active = session.active_turn.insert(ActiveTurn {
+        turn: Turn::from_wire(
+            &json!({"turn_id":"live","position":2001,"request":"Continue"}),
+            TurnStatus::Running,
+        ),
+        ..Default::default()
+    });
+    active
+        .trace
+        .apply(1, Chunk::Content("Live response".into()));
+    let mut state = TranscriptState::default();
+    let area = Rect::new(0, 0, cols, 30);
+    let mut buffer = Buffer::empty(area);
+    let paint = |state: &TranscriptState, buffer: &mut Buffer| {
+        render_body(
+            area,
+            buffer,
+            state,
+            Theme::by_id("blockether-dark").unwrap(),
+        );
+        black_box(body_hits(area, state));
+    };
+    let resize = |state: &mut TranscriptState, columns| {
+        update(
+            state,
+            TranscriptMsg::Resize {
+                columns,
+                rows: 30,
+                answer_band: false,
+            },
+        );
+    };
+    let before = rss_kib();
+    resize(&mut state, usize::from(cols));
+    let start = Instant::now();
+    state.sync(&session);
+    paint(&state, &mut buffer);
+    println!(
+        "{cols} cols: first paint after sync {:.3} ms; RSS {} → {} KiB",
+        start.elapsed().as_secs_f64() * 1_000.0,
+        before,
+        rss_kib()
+    );
+    sample("frame (paint + hits)", |_| paint(&state, &mut buffer));
+    sample("delta (trace + sync + paint + hits)", |i| {
+        update(&mut state, TranscriptMsg::Clock((i as u64 + 1) * 200));
+        session
+            .active_turn
+            .as_mut()
+            .unwrap()
+            .trace
+            .apply(i + 2, Chunk::Content(" one more streamed part".into()));
+        state.sync(&session);
+        paint(&state, &mut buffer);
+    });
+    sample("resize (neighbour width and back)", |_| {
+        resize(&mut state, usize::from(cols) + 1);
+        resize(&mut state, usize::from(cols));
+        paint(&state, &mut buffer);
+    });
+    sample("PageUp to top (input + settling, then one frame)", |_| {
+        state.scroll = Scroll::default();
+        while state.scroll.desired(state.bottom()) > 0 {
+            update(&mut state, TranscriptMsg::ScrollUp(30));
+        }
+        while state.scroll.animating(state.bottom()) {
+            update(&mut state, TranscriptMsg::Tick);
+        }
+        paint(&state, &mut buffer);
+    });
+}
+
+#[test]
+fn windowed_history_matches_full_layout_through_navigation_and_live_updates() {
+    fn rng(state: &mut u64) -> usize {
+        *state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (*state >> 32) as usize
+    }
+
+    fn send(states: &mut [TranscriptState; 2], message: TranscriptMsg) {
+        let [windowed, full] = states;
+        assert_eq!(update(windowed, message.clone()), update(full, message));
+        assert_eq!(windowed.scroll, full.scroll);
+        assert_eq!(windowed.line_count(), full.line_count());
+        assert_eq!(windowed.find.matches, full.find.matches);
+        assert_eq!(windowed.find.total, full.find.total);
+    }
+
+    fn screen(state: &TranscriptState, area: Rect) -> Buffer {
+        let mut buffer = Buffer::empty(area);
+        render_body(
+            area,
+            &mut buffer,
+            state,
+            Theme::by_id("blockether-dark").unwrap(),
+        );
+        buffer
+    }
+
+    fn check(states: &[TranscriptState; 2], area: Rect) {
+        let [windowed, full] = states;
+        assert_eq!(screen(windowed, area), screen(full, area));
+        assert_eq!(body_hits(area, windowed), body_hits(area, full));
+        assert_eq!(inline_images(area, windowed), inline_images(area, full));
+        assert_eq!(
+            windowed.remaining_message_count(),
+            full.remaining_message_count()
+        );
+    }
+
+    fn scroll_ticks(states: &mut [TranscriptState; 2], area: Rect) {
+        while states[0].scroll.animating(states[0].bottom()) {
+            send(states, TranscriptMsg::Tick);
+            check(states, area);
+        }
+    }
+
+    for cols in [11, 43, 80, 200] {
+        let mut seed = u64::from(cols);
+        let rows = 4 + rng(&mut seed) % 18;
+        let area = Rect::new(1, 2, cols, rows as u16);
+        let mut bubbles = Vec::new();
+        for i in 0..76 {
+            let repeat = rng(&mut seed) % 9 + 1;
+            bubbles.push(Bubble::user(format!("t-{i}:user"), format!("Turn {i} 🐈?")));
+            let mut answer = Bubble::assistant(
+                format!("t-{i}"),
+                format!(
+                    "Answer {i}: {}\n\n```rs\nlet value = {i};\n```",
+                    "café 猫 **bold** and [link](https://example.com) ".repeat(repeat)
+                ),
+            );
+            if i % 4 == 0 {
+                answer.iterations.push(
+                    json!({"thinking":"Starting.\n\nMore thinking.\n\nStill here.\n\nDone."}),
+                );
+            }
+            bubbles.push(answer);
+        }
+        let mut states = [TranscriptState::default(), TranscriptState::default()];
+        states[1].lines.keep_all_rows();
+        send(
+            &mut states,
+            TranscriptMsg::Resize {
+                columns: usize::from(cols),
+                rows,
+                answer_band: cols % 2 == 0,
+            },
+        );
+        send(
+            &mut states,
+            TranscriptMsg::Replace {
+                bubbles: bubbles.clone(),
+                has_older: false,
+            },
+        );
+        for i in 0..25 {
+            let bottom = states[0].bottom();
+            let offset = match i {
+                0 => 0,
+                1 => bottom,
+                _ => rng(&mut seed) % (bottom + 1),
+            };
+            send(&mut states, TranscriptMsg::ScrollTo(offset));
+            check(&states, area);
+        }
+
+        send(&mut states, TranscriptMsg::ScrollUp(rows));
+        scroll_ticks(&mut states, area);
+        send(&mut states, TranscriptMsg::ScrollDown(rows));
+        scroll_ticks(&mut states, area);
+        send(&mut states, TranscriptMsg::ScrollUp(wheel_step(rows)));
+        scroll_ticks(&mut states, area);
+        send(&mut states, TranscriptMsg::Latest);
+        scroll_ticks(&mut states, area);
+        assert_eq!(
+            states[0].scroll.displayed(states[0].bottom()),
+            states[0].bottom()
+        );
+
+        send(&mut states, TranscriptMsg::Top);
+        send(
+            &mut states,
+            TranscriptMsg::Activate(Target::Toggle("t-0:1:thinking".into())),
+        );
+        check(&states, area);
+        send(&mut states, TranscriptMsg::SetAll(false));
+        check(&states, area);
+
+        let end = states[0].line_count() - 3;
+        send(
+            &mut states,
+            TranscriptMsg::BeginSelection(Point { row: 3, col: 5 }),
+        );
+        send(
+            &mut states,
+            TranscriptMsg::ExtendSelection(Point { row: end, col: 12 }),
+        );
+        check(&states, area);
+        assert_eq!(states[0].copy_selection(), states[1].copy_selection());
+        send(&mut states, TranscriptMsg::EndSelection);
+
+        send(&mut states, TranscriptMsg::OpenFind);
+        send(&mut states, TranscriptMsg::FindQuery("café".into()));
+        assert!(states[0].find.total > 76);
+        check(&states, area);
+        send(&mut states, TranscriptMsg::Find(FindAction::Next));
+        check(&states, area);
+        send(&mut states, TranscriptMsg::Find(FindAction::Close));
+
+        let reading = states[0].lines.start(12).unwrap();
+        send(&mut states, TranscriptMsg::ScrollTo(reading));
+        let before = screen(&states[0], area);
+        bubbles
+            .last_mut()
+            .unwrap()
+            .text
+            .push_str(&"\n\nA streamed paragraph.".repeat(55));
+        send(
+            &mut states,
+            TranscriptMsg::Replace {
+                bubbles,
+                has_older: false,
+            },
+        );
+        check(&states, area);
+        assert_eq!(states[0].scroll.displayed(states[0].bottom()), reading);
+        assert_eq!(screen(&states[0], area), before);
+        send(
+            &mut states,
+            TranscriptMsg::Resize {
+                columns: usize::from(cols) + 1,
+                rows,
+                answer_band: true,
+            },
+        );
+        check(
+            &states,
+            Rect {
+                width: cols + 1,
+                ..area
+            },
         );
     }
 }

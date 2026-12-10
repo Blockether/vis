@@ -20,7 +20,7 @@ pub(super) fn session_bubbles(
     now_ms: u64,
 ) -> Vec<Bubble> {
     session
-        .transcript_turns()
+        .transcript_turns_for_view()
         .iter()
         .enumerate()
         .filter(|(_, turn)| turn.status != TurnStatus::Deleted)

@@ -10,6 +10,7 @@ use super::{
 };
 use serde_json::{Value, json};
 use std::{
+    borrow::{Borrow, Cow},
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{
         Arc,
@@ -390,20 +391,29 @@ impl SessionState {
     /// The parked trace is still visible after the spinner stops and before
     /// the grace read returns. It belongs to its original turn, not a resend.
     pub fn transcript_turns(&self) -> Vec<Turn> {
-        let mut turns = self.turns.clone();
+        self.transcript_turns_for_view()
+            .into_iter()
+            .map(Cow::into_owned)
+            .collect()
+    }
+
+    /// Most turns are already in display order. Only parked and active turns need
+    /// an owned display snapshot.
+    pub(crate) fn transcript_turns_for_view(&self) -> Vec<Cow<'_, Turn>> {
+        let mut turns: Vec<_> = self.turns.iter().map(Cow::Borrowed).collect();
         for pending in &self.pending {
             // Like the reference, show the parked trace and the request placeholder,
             // not a reply without its stored metadata.
             let mut turn = pending.turn.clone();
             turn.content = vec![turn.pending_notice()];
             turn.parked = true;
-            insert_in_order(&mut turns, turn);
+            insert_in_order(&mut turns, Cow::Owned(turn));
         }
         if let Some(active) = &self.active_turn {
             let mut turn = active.turn.clone();
             turn.trace = active.trace.entries();
             turn.started_ms = Some(active.local_started_ms);
-            turns.push(turn);
+            turns.push(Cow::Owned(turn));
         }
         turns
     }
@@ -3076,11 +3086,11 @@ fn merge_words(attachments: &mut [Value], words: &[Value]) {
 
 /// Put a turn before the first later turn. A stored result that lands after newer
 /// turns settled keeps its own place in the transcript.
-fn insert_in_order(turns: &mut Vec<Turn>, turn: Turn) {
-    let index = turn.position.and_then(|position| {
+fn insert_in_order<T: Borrow<Turn>>(turns: &mut Vec<T>, turn: T) {
+    let index = turn.borrow().position.and_then(|position| {
         turns
             .iter()
-            .position(|t| t.position.is_some_and(|other| other > position))
+            .position(|t| t.borrow().position.is_some_and(|other| other > position))
     });
     match index {
         Some(index) => turns.insert(index, turn),
