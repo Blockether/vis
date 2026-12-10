@@ -474,7 +474,7 @@
           "maxProperties": 2,
           "properties": {
             "core": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 32768, "x-vis-max-bytes": 32768},
-            "capabilities": {"description": "Sandbox rules as a template. {{name}} puts in a text fact; {{#name}}...{{/name}} keeps text when a flag is true, {{^name}}...{{/name}} when it is false. Tags keep line breaks. Facts: shell (the host shell verb), shell_setting (its setting label), shell_on and windows (flags).", "$ref": "common.json#/$defs/non_blank_string", "maxLength": 32768, "x-vis-max-bytes": 32768}
+            "capabilities": {"description": "Sandbox rules as a Mustache template: variables, sections and inverted sections. {{name}} puts in a text fact; {{#name}}...{{/name}} keeps text when a flag is true, {{^name}}...{{/name}} when it is false. A line with only a section tag is removed. Nothing is HTML-escaped; an unknown name stays as written. Facts: shell (the host shell verb), shell_setting (its setting label), shell_on and windows (flags).", "$ref": "common.json#/$defs/non_blank_string", "maxLength": 32768, "x-vis-max-bytes": 32768}
           },
           "required": ["core", "capabilities"]
         }
