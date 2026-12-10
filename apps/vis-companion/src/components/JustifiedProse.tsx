@@ -20,11 +20,6 @@ type InlineContent = {
   /** Atomic boxes (code, buttons) as `[start, end)` text ranges, measured as one word each. */
   atomic: [start: number, end: number][];
   /**
-   * Its lines can open wide gaps: it holds an atomic box, or a token that hyphenation
-   * cannot split. Other prose keeps its native justified lines and costs no work at all.
-   */
-  risky: boolean;
-  /**
    * The text and the markup that decides how it measures. A render that repeats it
    * keeps its lines, even though every child element is new.
    */
@@ -93,7 +88,9 @@ function inlineContent(children: ReactNode): InlineContent | null {
     text !== text.trim() ||
     text.length > 16_384 ||
     /[\u00a0\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(text) ||
-    words.length > 400
+    words.length > 400 ||
+    // Native justification already handles prose without a wide token or an atomic box.
+    (!boxed && !words.some(([word]) => word.length >= LONG_TOKEN))
   )
     return null;
   return {
@@ -101,7 +98,6 @@ function inlineContent(children: ReactNode): InlineContent | null {
     text,
     measured,
     atomic,
-    risky: boxed || words.some(([word]) => word.length >= LONG_TOKEN),
     signature: `${shape}\u0000${text}`,
   };
 }
@@ -758,7 +754,7 @@ export function JustifiedProse({
 }) {
   const ref = useRef<HTMLParagraphElement & HTMLLIElement & HTMLSpanElement>(null);
   const content = useMemo(() => (enabled ? inlineContent(children) : null), [children, enabled]);
-  const signature = content?.risky ? content.signature : null;
+  const signature = content?.signature ?? null;
   const [composition, setComposition] = useState<Composition | null>(null);
 
   // Keyed by the signature: a parent render that repeats the same prose with new
