@@ -137,8 +137,15 @@ impl Line {
     }
     pub fn links(&self) -> Vec<LinkSpan> {
         let mut spans = self.table_links.clone();
+        let Some(last) = self
+            .runs
+            .iter()
+            .rposition(|r| r.style.link && r.href.is_some())
+        else {
+            return spans;
+        };
         let mut col = 0;
-        for r in &self.runs {
+        for r in &self.runs[..=last] {
             let w = width(&r.text);
             if r.style.link
                 && let Some(url) = &r.href

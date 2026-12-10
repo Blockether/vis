@@ -114,6 +114,26 @@ impl Row {
             text.truncate(start + text[start..].trim_end().len());
             return;
         }
+        // Wide text can also be streamed as long as no run replaces cells.
+        let mut used = 0;
+        if self.runs.iter().all(|(col, run)| {
+            if *col < used {
+                return false;
+            }
+            for (g, w) in graphemes(&run.text) {
+                if w == 0 {
+                    continue;
+                }
+                text.extend(std::iter::repeat_n(' ', col.saturating_sub(used)));
+                text.push_str(g);
+                used = (*col).max(used) + w;
+            }
+            true
+        }) {
+            text.truncate(start + text[start..].trim_end().len());
+            return;
+        }
+        text.truncate(start);
         let mut cells = Vec::new();
         for (start, run) in &self.runs {
             let mut col = *start;
@@ -304,5 +324,24 @@ impl<'a> Painter<'a> {
         if let Some((col, component)) = &row.component {
             component.paint(self, x + col, y, self.palette);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn searchable_cells_preserve_wide_text_and_overlays() {
+        let mut row = Row::new();
+        row.push(2, "界a", PAPER);
+        row.push(7, "é👪 ", PAPER);
+        assert_eq!(row.text(), "  界a  é👪");
+
+        row.push(3, "b", PAPER);
+        assert_eq!(row.text(), "  界ba  é👪");
+        let mut rows = String::from("prefix");
+        row.append_text(&mut rows);
+        assert_eq!(rows, "prefix  界ba  é👪");
     }
 }

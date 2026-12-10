@@ -227,8 +227,12 @@ pub fn truncate_columns(text: &str, columns: usize) -> Cow<'_, str> {
     if columns == 0 {
         return Cow::Borrowed("");
     }
+    // A grapheme occupies at most as many columns as its UTF-8 bytes.
+    if text.len() <= columns {
+        return Cow::Borrowed(text);
+    }
     if text.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
-        return Cow::Borrowed(&text[..columns.min(text.len())]);
+        return Cow::Borrowed(&text[..columns]);
     }
     let (end, used) = fit(cells(text), columns, text.len());
     if end == text.len() {

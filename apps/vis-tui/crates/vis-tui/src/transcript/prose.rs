@@ -219,8 +219,11 @@ fn plain_rows(text: &str, cols: usize, inset: usize, kind: LayoutKind, room: usi
                 cols.saturating_sub(x)
             };
             for (start, run) in paint.runs {
-                let txt = vis_tui_text::truncate_columns(&run.text, limit.saturating_sub(start));
-                row.push(x + start, txt, style_map(run.style));
+                let text = match truncate_columns(&run.text, limit.saturating_sub(start)) {
+                    Borrowed(s) if s.len() == run.text.len() => run.text,
+                    clipped => clipped.into_owned(),
+                };
+                row.push(x + start, text, style_map(run.style));
             }
             for span in links {
                 row.hit(
