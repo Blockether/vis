@@ -1,5 +1,6 @@
 // Run from apps/vis-companion after npm ci, playwright install chromium and npm run build:web.
 // Compare builds on the same host, without other benchmarks or builds running.
+// Pass --scroll-probe --runs 1 to check compositor frames instead of timing a stream.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
@@ -10,6 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { chromium } from 'playwright';
+import { probeFastScroll } from './bench-scroll.mjs';
 
 // BENCH_OBSERVERS=1 counts registrations by target, outside comparison runs.
 
@@ -300,7 +302,7 @@ function workMetrics(before, after) {
   };
 }
 
-async function measure(browser, gateway, origin, files, { startupOnly, historyIdleMs }) {
+async function measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, scrollProbe }) {
   const context = await browser.newContext({ viewport: VIEWPORT, serviceWorkers: 'block' });
   const errors = [];
   try {
@@ -394,7 +396,7 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
     await page.goto(origin, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.bench?.sessionsVisible && performance.getEntriesByName('first-contentful-paint').length);
     if (process.env.BENCH_DEBUG) console.error('Sessions visible');
-    await sleep(IDLE_MS);
+    if (!scrollProbe) await sleep(IDLE_MS);
     const startup = await page.evaluate(() => ({
       first_contentful_paint_ms: performance.getEntriesByName('first-contentful-paint')[0].startTime,
       sessions_visible_ms: window.bench.sessionsVisible,
@@ -441,6 +443,12 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
     assert.equal(history_rows, TURNS, 'The full history must be rendered before replay');
     // Let history layout and paint settle outside the timed interval.
     await sleep(1_000);
+    if (scrollProbe) {
+      const scroll_frames = await probeFastScroll(page, cdp, transcript, VIEWPORT);
+      assert.deepEqual(errors, [], 'Uncaught browser errors');
+      assert.deepEqual([...gateway.unknown], [], 'Unmocked gateway routes');
+      return { history_rows, scroll_frames, ...ready };
+    }
     const history_heap = await heap(cdp, page);
 
     let historyIdle = {};
@@ -570,6 +578,7 @@ function summarize(samples) {
 async function main() {
   const { values } = parseArgs({ options: {
     dir: { type: 'string', default: 'dist-web' }, runs: { type: 'string', default: '5' },
+    'scroll-probe': { type: 'boolean', default: false },
     'startup-only': { type: 'boolean', default: false },
     'history-idle-ms': { type: 'string', default: '0' },
     out: { type: 'string', default: 'bench.json' }, profile: { type: 'string', default: '' }, trace: { type: 'string', default: '' },
@@ -579,8 +588,10 @@ async function main() {
   const runs = Number(values.runs);
   assert(Number.isSafeInteger(runs) && runs >= 1, '--runs must be a positive integer');
   const startupOnly = values['startup-only'];
+  const scrollProbe = values['scroll-probe'];
   const historyIdleMs = Number(values['history-idle-ms']);
   assert(Number.isSafeInteger(historyIdleMs) && historyIdleMs >= 0, '--history-idle-ms must be a nonnegative integer');
+  assert(!(scrollProbe && (startupOnly || PROFILE || TRACE || historyIdleMs)), '--scroll-probe only measures scroll');
   assert(!startupOnly || !(historyIdleMs || PROFILE || TRACE), '--startup-only does not run the history or stream');
   const [files, schema, attach, gatewayAnswers] = await Promise.all([
     readBuild(resolve(values.dir)), contractJson('schema/gateway.json'),
@@ -598,13 +609,13 @@ async function main() {
       const samples = [];
       for (let run = 1; run <= runs; run++) {
         console.error(`Companion benchmark: run ${run}/${runs}`);
-        samples.push(await measure(browser, gateway, origin, files, { startupOnly, historyIdleMs }));
+        samples.push(await measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, scrollProbe }));
       }
       const bundle = scriptSizes(files, files.keys());
       const result = {
         environment: { platform: platform(), release: release(), arch: arch(), cpu: cpus()[0]?.model,
           node: process.version, chromium: browser.version(), viewport: VIEWPORT },
-        workload: { dir: values.dir, runs, startup_only: startupOnly, idle_ms: IDLE_MS,
+        workload: { dir: values.dir, runs, startup_only: startupOnly, scroll_probe: scrollProbe, idle_ms: scrollProbe ? 0 : IDLE_MS,
           history_idle_ms: historyIdleMs, history_rows: TURNS, deltas: DELTAS, delta_ms: DELTA_MS },
         // External JS only: the standalone HTML export embeds its own code.
         total_js: summarize([bundle]), metrics: summarize(samples), samples,
