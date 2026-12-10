@@ -2,64 +2,6 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://vis.blockether.com/schema/view.json",
   "title": "View contract",
-  "x-vis-builder-assembly": {
-    "description": "The template key selects a named assembly form. Other rows use normal field assembly. Python assembly is a list of steps. A step has a result name, an operation and its operands. Use an empty name to ignore an intermediate result. The last step returns its result. A reference starts with $. Use string or list to convert a value and fixed to read a fixed row value. Use map with a list of pairs to build a map in that order. A pair with the key ** starts the map with existing fields.",
-    "operations": {
-      "probe_media": "Find a media type from the first bytes of a source.",
-      "source_fields": "Build the wire fields for bytes, a path or a URL.",
-      "check_text": "Check nonblank text at the field bound.",
-      "add_comparison": "Add a second source of the same kind to a field.",
-      "live_node": "Fill the id and type of a live node.",
-      "checked_value": "Check a value against its shape and mark it as checked.",
-      "expand_edges": "Convert one or more sources into distinct arrows.",
-      "canvas_item": "Build the item declaration. The gateway checks it when it reads the view.",
-      "request_fields": "Copy options and set fixed or named fields.",
-      "prepend_nodes": "Put nodes before the body and store their IDs.",
-      "put_text": "Add fields as text when they are present.",
-      "put_shortcuts": "Check and add shortcut declarations.",
-      "put_enum": "Check and add an enumeration value.",
-      "put_mapping": "Check and add a closed map.",
-      "put_dependent_fields": "Check a flag or required key that depends on an enumeration value."
-    }
-  },
-  "x-vis-source-plans": {
-    "description": "The ordered builder steps for sources and arrows. Each step sets a name or returns the last value. A string that starts with $ reads a name. An array calls an operation. Only the selected branch of if is read. A plan runs a new set of steps with the current names. An object sets fields and omits null fields.",
-    "picture": [
-      ["data", ["read"]],
-      ["found", ["first", ["matches", "$data", null]]],
-      ["", ["if", ["valid_type", "$requested"], null, ["fault", "type"]]],
-      ["", ["if", "$found", null, ["fault", "unknown_magic"]]],
-      ["", ["if", ["compatible", "$requested", "$found"], null, ["fault", "picture_type", {"found": "$found", "media_type": "$requested"}]]],
-      ["", ["picture", {"media_type": "$found", "data": ["base64", "$data"]}]]
-    ],
-    "media": [
-      ["", ["if", ["valid_type", "$requested"], null, ["fault", "type"]]],
-      ["kind", ["if", ["present", "$kind"], "$kind", ["kind", "$requested"]]],
-      ["url", ["url"]],
-      ["", ["if", "$url",
-        ["if", ["present", "$kind"], {"kind": "$kind", "url": "$url", "media_type": "$requested"}, ["fault", "url_kind"]],
-        ["plan",
-          ["data", ["read"]],
-          ["found", ["if", ["present", "$requested"],
-            ["if", ["magic", "$data", "$requested"], "$requested", ["fault", "media_magic", {"media_type": "$requested"}]],
-            ["plan",
-              ["matches", ["matches", "$data", "$kind"]],
-              ["", ["if", ["present", ["first", "$matches"]], null, ["fault", "unknown_magic"]]],
-              ["", ["if", ["many", "$matches"], ["fault", "ambiguous", {"matches": ["join", " or ", "$matches"]}], ["first", "$matches"]]]]]],
-          ["found_kind", ["kind", "$found"]],
-          ["", ["if", ["compatible", "$kind", "$found_kind"], null, ["fault", "kind", {"media_type": "$found", "kind": "$kind"}]]],
-          ["", {"kind": "$found_kind", "media_type": "$found", "data": ["base64", "$data"]}]]]]
-    ],
-    "arrows": [
-      ["", ["if", ["present", "$sources"],
-        ["if", ["present", "$explicit"], ["fault", "exclusive", {"argument": "$argument", "field": "$field"}],
-          ["plan",
-            ["list", ["if", ["type", "$sources", "string", "object"], ["one", "$sources"], ["collection", "$sources", "$argument"]]],
-            ["edges", ["items", "$list", "$key", "$argument"]],
-            ["", ["last_by_text_key", "$edges", "$key"]]]],
-        "$explicit"]]
-    ]
-  },
   "x-vis-media-errors": {
     "type": "media_type must be one of {types}",
     "media_magic": "the bytes are not {media_type} data",
@@ -776,37 +718,6 @@
       "x-vis-chars-kept": 262144
     },
     "option": {
-      "x-vis-builder": [
-        {
-          "name": "vis.ui.select.option",
-          "shape": "option",
-          "fields": [{"field": "label", "coerce": "as-given", "optional": true}],
-          "options": false,
-          "primary": "value",
-          "primary_coerce": "as-given",
-          "python_call": {
-            "positional": [["value", "text"], ["label", "field?", null]],
-            "form": "option"
-          },
-          "doc": "Return one option of a select: the `value` of the answer and the `label` that shows.\n\nWithout a label, the value shows."
-        },
-        {
-          "name": "vis.ui.toggle.option",
-          "shape": "option",
-          "fields": [{"field": "label", "coerce": "as-given", "optional": true}],
-          "options": true,
-          "primary": "value",
-          "primary_coerce": "as-given",
-          "defaults": {"label": "$primary"},
-          "python_call": {
-            "positional": [["value", "text"], ["label", "field?", null]],
-            "keyword": [["icon", "field?", null]],
-            "form": "option"
-          },
-          "checks": ["command-icon"],
-          "doc": "An option with a value and label. An icon replaces the visible label."
-        }
-      ],
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -952,19 +863,6 @@
       ]
     },
     "table_column": {
-      "x-vis-builder": [
-        {
-          "name": "vis.ui.table.column",
-          "shape": "table_column",
-          "fields": [{"field": "label", "coerce": "as-given"}],
-          "options": true,
-          "python_call": {
-            "positional": [["column_id", "any", {"field": "id"}], ["label", "field?", null]],
-            "options": [["spec", "json-input"]]
-          },
-          "doc": "Return a table column. Give a nonblank `label` to use it in a table. Alignment is optional."
-        }
-      ],
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -984,19 +882,6 @@
       ]
     },
     "table_group": {
-      "x-vis-builder": [
-        {
-          "name": "vis.ui.table.group",
-          "shape": "table_group",
-          "fields": [{"field": "label", "coerce": "as-given"}],
-          "options": true,
-          "python_call": {
-            "positional": [["group_id", "any", {"field": "id"}], ["label", "field?", null]],
-            "options": [["spec", "json-input"]]
-          },
-          "doc": "Return a table group. Set the `parent` of a row to the group id to put the row in it.\n\n`label` shows instead of the id, and `tone`, `order` and `is_open` are optional.\nRows stay in the group when its label changes, because they use the group id."
-        }
-      ],
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -1022,19 +907,6 @@
       ]
     },
     "row": {
-      "x-vis-builder": [
-        {
-          "name": "vis.ui.table.row",
-          "shape": "row",
-          "fields": [{"field": "cells", "coerce": "cells"}],
-          "options": true,
-          "python_call": {
-            "positional": [["row_id", "any", {"field": "id"}], ["cells", "iterable:any"]],
-            "options": [["spec", "json-input"]]
-          },
-          "doc": "Return one row of a table: the id that later updates use, and its cells."
-        }
-      ],
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -1372,19 +1244,6 @@
       ]
     },
     "diff_preview": {
-      "x-vis-builder": [
-        {
-          "name": "vis.ui.diff.preview",
-          "shape": "diff_preview",
-          "fields": [{"field": "node", "coerce": "as-given"}],
-          "options": false,
-          "primary": "path",
-          "python_call": {
-            "positional": [["path", "any"], ["node", "json-map"]]
-          },
-          "doc": "Build a picture, sound, or video preview for the changed file at `path`. Build `node` with `vis.ui.image` or `vis.ui.media`. Use `before` to include the old version."
-        }
-      ],
       "description": "The picture, sound or video of one changed file of a diff. With `before`, the node also holds the old version. The path is the path of the file in the patch.",
       "type": "object",
       "additionalProperties": false,
@@ -1604,22 +1463,6 @@
       ]
     },
     "shortcut": {
-      "x-vis-builder": [
-        {
-          "name": "vis.ui.app.shortcut",
-          "shape": "shortcut",
-          "fields": [{"field": "action", "coerce": "shortcut-target", "arg": "target"}],
-          "options": true,
-          "primary": "key",
-          "python_call": {
-            "positional": [["key", "any"], ["action", "any", null]],
-            "keyword": [["node_id", "any", null], ["label", "any", null]],
-            "form": "shortcut"
-          },
-          "checks": ["shortcut"],
-          "doc": "One app shortcut: `key` sends `action` to the owner, or presses `node_id`.\n\n`key` is one printable ASCII character from `!` to `~` (case-sensitive) or\none named key, such as `Enter` or `ArrowUp`. Give exactly one of `action`\n(the id of a `shortcut` event) and `node_id` (a button or selectable card).\n`label` is the short legend text."
-        }
-      ],
       "description": "One app shortcut. It sends the `action` id to the owner code, or presses the button or selectable card `node_id` like a click.",
       "type": "object",
       "additionalProperties": false,
@@ -1691,19 +1534,6 @@
     "component": {
       "oneOf": [
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.status",
-              "type": "status",
-              "fields": [{"field": "text", "coerce": "as-given"}],
-              "options": true,
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}], ["text", "field?", null]],
-                "options": [["spec", "json-input"]]
-              },
-              "doc": "Return a status node: one line that tells what happens now.\n\nOptions: `text`, `tone`, `detail` and `label`."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -1747,19 +1577,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.progress",
-              "type": "progress",
-              "fields": [],
-              "options": true,
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}]],
-                "options": [["spec", "json-input"]]
-              },
-              "doc": "Build a progress bar. Give `value` from 0 to 1, or `done` and `total`.\n\nWithout them, the bar is indeterminate."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -1811,19 +1628,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.steps",
-              "type": "steps",
-              "fields": [{"field": "steps", "coerce": "vector"}],
-              "options": true,
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}], ["steps", "sequence:json-map?", null, {"coerce": "as-given"}]],
-                "options": [["spec", "json-input"]]
-              },
-              "doc": "Return a node that shows steps and their status. Give each step an `id` and a `label`.\n\nThe default tone is \"idle\"."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -1865,19 +1669,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.timeline",
-              "type": "timeline",
-              "fields": [{"field": "lanes", "coerce": "vector", "item_defaults": "lane"}],
-              "options": true,
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}], ["lanes", "sequence:json-map?", null, {"coerce": "vector"}]],
-                "options": [["spec", "json-input"]]
-              },
-              "doc": "Show parallel work as bars on one time scale, like a Gantt chart. Each lane has an `id`, `label`, `tone`, and `start`. `detail` and `end` are optional. Times are integer epoch milliseconds. A lane without `end` still runs, and surfaces draw it up to the current time. Lane IDs are unique. A lane must not end before it starts."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -1919,19 +1710,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.badge",
-              "type": "badge",
-              "fields": [{"field": "badges", "coerce": "vector"}],
-              "options": true,
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}], ["badges", "sequence:json-map?", null, {"coerce": "as-given"}]],
-                "options": [["spec", "json-input"]]
-              },
-              "doc": "Build a row of short labels. Each badge has an `id` and `label`, and can have a `tone`. Use badges to show the state or kind of an item, such as `Stable`, `Beta`, or `3 open`."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -1973,21 +1751,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.listing",
-              "type": "list",
-              "fields": [{"field": "items", "coerce": "vector"}],
-              "options": true,
-              "defaults": {"is_ordered": false},
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}], ["items", "sequence:json-map?", null, {"coerce": "as-given"}]],
-                "keyword": [["is_ordered", "field", false, {"coerce": "boolean"}]],
-                "options": [["spec", "json-input"]]
-              },
-              "doc": "Build a list. Each item has an `id` and `text`, and can have a `detail` and `tone`. If `is_ordered` is true, the list shows item numbers. The wire type is `list`."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -2034,20 +1797,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.chart",
-              "type": "chart",
-              "fields": [{"field": "series", "coerce": "vector"}],
-              "options": true,
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}], ["series", "sequence:json-map?", null, {"coerce": "as-given"}]],
-                "keyword": [["kind", "field?", null], ["categories", "iterable:text?", null, {"coerce": "vector"}]],
-                "options": [["spec", "json-input"]]
-              },
-              "doc": "Show numbers as bars or lines. `kind` is `bar` (the default) or `line`. Each series has an `id`, a `label`, and `values`, with an optional `tone`. `values` contains the numbers to show. `categories` names the values of every series in order, such as the days of a week. A terminal shows the same numbers with block characters."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -2103,19 +1852,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.output",
-              "type": "log",
-              "fields": [],
-              "options": true,
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}]],
-                "options": [["spec", "json-input"]]
-              },
-              "doc": "Build durable output that can open and close independently. It starts closed by default. Set `default_expanded` to true to open the active log at first. Updates keep the local choice. A completed receipt starts closed. Hiding the log does not clear its lines. `window_lines` limits only the active window, not the durable record.\n\nSet `tone` (for example `warn`) to style complete lines. Lines with no tone stay plain. Initial `line_tones` match `lines` one for one. Redact text before you write it. Vis shows ANSI controls as text and does not execute them."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -2187,20 +1923,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.table",
-              "type": "table",
-              "fields": [{"field": "columns", "coerce": "vector"}],
-              "options": true,
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}], ["columns", "sequence:json-dict?", null, {"coerce": "as-given"}]],
-                "options": [["spec", "json-input"]]
-              },
-              "checks": ["table-columns"],
-              "doc": "Build a table. Rows have IDs and cells follow the column order. `order` is `insertion` (the default), `newest-first`, or an object such as `{\"by\": \"column_id\", \"dir\": \"desc\"}`. Set `is_selectable` to true to let a person select rows. `selected_ids` is shared state. `groups` declares the groups for rows. See `vis.ui.table.group`."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -2310,19 +2032,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.link",
-              "type": "link",
-              "fields": [{"field": "links", "coerce": "vector"}],
-              "options": true,
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}], ["links", "sequence:json-map?", null, {"coerce": "as-given"}]],
-                "options": [["spec", "json-input"]]
-              },
-              "doc": "Return a link node. Each link has an `id`, a `label` and a `target`.\n\nUse `target_kind` to mark a path or an attachment."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -2364,19 +2073,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.card",
-              "type": "card",
-              "fields": [{"field": "title", "coerce": "string"}],
-              "options": true,
-              "python_call": {
-                "positional": [["node_id", "text", {"field": "id"}], ["title", "text"]],
-                "options": [["spec", "json-input"]]
-              },
-              "doc": "Build a titled card with optional `text`, `tone`, and one `meta` line. If `is_selectable` is true, the person can activate the card like a button. The live node tracks the number of activations in `clicks`. `reveals` names an app key of the same owner. Activation also shows that app."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -2432,22 +2128,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.flex",
-              "type": "flex",
-              "fields": [{"field": "children", "coerce": "vector", "python": "spread"}],
-              "options": true,
-              "defaults": {"direction": "column"},
-              "python_call": {
-                "rest": [["children", "child"]],
-                "keyword": [["id", "field?", null], ["direction", "literal", "column"], ["is_wrapping", "field?", null], ["gap", "integer?", null], ["align", "field?", null], ["justify", "field?", null], ["is_growing", "field?", null]],
-                "form": "container"
-              },
-              "checks": ["flex-direction"],
-              "doc": "Lay out children in a row or a column. A leading string names this layout.\n\n`align` sets the cross axis. In a row, `justify` sets the main axis, and `is_wrapping` starts a new line when the children do not fit. If `is_growing` is true on a child, that child takes free space along the main axis."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "description": "Lays its children out on one line, like a CSS flex box. A surface rounds `gap` to whole cells in a terminal.",
@@ -2504,20 +2184,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.grid",
-              "type": "grid",
-              "fields": [{"field": "children", "coerce": "vector", "python": "spread"}],
-              "options": true,
-              "python_call": {
-                "rest": [["children", "child"]],
-                "keyword": [["id", "field?", null], ["columns", "field?", null], ["min_width", "integer?", null], ["gap", "integer?", null], ["is_growing", "field?", null]],
-                "form": "container"
-              },
-              "doc": "Lay out children in equal columns. A leading string names this layout.\n\n`columns` caps the number of columns, and `min_width` sets the smallest\nwidth of each column. A narrow surface shows fewer columns."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "description": "Lays its children out in equal columns that continue in aligned rows. A surface shows as many columns of at least `min_width`, with `gap` between them, as fit, and at most `columns`. The narrowest surface shows one column.",
@@ -2568,24 +2234,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.section",
-              "type": "section",
-              "fields": [
-                {"field": "label", "coerce": "string", "arg": "title", "python": "keyword"},
-                {"field": "children", "coerce": "vector", "python": "spread", "rest": true}
-              ],
-              "options": false,
-              "python_call": {
-                "rest": [["children", "child"]],
-                "keyword": [["id", "field?", null], ["label", "field?", null], ["description", "field?", null], ["icon", "field?", null], ["is_growing", "field?", null]],
-                "form": "container"
-              },
-              "checks": ["command-icon"],
-              "doc": "Frame children with an optional label, description and icon.\n\nA leading string names this section."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "description": "A framed part of the view, like a card. Its head shows the label, the icon and the description.",
@@ -2632,26 +2280,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.collapsible",
-              "type": "collapsible",
-              "fields": [
-                {"field": "label", "coerce": "string", "arg": "label"},
-                {"field": "children", "coerce": "vector", "python": "spread"}
-              ],
-              "options": true,
-              "defaults": {"default_expanded": false},
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}], ["label", "any"]],
-                "rest": [["children", "map"]],
-                "keyword": [["default_expanded", "field", false], ["description", "field?", null], ["icon", "field?", null], ["is_growing", "field?", null]],
-                "form": "container"
-              },
-              "checks": ["command-icon"],
-              "doc": "A part of the view that a person opens and closes with its label.\n\nLocal choices stay through updates. Receipts start closed."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "description": "A part of the view that a person opens and closes with its label. Local choices stay through updates.",
@@ -2703,25 +2331,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.dialog",
-              "type": "dialog",
-              "fields": [
-                {"field": "label", "coerce": "string", "arg": "title"},
-                {"field": "children", "coerce": "vector", "python": "spread"}
-              ],
-              "options": true,
-              "defaults": {"is_open": false},
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}], ["title", "any", {"field": "label"}]],
-                "rest": [["children", "map"]],
-                "keyword": [["is_open", "field", false], ["description", "field?", null], ["is_growing", "field?", null]],
-                "form": "container"
-              },
-              "doc": "Build a dialog with a `title`. While the dialog is open, it shows its children over the view. Change `is_open` to open or close it. When a person closes it, the host sets `is_open` to false and sends an `activate` event for the node ID. A submit button collects the inputs of the dialog."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "description": "A window over the view, with its label as the title. It shows only while `is_open` is true. A person closes it with `activate` on the dialog: the host sets `is_open` to false and then sends the owner the `activate` event.",
@@ -2780,25 +2389,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.menu",
-              "type": "menu",
-              "fields": [
-                {"field": "label", "coerce": "string", "arg": "label"},
-                {"field": "children", "coerce": "vector", "python": "spread"}
-              ],
-              "options": true,
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}], ["label", "any"]],
-                "rest": [["items", "map", {"field": "children"}]],
-                "keyword": [["icon", "field?", null], ["is_growing", "field?", null]],
-                "form": "container"
-              },
-              "checks": ["command-icon"],
-              "doc": "Open a list of buttons, submenus and dividers.\n\nA button sends its own `activate` event. `is_selected` marks a current\nchoice. With an icon, the label is only the accessible name."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "description": "A button that opens a list of commands. Each button child is one command and sends its own `activate` event. A button with `is_selected` is the current choice, a menu child opens a submenu and a divider separates commands. The label names the current choice or the menu; with an icon, the surface shows the icon and the label stays the accessible name.",
@@ -2859,23 +2449,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.toggle",
-              "type": "toggle",
-              "fields": [{"field": "options", "coerce": "toggle-options", "arg": "choices"}],
-              "options": true,
-              "defaults": {"is_multiple": false},
-              "python_call": {
-                "positional": [["name", "text"], ["options", "iterable:choice"]],
-                "keyword": [["is_multiple", "field", false]],
-                "options": [["spec", "any"]]
-              },
-              "checks": ["option-icons"],
-              "doc": "Choose one option, or a list of options when `is_multiple` is true.",
-              "copy_id": ["name"]
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -2963,21 +2536,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.paragraph",
-              "type": "paragraph",
-              "fields": [{"field": "text", "coerce": "string"}],
-              "options": true,
-              "python_call": {
-                "positional": [["text", "text", {"field": "id"}], ["live_text", "field?", null, {"field": "text"}]],
-                "keyword": [["is_growing", "field?", null]],
-                "options": [["spec", "json-input"]],
-                "form": "form-or-live"
-              },
-              "doc": "Build Markdown prose for a form or a live view. A live paragraph has an `id` and `text` and supports inline Markdown."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -3013,22 +2571,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.heading",
-              "type": "heading",
-              "fields": [{"field": "text", "coerce": "string"}],
-              "options": true,
-              "defaults": {"level": 2},
-              "python_call": {
-                "positional": [["text", "text", {"field": "id"}], ["live_text", "field?", null, {"field": "text"}]],
-                "keyword": [["is_growing", "field?", null]],
-                "options": [["spec", "json-input"]],
-                "form": "form-or-live"
-              },
-              "doc": "Build a heading for a form or a live view. A live heading has an `id` and `text`. The heading `level` ranges from 1 to 6."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -3071,20 +2613,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.code",
-              "type": "code",
-              "fields": [{"field": "text", "coerce": "string"}],
-              "options": true,
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}], ["text", "any"]],
-                "keyword": [["language", "field?", null], ["start_line", "field?", null], ["marks", "sequence:integer?", null, {"coerce": "vector"}]],
-                "options": [["spec", "json-input"]]
-              },
-              "doc": "Literal code. Whitespace is kept, and content is never executed.\n\n`start_line` numbers each line from that line number. `marks` holds the line\nnumbers to mark, such as the line where a check failed."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -3129,19 +2657,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.tally",
-              "type": "tally",
-              "fields": [{"field": "segments", "coerce": "vector"}],
-              "options": true,
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}], ["segments", "sequence:json-map?", null, {"coerce": "as-given"}]],
-                "options": [["spec", "json-input"]]
-              },
-              "doc": "Return counts as one bar of coloured shares, with each count under it.\n\nGive each segment a `label`, a `count` and a `tone`, for example\n`{\"label\": \"passed\", \"count\": 41, \"tone\": \"ok\"}`. Options: `total`, the count of\nall items, while the work runs, and `label`."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "description": "Counts as one bar of coloured shares with a labelled count under it, such as passed, failed and skipped tests.",
@@ -3159,19 +2674,6 @@
           "required": ["id", "type", "segments"]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.compare",
-              "type": "compare",
-              "fields": [{"field": "rows", "coerce": "vector"}],
-              "options": true,
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}], ["rows", "sequence:json-map?", null, {"coerce": "as-given"}]],
-                "options": [["spec", "json-input"]]
-              },
-              "doc": "Return labelled values one under the other, such as expected and actual values.\n\nGive each row a `label` and a `text`, and optionally a `tone` and a `language`."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "description": "Labelled values one under the other, each on its tone, such as the expected and the actual value of a failed check.",
@@ -3188,21 +2690,6 @@
           "required": ["id", "type", "rows"]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.spinner",
-              "type": "spinner",
-              "fields": [],
-              "options": true,
-              "defaults": {"text": "Working", "variant": "braille", "is_active": true},
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}], ["text", "any", "Working", {"coerce": "string"}]],
-                "keyword": [["variant", "text", "braille"], ["is_active", "field", true]],
-                "options": [["spec", "json-input"]]
-              },
-              "doc": "A braille, dots, line or pulse indicator. Receipts never animate."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -3249,22 +2736,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.button",
-              "type": "button",
-              "fields": [{"field": "label", "coerce": "string"}],
-              "options": true,
-              "defaults": {"is_disabled": false},
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}], ["label", "any"]],
-                "keyword": [["is_disabled", "field", false], ["variant", "field?", null]],
-                "options": [["spec", "json-input"]]
-              },
-              "checks": ["command-icon", "button-variant"],
-              "doc": "Build a button for an operator action. Accepted presses increment `clicks` in the view state.\n\n`variant` is `primary`, `secondary` (the default), or `destructive`. Give one primary action per form. No callback or code crosses the wire. Disabled buttons and completed receipts cannot be activated. `reveals` names an app key of the same owner. A press also shows that app."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -3341,19 +2812,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.divider",
-              "type": "divider",
-              "fields": [],
-              "options": true,
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}]],
-                "keyword": [["is_growing", "field?", null]]
-              },
-              "doc": "A horizontal rule. In a menu, it separates commands."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -3382,20 +2840,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.diff",
-              "type": "diff",
-              "fields": [{"field": "patch", "coerce": "string"}],
-              "options": true,
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}], ["patch", "any"]],
-                "keyword": [["old_revision", "field?", null], ["new_revision", "field?", null], ["children", "iterable:map?", null, {"coerce": "vector"}], ["previews", "iterable:json-map?", null, {"coerce": "vector"}]],
-                "options": [["spec", "json-input"]]
-              },
-              "doc": "A unified diff that people review line by line in an app.\n\nPeople comment on a line and send their comments. The owner answers in the same\nthread. `old_revision` and `new_revision` name the compared versions.\n`children` is the toolbar of the diff. Give it buttons for actions, menus\nfor commands and toggles for choices.\n`previews` holds a `vis.ui.diff.preview` for each changed picture, sound or\nvideo. A surface shows each one under the header of its file."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -3476,35 +2920,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.image",
-              "type": "image",
-              "fields": [
-                {"field": "source", "coerce": "as-given"},
-                {"field": "alt", "coerce": "as-given", "python": "keyword"}
-              ],
-              "options": true,
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}], ["data_or_path", "media-input"]],
-                "keyword": [
-                  ["alt", "text"],
-                  ["label", "text?", null],
-                  ["before", "media-or-map?", null],
-                  ["media_type", "text?", null],
-                  ["is_growing", "boolean?", null]
-                ],
-                "assembly": [
-                  ["", "check_text", "image", "alt", "$alt"],
-                  ["fields", "source_fields", "picture", "$data_or_path", null, "$media_type"],
-                  ["", "add_comparison", "$fields", "picture", "before", "$before"],
-                  ["", "live_node", "image", "$node_id", {"map": [["**", "$fields"], ["alt", "$alt"], ["label", "$label"], ["is_growing", "$is_growing"]]}]
-                ]
-              },
-              "template": "image-source",
-              "doc": "Build a picture in an app from bytes or a file path. `alt` says what it shows for a person who cannot see it. Set `before` to bytes, a file path, or a declaration from `vis.ui.picture` to compare the old picture with the new one. The media type comes from the magic bytes. The width and height come from the header. Vis refuses pictures larger than the contract permits."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "description": "A picture. With `before`, the surface compares the old picture with the new one.",
@@ -3565,36 +2980,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.media",
-              "type": "media",
-              "fields": [
-                {"field": "source", "coerce": "as-given"},
-                {"field": "alt", "coerce": "as-given", "python": "keyword"}
-              ],
-              "options": true,
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}], ["source", "media-input"]],
-                "keyword": [
-                  ["alt", "text"],
-                  ["kind", "text?", null],
-                  ["label", "text?", null],
-                  ["before", "media-input?", null],
-                  ["media_type", "text?", null],
-                  ["is_growing", "boolean?", null]
-                ],
-                "assembly": [
-                  ["", "check_text", "media", "alt", "$alt"],
-                  ["fields", "source_fields", "media", "$source", "$kind", "$media_type"],
-                  ["", "add_comparison", "$fields", "media", "before", "$before", "kind"],
-                  ["", "live_node", "media", "$node_id", {"map": [["**", "$fields"], ["alt", "$alt"], ["label", "$label"], ["is_growing", "$is_growing"]]}]
-                ]
-              },
-              "template": "media-source",
-              "doc": "A sound or a video in an app, from bytes, a file path or a web address.\n\n`alt` says what it holds, for a person who cannot play it. The media type of\nbytes comes from their magic bytes. `kind` is \"audio\" or \"video\"; bytes that\nmore than one kind can hold, such as MP4, and a web address need it. With\n`before` (bytes, a path or a web address), the surface also plays the old\nversion. Media larger than the contract allows is refused."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "description": "A sound or a video that the person plays: base64 `data` with its `media_type`, or a web `url`. With `before`, the surface also plays the old version. A surface plays nothing until the person starts it. The media type starts with the kind.",
@@ -3678,29 +3063,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.scene",
-              "type": "scene",
-              "fields": [{"field": "width", "coerce": "as-given"}, {"field": "height", "coerce": "as-given"}],
-              "options": true,
-              "option_coercions": {"objects": "vector-or-empty", "meshes": "vector-or-empty"},
-              "defaults": {"objects": [], "meshes": []},
-              "python_call": {
-                "positional": [
-                  ["node_id", "any", {"field": "id"}],
-                  ["width", "number"],
-                  ["height", "number"]
-                ],
-                "keyword": [
-                  ["objects", "iterable:json-map?", null],
-                  ["meshes", "iterable:json-map?", null]
-                ],
-                "options": [["spec", "json-input"]]
-              },
-              "doc": "A 3D world in an app. Send shapes, places and colours, never code.\n\nAxes: x right, y up, z toward the viewer. The camera fits the rectangle from\nthe origin to the `width` and `height` at Z = 0. `fov` is the vertical field of view in\ndegrees; 0 draws orthographic. Surfaces ease objects between ticks of\n`tick_ms`. With `is_wrapping`, an object that crosses an edge eases across\nit. Build items with `vis.ui.scene.object` and `vis.ui.scene.mesh`. Options:\n`background`, `fov`, `is_wrapping`, `tick_ms`, `label`."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "description": "A 3D picture that the owner describes and every surface draws. x points right, y up and z to the viewer; the camera fits the rectangle from (0, 0) to (width, height) at z = 0.",
@@ -3801,21 +3163,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.canvas",
-              "type": "canvas",
-              "fields": [{"field": "cards", "coerce": "vector"}],
-              "options": true,
-              "defaults": {"cards": []},
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}], ["cards", "iterable:json-map?", null, {"coerce": "canvas-list-or-empty"}]],
-                "keyword": [["threads", "iterable:json-map?", null, {"coerce": "canvas-list"}]],
-                "options": [["spec", "json-input"]]
-              },
-              "doc": "A board of items with arrows that a person can pan and zoom.\n\nBuild items with `ui.canvas.card` or a builder for another item kind.\nAn item usually goes one step after the last item that it comes from.\n`flow` sets the direction of the steps. With `auto`, a wide window puts\nthe steps from left to right. A narrow window puts them from top to bottom.\n`pattern` sets the background. `zoom` sets the scale. At 1 the items are\nfull size. At 0 the board fits the focus. `focus` names the item in the center.\nOther options are `is_locked`, `is_selectable`, `selected_ids`, and `label`.\nPass opening threads with `threads`. Each has an ID, `item_id`, and messages."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "description": "A board of items with arrows between them, which a person can pan and zoom. An item is a card, a shape, a sticky note, a comment, a frame or a text. A surface puts the items in steps: an item goes one step after the last item that it comes from. `column` and `row` put an item in a fixed place.",
@@ -3951,21 +3298,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.thread",
-              "type": "thread",
-              "fields": [{"field": "messages", "coerce": "vector", "python": "keyword"}],
-              "options": true,
-              "defaults": {"messages": []},
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}]],
-                "keyword": [["messages", "iterable:json-map?", null, {"coerce": "vector-or-empty"}]],
-                "options": [["spec", "json-input"]]
-              },
-              "doc": "One conversation in an app: people write and send, the owner replies."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -4015,20 +3347,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.checkbox",
-              "type": "checkbox",
-              "fields": [],
-              "options": true,
-              "python_call": {
-                "positional": [["name", "text"]],
-                "options": [["spec", "any"]]
-              },
-              "doc": "Return a checkbox field. The answer is true or false.\n\nIn Vis, if `is_required` is true, the box must be ticked.",
-              "copy_id": ["name"]
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -4092,20 +3410,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.datetime",
-              "type": "datetime",
-              "fields": [],
-              "options": true,
-              "python_call": {
-                "positional": [["name", "text"], ["mode", "literal?", null]],
-                "options": [["spec", "any"]]
-              },
-              "doc": "Return a date, time or date-and-time field. The answer is text or null.\n\nThe text has no time zone. Its form is `YYYY-MM-DD` for `mode` `date`, `HH:MM` for\n`time` and `YYYY-MM-DDTHH:MM` for `datetime`, the default. `min`, `max` and\n`default` use the same form.",
-              "copy_id": ["name"]
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -4179,20 +3483,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.multiline",
-              "type": "multiline",
-              "fields": [],
-              "options": true,
-              "python_call": {
-                "positional": [["name", "text"]],
-                "options": [["spec", "any"]]
-              },
-              "doc": "Return a multiline text field. A text answer keeps its newlines.\n\nAn optional field without a value can give null.",
-              "copy_id": ["name"]
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -4261,20 +3551,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.otp",
-              "type": "otp",
-              "fields": [],
-              "options": true,
-              "python_call": {
-                "positional": [["name", "text"]],
-                "options": [["spec", "any"]]
-              },
-              "doc": "Build a one-time code field. In Vis, a nonblank answer is a `vis-secret:` handle.\n\n`min_length` and `max_length` set the permitted number of digits: 6 by default,\n12 at most. The code has only digits; Vis removes spaces and hyphens from the\ninput. An optional code can give null.",
-              "copy_id": ["name"]
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -4349,20 +3625,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.password",
-              "type": "password",
-              "fields": [],
-              "options": true,
-              "python_call": {
-                "positional": [["name", "text"]],
-                "options": [["spec", "any"]]
-              },
-              "doc": "Return a masked password field. A nonblank answer is a `vis-secret:` handle.\n\n`reveal` the handle on the trusted side, and never log it. An optional field\nwithout a value can give null.",
-              "copy_id": ["name"]
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -4431,21 +3693,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.plaintext",
-              "type": "plaintext",
-              "fields": [],
-              "options": true,
-              "python_call": {
-                "positional": [["name", "text"]],
-                "options": [["spec", "any"]]
-              },
-              "checks": ["command-icon"],
-              "doc": "Return a single-line text field. The answer is text or null.",
-              "copy_id": ["name"]
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -4517,20 +3764,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.slider",
-              "type": "range",
-              "fields": [],
-              "options": true,
-              "python_call": {
-                "positional": [["name", "text"]],
-                "options": [["spec", "any"]]
-              },
-              "doc": "Build a slider field with a numeric answer. Set `min`, `max`, and `step` to change the defaults of 0, 100, and 1. The wire type is `range`. Outside Vis the answer can be null.",
-              "copy_id": ["name"]
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -4608,21 +3841,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.select",
-              "type": "select",
-              "fields": [{"field": "options", "coerce": "vector", "arg": "choices"}],
-              "options": true,
-              "python_call": {
-                "positional": [["name", "text"], ["options", "iterable:choice"]],
-                "keyword": [["is_multiple", "field", false]],
-                "options": [["spec", "any"]]
-              },
-              "doc": "Build a select field for one or more option values. The answer is one option value or null. If `is_multiple` is true, the answer is a list in option order.",
-              "copy_id": ["name"]
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -4733,20 +3951,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.each",
-              "type": "each",
-              "fields": [
-                {
-                  "field": "children",
-                  "coerce": "vector"
-                }
-              ],
-              "options": true,
-              "doc": "Repeat the children for each item of an expression's list. `key` is a path into each item, like `/id`, that names the item. In the children, `$item` reads the item and `$index` its place. `empty` shows when the list is empty."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "description": "Repeats its children for each item of the `items` list. The client builds one copy per item, keyed by the `key` path of the item; a child's id becomes `<each id>/<key>/<child id>`. A press in a copy sends the template id and `copy`: the each id and the item key. Only buttons and cards act in a copy. At most 500 items show.",
@@ -4806,20 +4010,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.tabs",
-              "type": "tabs",
-              "fields": [
-                {
-                  "field": "children",
-                  "coerce": "vector"
-                }
-              ],
-              "options": true,
-              "doc": "Show one child at a time, with a tab for each child. The tab text is the child's label, else its id. `default` names the first open child. `state` stores the open child's id at a path of the view state."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "description": "Shows one child at a time. Each child is a tab, named by its label. Switching tabs is local: it sends nothing to the owner.",
@@ -4866,20 +4056,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.avatar",
-              "type": "avatar",
-              "fields": [
-                {
-                  "field": "text",
-                  "coerce": "string"
-                }
-              ],
-              "options": true,
-              "doc": "Show a person or agent as a round mark with initials. `text` is the full name."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "description": "A round mark with the initials of `text`, the name of a person or an agent.",
@@ -4923,15 +4099,6 @@
           ]
         },
         {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.skeleton",
-              "type": "skeleton",
-              "fields": [],
-              "options": true,
-              "doc": "Show a placeholder while content loads: `lines` gray text lines (3 by default), or one `block`."
-            }
-          ],
           "type": "object",
           "additionalProperties": false,
           "description": "A placeholder for content that is loading.",
@@ -5196,40 +4363,6 @@
         "bytes_limit": "the picture has {size} bytes; an image node holds at most {limit} bytes",
         "file_limit": "picture {path} has {size} bytes; an image node holds at most {limit} bytes"
       },
-      "x-vis-builder": [
-        {
-          "name": "vis.ui.picture",
-          "shape": "picture",
-          "fields": [],
-          "options": true,
-          "primary": "source",
-          "python_call": {
-            "positional": [["data_or_path", "media-input"]],
-            "keyword": [["media_type", "text?", null]],
-            "assembly": [
-              ["", "source_fields", "picture", "$data_or_path", null, "$media_type"]
-            ]
-          },
-          "template": "picture-source",
-          "doc": "Build a picture declaration from bytes or a file path for `before` in `vis.ui.image`. The media type comes from the magic bytes. A given `media_type` must match. Width and height come from the header. Vis and this builder refuse pictures that exceed the byte or pixel limit, have a different type, or do not give their size in the header."
-        },
-        {
-          "name": "vis.ui.picture.type",
-          "shape": "picture",
-          "fields": [],
-          "options": false,
-          "primary": "data",
-          "python_call": {
-            "positional": [["data", "byte-sequence"]],
-            "assembly": [
-              ["", "probe_media", "picture", "$data"]
-            ],
-            "returns": "text?"
-          },
-          "template": "picture-probe",
-          "doc": "Read the media type of picture bytes from the magic bytes of the contract. The result is null if no type matches."
-        }
-      ],
       "description": "One picture as base64 data. The data holds at most 2 MiB of picture bytes; JSON makes it 4/3 larger. An app always sends `data`; only the picture that the model reads has `bytes` in its place. `x-vis-magic` lists the first bytes of each media type: a picture matches one list, and each entry of that list is hex bytes at an offset. The header may hold at most `x-vis-max-pixels` pixels.",
       "type": "object",
       "additionalProperties": false,
@@ -5457,45 +4590,6 @@
       "default": "session"
     },
     "live_view": {
-      "x-vis-builder": [
-        {
-          "name": "vis.ui.app",
-          "shape": "live_view",
-          "fields": [{"field": "nodes", "coerce": "vector", "rest": true, "python": "spread"}],
-          "options": true,
-          "primary": "title",
-          "fixed": {"placement": "attachment"},
-          "python_call": {
-            "positional": [["title", "any"]],
-            "rest": [["nodes", "map"]],
-            "keyword": [
-              ["description", "any", null],
-              ["key", "any", null],
-              ["shortcuts", "sequence:json-map?", null],
-              ["header", "iterable:object-dict?", null],
-              ["icon", "text?", null],
-              ["surfaces", "surface-dict?", null],
-              ["settings_name", "any", null],
-              ["scope", "text?", null],
-              ["is_persistent", "boolean?", null]
-            ],
-            "options": [["options", "json-value"]],
-            "assembly": [
-              ["request", "request_fields", "$options", {"map": [["placement", {"fixed": "placement"}], ["title", {"string": "$title"}], ["nodes", {"list": "$nodes"}]]}],
-              ["", "prepend_nodes", "$request", "$header", "nodes", "header", "live_view"],
-              ["", "put_text", "$request", {"map": [["description", "$description"], ["key", "$key"]]}],
-              ["", "put_shortcuts", "$request", "shortcuts", "$shortcuts"],
-              ["", "put_enum", "$request", "icon", "$icon", "app_icon", "live_view"],
-              ["", "put_mapping", "$request", "surfaces", "$surfaces", "app_surfaces"],
-              ["", "put_text", "$request", {"map": [["settings_name", "$settings_name"]]}],
-              ["", "put_dependent_fields", "$request", "scope", "$scope", "app_scope", "is_persistent", "$is_persistent", "$key", "live_view", "global"],
-              ["", "$request"]
-            ]
-          },
-          "template": "app-nodes",
-          "doc": "Build a declaration for a live app that stays in the session.\n\nAn app accepts form nodes, diffs, and threads. The owner can reopen an app with the same `key`. Give up to 32 values from `vis.ui.app.shortcut` in `shortcuts`. Give up to 8 `header` nodes with IDs. The header shows them in order next to the back and close controls. It shows compact controls: buttons, menus, toggles, statuses, badges, `plaintext` inputs, and selects. Give a header input a placeholder. Use a patch to change a header node by ID.\n\n`icon` sets the app icon, such as `review`, `chart`, `music`, or `terminal`. `surfaces` sets where the app shows by default. For example, turn off `inline` and set `session` to `chat`. `inline` shows the app in the opening turn. The `session` setting controls where the session apps button shows the app: `sidebar`, `chat`, or `off`. People can change both settings. `settings_name` names the settings and defaults to `key`. Give apps with different keys the same `settings_name` to let them share the settings.\n\nA global app has no session. Set `scope` to `global` and give a `key`. People can open it from its icon in the Companion header or with `C-x b o` in the TUI. A program attaches the app; an extension opens its global app. By default, a global app comes back after a gateway restart. Set `is_persistent` to false to let it end at a restart."
-        }
-      ],
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -8023,22 +7117,6 @@
       ]
     },
     "scene_mesh": {
-      "x-vis-builder": [
-        {
-          "name": "vis.ui.scene.mesh",
-          "shape": "scene_mesh",
-          "fields": [
-            {"field": "vertices", "coerce": "float-vectors"},
-            {"field": "faces", "coerce": "int-vectors"}
-          ],
-          "options": false,
-          "python_call": {
-            "positional": [["mesh_id", "any", {"field": "id"}], ["vertices", "iterable:sequence:number"], ["faces", "iterable:sequence:integer"]],
-            "form": "mesh"
-          },
-          "doc": "Build a custom scene mesh. Each vertex has three coordinates in X, Y, Z order. Each face is a triangle of three vertex indices. List the vertices of each face counterclockwise, seen from outside."
-        }
-      ],
       "description": "A mesh that one scene declares: triangles in counter-clockwise order seen from outside, so a surface can drop the back faces.",
       "type": "object",
       "additionalProperties": false,
@@ -8084,19 +7162,6 @@
       ]
     },
     "scene_object": {
-      "x-vis-builder": [
-        {
-          "name": "vis.ui.scene.object",
-          "shape": "scene_object",
-          "fields": [{"field": "mesh", "coerce": "string"}],
-          "options": true,
-          "python_call": {
-            "positional": [["object_id", "any", {"field": "id"}], ["mesh", "any"]],
-            "options": [["spec", "json-input"]]
-          },
-          "doc": "Place and color an object that uses a named built-in or custom mesh. Use `x`, `y`, `z`, `rx`, `ry`, `rz`, `scale`, `color`, and `is_emissive`. Rotations are in degrees and apply in X, Y, Z order. Give a `color` in `#rrggbb` form. An emissive object lights itself instead of using the scene light. Built-in meshes include box, tetrahedron, octahedron, icosahedron, sphere, and cone (apex at positive Y)."
-        }
-      ],
       "description": "One object of a scene: a mesh with a place, a turn, a size and a colour.",
       "type": "object",
       "additionalProperties": false,
@@ -8236,78 +7301,6 @@
       ]
     },
     "canvas_card": {
-      "x-vis-builder": [
-        {
-          "name": "vis.ui.canvas.card",
-          "shape": "canvas_card",
-          "fields": [{"field": "title", "coerce": "string"}],
-          "options": true,
-          "python_call": {
-            "positional": [["card_id", "any", {"field": "id"}], ["title", "any"]],
-            "keyword": [["after", "canvas-after", null]],
-            "options": [["spec", "canvas-card-options"]],
-            "assembly": [
-              ["fields", "expand_edges", "$spec", "$after", "after", "edges", "from", "canvas_card"],
-              ["", "canvas_item", "$card_id", "$fields", "$title"]
-            ],
-            "returns": "canvas-value"
-          },
-          "template": "item-edges",
-          "doc": "Build an item with a title and optional text, style, and arrows.\n\nPass an item ID or a `vis.ui.canvas.edge` value to `after`, or pass a list of\nthem. Each arrow ends at this item. `column` sets the step and `row` sets\nthe place in that step. `parent` names the frame that holds this item.\n`kind` sets the item kind. The default is `card`.\nUse `color`, `fill`, `border`, `size`, and `icon` to set the style.\nBuild `picture` with `vis.ui.canvas.picture`. For `media`, give an object\nwith `kind`, `url`, and `alt`."
-        },
-        {
-          "name": "vis.ui.canvas.shape",
-          "shape": "canvas_card",
-          "fields": [{"field": "title", "coerce": "string"}],
-          "options": true,
-          "fixed": {"kind": "shape"},
-          "delegate": "vis.ui.canvas.card",
-          "python_call": {
-            "positional": [["item_id", "any", {"field": "id"}], ["title", "any"]],
-            "options": [["spec", "canvas-item-options"]]
-          },
-          "doc": "Build a shape. `shape` sets the outline. The default is `rectangle`."
-        },
-        {
-          "name": "vis.ui.canvas.note",
-          "shape": "canvas_card",
-          "fields": [{"field": "title", "coerce": "string"}],
-          "options": true,
-          "fixed": {"kind": "note"},
-          "delegate": "vis.ui.canvas.card",
-          "python_call": {
-            "positional": [["item_id", "any", {"field": "id"}], ["title", "any"]],
-            "options": [["spec", "canvas-item-options"]]
-          },
-          "doc": "Build a note. Set its content with `text`."
-        },
-        {
-          "name": "vis.ui.canvas.frame",
-          "shape": "canvas_card",
-          "fields": [{"field": "title", "coerce": "string"}],
-          "options": true,
-          "fixed": {"kind": "frame"},
-          "delegate": "vis.ui.canvas.card",
-          "python_call": {
-            "positional": [["item_id", "any", {"field": "id"}], ["title", "any"]],
-            "options": [["spec", "canvas-item-options"]]
-          },
-          "doc": "Build a frame. Its items use this ID as their `parent`."
-        },
-        {
-          "name": "vis.ui.canvas.text",
-          "shape": "canvas_card",
-          "fields": [{"field": "title", "coerce": "string"}],
-          "options": true,
-          "fixed": {"kind": "text"},
-          "delegate": "vis.ui.canvas.card",
-          "python_call": {
-            "positional": [["item_id", "any", {"field": "id"}], ["title", "any"]],
-            "options": [["spec", "canvas-item-options"]]
-          },
-          "doc": "Build a text label. Add a second line with `text`."
-        }
-      ],
       "description": "One item of a canvas. An append with the id of an item replaces that whole item.",
       "type": "object",
       "additionalProperties": false,
@@ -8419,23 +7412,6 @@
       ]
     },
     "canvas_edge": {
-      "x-vis-builder": [
-        {
-          "name": "vis.ui.canvas.edge",
-          "shape": "canvas_edge",
-          "fields": [],
-          "options": true,
-          "primary": "from",
-          "primary_arg": "source",
-          "python_call": {
-            "positional": [["source_id", "any", {"field": "from"}]],
-            "options": [["spec", "json-input"]],
-            "form": "canvas-edge"
-          },
-          "checks": ["canvas-edge"],
-          "doc": "Build an arrow from `source_id` to the item that holds it.\n\nPass the arrow to the item's `after`. Set its appearance with `label`, `tone`, `color`, `route`, `line`, `start_mark`, and `end_mark`. Set `is_active` to true to animate the arrow. `animation` sets the type of movement."
-        }
-      ],
       "description": "An arrow to the card that holds it. An arrow from a card that the canvas does not hold shows when that card arrives.",
       "type": "object",
       "additionalProperties": false,
@@ -8611,30 +7587,6 @@
       ]
     },
     "canvas_picture_declaration": {
-      "x-vis-builder": [
-        {
-          "name": "vis.ui.canvas.picture",
-          "shape": "canvas_picture_declaration",
-          "fields": [{"field": "alt", "coerce": "as-given", "python": "keyword"}],
-          "options": true,
-          "primary": "source",
-          "python_call": {
-            "positional": [["data_or_path", "media-input"]],
-            "keyword": [
-              ["alt", "text"],
-              ["media_type", "text?", null],
-              ["fit", "text?", null]
-            ],
-            "assembly": [
-              ["fields", "source_fields", "picture", "$data_or_path", null, "$media_type"],
-              ["", "checked_value", "picture", "canvas_picture_declaration", {"map": [["**", "$fields"], ["alt", "$alt"], ["fit", "$fit"]]}, ["fit"]]
-            ],
-            "returns": "canvas-value"
-          },
-          "template": "canvas-picture",
-          "doc": "Build an item picture from bytes or a file path.\n\n`alt` says what the picture shows. The media type and size come from the\npicture. A given `media_type` must match. Setting `fit` to `contain` keeps the whole\npicture visible. The default, `cover`, fills the area and can cut the edges."
-        }
-      ],
       "allOf": [
         {"$ref": "#/$defs/canvas_picture"},
         {"properties": {"alt": {"$ref": "common.json#/$defs/non_blank_string"}}}
