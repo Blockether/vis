@@ -682,9 +682,14 @@ impl Installed {
                 Ok(None)
             };
         };
-        let (mut definition, source_key, language, prompt) =
+        let (mut definition, source_key, language, mut prompt) =
             package_tool(package.descriptor()).ok_or_else(|| runtime_unavailable(id))?;
         let gateway = self.gateway.borrow().clone();
+        if !shell_on(&gateway, &facts.session.id).await
+            && let Some(session) = &package.descriptor().session
+        {
+            prompt.sandbox_body = sandbox_body(&session.prompts.capabilities, false);
+        }
         let base = self.prompt_base(facts).await?;
         let (lease, prior) = self.retained.checkout(&facts.session.id);
         // A block run without a turn uses the kept worker too. Each run saves the state.
@@ -819,8 +824,38 @@ fn public_descriptor(d: &Descriptor, tool_name: &str, persistent: bool, availabl
 }
 
 /// The runtime's static sandbox rules, with `{shell}` as this host's shell verb.
-fn sandbox_body(text: &str) -> String {
-    text.replace("{shell}", super::extensions::SHELL_VERB)
+/// With shell commands off, each line that names `{shell}` says so instead.
+fn sandbox_body(text: &str, shell_on: bool) -> String {
+    let verb = super::extensions::SHELL_VERB;
+    if shell_on {
+        return text.replace("{shell}", verb);
+    }
+    let setting = if cfg!(windows) {
+        "PowerShell commands"
+    } else {
+        "Bash commands"
+    };
+    let mut lines: Vec<String> = text
+        .lines()
+        .filter(|line| !line.contains("{shell}"))
+        .map(str::to_owned)
+        .collect();
+    lines.push(format!(
+        "Shell commands are off: `{verb}` is not bound; `subprocess`, `os.system` and `os.popen` raise. Turn on '{setting}' in settings."
+    ));
+    lines.join("\n")
+}
+
+/// Whether the session setting `bash` lets the model run shell commands. Unknown means on.
+async fn shell_on(gateway: &Weak<vis_core::Gateway>, sid: &str) -> bool {
+    let Some(gateway) = gateway.upgrade() else {
+        return true;
+    };
+    vis_core::session_setting(&gateway, sid, "bash")
+        .await
+        .ok()
+        .and_then(|value| value.as_bool())
+        .unwrap_or(true)
 }
 
 fn package_tool(desc: &Descriptor) -> Option<(ToolDefinition, String, String, prompt::Runtime)> {
@@ -833,7 +868,7 @@ fn package_tool(desc: &Descriptor) -> Option<(ToolDefinition, String, String, pr
         tool_name: tool.name.clone(),
         core: [core.clone(), core.clone()],
         sandbox_tag: "sandbox-shims".into(),
-        sandbox_body: sandbox_body(&session.prompts.capabilities),
+        sandbox_body: sandbox_body(&session.prompts.capabilities, true),
         presentation: session
             .presentation
             .as_ref()
@@ -1755,6 +1790,7 @@ impl LazyWorker {
         }
         let mut bindings = self.bindings().await;
         let declarations = bindings.declarations();
+        let shell_on = shell_on(&self.gateway, &sid).await;
         let pin = pinned.filter(|_| files.is_null() && self.state_format().is_some());
         let prior = self.prior.take();
         if let Some(mut entry) = prior
@@ -1770,6 +1806,7 @@ impl LazyWorker {
                 && key.interpreter == interpreter
                 && key.tool == self.tool_name
                 && key.declarations == declarations
+                && key.shell_on == shell_on
                 && key.session_root.as_deref() == self.facts.root.as_deref()
             {
                 let root = root_dir.clone();
@@ -1874,6 +1911,7 @@ impl LazyWorker {
                 interpreter,
                 tool: self.tool_name.clone(),
                 declarations: declarations.clone(),
+                shell_on,
             },
             relay: Arc::default(),
             handles: bindings.handles.clone(),
@@ -1925,6 +1963,8 @@ impl LazyWorker {
         ));
         #[cfg(not(any(unix, windows)))]
         let shell = None;
+        // The `bash` setting off binds no shell verb and lets no process start.
+        let shell = shell.filter(|_| shell_on);
         let has_shell = shell.is_some();
         let bridge = self.callbacks(bindings);
         let callbacks = if let Some(saved) = &continuity {
@@ -2567,7 +2607,7 @@ mod file_gate_tests {
 
     #[test]
     fn sandbox_rules_name_only_this_hosts_shell_verb() {
-        let body = super::sandbox_body("Prefer `{shell}` over `subprocess`.");
+        let body = super::sandbox_body("Prefer `{shell}` over `subprocess`.", true);
         let (verb, other) = if cfg!(windows) {
             ("powershell", "bash")
         } else {
@@ -2575,6 +2615,13 @@ mod file_gate_tests {
         };
         assert_eq!(body, format!("Prefer `{verb}` over `subprocess`."));
         assert!(!body.contains(other));
+        let off = super::sandbox_body("Vis Python.\nPrefer `{shell}` over `subprocess`.", false);
+        assert!(
+            off.starts_with("Vis Python.\nShell commands are off: "),
+            "{off}"
+        );
+        assert!(off.contains("`os.system` and `os.popen` raise"));
+        assert!(!off.contains("Prefer") && !off.contains("{shell}"));
     }
 
     #[test]

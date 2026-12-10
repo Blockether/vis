@@ -178,6 +178,8 @@ pub(super) struct Key {
     pub interpreter: Option<PathBuf>,
     pub tool: String,
     pub declarations: Vec<ToolBinding>,
+    /// The `bash` setting when the worker started; a change starts a new worker.
+    pub shell_on: bool,
 }
 
 pub(super) fn inode(path: &Path) -> io::Result<(u64, u64)> {
@@ -423,6 +425,7 @@ mod tests {
                             interpreter: None,
                             tool: "eval".into(),
                             declarations: vec![],
+                            shell_on: true,
                         },
                         relay: Arc::default(),
                         handles: Rc::default(),
@@ -475,6 +478,7 @@ mod tests {
             interpreter: None,
             tool: String::new(),
             declarations: vec![],
+            shell_on: true,
         };
         assert!(key.permits(&home, &root_dir, &policy));
         assert!(!key.permits(&home, Path::new("/other"), &policy));
