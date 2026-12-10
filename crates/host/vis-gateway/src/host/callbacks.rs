@@ -31,6 +31,11 @@ const CALLS: &[(&str, &[&str], &str)] = &[
         "Start child tasks. tasks: a list of strings or {\"task\": ..., \"role\": \"research|implement|verify\", \"title\": ...}. Returns one Task per child; await it for the answer.",
     ),
     (
+        "council.cancel",
+        &["task"],
+        "Stop one child by task ID (such as a18) or session ID. Only its leader can cancel it. A Task handle is not needed.",
+    ),
+    (
         "council.changed",
         &[],
         "Watch for child questions and requests. Returns a Task; pass the batch cursor as after.",
@@ -782,6 +787,7 @@ mod tests {
     fn package_exports_the_owned_council_task_door() {
         let requested = [
             "council.run",
+            "council.cancel",
             "council.changed",
             "session.council_task_operation",
         ];

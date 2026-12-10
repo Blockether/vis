@@ -116,6 +116,21 @@ The receipt omits the Task handle and child's final answer. [Subagent rules](cou
 | `council.changed(after=cursor)` | Waits for later requests using the batch's `cursor`. |
 | Cancel the watch | Stops waiting and lets the child continue. |
 
+## Cancel a child task from the sandbox
+
+```python
+receipt = await council.cancel("a18")
+print(receipt["status"])
+```
+
+Pass one child task ID or child session ID. Only its leader can cancel it. You do not need a Task
+handle. A waiting, queued or running child becomes `cancelled`. A running turn stops, and the next
+ready child can use the slot. A child that already ended keeps its status.
+
+The receipt has `session_id`, `status`, and `cancelled`: a list with the stopped child's session ID,
+or an empty list if the child already ended. A pending `council.changed()` watch ends if no children
+are left to watch. A Task handle for the stopped child reports a cancelled state.
+
 ## Manage child sessions
 
 | Operation | Result |

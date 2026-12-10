@@ -288,6 +288,36 @@
       ],
       "additionalProperties": false
     },
+    "cancel": {
+      "$comment": "The arguments of the sandbox tool council.cancel. Only the leader can cancel one child.",
+      "type": "object",
+      "properties": {
+        "task": {
+          "description": "A child task ID such as a18, or the child's session ID.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"
+        }
+      },
+      "required": ["task"],
+      "additionalProperties": false
+    },
+    "cancelled": {
+      "$comment": "The receipt from the sandbox tool council.cancel. A terminal child keeps its original status.",
+      "type": "object",
+      "properties": {
+        "session_id": { "type": "string", "minLength": 1 },
+        "status": { "$ref": "#/$defs/agent/properties/status" },
+        "cancelled": {
+          "type": "array",
+          "maxItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      },
+      "required": ["session_id", "status", "cancelled"],
+      "additionalProperties": false
+    },
     "result": {
       "$comment": "The arguments of council.result: the one-line result of a child's current task.",
       "type": "object",

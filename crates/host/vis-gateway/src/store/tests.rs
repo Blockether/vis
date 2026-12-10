@@ -1343,8 +1343,17 @@ async fn archived_and_deleted_sessions_give_back_their_host_resources() {
 
 #[tokio::test]
 async fn stopping_children_does_not_read_the_provider_router() {
+    cancel_child_case(false).await;
+}
+
+#[tokio::test]
+async fn leader_cancels_children_without_handles() {
+    cancel_child_case(true).await;
+}
+
+async fn cancel_child_case(by_id: bool) {
     use vis_core::{
-        agents::{NewAgent, stop_children},
+        agents::{GuestTask, NewAgent, ParentContext, guest_task, host_call, stop_children},
         turns::{Call, Operation, Turns},
     };
 
@@ -1362,12 +1371,20 @@ async fn stopping_children_does_not_read_the_provider_router() {
     }
 
     #[derive(Default)]
-    struct CancelChild(Cell<usize>);
+    struct CancelChild(std::cell::RefCell<Vec<String>>);
     impl Turns for CancelChild {
+        fn parent_context(&self, _: &str) -> Option<ParentContext> {
+            Some(ParentContext {
+                turn_id: "leader-turn".into(),
+                activation_id: "active".into(),
+                route: None,
+                checkpoint: None,
+            })
+        }
         fn call(&self, call: Call) -> ApiFuture<'_, Response> {
             assert!(matches!(call.op, Operation::CancelActiveChild));
-            assert_eq!(call.session.session.id, "child");
-            self.0.set(self.0.get() + 1);
+
+            self.0.borrow_mut().push(call.session.session.id);
             Box::pin(async { Ok(Response::empty(204)) })
         }
     }
@@ -1382,32 +1399,41 @@ async fn stopping_children_does_not_read_the_provider_router() {
         .facts
         .session
         .id;
-    store
-        .agent_create(NewAgent {
-            id: "child".into(),
-            state_id: "child-state".into(),
-            parent: parent.clone(),
-            turn: "leader-turn".into(),
-            task: "Wait.".into(),
-            session_title: "Child".into(),
-            title: None,
-            role: "research".into(),
-            status: "running".into(),
-            model: "local-test".into(),
-            provider: "offline".into(),
-            budget: 2,
-            inherited_turns: 0,
-            files: None,
-            allowed: None,
-            fallback: None,
-            key: "fixture".into(),
-            fingerprint: "fixture".into(),
-            checkpoint: Value::Null,
-            created_at: 1,
-            after: None,
-        })
-        .await
-        .unwrap();
+    for (child, status, after) in [
+        ("child", "running", None),
+        ("queued", "queued", None),
+        ("waiting", "waiting", Some(vec![1])),
+    ]
+    .into_iter()
+    .take(if by_id { 3 } else { 1 })
+    {
+        store
+            .agent_create(NewAgent {
+                id: child.into(),
+                state_id: format!("{child}-state"),
+                parent: parent.clone(),
+                turn: "leader-turn".into(),
+                task: "Wait.".into(),
+                session_title: "Child".into(),
+                title: None,
+                role: "research".into(),
+                status: status.into(),
+                model: "local-test".into(),
+                provider: "offline".into(),
+                budget: 2,
+                inherited_turns: 0,
+                files: None,
+                allowed: None,
+                fallback: None,
+                key: child.into(),
+                fingerprint: "fixture".into(),
+                checkpoint: Value::Null,
+                created_at: 1,
+                after,
+            })
+            .await
+            .unwrap();
+    }
     let store = Rc::new(store);
     let turns = Rc::new(CancelChild::default());
     let g = Gateway::with_services(
@@ -1425,9 +1451,38 @@ async fn stopping_children_does_not_read_the_provider_router() {
             ..Default::default()
         },
     );
-    stop_children(&g, &parent).await.unwrap();
-    stop_children(&g, &parent).await.unwrap();
-    assert_eq!(turns.0.get(), 1);
+    if by_id {
+        let cancelled = |task| {
+            let args = json!({"task": task});
+            assert_schema("agents", "cancel", &args);
+            host_call(&g, &parent, "active", "council.cancel", args)
+        };
+        let watch = host_call(&g, &parent, "active", "council.changed", json!({}))
+            .await
+            .unwrap();
+        let watch_id = watch["id"].as_str().unwrap();
+        for (reference, child) in [("a2", "queued"), ("waiting", "waiting"), ("child", "child")] {
+            let response = cancelled(reference).await.unwrap();
+            assert_schema("agents", "cancelled", &response);
+            assert_eq!(response["session_id"], child);
+            assert_eq!(response["status"], "cancelled");
+            assert_eq!(
+                store.agent_get(child.into()).await.unwrap().unwrap()["status"],
+                "cancelled"
+            );
+            assert_eq!(cancelled(reference).await.unwrap()["cancelled"], json!([]));
+        }
+        let reply = guest_task(&g, &parent, "active", watch_id, GuestTask::Await)
+            .await
+            .unwrap();
+        assert_eq!(reply["state"], "done");
+        assert_eq!(reply["value"]["requests"], json!([]));
+        assert_eq!(*turns.0.borrow(), ["queued", "waiting", "child"]);
+    } else {
+        stop_children(&g, &parent).await.unwrap();
+        stop_children(&g, &parent).await.unwrap();
+        assert_eq!(*turns.0.borrow(), ["child"]);
+    }
     assert_eq!(
         store.agent_get("child".into()).await.unwrap().unwrap()["status"],
         "cancelled"

@@ -182,7 +182,7 @@ impl Team {
         self.watches
             .borrow_mut()
             .insert((session.into(), id), Watch { since, ready });
-        self.settle_watches(session);
+        self.settle_watches(session, false);
         Ok(reply)
     }
 
@@ -206,10 +206,10 @@ impl Team {
                 details,
             },
         );
-        self.settle_watches(parent);
+        self.settle_watches(parent, false);
     }
 
-    fn settle_watches(&self, parent: &str) {
+    fn settle_watches(&self, parent: &str, children_ended: bool) {
         let epoch = self.epoch.borrow();
         let Some(epoch) = epoch.as_deref() else {
             return;
@@ -217,7 +217,7 @@ impl Team {
         for ((owner, _), watch) in self.watches.borrow_mut().iter_mut() {
             if owner == parent && watch.ready.is_none() {
                 let (batch, any) = self.batch(epoch, owner, watch.since);
-                if any {
+                if any || children_ended {
                     watch.ready = Some(batch);
                 }
             }
@@ -1622,37 +1622,57 @@ async fn control(
             .await?;
             changed_row(gw, &row).await?;
         }
-        Command::Cancel => {
-            let mut cancelled = Vec::new();
-            if !terminal(&row["status"]) {
-                row = store
-                    .agent_patch(id.clone(), json!({"status":"cancelled"}))
-                    .await?
-                    .unwrap_or(row);
-                gw.team().requests.borrow_mut().remove(&id);
-                if let Some(session) = store.session_get(id.clone()).await? {
-                    let _ = gw
-                        .services()
-                        .turns
-                        .call(Call {
-                            op: Operation::CancelActiveChild,
-                            session,
-                            turn_id: String::new(),
-                            body: Value::Null,
-                            query: Query::default(),
-                        })
-                        .await?;
-                    cancelled.push(id.clone());
-                }
-                settle_attempts(gw, &row).await?;
-                changed_row(gw, &row).await?;
-                advance_waiting(gw, needed(&row, "leader_id")?).await?;
-            }
-            return Ok(json!({"session_id":id,"status":row["status"],"cancelled":cancelled}));
-        }
+        Command::Cancel => return cancel_child(gw, id, row).await,
         _ => (),
     }
     Ok(json!([record(gw, &row).await?]))
+}
+
+/// Stop one child using its stored row, whether or not its attempt is in memory.
+async fn cancel_child(gw: &Gateway, id: String, row: Value) -> Result<Value, ApiError> {
+    if terminal(&row["status"]) {
+        return Ok(json!({"session_id":id,"status":row["status"],"cancelled":[]}));
+    }
+    let store = &gw.services().store;
+    let row = store
+        .agent_patch(id.clone(), json!({"status":"cancelled"}))
+        .await?
+        .ok_or_else(|| unknown("Unknown subagent of this session"))?;
+    gw.team().requests.borrow_mut().remove(&id);
+    let stopped = if let Some(session) = store.session_get(id.clone()).await? {
+        gw.services()
+            .turns
+            .call(Call {
+                op: Operation::CancelActiveChild,
+                session,
+                turn_id: String::new(),
+                body: Value::Null,
+                query: Query::default(),
+            })
+            .await
+            .map(|_| ())
+    } else {
+        Ok(())
+    };
+    settle_attempts(gw, &row).await?;
+    changed_row(gw, &row).await?;
+    let leader = needed(&row, "leader_id")?;
+    advance_waiting(gw, leader).await?;
+    if !has_open_children(gw, leader).await? {
+        gw.team().settle_watches(leader, true);
+    }
+    stopped?;
+    Ok(json!({"session_id":id,"status":row["status"],"cancelled":[id]}))
+}
+
+async fn cancel_by_id(gw: &Gateway, actor: &str, args: Value) -> Result<Value, ApiError> {
+    allowed_fields(&args, &["task"])?;
+    let reference = bounded(&args, "task", 256, true)?;
+    let (id, row) = controlled(gw, actor, reference, false).await?;
+    let row = row
+        .filter(|row| row["leader_id"] == actor && row["parent_id"] == actor)
+        .ok_or_else(|| conflict("not-owner", "Only the leader can cancel this subagent"))?;
+    cancel_child(gw, id, row).await
 }
 
 /// Budget text for the guest session context and the model projection.
@@ -1684,6 +1704,7 @@ pub fn role_guide(child: bool) -> &'static str {
 - Each child gets your system rules, a short tail of requests and answers, and its task. It does not get your tool output. Give it facts, paths and completion criteria. Give a reviewer the work, not your conclusion.
 - Give each new task a role: research, implement or verify.
 - Keep working while children run. Wait for one child. For several children, wait for the first child or a council.changed watch. Keep the watch if a child finishes first. Cancel it when done.
+- Stop one child with council.cancel(task), using its task id such as a18 or its session id. No Task handle is needed.
 - When a child finishes, check its files and tests. Run each failing case it reports. Use council.run for follow-up work."
     }
 }
@@ -1936,6 +1957,7 @@ pub async fn host_call(
         "council.read" | "council.get" | "council.members" | "council.threads" => {
             host_council_read(gw, sid, name, args).await
         }
+        "council.cancel" => cancel_by_id(gw, sid, args).await,
         "council.changed" => {
             allowed_fields(&args, &["after"])?;
             gw.team().changed(gw, sid, args.get("after")).await
@@ -2690,6 +2712,25 @@ mod tests {
                 .push(json!({"patched":id,"patch":patch}));
             Box::pin(async { Ok(None) })
         }
+    }
+
+    #[test]
+    fn only_a_leader_can_cancel_a_child_by_id() {
+        let store = Rc::new(Rows(RefCell::new(vec![json!({
+            "id":"a1", "session_id":"child", "parent_id":"leader",
+            "leader_id":"leader", "status":"queued"
+        })])));
+        let gw = team_gateway(store.clone());
+        for (actor, args, status) in [
+            ("child", json!({"task":"child"}), 409),
+            ("peer", json!({"task":"child"}), 409),
+            ("leader", json!({}), 400),
+            ("leader", json!({"task":""}), 400),
+        ] {
+            let error = crate::testing::ready(cancel_by_id(&gw, actor, args)).unwrap_err();
+            assert_eq!(error.status, status);
+        }
+        assert_eq!(store.0.borrow().len(), 1);
     }
 
     #[test]
