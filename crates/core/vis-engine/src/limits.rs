@@ -55,7 +55,8 @@ pub(crate) enum Verdict {
     Stop { result: String, reason: String },
 }
 
-/// Counts tool calls of one turn that fail again with the same error.
+/// Counts tool calls of one turn that fail again with the same error, with no
+/// successful call in between.
 #[derive(Debug, Default)]
 pub(crate) struct RepeatGuard {
     limit: u32,
@@ -83,8 +84,8 @@ impl RepeatGuard {
         }
         let key = call_key(&form.call.name, &form.call.input);
         let Some(error) = form.result.error.as_deref().map(normalize_error) else {
-            // A successful call clears its record: later failures count again from one.
-            self.failures.remove(&key);
+            // Any successful call is progress: every failure counts again from one.
+            self.failures.clear();
             return Verdict::Keep;
         };
         let count = match self.failures.get_mut(&key) {
@@ -228,5 +229,23 @@ mod tests {
             guard.observe(&form(call, Some("F"))),
             Verdict::Stop { .. }
         ));
+    }
+
+    #[test]
+    fn any_success_between_failures_resets_every_count() {
+        // A model that fails the same call between successful other calls is
+        // making progress (session 02d66702): the turn goes on.
+        let mut guard = RepeatGuard::new(3, &[]);
+        let bad = json!({"code":"print(sh(``).out)"});
+        for step in 0..5 {
+            assert_eq!(
+                guard.observe(&form(bad.clone(), Some("invalid syntax"))),
+                Verdict::Keep
+            );
+            assert_eq!(
+                guard.observe(&form(json!({"code": format!("x = {step}")}), None)),
+                Verdict::Keep
+            );
+        }
     }
 }

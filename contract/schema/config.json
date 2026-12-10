@@ -426,7 +426,7 @@
             }
           ],
           "default": 3,
-          "description": "The turn ends when the same tool call with the same arguments fails this many times with the same error."
+          "description": "The turn ends when the same tool call with the same arguments fails this many times with the same error, and no tool call succeeds in between."
         }
       },
       "additionalProperties": false

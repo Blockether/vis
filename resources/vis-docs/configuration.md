@@ -544,7 +544,7 @@ turn_limits:
 
 | Limit | Behavior |
 | --- | --- |
-| `max_repeated_failures` | Accepts `0` or at least `2`. Same tool, arguments, and error count together. Vis ignores key order and surrounding string whitespace. Success resets that call's count. Repeats tell the model to change approach or stop. At the limit, terminal and Companion show the turn error. |
+| `max_repeated_failures` | Accepts `0` or at least `2`. Same tool, arguments, and error count together. Vis ignores key order and surrounding string whitespace. Any successful tool call resets every count. Repeats tell the model to change approach or stop. At the limit, terminal and Companion show the turn error. |
 | `0` | Disables that limit. |
 | `router.budget` | Counts all turns in the gateway process. |
 
