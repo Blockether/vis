@@ -28,10 +28,6 @@ extensions:
     source: https://github.com/Blockether/spel
     subdirectory: extensions/vis-spel
     revision: f6e5f2485b16153e225e2f025ae6ece761224ccc
-  vis-lang-clojure:
-    source: https://github.com/Blockether/vis-lang-clojure
-    subdirectory: extension
-    version: "2.1.2"
   vis-review:
     source: https://github.com/Blockether/vis-review
     revision: 244eb22d6200fb919b20ddaf1702830a496a308a

@@ -14,6 +14,9 @@ Only what the code does not tell you.
 - Companion control -> `apps/vis-companion/src/components/ui/` (shadcn/ui style, one family per file).
 - Runtimes, `vis-jail` and the SDK live in their own repos, pinned in `contract/engine/runtimes.lock`.
   Runtime-specific text stays in the runtime.
+- A runtime is the language only: run a block, keep state, show values, bind tools, interrupt.
+  Supervision, tasks, shells, checkpoints and validation -> the gateway, once for all runtimes.
+- No version names (v1, v2) in code, flags or docs. One interface; the cutover drops the old one.
 - Manual: `resources/vis-docs/` (`site.json` owns titles and navigation). Read
   `.agents/skills/vis-docs/SKILL.md` before you change it. `apps/vis-docs/` is the public site.
 
