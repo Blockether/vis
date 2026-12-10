@@ -22,7 +22,10 @@ pub(super) fn binding() -> ToolBinding {
         TOOL,
         &[],
         SELECTORS,
-        "Read saved session history. Omit session_id for this session, or pass its UUID or vis_session_id# marker.",
+        "Read saved session history. Omit session_id for this session, or pass its UUID or vis_session_id# marker.\n\n\
+         view: index (default; turn, offset, limit, search), blocks (code and output; turn, iteration, block, \
+         offset, limit, search), diagnosis or usage (turn), council (turn, iteration, offset, limit), \
+         events or full (turn, offset, limit), logs (log, offset, limit).",
     )
 }
 

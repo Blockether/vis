@@ -3,6 +3,17 @@ use std::collections::BTreeMap;
 
 type Selectors = BTreeMap<String, String>;
 
+const VIEWS: &[&str] = &[
+    "index",
+    "blocks",
+    "diagnosis",
+    "usage",
+    "council",
+    "events",
+    "full",
+    "logs",
+];
+
 fn selectors(view: &str) -> Option<&'static [&'static str]> {
     Some(match view {
         "index" => &["turn", "offset", "limit", "search"],
@@ -163,16 +174,30 @@ fn checked_view(fields: &Selectors) -> Result<String, ApiError> {
         .get("view")
         .map(|v| v.trim().to_owned())
         .unwrap_or_else(|| "index".into());
-    let allowed = selectors(&view)
-        .ok_or_else(|| bad("Unknown session view. See `await doc(\"read_session\")`."))?;
+    let allowed = selectors(&view).ok_or_else(|| {
+        bad(format!(
+            "Unknown session view {view}. Views: {}.",
+            VIEWS.join(", ")
+        ))
+    })?;
     let extra: Vec<_> = fields
         .keys()
         .filter(|k| *k != "view" && !allowed.contains(&k.as_str()))
         .map(String::as_str)
         .collect();
     if !extra.is_empty() {
+        let fits: Vec<_> = VIEWS
+            .iter()
+            .filter(|v| selectors(v).is_some_and(|keys| extra.iter().all(|k| keys.contains(k))))
+            .map(|v| format!("view=\"{v}\""))
+            .collect();
+        let hint = if fits.is_empty() {
+            String::new()
+        } else {
+            format!(" {} accepts {}.", fits.join(" or "), extra.join(", "))
+        };
         return Err(bad(format!(
-            "View {view} does not accept {}. Use {}.",
+            "View {view} does not accept {}. Use {}.{hint}",
             extra.join(", "),
             allowed.join(", ")
         )));
@@ -613,4 +638,28 @@ fn current(row: &TranscriptTurn) -> Value {
         out["iteration"] = json!({"current":position});
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn error(pairs: &[(&str, &str)]) -> String {
+        let fields = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        checked_view(&fields).unwrap_err().envelope().to_string()
+    }
+
+    #[test]
+    fn view_errors_name_the_views_that_fit() {
+        // Session e8c315b8 guessed views after both errors: neither named one.
+        let wrong = error(&[("turn", "1"), ("iteration", "5")]);
+        assert!(wrong.contains(r#"view=\"blocks\""#), "{wrong}");
+        let unknown = error(&[("view", "iteration")]);
+        for view in VIEWS {
+            assert!(unknown.contains(view), "{unknown}");
+        }
+    }
 }
