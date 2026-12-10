@@ -23,9 +23,9 @@ mod retained;
 pub(crate) mod scratch;
 mod sdk_shell;
 mod session_facts;
+mod session_peer;
 #[expect(dead_code, reason = "native session activation is gated until phase 2")]
 mod session_prompt;
-mod session_v2;
 pub(super) mod setting_owner;
 mod skills;
 pub(crate) mod store_cleanup;
@@ -795,7 +795,7 @@ impl Installed {
 }
 
 fn can_run(package: &Package) -> bool {
-    session_v2::available(package.descriptor())
+    session_peer::available(package.descriptor())
         && !package.operation_unavailable(package::PackageOperation::Session)
 }
 
@@ -1797,17 +1797,17 @@ impl LazyWorker {
             let pin = pinned.map(str::to_owned);
             let migrate = migration.is_some();
             let wire = crate::host::spawn_blocking(move || {
-                session_v2::reviewed_wire(
+                session_peer::reviewed_wire(
                     &package,
                     &store,
                     pin.as_deref(),
                     migrate,
-                    session_v2::Gate::Off,
+                    session_peer::Gate::Off,
                 )
             })
             .await
             .map_err(io::Error::other)??;
-            wire.require_v1()?;
+            wire.require_worker()?;
         }
         let mut bindings = self.bindings().await;
         let declarations = bindings.declarations();

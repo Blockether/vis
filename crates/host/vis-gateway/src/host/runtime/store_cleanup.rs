@@ -1,6 +1,6 @@
 //! Retire runtime bytes without losing the exact pins they used to serve.
 
-use super::{Package, Target, can_run, digest, migration, package, session_v2, stage_bundled};
+use super::{Package, Target, can_run, digest, migration, package, session_peer, stage_bundled};
 use crate::discovery;
 use serde_json::{Value, json};
 use std::{
@@ -112,7 +112,7 @@ fn bundle_field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
 }
 
 fn wire_available(descriptor: &Descriptor) -> bool {
-    !descriptor.roles.contains(&Role::Session) || session_v2::available(descriptor)
+    !descriptor.roles.contains(&Role::Session) || session_peer::available(descriptor)
 }
 
 fn bundled(bundle: &Path) -> io::Result<Vec<Package>> {

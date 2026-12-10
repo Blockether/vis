@@ -167,7 +167,7 @@ pub(super) enum Work {
 pub(super) fn dispatch(handler: Arc<dyn CallHandler>) -> io::Result<mpsc::SyncSender<Work>> {
     let (send, receive) = mpsc::sync_channel(Limits::default().pending_invokes * 2);
     thread::Builder::new()
-        .name("vis-v2-dispatch".into())
+        .name("vis-peer-dispatch".into())
         .spawn(move || {
             while let Ok(work) = receive.recv() {
                 run(&*handler, work);

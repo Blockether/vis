@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://vis.blockether.com/schema/runtime-session-v2.json",
-  "title": "Native session v2 control frames",
+  "$id": "https://vis.blockether.com/schema/runtime-session.json",
+  "title": "Native session control frames",
   "description": "Strict UTF-8 NDJSON, no duplicate keys. Limit encoded bytes including LF, JSON nesting, and each decoded UTF-8 byte field. IDs increase per sender. The pending request, not the peer, selects the success reply definition. Aggregate metadata, argument, result, state and queue budgets require transport checks beyond JSON Schema.",
   "oneOf": [
     {"$ref": "#/$defs/hello"},

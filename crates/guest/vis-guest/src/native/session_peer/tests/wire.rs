@@ -33,11 +33,11 @@ fn contract_fixture_shapes_agree_with_native_admission() {
     let fixtures = [
         (
             true,
-            include_str!("../../../../../../../contract/fixtures/runtime-session-v2/valid.json"),
+            include_str!("../../../../../../../contract/fixtures/runtime-session/valid.json"),
         ),
         (
             false,
-            include_str!("../../../../../../../contract/fixtures/runtime-session-v2/invalid.json"),
+            include_str!("../../../../../../../contract/fixtures/runtime-session/invalid.json"),
         ),
     ];
     for (valid, json) in fixtures {

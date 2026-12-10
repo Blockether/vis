@@ -9,8 +9,11 @@ use std::{fs::OpenOptions, io::Read, sync::OnceLock};
 use vis_codec::etag::Sha256Hex;
 
 #[cfg(unix)]
-#[expect(dead_code, reason = "the production session v2 activation gate is off")]
-pub(super) mod v2;
+#[expect(
+    dead_code,
+    reason = "the production session peer activation gate is off"
+)]
+pub(super) mod conversion;
 
 pub(super) struct Pin {
     pub old: String,

@@ -1,4 +1,4 @@
-//! Durable native v2 state. No file or database key comes from the peer.
+//! Durable session peer state. No file or database key comes from the peer.
 
 use super::{STATE_BYTES, Sealing, flush, hash, lock, target, temp};
 use crate::{host::spawn_blocking, server::NativeRandom, store::NativeStore};
@@ -148,7 +148,9 @@ impl Generation {
         self.transition(Phase::Settled, Phase::Retired)?;
         let pin = self.approved.pin.clone();
         if self.pin.as_ref() != Some(&pin) {
-            return Err(io::Error::other("A v2 capture needs its approved pin."));
+            return Err(io::Error::other(
+                "A session capture needs its approved pin.",
+            ));
         }
         let row = self.row(turn, pin, CheckpointProvenance::LocalCapture)?;
         let dir = self.dir.clone();
@@ -162,7 +164,7 @@ impl Generation {
     pub(crate) fn legacy_key(&self) -> io::Result<(&CheckpointIdentity, &str, &CheckpointCodec)> {
         if self.phase != Phase::Fresh || !self.local_origin || self.current.is_some() {
             return Err(io::Error::other(
-                "Only a fresh, locally owned v1 checkpoint can be converted.",
+                "Only a fresh, locally owned worker checkpoint can be converted.",
             ));
         }
         let pin = self
@@ -183,7 +185,7 @@ impl Generation {
         let (_, old_pin, _) = self.legacy_key()?;
         if old_pin == pin || pin != self.approved.pin {
             return Err(io::Error::other(
-                "Legacy conversion needs the original saved pin and no v2 state.",
+                "Legacy conversion needs the original saved pin and no peer state.",
             ));
         }
         let provenance = CheckpointProvenance::LocalConversion {
@@ -256,7 +258,7 @@ fn approve_codec(key: &CheckpointIdentity, approved: &ApprovedCodec) -> io::Resu
     {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "The v2 checkpoint codec is not approved for data-only restore.",
+            "The session checkpoint codec is not approved for data-only restore.",
         ));
     }
     Ok(())
@@ -269,7 +271,7 @@ fn id() -> io::Result<String> {
 }
 
 fn artifact_dir(home: &Path, session: &str) -> io::Result<PathBuf> {
-    let dir = target(home, session)?.with_extension("v2");
+    let dir = target(home, session)?.with_extension("peer");
     match fs::DirBuilder::new().mode(0o700).create(&dir) {
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
         result => result?,

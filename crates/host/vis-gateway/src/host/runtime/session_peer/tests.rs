@@ -3,12 +3,12 @@ use serde_json::{Value, json};
 
 fn valid_frames() -> Value {
     serde_json::from_str(include_str!(
-        "../../../../../../../contract/fixtures/runtime-session-v2/valid.json"
+        "../../../../../../../contract/fixtures/runtime-session/valid.json"
     ))
     .unwrap()
 }
 
-fn v2_descriptor() -> Value {
+fn peer_descriptor() -> Value {
     let mut descriptor =
         vis_testkit::load_fixture("runtime-package")["valid"]["Session role only"]["value"].clone();
     descriptor["version"] = json!("0.0.2");
@@ -26,7 +26,7 @@ fn v2_descriptor() -> Value {
 #[test]
 fn frame_fixtures_match_the_contract() {
     let invalid: Value = serde_json::from_str(include_str!(
-        "../../../../../../../contract/fixtures/runtime-session-v2/invalid.json"
+        "../../../../../../../contract/fixtures/runtime-session/invalid.json"
     ))
     .unwrap();
     for (frames, valid) in [(valid_frames(), true), (invalid, false)] {
@@ -46,7 +46,7 @@ fn exact_output_byte_limit_is_allowed() {
 }
 
 #[test]
-fn v2_wire_is_selected_only_from_the_admitted_session_package() {
+fn peer_wire_is_selected_only_from_the_admitted_session_package() {
     struct Scratch(std::path::PathBuf);
     impl Drop for Scratch {
         fn drop(&mut self) {
@@ -57,7 +57,7 @@ fn v2_wire_is_selected_only_from_the_admitted_session_package() {
         std::env::temp_dir()
             .canonicalize()
             .unwrap()
-            .join(format!("vis-v2-package-{}", std::process::id())),
+            .join(format!("vis-peer-package-{}", std::process::id())),
     );
     let store = root.0.as_path();
     let packages = vis_testkit::load_fixture("runtime-package");
@@ -75,32 +75,32 @@ fn v2_wire_is_selected_only_from_the_admitted_session_package() {
         .unwrap();
         Package::read_at(&dir, super::super::Target::LinuxArm64).unwrap()
     };
-    let v1 = read(descriptor);
-    let digest = v1.review(store).unwrap();
-    let pin = format!("{}/{digest}", v1.descriptor().version);
+    let worker = read(descriptor);
+    let digest = worker.review(store).unwrap();
+    let pin = format!("{}/{digest}", worker.descriptor().version);
     assert_eq!(
-        reviewed_wire(&v1, store, Some(&pin), false, Gate::Off).unwrap(),
-        Wire::V1
+        reviewed_wire(&worker, store, Some(&pin), false, Gate::Off).unwrap(),
+        Wire::Worker
     );
-    assert!(reviewed_wire(&v1, store, Some("1/wrong"), false, Gate::Off).is_err());
-    let v2 = read(&v2_descriptor());
-    assert!(reviewed_wire(&v2, store, None, false, Gate::Off).is_err());
-    assert!(reviewed_wire(&v2, store, Some(&pin), false, Gate::FakePeer).is_err());
-    let digest = v2.digest().unwrap();
-    let v2_pin = format!("{}/{digest}", v2.descriptor().version);
-    assert!(reviewed_wire(&v2, store, None, false, Gate::FakePeer).is_err());
-    assert!(reviewed_wire(&v2, store, Some(&v2_pin), false, Gate::FakePeer).is_err());
-    assert!(reviewed_wire(&v2, store, None, false, Gate::FakePeer).is_err());
-    assert_eq!(v2.review(store).unwrap(), digest);
-    let selected = reviewed_wire(&v2, store, None, false, Gate::FakePeer).unwrap();
+    assert!(reviewed_wire(&worker, store, Some("1/wrong"), false, Gate::Off).is_err());
+    let peer = read(&peer_descriptor());
+    assert!(reviewed_wire(&peer, store, None, false, Gate::Off).is_err());
+    assert!(reviewed_wire(&peer, store, Some(&pin), false, Gate::FakePeer).is_err());
+    let digest = peer.digest().unwrap();
+    let peer_pin = format!("{}/{digest}", peer.descriptor().version);
+    assert!(reviewed_wire(&peer, store, None, false, Gate::FakePeer).is_err());
+    assert!(reviewed_wire(&peer, store, Some(&peer_pin), false, Gate::FakePeer).is_err());
+    assert!(reviewed_wire(&peer, store, None, false, Gate::FakePeer).is_err());
+    assert_eq!(peer.review(store).unwrap(), digest);
+    let selected = reviewed_wire(&peer, store, None, false, Gate::FakePeer).unwrap();
     assert_eq!(
-        reviewed_wire(&v2, store, Some(&v2_pin), false, Gate::FakePeer).unwrap(),
-        Wire::V2
+        reviewed_wire(&peer, store, Some(&peer_pin), false, Gate::FakePeer).unwrap(),
+        Wire::Peer
     );
-    std::fs::write(v2.root().join("bin/toy"), b"changed after review").unwrap();
-    assert!(reviewed_wire(&v2, store, None, false, Gate::FakePeer).is_err());
-    assert_eq!(selected, Wire::V2);
-    assert!(selected.require_v1().is_err());
+    std::fs::write(peer.root().join("bin/toy"), b"changed after review").unwrap();
+    assert!(reviewed_wire(&peer, store, None, false, Gate::FakePeer).is_err());
+    assert_eq!(selected, Wire::Peer);
+    assert!(selected.require_worker().is_err());
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn fake_peer_negotiates_exact_role_version_and_codec() {
     let offer = &frames["hello"]["frame"];
     let good = &frames["hello reply"]["frame"];
     let descriptor = vis_guest::runtime::package::parse_descriptor(
-        &serde_json::to_vec(&v2_descriptor()).unwrap(),
+        &serde_json::to_vec(&peer_descriptor()).unwrap(),
     )
     .unwrap();
     let exchange = |response: &Value| {
@@ -123,12 +123,12 @@ fn fake_peer_negotiates_exact_role_version_and_codec() {
         json!({"id": 1, "error": {"code": "unsupported", "message": "No common limits"}});
     assert_eq!(
         exchange(&refusal).unwrap_err(),
-        "Session v2 hello refused (unsupported): No common limits"
+        "Session peer hello refused (unsupported): No common limits"
     );
     refusal["id"] = json!(2);
     assert_ne!(
         exchange(&refusal).unwrap_err(),
-        "Session v2 hello refused (unsupported): No common limits"
+        "Session peer hello refused (unsupported): No common limits"
     );
     let mut equal = good.clone();
     equal["value"]["limits"] = offer["limits"].clone();

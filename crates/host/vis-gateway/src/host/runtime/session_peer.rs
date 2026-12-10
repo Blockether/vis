@@ -13,14 +13,14 @@ pub(super) enum Gate {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Wire {
-    V1,
+    Worker,
     #[cfg(test)]
-    V2,
+    Peer,
 }
 
 impl Wire {
-    pub(super) fn require_v1(self) -> io::Result<()> {
-        if self == Self::V1 {
+    pub(super) fn require_worker(self) -> io::Result<()> {
+        if self == Self::Worker {
             Ok(())
         } else {
             Err(disabled())
@@ -28,7 +28,7 @@ impl Wire {
     }
 }
 
-/// The production host only advertises native session v1 in this phase.
+/// The production host only advertises native session worker in this phase.
 pub(super) fn available(descriptor: &Descriptor) -> bool {
     descriptor.protocol_for(Role::Session) == Some(PROTOCOL_VERSION)
 }
@@ -48,7 +48,7 @@ pub(super) fn reviewed_wire(
             } else {
                 package.review(store)?;
             }
-            Ok(Wire::V1)
+            Ok(Wire::Worker)
         }
         #[cfg(test)]
         (Some(2), Gate::FakePeer) => {
@@ -56,10 +56,10 @@ pub(super) fn reviewed_wire(
             let expected = (descriptor.version.as_str(), digest.as_str());
             if pin.is_some_and(|pin| pin.split_once('/') != Some(expected)) {
                 return Err(io::Error::other(
-                    "Session v2 pin does not match the reviewed release.",
+                    "Session peer pin does not match the reviewed release.",
                 ));
             }
-            Ok(Wire::V2)
+            Ok(Wire::Peer)
         }
         _ => Err(disabled()),
     }
@@ -72,16 +72,16 @@ fn disabled() -> io::Error {
     )
 }
 
-/// Check both the JSON shape and the byte limits of a decoded v2 frame.
+/// Check both the JSON shape and the byte limits of a decoded session frame.
 #[cfg(test)]
 fn validate_frame(definition: Option<&str>, frame: &serde_json::Value) -> Result<(), String> {
-    const SCHEMA: &str = "runtime-session-v2";
+    const SCHEMA: &str = "runtime-session";
     if let Some(definition) = definition {
         vis_testkit::validate_schema(SCHEMA, definition, frame)?;
     } else {
         vis_testkit::validate_root_schema(SCHEMA, frame)?;
     }
-    vis_guest::runtime::session_v2::validate_frame_limits(frame).map_err(str::to_owned)
+    vis_guest::runtime::session_peer::validate_frame_limits(frame).map_err(str::to_owned)
 }
 
 /// Admit an already decoded hello reply. Phase 1 will own framing and the real transport.
@@ -105,7 +105,7 @@ fn negotiate(
     validate_frame(Some("hello"), offer)?;
     let reply = peer(offer);
     if reply["id"] != offer["id"] {
-        return Err("The session v2 hello reply ID does not match the offer.".into());
+        return Err("The session peer hello reply ID does not match the offer.".into());
     }
     if let Some(error) = reply.get("error") {
         validate_frame(Some("error_reply"), &reply)?;
@@ -113,7 +113,7 @@ fn negotiate(
         let message = error["message"]
             .as_str()
             .ok_or("Missing refusal message.")?;
-        return Err(format!("Session v2 hello refused ({code}): {message}"));
+        return Err(format!("Session peer hello refused ({code}): {message}"));
     }
     validate_frame(Some("hello_reply"), &reply)?;
     let selected = &reply["value"];
@@ -137,7 +137,7 @@ fn negotiate(
                 .is_some_and(|(selected, offered)| selected <= offered)
         })
     {
-        return Err("The session v2 hello does not match the reviewed package or offer.".into());
+        return Err("The session peer hello does not match the reviewed package or offer.".into());
     }
     Ok(selected.clone())
 }

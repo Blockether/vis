@@ -13,9 +13,9 @@ use std::{
 
 static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
-        "../../../../../../contract/schema/runtime-session-v2.json"
+        "../../../../../../contract/schema/runtime-session.json"
     ))
-    .expect("session v2 schema")
+    .expect("session peer schema")
 });
 static PACKAGE: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!(

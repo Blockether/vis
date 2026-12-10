@@ -17,7 +17,7 @@ async fn start(
     resources: &Path,
     package: Arc<Package>,
 ) -> Option<(Box<dyn RuntimeWorker>, Capabilities)> {
-    if !session_v2::available(package.descriptor()) {
+    if !session_peer::available(package.descriptor()) {
         return None;
     }
     let package = interpreter::bind_scope(package, home).await.ok()?;

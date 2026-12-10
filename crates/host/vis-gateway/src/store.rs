@@ -61,7 +61,7 @@ fn remove_checkpoints(home: &Path, id: &str) -> io::Result<()> {
     let history = missing_ok(fs::remove_dir_all(path.with_extension("history")));
     single
         .and(history)
-        .and(missing_ok(fs::remove_dir_all(path.with_extension("v2"))))
+        .and(missing_ok(fs::remove_dir_all(path.with_extension("peer"))))
 }
 
 #[cfg(any(
@@ -255,7 +255,10 @@ impl NativeStore {
     #[cfg(unix)]
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "the production session v2 activation gate is off")
+        expect(
+            dead_code,
+            reason = "the production session peer activation gate is off"
+        )
     )]
     pub(crate) fn claim_runtime_checkpoint(
         &self,
@@ -271,7 +274,10 @@ impl NativeStore {
     #[cfg(unix)]
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "the production session v2 activation gate is off")
+        expect(
+            dead_code,
+            reason = "the production session peer activation gate is off"
+        )
     )]
     pub(crate) fn commit_runtime_checkpoint(
         &self,

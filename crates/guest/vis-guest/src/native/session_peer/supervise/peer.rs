@@ -3,13 +3,13 @@ use super::*;
 pub(super) fn start(core: &Arc<Core>, stream: UnixStream) -> io::Result<()> {
     let retire = Arc::clone(core);
     thread::Builder::new()
-        .name("vis-v2-reaper".into())
+        .name("vis-peer-reaper".into())
         .spawn(move || retire.reap_when_closed())?;
     let reader = Arc::clone(core);
     let writer = Arc::clone(core);
     let send = stream.try_clone()?;
     thread::Builder::new()
-        .name("vis-v2-reader".into())
+        .name("vis-peer-reader".into())
         .spawn(move || {
             let error =
                 read_all(&reader, BufReader::new(stream)).expect_err("reader ends on error");
@@ -19,7 +19,7 @@ pub(super) fn start(core: &Arc<Core>, stream: UnixStream) -> io::Result<()> {
             reader.fail(error.to_string());
         })?;
     thread::Builder::new()
-        .name("vis-v2-writer".into())
+        .name("vis-peer-writer".into())
         .spawn(move || {
             if let Err(error) = write_all(&writer, send) {
                 writer.fail(error.to_string());

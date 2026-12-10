@@ -8,7 +8,7 @@ use std::{
 };
 use vis_guest::native::{
     LaunchPurpose, LaunchStdio, Launcher, StopScope, WorkerProcess,
-    session_v2::{
+    session_peer::{
         supervise::{InterruptReason, Launch, Offer, Session, SessionError},
         wire::{Codec, Limits},
     },

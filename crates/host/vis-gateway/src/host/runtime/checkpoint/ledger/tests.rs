@@ -23,7 +23,7 @@ fn session(db: &SqliteStore) -> (CheckpointIdentity, String) {
     let session = db
         .session_create(&NewSession {
             root: "/work".into(),
-            runtime_artifact_digest: Some("v2".into()),
+            runtime_artifact_digest: Some("peer".into()),
             runtime_id: Some("toy".into()),
             ..Default::default()
         })
@@ -75,9 +75,9 @@ async fn generation_captures_only_settled_state_and_restore_is_one_shot() {
     let (store, opened, worker) =
         NativeStore::start(home.0.to_string_lossy().into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
-    let pin = Some("v2".to_owned());
+    let pin = Some("peer".to_owned());
     let mut generation =
-        Generation::claim(&store, &home.0, key.clone(), pin.clone(), approved("v2"))
+        Generation::claim(&store, &home.0, key.clone(), pin.clone(), approved("peer"))
             .await
             .unwrap();
     assert!(generation.before_eval().is_err());
@@ -101,7 +101,7 @@ async fn generation_captures_only_settled_state_and_restore_is_one_shot() {
         .await
         .unwrap();
     drop(generation);
-    let mut fresh = Generation::claim(&store, &home.0, key, pin, approved("v2"))
+    let mut fresh = Generation::claim(&store, &home.0, key, pin, approved("peer"))
         .await
         .unwrap();
     fresh
@@ -138,7 +138,7 @@ fn checkpoint_rejects_bad_seals_oversized_writes_and_wrong_codec() {
         identity: key.clone(),
         turn: turn.clone(),
         generation: "one".into(),
-        pin: "v2".into(),
+        pin: "peer".into(),
         codec: codec(),
         bytes: 0,
         sha256: String::new(),
@@ -168,7 +168,7 @@ fn checkpoint_rejects_bad_seals_oversized_writes_and_wrong_codec() {
         }])
         .is_err()
     );
-    let mut invalid = approved("v2");
+    let mut invalid = approved("peer");
     invalid.codec.version = 0;
     assert!(approve_codec(&key, &invalid).is_err());
     let (row, _) = stage(&dir, row(), capture_bytes).unwrap();
@@ -203,7 +203,7 @@ fn crash_after_artifact_before_checkpoint_row() {
             sha256: String::new(),
             artifact: id().unwrap(),
             provenance: CheckpointProvenance::LocalConversion {
-                source_pin: "v2".into(),
+                source_pin: "peer".into(),
             },
         };
         let (row, _) = stage(&dir, row, capture_bytes).unwrap();
@@ -219,7 +219,7 @@ fn crash_after_artifact_before_checkpoint_row() {
     let db = SqliteStore::open(&home.0).unwrap();
     let (key, turn) = session(&db);
     let dir = artifact_dir(&home.0, &key.session).unwrap();
-    db.session_claim_checkpoint(&key, "before", Some("v2"))
+    db.session_claim_checkpoint(&key, "before", Some("peer"))
         .unwrap()
         .unwrap();
     let (row, _) = stage(
@@ -228,7 +228,7 @@ fn crash_after_artifact_before_checkpoint_row() {
             identity: key.clone(),
             turn,
             generation: "before".into(),
-            pin: "v2".into(),
+            pin: "peer".into(),
             codec: codec(),
             bytes: 0,
             sha256: String::new(),
@@ -239,7 +239,7 @@ fn crash_after_artifact_before_checkpoint_row() {
     )
     .unwrap();
     assert!(
-        db.session_commit_checkpoint(Some("v2"), None, &row)
+        db.session_commit_checkpoint(Some("peer"), None, &row)
             .unwrap()
     );
     drop(db);
@@ -271,10 +271,10 @@ fn crash_after_artifact_before_checkpoint_row() {
             .unwrap()
             .runtime_artifact_digest
             .as_deref(),
-        Some("v2")
+        Some("peer")
     );
     let head = db
-        .session_claim_checkpoint(&key, "reopen", Some("v2"))
+        .session_claim_checkpoint(&key, "reopen", Some("peer"))
         .unwrap()
         .unwrap();
     assert_eq!(head.current, Some(row));
@@ -284,14 +284,14 @@ fn crash_after_artifact_before_checkpoint_row() {
 fn snapshot_cannot_export_or_import_checkpoint_state() {
     let db = SqliteStore::memory().unwrap();
     let (key, turn) = session(&db);
-    db.session_claim_checkpoint(&key, "one", Some("v2"))
+    db.session_claim_checkpoint(&key, "one", Some("peer"))
         .unwrap()
         .unwrap();
     let row = RuntimeCheckpoint {
         identity: key.clone(),
         turn,
         generation: "one".into(),
-        pin: "v2".into(),
+        pin: "peer".into(),
         codec: codec(),
         bytes: 11,
         sha256: "a".repeat(64),
@@ -299,7 +299,7 @@ fn snapshot_cannot_export_or_import_checkpoint_state() {
         provenance: CheckpointProvenance::LocalCapture,
     };
     assert!(
-        db.session_commit_checkpoint(Some("v2"), None, &row)
+        db.session_commit_checkpoint(Some("peer"), None, &row)
             .unwrap()
     );
     let mut tree = db.snapshot_tree(&key.session, 1024).unwrap().unwrap();
@@ -347,7 +347,7 @@ async fn failed_candidate_restore_keeps_the_legacy_pin_and_checkpoint() {
         &store,
         &home.0,
         key.clone(),
-        Some("v2".into()),
+        Some("peer".into()),
         approved("next"),
     )
     .await
@@ -368,7 +368,7 @@ async fn failed_candidate_restore_keeps_the_legacy_pin_and_checkpoint() {
             .unwrap()
             .runtime_artifact_digest
             .as_deref(),
-        Some("v2")
+        Some("peer")
     );
     drop(generation);
     drop(store);

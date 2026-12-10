@@ -7,7 +7,7 @@ fn configure_uses_the_same_declarations_as_legacy() {
     let rows = crate::host::runtime::bindings::with_session_services(vec![], true);
     let catalog = Catalog::new(rows.clone()).unwrap();
     let frame = catalog.configure(7, 3, &Object::new());
-    vis_testkit::validate_schema("runtime-session-v2", "configure", &frame).unwrap();
+    vis_testkit::validate_schema("runtime-session", "configure", &frame).unwrap();
     assert_eq!(frame["tools"].as_array().unwrap().len(), rows.len());
     let ask = frame["tools"]
         .as_array()

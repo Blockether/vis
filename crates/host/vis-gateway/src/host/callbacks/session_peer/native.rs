@@ -1,7 +1,7 @@
 //! Bind the local invoke router to the native session supervisor.
 
 use super::*;
-use vis_guest::native::session_v2::{
+use vis_guest::native::session_peer::{
     supervise::{Call, CallHandler, CallReply, EvalKey},
     wire::PeerError,
 };

@@ -4,7 +4,10 @@ mod history;
 #[cfg(unix)]
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "the production session v2 activation gate is off")
+    expect(
+        dead_code,
+        reason = "the production session peer activation gate is off"
+    )
 )]
 pub(super) mod ledger;
 pub(super) mod legacy;

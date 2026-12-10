@@ -27,7 +27,7 @@ mod review;
     clippy::indexing_slicing,
     reason = "Schema fields and checked buffer or UTF-8 boundaries govern wire indexing"
 )]
-pub mod session_v2;
+pub mod session_peer;
 mod target;
 pub mod transfer;
 

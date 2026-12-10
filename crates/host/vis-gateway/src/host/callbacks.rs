@@ -2,7 +2,7 @@
 
 mod history;
 #[expect(dead_code, reason = "native session activation is gated until phase 2")]
-pub(in crate::host) mod session_v2;
+pub(in crate::host) mod session_peer;
 mod tasks;
 
 use serde_json::{Value, json};

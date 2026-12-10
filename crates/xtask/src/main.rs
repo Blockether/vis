@@ -101,10 +101,10 @@ fn run(root: &Path, check: bool) -> ExitCode {
         Ok(limits) => limits,
         Err(error) => return fail(&error),
     };
-    let session_v2 = openapi::read_schema(root, "runtime-session-v2");
-    let Some(session_v2_limits) = session_v2_limits(&session_v2) else {
+    let session_peer = openapi::read_schema(root, "runtime-session");
+    let Some(session_peer_limits) = session_peer_limits(&session_peer) else {
         return fail(&std::io::Error::other(
-            "Missing session v2 output byte limit.",
+            "Missing session peer output byte limit.",
         ));
     };
     let openapi = openapi::generate(root, &schema);
@@ -125,8 +125,8 @@ fn run(root: &Path, check: bool) -> ExitCode {
             limits(&schema).into_bytes(),
         ),
         (
-            root.join("crates/guest/vis-guest/src/runtime/session_v2_limits_gen.rs"),
-            session_v2_limits.into_bytes(),
+            root.join("crates/guest/vis-guest/src/runtime/session_peer_limits_gen.rs"),
+            session_peer_limits.into_bytes(),
         ),
         (
             root.join("crates/core/vis-core/src/contract_data.rs"),
@@ -311,7 +311,7 @@ fn limits(schema: &Value) -> String {
     )
 }
 
-fn session_v2_limits(schema: &Value) -> Option<String> {
+fn session_peer_limits(schema: &Value) -> Option<String> {
     let bytes = schema
         .pointer("/$defs/output/properties/text/x-vis-max-bytes")?
         .as_u64()?;

@@ -420,7 +420,7 @@
       "maxProperties": 5,
       "properties": {
         "required_features": {
-          "description": "Session v2 features that the peer must confirm in hello.",
+          "description": "Session peer features that the peer must confirm in hello.",
           "$ref": "#/$defs/session_features"
         },
         "tool": {

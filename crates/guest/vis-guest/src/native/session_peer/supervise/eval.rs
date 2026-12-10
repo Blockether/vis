@@ -122,7 +122,7 @@ impl Session {
             }
         };
         let started = thread::Builder::new()
-            .name("vis-v2-eval-blob".into())
+            .name("vis-peer-eval-blob".into())
             .spawn(move || {
                 let deadline = Instant::now() + START_LIMIT;
                 let stream = bulk::bind(&listener, &token, deadline, || core.alive());
