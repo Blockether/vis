@@ -446,8 +446,8 @@ def present_nesting(*, phase, result=None, error=None, **_):
     )
 
 
-def after_edit(call):
-    check_nesting()
+async def after_edit(call):
+    await check_nesting()
 
 
 def context(env):
