@@ -270,8 +270,8 @@ async fn rejects_an_unnegotiated_chunk() {
     })
     .await;
     assert!(matches!(
-        result,
-        Err(Error::Protocol("No extension bulk stream was opened."))
+        result.unwrap_err().as_ref(),
+        Error::Protocol("No extension bulk stream was opened.")
     ));
 }
 

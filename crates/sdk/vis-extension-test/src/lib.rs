@@ -139,7 +139,7 @@ pub async fn with_worker<F, T>(
     extension: Extension,
     timeout: Duration,
     script: F,
-) -> vis_extension::Result<T>
+) -> Result<T, Box<vis_extension::Error>>
 where
     F: AsyncFnOnce(Host) -> T,
 {
