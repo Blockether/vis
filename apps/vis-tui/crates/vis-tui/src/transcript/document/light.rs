@@ -37,6 +37,14 @@ fn save_style(styles: &mut Vec<Style>, style: Style) -> Option<u8> {
     Some(at)
 }
 
+fn short_target(target: &Target) -> bool {
+    match target {
+        Target::Fork { session, turn } => session.len().saturating_add(turn.len()) <= 1024,
+        Target::Link { url, .. } | Target::Path(url) | Target::Toggle(url) => url.len() <= 1024,
+        _ => false,
+    }
+}
+
 impl Line {
     fn pack(row: &Row, end: usize, styles: &mut Vec<Style>) -> Option<Self> {
         if row.activity_ink_carry.is_some()
@@ -74,7 +82,7 @@ impl Rows {
             (String::new(), Vec::new(), Vec::new(), Vec::new());
         for (index, row) in rows.iter().enumerate() {
             for (col, run) in &row.runs {
-                if text.len().saturating_add(run.text.len()) > 8192 {
+                if runs.len() >= 256 || text.len().saturating_add(run.text.len()) > 8192 {
                     return None;
                 }
                 text.push_str(&run.text);
@@ -86,6 +94,12 @@ impl Rows {
             }
             lines.push(Line::pack(row, runs.len(), &mut styles)?);
             if !row.hits.is_empty() {
+                if hits.len() >= 16
+                    || row.hits.len() > 8
+                    || row.hits.iter().any(|(_, _, target)| !short_target(target))
+                {
+                    return None;
+                }
                 hits.push((index, row.hits.clone().into_boxed_slice()));
             }
         }
@@ -175,6 +189,9 @@ mod tests {
             assert_eq!(old.selection, new.selection);
         }
         rows[1].activity_ink_carry = Some("answer-fg");
+        assert!(Rows::pack(&rows).is_none());
+        rows[1].activity_ink_carry = None;
+        rows[1].hit(4, 8, Target::Path("p".repeat(1025)));
         assert!(Rows::pack(&rows).is_none());
     }
 }
