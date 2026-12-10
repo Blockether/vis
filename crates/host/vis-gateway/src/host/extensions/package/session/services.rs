@@ -4,6 +4,7 @@ pub(super) mod activity;
 mod attachments;
 mod bus;
 mod contracts;
+pub(in crate::host) use contracts::problems as contract_problems;
 mod gateway_stream;
 mod input;
 mod interactive;
@@ -17,6 +18,7 @@ pub(super) use bus::Bus;
 pub(super) use interactive::Interactive;
 pub(super) use relay::{Relay, WorkerPeer};
 pub(in crate::host) use relay::{release_session, reload};
+pub(in crate::host) use ui_media::reply as ui_media_fields;
 
 use crate::store::NativeStore;
 use serde_json::{Value, json};

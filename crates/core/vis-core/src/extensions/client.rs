@@ -292,6 +292,14 @@ impl Registry {
         })
     }
 
+    /// Check that the declaration era has not been detached or replaced.
+    pub fn is_current(&self, binding: &Binding) -> bool {
+        self.0
+            .borrow()
+            .get(&binding.sid)
+            .is_some_and(|row| Rc::ptr_eq(&row.era, &binding.era))
+    }
+
     pub fn detach_owned(&self, sid: &str, owner: &str) -> Result<(), ApiError> {
         let mut all = self.0.borrow_mut();
         if let Some(r) = all.get_mut(sid) {

@@ -3,7 +3,7 @@
 use super::*;
 use std::sync::mpsc;
 use tokio::sync::oneshot;
-use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
+use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest, file_bindings};
 use vis_guest::{
     HostResult,
     runtime::{Eval, Hello, Runtime},

@@ -1,6 +1,8 @@
 //! Move admitted worker calls onto the local gateway loop.
 
 mod history;
+#[expect(dead_code, reason = "native session activation is gated until phase 2")]
+pub(in crate::host) mod session_v2;
 mod tasks;
 
 use serde_json::{Value, json};
@@ -232,6 +234,17 @@ impl Bindings {
                         .any(|client| same_binding(&client.tool, &row.tool))
                 }),
         )
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "native session activation is gated until phase 2")
+    )]
+    pub(crate) fn session_declarations(&self) -> Vec<ToolBinding> {
+        self.declarations()
+            .into_iter()
+            .filter(|row| row.tool != tasks::DOOR)
+            .collect()
     }
 
     pub fn declarations(&self) -> Vec<ToolBinding> {
@@ -470,7 +483,7 @@ impl Dispatch {
                     &name,
                     args,
                     &self.bindings,
-                    &cancel,
+                    Control::unobserved(&cancel),
                 )
                 .await
             };
@@ -539,6 +552,20 @@ fn arguments(name: &str, args: HostArguments) -> Result<Value, ApiError> {
     Ok(Value::Object(fields))
 }
 
+struct Control<'a> {
+    cancel: &'a CallbackCancel,
+    waiting: &'a dyn Fn(bool),
+}
+
+impl<'a> Control<'a> {
+    fn unobserved(cancel: &'a CallbackCancel) -> Self {
+        Self {
+            cancel,
+            waiting: &|_| {},
+        }
+    }
+}
+
 async fn dispatch(
     gw: &Rc<Gateway>,
     sid: &str,
@@ -546,7 +573,7 @@ async fn dispatch(
     name: &str,
     args: HostArguments,
     bindings: &Bindings,
-    cancel: &CallbackCancel,
+    control: Control<'_>,
 ) -> Result<Value, ApiError> {
     if name == history::TOOL && bindings.history {
         return history::read(gw, sid, activation, bindings.manual_history.as_ref(), args).await;
@@ -651,7 +678,7 @@ async fn dispatch(
                 gateway: Rc::downgrade(gw),
                 sid,
                 activation,
-                cancel,
+                cancel: control.cancel,
                 roots: &bindings.mcp_roots,
                 model: bindings.mcp_sampling.as_deref(),
             };
@@ -750,7 +777,8 @@ async fn dispatch(
         )
         .await;
     }
-    let response = agents::host_call(gw, sid, activation, name, args).await?;
+    let response =
+        agents::host_call_observed(gw, sid, activation, name, args, control.waiting).await?;
     if name == "council.run" {
         let mut handles = Vec::new();
         for row in response.as_array().into_iter().flatten() {

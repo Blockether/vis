@@ -1,0 +1,82 @@
+//! Bind the local invoke router to the native session supervisor.
+
+use super::*;
+use vis_guest::native::session_v2::{
+    supervise::{Call, CallHandler, CallReply, EvalKey},
+    wire::PeerError,
+};
+
+impl From<EvalKey> for Ticket {
+    fn from(key: EvalKey) -> Self {
+        Self {
+            generation: key.generation,
+            eval: key.eval,
+            revision: key.revision,
+        }
+    }
+}
+
+fn ticket(call: &Call) -> Ticket {
+    Ticket {
+        generation: call.generation,
+        eval: call.eval,
+        revision: call.revision,
+    }
+}
+
+impl CallHandler for Bridge {
+    fn invoke(&self, call: Call, reply: CallReply) {
+        self.invoke(
+            Invoke {
+                ticket: ticket(&call),
+                id: call.id,
+                tool: call.tool,
+                args: call.args,
+            },
+            Box::new(reply),
+        );
+    }
+
+    fn cancel(&self, call: &Call) {
+        self.cancel(ticket(call), call.id);
+    }
+}
+
+impl Reply for CallReply {
+    fn live(&self) -> bool {
+        !self.is_cancelled()
+    }
+
+    fn waiting(&self, waiting: bool) {
+        self.set_waiting(waiting);
+    }
+
+    fn finish(self: Box<Self>, result: Answer) {
+        (*self).finish(result.map_err(|error| peer_error(&error)));
+    }
+}
+
+fn peer_error(error: &ApiError) -> PeerError {
+    let envelope = error.envelope();
+    let mut data = envelope
+        .get("error")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut code = take_text(&mut data, "type", "tool-failed");
+    code.truncate(code.floor_char_boundary(128));
+    let mut message = take_text(&mut data, "message", "Host call failed.");
+    message.truncate(message.floor_char_boundary(65_536));
+    PeerError {
+        code,
+        message,
+        data: (!data.is_empty()).then_some(Value::Object(data)),
+    }
+}
+
+fn take_text(data: &mut Object, key: &str, fallback: &str) -> String {
+    match data.remove(key) {
+        Some(Value::String(text)) if !text.is_empty() => text,
+        _ => fallback.into(),
+    }
+}

@@ -66,10 +66,18 @@ pub(super) async fn package_display(
     package: Arc<Package>,
     source: String,
 ) -> Option<String> {
+    // A thin session package has no formatter door. Keep the display source unchanged.
+    if identity_display(package.descriptor()) {
+        return None;
+    }
     let (peer, caps) = start(home, resources, package).await?;
     let formatted = display(peer.as_ref(), &caps, source).await;
     let _ = peer.stop().await;
     formatted
+}
+
+fn identity_display(descriptor: &Descriptor) -> bool {
+    descriptor.protocol_for(Role::Session) == Some(2)
 }
 
 async fn display(peer: &dyn RuntimeWorker, caps: &Capabilities, source: String) -> Option<String> {

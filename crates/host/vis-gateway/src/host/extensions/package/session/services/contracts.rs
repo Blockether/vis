@@ -26,7 +26,11 @@ fn table() -> &'static Value {
 }
 
 /// The sorted fault lines of `value`, or the refusal text for an unknown schema.
-pub(super) fn problems(name: &str, definition: &str, value: &Value) -> Result<Vec<String>, String> {
+pub(in crate::host) fn problems(
+    name: &str,
+    definition: &str,
+    value: &Value,
+) -> Result<Vec<String>, String> {
     let unknown = || "Unknown contract schema.".to_owned();
     let mut chars = name.chars();
     if !chars.next().is_some_and(|c| c.is_ascii_lowercase())

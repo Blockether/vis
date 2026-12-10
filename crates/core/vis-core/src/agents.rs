@@ -2065,6 +2065,18 @@ pub async fn host_call(
     name: &str,
     args: Value,
 ) -> Result<Value, ApiError> {
+    host_call_observed(gw, sid, activation, name, args, &|_| {}).await
+}
+
+/// Expose only time spent in the admitted Council reply wait.
+pub async fn host_call_observed(
+    gw: &Gateway,
+    sid: &str,
+    activation: &str,
+    name: &str,
+    args: Value,
+    waiting: &dyn Fn(bool),
+) -> Result<Value, ApiError> {
     if !args.is_object() {
         return Err(invalid("Expected a Council argument object"));
     }
@@ -2096,7 +2108,7 @@ pub async fn host_call(
             gw.team().changed(gw, sid, args.get("after")).await
         }
         "council.ask" | "council.ask_budget" | "council.ask_files" => {
-            ask(gw, sid, activation, name, args).await
+            ask(gw, sid, activation, name, args, waiting).await
         }
         "council.result" => report_result(gw, sid, &args).await,
         "subagent.wait" => wait_for(gw, sid, args).await,
@@ -2250,6 +2262,7 @@ async fn ask(
     activation: &str,
     name: &str,
     args: Value,
+    waiting: &dyn Fn(bool),
 ) -> Result<Value, ApiError> {
     let store = &gw.services().store;
     let Some(child) = store.agent_get(sid.into()).await? else {
@@ -2357,7 +2370,9 @@ async fn ask(
         {
             break Value::Null;
         }
+        waiting(true);
         clock.sleep(50).await;
+        waiting(false);
     };
     if kind == "budget" {
         let before = child["iteration_budget"].as_i64().unwrap_or_default();

@@ -24,7 +24,8 @@ impl CallbackCancel {
         Arc::downgrade(&self.0)
     }
 
-    pub(crate) fn cancel(&self) {
+    /// Wake or fence work dispatched by a host-owned callback lease.
+    pub fn cancel(&self) {
         self.0.store(true, Ordering::Release);
     }
 }

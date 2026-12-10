@@ -1,6 +1,9 @@
 //! Start the installed worker on its first tool call. Text turns need no worker.
 
 mod automation;
+pub(in crate::host) mod bindings;
+#[expect(dead_code, reason = "native session activation is gated until phase 2")]
+pub(in crate::host) mod catalog;
 pub(crate) mod checkpoint;
 mod cli;
 mod digest;
@@ -20,6 +23,8 @@ mod retained;
 pub(crate) mod scratch;
 mod sdk_shell;
 mod session_facts;
+#[expect(dead_code, reason = "native session activation is gated until phase 2")]
+mod session_prompt;
 mod session_v2;
 pub(super) mod setting_owner;
 mod skills;
@@ -58,7 +63,7 @@ use vis_engine::{
 use vis_guest::jail::files::{Authority, Identity};
 #[cfg(unix)]
 use vis_guest::jail::{Jail, Launcher};
-use vis_guest::native::{Package, PackageRuntime, Target, file_bindings};
+use vis_guest::native::{Package, PackageRuntime, Target};
 use vis_guest::{
     Namespace,
     runtime::{self, Descriptor, Object, Operation, Role, StateFormat, package},
@@ -2054,14 +2059,11 @@ impl LazyWorker {
                     "filesystem_roots":filesystem_roots}),
             );
         }
-        let mut add = declarations;
-        if cap.supports(runtime::SESSION_SERVICES) {
-            add.extend(file_bindings());
-            if has_shell {
-                add.extend(vis_tools::Tools::session_shell_bindings());
-            }
-            add.push(super::input::binding());
-        }
+        let add = if cap.supports(runtime::SESSION_SERVICES) {
+            bindings::with_session_services(declarations, has_shell)
+        } else {
+            declarations
+        };
         if cap.supports(runtime::PROMPT_SECTIONS) {
             let mut ids: Vec<_> = add.iter().map(|binding| binding.tool.as_str()).collect();
             ids.sort_unstable();

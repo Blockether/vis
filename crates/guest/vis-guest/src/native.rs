@@ -38,7 +38,9 @@ pub use package::{
     windows_python_jail_error,
 };
 #[cfg(any(unix, windows))]
-pub use package_calls::{SESSION_ASK_FORM, file_bindings};
+pub use package_calls::{
+    SESSION_ASK_FORM, arguments as session_arguments, file_bindings, result as session_result,
+};
 #[cfg(any(unix, windows))]
 pub use peer::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 #[cfg(any(unix, windows))]

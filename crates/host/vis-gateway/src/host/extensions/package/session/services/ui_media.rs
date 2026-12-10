@@ -413,7 +413,7 @@ fn media(rule: &Rule<'_>, request: &Value) -> Result<Value, String> {
     Ok(json!({"kind":found_kind,"media_type":found,"data":base64_encode(&bytes)}))
 }
 
-pub(super) fn reply(rule: &str, request: &Value) -> Result<Value, String> {
+pub(in crate::host) fn reply(rule: &str, request: &Value) -> Result<Value, String> {
     if !matches!(rule, PICTURE | MEDIA) {
         return Err("Give the picture or media rule.".into());
     }

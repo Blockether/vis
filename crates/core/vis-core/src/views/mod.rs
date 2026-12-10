@@ -4,6 +4,7 @@ mod extension;
 mod faults;
 mod materialize;
 mod operator;
+mod session_guest;
 mod surfaces;
 mod worker;
 mod worker_input;
@@ -57,12 +58,13 @@ pub enum Owner {
     AppDoor(String),
     Extension(String),
     Guest,
+    SessionGuest(String),
 }
 
 impl Owner {
     fn name(&self) -> Option<String> {
         match self {
-            Self::Unowned | Self::Guest => None,
+            Self::Unowned | Self::Guest | Self::SessionGuest(_) => None,
             Self::Lease(id) => Some(format!("sdk-lease/{id}")),
             Self::AppDoor(name) => Some(format!("sdk/{name}")),
             Self::Extension(name) => Some(name.clone()),

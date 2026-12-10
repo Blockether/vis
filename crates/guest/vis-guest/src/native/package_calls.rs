@@ -20,7 +20,7 @@ fn discovery(name: &str, payload: &mut Object) -> Vec<Value> {
         .collect()
 }
 
-pub(crate) fn arguments(
+pub fn arguments(
     service: &str,
     mut payload: Object,
 ) -> Option<(Option<&'static str>, Vec<Value>, Option<Object>)> {
@@ -83,7 +83,7 @@ pub(crate) fn arguments(
     Some((Some(*name), args, kwargs))
 }
 
-pub(crate) fn result(name: Option<&str>, value: Value) -> Option<Value> {
+pub fn result(name: Option<&str>, value: Value) -> Option<Value> {
     match name {
         Some("__vis_attach_page__") => {
             let decoded: Value = serde_json::from_str(value.as_str()?).ok()?;

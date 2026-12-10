@@ -338,7 +338,20 @@ impl ViewRegistry {
         sid: &'a str,
         owner: Owner,
         body: Value,
-        mut interrupted: crate::ports::LocalBoxFuture<'a, ()>,
+        interrupted: crate::ports::LocalBoxFuture<'a, ()>,
+    ) -> ApiFuture<'a, Value> {
+        self.ask_input_observed(gw, sid, owner, body, interrupted, Box::new(|_| {}))
+    }
+
+    /// Report a wait only when the owned input receipt is live and not settled.
+    pub fn ask_input_observed<'a>(
+        &'a self,
+        gw: Weak<Gateway>,
+        sid: &'a str,
+        owner: Owner,
+        body: Value,
+        interrupted: crate::ports::LocalBoxFuture<'a, ()>,
+        waiting: Box<dyn Fn(bool) + 'a>,
     ) -> ApiFuture<'a, Value> {
         Box::pin(async move {
             let (opened, clock) = {
@@ -351,25 +364,7 @@ impl ViewRegistry {
                 .as_str()
                 .and_then(|id| self.input_owned(sid, id, &owner))
                 .ok_or_else(lost)?;
-            let result = {
-                let response = async {
-                    loop {
-                        let serial = entry.signal.serial.get();
-                        if let Some(answer) = entry.result() {
-                            return answer;
-                        }
-                        entry.signal.wait(serial, &*clock, 30_000).await;
-                    }
-                };
-                let mut response = std::pin::pin!(response);
-                std::future::poll_fn(|cx| {
-                    if interrupted.as_mut().poll(cx).is_ready() {
-                        return std::task::Poll::Ready(None);
-                    }
-                    response.as_mut().poll(cx).map(Some)
-                })
-                .await
-            };
+            let result = wait_input(&entry, &*clock, interrupted, &*waiting).await;
             if let Some(result) = result {
                 return Ok(result);
             }
@@ -1066,4 +1061,39 @@ impl ViewRegistry {
             Ok(answer)
         })
     }
+}
+
+async fn wait_input(
+    entry: &Entry,
+    clock: &dyn crate::ports::Clock,
+    mut interrupted: crate::ports::LocalBoxFuture<'_, ()>,
+    waiting: &dyn Fn(bool),
+) -> Option<Value> {
+    let response = async {
+        loop {
+            let serial = entry.signal.serial.get();
+            if let Some(answer) = entry.result() {
+                return answer;
+            }
+            entry.signal.wait(serial, clock, 30_000).await;
+        }
+    };
+    let mut response = std::pin::pin!(response);
+    let mut parked = false;
+    let result = std::future::poll_fn(|cx| {
+        if interrupted.as_mut().poll(cx).is_ready() {
+            return std::task::Poll::Ready(None);
+        }
+        let result = response.as_mut().poll(cx);
+        if result.is_pending() && !parked {
+            parked = true;
+            waiting(true);
+        }
+        result.map(Some)
+    })
+    .await;
+    if parked {
+        waiting(false);
+    }
+    result
 }

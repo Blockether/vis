@@ -47,7 +47,10 @@ pub(super) use package::session::{
     directories,
     loose::{clear as clear_loose_discovery, names as loose_names},
     package_skills, run_automation,
-    services::{release_session as release_worker_views, reload as reload_worker_views},
+    services::{
+        contract_problems, release_session as release_worker_views, reload as reload_worker_views,
+        ui_media_fields,
+    },
     setting_owner,
 };
 
@@ -173,6 +176,23 @@ pub(super) async fn call(
     name: &str,
     args: vis_guest::HostArguments,
 ) -> Result<serde_json::Value, vis_core::ApiError> {
+    call_observed(gw, binding, name, args, &|_| {}).await
+}
+
+#[cfg(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+pub(super) async fn call_observed(
+    gw: &vis_core::Gateway,
+    binding: Option<&extensions::client::Binding>,
+    name: &str,
+    args: vis_guest::HostArguments,
+    waiting: &dyn Fn(bool),
+) -> Result<serde_json::Value, vis_core::ApiError> {
     use vis_core::ApiError;
     let binding = binding.ok_or_else(|| {
         extensions::client::owner_error("No client extension owns this callback.")
@@ -188,7 +208,13 @@ pub(super) async fn call(
         args.args,
         args.kwargs.unwrap_or_default().into(),
     )?;
-    let reply = tokio::time::timeout(std::time::Duration::from_secs(60), pending)
+    let mut pending = std::pin::pin!(pending);
+    let observed = std::future::poll_fn(|cx| {
+        let step = pending.as_mut().poll(cx);
+        waiting(step.is_pending());
+        step
+    });
+    let reply = tokio::time::timeout(std::time::Duration::from_secs(60), observed)
         .await
         .map_err(|_| {
             ApiError::new(

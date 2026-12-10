@@ -138,7 +138,7 @@ impl Handles {
         Ok(row)
     }
 
-    fn resolve(&self, handle: &Value) -> Option<Value> {
+    pub(super) fn resolve(&self, handle: &Value) -> Option<Value> {
         let handles = self.0.borrow();
         let row = handles.get(handle["id"].as_str()?)?;
         (handle["token"].is_string() && row["restore_key"] == handle["token"]).then(|| row.clone())

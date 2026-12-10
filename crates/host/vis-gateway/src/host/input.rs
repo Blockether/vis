@@ -34,7 +34,7 @@ pub(super) async fn dispatch(
         .await
 }
 
-fn package_request(mut args: HostArguments) -> Result<Value, ApiError> {
+pub(super) fn package_request(mut args: HostArguments) -> Result<Value, ApiError> {
     let invalid = || ApiError::new(400, "invalid-request", "Invalid input request.");
     let mut params = args.kwargs.take().ok_or_else(invalid)?;
     if !args.args.is_empty() || params.len() != 1 {
