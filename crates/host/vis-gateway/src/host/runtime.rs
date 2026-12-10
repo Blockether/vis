@@ -1134,11 +1134,13 @@ impl Tools for LazyWorker {
                 return Some(result.unwrap_or_else(|error| failed(error.to_string())));
             }
             // Keep the invocation and activation alive for the peer's unwind fence.
-            // The supervisor reaps a peer that fails to settle within its grace period.
-            if !cancel.parking() && interrupt.send() {
-                drop(run.await);
+            // Keep a finished block's result even when its checkpoint is cancelled.
+            if cancel.parking() || !interrupt.send() {
+                return None;
             }
-            None
+            let settled = interrupt.settled.get();
+            let result = run.await;
+            settled.then(|| result.unwrap_or_else(|error| failed(error.to_string())))
         })
     }
 }
@@ -1146,6 +1148,9 @@ impl Tools for LazyWorker {
 #[derive(Default)]
 struct EvalInterrupt {
     sent: Cell<bool>,
+    settled: Cell<bool>,
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    capture_cancel: tokio::sync::Notify,
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     peer: Cell<Option<Rc<session_peer::live::Peer>>>,
 }
@@ -1169,7 +1174,11 @@ impl EvalInterrupt {
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         if let Some(peer) = self.peer.take() {
             self.sent.set(true);
-            peer.interrupt();
+            if self.settled.get() {
+                self.capture_cancel.notify_one();
+            } else {
+                peer.interrupt();
+            }
             return true;
         }
         false
@@ -1330,8 +1339,15 @@ impl LazyWorker {
                 interrupt.bind(worker);
             }
             let mut result = worker.run(call).await;
+            if let Some(interrupt) = interrupt {
+                interrupt.settled.set(true);
+            }
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-            let retire_peer = self.settle_peer(worker, &mut result).await;
+            let capture_cancel = interrupt
+                .filter(|interrupt| !interrupt.sent.get())
+                .map(|interrupt| &interrupt.capture_cancel);
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+            let retire_peer = self.settle_peer(worker, &mut result, capture_cancel).await;
             #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
             let retire_peer = false;
             if interrupt.is_some_and(EvalInterrupt::unbind) {
@@ -1627,7 +1643,12 @@ fn removed_program_folder(exe: &Path) -> Option<&Path> {
 
 impl LazyWorker {
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-    async fn settle_peer(&self, worker: &mut retained::Worker, result: &mut ToolResult) -> bool {
+    async fn settle_peer(
+        &self,
+        worker: &mut retained::Worker,
+        result: &mut ToolResult,
+        capture_cancel: Option<&tokio::sync::Notify>,
+    ) -> bool {
         let fatal = result.fatal;
         let reusable = |worker: &retained::Worker| {
             self.lease.current() && !fatal && !worker.is_stopped() && worker.worker().is_active()
@@ -1636,7 +1657,9 @@ impl LazyWorker {
         let Some(peer) = worker.peer.as_mut() else {
             return false;
         };
-        let saved = peer.settle(self, reusable_before_capture).await;
+        let saved = peer
+            .settle(self, reusable_before_capture, capture_cancel)
+            .await;
         let interrupted = peer.peer.interrupted();
         let retire = !reusable_before_capture || !reusable(worker);
         if let Err(error) = saved {

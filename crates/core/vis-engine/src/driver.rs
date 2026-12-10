@@ -109,7 +109,7 @@ pub trait Tools {
     fn run(&self, call: Invocation) -> LocalFuture<'_, ToolResult>;
 
     /// Stop this form before returning `None`. Tools that can unwind in place
-    /// may wait for bounded cleanup rather than dropping the invocation.
+    /// may wait for bounded cleanup. Return `Some` if the form had already settled.
     fn run_cancellable<'a>(
         &'a self,
         call: Invocation,
@@ -1333,7 +1333,8 @@ impl<P: Policy> Driver<'_, P> {
                 break;
             }
         }
-        Ok(true)
+        // A tool can return a settled result while honouring a late cancel.
+        Ok(!self.cancel.stopped())
     }
 
     async fn park(&self, clean: bool) -> Result<RunResult, RunError> {

@@ -358,15 +358,22 @@ impl Live {
         &mut self,
         host: &LazyWorker,
         reusable: bool,
+        capture_cancel: Option<&tokio::sync::Notify>,
     ) -> io::Result<()> {
         self.checkpoint.settled(reusable)?;
         if reusable {
             let peer = self.peer.session.clone();
+            let abort = || self.peer.session.abort();
+            let interrupt = capture_cancel.map(|signal| ledger::CaptureInterrupt {
+                signal,
+                abort: &abort,
+            });
             let omissions = self
                 .checkpoint
                 .capture(
                     &host.store,
                     host.turn_id.clone().unwrap_or_default(),
+                    interrupt,
                     move |sink| {
                         let result = peer
                             .capture(

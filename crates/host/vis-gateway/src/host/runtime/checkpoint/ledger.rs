@@ -13,7 +13,9 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Seek, Write},
     path::{Path, PathBuf},
+    time::Duration,
 };
+use tokio::sync::Notify;
 use vis_codec::id::is_uuid;
 use vis_core::ports::Random;
 use vis_store::{CheckpointCodec, CheckpointIdentity, CheckpointProvenance, RuntimeCheckpoint};
@@ -30,6 +32,34 @@ pub(crate) struct Report {
     pub bytes: u64,
     pub sha256: String,
     pub omissions: Vec<Omission>,
+}
+
+/// Cancellation can discard a stage, but cannot undo a publication already in flight.
+pub(crate) struct CaptureInterrupt<'a> {
+    pub signal: &'a Notify,
+    pub abort: &'a dyn Fn(),
+}
+
+impl CaptureInterrupt<'_> {
+    async fn race<T>(self, stage: impl Future<Output = io::Result<T>>) -> io::Result<T> {
+        tokio::pin!(stage);
+        tokio::select! {
+            biased;
+            () = self.signal.notified() => (),
+            done = &mut stage => return done,
+        }
+        // There is no capture interrupt on the wire. Let a responsive peer
+        // finish the transfer, then drop its uncommitted stage either way.
+        if tokio::time::timeout(Duration::from_millis(250), &mut stage)
+            .await
+            .is_err()
+        {
+            (self.abort)();
+            // Wait for the blocking transfer to release the temp file and reap.
+            drop(stage.await);
+        }
+        Err(io::Error::from(io::ErrorKind::Interrupted))
+    }
 }
 
 /// Supplied only by host policy after approving the exact release for data-only restore.
@@ -154,11 +184,12 @@ impl Generation {
         &mut self,
         store: &NativeStore,
         turn: String,
+        interrupt: Option<CaptureInterrupt<'_>>,
         capture: impl FnOnce(&mut (dyn Write + Send)) -> io::Result<Report> + Send + 'static,
     ) -> io::Result<Vec<Omission>> {
         // An abandoned capture must not let another eval race the bulk transfer.
         self.transition(Phase::Settled, Phase::Retired)?;
-        let result = self.capture_settled(store, turn, capture).await;
+        let result = self.capture_settled(store, turn, interrupt, capture).await;
         self.phase = Phase::Ready;
         result
     }
@@ -167,6 +198,7 @@ impl Generation {
         &mut self,
         store: &NativeStore,
         turn: String,
+        interrupt: Option<CaptureInterrupt<'_>>,
         capture: impl FnOnce(&mut (dyn Write + Send)) -> io::Result<Report> + Send + 'static,
     ) -> io::Result<Vec<Omission>> {
         let pin = self.approved.pin.clone();
@@ -177,10 +209,16 @@ impl Generation {
         }
         let row = self.row(turn, pin, CheckpointProvenance::LocalCapture)?;
         let dir = self.dir.clone();
-        let (row, omissions) = spawn_blocking(move || stage(&dir, row, capture))
-            .await
-            .map_err(io::Error::other)??;
-        self.publish(store, row).await?;
+        let staged = spawn_blocking(move || {
+            let (row, omissions) = stage(&dir, row, capture)?;
+            Ok((PendingCheckpoint::new(dir, row), omissions))
+        });
+        let staged = async { staged.await.map_err(io::Error::other)? };
+        let (pending, omissions) = match interrupt {
+            Some(interrupt) => interrupt.race(staged).await?,
+            None => staged.await?,
+        };
+        self.publish(store, pending).await?;
         Ok(omissions)
     }
 
@@ -230,7 +268,8 @@ impl Generation {
         })
         .await
         .map_err(io::Error::other)??;
-        self.publish(store, row).await?;
+        self.publish(store, PendingCheckpoint::new(self.dir.clone(), row))
+            .await?;
         Ok(omissions)
     }
 
@@ -253,13 +292,9 @@ impl Generation {
         })
     }
 
-    async fn publish(&mut self, store: &NativeStore, row: RuntimeCheckpoint) -> io::Result<()> {
+    async fn publish(&mut self, store: &NativeStore, pending: PendingCheckpoint) -> io::Result<()> {
         let expected = self.current.as_ref().map(|old| old.artifact.clone());
-        let pending = PendingCheckpoint {
-            dir: self.dir.clone(),
-            row: row.clone(),
-            committed: false,
-        };
+        let row = pending.row.clone();
         if !store
             .commit_runtime_checkpoint(self.pin.clone(), expected, pending)
             .await
@@ -312,6 +347,14 @@ pub(crate) struct PendingCheckpoint {
 }
 
 impl PendingCheckpoint {
+    fn new(dir: PathBuf, row: RuntimeCheckpoint) -> Self {
+        Self {
+            dir,
+            row,
+            committed: false,
+        }
+    }
+
     /// Run on the store writer, with forks and other publications excluded.
     pub(crate) fn publish(
         mut self,

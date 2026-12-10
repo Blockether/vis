@@ -83,7 +83,7 @@ async fn generation_captures_only_settled_state_and_restore_is_one_shot() {
     assert!(generation.before_eval().is_err());
     assert!(
         generation
-            .capture(&store, turn.clone(), |_| panic!(
+            .capture(&store, turn.clone(), None, |_| panic!(
                 "capture before a settled eval"
             ))
             .await
@@ -97,14 +97,14 @@ async fn generation_captures_only_settled_state_and_restore_is_one_shot() {
     generation.settled(true).unwrap();
     assert!(generation.before_eval().is_err());
     generation
-        .capture(&store, turn.clone(), capture_bytes)
+        .capture(&store, turn.clone(), None, capture_bytes)
         .await
         .unwrap();
     generation.before_eval().unwrap();
     generation.settled(true).unwrap();
     assert!(
         generation
-            .capture(&store, turn, |sink| {
+            .capture(&store, turn, None, |sink| {
                 sink.write_all(b"unsaved progress")?;
                 Err(io::Error::other("capture failed after writing"))
             })
@@ -165,12 +165,52 @@ async fn checkpoint_artifacts_stay_bounded_across_captures() {
             generation.before_eval().unwrap();
             generation.settled(true).unwrap();
             generation
-                .capture(&store, turn.clone(), capture_bytes)
+                .capture(&store, turn.clone(), None, capture_bytes)
                 .await
                 .unwrap();
         }
         assert_eq!(fs::read_dir(&generation.dir).unwrap().count(), 1);
     }
+    drop(store);
+    worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn cancelled_capture_discards_the_stage_without_retiring_a_responsive_peer() {
+    let home = test_root();
+    let (key, turn) = session(&SqliteStore::open(&home.0).unwrap());
+    let (store, opened, worker) =
+        NativeStore::start(home.0.to_string_lossy().into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let mut generation =
+        Generation::claim(&store, &home.0, key, Some("peer".into()), approved("peer"))
+            .await
+            .unwrap();
+    generation.restore(false, |_, _| Ok(())).await.unwrap();
+    generation.before_eval().unwrap();
+    generation.settled(true).unwrap();
+    generation
+        .capture(&store, turn.clone(), None, capture_bytes)
+        .await
+        .unwrap();
+    let head = generation.current.clone().unwrap();
+    generation.before_eval().unwrap();
+    generation.settled(true).unwrap();
+    let signal = Notify::new();
+    signal.notify_one();
+    let interrupt = CaptureInterrupt {
+        signal: &signal,
+        abort: &|| panic!("the peer settled before the grace period ended"),
+    };
+    let error = generation
+        .capture(&store, turn, Some(interrupt), capture_bytes)
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+    assert_eq!(generation.current.as_ref(), Some(&head));
+    assert_eq!(fs::read_dir(&generation.dir).unwrap().count(), 1);
+    assert!(generation.before_eval().is_ok());
+    drop(generation);
     drop(store);
     worker.join().unwrap();
 }
@@ -190,7 +230,7 @@ async fn rejected_publication_discards_only_the_staged_artifact() {
     generation.before_eval().unwrap();
     generation.settled(true).unwrap();
     generation
-        .capture(&store, turn, capture_bytes)
+        .capture(&store, turn, None, capture_bytes)
         .await
         .unwrap();
     let head = generation.current.clone().unwrap();
@@ -199,7 +239,7 @@ async fn rejected_publication_discards_only_the_staged_artifact() {
         generation.settled(true).unwrap();
         assert!(
             generation
-                .capture(&store, id().unwrap(), capture_bytes)
+                .capture(&store, id().unwrap(), None, capture_bytes)
                 .await
                 .is_err()
         );
@@ -216,7 +256,8 @@ async fn rejected_publication_discards_only_the_staged_artifact() {
         .unwrap();
     let (mut row, _) = stage(&generation.dir, row, capture_bytes).unwrap();
     row.sha256 = "rejected by SQLite".into();
-    let error = generation.publish(&store, row).await.unwrap_err();
+    let pending = PendingCheckpoint::new(generation.dir.clone(), row);
+    let error = generation.publish(&store, pending).await.unwrap_err();
     assert!(
         error.to_string().contains("Cannot publish checkpoint:"),
         "{error}"

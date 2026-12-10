@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import runpy
+import signal
 import subprocess
 import tempfile
 import time
@@ -17,6 +18,9 @@ SOURCES = {
         "seed": "persisted = 41\ndef live_only(): return 123\nprint(persisted)",
         "fault": "print('before-error')\nraise ValueError('pos-marker')",
         "busy": "busy = 99\nwhile True: pass",
+        "capture": 'large = "x" * 32_000_000; print("capture ready")',
+        "unsaved": 'print("large" in globals())',
+        "missing": "False",
         "read": "print(persisted)",
         "live": "print(live_only(), busy)",
     },
@@ -25,6 +29,9 @@ SOURCES = {
         "seed": "(def persisted 41) (println persisted)",
         "fault": '(println "before-error")\n(throw (ex-info "pos-marker" {}))',
         "busy": "(def busy 99) (while true nil)",
+        "capture": '(def large (.repeat "x" 32000000)) (println "capture ready")',
+        "unsaved": "(println (boolean (resolve 'large)))",
+        "missing": "false",
         "read": "(println persisted)",
         "live": "(println (resolve 'busy))",
     },
@@ -40,6 +47,34 @@ def peer_pid(state):
         and ("/session_peer.py" in row or "/session_peer.clj" in row)
     ]
     return pid
+
+
+def cancel_capture(host, turn, state, sid, pid, source):
+    artifacts = state / "runtime-state" / f"{sid}.peer"
+    deadline = time.monotonic() + 8
+    while not list(artifacts.glob(".state-*")) and time.monotonic() < deadline:
+        time.sleep(0.001)
+    assert list(artifacts.glob(".state-*")), "did not intercept capture"
+    os.kill(int(pid), signal.SIGSTOP)
+    started = time.monotonic()
+    try:
+        assert host.send(turn + "/cancel", {})["status"] == "cancelling"
+        host.await_value(turn, lambda row: row["status"] == "cancelled", timeout=3)
+        assert not list(artifacts.glob(".state-*")), "staged checkpoint survived cancel"
+        trace = host.send(turn + "?include=trace")["trace"]
+        form = trace["iterations"][0]["forms"][0]
+        assert form["stdout"] == "capture ready" and not form.get("error"), form
+    finally:
+        try:
+            os.kill(int(pid), signal.SIGCONT)
+        except ProcessLookupError:
+            pass
+    elapsed = time.monotonic() - started
+    BLOCK(host, sid, source["read"], "41")
+    BLOCK(host, sid, source["unsaved"], source["missing"])
+    restored_pid = peer_pid(state)
+    assert restored_pid != pid, (pid, restored_pid)
+    print(f"Capture cancelled in {elapsed:.2f}s; restored head in peer {restored_pid}")
 
 
 def check(args):
@@ -120,6 +155,8 @@ def check(args):
                 assert span["start"] == source["fault"].index("\n") + 1, form
                 assert span["start"] < span["end"] <= len(source["fault"]), form
                 print(f"{args.runtime}: fault span {span}")
+            elif args.case == "capture":
+                cancel_capture(host, turn, state, sid, pid, source)
             else:
                 host.await_value(turn, lambda row: row["status"] == "streaming")
                 # Give the already warm peer time to enter the synchronous loop.
@@ -142,6 +179,6 @@ if __name__ == "__main__":
     for key in ("binary", "packages", "resources"):
         parser.add_argument(key, type=lambda s: Path(s).resolve(strict=True))
     parser.add_argument("runtime", help="runtime package directory name")
-    parser.add_argument("case", choices=("busy", "fault"))
+    parser.add_argument("case", choices=("busy", "fault", "capture"))
     parser.add_argument("--interpreter")
     check(parser.parse_args())
