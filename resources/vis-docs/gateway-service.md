@@ -228,7 +228,8 @@ the replacement during maintenance. [Update Vis](distributions.md#update-vis).
 ### Resource limits
 
 Set these before startup. For the first two variables, a value of `0` or less uses the
-default. For the others, `0` turns that limit off.
+default. For the replay budget, `0` keeps no idle replay. For the other variables,
+`0` turns that limit off.
 
 | Variable | Default | Purpose |
 | --- | ---: | --- |
@@ -240,6 +241,8 @@ default. For the others, `0` turns that limit off.
 | `VIS_EXTENSION_REAPER_INTERVAL_MS` | `60000` | How often Vis checks for idle extension workers |
 | `VIS_SDK_SHELL_IDLE_TTL_MS` | `600000` | Idle milliseconds before Vis closes an SDK or extension Shell registry with no running processes |
 | `VIS_SDK_SHELL_REAPER_INTERVAL_MS` | `60000` | Milliseconds between checks for idle Shell registries |
+| `VIS_SESSION_IDLE_TTL_MS` | `300000` | Idle milliseconds before Vis drops session caches, checked once a minute. A session is idle when it has no running turn or live subscriber. `0` disables time-based eviction. |
+| `VIS_EVENT_REPLAY_BUDGET_BYTES` | `67108864` | Replay bytes across all sessions. Vis drops the oldest idle rings first. Running or watched sessions may exceed this budget. |
 | `VIS_FILE_INDEX_IDLE_TTL_MS` | `600000` | Idle milliseconds before Vis closes a file index and its watcher |
 | `VIS_FILE_INDEX_REAPER_INTERVAL_MS` | `60000` | Milliseconds between checks for idle file indexes |
 

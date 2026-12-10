@@ -26,8 +26,8 @@
   },
   "vis-core": {
     "files": 106,
-    "loc": 32794,
-    "branches": 6572
+    "loc": 32795,
+    "branches": 6574
   },
   "vis-engine": {
     "files": 22,
@@ -36,8 +36,8 @@
   },
   "vis-events": {
     "files": 15,
-    "loc": 3885,
-    "branches": 582
+    "loc": 3906,
+    "branches": 585
   },
   "vis-expr": {
     "files": 1,
@@ -61,8 +61,8 @@
   },
   "vis-gateway": {
     "files": 170,
-    "loc": 55299,
-    "branches": 10344
+    "loc": 55397,
+    "branches": 10355
   },
   "vis-guest": {
     "files": 54,

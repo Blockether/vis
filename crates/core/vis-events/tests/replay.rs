@@ -64,6 +64,52 @@ fn the_global_ring_budget_evicts_idle_replay_before_live_replay() {
 }
 
 #[test]
+fn replay_pressure_discards_the_whole_oldest_idle_ring() {
+    let hub = Hub::new(Limits {
+        total_ring_bytes: 1900,
+        ..Limits::default()
+    });
+    let title = |size| {
+        json!({"title":"x".repeat(size)})
+            .as_object()
+            .unwrap()
+            .clone()
+    };
+    let first = hub
+        .publish(Kind::SessionTitleUpdated, A, 0, title(500), true)
+        .unwrap();
+    let last = hub
+        .publish(Kind::SessionTitleUpdated, A, 0, title(500), true)
+        .unwrap();
+    hub.publish(Kind::SessionTitleUpdated, B, 0, title(700), true)
+        .unwrap();
+    assert!(last.seq() > first.seq());
+    assert_eq!(hub.floor(A), Some(last.seq()));
+    assert_eq!(hub.floor(B), Some(0));
+    assert_eq!(hub.retention_counts(), (2, 1));
+}
+
+#[test]
+fn replay_pressure_preserves_a_running_turn_even_if_it_exceeds_the_budget() {
+    let hub = Hub::new(Limits {
+        total_ring_bytes: 500,
+        ..Limits::default()
+    });
+    let start = publish(&hub, Kind::TurnStarted, json!({"turn_id":"t"}), true);
+    publish(
+        &hub,
+        Kind::SessionTitleUpdated,
+        json!({"title":"x".repeat(800)}),
+        true,
+    );
+    assert_eq!(hub.floor(A), Some(0));
+    assert_eq!(hub.turn_start_seq(A, "t"), Some(start));
+    assert_eq!(hub.retention_counts(), (1, 2));
+    publish(&hub, Kind::TurnCompleted, json!({"turn_id":"t"}), true);
+    assert_eq!(hub.retention_counts(), (1, 0));
+}
+
+#[test]
 fn reconnecting_after_idle_eviction_repairs_then_receives_live_events() {
     let hub = Hub::default();
     publish(&hub, Kind::SessionCreated, json!({}), true);

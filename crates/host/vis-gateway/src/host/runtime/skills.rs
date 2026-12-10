@@ -4,6 +4,38 @@ use super::*;
 use vis_core::skills::Skill;
 use vis_tools::native::{SkillGate, SkillView};
 
+type WeakSkillGate = std::sync::Weak<std::sync::RwLock<SkillView>>;
+
+#[derive(Default)]
+pub(super) struct SkillGates(RefCell<BTreeMap<String, WeakSkillGate>>);
+
+impl SkillGates {
+    fn current(&self, sid: &str) -> Option<SkillGate> {
+        self.0.borrow().get(sid)?.upgrade()
+    }
+
+    fn for_worker(&self, sid: &str) -> SkillGate {
+        if let Some(gate) = self.current(sid) {
+            return gate;
+        }
+        let gate = SkillGate::default();
+        self.0
+            .borrow_mut()
+            .insert(sid.to_owned(), Arc::downgrade(&gate));
+        gate
+    }
+
+    pub(super) fn sweep(&self) {
+        self.0
+            .borrow_mut()
+            .retain(|_, gate| gate.strong_count() != 0);
+    }
+
+    pub(super) fn release(&self, sid: &str) {
+        self.0.borrow_mut().remove(sid);
+    }
+}
+
 impl Installed {
     /// The skills of a session in their order of precedence, before the
     /// switches, and the package folders that gave them. Sessions with the
@@ -63,11 +95,15 @@ impl Installed {
 
     /// The skill view that the worker of a session shares.
     pub(super) fn skill_gate(&self, sid: &str) -> SkillGate {
-        self.skill_gates
-            .borrow_mut()
-            .entry(sid.to_owned())
-            .or_default()
-            .clone()
+        self.skill_gates.for_worker(sid)
+    }
+
+    pub(super) fn refresh_skill_gate(&self, sid: &str, view: &SkillView) {
+        if let Some(gate) = self.skill_gates.current(sid) {
+            *gate
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = view.clone();
+        }
     }
 
     /// The prompt listing of the skills that the session can use, and the
@@ -104,5 +140,22 @@ pub(super) fn add_listing(input: &mut prompt::PromptInput, listing: Option<Strin
             leader: None,
             subagent: None,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skill_gates_hold_only_live_workers() {
+        let gates = SkillGates::default();
+        let worker = gates.for_worker("live");
+        drop(gates.for_worker("gone"));
+        gates.sweep();
+        assert_eq!(gates.0.borrow().len(), 1);
+        assert!(Arc::ptr_eq(&worker, &gates.for_worker("live")));
+        gates.release("live");
+        assert!(gates.0.borrow().is_empty());
     }
 }

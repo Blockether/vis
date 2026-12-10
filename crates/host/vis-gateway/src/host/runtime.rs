@@ -104,7 +104,7 @@ pub(crate) struct Installed {
     extension_reload: Mutex<()>,
     extension_scopes: extension_scope::Scopes,
     /// The skill view of each session that its worker shares.
-    skill_gates: RefCell<BTreeMap<String, vis_tools::native::SkillGate>>,
+    skill_gates: skills::SkillGates,
     prompt_cache: prompt_cache::Cache,
     _runtime_store: Option<fs::File>,
 }
@@ -176,11 +176,15 @@ impl Installed {
         sdk_shell::Shells::start_retention(self);
     }
 
+    pub(crate) fn sweep_session_caches(&self) {
+        self.skill_gates.sweep();
+    }
+
     pub(crate) async fn release_session(&self, id: &str) {
         drop(self.shell_context.owner_ended(id).await);
         self.retained.release(id);
         self.prompt_cache.release(id);
-        self.skill_gates.borrow_mut().remove(id);
+        self.skill_gates.release(id);
         self.shells.release(|(_, session)| session == id);
         super::extensions::release_worker_views(id);
     }

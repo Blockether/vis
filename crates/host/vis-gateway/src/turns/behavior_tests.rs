@@ -909,6 +909,12 @@ fn a_released_session_answers_turn_retries_from_durable_receipts() {
         .await;
         h.turns.release_session(&sid).await;
         assert!(!h.turns.0.sessions.borrow().contains_key(&sid));
+        assert!(h.gateway.events().head(&sid).is_none());
+        assert!(
+            !h.gateway.services().events.metrics()["per_session"]
+                .as_object()
+                .is_some_and(|rows| rows.contains_key(&sid))
+        );
         let again = h.submit(&sid, request).await;
         assert_eq!(again["turn_id"], tid);
         assert_eq!(again["status"], "completed");
@@ -925,6 +931,122 @@ fn a_released_session_answers_turn_retries_from_durable_receipts() {
         let (code, answer) = h.call("POST", &format!("{path}/cancel"), Value::Null).await;
         assert_eq!(code, 200, "{answer}");
         assert_eq!(answer["turn_status"], "completed");
+        h.stop().await;
+    });
+}
+
+#[test]
+fn retention_never_reaps_an_unwatched_running_turn() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        script.hold("Slow reply.");
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "{}",
+        )
+        .await;
+        let sid = h.session(Some("Active")).await;
+        let submitted = h.submit(&sid, json!({"request":"a slow turn"})).await;
+        let tid = submitted["turn_id"].as_str().unwrap();
+        h.until(async || h.gateway.events().current_turn(&sid).as_deref() == Some(tid))
+            .await;
+        let floor = h.gateway.events().floor(&sid);
+        h.turns.sweep_idle();
+        h.clock
+            .0
+            .set(h.clock.0.get() + super::SESSION_IDLE_MS.unsigned_abs() * 2);
+        h.turns.sweep_idle();
+        assert_eq!(h.gateway.events().floor(&sid), floor);
+        assert!(h.gateway.events().turn_start_seq(&sid, tid).is_some());
+        assert!(h.turns.0.sessions.borrow().contains_key(&sid));
+        script.release.notify_one();
+        h.until(async || {
+            status(&h, &sid, tid).await == "completed" && h.turns.running_count() == 0
+        })
+        .await;
+        h.stop().await;
+    });
+}
+
+#[test]
+fn idle_reaping_preserves_a_watched_session_then_repairs_from_the_store() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        script.reply("Saved reply.");
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script,
+                titles: false,
+            },
+            "{}",
+        )
+        .await;
+        let sid = h.session(Some("Idle")).await;
+        let event_only = h.session(Some("No turns")).await;
+        let submitted = h.submit(&sid, json!({"request":"remember this"})).await;
+        let tid = submitted["turn_id"].as_str().unwrap();
+        h.until(async || {
+            status(&h, &sid, tid).await == "completed" && h.turns.running_count() == 0
+        })
+        .await;
+        let cursor = h.gateway.events().head(&sid).unwrap();
+        let watched = h
+            .gateway
+            .extension_session_stream(&sid, i64::try_from(cursor).unwrap())
+            .await
+            .unwrap();
+
+        h.turns.sweep_idle();
+        h.clock
+            .0
+            .set(h.clock.0.get() + super::SESSION_IDLE_MS.unsigned_abs() * 2);
+        h.turns.sweep_idle();
+        assert!(h.gateway.events().head(&event_only).is_none());
+        assert!(h.gateway.events().head(&sid).is_some());
+        assert!(h.turns.0.sessions.borrow().contains_key(&sid));
+        drop(watched);
+        h.turns.sweep_idle();
+        h.clock
+            .0
+            .set(h.clock.0.get() + super::SESSION_IDLE_MS.unsigned_abs() * 2);
+        h.turns.sweep_idle();
+        assert!(h.gateway.events().head(&sid).is_none());
+        assert!(!h.turns.0.sessions.borrow().contains_key(&sid));
+        assert!(
+            !h.gateway.services().events.metrics()["per_session"]
+                .as_object()
+                .is_some_and(|rows| rows.contains_key(&sid))
+        );
+
+        let mut reconnected = h.gateway.extension_session_stream(&sid, 0).await.unwrap();
+        let mut next = async || {
+            let bytes = std::future::poll_fn(|cx| reconnected.as_mut().poll_next(cx))
+                .await
+                .unwrap();
+            String::from_utf8(bytes).unwrap()
+        };
+        assert!(next().await.contains("subscription.ready"));
+        assert!(next().await.contains("event.elided"));
+        assert!(h.gateway.events().head(&sid).unwrap() >= cursor);
+        let (code, stored) = h
+            .call(
+                "GET",
+                &format!("/v1/sessions/{sid}/turns/{tid}"),
+                Value::Null,
+            )
+            .await;
+        assert_eq!(code, 200);
+        assert_eq!(stored["status"], "completed");
+        assert!(stored.to_string().contains("Saved reply."), "{stored}");
         h.stop().await;
     });
 }

@@ -330,12 +330,15 @@ pub fn events_since<'a>(
         let ts = gw.ports().clock.wall_ms();
         let page = if tasks {
             gw.events().tasks_since(&sid, cursor, ts)
+        } else if let Some(page) = gw.events().raw_since(&sid, cursor, ts) {
+            Some(page)
         } else {
-            gw.events().raw_since(&sid, cursor, ts).or_else(|| {
-                let empty = vis_events::Hub::default();
-                empty.ensure_session(&sid, 0);
-                empty.raw_since(&sid, cursor, ts)
-            })
+            // An idle session has no in-memory head. The journal's durable
+            // high-water still tells a polling client when to repair.
+            let head = u64::try_from(service.snapshot_cursor(&sid).await?).unwrap_or_default();
+            let empty = vis_events::Hub::default();
+            empty.ensure_session(&sid, head);
+            empty.raw_since(&sid, cursor, ts)
         }
         .ok_or_else(|| unknown_session(params.get("sid")))?;
         let bytes = vis_codec::wire::canonical_json_str(&page.into_wire()).into_bytes();

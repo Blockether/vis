@@ -106,9 +106,41 @@ impl Hub {
         wake(wakes);
     }
 
+    /// Drop a settled session's replay. Its sequence head remains valid.
+    pub fn discard_replay(&self, sid: &str) {
+        let mut state = self.state.borrow_mut();
+        if let Some(session) = state.sessions.get_mut(sid)
+            && session.current_turn().is_none()
+        {
+            let dropped = session.discard_replay(usize::MAX);
+            state.replay_bytes = state.replay_bytes.saturating_sub(dropped);
+        }
+    }
+
+    /// Forget a quiet session, but keep notices intended for its next subscriber.
+    pub fn forget_idle(&self, sid: &str) {
+        let mut state = self.state.borrow_mut();
+        if Self::watched(&state, sid) {
+            return;
+        }
+        if state
+            .sessions
+            .get(sid)
+            .is_some_and(|s| s.current_turn().is_none())
+            && let Some(session) = state.sessions.remove(sid)
+        {
+            state.replay_bytes = state.replay_bytes.saturating_sub(session.ring_bytes());
+        }
+    }
+
     /// Drop idle replay buffers without forgetting their sequence heads.
     pub fn expire_replay(&self, now: Instant, idle: Duration) {
         self.trim_replay(Some((now, idle)));
+    }
+
+    /// Recheck the budget after a watcher has disconnected.
+    pub fn trim_replay_budget(&self) {
+        self.trim_replay(None);
     }
 
     fn trim_replay(&self, expiry: Option<(Instant, Duration)>) {
@@ -120,36 +152,24 @@ impl Hub {
             .sessions
             .iter()
             .filter_map(|(sid, session)| {
-                if session.ring_bytes() == 0 {
-                    return None;
-                }
                 let used = session.last_publish?;
-                let old =
-                    expiry.is_some_and(|(now, idle)| now.saturating_duration_since(used) >= idle);
-                if expiry.is_some() && !old {
+                if session.ring_bytes() == 0
+                    || session.current_turn().is_some()
+                    || expiry.is_some_and(|(now, idle)| now.saturating_duration_since(used) < idle)
+                    || Self::watched(&state, sid)
+                {
                     return None;
                 }
-                let busy = session.current_turn().is_some() || Self::watched(&state, sid);
-                if old && busy {
-                    return None;
-                }
-                Some((busy, used, sid.clone()))
+                Some((used, sid.clone()))
             })
             .collect();
         candidates.sort_unstable();
-        for (_, _, sid) in candidates {
-            let needed = if expiry.is_some() {
-                usize::MAX
-            } else {
-                state
-                    .replay_bytes
-                    .saturating_sub(self.limits.total_ring_bytes)
-            };
-            if needed == 0 {
+        for (_, sid) in candidates {
+            if expiry.is_none() && state.replay_bytes <= self.limits.total_ring_bytes {
                 break;
             }
             if let Some(session) = state.sessions.get_mut(&sid) {
-                let dropped = session.discard_replay(needed);
+                let dropped = session.discard_replay(usize::MAX);
                 state.replay_bytes = state.replay_bytes.saturating_sub(dropped);
             }
         }

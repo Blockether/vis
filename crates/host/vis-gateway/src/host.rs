@@ -359,6 +359,17 @@ impl Factories for NativeExecution {
         self.runtime.attach(gateway);
     }
 
+    fn sweep_session_caches(&self) {
+        #[cfg(any(
+            all(
+                any(target_os = "macos", target_os = "linux"),
+                any(target_arch = "aarch64", target_arch = "x86_64")
+            ),
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+        ))]
+        self.runtime.sweep_session_caches();
+    }
+
     fn input_limit(&self, route: &Route, call: &vis_engine::driver::CallRequest) -> Option<i64> {
         let fleet = self.provider.fleet();
         let provider = fleet.iter().find(|p| p.id == route.provider)?;

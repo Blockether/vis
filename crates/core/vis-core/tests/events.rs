@@ -238,6 +238,32 @@ fn raw_pages_refuse_snapshot_and_keep_task_repair() {
 }
 
 #[test]
+fn a_cold_raw_page_uses_the_durable_replay_floor() {
+    #[derive(Default)]
+    struct ColdEvents(vis_events::Hub);
+    impl vis_core::services::Events for ColdEvents {
+        fn hub(&self) -> &vis_events::Hub {
+            &self.0
+        }
+        fn session_exists<'a>(&'a self, _: &'a str) -> vis_core::services::ApiFuture<'a, bool> {
+            Box::pin(async { Ok(true) })
+        }
+        fn snapshot_cursor<'a>(&'a self, _: &'a str) -> vis_core::services::ApiFuture<'a, i64> {
+            Box::pin(async { Ok(42) })
+        }
+    }
+    let (gw, _) = setup_with(vis_core::services::Services {
+        events: Rc::new(ColdEvents::default()),
+        ..Default::default()
+    });
+    let path = format!("/v1/sessions/{A}/events-since?cursor=0");
+    let page = json_body(ready(gw.handle(get(&path, &[]))));
+    assert_eq!(page["cursor"], 42);
+    assert_eq!(page["events"][0]["type"], "event.elided");
+    assert!(gw.events().head(A).is_none());
+}
+
+#[test]
 fn raw_missing_session_reports_a_deleted_event() {
     let (gw, _) = setup();
     let mut stream = open(ready(

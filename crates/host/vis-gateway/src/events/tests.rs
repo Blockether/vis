@@ -374,11 +374,13 @@ async fn session_release_drops_usage_but_keeps_live_recovery_state() {
     let sid = &facts.session.id;
     native.record_turn(sid, &vis_store::FinishTurn::default());
     native.resuming(sid, "turn");
-    native.release_session(sid, false);
+    native.clear_session_metrics(sid);
+    assert!(!native.release_session(sid));
     assert!(native.metrics()["per_session"][sid].is_null());
     assert_eq!(native.metrics()["turns_total"], 1);
     assert!(native.resumed.borrow().contains_key(sid));
-    native.release_session(sid, true);
+    native.clear_resumed(sid);
+    assert!(native.release_session(sid));
     assert!(!native.resumed.borrow().contains_key(sid));
 }
 

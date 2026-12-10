@@ -297,10 +297,7 @@ impl Installed {
             Rc::new(self.build_base(facts).await?)
         };
         if let Some(view) = &base.skills {
-            *self
-                .skill_gate(&facts.session.id)
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = view.clone();
+            self.refresh_skill_gate(&facts.session.id, view);
         }
         Ok(base)
     }

@@ -193,6 +193,15 @@ impl FileJournal {
         .await
     }
 
+    /// Release cached sequence reservations without touching the journal or its floor.
+    pub fn release_reservation(&self, sid: &str) -> bool {
+        let Ok(mut ranges) = self.ranges.try_lock() else {
+            return false;
+        };
+        ranges.remove(sid);
+        true
+    }
+
     pub async fn forget(&self, sid: &str) -> Result<(), JournalError> {
         self.ranges
             .lock()

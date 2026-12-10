@@ -20,7 +20,7 @@ use vis_core::{
     store::{SessionFacts, Store, StoreFuture},
 };
 use vis_events::{
-    Event, Fields, FleetSnapshot, Hub, Kind, ReadyMetadata,
+    Event, Fields, FleetSnapshot, Hub, Kind, Limits, ReadyMetadata,
     journal::{JournalCursor, JournalError, JournalRecord},
     native::{FileJournal, FileStamp},
 };
@@ -124,6 +124,7 @@ pub(crate) struct NativeEvents {
     resumed: RefCell<HashMap<String, String>>,
     running_turns: RefCell<HashMap<String, Value>>,
     metrics: RefCell<TurnMetrics>,
+    idle: RefCell<HashMap<String, (Option<u64>, u64)>>,
     pub(crate) turn_slots: TurnSlots,
 }
 
@@ -135,7 +136,13 @@ impl NativeEvents {
         clock: Rc<dyn Clock>,
     ) -> Self {
         Self {
-            hub: Hub::default(),
+            hub: Hub::new(Limits {
+                total_ring_bytes: std::env::var("VIS_EVENT_REPLAY_BUDGET_BYTES")
+                    .ok()
+                    .and_then(|value| value.trim().parse().ok())
+                    .unwrap_or_else(|| Limits::default().total_ring_bytes),
+                ..Limits::default()
+            }),
             journal: FileJournal::with_pid_check(
                 home,
                 producer.clone(),
@@ -156,6 +163,7 @@ impl NativeEvents {
             resumed: RefCell::default(),
             running_turns: RefCell::default(),
             metrics: RefCell::default(),
+            idle: RefCell::default(),
             turn_slots: TurnSlots::new(
                 std::env::var("VIS_GATEWAY_MAX_CONCURRENT_TURNS")
                     .ok()
@@ -196,11 +204,59 @@ impl NativeEvents {
         self.resumed.borrow_mut().remove(sid);
     }
 
-    pub(crate) fn release_session(&self, sid: &str, idle: bool) {
-        self.metrics.borrow_mut().per_session.remove(sid);
-        if idle {
-            self.clear_resumed(sid);
+    pub(crate) fn touch_session(&self, sid: &str) {
+        self.idle.borrow_mut().remove(sid);
+    }
+
+    pub(crate) fn session_busy(&self, sid: &str) -> bool {
+        self.hub.current_turn(sid).is_some()
+            || self.resumed.borrow().contains_key(sid)
+            || self
+                .fleet
+                .borrow()
+                .get(sid)
+                .is_some_and(|status| status.is_live)
+            || self
+                .locks
+                .borrow()
+                .get(sid)
+                .is_some_and(|lock| lock.strong_count() != 0)
+    }
+
+    /// Start the idle clock only after the session is unwatched and no turn is active.
+    pub(crate) fn idle_for(&self, sid: &str, now: u64) -> u64 {
+        if self.session_busy(sid) || self.hub.is_watched(sid) {
+            self.touch_session(sid);
+            return 0;
         }
+        let head = self.hub.head(sid);
+        let mut idle = self.idle.borrow_mut();
+        let entry = idle.entry(sid.to_owned()).or_insert((head, now));
+        if entry.0 != head {
+            *entry = (head, now);
+        }
+        now.saturating_sub(entry.1)
+    }
+
+    pub(crate) fn clear_session_metrics(&self, sid: &str) {
+        self.metrics.borrow_mut().per_session.remove(sid);
+        self.touch_session(sid);
+    }
+
+    /// Throw away caches, not the transcript or pending queue snapshot.
+    pub(crate) fn release_session(&self, sid: &str) -> bool {
+        if self.session_busy(sid) {
+            return false;
+        }
+        self.clear_session_metrics(sid);
+        if !self.hub.is_watched(sid) && self.journal.release_reservation(sid) {
+            self.hub.forget_idle(sid);
+            self.tails.borrow_mut().remove(sid);
+            self.locks.borrow_mut().remove(sid);
+        } else {
+            self.hub.discard_replay(sid);
+        }
+        true
     }
 
     pub(crate) fn resuming(&self, sid: &str, tid: &str) {
@@ -482,13 +538,7 @@ impl NativeEvents {
 
     pub(crate) async fn tails_loop(&self) {
         let mut quiet = 0u8;
-        let mut last_sweep = std::time::Instant::now();
         loop {
-            let now = std::time::Instant::now();
-            if now.saturating_duration_since(last_sweep) >= Duration::from_secs(60) {
-                self.hub.expire_replay(now, Duration::from_secs(5 * 60));
-                last_sweep = now;
-            }
             let mut work = false;
             for sid in self.hub.tracked_sessions() {
                 work |= self.tail(&sid).await.unwrap_or_default();
@@ -743,6 +793,8 @@ impl Events for NativeEvents {
             if self.hub.attach_fenced(sid) || !self.session_exists(sid).await? {
                 return Ok(false);
             }
+            self.touch_session(sid);
+            let _lease = self.lock(sid);
             self.hydrate(sid, false)
                 .await
                 .map_err(journal_unavailable)?;
@@ -793,6 +845,8 @@ impl Events for NativeEvents {
             let Some(facts) = self.store.session_scope(sid.to_owned()).await? else {
                 return Ok(false);
             };
+            self.touch_session(sid);
+            let _lease = self.lock(sid);
             self.hydrate(sid, false)
                 .await
                 .map_err(|_| ApiError::new(500, "internal-error", "Event journal unavailable"))?;
@@ -879,7 +933,8 @@ impl Events for NativeEvents {
                 self.hub.forget(sid);
                 self.queues.borrow_mut().remove(sid);
                 self.clear_running_turn(sid);
-                self.release_session(sid, true);
+                self.clear_resumed(sid);
+                self.clear_session_metrics(sid);
                 self.tails.borrow_mut().remove(sid);
                 let _ = self.journal.forget(sid).await;
             }

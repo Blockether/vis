@@ -85,6 +85,7 @@ fn turn_root<'a>(session: &str, root: &'a str) -> Option<&'a str> {
 
 pub(crate) trait Factories {
     fn attach(&self, _gateway: &Rc<Gateway>) {}
+    fn sweep_session_caches(&self) {}
     fn input_limit(&self, _: &canonical::Route, _: &driver::CallRequest) -> Option<i64> {
         None
     }
@@ -115,23 +116,21 @@ pub(crate) struct Execution {
     pub limits: vis_engine::limits::TurnLimits,
 }
 
-const SESSION_IDLE_MS: u64 = 5 * 60 * 1000;
+const SESSION_IDLE_MS: i64 = 5 * 60 * 1000;
 
 struct SessionSlot {
     state: Rc<Mutex<Session>>,
-    used: u64,
     released: bool,
 }
 
 impl SessionSlot {
-    fn idle(&self, releasing: bool) -> bool {
+    fn idle(&self) -> bool {
         Rc::strong_count(&self.state) == 1
             && self.state.try_lock().is_ok_and(|session| {
                 session.live.is_none()
                     && session.goal.is_none()
                     && session.settling.is_none()
                     && session.queue.running().is_none()
-                    && (releasing || session.queue.queued().next().is_none())
             })
     }
 }
@@ -331,24 +330,23 @@ impl NativeTurns {
         self.0.gateway.borrow().upgrade()
     }
     fn session(&self, id: &str) -> Rc<Mutex<Session>> {
-        let now = self.0.clock.monotonic_ms();
+        self.0.events.touch_session(id);
         let mut sessions = self.0.sessions.borrow_mut();
         let slot = sessions.entry(id.into()).or_insert_with(|| SessionSlot {
             state: Rc::new(Mutex::new(Session::new(id))),
-            used: now,
             released: false,
         });
-        slot.used = now;
         slot.state.clone()
     }
 
     pub(crate) async fn release_session(&self, sid: &str) {
         self.release_cache_warmer(sid);
+        self.0.events.clear_session_metrics(sid);
         let idle = {
             let mut sessions = self.0.sessions.borrow_mut();
             sessions.get_mut(sid).is_none_or(|slot| {
                 slot.released = true;
-                slot.idle(true)
+                slot.idle()
             })
         };
         // A root change can release host resources during a turn. Only a deleted
@@ -357,42 +355,60 @@ impl NativeTurns {
         if deleted && let Some(run) = self.0.active.borrow().get(sid) {
             run.cancel.stop();
         }
-        if idle || deleted {
-            self.0.sessions.borrow_mut().remove(sid);
-            self.0.runs.borrow_mut().remove(sid);
+        if deleted || (idle && self.0.events.release_session(sid)) {
             self.0.suspended.borrow_mut().remove(sid);
+            self.drop_session(sid);
         }
-        self.0.events.release_session(sid, idle || deleted);
     }
 
+    fn drop_session(&self, sid: &str) {
+        self.0.sessions.borrow_mut().remove(sid);
+        self.0.contexts.borrow_mut().remove(sid);
+        self.0.runs.borrow_mut().remove(sid);
+        self.0.events.touch_session(sid);
+        self.release_cache_warmer(sid);
+    }
+
+    #[cfg(test)]
     fn sweep_idle(&self) {
+        self.sweep_sessions(SESSION_IDLE_MS.unsigned_abs());
+    }
+
+    fn sweep_sessions(&self, ttl_ms: u64) {
+        self.0.events.hub().trim_replay_budget();
+        self.0.factories.sweep_session_caches();
         let now = self.0.clock.monotonic_ms();
-        let idle: Vec<_> = self
-            .0
-            .sessions
-            .borrow()
-            .iter()
-            .filter(|(sid, slot)| {
-                (slot.released
-                    || (now.saturating_sub(slot.used) >= SESSION_IDLE_MS
-                        && !self.0.suspended.borrow().contains_key(*sid)))
-                    && slot.idle(slot.released)
-            })
-            .map(|(sid, slot)| (sid.clone(), slot.released))
-            .collect();
-        for (sid, released) in idle {
-            self.0.sessions.borrow_mut().remove(&sid);
-            self.0.runs.borrow_mut().remove(&sid);
+        let mut ids = self.0.events.hub().tracked_sessions();
+        ids.extend(self.0.sessions.borrow().keys().cloned());
+        ids.sort_unstable();
+        ids.dedup();
+        for sid in ids {
+            self.reap_session(&sid, now, ttl_ms);
+        }
+    }
+
+    fn reap_session(&self, sid: &str, now: u64, ttl_ms: u64) {
+        let sessions = self.0.sessions.borrow();
+        let slot = sessions.get(sid);
+        if slot.is_some_and(|slot| !slot.idle()) {
+            self.0.events.touch_session(sid);
+            return;
+        }
+        let released = slot.is_some_and(|slot| slot.released);
+        drop(sessions);
+        if (released || (ttl_ms != 0 && self.0.events.idle_for(sid, now) >= ttl_ms))
+            && self.0.events.release_session(sid)
+        {
             if released {
-                self.0.suspended.borrow_mut().remove(&sid);
+                self.0.suspended.borrow_mut().remove(sid);
             }
-            self.0.events.clear_resumed(&sid);
-            self.release_cache_warmer(&sid);
+            self.drop_session(sid);
         }
     }
 
     pub(crate) fn start_retention(&self) {
-        crate::server::spawn_local(Box::pin(Self::retention_loop(Rc::downgrade(&self.0))));
+        let ttl = crate::host::retention_duration("VIS_SESSION_IDLE_TTL_MS", SESSION_IDLE_MS);
+        crate::server::spawn_local(Box::pin(Self::retention_loop(Rc::downgrade(&self.0), ttl)));
         let ttl = crate::host::retention_duration("VIS_FILE_INDEX_IDLE_TTL_MS", 600_000);
         let period = crate::host::retention_duration("VIS_FILE_INDEX_REAPER_INTERVAL_MS", 60_000);
         if !ttl.is_zero() && !period.is_zero() {
@@ -420,11 +436,12 @@ impl NativeTurns {
         }
     }
 
-    async fn retention_loop(inner: Weak<Inner>) {
+    async fn retention_loop(inner: Weak<Inner>, ttl: std::time::Duration) {
+        let ttl_ms = u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX);
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
             let Some(inner) = inner.upgrade() else { break };
-            Self(inner).sweep_idle();
+            Self(inner).sweep_sessions(ttl_ms);
         }
     }
 
@@ -2705,7 +2722,8 @@ mod tests {
         turns.release_session("deleted").await;
         assert!(!turns.0.sessions.borrow().contains_key("deleted"));
         drop(held);
-        clock.advance(SESSION_IDLE_MS);
+        turns.sweep_idle();
+        clock.advance(SESSION_IDLE_MS.unsigned_abs());
         turns.sweep_idle();
         assert!(turns.0.sessions.borrow().is_empty());
         assert!(turns.0.runs.borrow().is_empty());
@@ -2748,15 +2766,14 @@ mod tests {
     }
 
     #[test]
-    fn idle_session_does_not_evict_a_held_queue_slot_or_pending_turn() {
+    fn idle_session_does_not_evict_a_borrowed_slot_or_running_turn() {
         let slot = SessionSlot {
             state: Rc::new(Mutex::new(Session::new("session"))),
-            used: 0,
             released: false,
         };
-        assert!(slot.idle(false));
+        assert!(slot.idle());
         let state = slot.state.clone();
-        assert!(!slot.idle(false));
+        assert!(!slot.idle());
         state
             .try_lock()
             .unwrap()
@@ -2773,8 +2790,7 @@ mod tests {
             })
             .unwrap();
         drop(state);
-        assert!(!slot.idle(false));
-        assert!(!slot.idle(true));
+        assert!(!slot.idle());
     }
 
     #[test]
