@@ -5,21 +5,6 @@ use crate::{
 };
 use serde_json::{Map, Value, json};
 
-/// Accept the old route without adding it to the published contract.
-fn legacy_path(path: &str) -> Option<String> {
-    let rest = path.strip_prefix("/v1/sessions/")?;
-    let (sid, tail) = rest.split_once('/')?;
-    let suffix = tail.strip_prefix("bash")?;
-    if !suffix.is_empty() && !suffix.starts_with('/') {
-        return None;
-    }
-    Some(format!("/v1/sessions/{sid}/shell{suffix}"))
-}
-
-pub(crate) fn canonical_path(path: &str) -> std::borrow::Cow<'_, str> {
-    legacy_path(path).map_or_else(|| path.into(), Into::into)
-}
-
 pub(super) const ROUTES: super::Area = &[
     (Method::Post, "/v1/sessions/:sid/shell", start),
     (Method::Get, "/v1/sessions/:sid/shell", list),

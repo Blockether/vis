@@ -95,7 +95,7 @@ def check(host, project_dir, binary, outside):
     # The text fixture stages a descriptor-only runtime, not the default one.
     sid = host.send("/v1/sessions", {"channel": "tui", "root": str(project_dir),
                                      "runtime_id": host.runtime_id})["id"]
-    path = f"/v1/sessions/{sid}/bash"
+    path = f"/v1/sessions/{sid}/shell"
     first = host.send("/v1/clients", {"name": "first-sdk"})["client_id"]
     other = host.send("/v1/clients", {"name": "other-sdk"})["client_id"]
     refused(lambda: host.send(path), 403, "live named SDK client lease")

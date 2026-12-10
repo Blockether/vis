@@ -1,6 +1,6 @@
 // Verify an installed package through the release gateway and a loopback model.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -9,11 +9,10 @@ import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const input = process.argv.slice(2);
-const migration = input[0] === "--migration";
 const askInput = input[0] === "--input";
-const args = (migration || askInput ? input.slice(1) : input).map((arg) => resolve(arg));
+const args = (askInput ? input.slice(1) : input).map((arg) => resolve(arg));
 if (args.length !== 4) {
-  console.error("Usage: node tools/e2e/runtime-packages.mjs [--migration | --input] BINARY RESOURCES PACKAGE PROOF.json");
+  console.error("Usage: node tools/e2e/runtime-packages.mjs [--input] BINARY RESOURCES PACKAGE PROOF.json");
   process.exit(2);
 }
 const [binary, resources, pkg, proofPath] = args;
@@ -182,42 +181,6 @@ async function checkInput(path) {
   console.log("Guest input passed.");
 }
 
-async function checkMigration(session, path) {
-  const [old] = desc.session.state.migrates_from ?? [];
-  assert.match(old, /^[a-f0-9]{64}$/);
-  assert.match(session.id, /^[a-f0-9-]{36}$/);
-  const sqlite = (sql) => execFileSync("sqlite3", [join(db, "store.db"), sql], { encoding: "utf8" }).trim();
-  const key = `id='${session.id}'`;
-  const pin = () => sqlite(`SELECT runtime_artifact_digest FROM session_soul WHERE ${key}`);
-  const stateFile = join(state, "runtime-state", session.id);
-  await stop();
-  const reviewed = pin();
-  assert(reviewed.startsWith(desc.version + "/"));
-  sqlite(`UPDATE session_soul SET runtime_artifact_digest='${old}' WHERE ${key}`);
-  const saved = await readFile(stateFile);
-  const corrupt = Buffer.from(saved);
-  corrupt[corrupt.length - 1] ^= 1;
-  await writeFile(stateFile, corrupt);
-  await start();
-  await assert.rejects(call(path + "/run", { code: proof.restore }), /HTTP 409:.*runtime-state-migration/);
-  assert.equal(pin(), old);
-  assert.deepEqual(await readFile(stateFile), corrupt);
-  await stop();
-  await writeFile(stateFile, saved);
-  await start();
-  const oldStore = join(state, "sandbox", `${session.id}.py.snapshot`);
-  await mkdir(oldStore, { recursive: true });
-  await assert.rejects(call(path + "/run", { code: proof.restore }), /HTTP 409:.*runtime-state-migration/);
-  assert.equal(pin(), old);
-  assert.deepEqual(await readFile(stateFile), saved);
-  await rm(oldStore, { recursive: true });
-  const result = await call(path + "/run", { code: proof.restore });
-  assert.equal(result.is_error, false, JSON.stringify(result));
-  assert(result.result.includes(proof.saved), JSON.stringify(result));
-  assert.equal(pin(), reviewed);
-  console.log("A refused restore kept the old pin; a verified restore set the new pin.");
-}
-
 try {
   for (const dir of [home, state, work, temp]) await mkdir(dir);
   await mkdir(prefix, { recursive: true });
@@ -274,7 +237,6 @@ providers:
   assert.equal(restored.is_error, false, JSON.stringify(restored));
   assert(restored.result.includes(proof.saved), JSON.stringify(restored));
   console.log(`${desc.id}@${desc.version}: text, tool, cancel and checkpoint restart passed`);
-  if (migration) await checkMigration(session, path);
   if (askInput) await checkInput(path);
 } catch (error) {
   const token = await readFile(join(state, "gateway.token"), "utf8").catch(() => "");

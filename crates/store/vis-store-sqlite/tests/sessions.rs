@@ -37,38 +37,6 @@ fn recent_roots_include_unclaimed_sessions_and_cover_distinct_roots_first() {
 }
 
 #[test]
-fn runtime_pin_changes_only_from_the_reviewed_source() {
-    let store = SqliteStore::memory().unwrap();
-    let id = store
-        .session_create(&NewSession {
-            root: "/work".into(),
-            runtime_artifact_digest: Some("old".into()),
-            ..Default::default()
-        })
-        .unwrap();
-    for (old, new, applied) in [
-        ("wrong", "other", false),
-        ("old", "new", true),
-        ("old", "new", true),
-        ("old", "other", false),
-    ] {
-        assert_eq!(
-            store.session_compare_runtime_pin(&id, old, new).unwrap(),
-            applied
-        );
-    }
-    assert_eq!(
-        store
-            .session_get(&id)
-            .unwrap()
-            .unwrap()
-            .runtime_artifact_digest
-            .as_deref(),
-        Some("new")
-    );
-}
-
-#[test]
 fn checkpoint_pin_commit_is_fenced_and_rolls_back_on_insert_failure() {
     let store = SqliteStore::memory().unwrap();
     let id = store
@@ -147,11 +115,6 @@ fn checkpoint_pin_commit_is_fenced_and_rolls_back_on_insert_failure() {
             .session_commit_checkpoint(Some("old"), None, &row)
             .unwrap()
             .is_some()
-    );
-    assert!(
-        !store
-            .session_compare_runtime_pin(&id, "v2", "another")
-            .unwrap()
     );
     assert_eq!(
         begin("third", Some("v2")).unwrap().unwrap().current,

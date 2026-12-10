@@ -30,10 +30,7 @@ use vis_guest::jail::files::Authority;
 use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 use vis_guest::{
     CallId, HostResult,
-    runtime::{
-        CHECK_SOURCE, CHUNKED_SESSION, Capabilities, Descriptor, Eval, EvalRequest, Evaluation,
-        Fault, Object, Problem, Role, Runtime, RuntimeWorker, SOURCE_BYTES, SourceInput,
-    },
+    runtime::{Descriptor, Eval, Evaluation, Fault, Object, Role, Runtime, RuntimeWorker},
 };
 
 mod shell_context;
@@ -160,14 +157,6 @@ struct Host {
 }
 
 impl HostCalls for Host {
-    fn parks_session_eval(&self, request: &HostRequest) -> bool {
-        request.tool == "session.shell_wait"
-            || self
-                .other
-                .as_ref()
-                .is_some_and(|host| host.parks_session_eval(request))
-    }
-
     fn call(
         &self,
         request: HostRequest,
@@ -591,7 +580,6 @@ pub struct Session {
     session: String,
     tool_name: String,
     limits: Object,
-    package: Option<Capabilities>,
     publish: Box<Publish>,
 }
 
@@ -627,105 +615,27 @@ impl Session {
             session,
             tool_name,
             limits,
-            package: None,
             publish: Box::new(publish),
         })
-    }
-
-    /// Enable package source checks and transfer after the host negotiates hello.
-    pub fn use_package(&mut self, capabilities: Capabilities) {
-        self.package = Some(capabilities);
-    }
-
-    pub fn package_capabilities(&self) -> Option<&Capabilities> {
-        self.package.as_ref()
     }
 
     pub fn is_stopped(&self) -> bool {
         self.stopped.get()
     }
 
-    async fn source_input(
-        &self,
-        capabilities: &Capabilities,
-        source: String,
-    ) -> Result<SourceInput, Fault> {
-        if source.len() <= 1_048_576 {
-            return Ok(SourceInput::Inline { source });
-        }
-        if source.len() > SOURCE_BYTES as usize || !capabilities.supports(CHUNKED_SESSION) {
-            return Err(Fault {
-                code: "source-too-large".into(),
-                message: "The source exceeds the session runtime limit.".into(),
-                data: None,
-            });
-        }
-        let source_ref =
-            vis_guest::native::transfer::upload_source(self.worker(), capabilities, &source)
-                .await?;
-        Ok(SourceInput::Transfer { source_ref })
-    }
-
-    /// Evaluate a block. The second value is the source that ran when the runtime repaired it.
+    /// Evaluate a block and report any source repair made by the peer.
     async fn evaluate(
         &self,
         block: String,
-        mut source: String,
+        source: String,
     ) -> Result<(Evaluation, Option<String>), Fault> {
-        let Some(cap) = &self.package else {
-            return self
-                .worker
-                .eval_with_repair(Eval {
-                    block,
-                    source,
-                    limits: self.limits.clone(),
-                })
-                .await;
-        };
-        let original = source.clone();
-        if cap.supports(CHECK_SOURCE) {
-            let input = self.source_input(cap, source.clone()).await?;
-            let check = self.worker.check_source_input(input).await?;
-            if !check.problems.is_empty() {
-                let message = check
-                    .problems
-                    .into_iter()
-                    .map(|problem| match problem {
-                        Problem::Message(text) => text,
-                        Problem::Fault(fault) => fault.message,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                return Ok((
-                    Evaluation {
-                        stdout: String::new(),
-                        value: None,
-                        error: Some(Fault {
-                            code: "source-rejected".into(),
-                            message,
-                            data: None,
-                        }),
-                        settled: true,
-                    },
-                    None,
-                ));
-            }
-            if let Some(seal) = check.source_ref {
-                source = vis_guest::native::transfer::read_source(self.worker(), cap, seal).await?;
-            } else if let Some(replacement) = check.source {
-                source = replacement;
-            }
-        }
-        let repaired = (source != original).then(|| source.clone());
-        let input = self.source_input(cap, source).await?;
         self.worker
-            .eval_input(EvalRequest {
+            .eval_with_repair(Eval {
                 block,
-                input,
+                source,
                 limits: self.limits.clone(),
             })
             .await
-            .map(|evaluation| (evaluation, repaired))
     }
 
     /// Bind host declarations through the neutral worker port before the turn.
@@ -1277,35 +1187,5 @@ mod tests {
             batch < single * 3,
             "{CALLS} calls took {batch:?}; one took {single:?}"
         );
-    }
-
-    #[test]
-    fn shell_wait_parks_the_eval_without_a_gateway_bridge() {
-        let namespace = Namespace("worker".into());
-        let scope = Scope {
-            session: "session".into(),
-            namespace: namespace.clone(),
-            root: Default::default(),
-            scratch: None,
-            home: Default::default(),
-        };
-        let (_dispatcher, host) =
-            Dispatcher::start(scope, slow_ports(), Active::default()).unwrap();
-        let mut request = HostRequest {
-            caller: namespace,
-            active_block: CallId("eval".into()),
-            id: FrameId::new(1).unwrap(),
-            tool: "session.shell_wait".into(),
-            arguments: HostArguments {
-                session: None,
-                args: vec![],
-                kwargs: None,
-                tool_args: None,
-                call_display: None,
-            },
-        };
-        assert!(host.parks_session_eval(&request));
-        request.tool = "session.shell_operation".into();
-        assert!(!host.parks_session_eval(&request));
     }
 }

@@ -212,7 +212,7 @@ impl SqliteStore {
             }
             let whole = last + 1 == turns.len();
             let checkpoints = crate::checkpoints::fork(db, sid, &id, &remap, whole)?;
-            before_commit(&id, &remap, whole, &checkpoints)?;
+            before_commit(&id, &checkpoints)?;
             Ok(Some(id))
         })
     }

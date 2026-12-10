@@ -191,6 +191,27 @@ fn exercise_mcp_cli(home: &std::path::Path, port: u16) {
     );
 }
 
+#[cfg(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, any(target_arch = "aarch64", target_arch = "x86_64"))
+))]
+fn session_peer_manifest() -> serde_json::Value {
+    let mut descriptor =
+        vis_testkit::load_fixture("runtime-package")["valid"]["Session role only"]["value"].clone();
+    descriptor["descriptor_version"] = serde_json::json!(3);
+    descriptor
+        .as_object_mut()
+        .unwrap()
+        .remove("protocol_version");
+    descriptor["protocols"] = serde_json::json!({"session": 2});
+    descriptor["session"]["state"] =
+        serde_json::json!({"format_id": "fixture", "format_version": 1});
+    descriptor
+}
+
 #[test]
 #[cfg(all(
     any(target_os = "macos", target_os = "linux"),
@@ -207,8 +228,7 @@ fn gateway_discovers_declared_runtime_before_ready() {
     let package = home.join("runtimes/toy/1.0.0");
     fs::create_dir_all(package.join("bin")).unwrap();
     fs::write(package.join("bin/toy"), "not started in this test").unwrap();
-    let fixture = vis_testkit::load_fixture("runtime-package");
-    let descriptor = &fixture["valid"]["Session role only"]["value"];
+    let descriptor = session_peer_manifest();
     fs::write(package.join("vis-runtime.json"), descriptor.to_string()).unwrap();
     fs::write(
         home.join("config.yml"),
@@ -866,8 +886,7 @@ fn version_control_never_blocks_a_session_route() {
             .count()
     };
     let state = test.root.join("vis-home");
-    let manifest =
-        vis_testkit::load_fixture("runtime-package")["valid"]["Session role only"]["value"].clone();
+    let manifest = session_peer_manifest();
     let id = manifest["id"].as_str().unwrap();
     let package = state
         .join("runtimes")
@@ -1064,8 +1083,7 @@ fn a_session_refusal_names_the_missing_jail_resources() {
         daemon: None,
     };
     let state = test.root.join("vis-home");
-    let manifest =
-        vis_testkit::load_fixture("runtime-package")["valid"]["Session role only"]["value"].clone();
+    let manifest = session_peer_manifest();
     let id = manifest["id"].as_str().unwrap();
     let package = state
         .join("runtimes")
@@ -1161,8 +1179,7 @@ fn cd_slash_is_local_and_does_not_follow_links_outside_the_root() {
     std::os::unix::fs::symlink(&outside, child.join("link")).unwrap();
     let provider = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let state = test.root.join("vis-home");
-    let manifest =
-        vis_testkit::load_fixture("runtime-package")["valid"]["Session role only"]["value"].clone();
+    let manifest = session_peer_manifest();
     let id = manifest["id"].as_str().unwrap();
     let version = manifest["version"].as_str().unwrap();
     let package = state.join("runtimes").join(id).join(version);
@@ -1395,8 +1412,7 @@ fn cli_settings_mcp_files_and_print_checks_follow_vis() {
     let root_dir = test.root.join("project");
     fs::create_dir_all(&root_dir).unwrap();
     let state = test.root.join("vis-home");
-    let manifest =
-        vis_testkit::load_fixture("runtime-package")["valid"]["Session role only"]["value"].clone();
+    let manifest = session_peer_manifest();
     let id = manifest["id"].as_str().unwrap().to_owned();
     let package = state
         .join("runtimes")
@@ -1702,8 +1718,7 @@ fn a_new_gateway_keeps_the_queued_turn_of_a_dead_one() {
     let provider = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let state = test.root.join("vis-home");
     fs::create_dir_all(&state).unwrap();
-    let manifest =
-        vis_testkit::load_fixture("runtime-package")["valid"]["Session role only"]["value"].clone();
+    let manifest = session_peer_manifest();
     let id = manifest["id"].as_str().unwrap().to_owned();
     let package = state
         .join("runtimes")

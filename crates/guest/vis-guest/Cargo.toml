@@ -54,10 +54,6 @@ name = "real_jail"
 required-features = ["native"]
 
 [[test]]
-name = "transfer"
-required-features = ["native"]
-
-[[test]]
 name = "windows_transport"
 required-features = ["native"]
 

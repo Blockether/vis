@@ -212,7 +212,7 @@ fn fork_at_turn_copies_a_prefix_with_fresh_ids_and_settings() {
         .unwrap();
     db.session_lock_routing(&sid, true).unwrap();
     let fork = db
-        .session_fork_with_state(&sid, &old, "/fork", &mut |_, _, _, _| Ok(()))
+        .session_fork_with_state(&sid, &old, "/fork", &mut |_, _| Ok(()))
         .unwrap()
         .unwrap();
     assert_eq!(db.session_roots().unwrap()[&fork], "/fork");
@@ -286,7 +286,7 @@ fn fork_before_first_checkpoint_stays_empty_even_after_pruning() {
             .unwrap()
     };
     let fork = |session: &str, through: &str, expected: usize| {
-        db.session_fork_with_state(session, through, "/fork", &mut |_, _, _, checkpoints| {
+        db.session_fork_with_state(session, through, "/fork", &mut |_, checkpoints| {
             assert_eq!(checkpoints.len(), expected);
             Ok(())
         })
@@ -330,15 +330,10 @@ fn state_stage_error_rolls_back_the_fork_and_its_root() {
     let parent = session(&db, "parent");
     let selected = turn(&db, &parent, "read state");
     let mut child = String::new();
-    let result =
-        db.session_fork_with_state(&parent, &selected, "/fork", &mut |id, turns, whole, _| {
-            child = id.into();
-            assert!(whole);
-            assert_eq!(turns.len(), 1);
-            assert_eq!(turns[0].0, selected);
-            assert_ne!(turns[0].1, selected);
-            Err(Error::Invalid("Cannot stage checkpoint."))
-        });
+    let result = db.session_fork_with_state(&parent, &selected, "/fork", &mut |id, _| {
+        child = id.into();
+        Err(Error::Invalid("Cannot stage checkpoint."))
+    });
     assert!(matches!(
         result,
         Err(Error::Invalid("Cannot stage checkpoint."))

@@ -102,7 +102,7 @@ impl Installed {
             .settings_read(SettingOwner::Session(session.id.clone()))
             .await?;
         let runtime = match &session.runtime_artifact_digest {
-            Some(pin) => self.select_pin(&session.runtime_id, pin).await.map(|p| p.0),
+            Some(pin) => self.pinned(&session.runtime_id, pin).await,
             None => self.package(&session.runtime_id).ok_or_else(unavailable),
         };
         let id = NativeRandom.uuid().map(CallId).ok_or_else(unavailable)?;

@@ -31,7 +31,7 @@ See [Linux requirements](../resources/vis-docs/distributions.md#linux-requiremen
 for the profile setup. The `linux-jail` CI job checks unprivileged namespace creation
 and confined launch on Ubuntu 24.04 x64 and arm64.
 
-The jail test runs the pinned runtime, checks denied writes and exercises open, off and proxy networking. With `VIS_REQUIRE_LINUX_JAIL`, missing assets or unavailable user namespaces fail. Without it they print `SKIP real jail test`. Invalid artifacts and other probe failures always fail.
+The jail test checks denied writes and exercises open, off and proxy networking. With `VIS_REQUIRE_LINUX_JAIL`, missing assets or unavailable user namespaces fail. Without it they print `SKIP real jail test`. Invalid artifacts and other probe failures always fail.
 
 Use a supported Linux host with `curl`, `tar`, `sha256sum` and the pinned Rust toolchain:
 
@@ -39,7 +39,6 @@ Use a supported Linux host with `curl`, `tar`, `sha256sum` and the pinned Rust t
 stage=$(mktemp -d)
 bin/stage-linux-jail-test "$stage"
 VIS_JAIL_TEST_RESOURCES="$stage" \
-VIS_TEST_SESSION_PACKAGE="$stage/runtimes/python/<locked-version>" \
 VIS_REQUIRE_LINUX_JAIL=1 \
   cargo test --locked -j2 -p vis-guest --features native --test real_jail -- --nocapture
 ```

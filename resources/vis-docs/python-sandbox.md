@@ -248,18 +248,10 @@ In user or project YAML, `runtime_settings.python.tls_strict` defaults to `true`
 `false` disables strict X.509 validation in the sandbox and trusted extensions. Trust and hostname checks stay on.
 [Risks and reload steps](configuration.md#python-tls-validation)
 
-## Diagnosing an unresponsive worker
+## Diagnosing an unresponsive session
 
-Before stopping a stuck worker, Vis spends up to 500 ms saving diagnostics to
-`~/.vis/logs/YYYY-MM-DD/pyext-*/` (worker's UTC start date). It stops the worker even if collection
-fails. [Log locations and retention](logging.md)
-
-| File or limit | Detail |
-| --- | --- |
-| [`hang.json`](logging.md#when-a-sandbox-worker-stops-answering) | Path in the gateway warning. Reports stack capture success, failure, or timeout. |
-| `python-stacks.log` | When supported, captures Python frames even if native code holds the GIL. Shows function definition lines and bytecode offsets, so look up the current source separately. |
-| Privacy | Only your OS account can read the files. Paths and function names may appear. Python source, arguments, return values, and locals are omitted. |
-
-Review and redact diagnostics before attaching them manually to a bug report.
+Use `read_session(view="logs")` to see output that reached the gateway before the timeout.
+If Python unwinds safely after an interrupt, the session can keep changes made before the
+interrupt. [Log locations and retention](logging.md)
 
 [Batch tool calls and keep results in Python](context-management.md)

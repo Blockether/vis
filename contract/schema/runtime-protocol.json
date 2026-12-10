@@ -1,13 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://vis.blockether.com/schema/runtime-protocol.json",
-  "title": "Runtime protocol version 1",
+  "title": "Extension worker protocol",
   "description": "Run each package tool operation with one JSON object on standard input and one JSON object on standard output. On the worker socket, send one UTF-8 JSON frame on each line. Each side assigns its own request IDs. Match a reply to its request ID before you validate its value.",
   "oneOf": [
     {"$ref": "#/$defs/request"},
     {"$ref": "#/$defs/reply"},
-    {"$ref": "#/$defs/error"},
-    {"$ref": "#/$defs/event"}
+    {"$ref": "#/$defs/error"}
   ],
   "$defs": {
     "inspect_request": {
@@ -126,26 +125,11 @@
       "oneOf": [
         {"$ref": "#/$defs/hello_request"},
         {"$ref": "#/$defs/cancel_request"},
-        {"$ref": "#/$defs/dump_stacks_request"},
         {"$ref": "#/$defs/stop_request"},
         {"$ref": "#/$defs/host_call_request"},
         {"$ref": "#/$defs/bind_request"},
         {"$ref": "#/$defs/discover_request"},
-        {"$ref": "#/$defs/call_request"},
-        {"$ref": "#/$defs/bind_tools_request"},
-        {"$ref": "#/$defs/bind_data_request"},
-        {"$ref": "#/$defs/eval_request"},
-        {"$ref": "#/$defs/park_eval_request"},
-        {"$ref": "#/$defs/resume_eval_request"},
-        {"$ref": "#/$defs/check_source_request"},
-        {"$ref": "#/$defs/format_source_request"},
-        {"$ref": "#/$defs/capture_request"},
-        {"$ref": "#/$defs/capture_state_request"},
-        {"$ref": "#/$defs/restore_request"},
-        {"$ref": "#/$defs/state_chunk_request"},
-        {"$ref": "#/$defs/migrate_state_request"},
-        {"$ref": "#/$defs/restore_state_request"},
-        {"$ref": "#/$defs/prompt_sections_request"}
+        {"$ref": "#/$defs/call_request"}
       ]
     },
     "reply": {
@@ -162,7 +146,6 @@
       "properties": {"id": {"$ref": "#/$defs/frame_id"}, "error": {"$ref": "#/$defs/fault"}},
       "required": ["id", "error"]
     },
-    "event": {"$ref": "#/$defs/output_event"},
     "hello_request": {
       "type": "object",
       "additionalProperties": false,
@@ -171,7 +154,7 @@
         "id": {"$ref": "#/$defs/frame_id"},
         "op": {"const": "hello"},
         "protocol_version": {"const": 1},
-        "role": {"$ref": "runtime-package.json#/$defs/role"},
+        "role": {"const": "extension"},
         "limits": {
           "$ref": "#/$defs/json_object",
           "description": "The host sets the limits for this worker or operation.",
@@ -189,25 +172,6 @@
       "maxProperties": 4,
       "properties": {"id": {"$ref": "#/$defs/frame_id"}, "op": {"const": "cancel"}, "call": {"$ref": "#/$defs/call_id"}, "package": {"$ref": "#/$defs/package_name"}},
       "required": ["id", "op", "call"]
-    },
-    "dump_stacks_request": {
-      "type": "object",
-      "description": "Request a stack sample outside the eval lane when the worker offers stack_diagnostics.",
-      "additionalProperties": false,
-      "properties": {"id": {"$ref": "#/$defs/frame_id"}, "op": {"const": "dump_stacks"}},
-      "required": ["id", "op"]
-    },
-    "dump_stacks_result": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "status": {"enum": ["written", "unavailable"]},
-        "sample": {"type": "string", "minLength": 1, "maxLength": 65536}
-      },
-      "required": ["status"],
-      "if": {"properties": {"status": {"const": "written"}}},
-      "then": {"required": ["sample"]},
-      "else": {"not": {"required": ["sample"]}}
     },
     "stop_request": {
       "type": "object",
@@ -311,258 +275,7 @@
       },
       "required": ["id", "op", "call", "target", "kind", "arguments", "context"]
     },
-    "bind_tools_request": {
-      "type": "object",
-      "additionalProperties": false,
-      "maxProperties": 4,
-      "properties": {
-        "id": {"$ref": "#/$defs/frame_id"},
-        "op": {"const": "bind_tools"},
-        "add": {"type": "array", "maxItems": 1024, "items": {"$ref": "#/$defs/tool_binding"}},
-        "remove": {"$ref": "#/$defs/names"}
-      },
-      "required": ["id", "op", "add", "remove"]
-    },
-    "bind_data_request": {
-      "type": "object",
-      "additionalProperties": false,
-      "maxProperties": 3,
-      "properties": {
-        "id": {"$ref": "#/$defs/frame_id"},
-        "op": {"const": "bind_data"},
-        "slots": {"$ref": "#/$defs/json_object"}
-      },
-      "required": ["id", "op", "slots"]
-    },
-    "eval_request": {
-      "type": "object",
-      "additionalProperties": false,
-      "maxProperties": 5,
-      "properties": {
-        "id": {"$ref": "#/$defs/frame_id"},
-        "op": {"const": "eval"},
-        "block": {"$ref": "#/$defs/name"},
-        "source_ref": {"$ref": "#/$defs/source_transfer"},
-        "source": {"$ref": "#/$defs/source"},
-        "limits": {
-          "$ref": "#/$defs/json_object",
-          "description": "The host sets the limits for this worker or operation."
-        }
-      },
-      "oneOf": [{"required": ["source"]}, {"required": ["source_ref"]}],
-      "required": ["id", "op", "block", "limits"]
-    },
-    "park_eval_request": {
-      "description": "Use only for an active session eval when hello lists eval_park. The worker pauses its local eval timer and replies with eval_park_result. The park ID is this request ID. Use a monotonic timer to limit the pause to budget_ms from receipt of this request, even if resume_eval does not arrive. A park does not disable cancel. The host can stop the eval if an acknowledgement is missing or the park budget expires.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "id": {"$ref": "#/$defs/frame_id"},
-        "op": {"const": "park_eval"},
-        "block": {"$ref": "#/$defs/name"},
-        "budget_ms": {"$ref": "#/$defs/eval_park_budget_ms"}
-      },
-      "required": ["id", "op", "block", "budget_ms"]
-    },
-    "resume_eval_request": {
-      "description": "End the park for this block. Resume the local eval timer with its unused budget and reply with eval_park_result. The host waits for this reply before it returns the result of the last parked host call. There is at most one park at a time for a block.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "id": {"$ref": "#/$defs/frame_id"},
-        "op": {"const": "resume_eval"},
-        "block": {"$ref": "#/$defs/name"},
-        "park": {"$ref": "#/$defs/frame_id"}
-      },
-      "required": ["id", "op", "block", "park"]
-    },
-    "eval_park_budget_ms": {"type": "integer", "minimum": 1, "maximum": 1810000},
-    "eval_park_result": {
-      "description": "Acknowledge park_eval or resume_eval. Set park to the ID of the park_eval request.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {"park": {"$ref": "#/$defs/frame_id"}},
-      "required": ["park"]
-    },
-    "check_source_request": {
-      "type": "object",
-      "additionalProperties": false,
-      "maxProperties": 3,
-      "properties": {
-        "id": {"$ref": "#/$defs/frame_id"},
-        "op": {"const": "check_source"},
-        "source_ref": {"$ref": "#/$defs/source_transfer"},
-        "source": {"$ref": "#/$defs/source"}
-      },
-      "oneOf": [{"required": ["source"]}, {"required": ["source_ref"]}],
-      "required": ["id", "op"]
-    },
-    "format_source_request": {
-      "type": "object",
-      "additionalProperties": false,
-      "maxProperties": 3,
-      "properties": {
-        "id": {"$ref": "#/$defs/frame_id"},
-        "op": {"const": "format_source"},
-        "source": {"$ref": "#/$defs/source"}
-      },
-      "required": ["id", "op", "source"]
-    },
     "worker_frame_bytes": {"type": "integer", "minimum": 1, "maximum": 20971520},
-    "checkpoint_source_bytes": {"type": "integer", "minimum": 0, "maximum": 4194304},
-    "checkpoint_value_bytes": {"type": "integer", "minimum": 0, "maximum": 16777216},
-    "checkpoint_total_bytes": {"type": "integer", "minimum": 0, "maximum": 134217728},
-    "checkpoint_manifest_bytes": {"type": "integer", "minimum": 0, "maximum": 8388608},
-    "checkpoint_directory_bytes": {"type": "integer", "minimum": 0, "maximum": 1048576},
-    "source_transfer": {
-      "description": "A sealed transfer of UTF-8 source. Requires the chunked_session capability.",
-      "allOf": [{"$ref": "#/$defs/state_seal"}, {"properties": {"size": {"$ref": "#/$defs/checkpoint_source_bytes"}}}]
-    },
-    "capture_state_request": {
-      "description": "Return a state_seal for a checkpoint_bundle archive. Requires the chunked_session capability.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {"id": {"$ref": "#/$defs/frame_id"}, "op": {"const": "capture_state"}},
-      "required": ["id", "op"]
-    },
-    "checkpoint_artifact_digest": {"type": "string", "pattern": "^(?:[0-9a-f]{32}|[0-9a-f]{64})$(?![\\s\\S])"},
-    "checkpoint_bundle": {
-      "description": "A flat, single-disk ZIP (no ZIP64 or archive comment) starts with this manifest.json, followed by its source, then one .bin file per distinct value digest. Its central directory must fit checkpoint_directory_bytes. Files contain the exact stored bytes. The sum of value sizes must fit checkpoint_total_bytes.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "source": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "path": {"type": "string", "maxLength": 256, "pattern": "^helpers\\.[a-z0-9]+$(?![\\s\\S])"},
-            "encoding": {"const": "utf-8"},
-            "size": {"$ref": "#/$defs/checkpoint_source_bytes"},
-            "digest": {"$ref": "#/$defs/checkpoint_artifact_digest"}
-          },
-          "required": ["path", "encoding", "size", "digest"]
-        },
-        "values": {
-          "type": "object",
-          "maxProperties": 1024,
-          "propertyNames": {"$ref": "#/$defs/name"},
-          "additionalProperties": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "size": {"$ref": "#/$defs/checkpoint_value_bytes"},
-              "digest": {"$ref": "#/$defs/checkpoint_artifact_digest"}
-            },
-            "required": ["size", "digest"]
-          }
-        },
-        "inventory": {"$ref": "#/$defs/capture_result/properties/inventory"},
-        "omissions": {"$ref": "#/$defs/capture_result/properties/omissions"}
-      },
-      "required": ["source", "values", "inventory", "omissions"]
-    },
-    "capture_request": {
-      "type": "object",
-      "additionalProperties": false,
-      "maxProperties": 2,
-      "properties": {"id": {"$ref": "#/$defs/frame_id"}, "op": {"const": "capture"}},
-      "required": ["id", "op"]
-    },
-    "restore_request": {
-      "type": "object",
-      "additionalProperties": false,
-      "maxProperties": 4,
-      "properties": {
-        "id": {"$ref": "#/$defs/frame_id"},
-        "op": {"const": "restore"},
-        "source": {"$ref": "#/$defs/source"},
-        "values": {"$ref": "#/$defs/checkpoint_values"}
-      },
-      "required": ["id", "op", "values"]
-    },
-    "state_chunk_request": {
-      "description": "Used by the migrate_state capability. A write at offset zero starts an upload only if there is no active upload. All later writes append at the next byte. Read the output of the last successful migration in chunks.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "id": {"$ref": "#/$defs/frame_id"},
-        "op": {"const": "state_chunk"},
-        "action": {"enum": ["read", "write"]},
-        "offset": {"type": "integer", "minimum": 0, "maximum": 268435455},
-        "size": {"type": "integer", "minimum": 1, "maximum": 786432},
-        "data": {"$ref": "#/$defs/state_chunk_data"}
-      },
-      "required": ["id", "op", "action", "offset"],
-      "if": {"properties": {"action": {"const": "write"}}},
-      "then": {"required": ["data"], "not": {"required": ["size"]}},
-      "else": {"required": ["size"], "not": {"required": ["data"]}}
-    },
-    "state_chunk_data": {"type": "string", "contentEncoding": "base64", "minLength": 4, "maxLength": 1048576, "pattern": "^[A-Za-z0-9+/]*={0,2}$(?![\\s\\S])"},
-    "state_chunk_result": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "offset": {"type": "integer", "minimum": 0, "maximum": 268435455},
-        "data": {"$ref": "#/$defs/state_chunk_data"}
-      },
-      "required": ["offset", "data"]
-    },
-    "migrate_state_request": {
-      "description": "Convert the uploaded flat ZIP of old artifacts. Only the worker reads the format-specific content. The worker must not replay old state in this operation.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "id": {"$ref": "#/$defs/frame_id"},
-        "op": {"const": "migrate_state"},
-        "seal": {"$ref": "#/$defs/state_seal"},
-        "from": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "runtime_id": {"$ref": "runtime-package.json#/$defs/runtime_id"},
-            "format_id": {"$ref": "#/$defs/name"},
-            "format_version": {"type": "integer", "minimum": 1}
-          },
-          "required": ["runtime_id", "format_id", "format_version"]
-        }
-      },
-      "required": ["id", "op", "from", "seal"]
-    },
-    "migrate_state_result": {
-      "description": "Size and SHA-256 of the opaque output available to read through state_chunk.",
-      "$ref": "#/$defs/state_seal"
-    },
-    "state_seal": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "size": {"type": "integer", "minimum": 1, "maximum": 268435456},
-        "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
-      },
-      "required": ["size", "digest"]
-    },
-    "restore_state_request": {
-      "description": "Replay a checkpoint_bundle archive for chunked_session or opaque state from migrate_state. Consume the upload on success or refusal.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "id": {"$ref": "#/$defs/frame_id"},
-        "op": {"const": "restore_state"},
-        "seal": {"$ref": "#/$defs/state_seal"}
-      },
-      "required": ["id", "op", "seal"]
-    },
-    "prompt_sections_request": {
-      "type": "object",
-      "additionalProperties": false,
-      "maxProperties": 3,
-      "properties": {
-        "id": {"$ref": "#/$defs/frame_id"},
-        "op": {"const": "prompt_sections"},
-        "facts": {"$ref": "#/$defs/json_object"}
-      },
-      "required": ["id", "op", "facts"]
-    },
     "gateway_stream_limits": {
       "type": "object",
       "additionalProperties": false,
@@ -769,83 +482,6 @@
       },
       "required": ["bound"]
     },
-    "eval_result": {
-      "type": "object",
-      "additionalProperties": false,
-      "maxProperties": 4,
-      "properties": {
-        "stdout": {"$ref": "#/$defs/source"},
-        "value": {"$ref": "#/$defs/json_value"},
-        "error": {"$ref": "#/$defs/fault"},
-        "settled": {"type": "boolean"}
-      },
-      "required": ["stdout", "settled"]
-    },
-    "output_event": {
-      "type": "object",
-      "additionalProperties": false,
-      "maxProperties": 4,
-      "properties": {
-        "event": {"const": "output"},
-        "block": {"$ref": "#/$defs/name"},
-        "stream": {"enum": ["stdout", "stderr"]},
-        "data": {"$ref": "#/$defs/source"}
-      },
-      "required": ["event", "block", "stream", "data"]
-    },
-    "check_source_result": {
-      "type": "object",
-      "description": "The check does not run the block. Each problem prevents evaluation. With no problems, evaluate the replacement source if present. Keep the submitted source for display.",
-      "additionalProperties": false,
-      "maxProperties": 2,
-      "properties": {
-        "problems": {"$ref": "#/$defs/problems"},
-        "source_ref": {"$ref": "#/$defs/source_transfer"},
-        "source": {"$ref": "#/$defs/source"}
-      },
-      "required": ["problems"],
-      "if": {"anyOf": [{"required": ["source"]}, {"required": ["source_ref"]}]},
-      "then": {"properties": {"problems": {"maxItems": 0}}}
-    },
-    "format_source_result": {
-      "type": "object",
-      "additionalProperties": false,
-      "maxProperties": 1,
-      "properties": {"source": {"$ref": "#/$defs/source"}},
-      "required": ["source"]
-    },
-    "capture_result": {
-      "type": "object",
-      "additionalProperties": false,
-      "maxProperties": 4,
-      "properties": {
-        "source": {"$ref": "#/$defs/source"},
-        "values": {"$ref": "#/$defs/checkpoint_values"},
-        "inventory": {
-          "type": "object",
-          "maxProperties": 1024,
-          "propertyNames": {"type": "string", "maxLength": 256},
-          "additionalProperties": {"$ref": "#/$defs/name"}
-        },
-        "omissions": {
-          "type": "object",
-          "maxProperties": 1024,
-          "propertyNames": {"type": "string", "maxLength": 256},
-          "additionalProperties": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 4096}
-        }
-      },
-      "required": ["values", "inventory", "omissions"]
-    },
-    "prompt_sections_result": {
-      "type": "object",
-      "additionalProperties": false,
-      "maxProperties": 2,
-      "properties": {
-        "core": {"type": "string", "maxLength": 32768},
-        "capabilities": {"type": "string", "maxLength": 32768}
-      },
-      "required": ["core", "capabilities"]
-    },
     "frame_id": {
       "description": "A positive integer from the request counter of the sender.",
       "type": "integer",
@@ -882,33 +518,6 @@
       "$ref": "extension.json#/$defs/grant",
       "maxProperties": 3,
       "properties": {"path": {"maxLength": 4096}, "reason": {"maxLength": 4096}}
-    },
-    "tool_binding": {
-      "type": "object",
-      "additionalProperties": false,
-      "maxProperties": 4,
-      "properties": {
-        "tool": {"$ref": "#/$defs/name"},
-        "contract": {"$ref": "#/$defs/json_object", "description": "The argument contract for calls over the socket. An optional `path` gives the namespace and the member name of a namespaced tool, such as [\"py\", \"format_code\"]. A runtime with namespaces binds the tool at that path."},
-        "summary": {"type": "string", "maxLength": 4096},
-        "public_contract": {
-          "$ref": "#/$defs/json_object",
-          "description": "Optional metadata for the public callable. It does not change call validation. The runtime supplies the public name and signature."
-        }
-      },
-      "required": ["tool", "contract", "summary"]
-    },
-    "checkpoint_values": {
-      "type": "object",
-      "maxProperties": 1024,
-      "propertyNames": {"type": "string", "maxLength": 256},
-      "additionalProperties": {
-        "description": "The bytes of one value in standard base64. The host checks the encoding when it decodes the bytes.",
-        "contentEncoding": "base64",
-        "type": "string",
-        "maxLength": 16777216,
-        "pattern": "^[A-Za-z0-9+/]*={0,2}$(?![\\s\\S])"
-      }
     },
     "declaration": {
       "$ref": "#/$defs/json_object",

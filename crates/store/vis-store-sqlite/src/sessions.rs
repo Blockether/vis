@@ -390,24 +390,6 @@ impl SessionStore for SqliteStore {
         self.write(|db| Ok(db.execute("UPDATE session_soul SET goal=?3 WHERE id=?1 AND coalesce(json_extract(goal,'$.revision'),0)=?2", params![id,revision,goal])? > 0))
     }
 
-    /// Change the saved release only if no other migration has changed it.
-    fn session_compare_runtime_pin(
-        &self,
-        id: &str,
-        old: &str,
-        new: &str,
-    ) -> vis_store::Result<bool> {
-        self.write(|db| {
-            Ok(db.execute(
-                "UPDATE session_soul SET runtime_artifact_digest=?3
-                 WHERE id=?1 AND runtime_artifact_digest IN (?2,?3)
-                   AND (runtime_artifact_digest=?3 OR NOT EXISTS
-                        (SELECT 1 FROM runtime_checkpoint WHERE session_id=?1))",
-                params![id, old, new],
-            )? == 1)
-        })
-    }
-
     fn session_claim_checkpoint(
         &self,
         identity: &CheckpointIdentity,

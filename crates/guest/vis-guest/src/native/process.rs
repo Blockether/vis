@@ -63,10 +63,6 @@ impl Process {
         receive.receive_by(deadline, "spawn")?.map_err(Error::Io)
     }
 
-    pub(crate) fn pid(&self) -> Option<u32> {
-        self.child.as_ref().map(|child| child.id())
-    }
-
     pub(crate) fn authenticate_peer(&self, stream: &UnixStream) -> io::Result<()> {
         super::net::require_peer(stream, |pid| {
             self.child

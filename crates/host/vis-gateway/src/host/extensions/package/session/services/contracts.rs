@@ -40,12 +40,6 @@ pub(in crate::host) fn problems(
     }
     let document = DOCUMENTS.get(name).ok_or_else(unknown)?;
     let id = document["$id"].as_str().ok_or_else(unknown)?;
-    // Runtimes pinned before the Shell rename still ask for the old names.
-    let definition = definition.strip_suffix("bash_log_page").map_or_else(
-        || definition.replacen("sdk_bash", "sdk_shell", 1),
-        |_| "shell_log_page".into(),
-    );
-    let definition = definition.as_str();
     let schema = if definition == "#" {
         document.clone()
     } else {
@@ -327,19 +321,16 @@ mod tests {
     }
 
     #[test]
-    fn a_runtime_from_before_the_shell_rename_still_validates() {
-        let valid = json!({"command": "true", "id": null, "allow_read_write": []});
-        assert_eq!(problems("gateway", "sdk_bash_request", &valid), Ok(vec![]));
-        let lines = problems("gateway", "sdk_bash_request", &json!({"id": null})).unwrap();
-        assert!(!lines.is_empty(), "{lines:?}");
+    fn old_shell_schema_names_are_unknown() {
         for definition in [
+            "sdk_bash_request",
             "sdk_bash",
             "sdk_bash_list",
             "sdk_bash_io",
             "sdk_bash_input",
             "bash_log_page",
         ] {
-            assert_ne!(
+            assert_eq!(
                 problems("gateway", definition, &json!({})),
                 Err("Unknown contract schema.".into()),
                 "{definition}"

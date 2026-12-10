@@ -1,32 +1,19 @@
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 use std::{
-    env, fs,
-    future::Future,
-    io,
+    env, fs, io,
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     process::Command,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
-    task::{Context, Poll, Wake, Waker},
+    sync::atomic::{AtomicUsize, Ordering},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use vis_guest::jail::{Jail, Launcher};
 #[cfg(target_os = "macos")]
 use vis_guest::native::StopScope;
-use vis_guest::native::{
-    CallbackCancel, HostCalls, HostFailure, HostRequest, LaunchPurpose, LaunchStdio, Launcher as _,
-    Package, PackageRuntime, Target,
-};
-use vis_guest::{
-    HostResult, Namespace,
-    runtime::{self, Role, Runtime},
-};
-use vis_policy::{Profile, Rule, WorkerPaths};
+use vis_guest::native::{LaunchPurpose, LaunchStdio, Launcher as _};
+use vis_policy::{Profile, Rule};
 
 struct Temp(PathBuf);
 impl Temp {
@@ -241,143 +228,7 @@ fn stop_worker_then_clean_up_its_detached_descendants() {
     );
 }
 
-struct NoCalls;
-impl HostCalls for NoCalls {
-    fn call(&self, _: HostRequest, _: CallbackCancel) -> Result<HostResult, HostFailure> {
-        Err(HostFailure)
-    }
-}
-
-#[test]
-#[cfg_attr(
-    target_os = "macos",
-    ignore = "needs the pinned jail release and staged session package"
-)]
-fn real_pinned_session_block_under_jail() {
-    let temp = Temp::new();
-    let root = &temp.0;
-    #[cfg(target_os = "macos")]
-    let jail = mac_jail(root);
-    #[cfg(target_os = "linux")]
-    let Some(jail) = linux_jail(root) else { return };
-    let Some(path) = env::var_os("VIS_TEST_SESSION_PACKAGE") else {
-        return missing_probe("VIS_TEST_SESSION_PACKAGE is unset");
-    };
-    let package = Arc::new(Package::read_at(Path::new(&path), Target::host().unwrap()).unwrap());
-    let descriptor = package.descriptor().clone();
-    let boot = vec![package.root().to_owned()];
-    let blocked = root.join("closed.txt");
-    let profile = Profile {
-        read_write: vec![root.clone()],
-        read_only: boot.clone(),
-        deny_write: vec![Rule::literal(blocked.clone()).unwrap()],
-        ..Profile::default()
-    };
-    #[cfg(target_os = "linux")]
-    fs::write(&blocked, "unchanged").unwrap();
-    let approved_root = root.clone();
-    let launcher = Launcher::new(
-        jail,
-        move |purpose: &LaunchPurpose| match purpose {
-            LaunchPurpose::Version => Ok(profile.clone()),
-            LaunchPurpose::Worker {
-                control_socket,
-                run_dir,
-            } => {
-                if run_dir != &approved_root {
-                    return Err(io::Error::from(io::ErrorKind::PermissionDenied));
-                }
-                let manifest = WorkerPaths {
-                    run_directory: run_dir.clone(),
-                    control_socket: control_socket.clone(),
-                    boot_read_paths: boot.clone(),
-                };
-                profile
-                    .clone()
-                    .for_worker(&manifest, &manifest, None)
-                    .map_err(io::Error::other)
-            }
-        },
-        root.clone(),
-        root.clone(),
-    );
-    let adapter = PackageRuntime::new(
-        package,
-        root.clone(),
-        root.clone(),
-        Arc::new(launcher),
-        Arc::new(NoCalls),
-        Namespace("jail-test".into()),
-    );
-    let worker = wait(adapter.start(descriptor, Role::Session))
-        .unwrap_or_else(|error| panic!("{error:?}: {:?}", worker_logs(root)));
-    wait(worker.hello(runtime::Hello {
-        role: Role::Session,
-        protocol_version: 1,
-        limits: Default::default(),
-    }))
-    .unwrap();
-    let eval = |source: &str| {
-        wait(worker.eval(runtime::Eval {
-            block: "block-test".into(),
-            source: source.into(),
-            limits: Default::default(),
-        }))
-        .unwrap()
-    };
-    let denied_errno = if cfg!(target_os = "linux") { 30 } else { 1 };
-    let result = eval(&format!(
-        "answer = 42\nprint(answer)\nopen('allowed.txt', 'w').write('allowed')\ntry:\n    open('closed.txt', 'w').write('blocked')\nexcept OSError as error:\n    assert error.errno in ({denied_errno}, 13), error\n    print('denied')",
-    ));
-    assert!(result.error.is_none(), "{result:?}");
-    assert_eq!(result.stdout, "42\ndenied\n");
-    assert_eq!(
-        fs::read_to_string(root.join("allowed.txt")).unwrap(),
-        "allowed"
-    );
-    #[cfg(target_os = "macos")]
-    assert!(!blocked.exists());
-    #[cfg(target_os = "linux")]
-    assert_eq!(fs::read_to_string(&blocked).unwrap(), "unchanged");
-    let captured = wait(worker.capture()).unwrap();
-    eval("answer = 23");
-    wait(worker.restore(runtime::Restore {
-        source: captured.source,
-        values: captured.values,
-    }))
-    .unwrap();
-    assert_eq!(eval("print(answer)").stdout, "42\n");
-    wait(worker.stop()).unwrap();
-}
-
-fn wait<T>(future: impl Future<Output = T>) -> T {
-    struct TestWake(thread::Thread);
-    impl Wake for TestWake {
-        fn wake(self: Arc<Self>) {
-            self.0.unpark();
-        }
-    }
-    let mut future = std::pin::pin!(future);
-    let waker = Waker::from(Arc::new(TestWake(thread::current())));
-    let mut context = Context::from_waker(&waker);
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
-            return value;
-        }
-        assert!(Instant::now() < deadline, "worker request timed out");
-        thread::park_timeout(deadline.saturating_duration_since(Instant::now()));
-    }
-}
-
-fn worker_logs(path: &Path) -> Vec<String> {
-    fs::read_dir(path)
-        .unwrap()
-        .flatten()
-        .filter_map(|entry| fs::read_to_string(entry.path().join("worker.log")).ok())
-        .collect()
-}
-
+#[cfg(target_os = "linux")]
 fn missing_probe(reason: &str) {
     assert!(
         env::var_os("VIS_REQUIRE_LINUX_JAIL").is_none(),

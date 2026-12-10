@@ -1,4 +1,4 @@
-//! Run the installed package protocol over a private Unix socket.
+//! Run the extension package protocol over a private Unix socket.
 
 mod evidence;
 mod shared;
@@ -17,10 +17,9 @@ use crate::{
     codec::{Decoder, Framing, encode},
     runtime::{
         BindOrigin, Bound, CALL_OWNED_BUS, Call, CallKind, Capabilities, DISCOVER, DISCOVER_BYTES,
-        Descriptor, EVAL_PARK, FRAME_BYTES, Fault, GATEWAY_STREAM, MAX_PENDING_HOST_CALLS,
-        Operation, PARK_BUDGET_MS, PROTOCOL_VERSION, ParkAck, ParkBudget, Reply, Request, Role,
-        Runtime, RuntimeFuture, RuntimeWorker, STACK_DIAGNOSTICS, StackSample, ToolBinding,
-        VIEW_EVENTS, discovery_entry,
+        Descriptor, FRAME_BYTES, Fault, GATEWAY_STREAM, MAX_PENDING_HOST_CALLS, Operation,
+        PROTOCOL_VERSION, Reply, Request, Role, Runtime, RuntimeFuture, RuntimeWorker, VIEW_EVENTS,
+        discovery_entry,
     },
 };
 use serde::Serialize;
@@ -43,23 +42,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MAX_OUTPUT: usize = 8 * 1024 * 1024;
-const MAX_OUTPUT_FRAMES: usize = 2048;
 const MAX_FRAME_BURST: u32 = 4096;
-const FRAME_WINDOW: Duration = Duration::from_secs(10);
 const CALL_DEPTH: usize = 16;
 const MAX_ID: u64 = 9_007_199_254_740_991;
-const START: Duration = Duration::from_secs(10);
 const REQUEST: Duration = Duration::from_secs(5);
-const DEFAULT_EVAL_MS: u64 = 300_000;
 const EXTENSION_START: Duration = Duration::from_secs(30);
-const STATE: Duration = Duration::from_secs(15);
-const PARK_ACK: Duration = Duration::from_secs(1);
 const CANCEL: Duration = Duration::from_millis(250);
-/// The cancel wait when the block still has host calls in flight.
-const CANCEL_CALLS: Duration = Duration::from_secs(1);
-/// The wait for a stack sample from a worker that did not unwind.
-const STACK_SAMPLE: Duration = Duration::from_millis(250);
 const POLL: Duration = Duration::from_millis(50);
 
 /// The host selects the reviewed release, working directory, scratch and jail.
@@ -72,7 +60,6 @@ pub struct PackageRuntime {
     host: Arc<dyn HostCalls>,
     namespace: Namespace,
     logs: Option<PathBuf>,
-    home: Option<PathBuf>,
 }
 
 impl fmt::Debug for PackageRuntime {
@@ -100,16 +87,7 @@ impl PackageRuntime {
             host,
             namespace,
             logs: None,
-            home: None,
         }
-    }
-
-    /// Give a session worker the user's home as `HOME`, as its shells have.
-    /// `VIS_HOME` and `TMPDIR` stay in scratch.
-    #[must_use]
-    pub fn with_home(mut self, home: PathBuf) -> Self {
-        self.home = Some(home);
-        self
     }
 
     /// Keep worker output and hang evidence in `dir`, a new directory for this worker.
@@ -121,11 +99,7 @@ impl PackageRuntime {
 
     fn spawn(self, role: Role, sharing: Sharing) -> Result<Worker, Fault> {
         check_worker_protocol(role, self.package.descriptor().protocol_for(role))?;
-        let (command, wait) = match role {
-            Role::Session => (CommandKind::Session, START),
-            Role::Extension => (CommandKind::Extension, EXTENSION_START),
-        };
-        let deadline = Instant::now() + wait;
+        let deadline = Instant::now() + EXTENSION_START;
         let root = PrivateDir::control_root(None).map_err(|_| stopped())?;
         let control = PrivateDir::make(&root).map_err(|_| stopped())?;
         let path = SocketPath(control.path().join("ctl"));
@@ -133,7 +107,7 @@ impl PackageRuntime {
         let mut command = self
             .package
             .command(
-                command,
+                CommandKind::Extension,
                 CommandPaths {
                     control_socket: Some(&path.0),
                     scratch_dir: Some(&self.scratch),
@@ -144,16 +118,12 @@ impl PackageRuntime {
         command
             .current_dir(self.root)
             .env("VIS_HOME", &self.scratch)
-            .env("TMPDIR", &self.scratch);
-        match self.home.as_ref().filter(|_| role == Role::Session) {
-            Some(home) => command.env("HOME", home),
-            None => command.env("HOME", &self.scratch),
-        };
+            .env("TMPDIR", &self.scratch)
+            .env("HOME", &self.scratch);
         let purpose = LaunchPurpose::Worker {
             control_socket: control.path().canonicalize().map_err(io_fault)?.join("ctl"),
             run_dir: self.scratch,
         };
-        let program = command.get_program().to_owned();
         let stdio = match &self.logs {
             Some(dir) => evidence::worker_logs(dir).map_err(io_fault)?,
             None => LaunchStdio::default(),
@@ -164,38 +134,22 @@ impl PackageRuntime {
                     None,
                     format_args!("Cannot launch the runtime package: {error}"),
                 );
-                start_process_fault(role, error, "Cannot launch the confined runtime package.")
+                start_process_fault(error, "Cannot launch the confined runtime package.")
             })?;
-        // The session socket and hello share the startup time after spawn.
-        let deadline = if role == Role::Session {
-            Instant::now() + START
-        } else {
-            deadline
-        };
-        let stream = process.accept(&listener, deadline).map_err(|error| {
-            start_process_fault(role, error, "The runtime package did not connect.")
-        })?;
-        let pid = process
-            .pid()
-            .map_or(0, |root| evidence::worker_pid(root, &program));
+        let stream = process
+            .accept(&listener, deadline)
+            .map_err(|error| start_process_fault(error, "The runtime package did not connect."))?;
         let live = Arc::new(Live {
             shut: stream.try_clone().map_err(io_fault)?,
             writer: Arc::new(Mutex::new(stream.try_clone().map_err(io_fault)?)),
             seq: Arc::default(),
             sharing,
             state: Mutex::new(State::default()),
-            callback_park: Mutex::default(),
             process: Mutex::new(Some(process)),
             aborting: AtomicBool::new(false),
             host: self.host,
             namespace: self.namespace,
             role,
-            startup_deadline: deadline,
-            evidence: self.logs.map(|logs| Evidence {
-                logs,
-                pid,
-                runtime: self.package.descriptor().id.clone(),
-            }),
         });
         let reader = Arc::clone(&live);
         thread::Builder::new()
@@ -293,10 +247,7 @@ impl RuntimeWorker for Worker {
         let call = {
             let state = live.state.lock().unwrap_or_else(PoisonError::into_inner);
             state.active.as_ref().map(|active| {
-                active.cancel(
-                    live.host.as_ref(),
-                    live.role == Role::Extension && state.call_owned_signals(),
-                );
+                active.cancel(live.host.as_ref(), state.call_owned_signals());
                 active.block.clone()
             })
         };
@@ -364,21 +315,11 @@ struct Live {
     seq: Arc<AtomicU64>,
     sharing: Sharing,
     state: Mutex<State>,
-    callback_park: Mutex<Option<CallbackPark>>,
     process: Mutex<Option<Process>>,
     aborting: AtomicBool,
     host: Arc<dyn HostCalls>,
     namespace: Namespace,
     role: Role,
-    startup_deadline: Instant,
-    evidence: Option<Evidence>,
-}
-
-/// Where a session worker keeps its logs, and what its hang report names.
-struct Evidence {
-    logs: PathBuf,
-    pid: u32,
-    runtime: String,
 }
 
 #[derive(Default)]
@@ -390,7 +331,6 @@ struct State {
     extension_bound: Option<BTreeSet<String>>,
     discovering: bool,
     binding: Option<CallbackCancel>,
-    bound: BTreeSet<String>,
     active: Option<Active>,
     parents: Vec<Active>,
     closed: bool,
@@ -398,15 +338,9 @@ struct State {
 
 struct Active {
     block: CallId,
-    until: Instant,
-    park: Option<Park>,
     cancel: CallbackCancel,
     frames: u32,
-    frame_window: Instant,
     callbacks: usize,
-    stdout: String,
-    output_bytes: usize,
-    output_frames: usize,
 }
 
 impl State {
@@ -459,19 +393,6 @@ impl Active {
     }
 }
 
-struct Park {
-    id: FrameId,
-    lease: Instant,
-    remaining: Duration,
-}
-
-/// Blocking host calls in the same eval share one bounded park.
-struct CallbackPark {
-    block: CallId,
-    id: FrameId,
-    depth: usize,
-}
-
 type Answer = Result<Value, Fault>;
 
 struct Pending {
@@ -484,10 +405,6 @@ enum Effect {
     Discover,
     ExtensionBind,
     ExtensionCall(CallId),
-    Bind(Vec<ToolBinding>, Vec<String>),
-    Eval,
-    Park(FrameId),
-    Resume(FrameId),
     None,
 }
 
@@ -503,7 +420,7 @@ impl CallMode {
             Self::Timed(limit) => *limit,
             Self::Root | Self::Nested(_) => {
                 if kind == CallKind::Tool {
-                    Duration::from_millis(DEFAULT_EVAL_MS)
+                    Duration::from_secs(300)
                 } else {
                     REQUEST
                 }
@@ -529,22 +446,10 @@ impl Live {
             }
             (body, id, wait, until)
         };
-        let eval = matches!(body.op, Operation::Eval(_));
         let stopping = matches!(body.op, Operation::Stop {});
         drop(body);
         loop {
-            let left = if eval {
-                let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-                state.active.as_ref().map_or(POLL, |active| {
-                    active
-                        .park
-                        .as_ref()
-                        .map_or(active.until, |p| p.lease)
-                        .saturating_duration_since(Instant::now())
-                })
-            } else {
-                until.saturating_duration_since(Instant::now())
-            };
+            let left = until.saturating_duration_since(Instant::now());
             match wait.recv_timeout(left.min(POLL)) {
                 Ok(result) => {
                     if stopping {
@@ -561,11 +466,6 @@ impl Live {
                         .pending
                         .contains_key(&id)
                     {
-                        // A block that stops on the cancel keeps its worker,
-                        // its names and its shells. The model reads the cause.
-                        if eval && let Some(answer) = self.unwind_timed_out(id, &wait) {
-                            return Ok(past_deadline(answer));
-                        }
                         if self.sharing.is_lane() {
                             self.abort_package();
                         } else {
@@ -576,79 +476,6 @@ impl Live {
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => (),
             }
-        }
-    }
-
-    /// Send a request and return its answer channel without waiting.
-    fn post(&self, op: Operation) -> Result<mpsc::Receiver<Answer>, Fault> {
-        let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
-        let (body, _, wait, _) = self.admit(op, CallMode::Root)?;
-        send(&mut writer, &body)?;
-        Ok(wait)
-    }
-
-    /// Ask a timed-out block to unwind. Return its reply when the block and the
-    /// cancel both answer in time; the worker then stays. A worker that does not
-    /// unwind leaves hang evidence before the caller retires it.
-    fn unwind_timed_out(&self, eval: FrameId, wait: &mpsc::Receiver<Answer>) -> Option<Value> {
-        let (block, calls) = self
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .active
-            .as_ref()
-            .map(|active| (active.block.clone(), active.callbacks > 0))?;
-        let grace = if calls { CANCEL_CALLS } else { CANCEL };
-        let cancel = self
-            .post(Operation::Cancel {
-                call: block,
-                package: None,
-            })
-            .ok();
-        let reply = cancel.as_ref().and_then(|_| wait.recv_timeout(grace).ok());
-        // The next block needs an idle worker: the cancel must answer too.
-        let idle = |cancel: Option<&mpsc::Receiver<Answer>>| {
-            cancel.is_some_and(|c| c.recv_timeout(grace).is_ok_and(|a| a.is_ok()))
-        };
-        match reply {
-            Some(Ok(value)) if idle(cancel.as_ref()) => Some(value),
-            Some(_) => None,
-            None => {
-                self.capture_hang(eval);
-                None
-            }
-        }
-    }
-
-    fn capture_hang(&self, eval: FrameId) {
-        let Some(evidence) = &self.evidence else {
-            return;
-        };
-        if !self
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .supports(STACK_DIAGNOSTICS)
-        {
-            return;
-        }
-        let sample = self
-            .post(Operation::DumpStacks {})
-            .ok()
-            .and_then(|answer| answer.recv_timeout(STACK_SAMPLE).ok()?.ok())
-            .and_then(|value| serde_json::from_value::<StackSample>(value).ok());
-        let written = evidence::write_hang(
-            &evidence.logs,
-            evidence.pid,
-            &evidence.runtime,
-            eval.get(),
-            sample.as_ref().and_then(StackSample::sample),
-        );
-        if let Err(error) = written {
-            crate::log::line(
-                None,
-                format_args!("Cannot write the runtime hang report: {error}"),
-            );
         }
     }
 
@@ -675,17 +502,10 @@ impl Live {
         let id = FrameId::new(seq)
             .filter(|id| id.get() <= MAX_ID)
             .ok_or_else(protocol)?;
-        let session_hello = self.role == Role::Session && matches!(&op, Operation::Hello(_));
         let mut budget = REQUEST;
         let effect = match &op {
             Operation::Hello(_) if state.pending.is_empty() => {
-                if session_hello {
-                    if self.startup_deadline <= now {
-                        return Err(timeout());
-                    }
-                } else {
-                    budget = EXTENSION_START;
-                }
+                budget = EXTENSION_START;
                 Effect::Hello
             }
             Operation::Hello(_) => return Err(busy()),
@@ -734,137 +554,33 @@ impl Live {
                 }
                 state.active = Some(Active {
                     block: call.call.clone(),
-                    until: now + budget,
-                    park: None,
                     cancel: CallbackCancel::new(),
                     frames: 0,
-                    frame_window: now,
                     callbacks: 0,
-                    stdout: String::new(),
-                    output_bytes: 0,
-                    output_frames: 0,
                 });
                 Effect::ExtensionCall(call.call.clone())
             }
             Operation::Discover(_) | Operation::Bind(_) => {
                 return Err(protocol());
             }
-            Operation::BindTools { add, remove } if state.pending.is_empty() => {
-                Effect::Bind(add.clone(), remove.clone())
-            }
-            Operation::Eval(eval) if state.pending.is_empty() => {
-                let millis = eval
-                    .limits
-                    .get("timeout_ms")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(DEFAULT_EVAL_MS);
-                budget = Duration::from_millis(millis.clamp(1, 35 * 60 * 1000));
-                state.active = Some(Active {
-                    block: CallId(eval.block.clone()),
-                    until: now + budget,
-                    park: None,
-                    cancel: CallbackCancel::new(),
-                    frames: 0,
-                    frame_window: now,
-                    callbacks: 0,
-                    stdout: String::new(),
-                    output_bytes: 0,
-                    output_frames: 0,
-                });
-                Effect::Eval
-            }
-            Operation::ParkEval { block, budget_ms } if state.pending.len() == 1 => {
-                if !state
-                    .capabilities
-                    .as_ref()
-                    .is_some_and(|c| c.supports(EVAL_PARK))
-                {
-                    return Err(fault("unsupported", "The runtime cannot park a block."));
-                }
-                let active = state
-                    .active
-                    .as_mut()
-                    .filter(|a| a.block.0 == *block && a.park.is_none())
-                    .ok_or_else(protocol)?;
-                let remaining = active.until.saturating_duration_since(now);
-                if remaining.is_zero() || active.cancel.is_cancelled() {
-                    return Err(timeout());
-                }
-                let lease = Duration::from_millis(budget_ms.get().into());
-                budget = PARK_ACK.min(lease).min(remaining);
-                active.park = Some(Park {
-                    id,
-                    lease: now + lease,
-                    remaining,
-                });
-                Effect::Park(id)
-            }
-            Operation::ResumeEval { block, park } if state.pending.len() == 1 => {
-                let parked = state
-                    .active
-                    .as_ref()
-                    .filter(|a| a.block.0 == *block)
-                    .and_then(|a| a.park.as_ref())
-                    .filter(|p| p.id == *park && now < p.lease)
-                    .ok_or_else(protocol)?;
-                budget = PARK_ACK.min(parked.lease.saturating_duration_since(now));
-                Effect::Resume(*park)
-            }
-            Operation::Cancel { call, .. }
-                if self.role == Role::Extension || state.pending.len() <= 2 =>
-            {
-                let call_owned_signals = self.role == Role::Extension && state.call_owned_signals();
+            Operation::Cancel { call, .. } => {
+                let call_owned_signals = state.call_owned_signals();
                 let active = state
                     .active
                     .as_mut()
                     .filter(|a| a.block == *call)
                     .ok_or_else(protocol)?;
                 active.cancel(self.host.as_ref(), call_owned_signals);
-                active.park = None;
-                active.until = now + CANCEL;
                 budget = CANCEL;
                 Effect::None
             }
             Operation::Stop {} => Effect::None,
-            Operation::DumpStacks {}
-                if self.role == Role::Session
-                    && state.active.is_some()
-                    && state.supports(STACK_DIAGNOSTICS) =>
-            {
-                budget = STACK_SAMPLE;
-                Effect::None
-            }
-            Operation::DumpStacks {} => {
-                return Err(fault("unsupported", "The runtime cannot send stacks."));
-            }
-            Operation::BindTools { .. }
-            | Operation::Eval(_)
-            | Operation::ParkEval { .. }
-            | Operation::ResumeEval { .. }
-            | Operation::Cancel { .. } => return Err(busy()),
-            _ if state.pending.is_empty() => {
-                if matches!(
-                    op,
-                    Operation::CaptureState {}
-                        | Operation::RestoreState { .. }
-                        | Operation::StateChunk(_)
-                        | Operation::MigrateState { .. }
-                ) {
-                    budget = STATE;
-                }
-                Effect::None
-            }
-            _ => return Err(busy()),
+            Operation::HostCall { .. } => return Err(protocol()),
         };
         let (send, wait) = mpsc::channel();
         self.seq.store(seq, Ordering::Relaxed);
         state.pending.insert(id, Pending { send, effect });
-        let deadline = if session_hello {
-            self.startup_deadline
-        } else {
-            now + budget
-        };
-        Ok((Request { id, op }, id, wait, deadline))
+        Ok((Request { id, op }, id, wait, now + budget))
     }
 
     fn close(&self, reason: Fault) {
@@ -961,13 +677,6 @@ impl Live {
     fn lane_frame(self: &Arc<Self>, frame: Value) -> Result<(), Fault> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(active) = state.active.as_mut() {
-            // A session can poll Council tasks throughout a long evaluation.
-            let now = Instant::now();
-            if self.role == Role::Session && now.duration_since(active.frame_window) >= FRAME_WINDOW
-            {
-                active.frame_window = now;
-                active.frames = 0;
-            }
             active.frames += 1;
             if active.frames > MAX_FRAME_BURST {
                 return Err(fault(
@@ -984,36 +693,6 @@ impl Live {
             Some(Value::String(s)) => Ok(s),
             _ => Err(protocol()),
         };
-        if row.contains_key("event") {
-            if self.role != Role::Session
-                || row.len() != 4
-                || string(row.remove("event"))? != "output"
-            {
-                return Err(protocol());
-            }
-            let block = string(row.remove("block"))?;
-            let stream = string(row.remove("stream"))?;
-            let data = string(row.remove("data"))?;
-            let active = state
-                .active
-                .as_mut()
-                .filter(|a| a.block.0 == block)
-                .ok_or_else(protocol)?;
-            if !matches!(stream.as_str(), "stdout" | "stderr") || data.chars().count() > 1_048_576 {
-                return Err(protocol());
-            }
-            if data.len() > MAX_OUTPUT - active.output_bytes
-                || active.output_frames == MAX_OUTPUT_FRAMES
-            {
-                return Err(protocol());
-            }
-            active.output_bytes += data.len();
-            active.output_frames += 1;
-            if stream == "stdout" {
-                active.stdout.push_str(&data);
-            }
-            return Ok(());
-        }
         let id = row
             .remove("id")
             .and_then(|v| v.as_u64())
@@ -1050,10 +729,7 @@ impl Live {
             return Err(protocol());
         }
         state.accept_reverse(id)?;
-        let bound = match self.role {
-            Role::Session => state.bound.contains(&service),
-            Role::Extension => self.host.allows_extension_service(&service),
-        };
+        let bound = self.host.allows_extension_service(&service);
         let cancel = if let Some(active) = state.active.as_mut() {
             active.start_callback(bound, &call)?
         } else {
@@ -1113,78 +789,6 @@ impl Live {
         )
     }
 
-    fn call_parked(
-        &self,
-        host_request: HostRequest,
-        cancel: &CallbackCancel,
-    ) -> Result<Result<HostResult, crate::native::HostFailure>, Fault> {
-        let block = host_request.active_block.clone();
-        let supported = self
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .capabilities
-            .as_ref()
-            .is_some_and(|cap| cap.supports(EVAL_PARK));
-        if !supported {
-            return Ok(self.host.call(host_request, cancel.clone()));
-        }
-        {
-            // Never hold the frame state while the reader receives a park reply.
-            let mut slot = self
-                .callback_park
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if cancel.is_cancelled() {
-                return Err(stopped());
-            }
-            if let Some(park) = slot.as_mut().filter(|park| park.block == block) {
-                park.depth += 1;
-            } else {
-                let request = Operation::ParkEval {
-                    block: block.0.clone(),
-                    budget_ms: ParkBudget::try_from(PARK_BUDGET_MS).map_err(|_| protocol())?,
-                };
-                let ack: ParkAck = serde_json::from_value(self.exchange_park(request, cancel)?)
-                    .map_err(|_| protocol())?;
-                *slot = Some(CallbackPark {
-                    block: block.clone(),
-                    id: ack.park,
-                    depth: 1,
-                });
-            }
-        }
-        let result = self.host.call(host_request, cancel.clone());
-        let mut slot = self
-            .callback_park
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if let Some(park) = slot.as_mut().filter(|park| park.block == block) {
-            park.depth -= 1;
-            if park.depth == 0
-                && let Some(park) = slot.take().map(|park| park.id)
-                && !cancel.is_cancelled()
-            {
-                self.exchange_park(
-                    Operation::ResumeEval {
-                        block: block.0,
-                        park,
-                    },
-                    cancel,
-                )?;
-            }
-        }
-        Ok(result)
-    }
-
-    fn exchange_park(&self, request: Operation, cancel: &CallbackCancel) -> Answer {
-        self.request(request).inspect_err(|fault| {
-            if !cancel.is_cancelled() {
-                self.close(fault.clone());
-            }
-        })
-    }
-
     fn reverse(
         &self,
         id: FrameId,
@@ -1222,11 +826,7 @@ impl Live {
                 call_display: None,
             },
         };
-        let result = if self.role == Role::Session && self.host.parks_session_eval(&request) {
-            self.call_parked(request, cancel)?
-        } else {
-            self.host.call(request, cancel.clone())
-        };
+        let result = self.host.call(request, cancel.clone());
         match result.map_err(|_| failure())? {
             HostResult::Value { value } => {
                 super::package_calls::result(name, value).ok_or_else(failure)
@@ -1378,41 +978,6 @@ impl State {
                 active.cancel(host, self.call_owned_signals());
                 self.active = self.parents.pop();
             }
-            Effect::Bind(add, remove) if answer.is_ok() => {
-                for name in remove {
-                    self.bound.remove(name);
-                }
-                self.bound.extend(add.iter().map(|row| row.tool.clone()));
-            }
-            Effect::Eval => {
-                let active = self.active.take().ok_or_else(protocol)?;
-                active.cancel.cancel();
-                // An async block can end while a call it started is parked. The
-                // cancel above ends that call, so its park ends with the block.
-                if let Ok(value) = &mut answer
-                    && !active.stdout.is_empty()
-                    && value["stdout"].as_str() == Some("")
-                {
-                    value["stdout"] = active.stdout.into();
-                }
-            }
-            Effect::Park(expected) | Effect::Resume(expected) => {
-                let ack: ParkAck =
-                    serde_json::from_value(answer.as_ref().map_err(|_| protocol())?.clone())
-                        .map_err(|_| protocol())?;
-                if ack.park != *expected {
-                    return Err(protocol());
-                }
-                if matches!(pending.effect, Effect::Resume(_)) {
-                    let active = self.active.as_mut().ok_or_else(protocol)?;
-                    let park = active
-                        .park
-                        .take()
-                        .filter(|v| v.id == *expected && Instant::now() < v.lease)
-                        .ok_or_else(protocol)?;
-                    active.until = Instant::now() + park.remaining;
-                }
-            }
             _ => (),
         }
         let pending = self.pending.remove(&id).ok_or_else(protocol)?;
@@ -1462,7 +1027,7 @@ fn fault(code: &str, message: &str) -> Fault {
     }
 }
 fn check_worker_protocol(role: Role, version: Option<u8>) -> Result<(), Fault> {
-    if version == Some(PROTOCOL_VERSION) {
+    if role == Role::Extension && version == Some(PROTOCOL_VERSION) {
         return Ok(());
     }
     let name = match role {
@@ -1487,7 +1052,7 @@ fn stopped() -> Fault {
 }
 #[cold]
 #[inline(never)]
-fn start_process_fault(role: Role, error: Error, message: &str) -> Fault {
+fn start_process_fault(error: Error, message: &str) -> Fault {
     if let Error::Io(error) = &error
         && error
             .get_ref()
@@ -1495,37 +1060,8 @@ fn start_process_fault(role: Role, error: Error, message: &str) -> Fault {
     {
         return fault("runtime-start", &error.to_string());
     }
-    if role == Role::Session && matches!(error, Error::Deadline(_)) {
-        fault(
-            "runtime-timeout",
-            "The runtime package did not start before its deadline.",
-        )
-    } else {
-        fault("runtime-start", message)
-    }
+    fault("runtime-start", message)
 }
-/// The reply of a block that stopped on the cancel after its deadline.
-/// A block that ended on its own in the same moment keeps its result.
-fn past_deadline(mut value: Value) -> Value {
-    let failed = value.get("error").is_some_and(|e| !e.is_null());
-    let settled = value.get("settled").and_then(Value::as_bool) == Some(true);
-    if (failed || !settled)
-        && let Some(map) = value.as_object_mut()
-    {
-        map.insert("settled".into(), true.into());
-        map.insert(
-            "error".into(),
-            serde_json::json!({"code": "deadline", "message": DEADLINE_NOTE}),
-        );
-    }
-    value
-}
-
-/// What the model reads when its block passed the time limit.
-const DEADLINE_NOTE: &str = "The block passed its time limit and was stopped. \
-     The session keeps the names it set before the stop. Running shells keep running: \
-     see session[\"shells\"]. Start long work in the background and wait for it \
-     in a later block.";
 
 fn timeout() -> Fault {
     fault(
@@ -1546,12 +1082,12 @@ fn io_fault(error: io::Error) -> Fault {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::{EVAL_PARK, Eval, Hello, ParkBudget};
+    use crate::runtime::Hello;
     use serde_json::json;
     use std::io::{BufRead, BufReader};
 
     #[derive(Debug)]
-    struct Host(mpsc::Sender<String>, bool);
+    struct Host(mpsc::Sender<String>);
 
     #[derive(Debug)]
     struct Streams(mpsc::Sender<Option<CallId>>);
@@ -1571,10 +1107,6 @@ mod tests {
     }
 
     impl HostCalls for Host {
-        fn parks_session_eval(&self, request: &HostRequest) -> bool {
-            self.1 && request.tool == "show"
-        }
-
         fn allows_extension_service(&self, service: &str) -> bool {
             service == "state-keys"
         }
@@ -1609,20 +1141,9 @@ mod tests {
         send(stream.get_mut(), &value).unwrap();
     }
 
-    fn socket_pair() -> (Arc<Live>, BufReader<UnixStream>, mpsc::Receiver<String>) {
-        socket_pair_for(Role::Session)
-    }
-
     fn socket_pair_for(role: Role) -> (Arc<Live>, BufReader<UnixStream>, mpsc::Receiver<String>) {
-        socket_pair_with_park(role, false)
-    }
-
-    fn socket_pair_with_park(
-        role: Role,
-        park: bool,
-    ) -> (Arc<Live>, BufReader<UnixStream>, mpsc::Receiver<String>) {
         let (host, callbacks) = mpsc::channel();
-        let (live, guest) = socket_pair_with(role, Arc::new(Host(host, park)));
+        let (live, guest) = socket_pair_with(role, Arc::new(Host(host)));
         (live, guest, callbacks)
     }
 
@@ -1646,14 +1167,11 @@ mod tests {
             seq: Arc::default(),
             sharing,
             state: Mutex::default(),
-            callback_park: Mutex::default(),
             process: Mutex::new(None),
             aborting: AtomicBool::new(false),
             host,
             namespace: Namespace("session-scope".into()),
             role,
-            startup_deadline: Instant::now() + START,
-            evidence: None,
         });
         let reader = Arc::clone(&live);
         thread::spawn(move || {
@@ -1668,212 +1186,22 @@ mod tests {
         thread::spawn(move || live.request(op))
     }
 
-    fn eval() -> Operation {
-        Operation::Eval(
-            Eval {
-                block: "block-1".into(),
-                source: "fixture".into(),
-                limits: Default::default(),
-            }
-            .into(),
-        )
-    }
-
-    fn timed_eval(ms: u64) -> Operation {
-        Operation::Eval(
-            Eval {
-                block: "block-1".into(),
-                source: "fixture".into(),
-                limits: serde_json::Map::from_iter([("timeout_ms".into(), ms.into())]),
-            }
-            .into(),
-        )
-    }
-
-    fn socket_pair_evidence(logs: &std::path::Path) -> (Arc<Live>, BufReader<UnixStream>) {
-        let (stream, guest) = UnixStream::pair().unwrap();
-        guest.set_read_timeout(Some(REQUEST)).unwrap();
-        let (host, _) = mpsc::channel();
-        let live = Arc::new(Live {
-            shut: stream.try_clone().unwrap(),
-            writer: Arc::new(Mutex::new(stream.try_clone().unwrap())),
-            seq: Arc::default(),
-            sharing: Sharing::None,
-            state: Mutex::default(),
-            callback_park: Mutex::default(),
-            process: Mutex::new(None),
-            aborting: AtomicBool::new(false),
-            host: Arc::new(Host(host, false)),
-            namespace: Namespace("session-scope".into()),
-            role: Role::Session,
-            startup_deadline: Instant::now() + START,
-            evidence: Some(Evidence {
-                logs: logs.into(),
-                pid: 4242,
-                runtime: "fixture".into(),
-            }),
-        });
-        let reader = Arc::clone(&live);
-        thread::spawn(move || {
-            let reason = reader.read(stream).err().unwrap_or_else(stopped);
-            reader.close(reason);
-        });
-        (live, BufReader::new(guest))
-    }
-
-    fn session_hello(live: &Arc<Live>, guest: &mut BufReader<UnixStream>, capability: &str) {
-        let hello = request(
-            live,
-            Operation::Hello(Hello {
-                role: Role::Session,
-                protocol_version: PROTOCOL_VERSION,
-                limits: Default::default(),
-            }),
-        );
-        assert_eq!(wire_read(guest)["op"], "hello");
-        wire_send(
-            guest,
-            json!({"id":1,"value":{"protocol_version":1,"capabilities":[capability]}}),
-        );
-        hello.join().unwrap().unwrap();
-    }
-
-    #[test]
-    fn a_hung_block_leaves_a_stack_sample_before_the_worker_retires() {
-        let logs = std::env::temp_dir().join(format!("vis-hang-{}", std::process::id()));
-        let (live, mut guest) = socket_pair_evidence(&logs);
-        session_hello(&live, &mut guest, STACK_DIAGNOSTICS);
-        let eval = request(&live, timed_eval(50));
-        assert_eq!(wire_read(&mut guest)["op"], "eval");
-        // The block holds the worker: it does not answer the cancel.
-        let cancel = wire_read(&mut guest);
-        assert_eq!(cancel["op"], "cancel");
-        assert_eq!(cancel["call"], "block-1");
-        let dump = wire_read(&mut guest);
-        assert_eq!(dump, json!({"id":4,"op":"dump_stacks"}));
-        wire_send(
-            &mut guest,
-            json!({"id":4,"value":{"status":"written","sample":"File \"x\", in package_hang_fixture"}}),
-        );
-        assert_eq!(eval.join().unwrap().unwrap_err().code, "runtime-timeout");
-        let report: Value =
-            serde_json::from_slice(&fs::read(logs.join("hang.json")).unwrap()).unwrap();
-        assert_eq!(report["pid"], 4242);
-        assert_eq!(report["reason"], "eval-timeout");
-        assert_eq!(
-            report["rpc"]["outbound"]["active"],
-            json!([{"id":2,"op":"eval"}])
-        );
-        assert_eq!(report["runtime_stacks"]["status"], "written");
-        assert!(
-            fs::read_to_string(logs.join("runtime-stacks.txt"))
-                .unwrap()
-                .contains("package_hang_fixture")
-        );
-        assert!(
-            !live
-                .state
-                .lock()
-                .unwrap()
-                .pending
-                .contains_key(&FrameId::new(2).unwrap())
-        );
-        fs::remove_dir_all(&logs).unwrap();
-    }
-
-    #[test]
-    fn a_block_that_unwinds_after_the_timeout_leaves_no_hang_report() {
-        let logs = std::env::temp_dir().join(format!("vis-unwound-{}", std::process::id()));
-        let (live, mut guest) = socket_pair_evidence(&logs);
-        session_hello(&live, &mut guest, STACK_DIAGNOSTICS);
-        let late = request(&live, timed_eval(50));
-        assert_eq!(wire_read(&mut guest)["op"], "eval");
-        let cancel = wire_read(&mut guest);
-        assert_eq!(cancel["op"], "cancel");
-        wire_send(&mut guest, json!({"id":cancel["id"],"value":{}}));
-        wire_send(
-            &mut guest,
-            json!({"id":2,"value":{"stdout":"part","settled":true,
-                "error":{"code":"cancelled","message":"The block was cancelled."}}}),
-        );
-        let reply = late.join().unwrap().unwrap();
-        assert_eq!(reply["error"]["code"], "deadline");
-        assert_eq!(reply["error"]["message"], DEADLINE_NOTE);
-        assert_eq!(reply["stdout"], "part");
-        assert_eq!(reply["settled"], true);
-        assert!(!logs.exists());
-        // The worker stays: the next block runs in it with its names.
-        let next = request(&live, eval());
-        let frame = wire_read(&mut guest);
-        assert_eq!(frame["op"], "eval");
-        let id = frame["id"].clone();
-        wire_send(
-            &mut guest,
-            json!({"id":id,"value":{"stdout":"kept","settled":true}}),
-        );
-        assert_eq!(next.join().unwrap().unwrap()["stdout"], "kept");
-    }
-
-    #[test]
-    fn a_block_that_ends_with_the_cancel_keeps_its_result() {
-        assert_eq!(
-            past_deadline(json!({"stdout":"done","settled":true})),
-            json!({"stdout":"done","settled":true})
-        );
-        let stopped = past_deadline(json!({"stdout":"","settled":false}));
-        assert_eq!(stopped["error"]["code"], "deadline");
-        assert_eq!(stopped["settled"], true);
-    }
-
     pub(super) fn handshake(live: &Arc<Live>, guest: &mut BufReader<UnixStream>) {
-        assert_eq!(live.request(eval()).unwrap_err().code, "runtime-protocol");
         let hello = request(
             live,
             Operation::Hello(Hello {
-                role: live.role,
+                role: Role::Extension,
                 protocol_version: PROTOCOL_VERSION,
                 limits: Default::default(),
             }),
         );
-        assert_eq!(wire_read(guest)["op"], "hello");
+        let message = wire_read(guest);
+        assert_eq!(message["op"], "hello");
         wire_send(
             guest,
-            json!({"id":1,"value":{"protocol_version":1,"capabilities":[EVAL_PARK]}}),
+            json!({"id":message["id"],"value":{"protocol_version":PROTOCOL_VERSION,"capabilities":[]}}),
         );
         hello.join().unwrap().unwrap();
-    }
-
-    #[test]
-    fn session_hello_shares_the_socket_startup_deadline() {
-        let (live, mut guest, _) = socket_pair();
-        let (_, _, answer, deadline) = live
-            .admit(
-                Operation::Hello(Hello {
-                    role: Role::Session,
-                    protocol_version: PROTOCOL_VERSION,
-                    limits: Default::default(),
-                }),
-                CallMode::Root,
-            )
-            .unwrap();
-        assert_eq!(deadline, live.startup_deadline);
-        wire_send(
-            &mut guest,
-            json!({"id":1,"value":{"protocol_version":1,"capabilities":[]}}),
-        );
-        answer.recv_timeout(REQUEST).unwrap().unwrap();
-
-        let before = Instant::now();
-        let (_, _, _, deadline) = live
-            .admit(
-                Operation::BindTools {
-                    add: vec![],
-                    remove: vec![],
-                },
-                CallMode::Root,
-            )
-            .unwrap();
-        assert!(deadline >= before + REQUEST && deadline <= Instant::now() + REQUEST);
     }
 
     #[test]
@@ -1942,7 +1270,6 @@ mod tests {
             arguments: Default::default(),
             context: Default::default(),
         });
-        assert_eq!(live.request(eval()).unwrap_err().code, "runtime-protocol");
         assert_eq!(
             live.request(call.clone()).unwrap_err().code,
             "runtime-protocol"
@@ -1969,13 +1296,8 @@ mod tests {
             live.request(Operation::Call(unbound)).unwrap_err().code,
             "runtime-protocol"
         );
-        let started = Instant::now();
         let work = request(&live, call);
         assert_eq!(wire_read(&mut guest)["op"], "call");
-        assert!(
-            live.state.lock().unwrap().active.as_ref().unwrap().until
-                >= started + Duration::from_secs(300)
-        );
         wire_send(
             &mut guest,
             json!({"id":1,"op":"host_call","call":"fixture-call","service":"fs.read","payload":{}}),
@@ -1998,111 +1320,6 @@ mod tests {
     }
 
     #[test]
-    fn council_task_polls_can_outlive_the_first_frame_window() {
-        let (live, mut guest, calls) = socket_pair();
-        handshake(&live, &mut guest);
-        let eval = request(&live, eval());
-        let id = wire_read(&mut guest)["id"].clone();
-        let service = "session.council_task_operation";
-        {
-            let mut state = live.state.lock().unwrap();
-            state.bound.insert(service.into());
-            let active = state.active.as_mut().unwrap();
-            active.frames = MAX_FRAME_BURST;
-            active.frame_window = Instant::now().checked_sub(FRAME_WINDOW).unwrap();
-        }
-        wire_send(
-            &mut guest,
-            json!({"id":1,"op":"host_call","call":"block-1",
-            "service":service,"payload":{"operation":"await","requests":[]}}),
-        );
-        assert_eq!(wire_read(&mut guest), json!({"id":1,"value":42}));
-        assert_eq!(calls.try_recv().unwrap(), service);
-        wire_send(
-            &mut guest,
-            json!({"id":id,"value":{"stdout":"done","settled":true}}),
-        );
-        assert_eq!(eval.join().unwrap().unwrap()["stdout"], "done");
-        live.close(stopped());
-    }
-
-    #[test]
-    fn a_burst_of_frames_still_stops_the_session() {
-        let (live, mut guest, _) = socket_pair();
-        handshake(&live, &mut guest);
-        let eval = request(&live, eval());
-        let id = wire_read(&mut guest)["id"].clone();
-        live.state.lock().unwrap().active.as_mut().unwrap().frames = MAX_FRAME_BURST;
-        wire_send(
-            &mut guest,
-            json!({"id":id,"value":{"stdout":"","settled":true}}),
-        );
-        assert_eq!(
-            eval.join().unwrap().unwrap_err().code,
-            "runtime-frame-limit"
-        );
-    }
-
-    #[test]
-    fn socket_reader_admits_a_burst_of_pending_host_calls() {
-        struct Held(mpsc::Sender<(FrameId, mpsc::Sender<()>)>);
-        impl HostCalls for Held {
-            fn call(
-                &self,
-                request: HostRequest,
-                _: CallbackCancel,
-            ) -> Result<HostResult, crate::native::HostFailure> {
-                let (ready, release) = mpsc::channel();
-                self.0.send((request.id, ready)).unwrap();
-                release.recv_timeout(REQUEST).unwrap();
-                Ok(HostResult::Value { value: json!(42) })
-            }
-        }
-        const CALLS: u64 = 12;
-        let (send, started) = mpsc::channel();
-        let (live, mut guest) = socket_pair_with(Role::Session, Arc::new(Held(send)));
-        handshake(&live, &mut guest);
-        live.state
-            .lock()
-            .unwrap()
-            .bound
-            .insert("session.show".into());
-        let eval = request(&live, eval());
-        let frame = wire_read(&mut guest);
-        assert_eq!(frame["op"], "eval");
-        for id in 1..=CALLS {
-            wire_send(
-                &mut guest,
-                json!({"id":id,"op":"host_call","call":"block-1",
-                "service":"session.show","payload":{"path":"file"}}),
-            );
-        }
-        let held: Vec<_> = (0..CALLS)
-            .map_while(|_| started.recv_timeout(Duration::from_secs(2)).ok())
-            .collect();
-        let pending: BTreeSet<_> = held
-            .into_iter()
-            .map(|(id, ready)| {
-                ready.send(()).unwrap();
-                id
-            })
-            .collect();
-        assert_eq!(pending.len() as u64, CALLS);
-        let mut replies = BTreeSet::new();
-        for _ in 0..CALLS {
-            let reply = wire_read(&mut guest);
-            assert_eq!(reply["value"], 42);
-            replies.insert(FrameId::new(reply["id"].as_u64().unwrap()).unwrap());
-        }
-        assert_eq!(pending, replies);
-        wire_send(
-            &mut guest,
-            json!({"id":frame["id"],"value":{"stdout":"","settled":true}}),
-        );
-        eval.join().unwrap().unwrap();
-    }
-
-    #[test]
     fn nested_call_admission_needs_the_suspended_parent() {
         let parent = CallId("parent".into());
         let call = Call {
@@ -2117,15 +1334,9 @@ mod tests {
             extension_bound: Some(BTreeSet::from(["test".into()])),
             active: Some(Active {
                 block: parent.clone(),
-                until: Instant::now() + REQUEST,
-                park: None,
                 cancel: CallbackCancel::new(),
                 frames: 0,
-                frame_window: Instant::now(),
                 callbacks: 0,
-                stdout: String::new(),
-                output_bytes: 0,
-                output_frames: 0,
             }),
             ..Default::default()
         };
@@ -2241,328 +1452,5 @@ mod tests {
             drop(guest);
             assert_eq!(close.recv_timeout(REQUEST).unwrap(), None);
         }
-    }
-
-    #[test]
-    fn blocking_callback_is_parked_before_dispatch_and_resumed_before_reply() {
-        let (live, mut guest, calls) = socket_pair_with_park(Role::Session, true);
-        handshake(&live, &mut guest);
-        let bind = request(
-            &live,
-            Operation::BindTools {
-                add: super::super::file_bindings(),
-                remove: vec![],
-            },
-        );
-        assert_eq!(wire_read(&mut guest)["op"], "bind_tools");
-        wire_send(&mut guest, json!({"id":2,"value":null}));
-        bind.join().unwrap().unwrap();
-        let eval = request(&live, eval());
-        assert_eq!(wire_read(&mut guest)["op"], "eval");
-        wire_send(
-            &mut guest,
-            json!({"id":1,"op":"host_call","call":"block-1",
-            "service":"session.show","payload":{"path":"test"}}),
-        );
-        let park = wire_read(&mut guest);
-        assert_eq!(park["op"], "park_eval");
-        assert_eq!(park["block"], "block-1");
-        assert!(calls.try_recv().is_err());
-        wire_send(
-            &mut guest,
-            json!({"id":park["id"],"value":{"park":park["id"]}}),
-        );
-        let resume = wire_read(&mut guest);
-        assert_eq!(resume["op"], "resume_eval");
-        assert_eq!(resume["park"], park["id"]);
-        assert_eq!(calls.try_recv().unwrap(), "show");
-        wire_send(
-            &mut guest,
-            json!({"id":resume["id"],"value":{"park":park["id"]}}),
-        );
-        assert_eq!(wire_read(&mut guest), json!({"id":1,"value":42}));
-        wire_send(
-            &mut guest,
-            json!({"id":3,"value":{"stdout":"ok","settled":true}}),
-        );
-        assert_eq!(eval.join().unwrap().unwrap()["stdout"], "ok");
-        live.close(stopped());
-    }
-
-    #[test]
-    fn eval_that_ends_during_a_parked_callback_cancels_it() {
-        // An async guest can end its block while a started call still runs:
-        // the eval answer cancels that call instead of failing the worker.
-        struct Slow(mpsc::Sender<&'static str>);
-        impl HostCalls for Slow {
-            fn parks_session_eval(&self, _: &HostRequest) -> bool {
-                true
-            }
-
-            fn call(
-                &self,
-                _: HostRequest,
-                cancel: CallbackCancel,
-            ) -> Result<HostResult, crate::native::HostFailure> {
-                self.0.send("started").unwrap();
-                let until = Instant::now() + REQUEST;
-                while !cancel.is_cancelled() && Instant::now() < until {
-                    thread::sleep(Duration::from_millis(5));
-                }
-                self.0
-                    .send(if cancel.is_cancelled() {
-                        "cancelled"
-                    } else {
-                        "late"
-                    })
-                    .unwrap();
-                Err(crate::native::HostFailure)
-            }
-        }
-        let (calls, seen) = mpsc::channel();
-        let (live, mut guest) = socket_pair_with(Role::Session, Arc::new(Slow(calls)));
-        handshake(&live, &mut guest);
-        let bind = request(
-            &live,
-            Operation::BindTools {
-                add: super::super::file_bindings(),
-                remove: vec![],
-            },
-        );
-        assert_eq!(wire_read(&mut guest)["op"], "bind_tools");
-        wire_send(&mut guest, json!({"id":2,"value":null}));
-        bind.join().unwrap().unwrap();
-        let eval = request(&live, eval());
-        assert_eq!(wire_read(&mut guest)["op"], "eval");
-        wire_send(
-            &mut guest,
-            json!({"id":1,"op":"host_call","call":"block-1",
-            "service":"session.show","payload":{"path":"test"}}),
-        );
-        let park = wire_read(&mut guest);
-        assert_eq!(park["op"], "park_eval");
-        wire_send(
-            &mut guest,
-            json!({"id":park["id"],"value":{"park":park["id"]}}),
-        );
-        assert_eq!(seen.recv_timeout(REQUEST).unwrap(), "started");
-        wire_send(
-            &mut guest,
-            json!({"id":3,"value":{"stdout":"not awaited","settled":true}}),
-        );
-        assert_eq!(eval.join().unwrap().unwrap()["stdout"], "not awaited");
-        assert_eq!(seen.recv_timeout(REQUEST).unwrap(), "cancelled");
-        live.close(stopped());
-    }
-
-    #[test]
-    fn package_input_shares_a_park_until_the_last_answer() {
-        use crate::native::SESSION_ASK_FORM;
-
-        struct Input {
-            entered: mpsc::Sender<u64>,
-            answers: [Mutex<mpsc::Receiver<()>>; 2],
-        }
-        impl HostCalls for Input {
-            fn parks_session_eval(&self, request: &HostRequest) -> bool {
-                request.tool == SESSION_ASK_FORM
-            }
-
-            fn call(
-                &self,
-                request: HostRequest,
-                _: CallbackCancel,
-            ) -> Result<HostResult, crate::native::HostFailure> {
-                let id = request.id.get();
-                self.entered.send(id).unwrap();
-                self.answers[id as usize - 1]
-                    .lock()
-                    .unwrap()
-                    .recv_timeout(REQUEST)
-                    .unwrap();
-                Ok(HostResult::Value { value: json!(42) })
-            }
-        }
-        let (entered, calls) = mpsc::channel();
-        let (answer_one, first) = mpsc::channel();
-        let (answer_two, second) = mpsc::channel();
-        let (live, mut guest) = socket_pair_with(
-            Role::Session,
-            Arc::new(Input {
-                entered,
-                answers: [Mutex::new(first), Mutex::new(second)],
-            }),
-        );
-        handshake(&live, &mut guest);
-        let bind = request(
-            &live,
-            Operation::BindTools {
-                add: vec![ToolBinding {
-                    tool: SESSION_ASK_FORM.into(),
-                    summary: String::new(),
-                    contract: Default::default(),
-                    public_contract: None,
-                }],
-                remove: vec![],
-            },
-        );
-        assert_eq!(wire_read(&mut guest)["op"], "bind_tools");
-        wire_send(&mut guest, json!({"id":2,"value":null}));
-        bind.join().unwrap().unwrap();
-        let eval = request(&live, eval());
-        assert_eq!(wire_read(&mut guest)["op"], "eval");
-        let ask = |id| {
-            json!({"id":id,"op":"host_call","call":"block-1",
-            "service":SESSION_ASK_FORM,"payload":{"request":{}}})
-        };
-        wire_send(&mut guest, ask(1));
-        assert_eq!(
-            wire_read(&mut guest),
-            json!({"id":4,"op":"park_eval","block":"block-1","budget_ms":PARK_BUDGET_MS})
-        );
-        assert!(calls.try_recv().is_err());
-        wire_send(&mut guest, json!({"id":4,"value":{"park":4}}));
-        assert_eq!(calls.recv_timeout(REQUEST).unwrap(), 1);
-        wire_send(&mut guest, ask(2));
-        assert_eq!(calls.recv_timeout(REQUEST).unwrap(), 2);
-        answer_one.send(()).unwrap();
-        assert_eq!(wire_read(&mut guest), json!({"id":1,"value":42}));
-        answer_two.send(()).unwrap();
-        assert_eq!(
-            wire_read(&mut guest),
-            json!({"id":5,"op":"resume_eval","block":"block-1","park":4})
-        );
-        wire_send(&mut guest, json!({"id":5,"value":{"park":4}}));
-        assert_eq!(wire_read(&mut guest), json!({"id":2,"value":42}));
-        wire_send(
-            &mut guest,
-            json!({"id":3,"value":{"stdout":"ok","settled":true}}),
-        );
-        assert_eq!(eval.join().unwrap().unwrap()["stdout"], "ok");
-        live.close(stopped());
-    }
-
-    #[test]
-    fn matching_callback_then_park_and_resume_on_the_same_peer() {
-        let (live, mut guest, callbacks) = socket_pair();
-        handshake(&live, &mut guest);
-        let bind = request(
-            &live,
-            Operation::BindTools {
-                add: super::super::file_bindings(),
-                remove: vec![],
-            },
-        );
-        assert_eq!(wire_read(&mut guest)["op"], "bind_tools");
-        wire_send(&mut guest, json!({"id":2,"value":null}));
-        bind.join().unwrap().unwrap();
-        let eval = request(&live, eval());
-        assert_eq!(wire_read(&mut guest)["op"], "eval");
-        wire_send(
-            &mut guest,
-            json!({"id":2,"op":"host_call","call":"stale","service":"session.show","payload":{"path":"test"}}),
-        );
-        assert_eq!(wire_read(&mut guest)["error"]["code"], "tool_not_bound");
-        // Request IDs belong to each direction. This ID also names host eval.
-        wire_send(
-            &mut guest,
-            json!({"id":3,"op":"host_call","call":"block-1","service":"session.show","payload":{"path":"test"}}),
-        );
-        assert_eq!(wire_read(&mut guest), json!({"id":3,"value":42}));
-        assert_eq!(callbacks.try_recv().unwrap(), "show");
-        let park = request(
-            &live,
-            Operation::ParkEval {
-                block: "block-1".into(),
-                budget_ms: ParkBudget::try_from(1000).unwrap(),
-            },
-        );
-        assert_eq!(wire_read(&mut guest)["op"], "park_eval");
-        wire_send(&mut guest, json!({"id":4,"value":{"park":4}}));
-        park.join().unwrap().unwrap();
-        let resume = request(
-            &live,
-            Operation::ResumeEval {
-                block: "block-1".into(),
-                park: FrameId::new(4).unwrap(),
-            },
-        );
-        assert_eq!(wire_read(&mut guest)["op"], "resume_eval");
-        wire_send(&mut guest, json!({"id":5,"value":{"park":4}}));
-        resume.join().unwrap().unwrap();
-        wire_send(
-            &mut guest,
-            json!({"event":"output","block":"block-1","stream":"stdout","data":"ok"}),
-        );
-        wire_send(
-            &mut guest,
-            json!({"id":3,"value":{"stdout":"","settled":true}}),
-        );
-        assert_eq!(eval.join().unwrap().unwrap()["stdout"], "ok");
-        live.close(stopped());
-    }
-
-    #[test]
-    fn framed_eval_stdout_preserves_every_chunk() {
-        let (live, mut guest, _) = socket_pair();
-        handshake(&live, &mut guest);
-        let eval = request(&live, eval());
-        assert_eq!(wire_read(&mut guest)["id"], 2);
-        let chunk = "é".repeat(8192);
-        for _ in 0..64 {
-            wire_send(
-                &mut guest,
-                json!({"event":"output","block":"block-1","stream":"stdout","data":chunk}),
-            );
-        }
-        wire_send(
-            &mut guest,
-            json!({"event":"output","block":"block-1","stream":"stdout","data":"tail"}),
-        );
-        wire_send(
-            &mut guest,
-            json!({"id":2,"value":{"stdout":"","settled":true}}),
-        );
-        let result = eval.join().unwrap().unwrap();
-        let stdout = result["stdout"].as_str().unwrap();
-        assert_eq!(stdout.len(), (1024 * 1024) + 4);
-        assert_eq!(stdout.strip_suffix("tail").unwrap(), chunk.repeat(64));
-        live.close(stopped());
-    }
-
-    #[test]
-    fn worker_rejects_a_reply_with_two_outcomes() {
-        let (live, mut guest, _) = socket_pair();
-        handshake(&live, &mut guest);
-        let eval = request(&live, eval());
-        assert_eq!(wire_read(&mut guest)["id"], 2);
-        wire_send(
-            &mut guest,
-            json!({"id":2,"value":null,"error":{"code":"failed","message":"Failed."}}),
-        );
-        assert_eq!(eval.join().unwrap().unwrap_err().code, "runtime-protocol");
-    }
-
-    #[test]
-    fn cancel_uses_block_id_and_socket_loss_wakes_the_eval() {
-        let (live, mut guest, _) = socket_pair();
-        handshake(&live, &mut guest);
-        let eval = request(&live, eval());
-        assert_eq!(wire_read(&mut guest)["id"], 2);
-        let cancel = request(
-            &live,
-            Operation::Cancel {
-                package: None,
-                call: CallId("block-1".into()),
-            },
-        );
-        assert_eq!(
-            wire_read(&mut guest),
-            json!({"id":3,"op":"cancel","call":"block-1"})
-        );
-        wire_send(&mut guest, json!({"id":3,"value":null}));
-        cancel.join().unwrap().unwrap();
-        drop(guest);
-        assert_eq!(eval.join().unwrap().unwrap_err().code, "runtime-stopped");
     }
 }

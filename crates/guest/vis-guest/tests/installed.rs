@@ -226,7 +226,7 @@ fn refuses_invalid_descriptors_and_programs_outside_the_package() {
 }
 
 #[test]
-fn session_manifest_uses_inline_utf8_and_distinct_migration_digests() {
+fn session_manifest_uses_bounded_inline_utf8() {
     let home = Temp::new();
     let mut value = load_fixture("runtime-package")["valid"]["Session role only"]["value"].clone();
     value["session"]["tool"]["description"] = "Run a block.
@@ -243,16 +243,6 @@ Keep this text in the manifest."
     value["session"]["tool"]["description"] = "é".repeat(2049).into();
     write_descriptor(&home.0, &value);
     assert!(Package::read_at(&home.0, Target::LinuxArm64).is_err());
-
-    value["session"] = session;
-    for digests in [
-        serde_json::json!(["f".repeat(64), "f".repeat(64)]),
-        serde_json::json!(["F".repeat(64)]),
-    ] {
-        value["session"]["state"]["migrates_from"] = digests;
-        write_descriptor(&home.0, &value);
-        assert!(Package::read_at(&home.0, Target::LinuxArm64).is_err());
-    }
 }
 
 #[test]

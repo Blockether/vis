@@ -894,22 +894,31 @@ async fn m1_schema_answers_and_store_writes() {
     )
     .await;
     assert_eq!(fork_turns["turns"].as_array().unwrap().len(), 1);
-    // The gateway stages the selected turn's runtime state before it
-    // commits a fork. Refuse when we cannot copy that state.
+    // A flat checkpoint from an older runtime must not block a transcript fork.
     let state_dir = home.0.join("runtime-state");
     std::fs::create_dir(&state_dir).unwrap();
     let checkpoint = state_dir.join(sid);
     std::fs::write(&checkpoint, b"saved runtime state").unwrap();
-    let refused = call(
+    let transcript_fork = call(
         &g,
         "POST",
         &format!("{path}/forks"),
         json!({"through_turn_id":turns["turns"][0]["turn_id"]}),
-        409,
+        200,
         None,
     )
     .await;
-    assert_eq!(refused["error"]["type"], "fork-failed");
+    assert_eq!(transcript_fork["session"]["turn_count"], 1);
+    let transcript_fork_id = transcript_fork["session"]["id"].as_str().unwrap();
+    call(
+        &g,
+        "DELETE",
+        &format!("/v1/sessions/{transcript_fork_id}"),
+        Value::Null,
+        204,
+        None,
+    )
+    .await;
     assert_eq!(std::fs::read(&checkpoint).unwrap(), b"saved runtime state");
     call(
         &g,
@@ -997,19 +1006,6 @@ async fn m1_schema_answers_and_store_writes() {
     call(&g, "DELETE", &path, Value::Null, 204, None).await;
     assert!(!history.exists(), "Delete kept session checkpoint history.");
     assert!(!checkpoint.exists());
-    #[cfg(any(
-        all(
-            any(target_os = "macos", target_os = "linux"),
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        ),
-        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-    ))]
-    assert!(
-        store
-            .publish_checkpoint(sid.into(), |_| panic!("Published after session delete"))
-            .await
-            .is_err()
-    );
     call(&g, "DELETE", &path, Value::Null, 204, None).await;
     let gone = call(&g, "GET", &path, Value::Null, 404, None).await;
     assert_eq!(gone["error"]["type"], "session-not-found");

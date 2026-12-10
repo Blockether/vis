@@ -12,16 +12,23 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+#[cfg(test)]
+use tokio::sync::oneshot;
+#[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
 use tokio::{
-    sync::{Mutex, mpsc, oneshot},
+    sync::{Mutex, mpsc},
     task::JoinSet,
 };
 use vis_core::{
     ApiError, Gateway, agents, council, extensions::client::Binding, store::SettingOwner,
 };
-use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
-use vis_guest::runtime::{MAX_PENDING_HOST_CALLS, ToolBinding};
-use vis_guest::{HostArguments, HostResult};
+#[cfg(test)]
+use vis_guest::native::HostFailure;
+use vis_guest::{
+    HostArguments, HostResult,
+    native::{CallbackCancel, HostCalls, HostRequest},
+    runtime::ToolBinding,
+};
 
 const TASK: &str = "council:";
 const GOAL: &str = "update_goal";
@@ -307,212 +314,6 @@ impl Bindings {
     }
 }
 
-struct Call {
-    name: String,
-    args: HostArguments,
-    cancel: CallbackCancel,
-    answer: oneshot::Sender<HostResult>,
-}
-
-struct Bridge {
-    calls: mpsc::Sender<Call>,
-    history: bool,
-    council: bool,
-    subagents: bool,
-    mcp: bool,
-    task_door: bool,
-    client_tools: Vec<String>,
-    goal: bool,
-    fold: bool,
-}
-
-impl HostCalls for Bridge {
-    fn parks_session_eval(&self, request: &HostRequest) -> bool {
-        let name = request.tool.as_str();
-        super::input::claims(name)
-            || (self.subagents
-                && (matches!(
-                    name,
-                    "council.ask" | "council.ask_budget" | "council.ask_files"
-                ) || (name == tasks::DOOR
-                    && self.task_door
-                    && request.arguments.kwargs.as_ref().is_some_and(|fields| {
-                        fields.get("operation").is_some_and(|v| v == "await")
-                    }))
-                    || (matches!(name, "_task_await" | "_task_await_batch")
-                        && self.claims(request))))
-            || self.client_tools.iter().any(|tool| tool == name)
-    }
-
-    fn claims(&self, request: &HostRequest) -> bool {
-        let name = request.tool.as_str();
-        if super::input::claims(name) {
-            return true;
-        }
-        if !self.subagents || !name.starts_with("_task_") {
-            return false;
-        }
-        let first = request.arguments.args.first().unwrap_or(&Value::Null);
-        if name == "_task_await_batch" {
-            first.as_array().is_some_and(|batch| {
-                !batch.is_empty() && batch.iter().all(|row| task(&row[0]).is_some())
-            })
-        } else {
-            task(first).is_some()
-        }
-    }
-
-    fn call(
-        &self,
-        request: HostRequest,
-        cancel: CallbackCancel,
-    ) -> Result<HostResult, HostFailure> {
-        let name = request.tool.as_str();
-        if cancel.is_cancelled()
-            || !(self.claims(&request)
-                || council_call(name, self.council, self.subagents)
-                || (name == tasks::DOOR && self.task_door)
-                || (self.history && name == history::TOOL)
-                || (self.mcp && name == PACKAGE_MCP_CALL)
-                || (self.goal && name == GOAL)
-                || (self.fold && name == PACKAGE_FOLD)
-                || self.client_tools.iter().any(|tool| tool == name))
-        {
-            return Err(HostFailure);
-        }
-        let (answer, result) = oneshot::channel();
-        self.calls
-            .try_send(Call {
-                name: request.tool,
-                args: request.arguments,
-                cancel,
-                answer,
-            })
-            .map_err(|_| HostFailure)?;
-        result.blocking_recv().map_err(|_| HostFailure)
-    }
-}
-
-pub(super) fn start(
-    gw: Weak<Gateway>,
-    sid: String,
-    activation: String,
-    bindings: Bindings,
-) -> Arc<dyn HostCalls> {
-    let bridge = (
-        bindings.council,
-        bindings.subagents,
-        bindings.mcp.is_some(),
-        bindings.extension_tools().map(|tool| tool.tool).collect(),
-        bindings.goal,
-        bindings.fold.is_some(),
-        bindings.task_door,
-        bindings.history,
-    );
-    let (send, mut recv) = mpsc::channel::<Call>(MAX_PENDING_HOST_CALLS);
-    let target = Rc::new(Dispatch {
-        gw,
-        sid,
-        activation,
-        bindings,
-        fold: Mutex::default(),
-    });
-    crate::server::spawn_local(Box::pin(async move {
-        let mut active = JoinSet::new();
-        loop {
-            tokio::select! {
-                _ = active.join_next(), if !active.is_empty() => {},
-                call = recv.recv() => {
-                    let Some(call) = call else { break };
-                    let target = Rc::clone(&target);
-                    active.spawn_local(async move { target.call(call).await });
-                }
-            }
-        }
-    }));
-    Arc::new(Bridge {
-        calls: send,
-        council: bridge.0,
-        subagents: bridge.1,
-        mcp: bridge.2,
-        client_tools: bridge.3,
-        goal: bridge.4,
-        fold: bridge.5,
-        task_door: bridge.6,
-        history: bridge.7,
-    })
-}
-
-struct Dispatch {
-    gw: Weak<Gateway>,
-    sid: String,
-    activation: String,
-    bindings: Bindings,
-    // Publish each fold ledger before another fold can replace it.
-    fold: Mutex<()>,
-}
-
-impl Dispatch {
-    async fn call(&self, call: Call) {
-        let Call {
-            name,
-            args,
-            cancel,
-            answer,
-        } = call;
-        if cancel.is_cancelled() {
-            return;
-        }
-        let value = if super::input::claims(&name) {
-            super::input::dispatch(self.gw.clone(), &self.sid, args, &cancel).await
-        } else {
-            let Some(gw) = self.gw.upgrade() else { return };
-            let dispatch = async {
-                let _fold = if name == PACKAGE_FOLD {
-                    Some(self.fold.lock().await)
-                } else {
-                    None
-                };
-                dispatch(
-                    &gw,
-                    &self.sid,
-                    &self.activation,
-                    &name,
-                    args,
-                    &self.bindings,
-                    Control::unobserved(&cancel),
-                )
-                .await
-            };
-            tokio::select! {
-                biased;
-                () = cancelled(&cancel) => return,
-                value = dispatch => value,
-            }
-        };
-        if !cancel.is_cancelled() {
-            let _ = answer.send(host_result(value));
-        }
-    }
-}
-
-fn host_result(value: Result<Value, ApiError>) -> HostResult {
-    match value {
-        Ok(value) => HostResult::Value { value },
-        Err(error) => {
-            let data = error.envelope();
-            HostResult::Error {
-                error: data["error"]["message"]
-                    .as_str()
-                    .unwrap_or("Host call failed.")
-                    .into(),
-                error_data: data["error"].as_object().cloned(),
-                cancelled: None,
-            }
-        }
-    }
-}
-
 pub(super) async fn cancelled(cancel: &CallbackCancel) {
     while !cancel.is_cancelled() {
         tokio::time::sleep(Duration::from_millis(25)).await;
@@ -549,18 +350,18 @@ fn arguments(name: &str, args: HostArguments) -> Result<Value, ApiError> {
     Ok(Value::Object(fields))
 }
 
+struct Dispatch {
+    gw: Weak<Gateway>,
+    sid: String,
+    activation: String,
+    bindings: Bindings,
+    // Publish each fold ledger before another fold can replace it.
+    fold: Mutex<()>,
+}
+
 struct Control<'a> {
     cancel: &'a CallbackCancel,
     waiting: &'a dyn Fn(bool),
-}
-
-impl<'a> Control<'a> {
-    fn unobserved(cancel: &'a CallbackCancel) -> Self {
-        Self {
-            cancel,
-            waiting: &|_| {},
-        }
-    }
 }
 
 async fn dispatch(

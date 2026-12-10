@@ -39,8 +39,6 @@ mod transcript;
 mod turns;
 mod voice;
 
-pub(crate) const LEGACY_STATE_SUFFIXES: &[&str] = &["py.snapshot", "py", "spill", "turns"];
-
 fn remove_checkpoints(home: &Path, id: &str) -> io::Result<()> {
     if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
         return Err(io::Error::other("Invalid checkpoint session ID."));
@@ -71,23 +69,15 @@ fn remove_checkpoints(home: &Path, id: &str) -> io::Result<()> {
     ),
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
-fn finish_fork(
-    w: &Worker,
-    id: &str,
-    through: &str,
-    runtime: &str,
-    root: &str,
-) -> db::Result<String> {
-    use crate::host::runtime::checkpoint::{ForkState, fork_peer_state, fork_state};
-    let mut staged: Option<ForkState> = None;
+fn finish_fork(w: &Worker, id: &str, through: &str, root: &str) -> db::Result<String> {
+    use crate::host::runtime::checkpoint::fork_peer_state;
+    let mut staged = None;
     let created =
-        w.db.session_fork_with_state(id, through, root, &mut |dest, turns, whole, peers| {
+        w.db.session_fork_with_state(id, through, root, &mut |dest, peers| {
             drop(staged.take());
-            staged = Some(if peers.is_empty() {
-                fork_state(&w.home, id, dest, runtime, turns, whole)?
-            } else {
-                fork_peer_state(&w.home, id, dest, peers)?
-            });
+            if !peers.is_empty() {
+                staged = Some(fork_peer_state(&w.home, id, dest, peers)?);
+            }
             Ok(())
         })?
         .ok_or(db::Error::Invalid("Missing forked session."))?;
@@ -104,15 +94,8 @@ fn finish_fork(
     ),
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 )))]
-fn finish_fork(
-    w: &Worker,
-    id: &str,
-    through: &str,
-    _runtime: &str,
-    root: &str,
-) -> db::Result<String> {
-    check_fork_state(&w.home, id)?;
-    w.db.session_fork_with_state(id, through, root, &mut |_, _, _, peers| {
+fn finish_fork(w: &Worker, id: &str, through: &str, root: &str) -> db::Result<String> {
+    w.db.session_fork_with_state(id, through, root, &mut |_, peers| {
         if peers.is_empty() {
             Ok(())
         } else {
@@ -120,36 +103,6 @@ fn finish_fork(
         }
     })?
     .ok_or(db::Error::Invalid("Missing forked session."))
-}
-
-#[cfg(not(any(
-    all(
-        any(target_os = "macos", target_os = "linux"),
-        any(target_arch = "aarch64", target_arch = "x86_64")
-    ),
-    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-)))]
-fn check_fork_state(home: &std::path::Path, id: &str) -> db::Result<()> {
-    let legacy = home.join("sandbox").join(id);
-    let native = home.join("runtime-state").join(id);
-    for path in [
-        native.with_extension("history"),
-        native.with_extension("peer"),
-        native,
-    ]
-    .into_iter()
-    .chain(
-        LEGACY_STATE_SUFFIXES
-            .iter()
-            .map(|suffix| legacy.with_extension(suffix)),
-    ) {
-        match std::fs::symlink_metadata(path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-            Err(error) => return Err(db::Error::Io(error)),
-            Ok(_) => return Err(db::Error::Invalid("Cannot copy the saved runtime state.")),
-        }
-    }
-    Ok(())
 }
 
 struct Worker {
@@ -263,22 +216,6 @@ impl NativeStore {
         Ok((Self { jobs }, ready, worker))
     }
 
-    #[cfg(any(
-        all(
-            any(target_os = "macos", target_os = "linux"),
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        ),
-        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-    ))]
-    pub(crate) fn compare_runtime_pin(
-        &self,
-        id: String,
-        old: String,
-        new: String,
-    ) -> StoreFuture<'_, bool> {
-        self.call(move |w| w.db.session_compare_runtime_pin(&id, &old, &new))
-    }
-
     #[cfg(any(unix, windows))]
     pub(crate) fn claim_runtime_checkpoint(
         &self,
@@ -317,49 +254,6 @@ impl NativeStore {
         })
     }
 
-    /// A capture published after deletion must not recreate its state.
-    #[cfg(any(
-        all(
-            any(target_os = "macos", target_os = "linux"),
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        ),
-        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-    ))]
-    pub(crate) fn publish_checkpoint(
-        &self,
-        id: String,
-        publish: impl FnOnce(&[String]) -> io::Result<()> + Send + 'static,
-    ) -> StoreFuture<'_, ()> {
-        self.call(move |w| {
-            if w.db.session_get(&id)?.is_none() {
-                return Err(db::Error::Invalid("Missing checkpoint session."));
-            }
-            let recent = w.db.session_recent_turn_ids(&id, 8)?;
-            publish(&recent)?;
-            Ok(())
-        })
-    }
-
-    #[cfg(any(
-        all(
-            any(target_os = "macos", target_os = "linux"),
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        ),
-        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-    ))]
-    pub(crate) fn fork_facts(
-        &self,
-        id: String,
-        through: Option<String>,
-    ) -> StoreFuture<'_, Option<SessionFacts>> {
-        self.call(move |w| {
-            let turns = w.db.session_turns_meta(&id)?;
-            if turns.is_empty() || through.is_some_and(|id| !turns.iter().any(|t| t.id == id)) {
-                return Ok(None);
-            }
-            session(&*w.db, &id)
-        })
-    }
     fn call<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Worker) -> db::Result<T> + Send + 'static,
@@ -1032,7 +926,7 @@ impl Store for NativeStore {
             let source =
                 session(&*w.db, &id)?.ok_or(db::Error::Invalid("Missing source session."))?;
             let root = source.root.unwrap_or_else(current_dir);
-            let created = finish_fork(w, &id, &through, &source.session.runtime_id, &root)?;
+            let created = finish_fork(w, &id, &through, &root)?;
             let facts =
                 session(&*w.db, &created)?.ok_or(db::Error::Invalid("Missing forked session."))?;
             Ok(ForkOutcome::Created(Box::new(facts)))

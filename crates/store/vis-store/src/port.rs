@@ -2,11 +2,10 @@
 
 use crate::prelude::*;
 
-/// A step that runs before a fork commits. It gets the new session ID, the copied
-/// turn ID pairs, whether the whole session was copied, and source/destination
-/// peer checkpoint pairs. An error rolls the fork back.
-pub type BeforeCommit<'a> = dyn FnMut(&str, &[(String, String)], bool, &[(RuntimeCheckpoint, RuntimeCheckpoint)]) -> Result<()>
-    + 'a;
+/// A step that runs before a fork commits, with the new session ID and its
+/// source/destination checkpoint pairs. An error rolls the fork back.
+pub type BeforeCommit<'a> =
+    dyn FnMut(&str, &[(RuntimeCheckpoint, RuntimeCheckpoint)]) -> Result<()> + 'a;
 
 /// Sessions, their states, roots, forks and snapshots.
 pub trait SessionStore {
@@ -44,8 +43,6 @@ pub trait SessionStore {
     fn session_states(&self, id: &str) -> Result<Vec<SessionState>>;
     fn session_goal(&self, id: &str) -> Result<Option<Value>>;
     fn session_compare_goal(&self, id: &str, revision: i64, goal: Option<&Value>) -> Result<bool>;
-    /// Change the saved release only if no other migration has changed it.
-    fn session_compare_runtime_pin(&self, id: &str, old: &str, new: &str) -> Result<bool>;
     /// Replace the previous writer after taking exclusive session ownership.
     fn session_claim_checkpoint(
         &self,
@@ -146,8 +143,6 @@ pub trait TurnStore {
     fn session_turns_meta(&self, id: &str) -> Result<Vec<TurnMeta>>;
     fn session_turn(&self, id: &str, turn: &str) -> Result<Option<Turn>>;
     fn session_read_turns(&self, id: &str, turns: &[String]) -> Result<BTreeMap<String, Turn>>;
-    /// Read the transcript tail without counting all of its turns.
-    fn session_recent_turn_ids(&self, id: &str, limit: i64) -> Result<Vec<String>>;
     fn session_turn_window(&self, id: &str, limit: i64, offset: Option<i64>) -> Result<TurnWindow>;
     fn turn_history(&self, id: &str) -> Result<Vec<TurnHistory>>;
     fn session_context_tail(&self, sid: &str) -> Result<Option<ContextTail>>;

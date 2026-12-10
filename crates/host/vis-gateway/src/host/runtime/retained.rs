@@ -1,8 +1,9 @@
 //! Keep a confined worker between turns of one session.
 
-use super::{AttachmentOwner, Object, Policy, Session, TaskHandles};
+use super::{AttachmentOwner, Policy, Session};
 #[cfg(windows)]
 use crate::compat::fs::MetadataExt;
+use crate::host::callbacks::TaskHandles;
 use serde_json::Value;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
@@ -13,12 +14,11 @@ use std::{
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
     rc::{Rc, Weak},
-    sync::{Arc, Mutex, OnceLock},
+    sync::OnceLock,
     time::Duration,
 };
 use tokio::time::Instant;
-use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
-use vis_guest::{HostResult, runtime::ToolBinding};
+use vis_guest::runtime::ToolBinding;
 
 const DEFAULT_TTL_MS: i64 = 30_000;
 const DEFAULT_REAPER_MS: u64 = 1_000;
@@ -219,10 +219,8 @@ impl Entry {
 
 pub(super) struct Continuity {
     pub key: Key,
-    pub relay: Arc<Relay>,
     pub handles: Rc<TaskHandles>,
     pub context: Value,
-    pub bound_tools: Object,
     pub capabilities: Option<String>,
 }
 
@@ -235,33 +233,16 @@ pub(super) struct Worker {
 }
 
 impl Worker {
-    pub(super) fn has_context(&self) -> bool {
-        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-        if self.peer.is_some() {
-            return true;
-        }
-        self.package_capabilities()
-            .is_some_and(|cap| cap.supports(vis_guest::runtime::SESSION_CONTEXT))
-    }
-
     pub(super) async fn configure_context(&self, data: Value) -> io::Result<()> {
-        use vis_guest::runtime::{Operation, SESSION_CONTEXT};
-        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-        if let Some(peer) = &self.peer {
-            return peer.peer.configure(data).await;
-        }
-        self.worker()
-            .request(Operation::BindData {
-                slots: Object::from_iter([(SESSION_CONTEXT.into(), data)]),
-            })
-            .await
-            .map_err(|fault| io::Error::other(fault.message))?;
-        Ok(())
+        let peer = self
+            .peer
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Missing session peer."))?;
+        peer.peer.configure(data).await
     }
 
     pub fn retire(self, owner: AttachmentOwner) -> Option<Entry> {
-        let c = self.continuity.as_ref()?;
-        c.relay.replace(None);
+        self.continuity.as_ref()?;
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         if let Some(peer) = &self.peer {
             peer.peer.unbind();
@@ -294,45 +275,12 @@ impl DerefMut for Worker {
     }
 }
 
-/// The session guard still owns Eval admission. An idle relay cannot answer calls.
-#[derive(Default)]
-pub(super) struct Relay(Mutex<Option<Arc<dyn HostCalls>>>);
-
-impl Relay {
-    pub fn replace(&self, bridge: Option<Arc<dyn HostCalls>>) {
-        if let Ok(mut current) = self.0.lock() {
-            *current = bridge;
-        }
-    }
-
-    fn bridge(&self) -> Option<Arc<dyn HostCalls>> {
-        self.0.lock().ok()?.clone()
-    }
-}
-
-impl HostCalls for Relay {
-    fn claims(&self, request: &HostRequest) -> bool {
-        self.bridge().is_some_and(|bridge| bridge.claims(request))
-    }
-
-    fn parks_session_eval(&self, request: &HostRequest) -> bool {
-        self.bridge()
-            .is_some_and(|bridge| bridge.parks_session_eval(request))
-    }
-
-    fn call(
-        &self,
-        request: HostRequest,
-        cancel: CallbackCancel,
-    ) -> Result<HostResult, HostFailure> {
-        self.bridge().ok_or(HostFailure)?.call(request, cancel)
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::Object;
     use super::*;
-    use vis_guest::{CallId, Namespace};
+    use std::sync::Arc;
+    use vis_guest::Namespace;
 
     #[test]
     fn release_and_reload_invalidate_checked_out_workers() {
@@ -458,10 +406,8 @@ mod tests {
                             declarations: vec![],
                             shell_on: true,
                         },
-                        relay: Arc::default(),
                         handles: Rc::default(),
                         context: Value::Null,
-                        bound_tools: Object::new(),
                         capabilities: None,
                     }),
                     saved: false,
@@ -520,45 +466,5 @@ mod tests {
         assert!(!key.permits(&home, &root_dir, &next));
         next.read_only.push(PathBuf::from("/outside"));
         assert!(!key.permits(&home, &root_dir, &next));
-    }
-
-    struct Bound(&'static str);
-    impl HostCalls for Bound {
-        fn claims(&self, req: &HostRequest) -> bool {
-            req.tool == self.0
-        }
-        fn parks_session_eval(&self, req: &HostRequest) -> bool {
-            self.claims(req)
-        }
-        fn call(&self, _: HostRequest, _: CallbackCancel) -> Result<HostResult, HostFailure> {
-            Err(HostFailure)
-        }
-    }
-
-    #[test]
-    fn idle_worker_has_no_previous_turn_bridge() {
-        let request = |name: &str| HostRequest {
-            caller: Namespace("worker".into()),
-            active_block: CallId("eval".into()),
-            id: vis_guest::FrameId::new(1).unwrap(),
-            tool: name.into(),
-            arguments: vis_guest::HostArguments {
-                session: None,
-                args: vec![],
-                kwargs: None,
-                tool_args: None,
-                call_display: None,
-            },
-        };
-        let relay = Relay::default();
-        relay.replace(Some(Arc::new(Bound("old"))));
-        assert!(relay.claims(&request("old")));
-        assert!(relay.parks_session_eval(&request("old")));
-        relay.replace(None);
-        assert!(!relay.claims(&request("old")));
-        assert!(!relay.parks_session_eval(&request("old")));
-        relay.replace(Some(Arc::new(Bound("new"))));
-        assert!(!relay.claims(&request("old")));
-        assert!(relay.claims(&request("new")));
     }
 }

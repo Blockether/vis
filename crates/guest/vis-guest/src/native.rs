@@ -29,7 +29,6 @@ mod review;
 )]
 pub mod session_peer;
 mod target;
-pub mod transfer;
 
 pub use environment::{PackageEnvironment, blocked_env, requestable_cli_env};
 pub use installed::{discover_installed, discover_installed_where};

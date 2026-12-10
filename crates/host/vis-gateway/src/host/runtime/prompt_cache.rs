@@ -319,19 +319,14 @@ impl Installed {
         {
             return Ok(package.clone());
         }
-        // The installed package of the pinned version is the package that a
-        // turn selects, unless a migration is configured. Do not check its bytes:
-        // the turn checks them before it starts a worker.
-        let current = pin
-            .split_once('/')
-            .filter(|_| super::migration::configured(id, pin).is_none())
-            .and_then(|(version, _)| {
-                self.package(id)
-                    .filter(|p| p.descriptor().version == version && super::can_run(p))
-            });
+        // The turn checks the package bytes before starting a peer.
+        let current = pin.split_once('/').and_then(|(version, _)| {
+            self.package(id)
+                .filter(|p| p.descriptor().version == version && super::can_run(p))
+        });
         let package = match current {
             Some(package) => package,
-            None => self.select_pin(id, pin).await?.0,
+            None => self.pinned(id, pin).await?,
         };
         self.prompt_cache
             .pins
@@ -456,7 +451,7 @@ impl Installed {
             let _ = host.prompt_base(&facts).await;
             // The first turn checks the package bytes. Check them now.
             if let Some(pin) = &facts.session.runtime_artifact_digest {
-                let _ = host.select_pin(&facts.session.runtime_id, pin).await;
+                let _ = host.pinned(&facts.session.runtime_id, pin).await;
             }
         }));
     }

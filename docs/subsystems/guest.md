@@ -4,12 +4,11 @@ On macOS, `vis_guest::jail::Jail::load(resources, scratch)` checks `vis-jail/pre
 
 Vis pins `vis-jail` v0.2.2 at `9ebe8038d206e8e90db3efbff389c2da8cdf6b63`. For a local arm64 test, use build resources or verify `Blockether/vis-jail` asset `vis-jail-darwin-arm64.tar.gz` against SHA-256 `91f27dcb7ac10c60b3ab46264c40be5c56b4ab7b4ec5f10db183b259292fa258` before extracting. Copy its regular `libvisjail.dylib` to `vis-jail/prebuilds/darwin-arm64/` under a temporary resource root. Put the pinned library digest in `libvisjail.dylib.sha256` there. The loader checks both.
 
-Run on macOS with `VIS_TEST_SESSION_PACKAGE` set to the installed directory containing `vis-runtime.json`. The test needs no gateway state.
+Run the launcher tests on macOS with the staged jail resources. The tests need no runtime package or gateway state.
 
 ```sh
 VIS_JAIL_TEST_RESOURCES="$resources" \
-VIS_TEST_SESSION_PACKAGE="$session_package" \
-cargo test -j2 -p vis-guest --features native --test real_jail -- --ignored --test-threads=1
+cargo test --locked -j2 -p vis-guest --features native --test real_jail -- --ignored --test-threads=1
 ```
 
 `PolicyProvider` supplies a fresh `Profile` per confined spawn. `Profile::for_worker` limits the request to the exact control socket, verified boot files and host-owned log directory. `LaunchStdio` passes output files separately from `std::process::Command`. Only reviewed explicit environment values cross the launcher. Failed confinement blocks launch.

@@ -88,7 +88,7 @@ pub fn tree_sha256(package: &Package) -> io::Result<String> {
 
 /// Whether at least one runtime wire in the release can run on this host.
 pub fn supports_protocol_range(min: u8, max: u8) -> bool {
-    min > 0 && (min..=max).any(super::session_peer::supports_protocol)
+    min > 0 && (min..=max).contains(&super::session_peer::PEER_PROTOCOL)
 }
 
 /// Reject unsupported native session wires before approval.

@@ -222,57 +222,6 @@ impl Generation {
         Ok(omissions)
     }
 
-    #[cfg(any(unix, test))]
-    pub(crate) fn legacy_key(&self) -> io::Result<(&CheckpointIdentity, &str, &CheckpointCodec)> {
-        if self.phase != Phase::Fresh || !self.local_origin || self.current.is_some() {
-            return Err(io::Error::other(
-                "Only a fresh, locally owned worker checkpoint can be converted.",
-            ));
-        }
-        let pin = self
-            .pin
-            .as_deref()
-            .ok_or_else(|| io::Error::other("The legacy pin is missing."))?;
-        Ok((&self.identity, pin, &self.approved.codec))
-    }
-
-    #[cfg(any(unix, test))]
-    pub(crate) async fn convert(
-        &mut self,
-        store: &NativeStore,
-        turn: String,
-        pin: String,
-        transcode: impl FnOnce(&mut (dyn Write + Send)) -> io::Result<Report> + Send + 'static,
-        verify: impl FnOnce(File, RuntimeCheckpoint) -> io::Result<()> + Send + 'static,
-    ) -> io::Result<Vec<Omission>> {
-        let (_, old_pin, _) = self.legacy_key()?;
-        if old_pin == pin || pin != self.approved.pin {
-            return Err(io::Error::other(
-                "Legacy conversion needs the original saved pin and no peer state.",
-            ));
-        }
-        let provenance = CheckpointProvenance::LocalConversion {
-            source_pin: old_pin.into(),
-        };
-        self.transition(Phase::Fresh, Phase::Retired)?;
-        let row = self.row(turn, pin, provenance)?;
-        let dir = self.dir.clone();
-        let (row, omissions) = spawn_blocking(move || {
-            let (row, omissions) = stage(&dir, row, transcode)?;
-            if let Err(error) = open_verified(&dir, &row).and_then(|file| verify(file, row.clone()))
-            {
-                discard_artifacts(&dir, &row.identity.session, [&row.artifact]);
-                return Err(error);
-            }
-            Ok::<_, io::Error>((row, omissions))
-        })
-        .await
-        .map_err(io::Error::other)??;
-        self.publish(store, PendingCheckpoint::new(self.dir.clone(), row))
-            .await?;
-        Ok(omissions)
-    }
-
     fn row(
         &self,
         turn: String,

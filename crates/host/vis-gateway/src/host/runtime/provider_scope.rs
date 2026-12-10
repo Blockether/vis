@@ -367,7 +367,7 @@ impl Installed {
         }
         let generation = scopes.generation.get();
         let package = if let Some(pin) = pin {
-            let Ok((package, _)) = self.select_pin(runtime, pin).await else {
+            let Ok(package) = self.pinned(runtime, pin).await else {
                 return Ok(None);
             };
             package

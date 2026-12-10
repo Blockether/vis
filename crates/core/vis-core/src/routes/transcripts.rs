@@ -405,10 +405,6 @@ pub(super) fn fork<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFu
             .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
             .filter(|v| !v.is_empty());
         let id = id.to_ascii_lowercase();
-        g.services()
-            .sessions
-            .prepare_fork(id.clone(), through.clone())
-            .await?;
         let fail = || ApiError::new(409, "fork-failed", "Could not fork this session");
         match g
             .services()

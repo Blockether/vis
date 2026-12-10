@@ -141,22 +141,6 @@ impl SessionHost for NativeSessionHost {
         ),
         all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
-    fn prepare_fork(&self, id: String, through: Option<String>) -> ApiFuture<'_, ()> {
-        Box::pin(async move {
-            if let Some(runtime) = &self.runtime {
-                runtime.prepare_fork(id, through).await?;
-            }
-            Ok(())
-        })
-    }
-
-    #[cfg(any(
-        all(
-            any(target_os = "macos", target_os = "linux"),
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        ),
-        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-    ))]
     fn prompt(
         &self,
         facts: vis_core::store::SessionFacts,
@@ -661,21 +645,20 @@ pub(crate) async fn build_gateway(
     )
     .await?;
     #[cfg(feature = "turn-fixture")]
-    let (services, turns) =
-        if let Some(fixture) = crate::turns::fixture::from_env(&config.host, home)? {
-            let mut services = services;
-            services.routing = Rc::new(crate::turns::fixture::FixtureRouting);
-            let turns = crate::turns::NativeTurns::with_factories(
-                store.clone(),
-                events.clone(),
-                clock.clone(),
-                fixture,
-            );
-            services.turns = Rc::new(turns.clone());
-            (services, turns)
-        } else {
-            (services, turns)
-        };
+    let (services, turns) = if let Some(fixture) = crate::turns::fixture::from_env(&config.host)? {
+        let mut services = services;
+        services.routing = Rc::new(crate::turns::fixture::FixtureRouting);
+        let turns = crate::turns::NativeTurns::with_factories(
+            store.clone(),
+            events.clone(),
+            clock.clone(),
+            fixture,
+        );
+        services.turns = Rc::new(turns.clone());
+        (services, turns)
+    } else {
+        (services, turns)
+    };
     let inference = inference_port(&options.home);
     if let Some(port) = &inference {
         spawn_local(Box::pin(speech_settings(

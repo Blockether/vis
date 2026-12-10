@@ -403,7 +403,7 @@ async fn apps_are_generation_owned_and_media_uses_the_view_port() {
 }
 
 #[tokio::test]
-async fn real_input_credits_park_and_preserves_legacy_audiences() {
+async fn real_input_credits_park_and_closes_on_interrupt() {
     tokio::task::LocalSet::new().run_until(async {
         let (gw, clock, views) = gateway();
         let (_, held) = std::sync::mpsc::channel();
@@ -422,17 +422,6 @@ async fn real_input_credits_park_and_preserves_legacy_audiences() {
         clock.advance(100);
         let answer = finish(&mut rx).await.1.unwrap();
         assert_eq!(answer["reason"], "timeout");
-
-        let (old, old_clock, old_views) = gateway();
-        let old_scope = old.clone();
-        let task = tokio::task::spawn_local(async move {
-            crate::host::input::dispatch(Rc::downgrade(&old_scope), "session", services::named(request.as_object().unwrap().clone()), &CallbackCancel::default()).await
-        });
-        while old_views.1.borrow().is_empty() { tokio::task::yield_now().await; }
-        tokio::task::yield_now().await;
-        old_clock.advance(100);
-        assert_eq!(task.await.unwrap().unwrap(), answer);
-        assert_eq!(*old_views.1.borrow(), *views.1.borrow());
 
         send(&bridge, &tx, 3, "session.ask_form", json!({"request":{"title":"A second question", "nodes":[{"id":"answer","type":"plaintext","label":"Answer"}]}}));
         assert!(matches!(event(&mut rx).await, Event::Park(3, true)));

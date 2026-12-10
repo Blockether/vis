@@ -107,8 +107,10 @@ def check(args):
         with LIVE["gateway"](args, state, user, reuse=True, extra_env=env) as host:
             refusal(host, f"/v1/sessions/{blank}/forks", {}, "no-turns")
             refusal(host, endpoint, {"through_turn_id": blank}, "unknown-turn")
-            refusal(host, endpoint, {}, "runtime-package-unavailable")
-        print("Fork validates the selected turn before checking the exact runtime pin.")
+            transcript_fork = host.send(endpoint, {})["session"]["id"]
+            turns = host.send(f"/v1/sessions/{transcript_fork}/turns")["turns"]
+            assert turns, "Fork lost the transcript without the pinned package"
+        print("Fork keeps the transcript without the pinned package.")
 
 
 if __name__ == "__main__":

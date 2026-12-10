@@ -16,23 +16,6 @@ mod process;
     ),
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
-mod catalogs;
-#[cfg(any(
-    all(
-        any(target_os = "macos", target_os = "linux"),
-        any(target_arch = "aarch64", target_arch = "x86_64")
-    ),
-    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-))]
-pub(super) use catalogs::read as catalogs;
-
-#[cfg(any(
-    all(
-        any(target_os = "macos", target_os = "linux"),
-        any(target_arch = "aarch64", target_arch = "x86_64")
-    ),
-    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-))]
 mod form;
 #[cfg(any(
     all(

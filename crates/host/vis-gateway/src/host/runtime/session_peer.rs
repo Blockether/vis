@@ -1,42 +1,13 @@
 //! Select the native session wire after package review, before any worker starts.
 
-use super::{Package, admit_pin};
+use super::Package;
 use std::{io, path::Path};
-use vis_guest::runtime::{Descriptor, PROTOCOL_VERSION, Role};
+use vis_guest::runtime::{Descriptor, Role};
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(super) mod live;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Wire {
-    Worker,
-    Peer,
-}
-
 pub(super) const PEER_PROTOCOL: u8 = 2;
-
-pub(super) const fn supports_protocol(protocol: u8) -> bool {
-    protocol == PROTOCOL_VERSION
-        || (protocol == PEER_PROTOCOL
-            && cfg!(any(target_os = "macos", target_os = "linux", windows)))
-}
-
-fn wire(descriptor: &Descriptor) -> io::Result<Wire> {
-    match descriptor.protocol_for(Role::Session) {
-        Some(PROTOCOL_VERSION) => Ok(Wire::Worker),
-        Some(protocol @ PEER_PROTOCOL)
-            if descriptor.descriptor_version == 3
-                && supports_protocol(protocol)
-                && !unqualified_interpreter(descriptor) =>
-        {
-            Ok(Wire::Peer)
-        }
-        _ => Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "The session protocol is not supported on this platform.",
-        )),
-    }
-}
 
 fn unqualified_interpreter(descriptor: &Descriptor) -> bool {
     // This Windows build of the system interpreter is x64 only.
@@ -48,36 +19,28 @@ fn unqualified_interpreter(descriptor: &Descriptor) -> bool {
 }
 
 pub(super) fn available(descriptor: &Descriptor) -> bool {
-    wire(descriptor).is_ok()
+    cfg!(any(target_os = "macos", target_os = "linux", windows))
+        && descriptor.descriptor_version == 3
+        && descriptor.protocol_for(Role::Session) == Some(PEER_PROTOCOL)
+        && !unqualified_interpreter(descriptor)
 }
 
-pub(super) fn reviewed_wire(
-    package: &Package,
-    store: &Path,
-    pin: Option<&str>,
-    migrate: bool,
-) -> io::Result<Wire> {
+pub(super) fn review(package: &Package, store: &Path, pin: Option<&str>) -> io::Result<()> {
     let descriptor = package.descriptor();
-    let selected = wire(descriptor)?;
-    if selected == Wire::Peer {
-        if migrate {
-            return Err(io::Error::other(
-                "Session peer state requires an approved conversion.",
-            ));
-        }
-        let digest = package.reviewed_digest(store)?;
-        let expected = (descriptor.version.as_str(), digest.as_str());
-        if pin.is_some_and(|pin| pin.split_once('/') != Some(expected)) {
-            return Err(io::Error::other(
-                "The session pin does not match the reviewed release.",
-            ));
-        }
-    } else if let Some(pin) = pin {
-        admit_pin(package, store, pin, migrate)?;
-    } else {
-        package.review(store)?;
+    if !available(descriptor) {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "The session protocol is not supported on this platform.",
+        ));
     }
-    Ok(selected)
+    let digest = package.reviewed_digest(store)?;
+    let expected = (descriptor.version.as_str(), digest.as_str());
+    if pin.is_some_and(|pin| pin.split_once('/') != Some(expected)) {
+        return Err(io::Error::other(
+            "The session pin does not match the reviewed release.",
+        ));
+    }
+    Ok(())
 }
 
 /// Check both the JSON shape and the byte limits of a decoded session frame.

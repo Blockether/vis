@@ -94,14 +94,11 @@ impl SharedExtension {
                 capabilities: Some(self.capabilities()?),
                 ..State::default()
             }),
-            callback_park: Mutex::default(),
             process: Mutex::new(None),
             aborting: AtomicBool::new(false),
             host,
             namespace,
             role: Role::Extension,
-            startup_deadline: process.startup_deadline,
-            evidence: None,
         });
         packages.insert(name.clone(), Arc::clone(&live));
         Ok(SharedPackage {

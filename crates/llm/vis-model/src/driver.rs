@@ -304,12 +304,14 @@ struct Driver {
     calibration: Rc<Learned>,
 }
 
+type SaveCalibration = Rc<dyn Fn(&vis_engine::request_health::Calibration)>;
+
 /// The learned token factors and where a change goes. The host saves them so
 /// a restart keeps them.
 #[derive(Default)]
 struct Learned {
     table: RefCell<vis_engine::request_health::Calibration>,
-    save: Option<Rc<dyn Fn(&vis_engine::request_health::Calibration)>>,
+    save: Option<SaveCalibration>,
 }
 
 impl Driver {
@@ -378,7 +380,7 @@ impl ModelDriverBuilder {
     pub fn with_calibration(
         mut self,
         saved: vis_engine::request_health::Calibration,
-        save: Rc<dyn Fn(&vis_engine::request_health::Calibration)>,
+        save: SaveCalibration,
     ) -> Self {
         self.0.calibration = Rc::new(Learned {
             table: RefCell::new(saved),

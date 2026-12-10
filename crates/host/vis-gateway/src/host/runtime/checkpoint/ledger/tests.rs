@@ -31,6 +31,7 @@ fn session(db: &SqliteStore) -> (CheckpointIdentity, String) {
     let turn = db
         .turn_create(&NewTurn {
             session_id: session.clone(),
+            user_request: Some("Saved request".into()),
             ..Default::default()
         })
         .unwrap();
@@ -66,6 +67,57 @@ fn capture_bytes(sink: &mut (dyn Write + Send)) -> io::Result<Report> {
         sha256: vis_codec::etag::sha256_hex(b"tagged data"),
         omissions: vec![],
     })
+}
+
+#[tokio::test]
+async fn old_checkpoint_does_not_block_the_transcript_or_peer() {
+    use vis_core::store::{ForkOutcome, Store};
+
+    let home = test_root();
+    let db = SqliteStore::open(&home.0).unwrap();
+    let (key, turn) = session(&db);
+    let old = home
+        .0
+        .join("sandbox")
+        .join(&key.session)
+        .with_extension("py.snapshot");
+    fs::create_dir_all(old.parent().unwrap()).unwrap();
+    fs::write(&old, b"unreadable old checkpoint").unwrap();
+    let (store, opened, worker) =
+        NativeStore::start(home.0.to_string_lossy().into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let mut generation = Generation::claim(
+        &store,
+        &home.0,
+        key.clone(),
+        Some("peer".into()),
+        approved("peer"),
+    )
+    .await
+    .unwrap();
+    generation
+        .restore(false, |_, _| panic!("Old state must not reach the peer"))
+        .await
+        .unwrap();
+    let fork = store
+        .session_fork(key.session.clone(), Some(turn))
+        .await
+        .unwrap();
+    let ForkOutcome::Created(fork) = fork else {
+        panic!("Old state blocked the fork: {fork:?}");
+    };
+    for sid in [&key.session, &fork.session.id] {
+        let history = db.session_turns(sid).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].user_request.as_deref(), Some("Saved request"));
+    }
+    assert!(
+        old.is_file(),
+        "The old checkpoint is ignored, not read or moved"
+    );
+    drop(generation);
+    drop(store);
+    worker.join().unwrap();
 }
 
 #[tokio::test]
@@ -496,45 +548,4 @@ fn snapshot_cannot_export_or_import_checkpoint_state() {
         .unwrap();
     assert!(head.current.is_none());
     assert!(!head.local_origin);
-}
-
-#[tokio::test]
-async fn failed_candidate_restore_keeps_the_legacy_pin_and_checkpoint() {
-    let home = test_root();
-    let db = SqliteStore::open(&home.0).unwrap();
-    let (key, turn) = session(&db);
-    let (store, opened, worker) =
-        NativeStore::start(home.0.to_string_lossy().into(), home.0.clone()).unwrap();
-    opened.await.unwrap().unwrap();
-    let mut generation = Generation::claim(
-        &store,
-        &home.0,
-        key.clone(),
-        Some("peer".into()),
-        approved("next"),
-    )
-    .await
-    .unwrap();
-    assert!(
-        generation
-            .convert(&store, turn, "next".into(), capture_bytes, |_, _| {
-                Err(io::Error::other("candidate refused restore"))
-            })
-            .await
-            .is_err()
-    );
-    assert!(generation.before_eval().is_err());
-    assert!(generation.legacy_key().is_err());
-    assert_eq!(fs::read_dir(&generation.dir).unwrap().count(), 0);
-    assert_eq!(
-        db.session_get(&key.session)
-            .unwrap()
-            .unwrap()
-            .runtime_artifact_digest
-            .as_deref(),
-        Some("peer")
-    );
-    drop(generation);
-    drop(store);
-    worker.join().unwrap();
 }

@@ -84,14 +84,7 @@ pub(super) fn descriptor(d: &Descriptor) -> bool {
             State::Stored {
                 format_id,
                 format_version,
-                migrates_from,
-            } => {
-                non_blank(format_id, 128)
-                    && (1..=9_007_199_254_740_991).contains(format_version)
-                    && migrates_from
-                        .as_ref()
-                        .is_none_or(|digests| unique(digests, 64))
-            }
+            } => non_blank(format_id, 128) && (1..=9_007_199_254_740_991).contains(format_version),
             State::Ephemeral { ephemeral } => non_blank(ephemeral, 1024),
         };
         if !state

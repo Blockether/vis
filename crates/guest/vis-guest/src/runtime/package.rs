@@ -42,8 +42,6 @@ pub enum State {
     Stored {
         format_id: String,
         format_version: u64,
-        #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
-        migrates_from: Option<Vec<Sha256>>,
     },
     Ephemeral {
         ephemeral: String,

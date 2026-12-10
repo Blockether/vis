@@ -77,7 +77,7 @@ fn runtime_probe() {
         panic!("Expected a hello operation");
     };
     assert_eq!(hello.protocol_version, PROTOCOL_VERSION);
-    assert_eq!(hello.role, Role::Session);
+    assert_eq!(hello.role, Role::Extension);
     let value = serde_json::to_value(Capabilities {
         protocol_version: hello.protocol_version,
         capabilities: Vec::new(),
@@ -122,7 +122,7 @@ fn loopback_exchanges_bounded_runtime_hello_and_capabilities() {
             id,
             op: Operation::Hello(Hello {
                 protocol_version: PROTOCOL_VERSION,
-                role: Role::Session,
+                role: Role::Extension,
                 limits: Default::default(),
             }),
         },

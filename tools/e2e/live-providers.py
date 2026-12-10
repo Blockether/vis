@@ -155,6 +155,10 @@ def stage_text_fixture(state):
     """Install descriptor metadata only. A text probe must never spawn it."""
     fixtures = json.loads((ROOT / "contract/fixtures/runtime-package.json").read_text())
     manifest = fixtures["valid"]["Session role only"]["value"]
+    manifest["descriptor_version"] = 3
+    del manifest["protocol_version"]
+    manifest["protocols"] = {"session": 2}
+    manifest["session"]["state"] = {"format_id": "fixture", "format_version": 1}
     root = state / "runtimes" / manifest["id"] / manifest["version"]
     program = root / manifest["commands"]["session"][0]
     program.parent.mkdir(parents=True)

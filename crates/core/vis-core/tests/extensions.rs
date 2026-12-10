@@ -282,23 +282,15 @@ fn lease_owns_manifest_and_result_and_disconnect_wakes_pending_call() {
 }
 
 #[test]
-fn legacy_bash_routes_use_the_shell_handler() {
+fn bash_route_is_not_registered() {
     let g = setup();
-    let a = lease(&g, "bash-owner");
-    let path = format!("/v1/sessions/{SID}/bash/t1/log?start=0&max_pages=0");
-    let error = call(&g, "GET", &path, &a, Value::Null, 400);
-    assert_eq!(
-        error,
-        json!({"error": {
-            "message":"Check the SDK request arguments.",
-            "is_public":true,
-            "type":"invalid-request"
-        }})
-    );
+    let a = lease(&g, "shell-owner");
+    let path = format!("/v1/sessions/{SID}/bash/t1/log");
+    call(&g, "GET", &path, &a, Value::Null, 404);
 }
 
 #[test]
-fn legacy_shell_tasks_are_read_with_the_new_kind() {
+fn task_kind_is_not_rewritten() {
     struct LegacyTasks;
     impl ShellHost for LegacyTasks {
         fn work(&self, _: String, call: WorkCall) -> ApiFuture<'_, Value> {
@@ -317,9 +309,9 @@ fn legacy_shell_tasks_are_read_with_the_new_kind() {
     let lease = lease(&g, "shell-owner");
     let path = format!("/v1/sessions/{SID}/tasks");
     let list = call(&g, "GET", &path, &lease, Value::Null, 200);
-    assert_eq!(list["tasks"][0]["kind"], "shell");
+    assert_eq!(list["tasks"][0]["kind"], "bash");
     let read = call(&g, "GET", &format!("{path}/t1"), &lease, Value::Null, 200);
-    assert_eq!(read["task"]["kind"], "shell");
+    assert_eq!(read["task"]["kind"], "bash");
 }
 
 #[test]

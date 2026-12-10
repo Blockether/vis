@@ -80,11 +80,6 @@ pub trait HostCalls: Send + Sync + 'static {
         false
     }
 
-    /// Mark an admitted service that waits outside the guest evaluation clock.
-    fn parks_session_eval(&self, _request: &HostRequest) -> bool {
-        false
-    }
-
     /// A callback may call back into the same peer. An interrupt makes the
     /// cancellation flag true and discards a late result. Handlers should
     /// cancel their own work when they see the flag.

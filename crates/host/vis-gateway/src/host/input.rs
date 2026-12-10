@@ -1,37 +1,14 @@
 //! Bind the input door of a guest block to its session View.
 
 use serde_json::Value;
-use std::rc::Weak;
-use vis_core::{ApiError, Gateway, views::Owner};
+use vis_core::ApiError;
 use vis_guest::HostArguments;
-use vis_guest::native::{CallbackCancel, SESSION_ASK_FORM};
+use vis_guest::native::SESSION_ASK_FORM;
 
 pub(super) use vis_guest::runtime::services::input_binding as binding;
 
 pub(super) fn claims(name: &str) -> bool {
     name == SESSION_ASK_FORM
-}
-
-pub(super) async fn dispatch(
-    gateway: Weak<Gateway>,
-    sid: &str,
-    args: HostArguments,
-    cancel: &CallbackCancel,
-) -> Result<Value, ApiError> {
-    let body = package_request(args)?;
-    let views = gateway
-        .upgrade()
-        .map(|gw| gw.views().clone())
-        .ok_or_else(|| ApiError::new(503, "engine-unavailable", "The gateway stopped."))?;
-    views
-        .ask_input(
-            gateway,
-            sid,
-            Owner::Guest,
-            body,
-            Box::pin(super::callbacks::cancelled(cancel)),
-        )
-        .await
 }
 
 pub(super) fn package_request(mut args: HostArguments) -> Result<Value, ApiError> {

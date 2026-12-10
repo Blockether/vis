@@ -216,11 +216,6 @@ pub trait SessionHost {
         })
     }
 
-    /// Check or migrate the source runtime pin before the fork transaction.
-    fn prepare_fork(&self, _session: String, _through: Option<String>) -> ApiFuture<'_, ()> {
-        Box::pin(async { Ok(()) })
-    }
-
     fn runtimes(&self) -> ApiFuture<'_, Vec<Value>> {
         Box::pin(async { Ok(Vec::new()) })
     }

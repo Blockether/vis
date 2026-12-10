@@ -52,10 +52,7 @@ impl vis_core::services::Routing for FixtureRouting {
     }
 }
 
-pub(crate) fn from_env(
-    host: &str,
-    home: &std::path::Path,
-) -> io::Result<Option<Rc<dyn Factories>>> {
+pub(crate) fn from_env(host: &str) -> io::Result<Option<Rc<dyn Factories>>> {
     let Some(port) = std::env::var_os("VIS_TEST_PROVIDER_PORT") else {
         return Ok(None);
     };
@@ -70,17 +67,6 @@ pub(crate) fn from_env(
         .filter(|p| *p > 0 && *p != 7890)
         .ok_or_else(invalid)?;
     let fallback = Rc::new(FixtureTools::default());
-    #[cfg(target_os = "macos")]
-    let tools: Rc<dyn Tools> = if let Some(worker) = worker::Pinned::from_env(home)? {
-        Rc::new(worker)
-    } else {
-        fallback.clone()
-    };
-    #[cfg(not(target_os = "macos"))]
-    let tools: Rc<dyn Tools> = {
-        let _ = home;
-        fallback.clone()
-    };
     Ok(Some(Rc::new(Fixture(
         Rc::new(Chat {
             http: NativeHttp::default(),
@@ -90,14 +76,13 @@ pub(crate) fn from_env(
                 ..Default::default()
             },
         }),
-        tools,
         fallback,
     ))))
 }
-struct Fixture(Rc<Chat>, Rc<dyn Tools>, Rc<FixtureTools>);
+struct Fixture(Rc<Chat>, Rc<FixtureTools>);
 impl Factories for Fixture {
     fn attach(&self, gateway: &Rc<Gateway>) {
-        self.2.gateway.replace(Rc::downgrade(gateway));
+        self.1.gateway.replace(Rc::downgrade(gateway));
     }
 
     fn build<'a>(
@@ -273,6 +258,3 @@ impl ProviderStream for Frames {
         }
     }
 }
-
-#[cfg(target_os = "macos")]
-mod worker;

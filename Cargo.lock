@@ -4989,7 +4989,6 @@ dependencies = [
  "vis-engine",
  "vis-guest",
  "vis-policy",
- "vis-providers",
  "vis-testkit",
  "windows-sys 0.61.2",
 ]

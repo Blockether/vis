@@ -12,17 +12,14 @@ Paths below start in the dated folder. Parts in angle brackets vary by run.
 | --- | --- | --- |
 | Output of a managed gateway start, startup failures included | `gateway-boot-<database-hash>-<time>-<PID>.log` | Text |
 | Model call retries and fallbacks of a session, with the provider error | `routing/<session>.jsonl` | JSON Lines |
-| Startup output and errors of a legacy runtime worker | `runtime-<id>/worker.log` | Text |
-| Standard output of a legacy runtime worker | `runtime-<id>/worker-stdout.log` | Text |
-| Hang evidence of a legacy runtime worker | `runtime-<id>/hang.json` | JSON |
-| Stack sample of a legacy runtime worker, when available | `runtime-<id>/runtime-stacks.txt` | Text |
+| Startup output and errors of an extension worker | `runtime-<id>/worker.log` | Text |
+| Standard output of an extension worker | `runtime-<id>/worker-stdout.log` | Text |
 
 | Other logs | Where to look |
 | --- | --- |
 | Terminal client | `~/.vis/logs/tui/tui-<time>-pid<PID>.log` on the client |
 | Bash stdout and stderr | `~/.vis/tool-output/YYYY-MM-DD/shell/<session>/<id>.log` |
 | Bash after midnight or a restart | `log_path` in the Bash result |
-| Worker hang | Path in the hang warning |
 | Foreground gateway | Redirect standard error to save it |
 
 ## Find a provider error
@@ -33,22 +30,6 @@ error card for the provider, HTTP status, and request ID. Give the ID to provide
 The agent gets the same details with `read_session()`. `failures` and `diagnosis` summarize
 failed steps. `read_session(view="logs")` lists and pages through Bash, runtime, and routing logs.
 [Inspect a session](sessions-api.md#inspect-the-record-of-a-session).
-
-## Hang reports
-
-For a legacy runtime worker, Vis creates `runtime-<id>/` at startup. A session peer instead
-streams its block output to the gateway. If a timed-out peer unwinds safely, it can keep live
-state, including changes made before the interrupt.
-
-### When a sandbox worker stops answering
-
-After a block timeout or failed control request, Vis writes `hang.json` before stopping
-the worker to discard the failed block's changes. A block error alone produces no report.
-[Runtime manuals](write-runtime.md#find-runtime-manuals).
-
-The report gives the worker PID, reason, and active and last completed calls. Vis saves
-`runtime-stacks.txt` if the worker sends stack samples.
-[What to redact](python-sandbox.md#diagnosing-an-unresponsive-worker).
 
 ## Rotation and retention
 
@@ -95,9 +76,7 @@ Share only relevant lines. [Report a bug](reporting-bugs.md).
 | File | What it can hold |
 | --- | --- |
 | Command output and worker logs | Anything that the command or the extension prints: credentials, private code, and local paths |
-| Hang reports and stack samples | Paths and application details in call names and stacks |
 
-`hang.json` uses mode `600` on POSIX. Other filesystems use the account's inherited permissions.
 
 ## Session state is separate
 

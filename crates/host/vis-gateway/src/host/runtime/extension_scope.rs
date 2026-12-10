@@ -302,7 +302,7 @@ impl Installed {
             }
             let id = &facts.session.runtime_id;
             let package = if let Some(pin) = &facts.session.runtime_artifact_digest {
-                self.select_pin(id, pin).await.map(|p| p.0).ok()
+                self.pinned(id, pin).await.ok()
             } else {
                 self.package(id)
             };

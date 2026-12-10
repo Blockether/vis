@@ -11,10 +11,8 @@ pub(crate) mod doctor;
 #[cfg(unix)]
 mod egress;
 mod extension_scope;
-mod format;
 pub(in crate::host) mod interpreter;
 pub(crate) mod managed;
-mod migration;
 mod prompt_cache;
 mod prompt_inspector;
 #[cfg(test)]
@@ -33,7 +31,6 @@ mod skills;
 pub(crate) mod store_cleanup;
 pub(crate) use cli::run as cli;
 
-use super::callbacks::TaskHandles;
 #[cfg(windows)]
 use crate::compat::fs::{DirBuilderExt, canonicalize};
 use crate::{policy_settings, server::NativeRandom};
@@ -65,10 +62,10 @@ use vis_engine::{
 use vis_guest::jail::files::{Authority, Identity};
 #[cfg(unix)]
 use vis_guest::jail::{Jail, Launcher};
-use vis_guest::native::{Package, PackageRuntime, Target};
+use vis_guest::native::{Package, Target};
 use vis_guest::{
     Namespace,
-    runtime::{self, Descriptor, Object, Operation, Role, StateFormat, package},
+    runtime::{self, Descriptor, Object, Role, package},
 };
 /// Windows loads one copy-in jail per spawn from these resources.
 #[cfg(windows)]
@@ -77,7 +74,7 @@ type Jail = PathBuf;
 use vis_policy::Egress;
 use vis_policy::{Access, Policy, Rule};
 use vis_providers::{canonical::ToolDefinition, ports::LocalFuture};
-use vis_tools::native::{RuntimeFactory, Scope, Session, ToolPorts};
+use vis_tools::native::{Scope, Session, ToolPorts};
 #[cfg(target_os = "linux")]
 use {vis_guest::native::LaunchPurpose, vis_policy::WorkerPaths};
 
@@ -314,7 +311,7 @@ impl Installed {
             None => config.runtime().map_err(|_| config_error())?,
         };
         let package = if let Some(pin) = input.runtime_artifact_digest.take() {
-            let (package, _) = self.select_pin(&id, &pin).await?;
+            let package = self.pinned(&id, &pin).await?;
             input.runtime_artifact_digest = Some(pin);
             package
         } else if let Some(package) = self.package(&id) {
@@ -431,7 +428,7 @@ impl Installed {
         };
         let id = &facts.session.runtime_id;
         let selected = if let Some(pin) = &facts.session.runtime_artifact_digest {
-            Some(self.select_pin(id, pin).await?.0)
+            Some(self.pinned(id, pin).await?)
         } else {
             self.package(id)
         };
@@ -492,8 +489,7 @@ impl Installed {
                 },
                 None,
             )
-            .await
-            .map_err(|_| migration::failed(&facts.session.runtime_id))?;
+            .await;
         let mut output = result.stdout.unwrap_or_default();
         output.truncate(output.trim_end().len());
         let is_error = result.error.is_some();
@@ -514,8 +510,13 @@ impl Installed {
     }
 
     async fn pinned(&self, id: &str, pin: &str) -> Result<Arc<Package>, ApiError> {
-        let unavailable =
-            || migration::unavailable(id, pin.rsplit_once('/').map_or(pin, |(_, digest)| digest));
+        let unavailable = || {
+            let digest = pin.rsplit_once('/').map_or(pin, |(_, digest)| digest);
+            let message = format!("Install runtime {id} with digest {digest} to use this session.");
+            ApiError::new(409, "runtime-package-unavailable", &message)
+                .public(message)
+                .extra("runtime_id", id)
+        };
         let (version, digest) = pin.split_once('/').ok_or_else(unavailable)?;
         let digest = runtime::Sha256::try_from(digest.to_owned()).map_err(|_| unavailable())?;
         let digest = digest.as_str();
@@ -562,115 +563,6 @@ impl Installed {
         Ok(package)
     }
 
-    /// The pin of a package that passes review, to move the session `pin` to.
-    async fn reviewed_pin(&self, package: &Arc<Package>, pin: &str) -> Option<migration::Pin> {
-        let path = self.home.join("runtimes");
-        let candidate = Arc::clone(package);
-        let digest = crate::host::spawn_blocking(move || candidate.review(&path))
-            .await
-            .ok()?
-            .ok()?;
-        Some(migration::Pin {
-            old: pin.to_owned(),
-            new: format!("{}/{}", package.descriptor().version, digest),
-        })
-    }
-
-    async fn select_pin(
-        &self,
-        id: &str,
-        pin: &str,
-    ) -> Result<(Arc<Package>, Option<migration::Pin>), ApiError> {
-        if let Some(target) = migration::configured(id, pin) {
-            if !pin.contains('/') {
-                migration::verify_archive(&self.home, id, pin).await?;
-            } else if !store_cleanup::is_retired(&self.home, id, pin) {
-                self.pinned(id, pin).await?;
-            }
-            let package = self.pinned(id, &target).await?;
-            let stored = package
-                .descriptor()
-                .session
-                .as_ref()
-                .is_some_and(|s| matches!(&s.state, package::State::Stored { .. }));
-            if !stored {
-                return Err(migration::failed(id));
-            }
-            return Ok((
-                package,
-                Some(migration::Pin {
-                    old: pin.to_owned(),
-                    new: target,
-                }),
-            ));
-        }
-        let managed = managed::overrides(&self.home.join("runtimes"), id);
-        if let Some(package) = self
-            .package(id)
-            .filter(|p| !managed && migration::accepts(p, pin))
-        {
-            migration::verify_archive(&self.home, id, pin).await?;
-            let migration = self
-                .reviewed_pin(&package, pin)
-                .await
-                .ok_or_else(|| migration::unavailable(id, pin))?;
-            return Ok((package, Some(migration)));
-        }
-        let old = match self.pinned(id, pin).await {
-            Ok(old) => old,
-            Err(error) => return self.retired_pin(id, pin).await.ok_or(error),
-        };
-        // A session pin is set at creation, not chosen. When the newest
-        // installed package of the runtime keeps the same state format, the
-        // session moves to it and keeps its saved state.
-        // A package that does not pass review leaves the session on its pin.
-        if let Some(package) = self
-            .package(id)
-            .filter(|package| !managed && migration::same_state(package, &old))
-            && let Some(migration) = self.reviewed_pin(&package, pin).await
-        {
-            return Ok((package, Some(migration)));
-        }
-        Ok((old, None))
-    }
-
-    async fn retired_pin(
-        &self,
-        id: &str,
-        pin: &str,
-    ) -> Option<(Arc<Package>, Option<migration::Pin>)> {
-        let target = store_cleanup::retired_target(&self.home, id, pin)?;
-        let package = self.pinned(id, &target).await.ok()?;
-        Some((
-            package,
-            Some(migration::Pin {
-                old: pin.to_owned(),
-                new: target,
-            }),
-        ))
-    }
-
-    pub(crate) async fn prepare_fork(
-        &self,
-        id: String,
-        through: Option<String>,
-    ) -> Result<(), ApiError> {
-        let facts = self
-            .store
-            .fork_facts(id, through)
-            .await
-            .map_err(|_| ApiError::new(409, "fork-failed", "Could not fork this session"))?;
-        let Some(facts) = facts else { return Ok(()) };
-        let runtime = &facts.session.runtime_id;
-        if let Some(pin) = &facts.session.runtime_artifact_digest {
-            let (_, migration) = self.select_pin(runtime, pin).await?;
-            if migration.is_some() {
-                self.tool(&facts, "fork", None, None).await?;
-            }
-        }
-        Ok(())
-    }
-
     pub(super) async fn tool(
         &self,
         facts: &SessionFacts,
@@ -679,10 +571,10 @@ impl Installed {
         sampling: Option<Rc<super::mcp::SamplingModel>>,
     ) -> Result<Option<Tool>, ApiError> {
         let id = &facts.session.runtime_id;
-        let (package, migration) = if let Some(pin) = &facts.session.runtime_artifact_digest {
-            self.select_pin(id, pin).await?
+        let package = if let Some(pin) = &facts.session.runtime_artifact_digest {
+            self.pinned(id, pin).await?
         } else if let Some(package) = self.package(id) {
-            (package, None)
+            package
         } else {
             return Ok(None);
         };
@@ -690,11 +582,7 @@ impl Installed {
             return Err(runtime_unavailable(id));
         }
         let Some(resources) = &self.resources else {
-            return if migration.is_some() {
-                Err(migration::failed(id))
-            } else {
-                Ok(None)
-            };
+            return Ok(None);
         };
         let (mut definition, source_key, language, mut prompt) =
             package_tool(package.descriptor()).ok_or_else(|| runtime_unavailable(id))?;
@@ -709,7 +597,6 @@ impl Installed {
         let base = self.prompt_base(facts).await?;
         let (lease, prior) = self.retained.checkout(&facts.session.id);
         // A block run without a turn uses the kept worker too. Each run saves the state.
-        let prior = prior.filter(|_| migration.is_none());
         let sources = base.sources;
         let catalog = if package.descriptor().roles.contains(&Role::Extension) {
             self.extension_scope(
@@ -738,7 +625,7 @@ impl Installed {
         }
         let live = Rc::new(RefCell::new(None));
         let folds = Rc::default();
-        let mut lazy = LazyWorker {
+        let lazy = LazyWorker {
             store: self.store.clone(),
             attachment_owner,
             home: self.home.clone(),
@@ -761,14 +648,10 @@ impl Installed {
             shell_context: self.shell_context.clone(),
             live: live.clone(),
             folds: Rc::clone(&folds),
-            bound_tools: RefCell::default(),
             fold_count: Rc::default(),
             sampling,
             skills: self.skill_gate(&facts.session.id),
         };
-        if let Some(pin) = migration {
-            lazy.migrate(id, &pin).await?;
-        }
         let (base, mut input, standing) = self
             .prompt_parts(facts, &lazy.extensions.guidance_roots)
             .await?;
@@ -1050,7 +933,6 @@ pub(super) struct LazyWorker {
     live: Rc<crate::turns::LiveCapabilities>,
     folds: Rc<RefCell<Vec<vis_engine::fold::Intent>>>,
     fold_count: Rc<Cell<u64>>,
-    bound_tools: RefCell<Object>,
     /// The model of the turn, for an MCP sampling request.
     sampling: Option<Rc<super::mcp::SamplingModel>>,
     skills: vis_tools::native::SkillGate,
@@ -1081,38 +963,8 @@ impl Tools for LazyWorker {
     fn cancelled_activity(&self, run: &Run, iteration: u64, index: usize) -> Option<Value> {
         self.extensions.cancelled_activity(run, iteration, index)
     }
-    fn display_source(&self, call: &Invocation) -> LocalFuture<'_, Option<String>> {
-        let source = call.source.clone();
-        Box::pin(async move {
-            if source.len() > 1_048_576 {
-                return None;
-            }
-            let slot = self.worker.lock().await;
-            // The slot lock keeps the next run from taking the kept worker during the request.
-            let kept = self.prior.take();
-            let running = slot.as_ref().map(|(worker, _)| worker);
-            let formatted =
-                display_with(running, kept.as_ref().map(|entry| &entry.worker), &source).await;
-            self.prior.replace(kept);
-            if let Some(formatted) = formatted {
-                return formatted;
-            }
-            drop(slot);
-            format::package_display(
-                &self.home,
-                &self.resources,
-                Arc::clone(&self.package),
-                source,
-            )
-            .await
-        })
-    }
     fn run(&self, call: Invocation) -> LocalFuture<'_, ToolResult> {
-        Box::pin(async move {
-            self.evaluate(call, None)
-                .await
-                .unwrap_or_else(|error| failed(error.to_string()))
-        })
+        self.evaluate(call, None)
     }
 
     fn run_cancellable<'a>(
@@ -1124,7 +976,7 @@ impl Tools for LazyWorker {
             let interrupt = EvalInterrupt::default();
             let mut run = self.evaluate(call, Some(&interrupt));
             if let Some(result) = cancel.race(&mut run).await {
-                return Some(result.unwrap_or_else(|error| failed(error.to_string())));
+                return Some(result);
             }
             // Keep the invocation and activation alive for the peer's unwind fence.
             // Keep a finished block's result even when its checkpoint is cancelled.
@@ -1133,7 +985,7 @@ impl Tools for LazyWorker {
             }
             let settled = interrupt.settled.get();
             let result = run.await;
-            settled.then(|| result.unwrap_or_else(|error| failed(error.to_string())))
+            settled.then_some(result)
         })
     }
 }
@@ -1178,49 +1030,7 @@ impl EvalInterrupt {
     }
 }
 
-/// Ask the running or the kept session worker for the display form of a
-/// source. Return `None` if neither is live; the caller then starts a worker.
-async fn display_with(
-    running: Option<&retained::Worker>,
-    kept: Option<&retained::Worker>,
-    source: &str,
-) -> Option<Option<String>> {
-    let worker = running
-        .into_iter()
-        .chain(kept)
-        .find(|worker| !worker.is_stopped())?;
-    if !worker
-        .package_capabilities()
-        .is_some_and(|cap| cap.supports(runtime::FORMAT_SOURCE))
-    {
-        return Some(None);
-    }
-    let reply = worker
-        .worker()
-        .request(Operation::FormatSource {
-            source: source.to_owned(),
-        })
-        .await;
-    Some(
-        reply
-            .ok()
-            .and_then(|reply| format_display_code(source, reply)),
-    )
-}
-
 impl LazyWorker {
-    /// Start the worker on the new pin of a runtime migration.
-    async fn migrate(&mut self, id: &str, pin: &migration::Pin) -> Result<(), ApiError> {
-        self.facts.session.runtime_artifact_digest = Some(pin.new.clone());
-        let files = self.files().await.map_err(|_| migration::failed(id))?;
-        let worker = self.start(&files, Some(pin)).await.map_err(|error| {
-            glog!(session = self.facts.session.id; "Cannot migrate the session runtime: {error}");
-            migration::failed(id)
-        })?;
-        *self.worker.get_mut() = Some((worker, files));
-        Ok(())
-    }
-
     /// Start the session worker while the model writes its first reply, so the
     /// first tool call does not wait for the start. The tool call takes the same
     /// slot: it waits for a start in progress, and it starts the worker again
@@ -1237,7 +1047,7 @@ impl LazyWorker {
                 return;
             };
             lazy.live.replace(None);
-            if let Ok(worker) = lazy.start(&files, None).await {
+            if let Ok(worker) = lazy.start(&files).await {
                 *slot = Some((worker, files));
             }
         }));
@@ -1247,16 +1057,16 @@ impl LazyWorker {
         &'a self,
         call: Invocation,
         interrupt: Option<&'a EvalInterrupt>,
-    ) -> LocalFuture<'a, Result<ToolResult, checkpoint::Unimported>> {
+    ) -> LocalFuture<'a, ToolResult> {
         Box::pin(async move {
             if let Some(error) = self.preflight(&call) {
-                return Ok(failed(error));
+                return failed(error);
             }
             let mut slot = self.worker.lock().await;
             let Ok(files) = self.files().await else {
                 self.prior.replace(None);
                 *slot = None;
-                return Ok(failed("Cannot load the session file grants.".into()));
+                return failed("Cannot load the session file grants.".into());
             };
             if slot
                 .as_ref()
@@ -1264,14 +1074,11 @@ impl LazyWorker {
             {
                 *slot = None;
                 self.live.replace(None);
-                match self.start(&files, None).await {
+                match self.start(&files).await {
                     Ok(worker) => *slot = Some((worker, files)),
                     Err(error) => {
                         glog!(session = self.facts.session.id; "Cannot start the confined worker: {error}");
-                        if let Some(refusal) = checkpoint::Unimported::from_io(&error) {
-                            return Err(refusal);
-                        }
-                        return Ok(worker_start_failure(&error));
+                        return worker_start_failure(&error);
                     }
                 }
             }
@@ -1281,31 +1088,11 @@ impl LazyWorker {
             )]
             let (worker, _) = slot.as_mut().expect("Session worker");
             worker.saved = false;
-            if let Some(cap) = worker.package_capabilities()
-                && cap.supports(runtime::SESSION_SERVICES)
-                && let Some(gw) = self.gateway.upgrade()
-            {
-                let owners = crate::turns::mcp_owners(&self.facts);
-                let catalogs = super::mcp::catalogs(&gw.services().mcp, &owners).await;
-                if let Err(fault) = worker
-                    .worker()
-                    .request(Operation::BindData {
-                        slots: Object::from_iter([("session_mcp_catalogs".into(), catalogs)]),
-                    })
-                    .await
-                {
-                    *slot = None;
-                    self.live.replace(None);
-                    return Ok(failed(fault.message));
-                }
-            }
-            if worker.has_context()
-                && let Err(error) = self.refresh_session_context(worker, &call).await
-            {
+            if let Err(error) = self.refresh_session_context(worker, &call).await {
                 glog!(session = self.facts.session.id; "Cannot bind the session context: {error}");
                 *slot = None;
                 self.live.replace(None);
-                return Ok(failed("Cannot bind the session context.".into()));
+                return failed("Cannot bind the session context.".into());
             }
             let op = call.call.name.clone();
             let mut hook = self
@@ -1315,7 +1102,7 @@ impl LazyWorker {
             if let Some(payload) = &hook
                 && let Some(reason) = self.extensions.before_op(&op, payload).await
             {
-                return Ok(failed(reason));
+                return failed(reason);
             }
             let owner = self.attachment_owner.begin(&call);
             self.fold_count.set(0);
@@ -1326,7 +1113,7 @@ impl LazyWorker {
                 glog!(session = self.facts.session.id; "Cannot begin a session checkpoint: {error}");
                 *slot = None;
                 self.live.replace(None);
-                return Ok(failed("Cannot start a block in this session peer.".into()));
+                return failed("Cannot start a block in this session peer.".into());
             }
             if let Some(interrupt) = interrupt {
                 interrupt.bind(worker);
@@ -1359,30 +1146,9 @@ impl LazyWorker {
                 if let Some(payload) = &hook {
                     self.extensions.after_op(&op, payload).await;
                 }
-                return Ok(result);
-            }
-            if !result.fatal
-                && let (Some(format), Some(cap)) =
-                    (self.state_format(), worker.package_capabilities())
-                && checkpoint::save(
-                    &self.store,
-                    &self.home,
-                    &self.facts.session.id,
-                    self.turn_id.clone(),
-                    &format,
-                    cap,
-                    worker.worker(),
-                )
-                .await
-                .is_err()
-            {
-                // A failed capture can leave an incomplete transfer. Restart from the old state.
-                *slot = None;
-                self.live.replace(None);
-                return Ok(failed("Cannot save the session runtime state.".into()));
+                return result;
             }
             if !result.fatal {
-                self.refresh_prompt(worker).await;
                 worker.saved = true;
             } else {
                 self.live.replace(None);
@@ -1390,7 +1156,7 @@ impl LazyWorker {
             if let Some(payload) = &hook {
                 self.extensions.after_op(&op, payload).await;
             }
-            Ok(result)
+            result
         })
     }
 }
@@ -1426,47 +1192,6 @@ fn hook_payload(call: &Invocation) -> Object {
     ])
 }
 
-#[inline(never)]
-fn text_fields(value: Value, keys: &[&str], out: &mut [String]) -> Option<()> {
-    debug_assert_eq!(keys.len(), out.len());
-    match value {
-        Value::Object(mut object) if object.len() == keys.len() => {
-            for (key, slot) in keys.iter().zip(out) {
-                let Value::String(value) = object.remove(*key)? else {
-                    return None;
-                };
-                *slot = value;
-            }
-        }
-        Value::Array(values) if values.len() == keys.len() => {
-            for (value, slot) in values.into_iter().zip(out) {
-                let Value::String(value) = value else {
-                    return None;
-                };
-                *slot = value;
-            }
-        }
-        _ => return None,
-    }
-    Some(())
-}
-
-fn prompt_capabilities(value: Value) -> Option<String> {
-    let mut fields = [String::new(), String::new()];
-    text_fields(value, &["core", "capabilities"], &mut fields)?;
-    let [core, capabilities] = fields;
-    let within_limit = [core.as_str(), capabilities.as_str()]
-        .into_iter()
-        .all(|text| text.chars().take(32_769).count() <= 32_768);
-    within_limit.then_some(capabilities)
-}
-
-fn format_display_code(source: &str, value: Value) -> Option<String> {
-    let mut replacement = String::new();
-    text_fields(value, &["source"], std::slice::from_mut(&mut replacement))?;
-    (!replacement.trim().is_empty() && replacement != source).then_some(replacement)
-}
-
 /// A new directory for the output logs and hang evidence of one session worker:
 /// `logs/<UTC date>/runtime-<uuid>` under the Vis home.
 pub(crate) fn worker_log_dir(home: &Path) -> Option<PathBuf> {
@@ -1498,20 +1223,6 @@ pub(crate) fn worker_settings(raw: &Value, runtime: &str, limits: &mut Object) {
         .collect();
     if !flags.is_empty() {
         limits.insert("settings".into(), Value::Object(flags));
-    }
-}
-
-/// Keep the temporary directories writable for the sandbox interpreter.
-/// Each path is canonical, so `/tmp` on macOS adds `/private/tmp`.
-fn extend_temp_roots(write: &mut Vec<PathBuf>, tmpdir: Option<std::ffi::OsString>) {
-    let candidates = [Some(env::temp_dir()), tmpdir.map(PathBuf::from)]
-        .into_iter()
-        .flatten()
-        .chain(cfg!(unix).then(|| PathBuf::from("/tmp")));
-    for path in candidates.filter_map(|path| canonicalize(path).ok()) {
-        if !write.contains(&path) {
-            write.push(path);
-        }
     }
 }
 
@@ -1700,23 +1411,6 @@ impl LazyWorker {
         }
     }
 
-    fn state_format(&self) -> Option<StateFormat> {
-        let descriptor = self.package.descriptor();
-        let package::State::Stored {
-            format_id,
-            format_version,
-            ..
-        } = &descriptor.session.as_ref()?.state
-        else {
-            return None;
-        };
-        Some(StateFormat {
-            runtime_id: descriptor.id.clone(),
-            format_id: format_id.clone(),
-            format_version: (*format_version).try_into().ok()?,
-        })
-    }
-
     async fn refresh_session_context(
         &self,
         worker: &retained::Worker,
@@ -1845,22 +1539,6 @@ impl LazyWorker {
         Ok(())
     }
 
-    async fn refresh_prompt(&self, worker: &Session) {
-        if !worker
-            .package_capabilities()
-            .is_some_and(|caps| caps.supports(runtime::PROMPT_SECTIONS))
-        {
-            return;
-        }
-        let facts = self.bound_tools.borrow().clone();
-        let result = worker
-            .worker()
-            .request(Operation::PromptSections { facts })
-            .await;
-        let body = result.ok().and_then(prompt_capabilities);
-        self.live.replace(body);
-    }
-
     async fn files(&self) -> Result<Value, ApiError> {
         let Some(gw) = self.gateway.upgrade() else {
             return Ok(Value::Null);
@@ -1912,42 +1590,7 @@ impl LazyWorker {
         bindings
     }
 
-    fn callbacks(
-        &self,
-        bindings: super::callbacks::Bindings,
-    ) -> Arc<dyn vis_guest::native::HostCalls> {
-        super::callbacks::start(
-            self.gateway.clone(),
-            self.facts.session.id.clone(),
-            self.activation.clone(),
-            bindings,
-        )
-    }
-
-    async fn start(
-        &self,
-        files: &Value,
-        migration: Option<&migration::Pin>,
-    ) -> io::Result<retained::Worker> {
-        let _lock = if let Some(pin) = migration {
-            let id = &self.facts.session.id;
-            let lock = checkpoint::lock(&self.home, id).await?;
-            let observed = self
-                .store
-                .session_get(id.clone())
-                .await
-                .map_err(|_| io::Error::other("Cannot read the session package pin."))?
-                .and_then(|row| row.session.runtime_artifact_digest);
-            if !matches!(observed.as_ref(), Some(value) if value == &pin.old || value == &pin.new) {
-                return Err(io::Error::other(
-                    "The session package pin changed before migration.",
-                ));
-            }
-            Some(lock)
-        } else {
-            None
-        };
-
+    async fn start(&self, files: &Value) -> io::Result<retained::Worker> {
         let mut paths = self.configuration.paths.clone();
         paths.root = self.facts.root.clone();
         let config = Config::read(
@@ -1961,21 +1604,18 @@ impl LazyWorker {
         let raw = config.raw();
         let package = interpreter::bind_scope(self.package.clone(), &self.home).await?;
         let interpreter = package.interpreter_executable().map(Path::to_owned);
-        let mut limits = Object::new();
-        worker_settings(&raw, &self.facts.session.runtime_id, &mut limits);
         let resources = self.resources.clone();
         let home = self.home.clone();
         let root_dir = self.facts.root.as_ref().map(PathBuf::from);
         let sid = self.facts.session.id.clone();
         let files = files.clone();
         let pinned = self.facts.session.runtime_artifact_digest.as_deref();
-        let wire = {
+        {
             let package = self.package.clone();
             let store = self.home.join("runtimes");
             let pin = pinned.map(str::to_owned);
-            let migrate = migration.is_some();
             crate::host::spawn_blocking(move || {
-                session_peer::reviewed_wire(&package, &store, pin.as_deref(), migrate)
+                session_peer::review(&package, &store, pin.as_deref())
             })
             .await
             .map_err(io::Error::other)??
@@ -1983,7 +1623,7 @@ impl LazyWorker {
         let mut bindings = self.bindings().await;
         let declarations = bindings.declarations();
         let shell_on = shell_on(&self.gateway, &sid).await;
-        let pin = pinned.filter(|_| files.is_null() && self.state_format().is_some());
+        let pin = pinned.filter(|_| files.is_null());
         let prior = self.prior.take();
         if let Some(mut entry) = prior
             && let Some(pin) = pin
@@ -2024,14 +1664,10 @@ impl LazyWorker {
                     let root_dir = self.facts.root.as_ref().map(|_| root.as_path());
                     bindings.mcp_roots = super::mcp::session_roots(root_dir, &policy);
                     self.session_context.replace(saved.context.clone());
-                    self.bound_tools.replace(saved.bound_tools.clone());
                     self.live.replace(saved.capabilities.take());
-                    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
                     if let Some(peer) = &entry.worker.peer {
                         peer.peer.bind(self, bindings, shell_on)?;
-                        return Ok(entry.worker);
                     }
-                    saved.relay.replace(Some(self.callbacks(bindings)));
                     return Ok(entry.worker);
                 }
             }
@@ -2063,21 +1699,8 @@ impl LazyWorker {
             scratch.clone(),
             package.boot_paths(),
         ));
-        let namespace = scope.namespace.clone();
         let descriptor = package.descriptor().clone();
-        let (cwd, run, user) = (scope.root.clone(), scratch.clone(), scope.home.clone());
-        let logs = worker_log_dir(&self.home);
-        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-        let peer_factory = (wire == session_peer::Wire::Peer)
-            .then(|| session_peer::live::factory(package.clone(), launcher.clone(), scope.clone()));
-        let worker_factory: RuntimeFactory = Box::new(move |host| {
-            let runtime =
-                PackageRuntime::new(package, cwd, run, launcher, host, namespace).with_home(user);
-            Box::new(match logs {
-                Some(logs) => runtime.with_logs(logs),
-                None => runtime,
-            })
-        });
+        let (factory, started) = session_peer::live::factory(package, launcher, scope.clone());
         let root_dir = scope.root.clone();
         let policy = authority.policy();
         let admitted = |access| {
@@ -2113,13 +1736,10 @@ impl LazyWorker {
                 declarations: declarations.clone(),
                 shell_on,
             },
-            relay: Arc::default(),
             handles: bindings.handles.clone(),
             context: Value::Null,
-            bound_tools: Object::new(),
             capabilities: None,
         });
-        let mut write = policy.read_write;
         #[cfg(unix)]
         let proxy = egress::start(authority.clone(), self.home.clone()).await?;
         #[cfg(unix)]
@@ -2166,31 +1786,6 @@ impl LazyWorker {
         // The `bash` setting off binds no shell verb and lets no process start.
         let shell = shell.filter(|_| shell_on);
         let has_shell = shell.is_some();
-        let mut bindings = Some(bindings);
-        #[expect(
-            clippy::excessive_nesting,
-            reason = "retained worker callbacks must replace the existing relay before publication"
-        )]
-        let callbacks = if wire == session_peer::Wire::Worker {
-            bindings.take().map(|bindings| {
-                let bridge = self.callbacks(bindings);
-                if let Some(saved) = &continuity {
-                    saved.relay.replace(Some(bridge));
-                    saved.relay.clone()
-                } else {
-                    bridge
-                }
-            })
-        } else {
-            None
-        };
-        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-        let (factory, started) = match peer_factory {
-            Some((factory, started)) => (factory, Some(started)),
-            None => (worker_factory, None),
-        };
-        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-        let factory = worker_factory;
         let ports = ToolPorts {
             authority,
             random: Box::new(NativeRandom),
@@ -2204,168 +1799,53 @@ impl LazyWorker {
                 store: self.store.clone(),
                 active: self.attachment_owner.clone(),
             })),
-            other_callbacks: callbacks,
+            other_callbacks: None,
             skills: Some(self.skills.clone()),
         };
-        let mut session = Session::start(
+        let session = Session::start(
             scope,
             ports,
             factory,
-            descriptor.clone(),
+            descriptor,
             self.tool_name.clone(),
             Object::from_iter([("timeout_ms".into(), 300_000.into())]),
             |_, _| {},
         )
         .await
         .map_err(|fault| start_fault("Start worker", fault))?;
-        if can_write && !write.contains(&root_dir) {
-            write.push(root_dir.clone());
-        }
-        extend_temp_roots(&mut write, env::var_os("TMPDIR"));
-        let mut read: Vec<PathBuf> = can_read.then(|| root_dir.clone()).into_iter().collect();
-        if can_read {
-            read.extend(policy.read_only.iter().cloned());
-        }
-        limits.insert("filesystem".into(), json!({"read":read, "write":write}));
-        let cap = if wire == session_peer::Wire::Worker {
-            Some(
-                session
-                    .worker()
-                    .hello(runtime::Hello {
-                        role: Role::Session,
-                        protocol_version: runtime::PROTOCOL_VERSION,
-                        limits,
-                    })
-                    .await
-                    .map_err(|fault| start_fault("Worker hello", fault))?,
-            )
+        let filesystem_roots = if can_read {
+            let mut rows = vec![
+                json!({"name":"project_root_path","path":root_dir,"mode":if can_write { "read-write" } else { "read-only" }}),
+            ];
+            rows.extend(named_roots.0);
+            rows
         } else {
-            None
+            vec![]
         };
-        if cap
-            .as_ref()
-            .is_none_or(|cap| cap.supports(runtime::SESSION_CONTEXT))
-        {
-            let filesystem_roots = if can_read {
-                let mut rows = vec![
-                    json!({"name":"project_root_path","path":root_dir,"mode":if can_write { "read-write" } else { "read-only" }}),
-                ];
-                rows.extend(named_roots.0);
-                rows
-            } else {
-                vec![]
-            };
-            let sid = &self.facts.session.id;
-            let id = &self.facts.session.runtime_id;
-            self.session_context.replace(
-                json!({"session":{"id":sid,"runtime_id":id,"root":root_dir,
+        let sid = &self.facts.session.id;
+        let id = &self.facts.session.runtime_id;
+        self.session_context
+            .replace(json!({"session":{"id":sid,"runtime_id":id,"root":root_dir,
                     "vc":{"kind":root_dir.to_str().map_or("none", crate::host::vc::vcs_kind)},
                     "access":{"is_jailed":authority_enabled,"builtin_roots":named_roots.1,
                         "filesystem_roots":filesystem_roots}},
-                    "filesystem_roots":filesystem_roots}),
-            );
+                    "filesystem_roots":filesystem_roots}));
+        let peer = started
+            .take()
+            .ok_or_else(|| io::Error::other("Session peer did not start."))?;
+        peer.bind(self, bindings, has_shell)?;
+        let context = self.session_context.borrow().clone();
+        peer.configure(context).await?;
+        let live = session_peer::live::Live::start(peer, self).await?;
+        if let Some(saved) = &mut continuity {
+            saved.context.clone_from(&self.session_context.borrow());
         }
-        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-        if let Some(started) = started {
-            let peer = started
-                .take()
-                .ok_or_else(|| io::Error::other("Session peer did not start."))?;
-            let bindings = bindings
-                .take()
-                .ok_or_else(|| io::Error::other("Missing session peer bindings."))?;
-            peer.bind(self, bindings, has_shell)?;
-            let context = self.session_context.borrow().clone();
-            peer.configure(context).await?;
-            let live = session_peer::live::Live::start(peer, self).await?;
-            self.save_context(&mut continuity);
-            return Ok(retained::Worker {
-                session,
-                continuity,
-                saved: false,
-                peer: Some(live),
-            });
-        }
-        let cap = cap.ok_or_else(|| io::Error::other("Missing worker capabilities."))?;
-        let add = if cap.supports(runtime::SESSION_SERVICES) {
-            bindings::with_session_services(declarations, has_shell)
-        } else {
-            declarations
-        };
-        if cap.supports(runtime::PROMPT_SECTIONS) {
-            let mut ids: Vec<_> = add.iter().map(|binding| binding.tool.as_str()).collect();
-            ids.sort_unstable();
-            ids.dedup();
-            self.bound_tools.replace(if ids.len() <= 1024 {
-                Object::from_iter([("bound_tools".into(), json!(ids))])
-            } else {
-                Object::new()
-            });
-        }
-        if !add.is_empty() {
-            session
-                .worker()
-                .request(Operation::BindTools {
-                    add,
-                    remove: vec![],
-                })
-                .await
-                .map_err(|fault| start_fault("Bind worker tools", fault))?;
-        }
-        if let Some(format) = self.state_format() {
-            checkpoint::restore(
-                &self.home,
-                &self.facts.session.id,
-                &format,
-                &cap,
-                session.worker(),
-            )
-            .await?;
-        }
-        session.use_package(cap);
-        if let Some(pin) = migration
-            && !self
-                .store
-                .compare_runtime_pin(
-                    self.facts.session.id.clone(),
-                    pin.old.clone(),
-                    pin.new.clone(),
-                )
-                .await
-                .map_err(|_| io::Error::other("Cannot save the migrated package pin."))?
-        {
-            return Err(io::Error::other(
-                "The session package pin changed during migration.",
-            ));
-        }
-        self.save_context(&mut continuity);
         Ok(retained::Worker {
             session,
             continuity,
             saved: false,
-            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-            peer: None,
+            peer: Some(live),
         })
-    }
-
-    fn save_context(&self, continuity: &mut Option<retained::Continuity>) {
-        if let Some(saved) = continuity {
-            saved.context.clone_from(&self.session_context.borrow());
-            saved.bound_tools.clone_from(&self.bound_tools.borrow());
-        }
-    }
-}
-
-/// Check the pinned package before a worker starts. A migration pins the new bytes.
-/// Otherwise the verified cache gives the digest while the file stamps are the same.
-/// A changed size, time or inode reads the whole package again.
-fn admit_pin(package: &Package, store: &Path, pin: &str, migrate: bool) -> io::Result<()> {
-    let (_, expected) = pin
-        .rsplit_once('/')
-        .ok_or_else(|| io::Error::other("Invalid package pin."))?;
-    if migrate {
-        package.pin(store, expected)
-    } else {
-        package.verify_admission(store, expected)
     }
 }
 
@@ -2856,79 +2336,6 @@ mod file_gate_tests {
         }
     }
 
-    #[test]
-    fn prompt_sections_require_bounded_text_fields() {
-        let text = "ą".repeat(32_768);
-        assert_eq!(
-            prompt_capabilities(json!({"core":"Fixed rules", "capabilities":text})),
-            Some(text.clone())
-        );
-        for value in [
-            json!({"core":text.clone() + "!", "capabilities":"Tools"}),
-            json!({"core":"Fixed rules", "capabilities":text + "!"}),
-            json!({"capabilities":"Missing rules"}),
-            json!({"core":"Fixed rules", "capabilities":[]} ),
-        ] {
-            assert_eq!(prompt_capabilities(value), None);
-        }
-    }
-
-    #[test]
-    fn formatted_display_requires_changed_source() {
-        let source = "x=1";
-        assert_eq!(
-            format_display_code(source, json!({"source":"x = 1"})).as_deref(),
-            Some("x = 1")
-        );
-        for value in [
-            json!({"source":source}),
-            json!({"source":"  "}),
-            json!({"source":0}),
-            Value::Null,
-        ] {
-            assert_eq!(format_display_code(source, value), None);
-        }
-    }
-
-    #[test]
-    fn cold_text_replies_accept_the_same_values_as_serde() {
-        for value in [
-            json!({"core":"Rules", "capabilities":"Tools"}),
-            json!({"capabilities":"Tools", "core":"Rules"}),
-            json!(["Rules", "Tools"]),
-            json!(["Rules"]),
-            json!(["Rules", "Tools", "Extra"]),
-            json!({"core":"Rules", "other":"Tools"}),
-            json!({"core":"Rules", "capabilities":"Tools", "extra":"text"}),
-            json!({"core":123, "capabilities":"Tools"}),
-            json!("Rules"),
-            Value::Null,
-        ] {
-            let derived = serde_json::from_value::<runtime::PromptSections>(value.clone())
-                .ok()
-                .map(|reply| reply.capabilities);
-            assert_eq!(prompt_capabilities(value), derived);
-        }
-        for value in [
-            json!({"source":"updated"}),
-            json!(["updated"]),
-            json!({"source":"original"}),
-            json!({"source":" "}),
-            json!({"source":null}),
-            json!({"source":"updated", "extra":"text"}),
-            json!({"other":"updated"}),
-            json!([]),
-            json!(["updated", "extra"]),
-            Value::Null,
-        ] {
-            let derived = serde_json::from_value::<runtime::Source>(value.clone())
-                .ok()
-                .map(|reply| reply.source)
-                .filter(|text| !text.trim().is_empty() && text != "original");
-            assert_eq!(format_display_code("original", value), derived);
-        }
-    }
-
     struct Gate;
     impl FileGate for Gate {
         fn check(&self, access: Access, path: &Path) -> Result<(), String> {
@@ -2978,21 +2385,6 @@ mod worker_settings_tests {
         worker_settings(&json!({}), "python", &mut limits);
         assert!(limits.is_empty());
     }
-
-    #[cfg(unix)]
-    #[test]
-    fn sandbox_write_roots_keep_the_temporary_directories() {
-        let tmp = canonicalize("/tmp").unwrap();
-        let own = canonicalize(env::temp_dir()).unwrap();
-        let mut write = vec![tmp.clone()];
-        extend_temp_roots(&mut write, Some("/tmp".into()));
-        assert_eq!(write.iter().filter(|p| **p == tmp).count(), 1);
-        assert!(write.contains(&own));
-        let mut write = Vec::new();
-        extend_temp_roots(&mut write, Some("/vis-missing-tmpdir".into()));
-        assert!(write.contains(&tmp));
-        assert!(write.iter().all(|p| p.is_absolute() && p.exists()));
-    }
 }
 
 #[cfg(test)]
@@ -3000,21 +2392,28 @@ mod repair_tests {
     use super::*;
     use vis_engine::driver::{Invocation, Run};
     use vis_guest::runtime::{
-        Capabilities, Descriptor, Operation, Role, Runtime, RuntimeFuture, RuntimeWorker,
+        Descriptor, Eval, Evaluation, Operation, Role, Runtime, RuntimeFuture, RuntimeWorker,
     };
 
     struct Worker;
     impl RuntimeWorker for Worker {
         fn abort(&self) {}
         fn request(&self, op: Operation) -> RuntimeFuture<'_, Value> {
-            let reply = match op {
-                Operation::CheckSource(_) => {
-                    json!({"problems":[],"source":"print(sum([1,\n 1\n]))"})
-                }
-                Operation::Eval(_) => json!({"stdout":"2\n","settled":true}),
-                other => panic!("Unexpected operation {other:?}"),
-            };
-            Box::pin(async move { Ok(reply) })
+            panic!("Unexpected operation {op:?}");
+        }
+        fn eval_with_repair(&self, eval: Eval) -> RuntimeFuture<'_, (Evaluation, Option<String>)> {
+            Box::pin(async move {
+                let repaired = format!("{}\n]))", eval.source);
+                Ok((
+                    Evaluation {
+                        stdout: "2\n".into(),
+                        value: None,
+                        error: None,
+                        settled: true,
+                    },
+                    Some(repaired),
+                ))
+            })
         }
     }
     struct Start;
@@ -3028,11 +2427,11 @@ mod repair_tests {
     async fn a_repaired_block_tells_the_model_what_the_runtime_added() {
         let root = std::env::temp_dir();
         let descriptor: Descriptor = serde_json::from_value(json!({
-            "descriptor_version":1,"id":"fixture","version":"0.1.0","display_name":"Fixture",
-            "language":"fixture","protocol_version":runtime::PROTOCOL_VERSION,"roles":["session"]
+            "descriptor_version":3,"id":"fixture","version":"0.1.0","display_name":"Fixture",
+            "language":"fixture","protocols":{"session":2},"roles":["session"]
         }))
         .unwrap();
-        let mut session = Session::start(
+        let session = Session::start(
             Scope {
                 session: "session".into(),
                 namespace: Namespace("worker".into()),
@@ -3061,10 +2460,6 @@ mod repair_tests {
         )
         .await
         .unwrap();
-        session.use_package(Capabilities {
-            protocol_version: runtime::PROTOCOL_VERSION,
-            capabilities: vec![runtime::CHECK_SOURCE.into()],
-        });
         let result = session
             .run(Invocation {
                 run: Run {
@@ -3090,92 +2485,6 @@ mod repair_tests {
         );
         assert!(result.is_repaired, "{result:?}");
         assert_eq!(result.error, None);
-    }
-}
-
-#[cfg(test)]
-mod display_tests {
-    use super::*;
-    use vis_guest::runtime::{
-        Capabilities, Descriptor, Operation, Role, Runtime, RuntimeFuture, RuntimeWorker,
-    };
-
-    struct Formatter;
-    impl RuntimeWorker for Formatter {
-        fn abort(&self) {}
-        fn request(&self, op: Operation) -> RuntimeFuture<'_, Value> {
-            let Operation::FormatSource { source } = op else {
-                panic!("Use the formatter operation only.");
-            };
-            assert_eq!(source, "x=1");
-            Box::pin(async { Ok(json!({"source":"x = 1"})) })
-        }
-    }
-    struct Start;
-    impl Runtime for Start {
-        fn start(&self, _: Descriptor, _: Role) -> RuntimeFuture<'_, Box<dyn RuntimeWorker>> {
-            Box::pin(async { Ok(Box::new(Formatter) as Box<dyn RuntimeWorker>) })
-        }
-    }
-
-    async fn kept_worker() -> retained::Worker {
-        let root = std::env::temp_dir();
-        let descriptor: Descriptor = serde_json::from_value(json!({
-            "descriptor_version":1,"id":"fixture","version":"0.1.0","display_name":"Fixture",
-            "language":"fixture","protocol_version":runtime::PROTOCOL_VERSION,"roles":["session"]
-        }))
-        .unwrap();
-        let mut session = Session::start(
-            Scope {
-                session: "session".into(),
-                namespace: Namespace("worker".into()),
-                root: root.clone(),
-                scratch: None,
-                home: root,
-            },
-            ToolPorts {
-                authority: Arc::new(WorkerAuthority::new(Policy::default(), None)),
-                random: Box::new(NativeRandom),
-                clock: Box::new(ToolClock(Instant::now())),
-                shell: None,
-                bridge: None,
-                shell_logs: None,
-                task_number: None,
-                shell_context: None,
-                attachments: None,
-                other_callbacks: None,
-                skills: None,
-            },
-            Box::new(|_| Box::new(Start)),
-            descriptor,
-            "eval".into(),
-            Object::new(),
-            |_, _| {},
-        )
-        .await
-        .unwrap();
-        session.use_package(Capabilities {
-            protocol_version: runtime::PROTOCOL_VERSION,
-            capabilities: vec![runtime::FORMAT_SOURCE.into()],
-        });
-        retained::Worker {
-            session,
-            continuity: None,
-            saved: true,
-            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-            peer: None,
-        }
-    }
-
-    #[tokio::test]
-    async fn display_uses_the_kept_worker_before_a_new_one() {
-        let kept = kept_worker().await;
-        assert_eq!(
-            display_with(None, Some(&kept), "x=1").await,
-            Some(Some("x = 1".into())),
-            "a kept worker must format the display source"
-        );
-        assert_eq!(display_with(None, None, "x=1").await, None);
     }
 }
 
@@ -3294,64 +2603,6 @@ mod named_roots_tests {
             .collect();
         assert_eq!(names, ["library_path", "reference_path", "hidden_path"]);
         fs::remove_dir_all(dir).unwrap();
-    }
-}
-
-#[cfg(all(test, unix))]
-mod admit_pin_tests {
-    use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use vis_guest::native::{PackageDigestInput, Target};
-
-    static HASHES: AtomicUsize = AtomicUsize::new(0);
-
-    fn count(input: PackageDigestInput<'_>) -> io::Result<String> {
-        HASHES.fetch_add(1, Ordering::Relaxed);
-        digest::sha256(input)
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn a_new_worker_reuses_the_verified_digest_until_the_package_changes() {
-        let dir = env::temp_dir().join(format!("vis-admit-pin-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let store = canonicalize(&dir).unwrap().join("runtimes");
-        let root = store.join("example/1.0.0");
-        fs::create_dir_all(root.join("bin")).unwrap();
-        fs::write(root.join("bin/example"), b"original").unwrap();
-        let fixture = vis_testkit::load_fixture("runtime-package");
-        let descriptor = fixture
-            .pointer("/valid/An extension role with terminal grants/value")
-            .unwrap();
-        fs::write(
-            root.join("vis-runtime.json"),
-            serde_json::to_vec(descriptor).unwrap(),
-        )
-        .unwrap();
-        // The file stamps ignore entries that changed in the last second.
-        std::thread::sleep(Duration::from_millis(1100));
-        let package = Package::read_at(&root, Target::LinuxArm64)
-            .unwrap()
-            .with_sha256(count);
-        let digest = package.review_and_pin(&store).unwrap();
-        let pin = format!("1.0.0/{digest}");
-        let before = HASHES.load(Ordering::Relaxed);
-        for _ in 0..3 {
-            admit_pin(&package, &store, &pin, false).unwrap();
-        }
-        assert_eq!(
-            HASHES.load(Ordering::Relaxed),
-            before,
-            "a new worker reads no package bytes while the stamps are the same"
-        );
-        fs::write(root.join("bin/example"), b"changed!").unwrap();
-        assert!(
-            admit_pin(&package, &store, &pin, false).is_err(),
-            "changed bytes fail the pin"
-        );
-        assert!(HASHES.load(Ordering::Relaxed) > before);
-        let _ = fs::remove_dir_all(&dir);
     }
 }
 

@@ -265,8 +265,6 @@ jobs:
       - name: Assert the kernel jail runs and enforces the policy
         run: |
           export VIS_JAIL_TEST_RESOURCES="$RUNNER_TEMP/vis-linux-jail"
-          VIS_TEST_SESSION_PACKAGE="$(find "$VIS_JAIL_TEST_RESOURCES/runtimes" -name vis-runtime.json -exec dirname {} \;)"
-          export VIS_TEST_SESSION_PACKAGE
           cargo test --locked -j2 -p vis-guest --features native --test real_jail -- --nocapture
       - name: Build Vis
         run: |
@@ -337,7 +335,7 @@ jobs:
           path: target/bench.json
           if-no-files-found: ignore
 
-  # A real turn in the pinned session worker under Seatbelt, on the local Mac.
+  # A real session peer under Seatbelt, on the local Mac.
   # A pull request from a fork does not run code on the local Mac.
   macos-jail:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
@@ -357,19 +355,21 @@ jobs:
             echo "HOME=$home"
           } >> "$GITHUB_ENV"
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
-      - name: Run a turn in the pinned worker under Seatbelt
+      - name: Test the pinned session peer under Seatbelt
         run: |
           rm -rf target/test-runtime target/test-packages
           bin/test-env stage
           # The first line is the package stage, the second line the jail resources.
           paths=$(bin/test-env stage --paths)
-          VIS_JAIL_TEST_RESOURCES=$(echo "$paths" | sed -n 2p)
+          VIS_GATEWAY_RESOURCES=$(echo "$paths" | sed -n 2p)
           # Select the default session package by the distribution, not by its name.
           runtime=$(jq -r .runtime contract/engine/resources/META-INF/vis/distribution.json)
           store=$(echo "$paths" | sed -n 1p)/runtimes
           VIS_TEST_SESSION_PACKAGE=$(dirname "$(ls "$store/$runtime"/*/vis-runtime.json)")
-          export VIS_JAIL_TEST_RESOURCES VIS_TEST_SESSION_PACKAGE
-          cargo test --locked -j2 -p vis-tools --features native --test turn -- --nocapture
+          VIS_HOME=$(mktemp -d)
+          export VIS_HOME VIS_GATEWAY_RESOURCES VIS_TEST_SESSION_PACKAGE
+          cargo test --locked -j2 -p vis-gateway host::runtime::session_peer::tests::jailed \
+            -- --ignored --test-threads=1
 
   # The Windows host builds on x64 and Arm. Release installation on Arm uses x64.
   windows-portable:

@@ -14,30 +14,7 @@
       "definition": "discover_result",
       "value": {"declaration": {"contract_version": 2, "name": "example", "description": "An example.", "version": "1.0.0", "category": "tools", "tools": [], "implementations": {"example": "extension.ex"}}}
     },
-    "Read a four MiB source transfer": {"definition": "source_transfer", "value": {"size": 4194304, "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
-    "Capture through a sealed archive": {"definition": "capture_state_request", "value": {"id": 41, "op": "capture_state"}},
-    "Evaluate uploaded source": {"definition": "eval_request", "value": {"id": 44, "op": "eval", "block": "block-large", "limits": {}, "source_ref": {"size": 4194304, "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}},
-    "Check uploaded source": {"definition": "check_source_request", "value": {"id": 45, "op": "check_source", "source_ref": {"size": 4194304, "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}},
-    "Return a transferred replacement": {"definition": "check_source_result", "value": {"problems": [], "source_ref": {"size": 4194304, "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}},
     "Publish the frame byte limit": {"definition": "worker_frame_bytes", "value": 20971520},
-    "Publish exact value bounds": {"definition": "checkpoint_value_bytes", "value": 16777216},
-    "Publish the total byte limit": {"definition": "checkpoint_total_bytes", "value": 134217728},
-    "Publish the manifest byte limit": {"definition": "checkpoint_manifest_bytes", "value": 8388608},
-    "Publish the ZIP directory byte limit": {"definition": "checkpoint_directory_bytes", "value": 1048576},
-    "Read an opaque bundle manifest": {"definition": "checkpoint_bundle", "value": {"source": {"path": "helpers.test", "encoding": "utf-8", "size": 4194304, "digest": "dddddddddddddddddddddddddddddddd"}, "values": {"v": {"size": 16777216, "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}, "inventory": {"v": "bytes"}, "omissions": {}}},
-
-    "Start an opaque upload": {"definition": "state_chunk_request", "value": {"id": 12, "op": "state_chunk", "action": "write", "offset": 0, "data": "AQI="}},
-    "Read converted bytes": {"definition": "state_chunk_request", "value": {"id": 13, "op": "state_chunk", "action": "read", "offset": 0, "size": 2}},
-    "Convert a sealed revision": {
-      "definition": "migrate_state_request",
-      "value": {"id": 14, "op": "migrate_state", "from": {"runtime_id": "example", "format_id": "example/old", "format_version": 1}, "seal": {"size": 2, "digest": "a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222"}}
-    },
-    "Describe a converted revision": {
-      "definition": "migrate_state_result",
-      "value": {"size": 2, "digest": "a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222"}
-    },
-    "Return a chunk": {"definition": "state_chunk_result", "value": {"offset": 0, "data": "AQI="}},
-    "Replay converted bytes": {"definition": "restore_state_request", "value": {"id": 15, "op": "restore_state", "seal": {"size": 2, "digest": "a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222"}}},
     "Inspect a package with a declaration": {
       "definition": "inspect_request",
       "value": {
@@ -84,14 +61,6 @@
       "definition": "hello_request",
       "value": {"id": 1, "op": "hello", "protocol_version": 1, "role": "extension", "limits": {"deadline_ms": 5000}}
     },
-    "Report worker capabilities": {
-      "definition": "hello_result",
-      "value": {"protocol_version": 1, "capabilities": ["check_source", "format_source", "eval_park"]}
-    },
-    "Park an eval": {"definition": "park_eval_request", "value": {"id": 71, "op": "park_eval", "block": "block-8", "budget_ms": 1810000}},
-    "Resume an eval": {"definition": "resume_eval_request", "value": {"id": 72, "op": "resume_eval", "block": "block-8", "park": 71}},
-    "Acknowledge resume": {"definition": "reply", "value": {"id": 72, "value": {"park": 71}}},
-    "Identify the acknowledged park": {"definition": "eval_park_result", "value": {"park": 71}},
     "Cancel a call": {"definition": "cancel_request", "value": {"id": 2, "op": "cancel", "call": "call-5"}},
     "Stop a worker": {"definition": "stop_request", "value": {"id": 3, "op": "stop"}},
     "Request a host service": {
@@ -138,42 +107,6 @@
         "error": {"code": "not_bound", "message": "No tool matches the target.", "data": {"target": "echo"}}
       }
     },
-    "Bind a session tool": {
-      "definition": "bind_tools_request",
-      "value": {
-        "id": 6,
-        "op": "bind_tools",
-        "add": [{"tool": "echo", "contract": {"type": "object"}, "summary": "Return the message."}],
-        "remove": ["greet"]
-      }
-    },
-    "Bind a tool with public metadata": {
-      "definition": "bind_tools_request",
-      "value": {
-        "id": 26,
-        "op": "bind_tools",
-        "add": [{
-          "tool": "session.show",
-          "contract": {"parameters": [{"name": "path", "required": true}]},
-          "summary": "Read a file.",
-          "public_contract": {"version": 1, "tag": "observation", "description": "Read a file."}
-        }],
-        "remove": []
-      }
-    },
-    "Bind a namespaced extension tool": {
-      "definition": "bind_tools_request",
-      "value": {
-        "id": 26,
-        "op": "bind_tools",
-        "add": [{
-          "tool": "py.format_code",
-          "contract": {"parameters": [{"name": "paths", "required": false}], "path": ["py", "format_code"]},
-          "summary": "Format the code."
-        }],
-        "remove": []
-      }
-    },
     "Look up shared help by public name": {
       "definition": "host_call_request",
       "value": {
@@ -190,47 +123,6 @@
     "Report a typed host fault": {
       "definition": "error",
       "value": {"id": 28, "error": {"code": "ValueError", "message": "Give a positive limit."}}
-    },
-    "Bind a session data slot": {"definition": "bind_data_request", "value": {"id": 7, "op": "bind_data", "slots": {"name": "Example"}}},
-    "Evaluate a block": {
-      "definition": "eval_request",
-      "value": {"id": 8, "op": "eval", "block": "block-8", "source": "greet()", "limits": {"deadline_ms": 1000}}
-    },
-    "Report a settled block": {"definition": "eval_result", "value": {"stdout": "Hello\n", "value": 42, "settled": true}},
-    "Send an output event": {
-      "definition": "output_event",
-      "value": {"event": "output", "block": "block-8", "stream": "stdout", "data": "Hello\n"}
-    },
-    "Check block source": {"definition": "check_source_request", "value": {"id": 9, "op": "check_source", "source": "greet("}},
-    "Report a source problem": {"definition": "check_source_result", "value": {"problems": ["Close the call."]}},
-    "Report a source problem with a position": {
-      "definition": "check_source_result",
-      "value": {"problems": [{"code": "syntax_error", "message": "Close the call.", "data": {"line": 1, "column": 6}}]}
-    },
-    "Accept corrected block source": {"definition": "check_source_result", "value": {"problems": [], "source": "greet()"}},
-    "Format block source": {
-      "definition": "format_source_request",
-      "value": {"id": 10, "op": "format_source", "source": "greet( )"}
-    },
-    "Report the formatted source": {"definition": "format_source_result", "value": {"source": "greet()"}},
-    "Capture a checkpoint": {"definition": "capture_request", "value": {"id": 11, "op": "capture"}},
-    "Report a checkpoint": {
-      "definition": "capture_result",
-      "value": {
-        "source": "helper greet",
-        "values": {"count": "NzI="},
-        "inventory": {"count": "value", "greet": "helper", "stream": "value"},
-        "omissions": {"stream": "The stream is open."}
-      }
-    },
-    "Restore a checkpoint without source": {"definition": "restore_request", "value": {"id": 12, "op": "restore", "values": {"count": "NzI="}}},
-    "Request prompt sections": {
-      "definition": "prompt_sections_request",
-      "value": {"id": 13, "op": "prompt_sections", "facts": {"interactive": true}}
-    },
-    "Report prompt sections": {
-      "definition": "prompt_sections_result",
-      "value": {"core": "Use the block tool.", "capabilities": "Use greet to send a message."}
     }
   },
   "invalid": {
@@ -240,34 +132,11 @@
       "value": {"id": 3, "op": "bind", "package_dir": "/snapshot/example", "implementation": "extension.ex", "prepared": {}, "declaration": {}, "source_dir": "/work/extensions"}
     },
     "Discover only a file name": {"definition": "discover_request", "rule": "pattern", "value": {"id": 2, "op": "discover", "package_dir": "/snapshot/example", "entry": "../extension.ex"}},
-    "Reject a park above its time limit": {"definition": "park_eval_request", "rule": "maximum", "value": {"id": 71, "op": "park_eval", "block": "block-8", "budget_ms": 1810001}},
-    "Reject a park with no time budget": {"definition": "park_eval_request", "rule": "minimum", "value": {"id": 71, "op": "park_eval", "block": "block-8", "budget_ms": 0}},
-    "Reject a resume without a park ID": {"definition": "resume_eval_request", "rule": "required", "value": {"id": 72, "op": "resume_eval", "block": "block-8"}},
-    "Reject an acknowledgement without a park ID": {"definition": "eval_park_result", "rule": "required", "value": {}},
     "Refuse a frame above twenty MiB": {"definition": "worker_frame_bytes", "rule": "maximum", "value": 20971521},
-    "Refuse a source transfer above four MiB": {"definition": "source_transfer", "rule": "maximum", "value": {"size": 4194305, "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
-    "Refuse a block with two source forms": {"definition": "eval_request", "rule": "oneOf", "value": {"id": 44, "op": "eval", "block": "block-large", "limits": {}, "source": "hello", "source_ref": {"size": 4, "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}},
-    "Refuse a blob above sixteen MiB": {"definition": "checkpoint_value_bytes", "rule": "maximum", "value": 16777217},
-    "Refuse total state above 128 MiB": {"definition": "checkpoint_total_bytes", "rule": "maximum", "value": 134217729},
-    "Refuse a manifest above eight MiB": {"definition": "checkpoint_manifest_bytes", "rule": "maximum", "value": 8388609},
-    "Refuse a ZIP directory above one MiB": {"definition": "checkpoint_directory_bytes", "rule": "maximum", "value": 1048577},
-
-    "A read must give a size": {"definition": "state_chunk_request", "rule": "required", "value": {"id": 16, "op": "state_chunk", "action": "read", "offset": 0}},
-    "One transfer is at most 256 MiB": {"definition": "migrate_state_result", "rule": "maximum", "value": {"size": 268435457, "digest": "a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222"}},
-    "A public contract must be an object": {
-      "definition": "bind_tools_request",
-      "rule": "type",
-      "value": {"id": 26, "op": "bind_tools", "add": [{"tool": "echo", "contract": {}, "summary": "", "public_contract": []}], "remove": []}
-    },
     "A discovery public name must be text": {
       "definition": "host_call_request",
       "rule": "type",
       "value": {"id": 27, "op": "host_call", "call": "block-8", "service": "session.apropos", "payload": {"facts": {"service_names": {"session.show": 1}}, "pattern": "show"}}
-    },
-    "Rejected source cannot also have a replacement": {
-      "definition": "check_source_result",
-      "rule": "maxItems",
-      "value": {"problems": ["Close the call."], "source": "greet()"}
     },
     "Inspect requires a declaration": {
       "definition": "inspect_request",
@@ -419,22 +288,7 @@
         "context": {}
       }
     },
-    "A bound tool cannot use id in place of tool": {
-      "definition": "bind_tools_request",
-      "rule": "required",
-      "value": {"id": 6, "op": "bind_tools", "add": [{"id": "echo", "contract": {}, "summary": ""}], "remove": []}
-    },
     "A reply cannot hold both an error and a value": {"rule": "oneOf", "value": {"id": 5, "value": 42, "error": {"code": "failed", "message": "Failed."}}},
-    "An event cannot include a request ID": {
-      "definition": "event",
-      "rule": "additionalProperties",
-      "value": {"id": 8, "event": "output", "block": "block-8", "stream": "stdout", "data": "Hello\n"}
-    },
-    "Checkpoint values must contain base64 text": {
-      "definition": "restore_request",
-      "rule": "pattern",
-      "value": {"id": 12, "op": "restore", "values": {"count": "@"}}
-    },
     "The operation is unknown": {"rule": "oneOf", "value": {"id": 5, "op": "unknown"}},
     "The event is unknown": {"rule": "oneOf", "value": {"event": "unknown"}}
   }

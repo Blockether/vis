@@ -99,37 +99,6 @@ fn full_turns(db: &Connection, sql: &str, params: impl rusqlite::Params) -> Resu
     Ok(turns)
 }
 
-/// The newest turn IDs of a session, oldest first, along its branch chain.
-fn recent_turn_ids(db: &Connection, id: &str, limit: i64) -> Result<Vec<String>> {
-    let mut turns = Vec::new();
-    let mut remaining = limit.max(0);
-    let mut state = one(db, sql::LATEST_STATE, [id], |r| r.get::<_, String>(0))?;
-    while let Some(current) = state.filter(|_| remaining > 0) {
-        let chunk = rows(
-            db,
-            "SELECT q.id FROM session_turn_soul q WHERE q.session_state_id=?1
-             AND EXISTS (SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id=q.id)
-             ORDER BY q.position DESC LIMIT ?2",
-            params![&current, remaining],
-            |r| r.get::<_, String>(0),
-        )?;
-        remaining = remaining.saturating_sub(i64::try_from(chunk.len()).unwrap_or(i64::MAX));
-        turns.extend(chunk);
-        if remaining == 0 {
-            break;
-        }
-        state = one(
-            db,
-            "SELECT parent_state_id FROM session_state WHERE id=?1",
-            [&current],
-            |r| r.get(0),
-        )?
-        .flatten();
-    }
-    turns.reverse();
-    Ok(turns)
-}
-
 const ACTIVE_TURN: &str = "SELECT 1
     FROM session_turn_state r INDEXED BY idx_session_turn_state_running
     CROSS JOIN session_turn_soul q ON q.id=r.session_turn_soul_id
@@ -452,11 +421,6 @@ impl TurnStore for SqliteStore {
             }
             Ok(result)
         })
-    }
-
-    /// Read the transcript tail without counting all of its turns.
-    fn session_recent_turn_ids(&self, id: &str, limit: i64) -> vis_store::Result<Vec<String>> {
-        self.read(|db| recent_turn_ids(db, id, limit))
     }
 
     fn session_turn_window(

@@ -16,7 +16,6 @@
 | `windows-sys` | Windows file, process and terminal APIs (`native`) | Shared Windows API bindings. |
 | `vis-engine` | Turn tool and run ports (`native`) | The gateway already links it. |
 | `vis-policy` | File and process policy (`native`) | The gateway already links it. |
-| `vis-providers` (test) | Scripted provider and canonical request for turn tests (`native`) | None in releases. |
 
 ## Native search
 

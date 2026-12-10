@@ -118,10 +118,8 @@ vis-agent rollback
 
 `vis-agent rollback` selects the previous build from disk. Vis keeps that build and its runtimes.
 
-When you update, Vis removes old runtime packages and archives only if the
-selected runtimes can open their saved sessions. If a running gateway needs the runtime store,
-Vis waits until a later gateway start to retry. Vis lists what it kept during the update.
-A build from before this cleanup cannot read pins for packages already removed by a newer build.
+Saved sessions still show their transcripts after an update. Runtime state from
+the old worker protocol cannot be restored. Start a new session to use the current runtime.
 
 ### How you learn that a newer version is running
 
