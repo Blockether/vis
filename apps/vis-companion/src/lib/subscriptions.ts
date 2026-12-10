@@ -1,3 +1,4 @@
+import { Cause, Data, Effect } from 'effect';
 import { activityStreamDecoder } from './activity';
 import type { GatewayStreamReason } from './diagnostics';
 import {
@@ -55,6 +56,8 @@ type Session = {
   goalChanged: boolean;
   nameChanged: boolean;
 };
+class ControlFailure extends Data.TaggedError('ControlFailure')<{ readonly cause: unknown }> {}
+
 type Stream = {
   ready: StreamReady;
   signal: AbortSignal;
@@ -441,7 +444,7 @@ export class SessionSubscriptionHub {
   private suspended = false;
   private lastResyncAt = -Infinity;
   private graceTimer?: ReturnType<typeof setTimeout>;
-  private reconnectTimer?: ReturnType<typeof setTimeout>;
+  private cancelReconnect?: () => void;
   private retryMs = ATTACH_RETRY_MS;
   private readonly needsSnapshot = new Set<string>();
   private accessBlocked = false;
@@ -779,10 +782,12 @@ export class SessionSubscriptionHub {
     for (const sid of sids) this.needsSnapshot.add(sid);
     this.retireStream();
     this.setConnected(false);
-    this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = undefined;
+    const reconnect = new AbortController();
+    this.cancelReconnect = () => reconnect.abort();
+    Effect.runFork(Effect.sleep(this.takeRetryDelay()).pipe(Effect.andThen(Effect.sync(() => {
+      this.cancelReconnect = undefined;
       this.ensureStream('http_error');
-    }, this.takeRetryDelay());
+    }))), { signal: reconnect.signal });
   }
 
   private blockAccess(): void {
@@ -818,8 +823,8 @@ export class SessionSubscriptionHub {
 
   private retireStream(): void {
     this.transportGeneration++;
-    clearTimeout(this.reconnectTimer);
-    this.reconnectTimer = undefined;
+    this.cancelReconnect?.();
+    this.cancelReconnect = undefined;
     this.stopStream?.();
     this.stopStream = undefined;
     this.loseStream();
@@ -852,7 +857,7 @@ export class SessionSubscriptionHub {
   }
 
   private ensureStream(reason: GatewayStreamReason = 'subscribe'): void {
-    if (this.disposed || this.suspended || this.accessBlocked || this.stopStream || this.reconnectTimer || !this.hasConsumers()) return;
+    if (this.disposed || this.suspended || this.accessBlocked || this.stopStream || this.cancelReconnect || !this.hasConsumers()) return;
     const generation = ++this.transportGeneration;
     this.stopStream = this.client.streamAttach(
       (event) => { if (this.transportGeneration === generation && this.stream) this.ingest(event); },
@@ -888,7 +893,11 @@ export class SessionSubscriptionHub {
     queueMicrotask(() => {
       this.pending = false;
       const stream = this.stream;
-      if (stream && !stream.sending) void this.control(stream);
+      if (stream && !stream.sending) {
+        Effect.runFork(this.control(stream).pipe(Effect.catchCause((cause) => Effect.sync(() => {
+          if (!Cause.hasInterruptsOnly(cause)) console.warn('Gateway attach control stopped unexpectedly');
+        }))), { signal: stream.signal });
+      }
     });
   }
 
@@ -930,98 +939,106 @@ export class SessionSubscriptionHub {
     return { attach: solo ? [solo] : [], detach };
   }
 
-  private async control(stream: Stream): Promise<void> {
-    const plan = this.planControl(stream);
-    if (!plan.detach.length && !plan.attach.length) return;
-    const body: AttachControl = { attach: [], detach: [] };
-    const added = new Set<string>();
-    const sent = new Map<string, PendingGeneration>();
-    const controller = new AbortController();
-    const abort = () => controller.abort();
-    stream.signal.addEventListener('abort', abort, { once: true });
-    let sentAt = 0;
-    let deadline: ReturnType<typeof setTimeout> | undefined;
-    let failWait!: (error: Error) => void;
-    const timeout = new Promise<never>((_, reject) => { failWait = reject; });
-    stream.sending = true;
-    try {
-      const result = await Promise.race([timeout, this.client.updateAttach(stream.ready.stream_id, () => {
-        if (this.stream !== stream || controller.signal.aborted) return null;
-        // A read can prove recovery while this request waits for an HTTP slot.
-        const { attach, detach } = this.planControl(stream);
-        if (!attach.length && !detach.length) return null;
-        body.detach = detach;
-        sentAt = Date.now();
-        deadline = setTimeout(() => {
-          failWait(new Error('Attach control timed out'));
-          abort();
-        }, REQUEST_TIMEOUT_MS);
-        for (const [sid, entry] of attach) {
-          const before = entry.state;
-          const proof = entry.recovery.tookAttach(sentAt, before.kind === 'attaching');
-          const explicit = before.kind === 'detached' ? !before.proof : before.kind === 'attaching' && before.explicit;
-          const state: PendingGeneration = { kind: 'attaching', id: ++stream.lastId,
-            resume: resumePoint(entry), prior: activeGeneration(before), explicit,
-            proof: explicit ? undefined : [...(before.kind === 'attached' ? [] : before.proof ?? []), ...proof] };
-          this.clearControlTimers(before);
-          entry.state = state;
-          entry.retryAt = undefined;
-          sent.set(sid, state);
-          body.attach.push({ session_id: sid, attach_id: state.id, ...state.resume });
-          // Count possible watches at admission. Only a clean refusal rolls them back.
-          if (!stream.members.has(sid)) added.add(sid);
-          stream.members.add(sid);
+  private control(stream: Stream): Effect.Effect<void> {
+    return Effect.scoped(Effect.gen({ self: this }, function* () {
+      const plan = this.planControl(stream);
+      if (!plan.detach.length && !plan.attach.length) return;
+      const body: AttachControl = { attach: [], detach: [] };
+      const added = new Set<string>();
+      const sent = new Map<string, PendingGeneration>();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      stream.signal.addEventListener('abort', abort, { once: true });
+      let sentAt = 0;
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+      let failWait!: (error: Error) => void;
+      const timeout = new Promise<never>((_, reject) => { failWait = reject; });
+      stream.sending = true;
+      yield* Effect.addFinalizer(() => Effect.sync(() => {
+        clearTimeout(deadline);
+        stream.signal.removeEventListener('abort', abort);
+        stream.sending = false;
+        if (this.stream === stream) this.scheduleControl();
+      }));
+      const request = Effect.tryPromise({
+        try: () => Promise.race([timeout, this.client.updateAttach(stream.ready.stream_id, () => {
+          if (this.stream !== stream || controller.signal.aborted) return null;
+          // A read can prove recovery while this request waits for an HTTP slot.
+          const { attach, detach } = this.planControl(stream);
+          if (!attach.length && !detach.length) return null;
+          body.detach = detach;
+          sentAt = Date.now();
+          deadline = setTimeout(() => {
+            failWait(new Error('Attach control timed out'));
+            abort();
+          }, REQUEST_TIMEOUT_MS);
+          for (const [sid, entry] of attach) {
+            const before = entry.state;
+            const proof = entry.recovery.tookAttach(sentAt, before.kind === 'attaching');
+            const explicit = before.kind === 'detached' ? !before.proof : before.kind === 'attaching' && before.explicit;
+            const state: PendingGeneration = { kind: 'attaching', id: ++stream.lastId,
+              resume: resumePoint(entry), prior: activeGeneration(before), explicit,
+              proof: explicit ? undefined : [...(before.kind === 'attached' ? [] : before.proof ?? []), ...proof] };
+            this.clearControlTimers(before);
+            entry.state = state;
+            entry.retryAt = undefined;
+            sent.set(sid, state);
+            body.attach.push({ session_id: sid, attach_id: state.id, ...state.resume });
+            // Count possible watches at admission. Only a clean refusal rolls them back.
+            if (!stream.members.has(sid)) added.add(sid);
+            stream.members.add(sid);
+          }
+          return body;
+        }, controller.signal)]),
+        catch: (cause) => new ControlFailure({ cause }),
+      });
+      yield* request.pipe(Effect.match({ onSuccess: (result) => {
+        if (this.stream !== stream) return;
+        for (const sid of body.detach) stream.members.delete(sid);
+        if (body.detach.length) stream.detachMs = undefined;
+        for (const sid of result?.missing ?? []) {
+          if (sent.has(sid)) this.deleteSession(sid, { type: 'session.deleted', session_id: sid });
         }
-        return body;
-      }, controller.signal)]);
-      if (this.stream !== stream) return;
-      for (const sid of body.detach) stream.members.delete(sid);
-      if (body.detach.length) stream.detachMs = undefined;
-      for (const sid of result?.missing ?? []) {
-        if (sent.has(sid)) this.deleteSession(sid, { type: 'session.deleted', session_id: sid });
-      }
-      for (const [sid, state] of sent) {
-        const entry = this.sessions.get(sid);
-        if (!entry || entry.state !== state) continue;
-        entry.unproven = true;
-        state.deadline = setTimeout(() => this.unknown(sid, entry, state, true),
-          Math.max(0, sentAt + (entry.snapshotWaitMs ?? REQUEST_TIMEOUT_MS) - Date.now()));
-        this.noteSessionConnection(sid);
-      }
-    } catch (error) {
-      if (this.stream !== stream || stream.signal.aborted) return;
-      const status = error instanceof GatewayError ? error.status : 0;
-      if (isAttachAccessError(status)) { this.blockAccess(); return; }
-      if (status === 404) {
-        this.reconnectControl([...sent].filter(([sid, state]) => this.sessions.get(sid)?.state === state).map(([sid]) => sid));
-        return;
-      }
-      const refused = status === 400 || status === 409 || status === 413;
-      const timedOut = status === 0 && Date.now() >= sentAt + REQUEST_TIMEOUT_MS;
-      if (refused) for (const sid of added) stream.members.delete(sid);
-      for (const [sid, state] of sent) {
-        const entry = this.sessions.get(sid);
-        if (!entry || entry.state !== state) continue;
-        if (!refused) { this.unknown(sid, entry, state, false, timedOut ? sentAt : undefined); continue; }
-        this.clearControlTimers(state);
-        entry.state = { kind: 'detached', resume: state.resume, prior: state.prior, proof: state.proof };
-        entry.snapshotMisses = 0;
-        this.backoff(entry);
-      }
-      if (body.detach.length) {
-        const delay = stream.detachMs ?? ATTACH_RETRY_MS;
-        stream.detachMs = nextAttachRetryDelay(delay);
-        stream.detachTimer = setTimeout(() => {
-          stream.detachTimer = undefined;
-          this.scheduleControl();
-        }, delay);
-      }
-    } finally {
-      clearTimeout(deadline);
-      stream.signal.removeEventListener('abort', abort);
-      stream.sending = false;
-      if (this.stream === stream) this.scheduleControl();
-    }
+        for (const [sid, state] of sent) {
+          const entry = this.sessions.get(sid);
+          if (!entry || entry.state !== state) continue;
+          entry.unproven = true;
+          state.deadline = setTimeout(() => this.unknown(sid, entry, state, true),
+            Math.max(0, sentAt + (entry.snapshotWaitMs ?? REQUEST_TIMEOUT_MS) - Date.now()));
+          this.noteSessionConnection(sid);
+        }
+      }, onFailure: ({ cause: error }) => {
+        if (this.stream !== stream || stream.signal.aborted) return;
+        // Request diagnostics record HTTP errors; this also covers the hub's own deadline.
+        console.debug('Gateway attach control failed');
+        const status = error instanceof GatewayError ? error.status : 0;
+        if (isAttachAccessError(status)) { this.blockAccess(); return; }
+        if (status === 404) {
+          this.reconnectControl([...sent].filter(([sid, state]) => this.sessions.get(sid)?.state === state).map(([sid]) => sid));
+          return;
+        }
+        const refused = status === 400 || status === 409 || status === 413;
+        const timedOut = status === 0 && Date.now() >= sentAt + REQUEST_TIMEOUT_MS;
+        if (refused) for (const sid of added) stream.members.delete(sid);
+        for (const [sid, state] of sent) {
+          const entry = this.sessions.get(sid);
+          if (!entry || entry.state !== state) continue;
+          if (!refused) { this.unknown(sid, entry, state, false, timedOut ? sentAt : undefined); continue; }
+          this.clearControlTimers(state);
+          entry.state = { kind: 'detached', resume: state.resume, prior: state.prior, proof: state.proof };
+          entry.snapshotMisses = 0;
+          this.backoff(entry);
+        }
+        if (body.detach.length) {
+          const delay = stream.detachMs ?? ATTACH_RETRY_MS;
+          stream.detachMs = nextAttachRetryDelay(delay);
+          stream.detachTimer = setTimeout(() => {
+            stream.detachTimer = undefined;
+            this.scheduleControl();
+          }, delay);
+        }
+      } }));
+    }));
   }
 
   private notify(entry: Session, event: SseEvent): void {

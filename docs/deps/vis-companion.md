@@ -1,7 +1,7 @@
 # vis-companion dependencies
 
-The rows are the npm packages that the shadcn/ui component registry
-(`apps/vis-companion/src/components/ui/`) adds. Sizes are minified and gzipped.
+Sizes are minified and gzipped. UI dependencies are used by the shadcn/ui registry
+(`apps/vis-companion/src/components/ui/`).
 
 | Name | Reason | Size cost |
 | --- | --- | --- |
@@ -11,3 +11,4 @@ The rows are the npm packages that the shadcn/ui component registry
 | `@radix-ui/react-slot` | `asChild`: a component gives its props and classes to its child element. | About 1 KB. |
 | `@radix-ui/react-switch` | `Switch`: the switch role, keyboard and form value. | About 2 KB, with Radix parts that the other Radix packages share. |
 | `@radix-ui/react-checkbox` | `Checkbox`: the checkbox role, the mixed state, keyboard and form value. | About 2 KB, with shared Radix parts. |
+| `effect` | Scopes gateway requests and attach streams, and schedules reconnects. | +16.9 kB gzip (+47.5 kB raw) across the web JavaScript build. |

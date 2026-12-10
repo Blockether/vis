@@ -176,6 +176,65 @@ describe('attach stream diagnostics', () => {
     expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ reason: 'eof', attempt: 2 }));
   });
 
+  it('resets the default backoff after a valid ready frame', async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"type":"stream.ready","stream_id":"s","epoch":"e","max_sessions":32}\n\n'));
+        controller.close();
+      },
+    });
+    const fetch = vi.fn<() => Promise<Response>>()
+      .mockRejectedValueOnce(new TypeError('offline'))
+      .mockRejectedValueOnce(new TypeError('offline'))
+      .mockResolvedValueOnce({ ok: true, status: 200, body: stream } as unknown as Response)
+      .mockImplementation(() => new Promise<never>(() => {}));
+    vi.stubGlobal('fetch', fetch);
+    subscribe();
+    await vi.advanceTimersByTimeAsync(1_200);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(399);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+
+  it('cancels a scheduled retry and closes once on external abort', async () => {
+    const fetch = vi.fn().mockRejectedValue(new TypeError('offline'));
+    vi.stubGlobal('fetch', fetch);
+    const owner = new AbortController();
+    const onClosed = vi.fn();
+    const onError = vi.fn();
+    const client = new GatewayClient({ url: 'https://gateway.example.com' });
+    stop = client.streamAttach(vi.fn(), { signal: owner.signal, onClosed, onError });
+    await vi.advanceTimersByTimeAsync(399);
+    expect(onError).toHaveBeenCalledOnce();
+    owner.abort();
+    stop();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(onClosed).toHaveBeenCalledOnce();
+  });
+
+  it('releases the old reader without waiting for a stuck cancel', async () => {
+    const cancel = vi.fn(() => new Promise<never>(() => {}));
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"type":"stream.ready","stream_id":"s","epoch":"e","max_sessions":32}\n\n'));
+      },
+      cancel,
+    });
+    const fetch = vi.fn<() => Promise<Response>>()
+      .mockResolvedValueOnce({ ok: true, status: 200, body } as unknown as Response)
+      .mockImplementation(() => new Promise<never>(() => {}));
+    vi.stubGlobal('fetch', fetch);
+    const onEvent = subscribe();
+    await vi.advanceTimersByTimeAsync(45_400);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(onEvent).not.toHaveBeenCalled();
+  });
+
   it.each(['http_error', 'network_error'] as const)('names retries after %s', async (reason) => {
     vi.stubGlobal(
       'fetch',

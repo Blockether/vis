@@ -5,6 +5,7 @@
 // we send it on every request. A 401 surfaces as GatewayError so the UI can
 // prompt a re-pair.
 
+import { Cause, Data, Effect, Exit, Schedule, Stream } from 'effect';
 import { getSpeechPrefs } from './storage';
 import { privateLinkRoute, type PrivateLinkRoute, type ProxyAnswer } from './private-links';
 import {
@@ -768,40 +769,17 @@ export const TURN_STREAM_EVENT_TYPES: ReadonlySet<string> = new Set(
 );
 
 /**
- * Read an SSE body and hand every `data:` payload to `onData`, together with
- * its frame's `event:` name (null when the frame named none).
- *
- * Both live streams in this client parse frames by hand, because a native
- * `EventSource` cannot carry the bearer header in a Capacitor webview, so the
- * framing is written once, here. The event NAME is part of that framing: a
- * caller that dropped it would have to guess a frame's meaning from the shape of
- * its JSON, and would accept anything that merely looked like its own payload.
- * `onChunk` fires on every read, heartbeat comments included, which is exactly
- * what a stall watchdog has to count.
+ * Split SSE bytes into `data:` payloads with their frame's `event:` names.
+ * Attach and voice share this parser because native EventSource cannot send the
+ * bearer header in a Capacitor webview. Keep the event name so a reader can
+ * distinguish job progress from session frames without guessing from the JSON.
  */
-async function readSseFrames(
-  body: ReadableStream<Uint8Array>,
-  onData: (json: string, event: string | null) => void | Promise<void>,
-  onChunk?: () => void,
-  signal?: AbortSignal,
-  onHeartbeat?: () => void,
-): Promise<void> {
-  const reader = body.getReader();
+function sseParser(onHeartbeat?: () => void) {
   const decoder = new TextDecoder();
   let buffer = '';
   // A CR at the end of a read can start a CRLF that the next read ends.
   let carriedCr = '';
-  for (;;) {
-    const { value, done } = await reader.read();
-    // A reader retired during a network handoff can wake after its replacement.
-    // Its bytes belong to the old attempt and must not reach the current readers.
-    if (signal?.aborted) break;
-    if (done) break;
-    if (value?.byteLength) {
-      // After a silent WebView freeze, a read can run before any timer.
-      checkForegroundClock();
-      onChunk?.();
-    }
+  return function* (value: Uint8Array | undefined) {
     let text = carriedCr + decoder.decode(value, { stream: true });
     carriedCr = text.endsWith('\r') ? '\r' : '';
     if (carriedCr) text = text.slice(0, -1);
@@ -817,13 +795,49 @@ async function readSseFrames(
       for (const line of lines) {
         if (!line.startsWith('data:')) continue;
         const json = line.slice(5).trim();
-        if (json) {
-          const pending = onData(json, event);
-          if (pending) await pending;
-        }
+        if (json) yield { json, event };
       }
     }
+  };
+}
+
+async function readSseFrames(
+  body: ReadableStream<Uint8Array>,
+  onData: (json: string, event: string | null) => void | Promise<void>,
+  onChunk?: () => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const reader = body.getReader();
+  const parse = sseParser();
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done || signal?.aborted) return;
+    if (value?.byteLength) {
+      checkForegroundClock();
+      onChunk?.();
+    }
+    for (const { json, event } of parse(value)) {
+      const pending = onData(json, event);
+      if (pending) await pending;
+    }
   }
+}
+
+class StreamFailure extends Data.TaggedError('StreamFailure')<{ readonly cause: unknown }> {}
+class RetryStream extends Data.TaggedError('RetryStream')<{ readonly delay: number }> {}
+
+const streamFailure = (cause: unknown) => new StreamFailure({ cause });
+const streamIo = <A>(work: () => PromiseLike<A>) => Effect.tryPromise({ try: work, catch: streamFailure });
+const attachRetry = Schedule.forever.pipe(
+  Schedule.setInputType<RetryStream>(),
+  Schedule.addDelay(({ input }) => Effect.succeed(Math.max(0, input.delay))),
+);
+
+function releaseSseReader(reader: ReadableStreamDefaultReader<Uint8Array>): void {
+  // WebKit can leave both read() and cancel() pending after a network handoff.
+  // Start cancellation but do not make a new attempt wait for it.
+  void reader.cancel?.().catch(() => console.warn('Gateway attach reader cancellation failed'));
+  reader.releaseLock?.();
 }
 
 /** Track stream timing without keeping event data or heartbeat text. */
@@ -2142,104 +2156,79 @@ export class GatewayClient {
     let exchangeStatus = 0;
     let exchangeFailure: { cause: unknown } | undefined;
     const headers = this.headers(extraHeaders);
-    // A Blob is a RECORDING (or any raw upload) and travels as itself: it carries its
-    // own media type and JSON-encoding it would destroy it.
+    // Raw uploads travel as Blobs, not JSON.
     const isRaw = body instanceof Blob;
     if (body !== undefined && !isRaw) headers.set('Content-Type', 'application/json');
-    // Bound the whole exchange, not just the connect: a resumed request usually
-    // parks on the BODY read, with its headers already delivered.
-    const deadline = new AbortController();
     const timeoutMs = requestDeadlineMs(isRaw ? (body as Blob).size : transferBytes);
-    const timer = window.setTimeout(() => deadline.abort(), timeoutMs);
-    // A caller that aborted (screen unmounted, session switched) is not a stall,
-    // and must keep reporting itself as one.
-    const stalled = () => deadline.signal.aborted && !signal?.aborted;
     const seconds = Math.round(timeoutMs / 1000);
-    const attempt = linkSignals(signal ? [signal, deadline.signal] : [deadline.signal]);
-    const attemptSignal = attempt.signal;
-    try {
-      let res: Response;
-      try {
-        res = await raceAbort(
-          fetch(this.base + path, {
-            method,
-            headers,
-            body: body === undefined ? undefined : isRaw ? (body as Blob) : JSON.stringify(body),
-            signal: attemptSignal,
-            ...(oauth ? { redirect: 'error' as const, cache: 'no-store' as const } : {}),
-          }),
-          attemptSignal,
-        );
+
+    const exchange = Effect.scoped(Effect.gen({ self: this }, function* () {
+      // Bound the whole exchange, starting only after admission to an HTTP slot.
+      const deadline = new AbortController();
+      const timer = window.setTimeout(() => deadline.abort(), timeoutMs);
+      const attempt = linkSignals(signal ? [signal, deadline.signal] : [deadline.signal]);
+      const stalled = () => deadline.signal.aborted && !signal?.aborted;
+      yield* Effect.addFinalizer(() => Effect.sync(() => {
+        finishRequestDiagnostic(diagnostic, {
+          status: exchangeStatus, failure: exchangeFailure, signal, timedOut: stalled(),
+        });
+        window.clearTimeout(timer);
+        attempt.release();
+        release();
+      }));
+      const send = Effect.gen({ self: this }, function* () {
+        const io = <A>(work: () => PromiseLike<A>, timeout: string) => Effect.tryPromise({
+          try: () => raceAbort(work(), attempt.signal),
+          catch: (cause) => new GatewayError(0, stalled() ? timeout : `network error: ${(cause as Error).message}`),
+        });
+        const res = yield* io(() => fetch(this.base + path, {
+          method,
+          headers,
+          body: body === undefined ? undefined : isRaw ? (body as Blob) : JSON.stringify(body),
+          signal: attempt.signal,
+          ...(oauth ? { redirect: 'error' as const, cache: 'no-store' as const } : {}),
+        }), `gateway did not answer within ${seconds}s`);
         exchangeStatus = res.status;
         if (/\bgzip\b/i.test(res.headers.get('Accept-Encoding') ?? '')) inflatingGateways.add(this.base);
-      } catch (e) {
-        throw stalled()
-          ? new GatewayError(0, `gateway did not answer within ${seconds}s`)
-          : new GatewayError(0, `network error: ${(e as Error).message}`);
-      }
-      if (res.status === 304)
-        return {
-          status: 304,
-          data: undefined,
-          etag: res.headers.get('ETag'),
-          headers: res.headers,
-        };
-      let text: string;
-      try {
-        text = await raceAbort(res.text(), attemptSignal);
-      } catch (e) {
-        throw stalled()
-          ? new GatewayError(0, `gateway stopped sending after ${seconds}s`)
-          : new GatewayError(0, `network error: ${(e as Error).message}`);
-      }
-      let parsed: unknown = undefined;
-      if (text) {
-        try {
-          parsed = JSON.parse(text);
-        } catch {
-          parsed = text;
+        const etag = res.headers.get('ETag');
+        if (res.status === 304) return { status: 304, data: undefined, etag, headers: res.headers };
+        const text = yield* io(() => res.text(), `gateway stopped sending after ${seconds}s`);
+        let parsed: unknown;
+        if (text) {
+          try {
+            parsed = JSON.parse(text);
+          } catch {
+            // Some proxies send a plain-text error instead of the gateway envelope.
+            console.debug('Gateway HTTP response was not JSON', res.status);
+            parsed = text;
+          }
         }
-      }
-      if (!res.ok) {
-        if (oauth && res.status === 401 && !this.token?.trim()) {
-          throw new GatewayOAuthError('pairing-required', 401);
+        if (!res.ok) {
+          if (oauth && res.status === 401 && !this.token?.trim()) {
+            return yield* Effect.fail(new GatewayOAuthError('pairing-required', 401));
+          }
+          const error = new GatewayError(res.status, errorText(parsed, res.status), parsed);
+          if (res.status === INCOMPATIBLE_STATUS) incompatibleListener?.(error);
+          if (res.status === 401 || (res.status === 403 && path.startsWith(`${ATTACH_PATH}/`))) {
+            for (const listener of unauthorizedListeners) listener(this.base);
+          }
+          return yield* Effect.fail(error);
         }
-        const error = new GatewayError(res.status, errorText(parsed, res.status), parsed);
-        // A refused protocol is not this call's problem, it is the whole
-        // connection's: announce it so the app can re-read the verdict and show
-        // the screen, rather than let one failed request explain it alone.
-        if (res.status === INCOMPATIBLE_STATUS) incompatibleListener?.(error);
-        if (res.status === 401 || (res.status === 403 && path.startsWith(`${ATTACH_PATH}/`))) {
-          for (const listener of unauthorizedListeners) listener(this.base);
-        }
-        if (path.startsWith(`${ATTACH_PATH}/`)) throw new GatewayError(res.status, `Attach HTTP ${res.status}`);
-        throw error;
-      }
-      return {
-        status: res.status,
-        data: parsed as T,
-        etag: res.headers.get('ETag'),
-        headers: res.headers,
-      };
-    } catch (cause) {
-      if (path.startsWith(`${ATTACH_PATH}/`)) {
-        const error = new GatewayError(cause instanceof GatewayError ? cause.status : 0, 'Attach control failed');
-        exchangeFailure = { cause: error };
-        throw error;
-      }
-      exchangeFailure = { cause };
-      throw cause;
-    } finally {
-      finishRequestDiagnostic(diagnostic, {
-        status: exchangeStatus,
-        failure: exchangeFailure,
-        signal,
-        timedOut: deadline.signal.aborted && !signal?.aborted,
+        return { status: res.status, data: parsed as T, etag, headers: res.headers };
       });
-      window.clearTimeout(timer);
-      attempt.release();
-      release();
-    }
+      return yield* send.pipe(Effect.catch((cause) => {
+        // Never put the attach capability or error response body in diagnostics.
+        const error = path.startsWith(`${ATTACH_PATH}/`)
+          ? new GatewayError(cause.status, 'Attach control failed')
+          : cause;
+        exchangeFailure = { cause: error };
+        return Effect.fail(error);
+      }));
+    }));
+    // Keep GatewayError identity (including OAuth subclasses) at the Promise boundary.
+    const result = await Effect.runPromise(Effect.result(exchange));
+    if (result._tag === 'Failure') throw result.failure;
+    return result.success;
   }
 
   private async request<T>(
@@ -7170,123 +7159,132 @@ export class GatewayClient {
       onClosed?: () => void;
     } = {},
   ): () => void {
-    const controller = new AbortController();
-    // Released by `controller.abort()` when the subscription closes.
+    const subscription = new AbortController();
     const signal = opts.signal
-      ? linkSignals([opts.signal, controller.signal]).signal
-      : controller.signal;
-
-    void (async () => {
-      let retryMs = ATTACH_RETRY_MS;
-      let attemptNumber = 0;
-      let reason: GatewayStreamReason = opts.reason ?? 'subscribe';
-      while (!signal.aborted) {
-        const attempt = new AbortController();
-        // Released by `attempt.abort()` when this attempt ends.
-        const attemptSignal = linkSignals([signal, attempt.signal]).signal;
-        const diagnostic = startRequestDiagnostic(this.base, 'GET', ATTACH_PATH, {
-          transport: 'sse',
-          stream: 'sessions',
-          attempt: ++attemptNumber,
-          reason,
-        });
-        const activity = trackSseActivity();
-        let status = 0;
-        let failure: { cause: unknown } | undefined;
-        let stallExpired = false;
-        let closed = false;
-        let retryAfterMs = 0;
-        let stallTimer: ReturnType<typeof setTimeout> | null = null;
-        const armStall = (ms: number) => {
-          if (stallTimer) clearTimeout(stallTimer);
-          stallTimer = setTimeout(() => {
-            stallExpired = true;
-            attempt.abort();
-          }, ms);
-        };
-        try {
-          armStall(SSE_CONNECT_TIMEOUT_MS);
-          const response = await raceAbort(
-            fetch(`${this.base}${ATTACH_PATH}?${ATTACH_QUERY}`, {
-              headers: this.headers({ Accept: 'text/event-stream' }),
-              signal: attemptSignal,
-            }),
-            attemptSignal,
-          );
-          status = response.status;
-          if (!response.ok || !response.body) {
-            const error = new GatewayError(response.status, `SSE HTTP ${response.status}`);
-            if (response.status === INCOMPATIBLE_STATUS) incompatibleListener?.(error);
-            if (response.status === 401 || response.status === 403) {
-              for (const listener of unauthorizedListeners) listener(this.base);
-            }
-            throw error;
-          }
-
-          activity.opened();
-          let ready = false;
-
-          await raceAbort(
-            readSseFrames(
-              response.body,
-              (json, frameName) => {
-                if (frameName === VOICE_JOB_EVENT || attemptSignal.aborted) return;
-                let event: SseEvent;
-                try {
-                  event = JSON.parse(json) as SseEvent;
-                } catch {
-                  return;
-                }
-                if (!ready) {
-                  if (event?.type !== 'stream.ready' || typeof event.stream_id !== 'string' ||
-                    typeof event.epoch !== 'string' || typeof event.max_sessions !== 'number') return;
-                  ready = true;
-                  retryMs = ATTACH_RETRY_MS;
-                  armStall(SSE_STALL_TIMEOUT_MS);
-                  opts.onReady?.(event as StreamReady, attemptSignal);
-                } else if (event && typeof event.type === 'string') {
-                  onEvent(event);
-                }
-              },
-              () => {
-                activity.chunk();
-                if (ready) armStall(SSE_STALL_TIMEOUT_MS);
-              },
-              attemptSignal,
-              activity.heartbeat,
-            ),
-            attemptSignal,
-          );
-          if (!signal.aborted) {
-            closed = true;
-            throw new GatewayError(0, 'attach stream closed');
-          }
-        } catch (error) {
-          failure = { cause: error };
-          if (signal.aborted) break;
-          opts.onError?.(error);
-          if (isAttachAccessError(status)) break;
-          retryAfterMs = opts.takeRetryDelay?.() ?? retryMs;
-          retryMs = nextAttachRetryDelay(retryMs);
-        } finally {
-          finishRequestDiagnostic(diagnostic, {
-            status,
-            failure,
-            signal,
-            timedOut: stallExpired && !signal.aborted,
-            ...(closed ? { outcome: 'closed' as const } : {}),
-            stream: activity.snapshot(),
-          });
-          if (stallTimer) clearTimeout(stallTimer);
-          attempt.abort();
-        }
-        reason = activity.retryReason(status, stallExpired, closed);
-        if (retryAfterMs > 0) await abortableDelay(retryAfterMs, signal);
-      }
+      ? linkSignals([opts.signal, subscription.signal]).signal
+      : subscription.signal;
+    if (signal.aborted) {
       opts.onClosed?.();
-    })();
+      return () => subscription.abort();
+    }
 
-    return () => controller.abort();
+    let retryMs = ATTACH_RETRY_MS;
+    let attemptNumber = 0;
+    let reason: GatewayStreamReason = opts.reason ?? 'subscribe';
+    const attempt = Effect.scoped(Effect.gen({ self: this }, function* () {
+      const controller = new AbortController();
+      const attemptSignal = linkSignals([signal, controller.signal]).signal;
+      const diagnostic = startRequestDiagnostic(this.base, 'GET', ATTACH_PATH, {
+        transport: 'sse', stream: 'sessions', attempt: ++attemptNumber, reason,
+      });
+      const activity = trackSseActivity();
+      let status = 0;
+      let failure: StreamFailure | undefined;
+      let stalled = false;
+      let closed = false;
+      let ready = false;
+      let watchdog: ReturnType<typeof setTimeout>;
+      const armStall = (ms: number) => {
+        clearTimeout(watchdog);
+        watchdog = setTimeout(() => {
+          stalled = true;
+          controller.abort();
+        }, ms);
+      };
+      yield* Effect.addFinalizer(() => Effect.sync(() => {
+        reason = activity.retryReason(status, stalled, closed);
+        finishRequestDiagnostic(diagnostic, {
+          status, failure, signal, timedOut: stalled && !signal.aborted,
+          ...(closed ? { outcome: 'closed' as const } : {}),
+          stream: activity.snapshot(),
+        });
+        clearTimeout(watchdog);
+        controller.abort();
+      }));
+      armStall(SSE_CONNECT_TIMEOUT_MS);
+
+      const read = Effect.gen({ self: this }, function* () {
+        const response = yield* streamIo(() => raceAbort(fetch(`${this.base}${ATTACH_PATH}?${ATTACH_QUERY}`, {
+          headers: this.headers({ Accept: 'text/event-stream' }),
+          signal: attemptSignal,
+        }), attemptSignal));
+        status = response.status;
+        const body = response.body;
+        if (!response.ok || !body) {
+          const error = new GatewayError(status, `SSE HTTP ${status}`);
+          if (status === INCOMPATIBLE_STATUS) incompatibleListener?.(error);
+          if (status === 401 || status === 403) {
+            for (const listener of unauthorizedListeners) listener(this.base);
+          }
+          return yield* Effect.fail(new StreamFailure({ cause: error }));
+        }
+        activity.opened();
+        const parse = sseParser(activity.heartbeat);
+        const reader = yield* Effect.acquireRelease(
+          Effect.try({ try: () => body.getReader(), catch: streamFailure }),
+          (reader) => Effect.sync(() => releaseSseReader(reader)),
+        );
+        const chunks = Stream.unfold(undefined, () => streamIo(() => raceAbort(reader.read(), attemptSignal)).pipe(
+          Effect.map(({ value, done }) => done ? undefined : [value, undefined] as const),
+        ));
+        yield* Stream.runForEach(chunks, (value) => Effect.try({
+          try: () => {
+            if (attemptSignal.aborted) return;
+            if (value?.byteLength) {
+              checkForegroundClock();
+              activity.chunk();
+              if (ready) armStall(SSE_STALL_TIMEOUT_MS);
+            }
+            for (const { json, event: frameName } of parse(value)) {
+              if (frameName === VOICE_JOB_EVENT || attemptSignal.aborted) continue;
+              let event: SseEvent;
+              try {
+                event = JSON.parse(json) as SseEvent;
+              } catch {
+                // Do not log the frame: it can contain private transcript text.
+                console.warn('Gateway attach stream sent an invalid JSON frame');
+                continue;
+              }
+              if (!ready) {
+                if (event?.type !== 'stream.ready' || typeof event.stream_id !== 'string' ||
+                  typeof event.epoch !== 'string' || typeof event.max_sessions !== 'number') continue;
+                ready = true;
+                retryMs = ATTACH_RETRY_MS;
+                armStall(SSE_STALL_TIMEOUT_MS);
+                opts.onReady?.(event as StreamReady, attemptSignal);
+              } else if (event && typeof event.type === 'string') {
+                onEvent(event);
+              }
+            }
+          },
+          catch: streamFailure,
+        }));
+        closed = !signal.aborted;
+        return yield* Effect.fail(streamFailure(new GatewayError(0, 'attach stream closed')));
+      });
+      yield* read.pipe(Effect.catch((error) => {
+        failure = error;
+        if (signal.aborted) return Effect.void;
+        opts.onError?.(error.cause);
+        if (isAttachAccessError(status)) return Effect.void;
+        const delay = opts.takeRetryDelay?.() ?? retryMs;
+        retryMs = nextAttachRetryDelay(retryMs);
+        return Effect.fail(new RetryStream({ delay }));
+      }));
+    }));
+    const fiber = Effect.runFork(attempt.pipe(
+      Effect.retry(attachRetry),
+      Effect.ensuring(Effect.sync(() => {
+        subscription.abort();
+        opts.onClosed?.();
+      })),
+    ), { signal });
+    fiber.addObserver((exit) => {
+      if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
+        console.warn('Gateway attach stream stopped unexpectedly');
+      }
+    });
+    return () => subscription.abort();
   }
 }
 
