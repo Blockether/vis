@@ -364,7 +364,15 @@ class ReleaseTest(unittest.TestCase):
         stop.assert_called_once_with(100, harness["signal"].SIGKILL)
 
     def test_release_packs_vis_and_its_bootstrap(self):
-        target = "aarch64-unknown-linux-gnu"
+        # Report: the 1.2.1 Windows archive had no tokenizer, so the prompt view gave 503.
+        for target in ("aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"):
+            with self.subTest(target=target):
+                self.check_release_packs(target)
+
+    def check_release_packs(self, target):
+        """Pack one target with stub stages and check the archive and its bootstrap."""
+        windows = target.endswith("-msvc")
+        exe = ".exe" if windows else ""
         output = self.work / "assets"
         binary = self.work / "vis"
         binary.write_bytes(b"fixture")
@@ -400,26 +408,39 @@ class ReleaseTest(unittest.TestCase):
             (folder / "SOURCE").write_text(RELEASE["manual_id"]() + "\n")
             return folder
 
+        def stub_tokenizer(work):
+            (work / "tokenizer").mkdir()
+            (work / "tokenizer" / RELEASE["TOKENIZER_NAME"]).write_text("vocabulary")
+
         # A tag build sets these variables. This test gives its own version.
         branch = {key: value for key, value in os.environ.items()
                   if key not in {"GITHUB_ACTIONS", "GITHUB_REF_NAME", "GITHUB_REF_TYPE"}}
         with patch.dict(os.environ, branch, clear=True), patch.dict(release.__globals__, {
             "run": run, "build": build, "bundle_runtimes": runtimes, "build_manual": manual,
             "stage_jail": lambda _, work: (work / "vis-jail").mkdir(),
-            "stage_tokenizer": lambda work: (work / "tokenizer").mkdir(),
+            "stage_tokenizer": stub_tokenizer,
             "stage_inference": lambda _, root, stub: (root / "inference").mkdir(),
         }):
             release(args)
+        archive_name = f"vis-0.0.1-{target}{'.zip' if windows else '.tar.gz'}"
         names = {path.name for path in (output / target).iterdir()}
-        self.assertEqual(names, {"SHA256SUMS", f"vis-0.0.1-{target}.tar.gz", f"vis-agent-{target}"})
-        archive = output / target / f"vis-0.0.1-{target}.tar.gz"
-        with tarfile.open(archive) as packed:
-            manifest = json.load(packed.extractfile("manifest.json"))
-            self.assertEqual(manifest["edition"], "vis")
-            self.assertEqual(packed.extractfile("vis-agent-native").read(),
-                             (output / target / f"vis-agent-{target}").read_bytes())
+        self.assertEqual(names, {"SHA256SUMS", archive_name, f"vis-agent-{target}{exe}"})
+        archive = output / target / archive_name
+        if windows:
+            with zipfile.ZipFile(archive) as packed:
+                members = set(packed.namelist())
+                manifest = json.loads(packed.read("manifest.json"))
+                native = packed.read("vis-agent-native.exe")
+        else:
+            with tarfile.open(archive) as packed:
+                members = set(packed.getnames())
+                manifest = json.load(packed.extractfile("manifest.json"))
+                native = packed.extractfile("vis-agent-native").read()
+        self.assertEqual(manifest["edition"], "vis")
+        self.assertIn(f"tokenizer/{RELEASE['TOKENIZER_NAME']}", members)
+        self.assertEqual(native, (output / target / f"vis-agent-{target}{exe}").read_bytes())
         sums = (output / target / "SHA256SUMS").read_text()
-        self.assertIn(f"  vis-agent-{target}\n", sums)
+        self.assertIn(f"  vis-agent-{target}{exe}\n", sums)
 
     def test_sums_list_every_desktop_installer(self):
         # Report: the 1.0.1 SHA256SUMS had no desktop installer, so vis-agent found no desktop app.

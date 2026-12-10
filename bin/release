@@ -327,8 +327,7 @@ def release(args):
     with tempfile.TemporaryDirectory(prefix="stage-", dir=out) as temporary:
         work = Path(temporary)
         stage_jail(target, work)
-        if not windows:
-            stage_tokenizer(work)
+        stage_tokenizer(work)
         runtimes, unavailable = bundle_runtimes(target, work)
         # The gateway serves the manual, and apropos and doc read its guides.
         manual = args.manual_dir or build_manual(work, env)
@@ -348,8 +347,7 @@ def release(args):
         (root / "vis-agent-native.build").write_bytes(f"{version} {commit} {stamp} {instant}\n".encode())
         shutil.copyfile(ROOT / "LICENSE", root / "LICENSE")
         shutil.copytree(work / "vis-jail", root / "vis-jail")
-        if not windows:
-            shutil.copytree(work / "tokenizer", root / "tokenizer")
+        shutil.copytree(work / "tokenizer", root / "tokenizer")
         shutil.copytree(work / "runtimes", root / "runtimes")
         stage_manual(manual, root, manual_id())
         stage_inference(target, root, args.inference_stub)
