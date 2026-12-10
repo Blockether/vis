@@ -11,10 +11,11 @@ use std::collections::BTreeMap;
 fn copy(
     db: &Connection,
     table: &'static str,
+    fields: &str,
     old: &str,
     changes: &[(&str, SqlValue)],
 ) -> Result<()> {
-    let mut statement = db.prepare_cached(&format!("SELECT * FROM {table} WHERE id=?1"))?;
+    let mut statement = db.prepare_cached(&format!("SELECT {fields} FROM {table} WHERE id=?1"))?;
     let columns = statement
         .column_names()
         .map(str::to_owned)
@@ -44,6 +45,15 @@ fn copy(
         parameters.as_slice(),
     )?;
     Ok(())
+}
+
+fn iteration_copy_fields(db: &Connection) -> Result<String> {
+    let statement = db.prepare_cached("SELECT * FROM session_turn_iteration LIMIT 0")?;
+    Ok(statement
+        .column_names()
+        .filter(|name| !crate::sql::RETIRED_ITERATION_FIELDS.contains(name))
+        .collect::<Vec<_>>()
+        .join(","))
 }
 
 fn copy_turn(
@@ -93,7 +103,7 @@ fn copy_turn(
             ("content_json", serde_json::to_string(&content)?.into()),
         ]);
     }
-    copy(db, "session_turn_state", &old_state, &state_changes)?;
+    copy(db, "session_turn_state", "*", &old_state, &state_changes)?;
     let source = rows(
         db,
         "SELECT id FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY id",
@@ -122,6 +132,7 @@ fn copy_turn(
             attachments.insert(from, (new_id(db)?, owner));
         }
     }
+    let fields = iteration_copy_fields(db)?;
     for from in rows(
         db,
         "SELECT id FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY position",
@@ -151,12 +162,13 @@ fn copy_turn(
                 changes.push(("user_input", payload::pack(&input)?.into()));
             }
         }
-        copy(db, "session_turn_iteration", &from, &changes)?;
+        copy(db, "session_turn_iteration", &fields, &from, &changes)?;
     }
     for (from, (to, owner)) in attachments {
         copy(
             db,
             "session_attachment",
+            "*",
             &from,
             &[
                 ("id", to.into()),

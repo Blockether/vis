@@ -517,7 +517,6 @@ CREATE TABLE session_turn_iteration (
                                   ),
   -- Request-aligned context budget and text estimates; never prompt contents.
   request_health                 TEXT,
-  council_input                  TEXT,
   council_publications           TEXT,
   -- Queued user messages delivered into this iteration (send now); text and
   -- attachment metadata only, never image bytes.
@@ -525,11 +524,6 @@ CREATE TABLE session_turn_iteration (
   llm_thinking                    TEXT,
   -- Human-readable text for transcript search.
   llm_assistant_prose             TEXT,
-  -- Keep provider records separate from their display projection.
-  llm_assistant_raw               TEXT,
-  presentation_content           TEXT,
-  presentation_status            TEXT CHECK (presentation_status IN ('repaired', 'failed')),
-  presentation_repair            TEXT,
   is_llm_returned_empty_code         INTEGER NOT NULL DEFAULT 0
                                   CHECK (is_llm_returned_empty_code IN (0, 1)),
 

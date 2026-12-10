@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
-/// The native store generation. Generation 34 tracks pruned checkpoints.
-pub const GENERATION: i64 = 34;
+/// The native store generation. Generation 35 retires unused iteration fields.
+pub const GENERATION: i64 = 35;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
 static NEXT_POOL: AtomicU64 = AtomicU64::new(1);
@@ -335,19 +335,22 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         crate::sql::DISPLAY_REQUEST_FROM => {
             db.execute_batch(crate::sql::DISPLAY_REQUEST_UPGRADE)?
         }
-        32 | 33 => (),
+        32..=34 => (),
         _ => return Err(SchemaError::mismatch(Some(stored))),
     }
-    let schema = schema()?;
-    let marker = if stored == 33 {
-        "-- Runtime checkpoint pruning (generation 34)."
-    } else {
-        "-- Runtime checkpoint ledger (generation 33)."
-    };
-    let (_, upgrade) = schema
-        .split_once(marker)
-        .ok_or(Error::Invalid("Missing checkpoint schema."))?;
-    db.execute_batch(upgrade)?;
+    if stored < 34 {
+        let schema = schema()?;
+        let marker = if stored == 33 {
+            "-- Runtime checkpoint pruning (generation 34)."
+        } else {
+            "-- Runtime checkpoint ledger (generation 33)."
+        };
+        let (_, upgrade) = schema
+            .split_once(marker)
+            .ok_or(Error::Invalid("Missing checkpoint schema."))?;
+        db.execute_batch(upgrade)?;
+    }
+    // Leave retired iteration columns in the old layout. SQLite would rewrite every row.
     db.execute(
         "UPDATE vis_schema SET generation=?1,updated_at=?2 WHERE id=1",
         (GENERATION, now_ms()),

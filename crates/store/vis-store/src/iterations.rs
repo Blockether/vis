@@ -31,12 +31,8 @@ pub struct NewIteration {
     pub cost_usd: Option<f64>,
     pub llm_routing: Option<Routing>,
     pub user_input: Option<Value>,
-    pub council_input: Option<Value>,
     pub council_publications: Option<Value>,
     pub request_health: Option<Value>,
-    pub presentation_content: Option<Value>,
-    pub presentation_status: Option<String>,
-    pub presentation_repair: Option<Value>,
     pub prompt_cache_reusable_tokens: Option<i64>,
     pub prompt_cache_continuity: Option<String>,
     #[serde(default)]
@@ -69,17 +65,9 @@ pub struct Iteration {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_input: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub council_input: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub council_publications: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_health: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub presentation_content: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub presentation_status: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub presentation_repair: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

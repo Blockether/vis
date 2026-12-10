@@ -44,8 +44,7 @@ fn link_council_source(
 }
 
 const DISPLAY:&str="i.id,i.session_turn_state_id,i.position,i.status,i.created_at,i.finished_at,i.code,i.tool_calls,i.user_input,
-    i.council_input,i.council_publications,i.llm_thinking,i.llm_assistant_prose,i.llm_assistant_raw,
-    i.presentation_content,i.presentation_status,i.presentation_repair,i.eval_duration_ms,i.llm_full_duration_ms,
+    i.council_publications,i.llm_thinking,i.llm_assistant_prose,i.eval_duration_ms,i.llm_full_duration_ms,
     i.llm_selected_provider,i.llm_selected_model,i.llm_actual_provider,i.llm_actual_model,i.is_llm_fallback,i.is_llm_returned_empty_code,
     i.input_tokens,i.input_regular_tokens,i.input_cache_write_tokens,i.input_cache_read_tokens,i.output_tokens,i.output_reasoning_tokens,i.cost_usd,
     i.prompt_cache_reusable_tokens,i.prompt_cache_continuity";
@@ -69,10 +68,7 @@ fn iteration_forms(r: &Row<'_>, code: &str) -> rusqlite::Result<Option<Vec<Value
 }
 
 fn assistant_prose(r: &Row<'_>) -> rusqlite::Result<Option<String>> {
-    Ok(match blob_text(r, "llm_assistant_raw")? {
-        Some(raw) => Some(raw),
-        None => blob_text(r, "llm_assistant_prose")?.filter(|s| !s.trim().is_empty()),
-    })
+    Ok(blob_text(r, "llm_assistant_prose")?.filter(|s| !s.trim().is_empty()))
 }
 
 fn iteration(r: &Row<'_>) -> rusqlite::Result<Iteration> {
@@ -95,12 +91,8 @@ fn iteration(r: &Row<'_>) -> rusqlite::Result<Iteration> {
         llm_full_duration_ms: r.get("llm_full_duration_ms")?,
         finished_at: r.get("finished_at")?,
         user_input: json_col(r, "user_input")?,
-        council_input: json_col(r, "council_input")?,
         council_publications: json_col(r, "council_publications")?,
         request_health: json_col(r, "request_health")?,
-        presentation_content: json_col(r, "presentation_content")?,
-        presentation_status: r.get("presentation_status")?,
-        presentation_repair: json_col(r, "presentation_repair")?,
         llm_actual_provider: provider.clone(),
         llm_actual_model: model.clone(),
         provider,
@@ -321,24 +313,7 @@ impl SqliteStore {
         let forms = (!forms.is_empty())
             .then(|| payload::pack(&Value::Array(forms)))
             .transpose()?;
-        let prose = input.assistant_prose.as_deref().unwrap_or_default();
-        let prose_raw = input
-            .presentation_content
-            .as_ref()
-            .map(|_| prose.to_owned());
-        let projection = input.presentation_content.as_ref().map(|value| {
-            if let Some(text) = value.as_str() {
-                return text.to_owned();
-            }
-            value
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|b| b.get("text").and_then(Value::as_str))
-                .collect::<Vec<_>>()
-                .join("\n")
-        });
-        let prose = projection.as_deref().unwrap_or(prose.trim()).to_owned();
+        let prose = input.assistant_prose.as_deref().unwrap_or_default().trim();
         let thinking = input
             .thinking
             .as_deref()
@@ -364,18 +339,18 @@ impl SqliteStore {
                 return Ok(None);
             }
             let health=request_health(db,input)?;
-            crate::execute_cached(db, "INSERT INTO session_turn_iteration (id,session_turn_state_id,position,status,code,tool_calls,llm_thinking,llm_assistant_prose,llm_assistant_raw,
+            crate::execute_cached(db, "INSERT INTO session_turn_iteration (id,session_turn_state_id,position,status,code,tool_calls,llm_thinking,llm_assistant_prose,
                 created_at,finished_at,eval_duration_ms,llm_full_duration_ms,input_tokens,input_regular_tokens,input_cache_write_tokens,input_cache_read_tokens,output_tokens,output_reasoning_tokens,cost_usd,
                 llm_selected_provider,llm_selected_model,llm_actual_provider,llm_actual_model,is_llm_fallback,is_llm_returned_empty_code,
-                user_input,council_input,council_publications,request_health,presentation_content,presentation_status,presentation_repair,prompt_cache_reusable_tokens,prompt_cache_continuity,
+                user_input,council_publications,request_health,prompt_cache_reusable_tokens,prompt_cache_continuity,
                 tool_call_count,tool_failure_count,fold_count)
-                VALUES(?1,?2,(SELECT coalesce(max(position)+1,1) FROM session_turn_iteration WHERE session_turn_state_id=?2),?3,?4,?5,?6,?7,?8,
-                ?9,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36)",
-                params![id,state,status,code,forms,thinking,prose,prose_raw,now,input.duration_ms,input.llm_full_duration_ms.unwrap_or_default(),
+                VALUES(?1,?2,(SELECT coalesce(max(position)+1,1) FROM session_turn_iteration WHERE session_turn_state_id=?2),?3,?4,?5,?6,?7,
+                ?8,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31)",
+                params![id,state,status,code,forms,thinking,prose,now,input.duration_ms,input.llm_full_duration_ms.unwrap_or_default(),
                     tokens.input,tokens.regular(),tokens.cache_created,tokens.cached,tokens.output,tokens.reasoning,input.cost_usd,
                     selected.and_then(|r|r.provider.as_ref()),selected.and_then(|r|r.model.as_ref()),actual.and_then(|r|r.provider.as_ref()),actual.and_then(|r|r.model.as_ref()),
-                    routing.is_some_and(|r|r.fallback),input.returned_empty_code,input.user_input.as_ref().map(payload::pack).transpose()?,input.council_input.as_ref().map(payload::pack).transpose()?,input.council_publications.as_ref().map(payload::pack).transpose()?,health,
-                    input.presentation_content.as_ref().map(payload::pack).transpose()?,input.presentation_status,input.presentation_repair.as_ref().map(payload::pack).transpose()?,input.prompt_cache_reusable_tokens,input.prompt_cache_continuity,calls,failures,folds])?;
+                    routing.is_some_and(|r|r.fallback),input.returned_empty_code,input.user_input.as_ref().map(payload::pack).transpose()?,input.council_publications.as_ref().map(payload::pack).transpose()?,health,
+                    input.prompt_cache_reusable_tokens,input.prompt_cache_continuity,calls,failures,folds])?;
             if expected.is_some() && let Some(warms) = input.request_health.as_ref()
                 .and_then(|health| health["cache-warms"].as_array())
             {
@@ -449,7 +424,7 @@ pub(crate) fn replay_iterations_on(
     let mut found = BTreeMap::<String, Vec<ReplayIteration>>::new();
     for batch in ids.chunks(500) {
         let requested = serde_json::to_string(batch)?;
-        for (id, step) in rows(db, "SELECT wanted.value, i.position, i.code, i.tool_calls, i.llm_assistant_raw, i.llm_assistant_prose
+        for (id, step) in rows(db, "SELECT wanted.value, i.position, i.code, i.tool_calls, i.llm_assistant_prose
             FROM json_each(?1) wanted JOIN session_turn_iteration i ON i.session_turn_state_id=(
                 SELECT id FROM session_turn_state WHERE session_turn_soul_id=wanted.value ORDER BY version DESC LIMIT 1
             ) WHERE i.tool_calls IS NOT NULL ORDER BY i.position", [requested], |r| {

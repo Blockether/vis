@@ -1,7 +1,16 @@
 //! SQL statements of the SQLite store.
 
 /// The generation of the vendored `schema.sql`.
-pub(crate) const GENERATION: i64 = 34;
+pub(crate) const GENERATION: i64 = 35;
+
+// Older stores keep these nullable columns. Dropping them would rewrite each row.
+pub(crate) const RETIRED_ITERATION_FIELDS: &[&str] = &[
+    "llm_assistant_raw",
+    "council_input",
+    "presentation_content",
+    "presentation_status",
+    "presentation_repair",
+];
 /// A generation-31 store gets `session_turn_soul.display_request` in place.
 pub(crate) const DISPLAY_REQUEST_FROM: i64 = 31;
 pub(crate) const DISPLAY_REQUEST_UPGRADE: &str =

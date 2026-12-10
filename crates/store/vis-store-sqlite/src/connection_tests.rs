@@ -175,6 +175,91 @@ fn refuses_schema_without_modifying_file() {
 }
 
 #[test]
+fn new_stores_omit_retired_iteration_columns() {
+    let store = SqliteStore::memory().unwrap();
+    store
+        .read(|db| {
+            let count: i64 = db.query_row(
+                "SELECT count(*) FROM pragma_table_info('session_turn_iteration')
+                 WHERE name IN ('llm_assistant_raw', 'council_input',
+                                'presentation_content', 'presentation_status', 'presentation_repair')",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(count, 0);
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn upgrades_old_iteration_layout_without_rewriting_rows() {
+    use vis_store::{IterationReadOptions, IterationStore as _, NewIteration};
+
+    let temp = Temp::new();
+    let mut store = SqliteStore::open(&temp.0).unwrap();
+    let session = store
+        .session_create(&vis_store::NewSession {
+            root: "/work".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let turn = store
+        .turn_create(&vis_store::NewTurn {
+            session_id: session.clone(),
+            user_request: Some("Question".into()),
+            status: Some(vis_store::TurnStatus::Done),
+            ..Default::default()
+        })
+        .unwrap();
+    let id = store
+        .iteration_append(&NewIteration {
+            turn_id: turn.clone(),
+            assistant_prose: Some("Saved prose".into()),
+            forms: vec![serde_json::json!({"src":"x"})],
+            ..Default::default()
+        })
+        .unwrap();
+    store
+        .write(|db| {
+            for field in crate::sql::RETIRED_ITERATION_FIELDS {
+                db.execute_batch(&format!(
+                    "ALTER TABLE session_turn_iteration ADD COLUMN {field} TEXT;"
+                ))?;
+            }
+            db.execute_batch(
+                "UPDATE vis_schema SET generation=34 WHERE id=1;
+                          UPDATE session_turn_iteration SET llm_assistant_raw='Old record';",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    store.close();
+
+    let store = SqliteStore::open(&temp.0).unwrap();
+    assert_eq!(store.store_version().unwrap().unwrap().generation, 35);
+    let steps = store
+        .turn_iterations(&turn, IterationReadOptions::default())
+        .unwrap();
+    assert_eq!(steps[0].assistant_prose.as_deref(), Some("Saved prose"));
+    store
+        .session_fork_with_state(&session, &turn, "/fork", &mut |_, _| Ok(()))
+        .unwrap();
+    store.read(|db| {
+        let original: String = db.query_row(
+            "SELECT llm_assistant_raw FROM session_turn_iteration WHERE id=?1", [&id], |r| r.get(0),
+        )?;
+        assert_eq!(original, "Old record");
+        let copied: (String, Option<String>) = db.query_row(
+            "SELECT llm_assistant_prose,llm_assistant_raw FROM session_turn_iteration WHERE id<>?1", [&id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        assert_eq!(copied, ("Saved prose".into(), None));
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
 fn upgrades_generation_31_with_display_request() {
     let temp = Temp::new();
     SqliteStore::open(&temp.0).unwrap().close();

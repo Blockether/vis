@@ -70,7 +70,7 @@ fn install_guards(db: &Connection) -> Result<()> {
         ),
         (
             "session_turn_iteration",
-            "id,session_turn_state_id,position,code,tool_calls,llm_assistant_raw,llm_assistant_prose",
+            "id,session_turn_state_id,position,code,tool_calls,llm_assistant_prose",
         ),
     ] {
         for (event, name, changed) in [

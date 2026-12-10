@@ -201,7 +201,6 @@ fn display_iteration(
         }
     }
     let key = it.id.clone();
-    let has_presentation = it.presentation_content.is_some();
     it.llm_routing = None;
     let routing_trace = routing.remove(&key);
     let mut row = json!(it);
@@ -213,9 +212,6 @@ fn display_iteration(
         let thinking = fields.entry("thinking").or_insert(Value::Null);
         if thinking.as_str().is_some_and(|text| text.trim().is_empty()) {
             *thinking = Value::Null;
-        }
-        if has_presentation {
-            fields.remove("assistant_prose");
         }
         for scope in ["actual", "selected"] {
             let provider = fields.get(&format!("llm_{scope}_provider"));

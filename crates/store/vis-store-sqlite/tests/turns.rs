@@ -256,7 +256,7 @@ fn host_council_source_names_the_committed_iteration() {
 }
 
 #[test]
-fn display_forms_health_and_raw_prose() {
+fn display_forms_health_and_prose() {
     let db = SqliteStore::memory().unwrap();
     let sid = session(&db);
     let id = turn(&db, &sid, "");
@@ -282,21 +282,13 @@ fn display_forms_health_and_raw_prose() {
         ..Default::default()
     })
     .unwrap();
-    db.iteration_append(&NewIteration {
-        turn_id: id.clone(),
-        assistant_prose: Some("raw prose".into()),
-        presentation_content: Some(json!("display prose")),
-        ..Default::default()
-    })
-    .unwrap();
     let full = db
         .turn_iterations(&id, IterationReadOptions::default())
         .unwrap();
-    assert_eq!(full.len(), 3);
+    assert_eq!(full.len(), 2);
     assert_eq!(full[0].forms.as_ref().unwrap()[0]["src"], code);
     assert_eq!(full[0].assistant_prose.as_deref(), Some("fallback prose"));
     assert_eq!(full[1].assistant_prose, None);
-    assert_eq!(full[2].assistant_prose.as_deref(), Some("raw prose"));
     assert_eq!(full[0].request_health, Some(health));
     let usage = db
         .turns_iteration_usage(&[id.clone(), "missing".into()])
