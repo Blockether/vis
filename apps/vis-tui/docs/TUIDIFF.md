@@ -106,6 +106,10 @@ the replay world and let redraws finish before capture. Use
 `e2e/check-sizes.sh` to check frame updates across sizes and
 `e2e/check-queue.sh` for queue actions.
 
+Run `apps/vis-tui/e2e/frame-suite.sh dark OUT` from the repository root after
+building both binaries and installing Node.js. It checks transcript text in each
+synchronized frame and keeps the reading row fixed while streaming or resizing.
+
 | Scenario | What it opens |
 |---|---|
 | `empty` | Provider settings before session creation. The world has no saved sessions or providers. |

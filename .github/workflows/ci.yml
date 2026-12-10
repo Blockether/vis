@@ -148,10 +148,17 @@ jobs:
         run: >-
           cargo test --locked -j2 -p vis-tui -p vis-tui-grid -p vis-tui-theme -p vis-tui-wire
           -p vis-tui-text -p vis-tui-width -p vis-tui-syntax -p vis-tui-mermaid -p tuidiff
+      - name: Build terminal replay tools
+        run: cargo build --locked -j2 -p vis-tui -p tuidiff
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "^24.15.0"
+      - name: Check long transcript frames and reading position
+        working-directory: apps/vis-tui
+        run: e2e/frame-suite.sh dark "$VIS_HOME/frames"
       - name: Replay gateway responses in both terminal themes
         working-directory: apps/vis-tui
         run: |
-          cargo build --locked -j2 -p vis-tui -p tuidiff
           e2e/candidate.sh empty dark "$VIS_HOME/empty-dark"
           e2e/candidate.sh empty light "$VIS_HOME/empty-light"
           e2e/candidate.sh session dark "$VIS_HOME/session-dark"

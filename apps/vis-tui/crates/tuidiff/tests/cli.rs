@@ -280,3 +280,50 @@ fn checks_child_status_and_drains_output_after_exit() {
     );
     assert_eq!(fs::read(raw).unwrap(), b"last output");
 }
+
+#[cfg(unix)]
+#[test]
+fn frame_guard_rejects_a_transient_blank_or_moved_row() {
+    let scratch = Scratch::new();
+    let script = scratch.0.join("guard.tuid");
+    fs::write(&script, "wait-text READY 5000\nguard-frames History\nguard-reading 'History reply '\nkeys Enter\nwait-text DONE 5000\nend-guard\nsnap done\n").unwrap();
+    for (mode, expected) in [
+        ("blank", "lost transcript text"),
+        ("moved", "moved reading row"),
+        ("steady", "Guarded 2 terminal frames"),
+    ] {
+        let output = cli()
+            .args(["run", "--cols", "40", "--rows", "10", "--script"])
+            .arg(&script)
+            .arg("--out")
+            .arg(scratch.0.join(mode))
+            .args([
+                "--",
+                "sh",
+                "-c",
+                r#"
+                stty -echo -icanon min 1 time 0
+                rows() { printf '\033[3;1HHistory reply 003\033[4;1HHistory reply 004'; }
+                printf '\033[?2026hREADY'; rows; printf '\033[?2026l'
+                IFS= read -r line
+                printf '\033[?2026h\033[2J'
+                case "$0" in
+                  moved) printf '\033[4;1HHistory reply 003\033[5;1HHistory reply 004' ;;
+                  steady) rows ;;
+                esac
+                printf '\033[?2026l\033[?2026h\033[2J\033[1;1HDONE'; rows; printf '\033[?2026l'
+                IFS= read -r line
+            "#,
+                mode,
+            ])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.success(),
+            mode == "steady",
+            "{mode}: {stderr}"
+        );
+        assert!(stderr.contains(expected), "{mode}: {stderr}");
+    }
+}

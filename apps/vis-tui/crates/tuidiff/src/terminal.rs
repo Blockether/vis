@@ -204,11 +204,40 @@ pub fn frame_screens(bytes: &[u8], cols: u16, rows: u16) -> Result<Vec<String>> 
     Ok(screens)
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mark {
     pub row: i16,
     pub col: u16,
     pub text: String,
+}
+
+const FRAME_END: &[u8] = b"\x1b[?2026l";
+
+#[derive(Default)]
+struct FrameBoundary(usize);
+
+impl FrameBoundary {
+    // The marker can span any number of PTY reads. Do not treat a read as a frame.
+    fn advance(&mut self, data: &[u8]) -> Option<usize> {
+        for (index, &byte) in data.iter().enumerate() {
+            if byte == FRAME_END[self.0] {
+                self.0 += 1;
+                if self.0 == FRAME_END.len() {
+                    self.0 = 0;
+                    return Some(index + 1);
+                }
+            } else {
+                self.0 = usize::from(byte == FRAME_END[0]);
+            }
+        }
+        None
+    }
+}
+
+struct FrameGuard {
+    text: String,
+    anchor: Option<Mark>,
+    seen: usize,
 }
 
 pub struct Terminal {
@@ -218,6 +247,8 @@ pub struct Terminal {
     output: Receiver<io::Result<Vec<u8>>>,
     child: Box<dyn Child + Send + Sync>,
     raw: Option<io::BufWriter<std::fs::File>>,
+    boundary: FrameBoundary,
+    guard: Option<FrameGuard>,
     closed: bool,
     last_output: Instant,
 }
@@ -278,6 +309,8 @@ impl Terminal {
             output,
             child,
             raw: None,
+            boundary: FrameBoundary::default(),
+            guard: None,
             closed: false,
             last_output: Instant::now(),
         })
@@ -348,9 +381,7 @@ impl Terminal {
                 if let Some(raw) = &mut self.raw {
                     raw.write_all(&bytes).context("write raw PTY capture")?;
                 }
-                for reply in self.screen.process(&bytes) {
-                    self.send(reply.as_bytes())?;
-                }
+                self.process_output(&bytes)?;
                 Ok(true)
             }
             Err(RecvTimeoutError::Timeout) => Ok(false),
@@ -360,6 +391,107 @@ impl Terminal {
                 Ok(false)
             }
         }
+    }
+
+    pub fn guard_frames(&mut self, text: &str) -> Result<()> {
+        ensure!(self.guard.is_none(), "frame guard already active");
+        self.guard = Some(FrameGuard {
+            text: text.to_owned(),
+            anchor: None,
+            seen: 0,
+        });
+        Ok(())
+    }
+
+    pub fn guard_anchor(&mut self, anchor: Option<Mark>) -> Result<()> {
+        self.guard
+            .as_mut()
+            .context("start a frame guard first")?
+            .anchor = anchor;
+        Ok(())
+    }
+
+    pub fn guard_reading_row(&mut self, prefix: &str) -> Result<()> {
+        let anchor = self
+            .plain()
+            .lines()
+            .enumerate()
+            .find_map(|(row, line)| {
+                let first = line.find(prefix)?;
+                let suffix = line[first + prefix.len()..].split_whitespace().next()?;
+                Some(Mark {
+                    row: i16::try_from(row + 1).ok()?,
+                    col: 0,
+                    text: format!("{prefix}{suffix}"),
+                })
+            })
+            .context("no reading row on screen")?;
+        eprintln!("Guarding reading row {anchor:?}");
+        self.guard_anchor(Some(anchor))
+    }
+
+    pub fn end_guard(&mut self) -> Result<()> {
+        let guard = self.guard.take().context("no frame guard")?;
+        ensure!(guard.seen > 0, "frame guard saw no synchronized frames");
+        eprintln!("Guarded {} terminal frames", guard.seen);
+        Ok(())
+    }
+
+    fn process_output(&mut self, mut bytes: &[u8]) -> Result<()> {
+        if self.guard.is_some() {
+            while let Some(end) = self.boundary.advance(bytes) {
+                let (frame, tail) = bytes.split_at(end);
+                self.process_bytes(frame)?;
+                self.check_frame()?;
+                bytes = tail;
+            }
+        }
+        self.process_bytes(bytes)
+    }
+
+    fn process_bytes(&mut self, bytes: &[u8]) -> Result<()> {
+        for reply in self.screen.process(bytes) {
+            self.send(reply.as_bytes())?;
+        }
+        Ok(())
+    }
+
+    fn check_frame(&mut self) -> Result<()> {
+        let Some(guard) = &mut self.guard else {
+            return Ok(());
+        };
+        guard.seen += 1;
+        let guard = self.guard.as_ref().context("no frame guard")?;
+        ensure!(
+            self.plain().matches(&guard.text).count() >= 2,
+            "frame {} lost transcript text {:?}",
+            guard.seen,
+            guard.text
+        );
+        if let Some(mark) = &guard.anchor {
+            let row = if mark.row < 0 {
+                i32::from(self.rows()) + i32::from(mark.row)
+            } else {
+                i32::from(mark.row) - 1
+            };
+            ensure!(
+                (0..i32::from(self.rows())).contains(&row) && mark.col <= self.cols(),
+                "anchor outside screen: {mark:?}"
+            );
+            let mut line = String::new();
+            self.append_cells(&mut line, row as u16, mark.col.saturating_sub(1));
+            let matches = if mark.col == 0 {
+                line.contains(&mark.text)
+            } else {
+                line.starts_with(&mark.text)
+            };
+            ensure!(
+                matches,
+                "frame {} moved reading row {mark:?}; found {line:?}",
+                guard.seen
+            );
+        }
+        Ok(())
     }
 
     pub fn check_child(&mut self) -> Result<()> {
@@ -681,6 +813,23 @@ fn mouse_bytes(mode: TermMode, button: u8, row: u16, col: u16, release: bool) ->
 mod tests {
     use super::*;
     use alacritty_terminal::vte::ansi::Color;
+
+    #[test]
+    fn synchronized_frame_marker_survives_split_reads() {
+        for offset in 0..FRAME_END.len() {
+            let mut boundary = FrameBoundary::default();
+            assert_eq!(boundary.advance(&FRAME_END[..offset]), None);
+            assert_eq!(
+                boundary.advance(&FRAME_END[offset..]),
+                Some(FRAME_END.len() - offset)
+            );
+        }
+        let mut boundary = FrameBoundary::default();
+        assert_eq!(
+            boundary.advance(b"\x1b[?2026h\x1b[?2026l\x1b[?2026l"),
+            Some(16)
+        );
+    }
 
     #[test]
     fn terminal_queries_survive_split_reads() {

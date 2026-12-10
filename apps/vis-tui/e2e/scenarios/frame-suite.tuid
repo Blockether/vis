@@ -1,0 +1,96 @@
+# Scroll through the paged fixture and park before the first live delta.
+clock 1796527199999
+wait-text "History reply 080" 30000
+wait-idle 150
+guard-frames "History "
+keys PageUp
+wait-idle 150
+keys PageUp
+wait-idle 150
+keys PageUp
+wait-idle 150
+keys PageUp
+wait-idle 150
+keys PageUp
+wait-idle 150
+keys PageUp
+wait-idle 150
+keys PageUp
+wait-idle 150
+keys PageUp
+wait-idle 150
+keys PageUp
+wait-idle 150
+keys PageUp
+wait-idle 150
+keys PageUp
+wait-idle 150
+keys PageUp
+keys PageUp
+wait-idle 150
+keys PageUp
+wait-idle 150
+keys PageUp
+wait-idle 150
+keys PageUp
+wait-idle 150
+keys PageUp
+wait-idle 150
+keys PageUp
+wait-idle 150
+keys PageUp
+wait-idle 150
+keys PageUp
+wait-idle 150
+keys PageUp
+wait-idle 150
+keys PageUp
+wait-idle 150
+keys PageUp
+wait-idle 150
+keys PageUp
+wait-idle 150
+keys PageUp
+wait-idle 150
+keys PageUp
+wait-idle 150
+keys PageUp
+wait-idle 150
+keys PageUp
+wait-idle 150
+wait-text "History reply 001" 5000
+snap history-top
+keys C-x b j
+wait-text "History reply 080" 5000
+snap history-tail
+keys "Show the sample result"
+keys Enter
+wait-text "79ms" 5000
+keys PageUp
+wait-idle 150
+tick 400
+keys PageUp
+wait-idle 150
+tick 400
+wait-gone "History reply 080" 5000
+guard-reading "History reply "
+release 1
+tick 400
+snap parked-stream
+resize 120 48
+wait-idle 250
+snap taller
+resize 100 48
+wait-idle 250
+snap narrower
+resize 120 40
+wait-idle 250
+snap original-size
+guard-anchor off
+keys C-x b j
+wait-text "The sample adds two and two." 5000
+keys C-x b f
+keys "History reply 001"
+wait-text "1/1" 5000
+snap find-oldest
+end-guard

@@ -23,6 +23,10 @@ enum Step {
     Mouse(String, u16, u16),
     ClickMarker(char),
     Resize(u16, u16),
+    GuardFrames(String),
+    GuardAnchor(Option<Mark>),
+    GuardReading(String),
+    EndGuard,
     Sleep(Duration),
     Snap(String, Vec<Mark>),
 }
@@ -100,6 +104,11 @@ fn step(fields: &[&str]) -> Result<Step> {
             col,
         ] => Step::Mouse((*op).to_owned(), row.parse()?, col.parse()?),
         ["resize", cols, rows] => Step::Resize(cols.parse()?, rows.parse()?),
+        ["guard-frames", text] if !text.is_empty() => Step::GuardFrames((*text).to_owned()),
+        ["guard-anchor", row, col, text] => Step::GuardAnchor(Some(mark(row, col, text)?)),
+        ["guard-reading", text] if !text.is_empty() => Step::GuardReading((*text).to_owned()),
+        ["guard-anchor", "off"] => Step::GuardAnchor(None),
+        ["end-guard"] => Step::EndGuard,
         ["sleep", ms] => Step::Sleep(duration(ms)?),
         ["snap", name, markers @ ..]
             if !name.is_empty()
@@ -218,6 +227,10 @@ impl Script {
                 Step::Mouse(op, row, col) => terminal.mouse(op, *row, *col),
                 Step::ClickMarker(ch) => terminal.click_marker(*ch),
                 Step::Resize(cols, rows) => terminal.resize(*cols, *rows),
+                Step::GuardFrames(text) => terminal.guard_frames(text),
+                Step::GuardAnchor(anchor) => terminal.guard_anchor(anchor.clone()),
+                Step::GuardReading(prefix) => terminal.guard_reading_row(prefix),
+                Step::EndGuard => terminal.end_guard(),
                 Step::Sleep(time) => terminal.pump_for(*time),
                 Step::Snap(name, marks) => {
                     let ready = if marks.is_empty() {
