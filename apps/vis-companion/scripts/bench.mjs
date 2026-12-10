@@ -14,7 +14,7 @@ import { extname, join, relative, resolve } from 'node:path';
 import { finished } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { chromium } from 'playwright';
 import { censusHistoryFibers } from './bench-fibers.mjs';
 import { checkFirstHistoryPress, checkHistory, compareHistory, transcriptDOM, watchHistoryAnchor } from './bench-history.mjs';
@@ -336,7 +336,7 @@ function workMetrics(before, after) {
   };
 }
 
-async function measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, snapshotPrefix, checkHistoryParity, checkFirstPress, checkDOM }) {
+async function measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, snapshotPrefix, checkHistoryParity, checkFirstPress, captureDOM }) {
   const context = await browser.newContext({ viewport: VIEWPORT, serviceWorkers: 'block' });
   const errors = [];
   try {
@@ -487,8 +487,8 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
       return { idle_heap, history_heap, history_rows, fiber_census: await censusHistoryFibers(transcript) };
     }
 
-    if (checkDOM) {
-      const transcript_dom = await transcriptDOM(page, transcript, gateway.turns);
+    if (captureDOM) {
+      const transcript_dom = await transcriptDOM(page, transcript, gateway.turns, captureDOM);
       assert.deepEqual(errors, [], 'Uncaught browser errors');
       assert.deepEqual([...gateway.unknown], [], 'Unmocked gateway routes');
       return { history_rows, transcript_dom };
@@ -629,6 +629,25 @@ function summarize(samples) {
   }));
 }
 
+function domArtifact(path, state, position) {
+  return `${path}.${state}-${position}.html.gz`;
+}
+
+async function compareTranscriptDOM(dom, baseline, candidate) {
+  for (const [state, samples] of Object.entries(dom)) {
+    for (const position of Object.keys(samples)) {
+      const before = gunzipSync(await readFile(domArtifact(baseline, state, position)));
+      const after = gunzipSync(await readFile(domArtifact(candidate, state, position)));
+      if (before.equals(after)) continue;
+      let at = 0;
+      while (at < before.length && at < after.length && before[at] === after[at]) at++;
+      const excerpt = (html) => html.subarray(Math.max(0, at - 40), at + 100).toString();
+      assert.fail(`Transcript ${state} at ${position} differs at byte ${at}:\n` +
+        `main: ${excerpt(before)}\nbranch: ${excerpt(after)}`);
+    }
+  }
+}
+
 async function main() {
   const { values } = parseArgs({ options: {
     dir: { type: 'string', default: 'dist-web' }, runs: { type: 'string', default: '5' },
@@ -651,6 +670,8 @@ async function main() {
   const domFile = values['transcript-dom'];
   const domBaselineFile = values['transcript-dom-baseline'];
   const checkDOM = Boolean(domFile);
+  const captureDOM = checkDOM ? (state, position, html) =>
+    writeFile(domArtifact(domFile, state, position), gzipSync(html)) : null;
   assert(!domBaselineFile || checkDOM, '--transcript-dom-baseline needs --transcript-dom');
   assert(!checkDOM || (runs === 1 && !startupOnly && !snapshotPrefix && !values['check-history'] &&
     !values['check-first-press'] && !Number(values['history-idle-ms']) && !PROFILE && !TRACE),
@@ -684,7 +705,7 @@ async function main() {
       const samples = [];
       for (let run = 1; run <= runs; run++) {
         console.error(`Companion benchmark: run ${run}/${runs}`);
-        samples.push(await measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, snapshotPrefix, checkHistoryParity, checkFirstPress, checkDOM }));
+        samples.push(await measure(browser, gateway, origin, files, { startupOnly, historyIdleMs, snapshotPrefix, checkHistoryParity, checkFirstPress, captureDOM }));
       }
       const bundle = scriptSizes(files, files.keys());
       const result = {
@@ -701,8 +722,7 @@ async function main() {
       if (checkDOM) {
         const dom = samples[0].transcript_dom;
         await writeFile(domFile, JSON.stringify(dom, null, 2) + '\n');
-        if (domBaselineFile) assert.deepEqual(dom, JSON.parse(await readFile(domBaselineFile, 'utf8')),
-          'Transcript outerHTML changed');
+        if (domBaselineFile) await compareTranscriptDOM(dom, domBaselineFile, domFile);
       }
       if (baseline) compareHistory(baseline, samples[0].history_parity);
       const json = `${JSON.stringify(result, null, 2)}\n`;
