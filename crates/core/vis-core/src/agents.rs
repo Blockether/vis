@@ -786,7 +786,7 @@ async fn spawn(
             "The spawn key already names a different delegation",
         ));
     }
-    if row["session_id"] != child {
+    if str_field(&row, "session_id") != Some(child.as_str()) {
         return Ok(row);
     }
     if row["status"] == "queued" {
@@ -826,7 +826,7 @@ pub(crate) async fn fail_dispatch(
         )
         .await?
         .ok_or_else(|| unknown("Unknown subagent of this session"))?;
-    if terminal(&failed["status"]) {
+    if failed.get("status").is_some_and(terminal) {
         settle_attempts(gw, &failed).await?;
     }
     changed_row(gw, &failed).await?;
@@ -834,7 +834,8 @@ pub(crate) async fn fail_dispatch(
 }
 
 fn delegation_key(child: &str, row: &Value) -> String {
-    format!("agent-task:{child}:{}", row["resumed_at"])
+    let resumed = row.get("resumed_at").unwrap_or(&Value::Null);
+    format!("agent-task:{child}:{resumed}")
 }
 
 async fn delegate(
@@ -1193,9 +1194,10 @@ async fn alternatives(gw: &Gateway, allowed: &Value) -> Vec<ModelPin> {
         .collect()
 }
 
-fn turn_failure(row: &Value, content: Option<&Value>) -> Value {
+fn turn_failure(row: &Value, content: Option<&Value>, not_started: Option<&str>) -> Value {
     let Some(blocks) = content.and_then(Value::as_array) else {
-        return json!({"code":"not_started","message":"The child turn never started. Run the task again."});
+        let message = not_started.unwrap_or("The child turn never started. Run the task again.");
+        return json!({"code":"not_started","message":message});
     };
     if let Some(block) = blocks
         .iter()
@@ -1290,12 +1292,7 @@ async fn record(gw: &Gateway, row: &Value) -> Result<Value, ApiError> {
             result.insert("warning".into(), "No verifier outcome.".into());
         }
         if row["status"] == "failed" {
-            let mut failure = turn_failure(&route, content.as_ref());
-            if failure["code"] == "not_started"
-                && let Some(message) = str_field(row, "result")
-            {
-                failure["message"] = message.into();
-            }
+            let failure = turn_failure(&route, content.as_ref(), str_field(row, "result"));
             result.insert("error".into(), failure);
             result.insert(
                 "alternatives".into(),
@@ -1679,8 +1676,8 @@ async fn control(
 
 /// Stop one child using its stored row, whether or not its attempt is in memory.
 async fn cancel_child(gw: &Gateway, id: String, row: Value) -> Result<Value, ApiError> {
-    if terminal(&row["status"]) {
-        return Ok(json!({"session_id":id,"status":row["status"],"cancelled":[]}));
+    if row.get("status").is_some_and(terminal) {
+        return Ok(json!({"session_id":id,"status":row.get("status"),"cancelled":[]}));
     }
     let store = &gw.services().store;
     let row = store
@@ -1711,7 +1708,7 @@ async fn cancel_child(gw: &Gateway, id: String, row: Value) -> Result<Value, Api
         gw.team().settle_watches(leader, true);
     }
     stopped?;
-    Ok(json!({"session_id":id,"status":row["status"],"cancelled":[id]}))
+    Ok(json!({"session_id":id,"status":row.get("status"),"cancelled":[id]}))
 }
 
 async fn cancel_by_id(gw: &Gateway, actor: &str, args: Value) -> Result<Value, ApiError> {
@@ -1719,7 +1716,11 @@ async fn cancel_by_id(gw: &Gateway, actor: &str, args: Value) -> Result<Value, A
     let reference = bounded(&args, "task", 256, true)?;
     let (id, row) = controlled(gw, actor, reference, false).await?;
     let row = row
-        .filter(|row| row["leader_id"] == actor && row["parent_id"] == actor)
+        .filter(|row| {
+            ["leader_id", "parent_id"]
+                .into_iter()
+                .all(|key| row.get(key).and_then(Value::as_str) == Some(actor))
+        })
         .ok_or_else(|| conflict("not-owner", "Only the leader can cancel this subagent"))?;
     cancel_child(gw, id, row).await
 }
@@ -1823,7 +1824,7 @@ pub async fn finish(
             .unwrap_or_default()
             .max(row["inherited_turns"].as_i64().unwrap_or_default());
         let content = store.agent_answer(sid.into(), after).await?;
-        let error = turn_failure(&row, content.as_ref());
+        let error = turn_failure(&row, content.as_ref(), None);
         if error["code"] == "rate_limited"
             && let Some(provider) = str_field(&error, "provider")
         {
@@ -1878,14 +1879,12 @@ pub async fn stop_children(gw: &Gateway, leader: &str) -> Result<(), ApiError> {
 pub async fn recover_queued(gw: &Gateway, leader: &str) -> Result<(), ApiError> {
     let store = &gw.services().store;
     for row in store.agent_list(leader.into()).await? {
-        if row["status"] != "queued" {
+        if str_field(&row, "status") != Some("queued") {
             continue;
         }
         let child = needed(&row, "session_id")?;
-        let before = row["resumed_turns"]
-            .as_i64()
-            .unwrap_or_default()
-            .max(row["inherited_turns"].as_i64().unwrap_or_default());
+        let turns = |key| row.get(key).and_then(Value::as_i64).unwrap_or_default();
+        let before = turns("resumed_turns").max(turns("inherited_turns"));
         let has_turn = store
             .session_get(child.into())
             .await?
@@ -1903,7 +1902,7 @@ pub async fn recover_queued(gw: &Gateway, leader: &str) -> Result<(), ApiError> 
         if let Some(record) = store
             .council_replay(leader.into(), delegation_key(child, &row))
             .await?
-            && let Some(entry) = record.entry["entry_id"].as_i64()
+            && let Some(entry) = record.entry.get("entry_id").and_then(Value::as_i64)
         {
             store.council_skip_wake(entry, child.into(), false).await?;
         }
@@ -1913,6 +1912,13 @@ pub async fn recover_queued(gw: &Gateway, leader: &str) -> Result<(), ApiError> 
 
 /// Move waiting tasks into slots freed by completed or refused attempts.
 pub async fn advance_waiting(gw: &Gateway, leader: &str) -> Result<(), ApiError> {
+    struct Pass<'a>(&'a RefCell<BTreeMap<String, bool>>, &'a str);
+    impl Drop for Pass<'_> {
+        fn drop(&mut self) {
+            self.0.borrow_mut().remove(self.1);
+        }
+    }
+
     let passes = &gw.team().advancing;
     {
         let mut passes = passes.borrow_mut();
@@ -1921,12 +1927,6 @@ pub async fn advance_waiting(gw: &Gateway, leader: &str) -> Result<(), ApiError>
             return Ok(());
         }
         passes.insert(leader.into(), false);
-    }
-    struct Pass<'a>(&'a RefCell<BTreeMap<String, bool>>, &'a str);
-    impl Drop for Pass<'_> {
-        fn drop(&mut self) {
-            self.0.borrow_mut().remove(self.1);
-        }
     }
     let _pass = Pass(passes, leader);
     loop {
@@ -1979,7 +1979,7 @@ async fn promote_waiting(gw: &Gateway, leader: &str) -> Result<(), ApiError> {
         {
             continue;
         }
-        let Some(mut next) = store
+        let Some(next) = store
             .agent_patch(
                 needed(row, "session_id")?.into(),
                 json!({"expected_status":"waiting", "status":status}),
@@ -1988,22 +1988,8 @@ async fn promote_waiting(gw: &Gateway, leader: &str) -> Result<(), ApiError> {
         else {
             continue;
         };
-        let admission = async {
-            if next["status"] == "queued" {
-                delegate(gw, &next, needed(&next, "task")?, None).await?;
-            }
-            Ok::<_, ApiError>(())
-        }
-        .await;
-        if let Err(error) = admission {
-            next = fail_dispatch(gw, &next, error.message()).await?;
-        } else {
-            if next["status"] == "blocked" {
-                settle_attempts(gw, &next).await?;
-            }
-            changed_row(gw, &next).await?;
-        }
-        if active(&next["status"]) {
+        let next = settle_promotion(gw, next).await?;
+        if next.get("status").is_some_and(active) {
             slots = slots.saturating_sub(1);
         }
         if let Some(slot) = rows.get_mut(i) {
@@ -2011,6 +1997,21 @@ async fn promote_waiting(gw: &Gateway, leader: &str) -> Result<(), ApiError> {
         }
     }
     Ok(())
+}
+
+async fn settle_promotion(gw: &Gateway, next: Value) -> Result<Value, ApiError> {
+    match str_field(&next, "status") {
+        Some("queued") => {
+            let admission = async { delegate(gw, &next, needed(&next, "task")?, None).await }.await;
+            if let Err(error) = admission {
+                return fail_dispatch(gw, &next, error.message()).await;
+            }
+        }
+        Some("blocked") => settle_attempts(gw, &next).await?,
+        _ => (),
+    }
+    changed_row(gw, &next).await?;
+    Ok(next)
 }
 
 /// Read Council data for the group of an admitted session worker.
@@ -2097,24 +2098,7 @@ pub async fn host_call(
         "council.ask" | "council.ask_budget" | "council.ask_files" => {
             ask(gw, sid, activation, name, args).await
         }
-        "council.result" => {
-            allowed_fields(&args, &["text", "outcome"])?;
-            let text = bounded(&args, "text", 400, true)?;
-            let store = &gw.services().store;
-            let Some(row) = store.agent_get(sid.into()).await? else {
-                return Err(invalid("Only a subagent can report a result"));
-            };
-            let mut patch = json!({"result":text});
-            if let Some(outcome) = args.get("outcome") {
-                if !matches!(outcome.as_str(), Some("passed" | "failed")) {
-                    return Err(invalid("Outcome must be passed or failed"));
-                }
-                patch["outcome"] = outcome.clone();
-            }
-            let row = store.agent_patch(sid.into(), patch).await?.unwrap_or(row);
-            changed_row(gw, &row).await?;
-            Ok(Value::Null)
-        }
+        "council.result" => report_result(gw, sid, &args).await,
         "subagent.wait" => wait_for(gw, sid, args).await,
         "subagent.cancel" => {
             allowed_fields(&args, &["task_id"])?;
@@ -2154,6 +2138,25 @@ pub async fn host_call(
         }
         _ => Err(invalid("Unknown Council host call")),
     }
+}
+
+async fn report_result(gw: &Gateway, sid: &str, args: &Value) -> Result<Value, ApiError> {
+    allowed_fields(args, &["text", "outcome"])?;
+    let text = bounded(args, "text", 400, true)?;
+    let store = &gw.services().store;
+    let Some(row) = store.agent_get(sid.into()).await? else {
+        return Err(invalid("Only a subagent can report a result"));
+    };
+    let mut patch = json!({"result":text});
+    if let Some(outcome) = args.get("outcome") {
+        if !matches!(outcome.as_str(), Some("passed" | "failed")) {
+            return Err(invalid("Outcome must be passed or failed"));
+        }
+        patch["outcome"] = outcome.clone();
+    }
+    let row = store.agent_patch(sid.into(), patch).await?.unwrap_or(row);
+    changed_row(gw, &row).await?;
+    Ok(Value::Null)
 }
 
 fn require_activation(gw: &Gateway, sid: &str, activation: &str) -> Result<(), ApiError> {
@@ -3071,7 +3074,7 @@ mod tests {
             {"type":"error","code":"provider_rate_limit","provider":"backup","title":"Provider rate-limited"},
         ]);
         assert_eq!(
-            turn_failure(&route, Some(&content)),
+            turn_failure(&route, Some(&content), None),
             json!({"code":"rate_limited","message":"Provider rate-limited","provider":"backup","model":"model"})
         );
     }

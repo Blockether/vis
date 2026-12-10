@@ -290,6 +290,43 @@ impl NativeTurns {
         self.0.gateway.replace(Rc::downgrade(gateway));
         self.0.factories.attach(gateway);
     }
+    async fn open_council_context(
+        &self,
+        sid: &str,
+        turn: &Turn,
+        route: Option<&canonical::Route>,
+        leader: bool,
+    ) {
+        if leader
+            && let Some(gw) = self.gateway()
+            && let Err(error) = agents::recover_queued(&gw, sid).await
+        {
+            glog!(session = sid; "Cannot recover queued subagents: {error:?}");
+        }
+        self.0.contexts.borrow_mut().insert(
+            sid.into(),
+            CouncilRun {
+                parent: ParentContext {
+                    turn_id: turn.turn_id.clone(),
+                    activation_id: turn.turn_id.clone(),
+                    route: route.map(|r| ModelPin {
+                        provider: r.provider.clone(),
+                        model: r.model.clone(),
+                    }),
+                    checkpoint: None,
+                },
+                position: turn.position,
+                iteration: None,
+            },
+        );
+        if leader
+            && let Some(gw) = self.gateway()
+            && let Err(error) = agents::advance_waiting(&gw, sid).await
+        {
+            glog!(session = sid; "Cannot advance waiting subagents: {error:?}");
+        }
+    }
+
     fn gateway(&self) -> Option<Rc<Gateway>> {
         self.0.gateway.borrow().upgrade()
     }
@@ -527,34 +564,7 @@ impl NativeTurns {
                 }
             }
             if group.is_some() {
-                if child.is_none()
-                    && let Some(gw) = this.gateway()
-                    && let Err(error) = agents::recover_queued(&gw, &sid).await
-                {
-                    glog!(session = sid; "Cannot recover queued subagents: {error:?}");
-                }
-                this.0.contexts.borrow_mut().insert(
-                    sid.clone(),
-                    CouncilRun {
-                        parent: ParentContext {
-                            turn_id: id.clone(),
-                            activation_id: id.clone(),
-                            route: execution.route.as_ref().map(|r| ModelPin {
-                                provider: r.provider.clone(),
-                                model: r.model.clone(),
-                            }),
-                            checkpoint: None,
-                        },
-                        position: turn.position,
-                        iteration: None,
-                    },
-                );
-                if child.is_none()
-                    && let Some(gw) = this.gateway()
-                    && let Err(error) = agents::advance_waiting(&gw, &sid).await
-                {
-                    glog!(session = sid; "Cannot advance waiting subagents: {error:?}");
-                }
+                this.open_council_context(&sid, &turn, execution.route.as_ref(), child.is_none()).await;
                 if prompt.is_none() {
                     let pos = base.messages.iter().take_while(|m| m.role == Role::System).count();
                     base.messages.insert(pos, text_message(Role::System, agents::role_guide(child.is_some())));

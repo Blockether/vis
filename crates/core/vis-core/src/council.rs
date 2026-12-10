@@ -464,52 +464,21 @@ async fn dispatched(
         if snapshot.iter().any(|m| m.session_id == recipient) {
             continue;
         }
-        let child = store.agent_get(recipient.into()).await?;
-        let leader_active = child
-            .as_ref()
-            .and_then(|row| row["leader_id"].as_str())
-            .is_some_and(|leader| gw.services().turns.parent_context(leader).is_some());
-        let mut allowed = can_wake(
-            author,
-            author_row.as_ref(),
-            recipient,
-            child.as_ref(),
-            leader_active,
-            !entry["reply_to"].is_null(),
-        );
-        let resumed = if allowed
-            && child
-                .as_ref()
-                .is_some_and(|row| crate::agents::terminal(&row["status"]))
-        {
-            let turns = store
-                .session_get(recipient.into())
-                .await?
-                .map(|f| f.turn_count)
-                .unwrap_or_default();
-            let at = gw.ports().clock.wall_ms().min(i64::MAX as u64) as i64;
-            let resumed = store.agent_resume(recipient.into(), turns, at).await?;
-            allowed = resumed.is_some();
+        let reply = entry.get("reply_to").is_some_and(|reply| !reply.is_null());
+        let (allowed, resumed) =
+            prepare_recipient(gw, author, author_row.as_ref(), recipient, reply).await?;
+        let files = files.filter(|_| {
             resumed
-        } else {
-            None
-        };
-        let admission = async {
-            if !allowed {
-                return Ok(false);
-            }
-            if resumed
                 .as_ref()
-                .is_some_and(|row| row["parent_id"] == author)
-                && let Some(files) = files
-            {
-                store
-                    .agent_patch(recipient.into(), json!({"files":files}))
-                    .await?;
-            }
-            crate::agents::start_council_turn(gw, recipient, entry).await
-        }
-        .await;
+                .and_then(|row| row.get("parent_id"))
+                .and_then(Value::as_str)
+                == Some(author)
+        });
+        let admission = if allowed {
+            admit_recipient(gw, recipient, entry, files).await
+        } else {
+            Ok(false)
+        };
         if matches!(admission, Ok(true)) {
             continue;
         }
@@ -522,16 +491,80 @@ async fn dispatched(
                 .err()
                 .cloned()
                 .unwrap_or_else(dispatch_refused);
-            crate::agents::fail_dispatch(gw, &row, failure.message()).await?;
-            if let Some(leader) = row["leader_id"].as_str() {
-                crate::agents::advance_waiting(gw, leader).await?;
-            }
+            fail_resumed_recipient(gw, &row, &failure).await?;
         }
         admission?;
         skipped?;
         if task {
             return Err(dispatch_refused());
         }
+    }
+    Ok(())
+}
+
+async fn prepare_recipient(
+    gw: &Gateway,
+    author: &str,
+    author_row: Option<&Value>,
+    recipient: &str,
+    reply: bool,
+) -> Result<(bool, Option<Value>), ApiError> {
+    let store = &gw.services().store;
+    let child = store.agent_get(recipient.into()).await?;
+    let leader_active = child
+        .as_ref()
+        .and_then(|row| row.get("leader_id"))
+        .and_then(Value::as_str)
+        .is_some_and(|leader| gw.services().turns.parent_context(leader).is_some());
+    let allowed = can_wake(
+        author,
+        author_row,
+        recipient,
+        child.as_ref(),
+        leader_active,
+        reply,
+    );
+    if !allowed
+        || !child
+            .as_ref()
+            .and_then(|row| row.get("status"))
+            .is_some_and(crate::agents::terminal)
+    {
+        return Ok((allowed, None));
+    }
+    let turns = store
+        .session_get(recipient.into())
+        .await?
+        .map(|f| f.turn_count)
+        .unwrap_or_default();
+    let at = gw.ports().clock.wall_ms().min(i64::MAX as u64) as i64;
+    let resumed = store.agent_resume(recipient.into(), turns, at).await?;
+    Ok((resumed.is_some(), resumed))
+}
+
+async fn admit_recipient(
+    gw: &Gateway,
+    recipient: &str,
+    entry: &Value,
+    files: Option<&Value>,
+) -> Result<bool, ApiError> {
+    if let Some(files) = files {
+        gw.services()
+            .store
+            .agent_patch(recipient.into(), json!({"files":files}))
+            .await?;
+    }
+    crate::agents::start_council_turn(gw, recipient, entry).await
+}
+
+async fn fail_resumed_recipient(
+    gw: &Gateway,
+    row: &Value,
+    failure: &ApiError,
+) -> Result<(), ApiError> {
+    crate::agents::fail_dispatch(gw, row, failure.message()).await?;
+    if let Some(leader) = row.get("leader_id").and_then(Value::as_str) {
+        crate::agents::advance_waiting(gw, leader).await?;
     }
     Ok(())
 }
