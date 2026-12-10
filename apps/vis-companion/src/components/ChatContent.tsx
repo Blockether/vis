@@ -4326,6 +4326,14 @@ type Neighbourhood = {
   groups: Element[][] | null;
   /** A settle is queued for the end of this task. */
   queued: boolean;
+  /** The targets the observer has now. */
+  watched: Set<Element>;
+  /** The turn that holds each part, by markup. */
+  ownerOf: Map<Element, Element>;
+  /** The parts of each turn. */
+  parts: Map<Element, Set<Element>>;
+  /** Parts placed at the end of the commit, once their turn has registered. */
+  unplaced: Set<Element>;
 };
 
 const scrollerNeighbourhoods = new WeakMap<Element, Neighbourhood>();
@@ -4391,14 +4399,24 @@ function neighbourhoodFor(root: Element | null): Neighbourhood | null {
   const report = new Map<Element, (near: boolean) => void>();
   const observer = new IntersectionObserver(
     (entries) => {
+      const moved: Element[] = [];
       for (const entry of entries) {
-        if (seen.has(entry.target)) seen.set(entry.target, entry.isIntersecting);
+        const box = entry.target;
+        if (!hood.watched.has(box) || !seen.has(box)) continue;
+        if (seen.get(box) !== entry.isIntersecting && hood.parts.has(box)) moved.push(box);
+        seen.set(box, entry.isIntersecting);
+      }
+      for (const owner of moved) {
+        for (const part of hood.parts.get(owner) ?? []) placePart(hood, part);
       }
       settle(hood);
     },
     { root, rootMargin: PAINT_SKIP_NEAR_MARGIN },
   );
-  const hood: Neighbourhood = { observer, seen, told, report, order: [], groups: null, queued: false };
+  const hood: Neighbourhood = {
+    observer, seen, told, report, order: [], groups: null, queued: false,
+    watched: new Set(), ownerOf: new Map(), parts: new Map(), unplaced: new Set(),
+  };
   if (root) scrollerNeighbourhoods.set(root, hood);
   else windowNeighbourhood = hood;
   return hood;
@@ -4411,6 +4429,49 @@ function neighbourhoodFor(root: Element | null): Neighbourhood | null {
  * before the quiet period the skip waits out, and warmth gates nothing but
  * arming.
  */
+function watch(hood: Neighbourhood, box: Element): void {
+  if (hood.watched.has(box)) return;
+  hood.watched.add(box);
+  hood.observer.observe(box);
+}
+
+function unwatch(hood: Neighbourhood, box: Element): void {
+  if (hood.watched.delete(box)) hood.observer.unobserve(box);
+}
+
+/**
+ * A part lies inside its turn, and both use one root and one margin: while the turn is
+ * outside the band, so is the part. The observer then follows only the turn. Measured in
+ * Chromium on 2 000 turns, every part watched on every frame was the largest main-thread cost.
+ * Returns true when the part stopped being seen.
+ */
+function placePart(hood: Neighbourhood, part: Element): boolean {
+  const owner = hood.ownerOf.get(part);
+  if (!owner || !hood.seen.has(owner) || hood.seen.get(owner)) {
+    watch(hood, part);
+    return false;
+  }
+  unwatch(hood, part);
+  const was = hood.seen.get(part);
+  hood.seen.set(part, false);
+  return was === true;
+}
+
+/** Place the parts of this commit after every turn of it has registered. */
+function queuePlacement(hood: Neighbourhood, parts: Iterable<Element>): void {
+  const wasEmpty = hood.unplaced.size === 0;
+  for (const part of parts) hood.unplaced.add(part);
+  if (!wasEmpty || hood.unplaced.size === 0) return;
+  queueMicrotask(() => {
+    let lost = false;
+    for (const part of hood.unplaced) {
+      if (hood.seen.has(part) && placePart(hood, part)) lost = true;
+    }
+    hood.unplaced.clear();
+    if (lost) settle(hood);
+  });
+}
+
 function observeNear(box: Element, onNear: (near: boolean) => void): () => void {
   const hood = neighbourhoodFor(scrollerOf(box));
   if (!hood) return () => {};
@@ -4418,13 +4479,34 @@ function observeNear(box: Element, onNear: (near: boolean) => void): () => void 
   hood.seen.set(box, false);
   hood.report.set(box, onNear);
   hood.groups = null;
-  hood.observer.observe(box);
+  // A part registers before its turn: layout effects run from the leaves up.
+  const owner = box.parentElement?.closest('[data-transcript-message]');
+  if (owner) {
+    hood.ownerOf.set(box, owner);
+    const parts = hood.parts.get(owner);
+    if (parts) parts.add(box);
+    else hood.parts.set(owner, new Set([box]));
+    queuePlacement(hood, [box]);
+  } else {
+    watch(hood, box);
+  }
+  const ownParts = hood.parts.get(box);
+  if (ownParts) queuePlacement(hood, ownParts);
   return () => {
-    hood.observer.unobserve(box);
+    unwatch(hood, box);
     hood.seen.delete(box);
     hood.told.delete(box);
     hood.report.delete(box);
     hood.groups = null;
+    if (owner) {
+      const parts = hood.parts.get(owner);
+      parts?.delete(box);
+      if (parts?.size === 0) hood.parts.delete(owner);
+      hood.ownerOf.delete(box);
+    }
+    // A turn that goes while its parts stay leaves them to the observer.
+    const left = hood.parts.get(box);
+    if (left) queuePlacement(hood, left);
     // A page of turns unmounts in one commit: settle once for all of them, not once each.
     if (hood.queued) return;
     hood.queued = true;

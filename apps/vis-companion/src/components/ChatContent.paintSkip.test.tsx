@@ -502,6 +502,25 @@ describe('the turn beside the one being read is never skipped', () => {
     expect(reading.style.contentVisibility).toBe('');
   });
 
+  it('watches the parts of a turn only while the turn is in the band', async () => {
+    // Regression: the observer followed every turn AND every part, 4 000 targets for a
+    // 2 000-turn session, and Chromium spent 2.4 s of a streamed answer intersecting them.
+    // A part lies inside its turn, so a turn outside the band says the same of its parts.
+    const { box } = mount();
+    const part = box.querySelector('[data-transcript-part]') as HTMLElement;
+    expect(part).not.toBeNull();
+    await act(async () => {});
+    const watched = (target: Element) => neighbours.some((neighbour) => neighbour.target === target);
+    expect(watched(box)).toBe(true);
+    expect(watched(part)).toBe(false);
+
+    nearby(box, true);
+    expect(watched(part)).toBe(true);
+
+    nearby(box, false);
+    expect(watched(part)).toBe(false);
+  });
+
   it('keeps the turn order between reports while no turn comes or goes', () => {
     // Regression: each report sorted every turn by DOM position again. A 2 000-turn
     // session that streamed spent most of its main thread there (4.1 s of script for
