@@ -396,7 +396,7 @@ mod tests {
 
     #[test]
     fn complete_digest_includes_root_modes_and_modified_utf_paths() {
-        let root = crate::native::process::PrivateDir::make(&std::env::temp_dir()).unwrap();
+        let root = tempfile::tempdir().unwrap();
         let folder = root.path().canonicalize().unwrap();
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
         let entry = folder.join("x😀");
@@ -420,7 +420,7 @@ mod tests {
 
     #[test]
     fn review_marker_never_changes_under_same_path() {
-        let root = crate::native::process::PrivateDir::make(&std::env::temp_dir()).unwrap();
+        let root = tempfile::tempdir().unwrap();
         let marker = root.path().join("release");
         mark(root.path(), &marker, &"0".repeat(64)).unwrap();
         assert!(mark(root.path(), &marker, &"1".repeat(64)).is_err());

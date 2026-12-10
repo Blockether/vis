@@ -211,12 +211,11 @@ mod platform {
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
-    use crate::native::process::PrivateDir;
     use std::{fs, os::unix::fs::PermissionsExt, process::Command};
 
     #[test]
     fn executing_a_watched_file_does_not_discard_its_review() {
-        let home = PrivateDir::make(&std::env::temp_dir()).unwrap();
+        let home = tempfile::tempdir().unwrap();
         let path = home.path().canonicalize().unwrap().join("entry");
         fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();

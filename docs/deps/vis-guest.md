@@ -4,6 +4,7 @@
 | --- | --- | --- |
 | serde | Typed guest frames, descriptors, worker values and jail capabilities | Build-only derives, shared runtime code |
 | serde_json | JSON Lines, descriptor JSON, capability JSON and JSON text in Python replies | Shared JSON code only |
+| tempfile (test only) | Remove package review fixtures on test exit | None in releases. |
 | vis-testkit (test only) | Contract checks for descriptors and frames. Load the session descriptor fixture | None in releases. |
 | vis-codec (`native`) | Worker chunks and streamed seal checks | Already linked by the gateway. |
 | vis-policy (`native`) | File access and jail profiles | Shared Rust policy code. |

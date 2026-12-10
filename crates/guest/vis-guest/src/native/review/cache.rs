@@ -320,7 +320,7 @@ fn ext4(file: &File) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::{PackageDigestInput, Target, process::PrivateDir, review::portable_sha256};
+    use crate::native::{PackageDigestInput, Target, review::portable_sha256};
     use std::{
         fs::FileTimes,
         os::unix::fs::symlink,
@@ -331,7 +331,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn bulk_stats_agree_with_the_verified_apfs_tree() {
-        let home = PrivateDir::make(&std::env::temp_dir()).unwrap();
+        let home = tempfile::tempdir().unwrap();
         let root = home.path().canonicalize().unwrap();
         let Some(meta) = root_metadata(&root) else {
             return;
@@ -369,7 +369,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(40));
             portable_sha256(input)
         }
-        let home = PrivateDir::make(&std::env::temp_dir()).unwrap();
+        let home = tempfile::tempdir().unwrap();
         let store = home.path().canonicalize().unwrap().join("runtimes");
         let root = store.join("example/1.0.0");
         fs::create_dir_all(root.join("bin")).unwrap();
@@ -424,7 +424,7 @@ mod tests {
             HASHES.fetch_add(1, Ordering::Relaxed);
             portable_sha256(input)
         }
-        let home = PrivateDir::make(&std::env::temp_dir()).unwrap();
+        let home = tempfile::tempdir().unwrap();
         let store = home.path().canonicalize().unwrap().join("runtimes");
         let root = store.join("example/1.0.0");
         fs::create_dir_all(root.join("bin")).unwrap();
@@ -517,7 +517,7 @@ mod tests {
 
     #[test]
     fn a_quiet_watch_skips_the_metadata_walk_until_an_edit() {
-        let home = PrivateDir::make(&std::env::temp_dir()).unwrap();
+        let home = tempfile::tempdir().unwrap();
         let store = home.path().canonicalize().unwrap().join("runtimes");
         let root = store.join("example/1.0.0");
         fs::create_dir_all(root.join("bin")).unwrap();

@@ -156,12 +156,7 @@ mod tests {
             installed.add(
                 &mut tools,
                 Worker {
-                    peer: services::WorkerPeer::new(
-                        Box::new(Fake(name)),
-                        Scratch(PathBuf::new()),
-                        None,
-                        String::new(),
-                    ),
+                    peer: services::WorkerPeer::new(Box::new(Fake(name)), None, String::new()),
                     discovered: false,
                     owner: name.into(),
                     views: None,

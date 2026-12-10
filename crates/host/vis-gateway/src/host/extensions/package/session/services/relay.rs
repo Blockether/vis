@@ -1,6 +1,5 @@
 //! Serialize worker View events with ordinary worker calls.
 
-use super::super::Scratch;
 use crate::store::guest_files::Active;
 use serde_json::{Value, json};
 use std::{
@@ -27,14 +26,12 @@ pub(in super::super) struct WorkerPeer {
     identity: RefCell<Option<Rc<()>>>,
     root: Option<PathBuf>,
     sid: String,
-    _scratch: Scratch,
     turn_context: RefCell<Option<(Active, Weak<Relay>)>>,
 }
 
 impl WorkerPeer {
     pub(in super::super) fn new(
         wire: Box<dyn RuntimeWorker>,
-        scratch: Scratch,
         root: Option<PathBuf>,
         sid: String,
     ) -> Rc<Self> {
@@ -44,7 +41,6 @@ impl WorkerPeer {
             identity: RefCell::new(Some(Rc::new(()))),
             root,
             sid,
-            _scratch: scratch,
             turn_context: RefCell::default(),
         });
         if !peer.sid.is_empty() {

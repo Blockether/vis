@@ -259,9 +259,7 @@ mod watch {
 
 #[cfg(test)]
 mod tests {
-    use crate::native::{
-        PackageDigestInput, Target, package::NAME, process::PrivateDir, review::portable_sha256,
-    };
+    use crate::native::{PackageDigestInput, Target, package::NAME, review::portable_sha256};
     use std::{
         fs::{self, FileTimes, OpenOptions},
         io,
@@ -276,7 +274,7 @@ mod tests {
             HASHES.fetch_add(1, Ordering::Relaxed);
             portable_sha256(input)
         }
-        let home = PrivateDir::make(&std::env::temp_dir()).unwrap();
+        let home = tempfile::tempdir().unwrap();
         let store = home.path().canonicalize().unwrap().join("runtimes");
         let root = store.join("example/1.0.0");
         fs::create_dir_all(root.join("bin")).unwrap();

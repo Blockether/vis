@@ -18,14 +18,17 @@ pub(super) struct Directories {
     root: PathBuf,
     live: Mutex<Vec<(CallId, PathBuf)>>,
     runtime: tokio::runtime::Handle,
+    // The host services outlive the worker handle while the reader reaps the process.
+    _owner: super::super::Scratch,
 }
 
 impl Directories {
-    pub(super) fn new(root: PathBuf) -> Self {
+    pub(super) fn new(root: PathBuf, owner: super::super::Scratch) -> Self {
         Self {
             root,
             live: Mutex::default(),
             runtime: tokio::runtime::Handle::current(),
+            _owner: owner,
         }
     }
 

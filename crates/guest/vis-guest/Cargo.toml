@@ -35,6 +35,7 @@ uds_windows = { version = "1", optional = true }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Threading"], optional = true }
 
 [dev-dependencies]
+tempfile.workspace = true
 vis-testkit = { path = "../../test/vis-testkit" }
 
 [[test]]

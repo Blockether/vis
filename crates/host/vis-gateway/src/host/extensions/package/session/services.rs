@@ -273,8 +273,8 @@ impl Services {
         self
     }
 
-    pub(super) fn with_scratch(mut self, root: std::path::PathBuf) -> Self {
-        self.scratch = Some(scratch::Directories::new(root));
+    pub(super) fn with_scratch(mut self, root: std::path::PathBuf, owner: super::Scratch) -> Self {
+        self.scratch = Some(scratch::Directories::new(root, owner));
         self
     }
 

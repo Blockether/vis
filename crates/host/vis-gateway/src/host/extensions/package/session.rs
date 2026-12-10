@@ -1142,7 +1142,6 @@ struct Prepared {
     run: PathBuf,
     boot: Vec<PathBuf>,
     namespace: Namespace,
-    scratch: Scratch,
     relay_root: Option<PathBuf>,
     owner: String,
     declaration: Value,
@@ -1273,7 +1272,7 @@ fn prepare(
         .with_interactive(interactive, automation_input)
         .with_bus(bus.clone())
         .with_settings(settings)
-        .with_scratch(run.clone())
+        .with_scratch(run.clone(), scratch)
         .with_host_env(env)
         .with_nested(nested)
         .with_provider(provider.clone());
@@ -1305,7 +1304,6 @@ fn prepare(
         run,
         boot,
         namespace,
-        scratch,
         relay_root,
         owner,
         declaration,
@@ -1339,7 +1337,6 @@ async fn finish(
 ) -> io::Result<(Worker, Bound, Value)> {
     let Prepared {
         discovered,
-        scratch,
         relay_root,
         owner,
         declaration,
@@ -1358,7 +1355,7 @@ async fn finish(
         bus.set_call_owned(hello.supports(CALL_OWNED_BUS));
         bus.set_gateway_stream(stream_offered && hello.supports(GATEWAY_STREAM));
     }
-    let peer = services::WorkerPeer::new(peer, scratch, relay_root, host.session.clone());
+    let peer = services::WorkerPeer::new(peer, relay_root, host.session.clone());
     relay.install(&peer, hello, host.attachments.clone());
     let bound = if let Some(bound) = bound {
         bound
@@ -2180,7 +2177,6 @@ mod tests {
             Worker {
                 peer: services::WorkerPeer::new(
                     Box::new(Slow(budget.clone())),
-                    Scratch(PathBuf::new()),
                     None,
                     String::new(),
                 ),
