@@ -7,13 +7,22 @@ const RELEASE: &str = include_str!("../../../../../contract/fixtures/runtime-rel
 const PACKAGE: &str = include_str!("../../../../../contract/fixtures/runtime-package.json");
 
 fn fixture() -> Value {
-    serde_json::from_str(RELEASE).unwrap()
+    let mut doc: Value = serde_json::from_str(RELEASE).unwrap();
+    doc["protocol"] = json!({"min":2,"max":2});
+    doc
 }
 
 fn archive(version: &str, body: &[u8]) -> Vec<u8> {
     let mut descriptor: Value = serde_json::from_str(PACKAGE).unwrap();
     descriptor = descriptor["valid"]["Session role only"]["value"].clone();
     descriptor["version"] = json!(version);
+    descriptor["descriptor_version"] = json!(3);
+    descriptor
+        .as_object_mut()
+        .unwrap()
+        .remove("protocol_version");
+    descriptor["protocols"] = json!({"session": 2});
+    descriptor["session"]["state"] = json!({"format_id": "fixture", "format_version": 1});
     write::zip(
         &[
             Entry {
@@ -116,8 +125,8 @@ fn existing_tree_cannot_be_replaced_and_pins_and_bundles_cannot_be_removed() {
 
 #[test]
 fn platform_protocol_preflight_accepts_supported_session_peers() {
-    assert!(runtime_store::supports_protocol_range(1, 1));
-    assert_eq!(runtime_store::supports_protocol_range(2, 2), cfg!(unix));
+    assert!(!runtime_store::supports_protocol_range(1, 1));
+    assert!(runtime_store::supports_protocol_range(2, 2));
     assert!(!runtime_store::supports_protocol_range(2, 1));
 }
 
