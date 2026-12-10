@@ -1,8 +1,8 @@
 //! Index exact bubble heights, keeping paint rows only for recently visited bubbles.
 
 use std::{
-    cell::{OnceCell, RefCell},
-    collections::{BTreeMap, VecDeque},
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet, VecDeque},
     ops::{Deref, Range},
     sync::Arc,
 };
@@ -41,7 +41,7 @@ impl Layout<'_> {
 struct Measure {
     full: usize,
     before_user: usize,
-    search: OnceCell<Vec<String>>,
+    search: Option<SearchRows>,
 }
 
 impl Measure {
@@ -55,8 +55,56 @@ impl Measure {
         Self {
             full,
             before_user,
-            search: OnceCell::new(),
+            search: Some(SearchRows::new(rows)),
         }
+    }
+    fn estimate(previous: Option<&Self>, bubble: &Bubble, cols: usize) -> Self {
+        let full = previous.filter(|size| size.full != 0).map_or_else(
+            || 4 + bubble.text.len().div_ceil(cols - 4),
+            |size| size.full,
+        );
+        let before_user = previous
+            .filter(|size| size.before_user != 0)
+            .map_or(full, |size| size.before_user);
+        Self {
+            full,
+            before_user,
+            search: None,
+        }
+    }
+
+    fn len(&self, next: Option<&Bubble>) -> usize {
+        if next.is_some_and(|bubble| bubble.role == Role::User) {
+            self.before_user
+        } else {
+            self.full
+        }
+    }
+}
+
+/// Only searchable text and row boundaries survive paint-row eviction.
+struct SearchRows {
+    text: String,
+    ends: Vec<usize>,
+}
+
+impl SearchRows {
+    fn new(rows: &[Row]) -> Self {
+        let mut text = String::new();
+        let mut ends = Vec::with_capacity(rows.len() + 1);
+        ends.push(0);
+        for row in rows {
+            row.append_text(&mut text);
+            ends.push(text.len());
+        }
+        Self { text, ends }
+    }
+
+    fn iter(&self, len: usize) -> impl Iterator<Item = &str> {
+        self.ends
+            .windows(2)
+            .take(len)
+            .map(|ends| &self.text[ends[0]..ends[1]])
     }
 }
 
@@ -91,17 +139,43 @@ impl Cache {
         // Never drop a painted bubble between the cell, hit and image passes,
         // even when a single visible bubble is larger than the normal cache.
         while self.entries.len() > CACHE_BUBBLES || self.rows > CACHE_ROWS {
-            let Some(i) = self
-                .entries
-                .iter()
-                .position(|(index, _)| !self.visible.contains(index))
-            else {
+            let Some(i) = self.eviction_candidate() else {
                 break;
             };
             if let Some((_, gone)) = self.entries.remove(i) {
                 self.rows -= gone.len();
             }
         }
+    }
+
+    fn distance(&self, index: usize) -> usize {
+        if index < self.visible.start {
+            self.visible.start - index
+        } else {
+            index.saturating_sub(self.visible.end.saturating_sub(1))
+        }
+    }
+
+    fn eviction_candidate(&self) -> Option<usize> {
+        if self.visible.is_empty() {
+            return (!self.entries.is_empty()).then_some(0);
+        }
+        // Keep the nearest off-screen rows. Age only breaks ties, so a recent
+        // jump/selection cannot displace the rows beside the reading window.
+        self.entries
+            .iter()
+            .enumerate()
+            .filter(|(_, (index, _))| !self.visible.contains(index))
+            .max_by_key(|(age, (index, _))| (self.distance(*index), std::cmp::Reverse(*age)))
+            .map(|(i, _)| i)
+    }
+
+    fn wants(&self, index: usize, rows: usize) -> bool {
+        rows <= CACHE_ROWS
+            && ((self.entries.len() < CACHE_BUBBLES && self.rows + rows <= CACHE_ROWS)
+                || self
+                    .eviction_candidate()
+                    .is_some_and(|i| self.distance(self.entries[i].0) > self.distance(index)))
     }
 
     fn keep_prefix(&mut self, prefix: usize) -> BTreeMap<usize, Rows> {
@@ -133,6 +207,7 @@ impl Deref for RowAt {
 pub(super) struct Document {
     starts: Vec<usize>,
     measures: Vec<Measure>,
+    pending: BTreeSet<usize>,
     cache: RefCell<Cache>,
     len: usize,
 }
@@ -226,37 +301,140 @@ impl Document {
             })
     }
 
-    /// Index text on the first find; subsequent queries need no off-screen layouts.
-    /// A scan never evicts the paint window.
-    pub fn text<'a>(
-        &'a self,
-        bubbles: &'a [Bubble],
-        layout: Layout<'a>,
-    ) -> impl Iterator<Item = &'a str> + 'a {
+    pub fn text(&self) -> impl Iterator<Item = &str> {
         self.measures
             .iter()
             .enumerate()
-            .flat_map(move |(index, measure)| {
-                let len = self.span(index).len();
-                let text = measure.search.get_or_init(|| {
-                    if len == 0 {
-                        return Vec::new();
-                    }
-                    let cached = self
-                        .cache
-                        .borrow()
-                        .entries
-                        .iter()
-                        .find(|(i, _)| *i == index)
-                        .map(|(_, rows)| Arc::clone(rows));
-                    let rows = cached.unwrap_or_else(|| layout.compute(&bubbles[index]));
-                    rows.iter().map(Row::text).collect()
-                });
-                text[..len].iter().map(String::as_str)
+            .flat_map(|(index, measure)| {
+                measure
+                    .search
+                    .as_ref()
+                    .expect("Find requires exact heights")
+                    .iter(self.span(index).len())
             })
     }
 
-    pub fn rebuild(&mut self, old: &[Bubble], new: &[Bubble], layout: Layout<'_>) {
+    pub fn prefetch(&self, from: usize, toward: usize, bubbles: &[Bubble], layout: Layout<'_>) {
+        let Some((index, _)) = self.bubble_at(toward) else {
+            return;
+        };
+        let mut cache = self.cache.borrow_mut();
+        let len = self.starts.len();
+        let backward = toward < from;
+        let start = std::time::Instant::now();
+        // Start near the next frame and work outward in the scroll direction.
+        // Do not fill the cache with chunks that would immediately evict themselves.
+        let first = if backward {
+            let Some(before) = cache.visible.start.checked_sub(1) else {
+                return;
+            };
+            index.min(before)
+        } else {
+            index.max(cache.visible.end)
+        };
+        for step in 0..8 {
+            let Some(i) = (if backward {
+                first.checked_sub(step)
+            } else {
+                first.checked_add(step).filter(|i| *i < len)
+            }) else {
+                break;
+            };
+            if cache.visible.contains(&i) || cache.entries.iter().any(|(at, _)| *at == i) {
+                continue;
+            }
+            if self.pending.contains(&i) || !cache.wants(i, self.span(i).len()) {
+                break;
+            }
+            cache.insert(i, layout.compute(&bubbles[i]));
+            if start.elapsed() >= std::time::Duration::from_millis(2) {
+                break;
+            }
+        }
+    }
+
+    pub fn measuring(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    pub fn anchor(&self, (index, relative): (usize, usize)) -> Option<usize> {
+        let span = self.span(index);
+        (!span.is_empty()).then(|| span.start + relative.min(span.len() - 1))
+    }
+
+    pub fn ensure(
+        &mut self,
+        (index, relative): (usize, usize),
+        before: usize,
+        after: usize,
+        bubbles: &[Bubble],
+        layout: Layout<'_>,
+    ) {
+        if !self.measuring() {
+            return;
+        }
+        let pending = self.pending.len();
+        let size = self.measure(index, bubbles, layout);
+        let relative = relative.min(size.saturating_sub(1));
+        let mut left = before.saturating_sub(relative);
+        for i in (0..index).rev() {
+            if left == 0 {
+                break;
+            }
+            left = left.saturating_sub(self.measure(i, bubbles, layout));
+        }
+        let mut left = after.saturating_sub(size - relative);
+        for i in index + 1..self.measures.len() {
+            if left == 0 {
+                break;
+            }
+            left = left.saturating_sub(self.measure(i, bubbles, layout));
+        }
+        if self.pending.len() != pending {
+            self.reindex(bubbles);
+        }
+    }
+
+    pub fn warm(&mut self, index: usize, limit: usize, bubbles: &[Bubble], layout: Layout<'_>) {
+        let start = std::time::Instant::now();
+        for i in 0..limit {
+            let before = self.pending.range(..index).next_back().copied();
+            let after = self.pending.range(index..).next().copied();
+            let Some(next) = (if i % 2 == 0 {
+                before.or(after)
+            } else {
+                after.or(before)
+            }) else {
+                break;
+            };
+            self.measure(next, bubbles, layout);
+            if limit != usize::MAX && start.elapsed() >= std::time::Duration::from_millis(2) {
+                break;
+            }
+        }
+        self.reindex(bubbles);
+    }
+
+    fn measure(&mut self, index: usize, bubbles: &[Bubble], layout: Layout<'_>) -> usize {
+        if self.pending.remove(&index) {
+            let rows = layout.compute(&bubbles[index]);
+            self.measures[index] = Measure::new(&rows);
+            if !rows.is_empty() {
+                self.cache.get_mut().insert(index, rows);
+            }
+        }
+        self.measures[index].len(bubbles.get(index + 1))
+    }
+
+    fn reindex(&mut self, bubbles: &[Bubble]) {
+        self.len = 0;
+        for (i, start) in self.starts.iter_mut().enumerate() {
+            *start = self.len;
+            self.len += self.measures[i].len(bubbles.get(i + 1));
+        }
+    }
+
+    pub fn rebuild(&mut self, old: &[Bubble], new: &[Bubble], layout: Layout<'_>, estimate: bool) {
         #[cfg(test)]
         let old = if self.cache.get_mut().eager {
             &[][..]
@@ -271,6 +449,12 @@ impl Document {
         } else {
             same.saturating_sub(1)
         };
+        let previous_sizes = if estimate && old.is_empty() {
+            std::mem::take(&mut self.measures)
+        } else {
+            Vec::new()
+        };
+        self.pending.split_off(&prefix);
         let mut measures: BTreeMap<_, _> = old
             .iter()
             .enumerate()
@@ -303,6 +487,8 @@ impl Document {
                     cache.insert(index, rows);
                 }
                 size
+            } else if estimate {
+                Measure::estimate(previous_sizes.get(index), bubble, layout.cols)
             } else {
                 let rows = layout.compute(bubble);
                 let size = Measure::new(&rows);
@@ -311,14 +497,10 @@ impl Document {
                 }
                 size
             };
-            self.len += if new
-                .get(index + 1)
-                .is_some_and(|next| next.role == Role::User)
-            {
-                size.before_user
-            } else {
-                size.full
-            };
+            self.len += size.len(new.get(index + 1));
+            if size.search.is_none() {
+                self.pending.insert(index);
+            }
             self.measures.push(size);
         }
     }
@@ -349,7 +531,7 @@ mod tests {
                 answer_band: false,
                 native: false,
             };
-            document.rebuild(&[], &bubbles, layout);
+            document.rebuild(&[], &bubbles, layout, false);
             let mut full = Vec::new();
             if cols > 4 {
                 for (i, b) in bubbles.iter().enumerate() {
@@ -382,6 +564,50 @@ mod tests {
     }
 
     #[test]
+    fn eviction_rejects_far_chunks_even_when_they_were_used_last() {
+        let mut cache = Cache {
+            visible: 65..66,
+            ..Cache::default()
+        };
+        let rows = Arc::new(vec![Row::new(); CACHE_ROWS / 2]);
+        cache.insert(64, Arc::clone(&rows));
+        cache.insert(65, Arc::clone(&rows));
+        cache.insert(0, Arc::clone(&rows));
+        assert!(cache.take(64).is_some());
+        assert!(cache.take(0).is_none());
+    }
+
+    #[test]
+    fn first_find_uses_the_index_for_evicted_rows() {
+        let mut document = Document::default();
+        let bubbles: Vec<_> = (0..256)
+            .map(|n| Bubble::assistant(n.to_string(), format!("猫 İST exactly {n}")))
+            .collect();
+        let layout = Layout {
+            cols: 80,
+            folds: &Disclosure::default(),
+            answer_band: false,
+            native: false,
+        };
+        document.rebuild(&[], &bubbles, layout, false);
+        assert!(document.cache.borrow().entries.iter().all(|(i, _)| *i != 0));
+        // The text iterator has no source bubbles from which to rebuild rows.
+        let mut indexed = super::super::Find {
+            query: "i\u{307}st exactly".into(),
+            ..Default::default()
+        };
+        let mut flat = indexed.clone();
+        indexed.recompute(document.text());
+        let expected: Vec<_> = bubbles
+            .iter()
+            .flat_map(|b| layout.compute(b).iter().map(Row::text).collect::<Vec<_>>())
+            .collect();
+        flat.recompute(expected.iter().map(String::as_str));
+        assert_eq!(indexed.total, 256);
+        assert_eq!(indexed.matches, flat.matches);
+    }
+
+    #[test]
     fn an_oversize_visible_chunk_stays_cached_between_paint_passes() {
         let mut cache = Cache {
             visible: 7..9,
@@ -407,7 +633,7 @@ mod tests {
             answer_band: false,
             native: false,
         };
-        document.rebuild(&[], &bubbles, layout);
+        document.rebuild(&[], &bubbles, layout, false);
         assert!(document.cache.borrow().entries.len() <= CACHE_BUBBLES);
         let last = document.start(255).unwrap();
         assert_eq!(
@@ -429,7 +655,7 @@ mod tests {
             native: false,
         };
         let before = [Bubble::assistant("a", "one"), Bubble::assistant("b", "two")];
-        document.rebuild(&[], &before, layout);
+        document.rebuild(&[], &before, layout, false);
         let older = document.get(0, &before, layout).unwrap();
         let current = document
             .get(document.start(1).unwrap(), &before, layout)
@@ -439,7 +665,7 @@ mod tests {
             before[0].clone(),
             Bubble::assistant("b", "two three"),
         ];
-        document.rebuild(&before, &after, layout);
+        document.rebuild(&before, &after, layout, false);
         let moved = document
             .get(document.start(1).unwrap(), &after, layout)
             .unwrap();

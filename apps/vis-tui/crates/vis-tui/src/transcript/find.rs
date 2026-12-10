@@ -36,26 +36,25 @@ impl Find {
         for (row, original) in rows.enumerate() {
             // Lowercase mappings can expand a scalar. Convert matching byte offsets
             // back to the original string before counting terminal columns.
-            let mut offsets = Vec::new();
-            let haystack = if self.case_sensitive {
-                original.to_owned()
-            } else {
-                let mut lower = String::with_capacity(original.len());
-                for (i, c) in original.char_indices() {
-                    offsets.push((lower.len(), i));
-                    lower.extend(c.to_lowercase());
+            let ascii = original.is_ascii();
+            let folded = (!self.case_sensitive).then(|| {
+                if ascii {
+                    original.to_ascii_lowercase()
+                } else {
+                    original.chars().flat_map(char::to_lowercase).collect()
                 }
-                offsets.push((lower.len(), original.len()));
-                lower
-            };
+            });
+            let haystack = folded.as_deref().unwrap_or(original);
+            let mut offsets = None;
             for (at, m) in haystack.match_indices(&needle) {
                 self.total = self.total.saturating_add(1);
                 if self.matches.len() >= 512 {
                     continue;
                 }
-                let (lo, hi) = if self.case_sensitive {
+                let (lo, hi) = if self.case_sensitive || ascii {
                     (at, at + m.len())
                 } else {
+                    let offsets = offsets.get_or_insert_with(|| folded_offsets(original));
                     let lo = offsets
                         .partition_point(|(folded, _)| *folded <= at)
                         .saturating_sub(1);
@@ -73,6 +72,17 @@ impl Find {
         }
         self.index = self.index.min(self.matches.len().saturating_sub(1));
     }
+}
+
+fn folded_offsets(text: &str) -> Vec<(usize, usize)> {
+    let mut folded = 0;
+    let mut offsets = Vec::new();
+    for (i, c) in text.char_indices() {
+        offsets.push((folded, i));
+        folded += c.to_lowercase().map(char::len_utf8).sum::<usize>();
+    }
+    offsets.push((folded, text.len()));
+    offsets
 }
 
 const FIELD: usize = 22;

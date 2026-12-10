@@ -185,6 +185,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     test_ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut painted_at = Instant::now();
     let mut scroll_at = painted_at;
+    let mut measure_at = painted_at;
     // A repaint waits while more input is ready, so a burst of keys paints one frame.
     let mut deferred: Option<Instant> = None;
     // The top dialog at the last paint. Keys use the layout of the last paint, so a frame
@@ -203,6 +204,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             }
             let sid = app.active_session().map(|session| session.id.as_str());
             let scrolling = sid.and_then(|id| runtime.transcript.get(id)).is_some_and(|state| state.scroll.animating(state.bottom()));
+            let measuring = sid.and_then(|id| runtime.transcript.get(id)).is_some_and(|state| state.measuring());
             let now = clock_ms();
             let at = Instant::now();
             // Use the last paint to allow a final frame if a scene just stopped moving.
@@ -237,6 +239,19 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 }
                 _ = wait_until(paint_delay.map(|ms| painted_at + Duration::from_millis(ms))) => {
                     repaint = true;
+                    None
+                }
+                _ = sleep_until(measure_at), if (measuring || scrolling) && !test_clock => {
+                    measure_at = Instant::now() + Duration::from_millis(12);
+                    if let Some(state) = sid.and_then(|id| runtime.transcript.get_mut(id)) {
+                        if scrolling {
+                            state.prefetch();
+                            continue;
+                        }
+                        state.warm();
+                        transcript_scroll = true;
+                        repaint = true;
+                    }
                     None
                 }
                 _ = sleep_until(scroll_at), if scrolling && !test_clock => {

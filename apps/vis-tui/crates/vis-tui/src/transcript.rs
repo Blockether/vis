@@ -608,17 +608,135 @@ impl TranscriptState {
         self.lines.get(row, &self.messages, self.row_layout())
     }
 
-    fn recompute_find(&mut self) {
-        let layout = RowLayout {
-            cols: self.cols,
-            folds: &self.folds,
-            answer_band: self.answer_band,
-            native: self.native,
+    pub fn measuring(&self) -> bool {
+        self.lines.measuring()
+    }
+
+    fn refine(&mut self, work: impl FnOnce(&mut Document, &[Bubble], RowLayout<'_>)) {
+        if !self.measuring() {
+            return;
+        }
+        let bottom = self.bottom();
+        let position = self.lines.bubble_at(self.scroll.displayed(bottom));
+        let goal = self.lines.bubble_at(self.scroll.desired(bottom));
+        work(
+            &mut self.lines,
+            &self.messages,
+            RowLayout {
+                cols: self.cols,
+                folds: &self.folds,
+                answer_band: self.answer_band,
+                native: self.native,
+            },
+        );
+        let bottom = self.bottom();
+        self.scroll.refine(
+            position
+                .and_then(|anchor| self.lines.anchor(anchor))
+                .unwrap_or(bottom)
+                .min(bottom),
+            goal.and_then(|anchor| self.lines.anchor(anchor))
+                .unwrap_or(bottom)
+                .min(bottom),
+        );
+    }
+
+    fn measure_view(&mut self) {
+        if !self.measuring() || self.rows == 0 {
+            return;
+        }
+        let bottom = self.bottom();
+        let follow = self.scroll.following() && !self.scroll.animating(bottom);
+        let anchor = if follow {
+            Some((self.messages.len() - 1, usize::MAX))
+        } else {
+            self.lines.bubble_at(self.scroll.displayed(bottom))
         };
-        self.find.recompute(self.lines.text(&self.messages, layout));
+        let height = self.rows;
+        if let Some(anchor) = anchor {
+            self.refine(|doc, bubbles, layout| {
+                // A shrinking last bubble can move the anchored viewport upward.
+                // Keep one full page in both directions so the screen remains exact.
+                doc.ensure(anchor, height, height, bubbles, layout);
+            });
+        }
+    }
+
+    fn measure_motion(&mut self, before: usize, after: usize) {
+        let bottom = self.bottom();
+        let anchor = if self.scroll.following() {
+            Some((self.messages.len().saturating_sub(1), usize::MAX))
+        } else {
+            self.lines.bubble_at(self.scroll.desired(bottom))
+        };
+        let height = self.rows;
+        if let Some(anchor) = anchor {
+            self.refine(|doc, bubbles, layout| {
+                doc.ensure(
+                    anchor,
+                    before.saturating_add(height),
+                    after.saturating_add(height),
+                    bubbles,
+                    layout,
+                );
+            });
+        }
+    }
+
+    pub fn prefetch(&self) {
+        let bottom = self.bottom();
+        let mut next = self.scroll;
+        next.tick(bottom);
+        self.lines.prefetch(
+            self.scroll.displayed(bottom),
+            next.displayed(bottom),
+            &self.messages,
+            self.row_layout(),
+        );
+    }
+
+    pub fn warm(&mut self) {
+        self.warm_measurements(8);
+    }
+
+    fn warm_measurements(&mut self, limit: usize) {
+        let index = self
+            .lines
+            .bubble_at(self.scroll.displayed(self.bottom()))
+            .map_or(0, |(i, _)| i);
+        self.refine(|doc, bubbles, layout| doc.warm(index, limit, bubbles, layout));
+    }
+
+    fn exact_point(&mut self, mut point: Point) -> Point {
+        if !self.measuring() {
+            return point;
+        }
+        let anchor = self.lines.bubble_at(point.row);
+        self.warm_measurements(usize::MAX);
+        if let Some(row) = anchor.and_then(|at| self.lines.anchor(at)) {
+            point.row = row;
+        }
+        point
+    }
+    fn recompute_find(&mut self) {
+        if self.find.query.trim().is_empty() {
+            self.find.recompute(std::iter::empty());
+        } else {
+            self.warm_measurements(usize::MAX);
+            self.find.recompute(self.lines.text());
+        }
     }
 
     fn layout(&mut self, replacement: Option<Vec<Bubble>>, preserve_anchor: bool) {
+        self.layout_updated(replacement, preserve_anchor, false);
+    }
+
+    fn layout_updated(
+        &mut self,
+        replacement: Option<Vec<Bubble>>,
+        preserve_anchor: bool,
+        reflowing: bool,
+    ) {
         let bottom = self.bottom();
         let shown = self.scroll.displayed(bottom);
         let anchor = (preserve_anchor
@@ -626,7 +744,14 @@ impl TranscriptState {
         .then(|| self.lines.bubble_at(shown))
         .flatten()
         .and_then(|(i, relative)| Some((self.messages.get(i)?.id.clone(), relative)));
+        let cold = self.messages.is_empty();
         let old = replacement.map(|bubbles| std::mem::replace(&mut self.messages, bubbles));
+        let estimate = self.session.is_some()
+            && self.messages.len() > 64
+            && self.cols > 4
+            && self.selection.is_none()
+            && self.find.query.is_empty()
+            && (cold || (reflowing && !self.scroll.animating(bottom)));
         self.lines.rebuild(
             old.as_deref().unwrap_or_default(),
             &self.messages,
@@ -636,10 +761,8 @@ impl TranscriptState {
                 answer_band: self.answer_band,
                 native: self.native,
             },
+            estimate,
         );
-        if self.find.active {
-            self.recompute_find();
-        }
         if let Some((id, relative)) = anchor
             && let Some(i) = self.messages.iter().position(|b| b.id == id)
             && let Some(start) = self.lines.start(i)
@@ -653,6 +776,10 @@ impl TranscriptState {
             if new != shown {
                 self.scroll.reanchor(new, new as isize - shown as isize);
             }
+        }
+        self.measure_view();
+        if self.find.active {
+            self.recompute_find();
         }
     }
     /// Per-tab projection from the session reducer. Keep one state for a tab to preserve scroll and folds.
@@ -700,6 +827,7 @@ impl TranscriptState {
             if old != 0 {
                 self.apply_prepend(delta);
             }
+            self.measure_view();
             self.read_in_flight = session.reading_older;
         } else if self.messages != bubbles {
             self.layout(Some(bubbles), true);
@@ -876,8 +1004,16 @@ impl TranscriptState {
 }
 
 pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
-    let bottom = state.bottom();
     let mut effects = Vec::new();
+    match &msg {
+        TranscriptMsg::ScrollUp(n) => state.measure_motion(*n, 0),
+        TranscriptMsg::ScrollDown(n) => state.measure_motion(0, *n),
+        TranscriptMsg::Latest | TranscriptMsg::Activate(Target::Latest) => {
+            state.warm_measurements(usize::MAX)
+        }
+        _ => {}
+    }
+    let bottom = state.bottom();
     match msg {
         TranscriptMsg::Replace {
             mut bubbles,
@@ -915,7 +1051,7 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
             if columns != state.cols || answer_band != state.answer_band {
                 state.cols = columns;
                 state.answer_band = answer_band;
-                state.layout(None, true);
+                state.layout_updated(None, true, true);
             }
             if state.rows != rows {
                 state.rows = rows;
@@ -952,6 +1088,7 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
         TranscriptMsg::Find(action) => state.find_move(action),
         TranscriptMsg::BeginSelection(point) => {
             state.line_selection = None;
+            let point = state.exact_point(point);
             state.selection = Some(Selection {
                 anchor: point,
                 focus: point,
@@ -962,7 +1099,10 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
                 sel.focus = point;
             }
         }
-        TranscriptMsg::SelectLine(point) => state.select_line(point),
+        TranscriptMsg::SelectLine(point) => {
+            let point = state.exact_point(point);
+            state.select_line(point);
+        }
         TranscriptMsg::EndSelection => {
             if state.selection.is_some_and(|s| s.anchor != s.focus)
                 && let Some(text) = state.copy_selection().filter(|s| !s.trim().is_empty())
@@ -1029,6 +1169,7 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
             Target::Latest => state.scroll.latest(bottom),
         },
     }
+    state.measure_view();
     effects.extend(state.older());
     effects
 }

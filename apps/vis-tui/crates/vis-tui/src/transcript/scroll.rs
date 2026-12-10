@@ -114,6 +114,14 @@ impl Scroll {
             current.saturating_sub(step).max(target)
         });
     }
+    pub fn refine(&mut self, position: usize, goal: usize) {
+        if self.offset.is_some() {
+            self.offset = Some(goal);
+        }
+        if self.position.is_some() {
+            self.position = Some(position);
+        }
+    }
     pub fn reanchor(&mut self, anchored: usize, delta: isize) {
         if let Some(at) = self.offset.as_mut() {
             *at = at.saturating_add_signed(delta);

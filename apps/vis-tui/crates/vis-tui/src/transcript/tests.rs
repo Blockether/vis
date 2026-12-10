@@ -660,12 +660,7 @@ fn live_chunks_and_session_switch_use_the_typed_trace() {
         state.messages()[1].iterations[0]["assistant_prose"],
         "Partial answer"
     );
-    assert!(
-        state
-            .lines
-            .text(&state.messages, state.row_layout())
-            .any(|row| row.contains("Partial answer"))
-    );
+    assert!(state.lines.text().any(|row| row.contains("Partial answer")));
     update(&mut state, TranscriptMsg::OpenFind);
     update(&mut state, TranscriptMsg::FindQuery("Partial".into()));
     let area = Rect::new(0, 0, 70, 15);
@@ -1582,8 +1577,12 @@ fn perf_long_transcript() {
         .unwrap_or_else(|_| "80".into())
         .parse()
         .unwrap();
+    let turns: usize = std::env::var("VIS_TRANSCRIPT_BENCH_TURNS")
+        .unwrap_or_else(|_| "2000".into())
+        .parse()
+        .unwrap();
     let mut session = session("perf");
-    for i in 1..=2000 {
+    for i in 1..=turns {
         let paragraph = format!(
             "Turn {i}: Καλημέρα and some **bold** text with a [link](https://example.com/). {}
 
@@ -1601,7 +1600,7 @@ fn example() {{ println!(\"done\"); }}
     }
     let active = session.active_turn.insert(ActiveTurn {
         turn: Turn::from_wire(
-            &json!({"turn_id":"live","position":2001,"request":"Continue"}),
+            &json!({"turn_id":"live","position":turns + 1,"request":"Continue"}),
             TurnStatus::Running,
         ),
         ..Default::default()
@@ -1642,7 +1641,28 @@ fn example() {{ println!(\"done\"); }}
         before,
         rss_kib()
     );
+    let start = Instant::now();
+    while state.measuring() {
+        state.warm();
+    }
+    println!(
+        "warm ms: {:.3}; settled RSS {} KiB",
+        start.elapsed().as_secs_f64() * 1_000.0,
+        rss_kib()
+    );
     sample("frame (paint + hits)", |_| paint(&state, &mut buffer));
+    let start = Instant::now();
+    update(&mut state, TranscriptMsg::OpenFind);
+    update(
+        &mut state,
+        TranscriptMsg::FindQuery("wraps into more".into()),
+    );
+    black_box(state.find.total);
+    println!(
+        "first find ms: {:.3}",
+        start.elapsed().as_secs_f64() * 1_000.0
+    );
+    update(&mut state, TranscriptMsg::Find(FindAction::Close));
     sample("delta (trace + sync + paint + hits)", |i| {
         update(&mut state, TranscriptMsg::Clock((i as u64 + 1) * 200));
         session
@@ -1654,21 +1674,43 @@ fn example() {{ println!(\"done\"); }}
         state.sync(&session);
         paint(&state, &mut buffer);
     });
-    sample("resize (neighbour width and back)", |_| {
-        resize(&mut state, usize::from(cols) + 1);
-        resize(&mut state, usize::from(cols));
-        paint(&state, &mut buffer);
-    });
-    sample("PageUp to top (input + settling, then one frame)", |_| {
-        state.scroll = Scroll::default();
-        while state.scroll.desired(state.bottom()) > 0 {
-            update(&mut state, TranscriptMsg::ScrollUp(30));
+    let changed = Rect {
+        width: cols + 1,
+        ..area
+    };
+    let mut wider = Buffer::empty(changed);
+    sample("width change + paint + hits", |i| {
+        if i % 2 == 0 {
+            resize(&mut state, usize::from(cols) + 1);
+            render_body(
+                changed,
+                &mut wider,
+                &state,
+                Theme::by_id("blockether-dark").unwrap(),
+            );
+            black_box(body_hits(changed, &state));
+        } else {
+            resize(&mut state, usize::from(cols));
+            paint(&state, &mut buffer);
         }
+    });
+    resize(&mut state, usize::from(cols));
+    state.scroll = Scroll::default();
+    while state.measuring() {
+        state.warm();
+    }
+    let start = Instant::now();
+    while state.scroll.desired(state.bottom()) > 0 {
+        update(&mut state, TranscriptMsg::ScrollUp(30));
         while state.scroll.animating(state.bottom()) {
             update(&mut state, TranscriptMsg::Tick);
         }
         paint(&state, &mut buffer);
-    });
+    }
+    println!(
+        "PageUp to top ms: {:.3}",
+        start.elapsed().as_secs_f64() * 1_000.0
+    );
 }
 
 #[test]
@@ -1842,5 +1884,101 @@ fn windowed_history_matches_full_layout_through_navigation_and_live_updates() {
                 ..area
             },
         );
+    }
+}
+
+#[test]
+fn estimated_history_paints_exactly_and_keeps_the_reading_row_when_it_refines() {
+    fn same_visible(approx: &TranscriptState, exact: &TranscriptState, area: Rect) {
+        let mut a = Buffer::empty(area);
+        let mut b = Buffer::empty(area);
+        let palette = Theme::by_id("blockether-dark").unwrap();
+        render_body(area, &mut a, approx, palette);
+        render_body(area, &mut b, exact, palette);
+        assert_eq!(a, b);
+        assert_eq!(body_hits(area, approx), body_hits(area, exact));
+        assert_eq!(inline_images(area, approx), inline_images(area, exact));
+    }
+    let rows = 22;
+    for seed in [11, 42, 97] {
+        let bubbles: Vec<_> = (0..256)
+            .map(|i| {
+                let text = format!(
+                    "Turn {i}, 猫 İΣ: {}",
+                    "**link** ends here. \n\n".repeat((i * seed) % 17)
+                );
+                if i % 3 == 0 {
+                    Bubble::user(i.to_string(), text)
+                } else {
+                    Bubble::assistant(i.to_string(), text)
+                }
+            })
+            .collect();
+        let mut approx = TranscriptState {
+            session: Some(("history".into(), 1)),
+            ..Default::default()
+        };
+        let mut exact = TranscriptState::default();
+        let resize = |state: &mut TranscriptState, columns| {
+            update(
+                state,
+                TranscriptMsg::Resize {
+                    columns,
+                    rows,
+                    answer_band: false,
+                },
+            );
+        };
+        for state in [&mut approx, &mut exact] {
+            resize(state, 80);
+            update(
+                state,
+                TranscriptMsg::Replace {
+                    bubbles: bubbles.clone(),
+                    has_older: false,
+                },
+            );
+        }
+        assert!(approx.measuring());
+        let area = Rect::new(0, 0, 80, rows as u16);
+        same_visible(&approx, &exact, area);
+        for _ in 0..3 {
+            for state in [&mut approx, &mut exact] {
+                update(state, TranscriptMsg::ScrollUp(rows));
+            }
+            while exact.scroll.animating(exact.bottom()) {
+                for state in [&mut approx, &mut exact] {
+                    update(state, TranscriptMsg::Tick);
+                }
+                same_visible(&approx, &exact, area);
+            }
+        }
+        // A direct jump to a known bubble puts both viewers at the same reading anchor,
+        // even while its absolute row number differs between the two layouts.
+        for state in [&mut approx, &mut exact] {
+            let row = state.lines.start(133).unwrap() + 1;
+            update(state, TranscriptMsg::ScrollTo(row));
+            resize(state, 41);
+        }
+        let area = Rect { width: 41, ..area };
+        assert!(approx.measuring());
+        same_visible(&approx, &exact, area);
+        let before = approx.scroll.displayed(approx.bottom());
+        while approx.measuring() {
+            approx.warm();
+            same_visible(&approx, &exact, area);
+        }
+        assert_ne!(before, approx.scroll.displayed(approx.bottom()));
+        assert_eq!(
+            approx.scroll.displayed(approx.bottom()),
+            exact.scroll.displayed(exact.bottom())
+        );
+        assert_eq!(approx.line_count(), exact.line_count());
+        for state in [&mut approx, &mut exact] {
+            update(state, TranscriptMsg::OpenFind);
+            update(state, TranscriptMsg::FindQuery("i\u{307}σ".into()));
+        }
+        assert_eq!(approx.find.matches, exact.find.matches);
+        assert_eq!(approx.find.total, exact.find.total);
     }
 }

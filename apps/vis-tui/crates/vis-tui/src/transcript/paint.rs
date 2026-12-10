@@ -78,6 +78,22 @@ impl Row {
 
     /// Most runs are adjacent. Overlaid headline and button runs replace earlier cells.
     pub fn text(&self) -> String {
+        let mut text = String::new();
+        self.append_text(&mut text);
+        text
+    }
+
+    pub fn append_text(&self, text: &mut String) {
+        let start = text.len();
+        if let Some((cols, spinner)) = &self.spinner {
+            text.extend(spinner.runs(0, *cols).map(|(s, _)| s));
+            return;
+        }
+        if let Some((col, component)) = &self.component {
+            text.extend(std::iter::repeat_n(' ', *col));
+            text.push_str(component.text().trim_end());
+            return;
+        }
         let mut cells = Vec::new();
         for (start, run) in &self.runs {
             let mut col = *start;
@@ -93,14 +109,8 @@ impl Row {
                 col += w;
             }
         }
-        if let Some((cols, spinner)) = &self.spinner {
-            return spinner.runs(0, *cols).map(|(s, _)| s).concat();
-        }
-        if let Some((col, component)) = &self.component {
-            format!("{}{}", " ".repeat(*col), component.text().trim_end())
-        } else {
-            cells.concat().trim_end().to_owned()
-        }
+        text.extend(cells);
+        text.truncate(start + text[start..].trim_end().len());
     }
 }
 
