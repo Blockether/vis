@@ -46,6 +46,47 @@ Adding a project or opening a session can load configured extensions. Review unf
 local overrides first. CLI installs and sync require `--trust`. Validation checks package rules. Review code
 security yourself.
 
+## Install a native extension
+
+A native package supplies an executable for your platform. It runs in its own extension worker,
+independent of your session language. Vis does not run it during install.
+
+```bash
+vis-agent extension install github:OWNER/REPO@TAG
+vis-agent extension install ./vis-extension-release.json --project
+vis-agent extension list --native
+```
+
+A release can also come from `gitlab:`, `s3://`, HTTPS, a file URL, or a local path. Use `--native`
+if the manifest is named differently, or to install an archive directly. A direct archive always
+needs `--sha256 DIGEST`. An unattended install needs both `--trust` and the selected archive's
+`--sha256 DIGEST`. Prefer a digest from a source you already trust. A digest supplied by the release
+itself checks integrity, not who published it.
+
+Review the source, release, target, archive and tree digests, filesystem grants, host executables,
+and environment names. The default answer is No. Run `/reload` to use the package. A project
+package wins over a global one. In the same scope, a native package wins over a package for the
+selected language with the same name. Use `vis-agent extension remove NAME --native` to unlink
+an active installation, adding `--project` for a project package.
+
+### Publish native packages
+
+Build a worker using the Rust extension SDK. Put `vis-extension.json` and the worker in each archive.
+Set `implementations.native` in that declaration:
+
+```json
+{
+  "entry": "bin/greet",
+  "protocol": {"min": 1, "max": 1}
+}
+```
+
+On Windows use `bin/greet.exe`. On Unix mark the worker executable. Do not wrap the files in an extra
+folder. Publish a separate `vis-extension-release.json` next to the ZIP or gzip-compressed tar archives.
+Give it the declaration's name as `id`, the same `version` and `protocol`, and a `packages` list with
+one row per platform. Each row has `target` (such as `darwin-arm64`), `url` (a relative link or absolute
+URL), `format` (`zip` or `tar.gz`), `sha256` (lowercase hex), and `size` (bytes). Do not send `signature`.
+
 ## Approve access for a loose extension
 
 Discovered extensions get read-only access to the entry directory in a jail. They can request more

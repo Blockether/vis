@@ -48,10 +48,16 @@ const EXTENSION_START: Duration = Duration::from_secs(30);
 const CANCEL: Duration = Duration::from_millis(250);
 const POLL: Duration = Duration::from_millis(50);
 
+#[derive(Clone, Debug)]
+enum Source {
+    Runtime(Arc<Package>),
+    Native(PathBuf),
+}
+
 /// The host selects the reviewed release, working directory, scratch and jail.
 #[derive(Clone)]
 pub struct PackageRuntime {
-    package: Arc<Package>,
+    source: Source,
     root: PathBuf,
     scratch: PathBuf,
     launcher: Arc<dyn Launcher>,
@@ -63,7 +69,7 @@ pub struct PackageRuntime {
 impl fmt::Debug for PackageRuntime {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.debug_struct("PackageRuntime")
-            .field("package", &self.package)
+            .field("source", &self.source)
             .finish_non_exhaustive()
     }
 }
@@ -78,7 +84,7 @@ impl PackageRuntime {
         namespace: Namespace,
     ) -> Self {
         Self {
-            package,
+            source: Source::Runtime(package),
             root: root_dir,
             scratch,
             launcher,
@@ -95,19 +101,61 @@ impl PackageRuntime {
         self
     }
 
+    /// The caller verifies the exact executable copy and sets the worker jail.
+    pub fn native(
+        entry: PathBuf,
+        scratch: PathBuf,
+        launcher: Arc<dyn Launcher>,
+        host: Arc<dyn HostCalls>,
+        namespace: Namespace,
+    ) -> Self {
+        Self {
+            source: Source::Native(entry),
+            root: scratch.clone(),
+            scratch,
+            launcher,
+            host,
+            namespace,
+            logs: None,
+        }
+    }
+
+    pub fn start_native(self) -> RuntimeFuture<'static, Box<dyn RuntimeWorker>> {
+        if !matches!(self.source, Source::Native(_)) {
+            return Box::pin(async { Err(protocol()) });
+        }
+        let start = off_thread(move || self.spawn(Role::Extension, Sharing::None));
+        Box::pin(async move {
+            let worker: Box<dyn RuntimeWorker> = Box::new(start.await?);
+            Ok(worker)
+        })
+    }
+
+    fn command(&self, role: Role) -> Result<std::process::Command, Fault> {
+        Ok(match &self.source {
+            Source::Runtime(package) => {
+                check_worker_protocol(role, package.descriptor().protocol_for(role))?;
+                package
+                    .command(
+                        CommandKind::Extension,
+                        CommandPaths {
+                            scratch_dir: Some(&self.scratch),
+                            package_dir: Some(package.root()),
+                        },
+                    )
+                    .map_err(io_fault)?
+            }
+            Source::Native(entry) => {
+                let mut command = std::process::Command::new(entry);
+                command.env_clear();
+                command
+            }
+        })
+    }
+
     fn spawn(self, role: Role, sharing: Sharing) -> Result<Worker, Fault> {
-        check_worker_protocol(role, self.package.descriptor().protocol_for(role))?;
         let deadline = Instant::now() + EXTENSION_START;
-        let mut command = self
-            .package
-            .command(
-                CommandKind::Extension,
-                CommandPaths {
-                    scratch_dir: Some(&self.scratch),
-                    package_dir: Some(self.package.root()),
-                },
-            )
-            .map_err(io_fault)?;
+        let mut command = self.command(role)?;
         command
             .current_dir(self.root)
             .env("VIS_HOME", &self.scratch)
@@ -158,7 +206,9 @@ impl Runtime for PackageRuntime {
         descriptor: Descriptor,
         role: Role,
     ) -> RuntimeFuture<'_, Box<dyn RuntimeWorker>> {
-        if !descriptor.roles.contains(&role) || self.package.descriptor() != &descriptor {
+        if !descriptor.roles.contains(&role)
+            || !matches!(&self.source, Source::Runtime(package) if package.descriptor() == &descriptor)
+        {
             return Box::pin(async { Err(protocol()) });
         }
         let runtime = self.clone();

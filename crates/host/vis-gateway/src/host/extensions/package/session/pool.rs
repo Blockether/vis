@@ -65,8 +65,9 @@ mod unix {
                 packages: snapshots
                     .iter()
                     .filter(|item| {
-                        item.loose_review.is_some()
-                            || item.vis_home.is_some() && item.source_dir.is_none()
+                        item.native_entry.is_none()
+                            && (item.loose_review.is_some()
+                                || item.vis_home.is_some() && item.source_dir.is_none())
                     })
                     .count(),
                 process: Mutex::default(),

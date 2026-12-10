@@ -403,8 +403,8 @@ pub(crate) fn extract(archive: &Path, dest: &Path) -> io::Result<Extracted> {
     )
 }
 
-/// Extract a verified runtime archive, with portable path and expanded stream bounds.
-pub(crate) fn extract_runtime(archive: &Path, dest: &Path, zip: bool) -> io::Result<Extracted> {
+/// Extract a verified package archive, with portable path and expanded stream bounds.
+pub(crate) fn extract_package(archive: &Path, dest: &Path, zip: bool) -> io::Result<Extracted> {
     extract_with(archive, dest, zip, true)
 }
 

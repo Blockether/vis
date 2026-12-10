@@ -75,6 +75,8 @@ Unavailable commands exit 2 with `vis-agent: not implemented in this build` and 
 | `mcp add-from-claude-desktop` | Native: reads `claude_desktop_config.json` of Claude Desktop under `HOME` (`APPDATA` on Windows). In a terminal, you select the servers by number; without a terminal, all servers are imported. A used name gets the suffix `_1`. `local` and `project` write the files; the other scopes use the gateway | MCP host |
 | `mcp enable`, `disable`, `start`, `kill`, `auth-start`, `auth-complete`, `auth-poll`, `auth-cancel`, `auth-logout` | Native client over HTTP | MCP host |
 
+`extension install SOURCE` accepts native release manifests (`vis-extension-release.json`), forge links (`github:OWNER/REPO[@TAG]`, `gitlab:GROUP/REPO[@TAG]`), and S3 links. Use `--native` for other manifest names or bare archives. A bare archive needs `--sha256 DIGEST`. Interactive native installs show the review and default to No. Unattended installs require `--trust --sha256 DIGEST`. `extension list --native` and `extension remove NAME --native [--project]` use the native store, without choosing a runtime.
+
 `extension install SOURCE --trust --save` saves a Git commit or local package directory. The default writes Vis home `state.yml`. `--project` updates `vis.yml` or existing `vis.yaml` and preserves comments. Archives cannot be saved as sources. Use `--sha256 DIGEST` for local or HTTPS ustar archives. HTTPS requires a trusted certificate and skips redirects. `VIS_CA_CERT` adds a PEM trust bundle.
 
 ## Extension CLI results

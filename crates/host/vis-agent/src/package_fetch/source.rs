@@ -1,4 +1,4 @@
-//! Runtime release sources and redirects. A source may be a document or archive.
+//! Package release sources and redirects. A source may be a document or archive.
 use crate::http::{Http, check_runtime_url};
 use serde_json::Value;
 use std::{
@@ -8,17 +8,16 @@ use std::{
 };
 use url::Url;
 
-pub(super) const ASSET: &str = "vis-runtime-release.json";
-pub(super) const MANIFEST_BYTES: u64 = 256 * 1024;
+pub(crate) const MANIFEST_BYTES: u64 = 256 * 1024;
 
 #[derive(Debug)]
-pub(super) enum Location {
+pub(crate) enum Location {
     Local(PathBuf),
     Web(Url),
 }
 
 impl Location {
-    pub(super) fn resolve(word: &str) -> io::Result<Self> {
+    pub(crate) fn resolve(word: &str) -> io::Result<Self> {
         if let Some(s3) = word.strip_prefix("s3://") {
             return Ok(Self::Web(s3_url(s3)?));
         }
@@ -36,12 +35,12 @@ impl Location {
                 .map_err(|()| invalid("Invalid file URL."));
         }
         if word.contains("://") {
-            return Err(invalid("Unsupported runtime source scheme."));
+            return Err(invalid("Unsupported package source scheme."));
         }
         Ok(Self::Local(std::path::absolute(word)?))
     }
 
-    pub(super) fn relative(&self, word: &str, allow_http: bool) -> io::Result<Self> {
+    pub(crate) fn relative(&self, word: &str, allow_http: bool) -> io::Result<Self> {
         match self {
             Self::Web(base) => {
                 let next = if let Some(s3) = word.strip_prefix("s3://") {
@@ -65,14 +64,14 @@ impl Location {
         }
     }
 
-    pub(super) fn fetch(self, allow_http: bool, out: &mut impl Write) -> io::Result<Self> {
+    pub(crate) fn fetch(self, allow_http: bool, out: &mut impl Write) -> io::Result<Self> {
         match self {
             Self::Web(url) => Http::new(None)?
                 .runtime_asset(url, allow_http, out)
                 .map(Self::Web),
             Self::Local(path) => {
                 if !fs::metadata(&path)?.is_file() {
-                    return Err(invalid("A local runtime source must be a regular file."));
+                    return Err(invalid("A local package source must be a regular file."));
                 }
                 io::copy(&mut fs::File::open(&path)?, out)?;
                 Ok(Self::Local(path))
@@ -92,13 +91,13 @@ impl Location {
         }
     }
 
-    pub(super) fn insecure(&self) -> bool {
+    pub(crate) fn insecure(&self) -> bool {
         matches!(self, Self::Web(url) if url.scheme() == "http")
     }
 }
 
 fn parse(word: &str) -> io::Result<Url> {
-    Url::parse(word).map_err(|_| invalid("Invalid runtime source URL."))
+    Url::parse(word).map_err(|_| invalid("Invalid package source URL."))
 }
 
 fn s3_url(word: &str) -> io::Result<Url> {
@@ -130,20 +129,20 @@ fn invalid(message: &str) -> io::Error {
     io::Error::other(message)
 }
 
-pub(super) struct Source {
-    pub(super) location: Location,
-    pub(super) label: String,
-    pub(super) redacted: bool,
-    pub(super) release: Option<String>,
+pub(crate) struct Source {
+    pub(crate) location: Location,
+    pub(crate) label: String,
+    pub(crate) redacted: bool,
+    pub(crate) release: Option<String>,
 }
 
 impl Source {
-    pub(super) fn resolve(word: &str, allow_http: bool) -> io::Result<Self> {
+    pub(crate) fn resolve(word: &str, allow_http: bool, asset_name: &str) -> io::Result<Self> {
         if let Some((forge, project)) = Forge::split(word) {
             let api = forge.api(project)?;
             let mut out = super::Bounded::new(Vec::new(), MANIFEST_BYTES, false);
             Location::Web(api).fetch(allow_http, &mut out)?;
-            let (release, url) = forge.release(&out.out)?;
+            let (release, url) = forge.release(&out.out, asset_name)?;
             return Ok(Self {
                 location: Location::Web(url),
                 label: word.to_owned(),
@@ -218,7 +217,7 @@ impl Forge {
         Ok(url)
     }
 
-    fn release(self, bytes: &[u8]) -> io::Result<(String, Url)> {
+    fn release(self, bytes: &[u8], asset_name: &str) -> io::Result<(String, Url)> {
         let body: Value = serde_json::from_slice(bytes)?;
         let tag = field(&body, "tag_name")
             .filter(|tag| tag_valid(tag))
@@ -232,12 +231,14 @@ impl Forge {
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .filter(|asset| field(asset, "name") == Some(ASSET));
+            .filter(|asset| field(asset, "name") == Some(asset_name));
         let asset = assets
             .next()
             .filter(|_| assets.next().is_none())
             .ok_or_else(|| {
-                invalid("The release must have exactly one vis-runtime-release.json asset.")
+                io::Error::other(format!(
+                    "The release must have exactly one {asset_name} asset."
+                ))
             })?;
         let url = match self {
             Self::GitHub => field(asset, "browser_download_url"),
@@ -304,11 +305,13 @@ mod tests {
                 r#"{"tag_name":"v1","assets":{"links":[{"name":"vis-runtime-release.json","url":"https://example.test/manifest"}]}}"#,
             ),
         ] {
-            let (tag, url) = forge.release(doc.as_bytes()).unwrap();
+            let (tag, url) = forge
+                .release(doc.as_bytes(), "vis-runtime-release.json")
+                .unwrap();
             assert_eq!(tag, "v1");
             assert_eq!(url.as_str(), "https://example.test/manifest");
         }
-        assert!(Forge::GitHub.release(br#"{"tag_name":"v1","assets":[{"name":"vis-runtime-release.json"},{"name":"vis-runtime-release.json"}]}"#).is_err());
+        assert!(Forge::GitHub.release(br#"{"tag_name":"v1","assets":[{"name":"vis-runtime-release.json"},{"name":"vis-runtime-release.json"}]}"#, "vis-runtime-release.json").is_err());
     }
 
     #[test]

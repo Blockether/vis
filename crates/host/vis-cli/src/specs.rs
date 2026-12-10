@@ -1,7 +1,17 @@
 // CLI help text and command specifications.
 use super::{Arg, Kind, Spec};
 
+const NATIVE_EXTENSION: Arg = Arg {
+    name: "native",
+    doc: "Use the native extension store, independent of the runtime.",
+    kind: Kind::Bool,
+    flag: true,
+    required: false,
+    variadic: false,
+};
+
 const EXTENSION_NAME_SCOPE: &[Arg] = &[
+    NATIVE_EXTENSION,
     Arg {
         name: "name",
         doc: "Installed extension name.",
@@ -2227,24 +2237,24 @@ pub(super) const SPECS: &[Spec] = &[
     Spec {
         path: &["extension", "list"],
         doc: "List packages installed for the selected runtime.",
-        usage: Some("vis-agent extension list"),
+        usage: Some("vis-agent extension list [--native]"),
         raw: false,
         runnable: true,
-        args: &[],
+        args: &[NATIVE_EXTENSION],
         examples: &[],
     },
     Spec {
         path: &["extension", "install"],
-        doc: "Install an approved release, a reviewed commit or a local extension for the selected runtime.",
+        doc: "Install a native extension release or a package for the selected runtime.",
         usage: Some(
-            "vis-agent extension install SOURCE --trust [--save] [--subdirectory PATH] [--version VERSION | --revision SHA | --sha256 DIGEST] [--project | --global]",
+            "vis-agent extension install SOURCE [--native] [--trust] [--allow-http] [--save] [--subdirectory PATH] [--version VERSION | --revision SHA | --sha256 DIGEST] [--project | --global]",
         ),
         raw: false,
         runnable: true,
         args: &[
             Arg {
                 name: "source",
-                doc: "Catalog identifier owner/repository[/folder], HTTPS URL, vis-extension.json or directory. Start a local relative path with ./",
+                doc: "Catalog identifier owner/repository[/folder], HTTPS URL, native release link, vis-extension.json or directory. Start a local relative path with ./",
                 kind: Kind::Text,
                 flag: false,
                 required: true,
@@ -2252,7 +2262,23 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: "trust",
-                doc: "Allow this package and its build backend to run with your permissions.",
+                doc: "Trust the package. A non-interactive native install also needs --sha256.",
+                kind: Kind::Bool,
+                flag: true,
+                required: false,
+                variadic: false,
+            },
+            Arg {
+                name: "native",
+                doc: "Read the source as a native release manifest or archive.",
+                kind: Kind::Bool,
+                flag: true,
+                required: false,
+                variadic: false,
+            },
+            Arg {
+                name: "allow-http",
+                doc: "Allow HTTP for a native release link. Use only on trusted local networks.",
                 kind: Kind::Bool,
                 flag: true,
                 required: false,
@@ -2276,7 +2302,7 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: "sha256",
-                doc: "Reviewed SHA-256 digest of a local uncompressed ustar archive.",
+                doc: "Expected SHA-256 digest of the selected archive.",
                 kind: Kind::Text,
                 flag: true,
                 required: false,
@@ -2320,7 +2346,7 @@ pub(super) const SPECS: &[Spec] = &[
     Spec {
         path: &["extension", "remove"],
         doc: "Remove the active package and delete its installed versions. Keep its source and declaration.",
-        usage: Some("vis-agent extension remove NAME [--project | --global]"),
+        usage: Some("vis-agent extension remove NAME [--native] [--project | --global]"),
         raw: false,
         runnable: true,
         args: EXTENSION_NAME_SCOPE,

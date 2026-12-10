@@ -46,7 +46,6 @@ pub(in crate::host) fn run_automation<'a>(
         let missing = || problem.clone();
         if !(exact.global && sources.global || exact.project && sources.project)
             || exact.project && root.as_deref() != Some(Path::new(&root_dir))
-            || !can_extend(&runtime)
         {
             return Err(missing());
         }

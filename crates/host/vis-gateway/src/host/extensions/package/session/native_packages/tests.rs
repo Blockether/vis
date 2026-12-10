@@ -1,0 +1,265 @@
+use super::*;
+use std::{os::unix::fs::PermissionsExt as _, process::Command};
+
+fn path(name: &str) -> PathBuf {
+    PathBuf::from(env::var_os(name).unwrap_or_else(|| panic!("Set {name}.")))
+}
+
+fn workspace() -> Scratch {
+    let (_, root) = crate::host::runtime::scratch::create("vis-ext-").unwrap();
+    Scratch(root)
+}
+
+fn install(home: &Path) -> PathBuf {
+    let target = Target::host().unwrap();
+    let stage = workspace();
+    let bin = stage.0.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let worker = bin.join("greet");
+    fs::copy(path("VIS_TEST_NATIVE_GREET"), &worker).unwrap();
+    assert!(
+        Command::new(worker)
+            .arg("manifest")
+            .current_dir(&stage.0)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let archive = stage.0.join("greet.tar.gz");
+    assert!(
+        Command::new("tar")
+            .args(["--format", "ustar", "-czf"])
+            .arg(&archive)
+            .args(["vis-extension.json", "bin/greet"])
+            .current_dir(&stage.0)
+            .env("COPYFILE_DISABLE", "1")
+            .status()
+            .unwrap()
+            .success()
+    );
+    let bytes = fs::read(&archive).unwrap();
+    let sha256 = vis_codec::etag::sha256_hex(&bytes);
+    let manifest = stage.0.join("vis-extension-release.json");
+    fs::write(&manifest, json!({"id":"greet", "version":"1.0.0", "protocol":{"min":1,"max":1},
+        "packages":[{"target":target.tag(), "url":"greet.tar.gz", "format":"tar.gz", "sha256":sha256, "size":bytes.len()}]}).to_string()).unwrap();
+    let output = Command::new(path("VIS_TEST_NATIVE_AGENT"))
+        .env("HOME", home)
+        .env("VIS_HOME", home)
+        .env_remove("VIS_EXTENSIONS_DIR")
+        .env("VIS_LOGIN_ENV", "0")
+        .current_dir(home)
+        .args(["extension", "install"])
+        .arg(manifest)
+        .args(["--trust", "--sha256", &sha256])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    native::base(&home.join("extensions"), target).join("greet/1.0.0")
+}
+
+fn session_only(target: Target, home: &Path) -> Package {
+    let descriptor: Value = serde_json::from_str(include_str!(
+        "../../../../../../../../../contract/fixtures/runtime-package.json"
+    ))
+    .unwrap();
+    let mut descriptor = descriptor["valid"]["Session role only"]["value"].clone();
+    descriptor["descriptor_version"] = json!(3);
+    descriptor
+        .as_object_mut()
+        .unwrap()
+        .remove("protocol_version");
+    descriptor["protocols"] = json!({"session":2});
+    descriptor["session"]["state"] = json!({"format_id":"fixture","format_version":1});
+    let dir = home.join("toy");
+    fs::create_dir_all(dir.join("bin")).unwrap();
+    fs::write(dir.join("vis-runtime.json"), descriptor.to_string()).unwrap();
+    let command = dir.join("bin/toy");
+    fs::write(&command, b"#!/bin/sh\nexit 99\n").unwrap();
+    fs::set_permissions(command, fs::Permissions::from_mode(0o755)).unwrap();
+    Package::read_at(&dir, target).unwrap()
+}
+
+async fn load(
+    home: &Path,
+    resources: &Path,
+    runtime: Arc<Package>,
+    store: NativeStore,
+) -> Extensions {
+    let (extensions, rows, failed) = Extensions::load_report(
+        home.to_owned(),
+        None,
+        resources,
+        ConfigSources {
+            global: true,
+            project: false,
+        },
+        runtime,
+        HostContext {
+            store,
+            session: "native-package-proof".into(),
+            attachments: Default::default(),
+            gateway: Default::default(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(failed.is_empty(), "{failed:?}");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(extensions.workers.len(), 1);
+    assert!(extensions.contains("greet/greet"));
+    extensions
+}
+
+async fn greet(extensions: &Extensions) {
+    let got = extensions
+        .call(
+            "greet/greet",
+            HostArguments {
+                session: None,
+                args: vec![],
+                kwargs: Some(Object::from_iter([("name".into(), json!("Vis"))])),
+                tool_args: None,
+                call_display: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(got, "Hello, Vis!");
+}
+
+async fn cancel(extensions: &Extensions) {
+    let peer = &extensions.workers[0].peer;
+    let reply = peer.call(Call {
+        package: None,
+        call: CallId("native-proof-cancel".into()),
+        target: "greet".into(),
+        kind: CallKind::Tool,
+        arguments: Object::from_iter([
+            ("name".into(), json!("Vis")),
+            ("wait_for_cancel".into(), json!(true)),
+        ]),
+        context: Object::new(),
+    });
+    let stop = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // Dropping an admitted tool cancels it and shuts down its worker.
+    };
+    tokio::select! {
+        result = reply => panic!("The call should wait for cancellation, got {result:?}"),
+        () = stop => (),
+    }
+    assert!(!peer.is_active());
+}
+
+fn review_tree(source: &Path, version: &str, target: Target) -> native::Review {
+    let mut declaration: Value = serde_json::from_str(include_str!(
+        "../../../../../../../../../contract/fixtures/extension-native.json"
+    ))
+    .unwrap();
+    declaration["version"] = json!(version);
+    fs::create_dir_all(source.join("bin")).unwrap();
+    fs::write(source.join("vis-extension.json"), declaration.to_string()).unwrap();
+    let worker = source.join("bin/greet");
+    fs::write(&worker, b"not runnable as a program").unwrap();
+    fs::set_permissions(worker, fs::Permissions::from_mode(0o755)).unwrap();
+    native::inspect(
+        source,
+        native::ArchiveReview {
+            source: "fixture".into(),
+            release: None,
+            target: target.tag().into(),
+            size: 23,
+            archive_sha256: "1".repeat(64),
+        },
+        None,
+    )
+    .unwrap()
+}
+
+#[test]
+fn native_selection_prefers_project_and_refuses_a_changed_tree() {
+    let home = workspace();
+    let project = workspace();
+    let source = workspace();
+    let target = Target::host().unwrap();
+    let pick = || {
+        super::super::pick(
+            &home.0,
+            &home.0,
+            Some(&project.0),
+            ConfigSources {
+                global: true,
+                project: true,
+            },
+            None,
+            (false, true),
+        )
+        .unwrap()
+    };
+    native::publish_in(
+        &home.0,
+        &home.0.join("extensions"),
+        &review_tree(&source.0, "1.0.0", target),
+    )
+    .unwrap();
+    let directory = project.0.join(".vis/extensions");
+    native::publish_in(
+        &home.0,
+        &directory,
+        &review_tree(&source.0, "1.1.0", target),
+    )
+    .unwrap();
+    let reviewed = pick();
+    assert!(reviewed.failed.is_empty());
+    assert_eq!(reviewed.snapshots.len(), 1);
+    assert!(reviewed.snapshots[0].project);
+    fs::write(
+        native::base(&directory, target).join("greet/1.1.0/bin/greet"),
+        "changed",
+    )
+    .unwrap();
+    let reviewed = pick();
+    assert_eq!(reviewed.failed.len(), 1);
+    assert_eq!(reviewed.snapshots[0].declaration["version"], "1.0.0");
+}
+
+#[tokio::test]
+#[ignore = "needs the built SDK greet example, vis-agent, a language runtime and jail resources"]
+async fn install_native_greet_for_language_and_session_only_runtimes() {
+    let home = workspace();
+    let resources = path("VIS_GATEWAY_RESOURCES");
+    fs::write(home.0.join("config.yaml"), "jail:\n  enabled: true\n").unwrap();
+    let installed = install(&home.0);
+    let target = Target::host().unwrap();
+    assert_eq!(
+        native::read(&home.0, &installed, &installed, target)
+            .unwrap()
+            .0["name"],
+        "greet"
+    );
+    let language_runtime = Package::read_at(&path("VIS_TEST_NATIVE_RUNTIME"), target).unwrap();
+    let fixture = session_only(target, &home.0);
+    let (store, opened, _) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for runtime in [Arc::new(language_runtime), Arc::new(fixture)] {
+                let extensions = load(&home.0, &resources, runtime.clone(), store.clone()).await;
+                greet(&extensions).await;
+                cancel(&extensions).await;
+                let extensions = load(&home.0, &resources, runtime.clone(), store.clone()).await;
+                greet(&extensions).await;
+                services::reload(None);
+                assert!(!extensions.workers[0].peer.is_active());
+                greet(&load(&home.0, &resources, runtime, store.clone()).await).await;
+            }
+            fs::write(installed.join("vis-extension.json"), "{}").unwrap();
+            assert!(native::read(&home.0, &installed, &installed, target).is_err());
+            crate::server::stop_detached().await;
+        })
+        .await;
+}

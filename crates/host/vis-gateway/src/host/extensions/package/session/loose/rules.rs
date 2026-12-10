@@ -14,7 +14,7 @@ static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_slice(&source).expect("generated extension rules")
 });
 
-pub(super) fn accepts(value: &Value) -> bool {
+pub(in crate::host::extensions::package) fn accepts(value: &Value) -> bool {
     check(&SCHEMA["body"], value)
 }
 

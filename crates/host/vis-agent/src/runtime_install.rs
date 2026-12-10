@@ -1,23 +1,20 @@
 //! Manage user-approved releases in the local runtime store of the selected engine.
-mod source;
 #[cfg(test)]
 mod tests;
 
 use crate::{
     archive,
+    package_fetch::{
+        Asset, Format, MANIFEST_BYTES, MAX_ARCHIVE, Protocol, Source, Stage, check_download,
+        confirm, fetch, select_asset, valid_hash,
+    },
     ui::{self, Ctx},
 };
-use ring::{
-    digest::{Context, SHA256},
-    rand::{SecureRandom, SystemRandom},
-};
 use serde::Deserialize;
-use source::{Location, MANIFEST_BYTES, Source};
 use std::{
-    collections::BTreeSet,
     fs,
-    io::{self, IsTerminal, Read, Write},
-    path::{Path, PathBuf},
+    io::{self, IsTerminal, Write},
+    path::Path,
 };
 use vis_gateway::{
     runtime_store::{self, Receipt},
@@ -28,7 +25,7 @@ use vis_guest::{
     runtime::{Descriptor, Role, package::valid_id},
 };
 
-const MAX_ARCHIVE: u64 = 2 * 1024 * 1024 * 1024;
+const ASSET: &str = "vis-runtime-release.json";
 const INSTALL: &str = "vis-agent runtime install LINK [--sha256 DIGEST] [--trust] [--allow-http]";
 const UPDATE: &str =
     "vis-agent runtime update ID [LINK] [--sha256 DIGEST] [--trust] [--allow-http]";
@@ -168,55 +165,9 @@ struct Manifest {
     packages: Vec<Asset>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Protocol {
-    min: u8,
-    max: u8,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Asset {
-    target: String,
-    url: String,
-    format: Format,
-    sha256: String,
-    size: u64,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
-enum Format {
-    #[serde(rename = "tar.gz")]
-    TarGzip,
-    #[serde(rename = "zip")]
-    Zip,
-}
-
 impl Manifest {
     fn select(&self, target: Target, hash: Option<&str>) -> io::Result<&Asset> {
-        const TARGETS: &[&str] = &[
-            "darwin-arm64",
-            "darwin-x64",
-            "linux-arm64",
-            "linux-x64",
-            "windows-arm64",
-            "windows-x64",
-        ];
-        let mut seen = BTreeSet::new();
-        if !valid_id(&self.id)
-            || !runtime_store::valid_version(&self.version)
-            || self.packages.is_empty()
-            || self.packages.iter().any(|a| {
-                !TARGETS.contains(&a.target.as_str())
-                    || !seen.insert(&a.target)
-                    || !valid_hash(&a.sha256)
-                    || !(1..=MAX_ARCHIVE).contains(&a.size)
-                    || a.url.is_empty()
-                    || a.url.len() > 8192
-                    || a.url.chars().any(char::is_control)
-            })
-        {
+        if !valid_id(&self.id) || !runtime_store::valid_version(&self.version) {
             return Err(invalid("Invalid runtime release manifest."));
         }
         if !runtime_store::supports_protocol_range(self.protocol.min, self.protocol.max) {
@@ -224,17 +175,7 @@ impl Manifest {
                 "This engine's runtime protocol is outside the release range.",
             ));
         }
-        let asset = self
-            .packages
-            .iter()
-            .find(|a| a.target == target.tag())
-            .ok_or_else(|| invalid("The manifest has no archive for this platform."))?;
-        if hash.is_some_and(|hash| hash != asset.sha256) {
-            return Err(invalid(
-                "--sha256 does not match the runtime release manifest.",
-            ));
-        }
-        Ok(asset)
+        select_asset(&self.packages, target, hash)
     }
 
     fn check_descriptor(&self, d: &Descriptor) -> io::Result<()> {
@@ -267,7 +208,7 @@ fn prepare(
         label,
         redacted,
         release,
-    } = Source::resolve(word, options.allow_http)?;
+    } = Source::resolve(word, options.allow_http, ASSET)?;
     let input = stage.0.join("source");
     let initial_insecure = location.insecure();
     let (location, initial) = fetch(location, &input, options.allow_http, MAX_ARCHIVE, true)?;
@@ -302,7 +243,7 @@ fn prepare(
         }
     };
     let root = stage.0.join("package");
-    archive::extract_runtime(&archive_path, &root, download.format == Some(Format::Zip))?;
+    archive::extract_package(&archive_path, &root, download.format == Some(Format::Zip))?;
     let package = Package::read_at(&root, target)?;
     runtime_store::check_package(&package)?;
     let d = package.descriptor();
@@ -337,146 +278,6 @@ fn check_update(id: &str, version: &str, update: Option<(&str, &str)>) -> io::Re
     Ok(())
 }
 
-struct Download {
-    size: u64,
-    hash: String,
-    format: Option<Format>,
-}
-
-fn check_download(
-    download: &Download,
-    expected: &str,
-    manifest: Option<(u64, Format)>,
-) -> io::Result<()> {
-    if let Some((size, format)) = manifest {
-        if download.size != size {
-            return Err(invalid("Runtime archive size does not match the manifest."));
-        }
-        if download.format != Some(format) {
-            return Err(invalid(
-                "Runtime archive format does not match the manifest.",
-            ));
-        }
-    }
-    if download.hash == expected {
-        Ok(())
-    } else {
-        Err(invalid("Runtime archive SHA-256 does not match."))
-    }
-}
-
-fn fetch(
-    location: Location,
-    path: &Path,
-    allow_http: bool,
-    cap: u64,
-    sniff: bool,
-) -> io::Result<(Location, Download)> {
-    let mut sink = Bounded::new(fs::File::create(path)?, cap, sniff);
-    let location = location.fetch(allow_http, &mut sink)?;
-    sink.out.sync_all()?;
-    let mut prefix = [0; 4];
-    let len = usize::try_from(sink.size.min(4)).unwrap_or(4);
-    let format = if let Some(prefix) = prefix.get_mut(..len) {
-        fs::File::open(path)?.read_exact(prefix)?;
-        archive_format(prefix)
-    } else {
-        None
-    };
-    Ok((
-        location,
-        Download {
-            size: sink.size,
-            hash: hex(sink.hash.finish().as_ref()),
-            format,
-        },
-    ))
-}
-
-fn archive_format(prefix: &[u8]) -> Option<Format> {
-    match prefix {
-        [0x1f, 0x8b, 8, _] => Some(Format::TarGzip),
-        [b'P', b'K', 3, 4] => Some(Format::Zip),
-        _ => None,
-    }
-}
-
-struct Bounded<W> {
-    out: W,
-    size: u64,
-    limit: u64,
-    prefix: Option<[u8; 4]>,
-    hash: Context,
-}
-
-impl<W> Bounded<W> {
-    fn new(out: W, limit: u64, sniff: bool) -> Self {
-        Self {
-            out,
-            limit,
-            prefix: sniff.then_some([0; 4]),
-            size: 0,
-            hash: Context::new(&SHA256),
-        }
-    }
-
-    fn sniff(&mut self, data: &[u8]) {
-        let Some(prefix) = self.prefix.as_mut() else {
-            return;
-        };
-        let start = usize::try_from(self.size.min(4)).unwrap_or(4);
-        let remaining = prefix.get_mut(start..).unwrap_or_default();
-        for (slot, byte) in remaining.iter_mut().zip(data) {
-            *slot = *byte;
-        }
-        if start.saturating_add(data.len()) >= 4 {
-            if archive_format(prefix).is_none() {
-                self.limit = self.limit.min(MANIFEST_BYTES);
-            }
-            self.prefix = None;
-        }
-    }
-}
-
-impl<W: Write> Write for Bounded<W> {
-    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        self.sniff(data);
-        if self
-            .size
-            .saturating_add(u64::try_from(data.len()).unwrap_or(u64::MAX))
-            > self.limit
-        {
-            return Err(invalid("Runtime source exceeds its byte limit."));
-        }
-        let n = self.out.write(data)?;
-        self.hash.update(data.get(..n).unwrap_or_default());
-        self.size = self
-            .size
-            .saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
-        Ok(n)
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        self.out.flush()
-    }
-}
-
-fn valid_hash(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes
-        .iter()
-        .flat_map(|byte| [byte >> 4, byte & 15])
-        .map(|nibble| char::from_digit(u32::from(nibble), 16).unwrap_or_default())
-        .collect()
-}
-
-struct Stage(PathBuf);
-
 impl Stage {
     fn for_store(home: &Path) -> io::Result<Self> {
         fs::create_dir_all(home)?;
@@ -493,29 +294,6 @@ impl Stage {
             }
         }
         Self::new(&incoming)
-    }
-
-    fn new(home: &Path) -> io::Result<Self> {
-        fs::create_dir_all(home)?;
-        let mut id = [0; 16];
-        SystemRandom::new()
-            .fill(&mut id)
-            .map_err(|_| invalid("Cannot make a runtime staging name."))?;
-        let path = home.join(format!(".runtime-install-{}", hex(&id)));
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
-        builder.create(&path)?;
-        Ok(Self(path))
-    }
-}
-
-impl Drop for Stage {
-    fn drop(&mut self) {
-        let _cleanup = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -549,22 +327,10 @@ fn approve(package: &Package, receipt: &Receipt, insecure: bool) -> io::Result<(
         receipt.tree_sha256,
         serde_json::to_string(&grants)?
     )?;
-    confirm("Trust and install these runtime bytes?")
-}
-
-fn confirm(question: &str) -> io::Result<()> {
-    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
-        return Err(invalid("This operation needs interactive confirmation."));
-    }
-    write!(io::stderr(), "{question} [y/N] ")?;
-    io::stderr().flush()?;
-    let mut answer = String::new();
-    io::stdin().read_line(&mut answer)?;
-    if matches!(answer.trim(), "y" | "Y" | "yes" | "YES") {
-        Ok(())
-    } else {
-        Err(invalid("Runtime store unchanged."))
-    }
+    confirm(
+        "Trust and install these runtime bytes?",
+        "Runtime store unchanged.",
+    )
 }
 
 fn list(ctx: &Ctx, args: &[String]) -> io::Result<()> {
@@ -607,7 +373,10 @@ fn remove(ctx: &Ctx, args: &[String]) -> io::Result<()> {
     if !valid_id(id) || !runtime_store::valid_version(version) {
         return Err(invalid("Invalid runtime ID or version."));
     }
-    confirm(&format!("Remove runtime {id}/{version}?"))?;
+    confirm(
+        &format!("Remove runtime {id}/{version}?"),
+        "Runtime store unchanged.",
+    )?;
     let exe = std::env::current_exe()?;
     runtime_store::remove(&ctx.layout.home, exe.parent(), id, version)?;
     ctx.say(&format!("Removed {id}/{version}."));

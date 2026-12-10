@@ -43,6 +43,7 @@ async def proof():
             {"id":"crash","doc":"Crash this worker once.","parameters":[],"result":{"type":"null"}}
         ]}),
         implementation: "proof.py".into(),
+        native_entry: None,
         prepared: Object::new(),
         policy: Policy {
             enabled: true,

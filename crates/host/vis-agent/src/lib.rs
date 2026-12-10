@@ -12,9 +12,25 @@ mod commands;
 mod completions;
 mod desktop;
 mod dev;
+#[cfg(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+mod extension_install;
 mod forward;
 mod http;
 mod install;
+#[cfg(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+mod package_fetch;
 mod parts;
 mod pathenv;
 mod paths;
@@ -189,7 +205,9 @@ fn launch_engine(ctx: &ui::Ctx, args: Vec<String>, engine: Engine) -> io::Result
         ),
         all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
-    if let Some(result) = runtime_install::command(ctx, &args) {
+    if let Some(result) =
+        runtime_install::command(ctx, &args).or_else(|| extension_install::command(ctx, &args))
+    {
         return result.map(|()| ExitCode::SUCCESS);
     }
     let help = matches!(args.as_slice(), [one] if matches!(one.as_str(), "help" | "--help" | "-h"));

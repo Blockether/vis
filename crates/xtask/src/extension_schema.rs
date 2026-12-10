@@ -9,6 +9,7 @@ pub(crate) fn project(root: &Path) -> Vec<u8> {
         "automations",
         "common",
         "extension",
+        "extension-release",
         "gateway",
         "runtime-package",
         "runtime-protocol",

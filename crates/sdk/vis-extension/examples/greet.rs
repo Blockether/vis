@@ -7,14 +7,16 @@ struct Greet {
     name: String,
     #[serde(default, alias = "uppercase")]
     is_uppercase: bool,
+    /// Wait for the host to cancel the call.
+    #[serde(default)]
+    wait_for_cancel: bool,
 }
 
 #[tool(id = "greet", label = "Greet a person")]
-#[expect(
-    clippy::unused_async,
-    reason = "Tool handlers use the same async interface whether or not they call the host."
-)]
 async fn greet(cx: &CallContext, args: Greet) -> Result<String> {
+    if args.wait_for_cancel {
+        cx.cancelled().await;
+    }
     cx.check_cancelled()?;
     let message = format!("Hello, {}!", args.name);
     Ok(if args.is_uppercase {
@@ -32,7 +34,8 @@ fn main() -> Result<()> {
         serde_json::json!({
             "contract_version": 2,
             "name": "greet", "description": "A small example of a Vis extension.",
-            "implementations": {"native": "bin/greet"},
+            "version": "1.0.0", "category": "tools",
+            "implementations": {"native": {"entry": format!("bin/greet{}", std::env::consts::EXE_SUFFIX), "protocol": {"min": 1, "max": 1}}},
         }),
         "vis-extension.json",
     )? {

@@ -35,8 +35,8 @@ impl fmt::Debug for Fault {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {
-    Remote(Fault),
-    Handler(Fault),
+    Remote(Box<Fault>),
+    Handler(Box<Fault>),
     Transport(io::Error),
     Protocol(&'static str),
     Declaration(String),
@@ -49,16 +49,16 @@ pub enum Error {
 
 impl Error {
     pub fn fault(code: impl Into<String>, message: impl Into<String>, data: Option<Value>) -> Self {
-        Self::Handler(Fault {
+        Self::Handler(Box::new(Fault {
             code: code.into(),
             message: message.into(),
             data,
-        })
+        }))
     }
 
     pub(crate) fn into_fault(self) -> Fault {
         let code = match self {
-            Self::Remote(fault) | Self::Handler(fault) => return fault,
+            Self::Remote(fault) | Self::Handler(fault) => return *fault,
             Self::Cancelled => "cancelled",
             Self::BadArguments => "invalid-arguments",
             Self::InvalidResult => "invalid-result",

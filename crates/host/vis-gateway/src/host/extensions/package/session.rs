@@ -3,6 +3,7 @@
 mod automation;
 pub(super) mod grants;
 pub(in crate::host) mod loose;
+mod native_packages;
 mod nested;
 mod pool;
 mod providers;
@@ -50,6 +51,7 @@ struct Snapshot {
     installed: PathBuf,
     declaration: Value,
     implementation: String,
+    native_entry: Option<PathBuf>,
     prepared: Object,
     policy: Policy,
     session_root: Option<PathBuf>,
@@ -147,6 +149,7 @@ async fn review(
     resources: &Path,
     realm: ConfigSources,
     runtime: &Arc<Package>,
+    runtime_enabled: bool,
 ) -> io::Result<(Vec<Snapshot>, Vec<LoadFailure>, PathBuf, PathBuf)> {
     let session_root = root.clone();
     let reviewed = runtime.clone();
@@ -166,8 +169,8 @@ async fn review(
                 &user,
                 session_root.as_deref(),
                 realm,
-                &reviewed,
-                false,
+                runtime_enabled.then_some(reviewed.as_ref()),
+                (false, true),
             )?,
             home,
             user,
@@ -175,7 +178,7 @@ async fn review(
     })
     .await
     .map_err(io::Error::other)??;
-    if runtime.descriptor().discovery.is_some() {
+    if runtime_enabled && runtime.descriptor().discovery.is_some() {
         let (mut loose, failures) =
             loose::pick(&home, &user, root.as_deref(), realm, runtime, resources).await?;
         failed.extend(failures);
@@ -449,13 +452,11 @@ fn pick(
     user: &Path,
     session_root: Option<&Path>,
     scope: ConfigSources,
-    runtime: &Package,
-    settings: bool,
+    runtime: Option<&Package>,
+    (settings, include_native): (bool, bool),
 ) -> io::Result<Review> {
     let canonical_root = session_root.map(Path::canonical).transpose()?;
     let session_root = canonical_root.as_deref();
-    let id = &runtime.descriptor().id;
-    let version = &interpreter::approval_version(runtime);
     let scopes = directories(home, user, session_root).filter(|(layer, _)| {
         if *layer == "global" {
             scope.global
@@ -463,136 +464,186 @@ fn pick(
             scope.project
         }
     });
-    let mut selected = Vec::<Snapshot>::new();
-    let mut failed = Vec::new();
-    let mut issues = Vec::<SettingIssue>::new();
+    let mut review = Review::default();
     let mut digest = None;
     for (layer, directory) in scopes {
-        let base = directory.join(".runtimes").join(id);
-        let rows = match installed(&base) {
-            Ok(rows) => rows,
-            Err(error) => {
-                failed.push(LoadFailure::new(None, Some(base.clone()), &error));
-                continue;
-            }
+        let source = PackageScope {
+            home,
+            user,
+            session_root,
+            layer,
+            directory: &directory,
         };
-        for (name, release) in rows {
-            let container = base.join(&name);
-            let position = selected.binary_search_by(|row| row.name().cmp(&name));
-            if super::disabled(&container) {
-                if let Ok(index) = position {
-                    selected.remove(index);
-                }
-                issues.retain(|issue| issue.name != name);
-                continue;
+        if let Some(runtime) = runtime {
+            select_runtime(&source, runtime, &mut digest, &mut review, settings);
+        }
+        if include_native {
+            native_packages::select(&source, &mut review);
+        }
+    }
+    Ok(review)
+}
+
+/// The two package sources share one ordered namespace within the scope.
+struct PackageScope<'a> {
+    home: &'a Path,
+    user: &'a Path,
+    session_root: Option<&'a Path>,
+    layer: &'a str,
+    directory: &'a Path,
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the ordered review owns the prior selection and scratch until admission"
+)]
+fn select_runtime(
+    source: &PackageScope<'_>,
+    runtime: &Package,
+    digest: &mut Option<String>,
+    review: &mut Review,
+    settings: bool,
+) {
+    let PackageScope {
+        home,
+        user,
+        session_root,
+        layer,
+        directory,
+    } = *source;
+    let Review {
+        snapshots: selected,
+        failed,
+        issues,
+    } = review;
+    let id = &runtime.descriptor().id;
+    let version = &interpreter::approval_version(runtime);
+    let base = directory.join(".runtimes").join(id);
+    let rows = match installed(&base) {
+        Ok(rows) => rows,
+        Err(error) => {
+            failed.push(LoadFailure::new(None, Some(base.clone()), &error));
+            Vec::new()
+        }
+    };
+    for (name, release) in rows {
+        let container = base.join(&name);
+        let position = selected.binary_search_by(|row| row.name().cmp(&name));
+        if super::disabled(&container) {
+            if let Ok(index) = position {
+                selected.remove(index);
             }
-            let digest = match &mut digest {
-                Some(value) => value,
-                slot => slot.insert(runtime.review(&home.join("runtimes"))?),
-            };
-            let root = container.join(release);
-            let mut stale = false;
-            let loaded = (|| -> io::Result<Snapshot> {
-                let key = approval::identity(&root, id, version, digest)?;
-                approval::check_current(&root)?;
-                let catalog = home.join("extension-approvals");
-                rebuild::check(&catalog, &key, (home, user, id), &base);
-                let receipt = approval::review_row(&catalog, &key)
-                    .map_err(|error| approval_gap(error, id))?;
-                legacy::check_receipt(&receipt, &catalog, &directory, &name, id)?;
-                let (id, path) = crate::host::runtime::scratch::create("vis-ext-")?;
-                let scratch = Scratch(path);
-                let frozen = scratch.0.join("snapshot");
-                // The session root can change before the worker starts. Admit only the copy it reads.
-                copy_path(
-                    &root,
-                    &frozen,
-                    &mut super::CopyBudget::new(approval::SNAPSHOT),
-                )?;
-                if receipt["snapshot_digest"] != tree_digest(&frozen)? {
-                    stale = true;
-                    return Err(bad("The package changed after review."));
-                }
-                approval::check_current(&root)?;
-                if super::disabled(&container) {
-                    return Err(bad("The package was disabled during review."));
-                }
-                let declaration = document(&frozen.join("vis-extension.json"), 128 * 1024)?;
-                let programs = approval::verify_executables(&declaration, &receipt)?;
-                let grants = grants::rows(&declaration)?;
-                if receipt["grants"]
-                    .as_array()
-                    .is_none_or(|reviewed| reviewed != grants)
-                {
-                    return Err(bad("The filesystem grants do not match the approval."));
-                }
-                let policy = grants::policy(grants, session_root, user, home)?;
-                if declaration["name"] != name {
-                    return Err(bad("Invalid installed declaration name."));
-                }
-                let (implementation, _) =
-                    declared_entry(&frozen, &declaration, &runtime.descriptor().id)?;
-                let implementation = implementation.to_owned();
-                let prepared = document(&frozen.join("prepared.json"), 64 * 1024)?;
-                Ok(Snapshot {
-                    id,
-                    scratch,
-                    root: frozen,
-                    installed: root.join("vis-extension.json"),
-                    declaration,
-                    implementation,
-                    prepared: prepared
-                        .as_object()
-                        .cloned()
-                        .ok_or_else(|| bad("Invalid prepared data."))?,
-                    policy,
-                    session_root: canonical_root.clone(),
-                    project: layer == "project",
-                    source_dir: None,
-                    loose_review: None,
-                    state_directory: Some(state_directory::Directory::for_package(
-                        home,
-                        &runtime.descriptor().id,
-                        layer,
-                        &directory,
-                        &name,
-                    )?),
-                    vis_home: Some(home.to_owned()),
-                    programs,
-                })
-            })();
-            match loaded {
-                Ok(snapshot) => match position {
-                    Ok(index) => {
-                        if let Some(slot) = selected.get_mut(index) {
-                            *slot = snapshot;
-                        }
-                    }
-                    Err(index) => selected.insert(index, snapshot),
-                },
+            issues.retain(|issue| issue.name != name);
+            continue;
+        }
+        let digest = match &mut *digest {
+            Some(value) => value,
+            slot => match runtime.review(&home.join("runtimes")) {
+                Ok(value) => slot.insert(value),
                 Err(error) => {
-                    failed.push(LoadFailure::new(
-                        Some(name.clone()),
-                        Some(root.join("vis-extension.json")),
-                        &error,
-                    ));
-                    if settings {
-                        issues.push(SettingIssue {
-                            name,
-                            path: root.join("vis-extension.json"),
-                            project: layer == "project",
-                            stale,
-                        });
+                    failed.push(LoadFailure::new(None, Some(base), &error));
+                    return;
+                }
+            },
+        };
+        let root = container.join(release);
+        let mut stale = false;
+        let loaded = (|| -> io::Result<Snapshot> {
+            let key = approval::identity(&root, id, version, digest)?;
+            approval::check_current(&root)?;
+            let catalog = home.join("extension-approvals");
+            rebuild::check(&catalog, &key, (home, user, id), &base);
+            let receipt =
+                approval::review_row(&catalog, &key).map_err(|error| approval_gap(error, id))?;
+            legacy::check_receipt(&receipt, &catalog, directory, &name, id)?;
+            let (id, path) = crate::host::runtime::scratch::create("vis-ext-")?;
+            let scratch = Scratch(path);
+            let frozen = scratch.0.join("snapshot");
+            // The session root can change before the worker starts. Admit only the copy it reads.
+            copy_path(
+                &root,
+                &frozen,
+                &mut super::CopyBudget::new(approval::SNAPSHOT),
+            )?;
+            if receipt["snapshot_digest"] != tree_digest(&frozen)? {
+                stale = true;
+                return Err(bad("The package changed after review."));
+            }
+            approval::check_current(&root)?;
+            if super::disabled(&container) {
+                return Err(bad("The package was disabled during review."));
+            }
+            let declaration = document(&frozen.join("vis-extension.json"), 128 * 1024)?;
+            let programs = approval::verify_executables(&declaration, &receipt)?;
+            let grants = grants::rows(&declaration)?;
+            if receipt["grants"]
+                .as_array()
+                .is_none_or(|reviewed| reviewed != grants)
+            {
+                return Err(bad("The filesystem grants do not match the approval."));
+            }
+            let policy = grants::policy(grants, session_root, user, home)?;
+            if declaration["name"] != name {
+                return Err(bad("Invalid installed declaration name."));
+            }
+            let (implementation, _) =
+                declared_entry(&frozen, &declaration, &runtime.descriptor().id)?;
+            let implementation = implementation.to_owned();
+            let prepared = document(&frozen.join("prepared.json"), 64 * 1024)?;
+            Ok(Snapshot {
+                id,
+                scratch,
+                root: frozen,
+                installed: root.join("vis-extension.json"),
+                declaration,
+                implementation,
+                native_entry: None,
+                prepared: prepared
+                    .as_object()
+                    .cloned()
+                    .ok_or_else(|| bad("Invalid prepared data."))?,
+                policy,
+                session_root: session_root.map(Path::to_owned),
+                project: layer == "project",
+                source_dir: None,
+                loose_review: None,
+                state_directory: Some(state_directory::Directory::for_package(
+                    home,
+                    &runtime.descriptor().id,
+                    layer,
+                    directory,
+                    &name,
+                )?),
+                vis_home: Some(home.to_owned()),
+                programs,
+            })
+        })();
+        match loaded {
+            Ok(snapshot) => match position {
+                Ok(index) => {
+                    if let Some(slot) = selected.get_mut(index) {
+                        *slot = snapshot;
                     }
+                }
+                Err(index) => selected.insert(index, snapshot),
+            },
+            Err(error) => {
+                failed.push(LoadFailure::new(
+                    Some(name.clone()),
+                    Some(root.join("vis-extension.json")),
+                    &error,
+                ));
+                if settings {
+                    issues.push(SettingIssue {
+                        name,
+                        path: root.join("vis-extension.json"),
+                        project: layer == "project",
+                        stale,
+                    });
                 }
             }
         }
     }
-    Ok(Review {
-        snapshots: selected,
-        failed,
-        issues,
-    })
 }
 
 struct SettingIssue {
@@ -602,6 +653,7 @@ struct SettingIssue {
     stale: bool,
 }
 
+#[derive(Default)]
 struct Review {
     snapshots: Vec<Snapshot>,
     failed: Vec<LoadFailure>,
@@ -670,11 +722,37 @@ fn scan_reviewed(
         };
         crate::host::spawn_blocking(move || {
             let (home, user) = crate::host::runtime::host_roots(&home)?;
-            let pick =
-                |runtime: &Package| pick(&home, &user, root.as_deref(), sources, runtime, settings);
             let mut reviewed = Vec::new();
-            for runtime in runtimes.into_iter().filter(|runtime| can_extend(runtime)) {
-                let (runtime, packages) = review_runtime(runtime, &raw, pick);
+            for runtime in runtimes {
+                let include_native = reviewed.is_empty();
+                let pick = |runtime: Option<&Package>| {
+                    pick(
+                        &home,
+                        &user,
+                        root.as_deref(),
+                        sources,
+                        runtime,
+                        (settings, include_native),
+                    )
+                };
+                let (runtime, packages) = if can_extend(&runtime) {
+                    let (runtime, packages) =
+                        review_runtime(runtime, &raw, |runtime| pick(Some(runtime)));
+                    (
+                        runtime,
+                        packages.or_else(|error| {
+                            if include_native {
+                                pick(None)
+                            } else {
+                                Err(error)
+                            }
+                        }),
+                    )
+                } else if include_native {
+                    (runtime, pick(None))
+                } else {
+                    continue;
+                };
                 reviewed.push(Reviewed { runtime, packages });
             }
             Ok((reviewed, user))
@@ -1147,6 +1225,7 @@ fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_review::wor
 /// The services and bind request of one package, before its worker starts.
 struct Prepared {
     discovered: bool,
+    native_entry: Option<PathBuf>,
     run: PathBuf,
     boot: Vec<PathBuf>,
     namespace: Namespace,
@@ -1193,6 +1272,7 @@ fn prepare(
         root,
         declaration,
         implementation,
+        native_entry,
         prepared,
         policy,
         session_root,
@@ -1204,12 +1284,17 @@ fn prepare(
         ..
     } = snapshot;
     let discovered = source_dir.is_some();
-    let run = if discovered {
+    let run = if discovered || native_entry.is_some() {
         scratch.0.join("run")
     } else {
         scratch.0.clone()
     };
-    let mut boot = runtime.boot_paths();
+    let mut boot = if native_entry.is_some() {
+        fs::create_dir(&run)?;
+        Vec::new()
+    } else {
+        runtime.boot_paths()
+    };
     boot.push(root.clone());
     let namespace = Namespace(id);
     let settings = services::settings::Settings::start(
@@ -1309,6 +1394,7 @@ fn prepare(
     }
     Ok(Prepared {
         discovered,
+        native_entry,
         run,
         boot,
         namespace,
@@ -1355,6 +1441,7 @@ async fn finish(
         provider,
         bind,
         stream_offered,
+        native_entry,
         vis_home,
         user,
         ..
@@ -1372,7 +1459,7 @@ async fn finish(
             .await
             .map_err(|error| io::Error::other(error.message))?
     };
-    if let Some(vis_home) = vis_home.filter(|_| !discovered) {
+    if let Some(vis_home) = vis_home.filter(|_| !discovered && native_entry.is_none()) {
         let host = check_installed_bind(&declaration, &bound)?;
         let (read, read_write) = grants::host_roots(&host, &user, &vis_home)?;
         if let Some(bus) = &bus {
@@ -1420,6 +1507,8 @@ fn start_pooled<'a>(
 ) -> vis_core::ports::LocalBoxFuture<'a, io::Result<(Worker, Bound, Value)>> {
     Box::pin(async move {
         let mut prepared = prepare(&runtime, user, snapshot, host, options)?;
+        #[cfg(test)]
+        let native_started = prepared.native_entry.is_some().then(Instant::now);
         let (peer, hello, bound) = if let Some((home, identity)) = prepared.loose_review.take() {
             #[cfg(unix)]
             let shared = match pool {
@@ -1465,11 +1554,20 @@ fn start_pooled<'a>(
             let (peer, hello) = installed_worker(runtime, resources, &prepared, pool).await?;
             (peer, hello, None)
         };
-        finish(prepared, peer, &hello, bound, host).await
+        let result = finish(prepared, peer, &hello, bound, host).await;
+        #[cfg(test)]
+        if let Some(started) = native_started.filter(|_| result.is_ok()) {
+            eprintln!("Native worker start to Bind: {:?}", started.elapsed());
+        }
+        result
     })
 }
 
 /// Start and greet the worker of one installed package.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the launcher, transport source and greeting share one prepared worker"
+)]
 async fn installed_worker(
     runtime: Arc<Package>,
     resources: &Path,
@@ -1482,7 +1580,8 @@ async fn installed_worker(
         None => JailMode::Bare,
     };
     #[cfg(unix)]
-    if let Some(pool) = pool.filter(|_| matches!(mode, JailMode::Off))
+    if let Some(pool) =
+        pool.filter(|_| prepared.native_entry.is_none() && matches!(mode, JailMode::Off))
         && let Some(worker) = pool.package(runtime.clone(), resources, prepared).await?
     {
         return Ok(worker);
@@ -1506,14 +1605,24 @@ async fn installed_worker(
     let launcher = launcher.await;
     let launcher = Arc::new(launcher?);
     let descriptor = runtime.descriptor().clone();
-    let mut peer = PackageRuntime::new(
-        runtime,
-        prepared.run.clone(),
-        prepared.run.clone(),
-        launcher,
-        prepared.services.clone(),
-        prepared.namespace.clone(),
-    );
+    let mut peer = if let Some(entry) = &prepared.native_entry {
+        PackageRuntime::native(
+            entry.clone(),
+            prepared.run.clone(),
+            launcher,
+            prepared.services.clone(),
+            prepared.namespace.clone(),
+        )
+    } else {
+        PackageRuntime::new(
+            runtime,
+            prepared.run.clone(),
+            prepared.run.clone(),
+            launcher,
+            prepared.services.clone(),
+            prepared.namespace.clone(),
+        )
+    };
     // Keep the worker's standard error: it names the cause when the worker stops.
     if let Some(logs) = prepared
         .vis_home
@@ -1522,10 +1631,13 @@ async fn installed_worker(
     {
         peer = peer.with_logs(logs);
     }
-    let peer = peer
-        .start(descriptor, Role::Extension)
-        .await
-        .map_err(|error| io::Error::other(error.message))?;
+    let peer = if prepared.native_entry.is_some() {
+        peer.start_native()
+    } else {
+        peer.start(descriptor, Role::Extension)
+    }
+    .await
+    .map_err(|error| io::Error::other(error.message))?;
     let hello = peer
         .hello(Hello {
             protocol_version: PROTOCOL_VERSION,
@@ -1582,13 +1694,14 @@ impl Extensions {
         realm: ConfigSources,
         runtime: Arc<Package>,
     ) -> io::Result<bool> {
-        if !can_extend(&runtime) {
-            return Ok(false);
-        }
-        let Ok(runtime) = interpreter::bind_scope(runtime, &home).await else {
-            return Ok(false);
+        let bound = if can_extend(&runtime) {
+            interpreter::bind_scope(runtime.clone(), &home).await.ok()
+        } else {
+            None
         };
-        let (snapshots, _, _, _) = review(home, root, resources, realm, &runtime).await?;
+        let chosen = bound.as_ref().unwrap_or(&runtime);
+        let (snapshots, _, _, _) =
+            review(home, root, resources, realm, chosen, bound.is_some()).await?;
         Ok(snapshots
             .iter()
             .any(|item| providers::declared(&item.declaration).next().is_some()))
@@ -1603,22 +1716,33 @@ impl Extensions {
         host: HostContext,
     ) -> vis_core::ports::LocalBoxFuture<'a, io::Result<LoadReport>> {
         Box::pin(async move {
-            if !can_extend(&runtime) {
-                return Ok((Self::default(), vec![], vec![]));
-            }
-            let id = runtime.descriptor().id.clone();
-            let runtime = match interpreter::bind_scope(runtime, &home).await {
-                Ok(runtime) => runtime,
-                Err(error) => {
-                    return Ok((
-                        Self::default(),
-                        vec![],
-                        vec![LoadFailure::new(Some(id), None, &error)],
-                    ));
-                }
+            let mut failure = None;
+            let bound = if can_extend(&runtime) {
+                interpreter::bind_scope(runtime.clone(), &home)
+                    .await
+                    .map_err(|error| {
+                        failure = Some(LoadFailure::new(
+                            Some(runtime.descriptor().id.clone()),
+                            None,
+                            &error,
+                        ));
+                    })
+                    .ok()
+            } else {
+                None
             };
-            let (snapshots, mut failed, home, user) =
-                review(home, root.clone(), resources, realm, &runtime).await?;
+            let runtime_enabled = bound.is_some();
+            let runtime = bound.unwrap_or(runtime);
+            let (snapshots, mut failed, home, user) = review(
+                home,
+                root.clone(),
+                resources,
+                realm,
+                &runtime,
+                runtime_enabled,
+            )
+            .await?;
+            failed.extend(failure);
             let worker_settings =
                 hello_settings(&home, root.as_deref(), realm, &runtime.descriptor().id).await;
             let mut result = Self {

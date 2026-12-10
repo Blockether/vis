@@ -78,7 +78,7 @@ pub(crate) fn reply(frame: &mut Object) -> Result<Result<Value>> {
                 && !fault.message.trim().is_empty()
                 && fault.message.chars().count() <= 4096
             {
-                return Ok(Err(Error::Remote(fault)));
+                return Ok(Err(Error::Remote(Box::new(fault))));
             }
         }
     }

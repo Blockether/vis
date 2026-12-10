@@ -71,6 +71,7 @@
     },
     "implementations": {
       "type": "object",
+      "properties": {"native": {"$ref": "#/$defs/native_implementation"}},
       "additionalProperties": {"$ref": "runtime-protocol.json#/$defs/implementation"},
       "propertyNames": {"$ref": "runtime-package.json#/$defs/runtime_id"},
       "minProperties": 1
@@ -96,6 +97,15 @@
   },
   "required": ["contract_version", "name", "description", "tools", "implementations"],
   "$defs": {
+    "native_implementation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entry", "protocol"],
+      "properties": {
+        "entry": {"$ref": "runtime-protocol.json#/$defs/implementation"},
+        "protocol": {"$ref": "extension-release.json#/$defs/protocol_range"}
+      }
+    },
     "executable": {
       "type": "object",
       "additionalProperties": false,

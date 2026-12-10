@@ -1,0 +1,38 @@
+{
+  "contract_version": 2,
+  "name": "greet",
+  "version": "1.0.0",
+  "description": "Greet a person.",
+  "category": "tools",
+  "tools": [],
+  "groups": [
+    {
+      "namespace": "example",
+      "methods": [
+        {
+          "id": "greet",
+          "doc": "Greet a person.",
+          "parameters": [
+            {
+              "name": "name",
+              "type": "string",
+              "required": true
+            }
+          ],
+          "result": {
+            "type": "string"
+          }
+        }
+      ]
+    }
+  ],
+  "implementations": {
+    "native": {
+      "entry": "bin/greet",
+      "protocol": {
+        "min": 1,
+        "max": 1
+      }
+    }
+  }
+}

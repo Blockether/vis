@@ -25,7 +25,7 @@ pub(crate) use loose_review::worker::{Gate, Proxy, Verdict, gateway_ports};
     ),
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
-mod package;
+pub(crate) mod package;
 #[cfg(any(
     all(
         any(target_os = "macos", target_os = "linux"),

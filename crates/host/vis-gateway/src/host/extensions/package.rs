@@ -3,6 +3,7 @@
 mod archive;
 mod center;
 mod legacy;
+pub(crate) mod native;
 #[cfg(test)]
 mod proof;
 pub(crate) mod rebuild;
@@ -84,6 +85,9 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
             .map(|p| expand(p.as_ref(), &user))
             .unwrap_or_else(|| home.join("extensions"));
         let project = cwd.join(".vis/extensions");
+        if args.flag("native") && matches!(op, "list" | "remove") {
+            return native::manage(&home, &user, &cwd, op, args);
+        }
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;

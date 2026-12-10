@@ -1,7 +1,7 @@
 //! Discover a declaration with a disposable worker and bind the same bytes.
 
 pub(super) mod managed;
-mod rules;
+pub(in crate::host::extensions::package) mod rules;
 mod scan;
 #[cfg(test)]
 mod tests;
@@ -143,6 +143,7 @@ fn staged(source: scan::Source, session_root: Option<&Path>) -> io::Result<Snaps
         installed: source.directory.join(&source.entry),
         declaration: Value::Null,
         implementation: source.entry,
+        native_entry: None,
         prepared: Object::new(),
         policy,
         session_root: session_root.map(Path::to_owned),

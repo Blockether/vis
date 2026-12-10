@@ -1,6 +1,8 @@
 use super::*;
 use crate::archive::write::{self, Entry};
+use ring::digest::SHA256;
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use std::{net::TcpListener, thread};
 
 const RELEASE: &str = include_str!("../../../../../contract/fixtures/runtime-release.json");
@@ -49,9 +51,9 @@ fn release(stage: &Stage, version: &str, body: &[u8]) -> PathBuf {
     doc["version"] = json!(version);
     doc["packages"][0] = json!({
         "target": target().unwrap().tag(), "url":"./toy.zip", "format":"zip",
-        "sha256": hex(ring::digest::digest(&SHA256, &zip).as_ref()), "size": zip.len(),
+        "sha256": crate::package_fetch::hex(ring::digest::digest(&SHA256, &zip).as_ref()), "size": zip.len(),
     });
-    let manifest = stage.0.join(source::ASSET);
+    let manifest = stage.0.join(ASSET);
     fs::write(&manifest, doc.to_string()).unwrap();
     manifest
 }
@@ -133,7 +135,7 @@ fn platform_protocol_preflight_accepts_supported_session_peers() {
 #[test]
 fn target_and_protocol_preflight_precede_archive_io() {
     let home = Stage::new(&std::env::temp_dir()).unwrap();
-    let path = home.0.join(source::ASSET);
+    let path = home.0.join(ASSET);
     let mut doc = fixture();
     doc["packages"][0]["target"] = json!(if target().unwrap().tag() == "darwin-arm64" {
         "linux-x64"
@@ -203,7 +205,7 @@ fn integrity_and_unsafe_paths_are_rejected() {
         let file = home.0.join("bad.zip");
         fs::write(&file, unsafe_zip).unwrap();
         assert!(
-            archive::extract_runtime(&file, &home.0.join("bad"), true).is_err(),
+            archive::extract_package(&file, &home.0.join("bad"), true).is_err(),
             "{name:?}"
         );
     }
@@ -226,7 +228,7 @@ fn bare_archive_and_local_file_url() {
         )
         .is_err()
     );
-    let hash = hex(ring::digest::digest(&SHA256, &bytes).as_ref());
+    let hash = crate::package_fetch::hex(ring::digest::digest(&SHA256, &bytes).as_ref());
     let options = Options {
         hash: Some(&hash),
         ..Options::default()

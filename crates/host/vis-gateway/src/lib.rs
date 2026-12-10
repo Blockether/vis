@@ -224,6 +224,19 @@ pub mod runtime_store {
         tree_sha256, valid_version,
     };
 }
+#[cfg(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+/// Native extension operations used by the selected `vis-agent` engine.
+pub mod native_extension {
+    pub use crate::host::extensions::package::native::{
+        ArchiveReview, ProtocolRange, Review, inspect, publish, release_identity,
+    };
+}
 pub use vis_cli;
 
 /// The name of this program as the shell knows it, for its completion script.
