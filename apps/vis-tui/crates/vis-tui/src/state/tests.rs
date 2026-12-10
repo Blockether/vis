@@ -1,3 +1,6 @@
+#[path = "../../../../../../tools/testenv/workspace.rs"]
+mod workspace;
+
 use super::*;
 use serde_json::json;
 
@@ -1124,7 +1127,9 @@ fn iteration_states_match_live_and_resume() {
             );
         }
     }
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/state");
+    let root = workspace::current_workspace()
+        .unwrap()
+        .join("apps/vis-tui/fixtures/state");
     let mut matched = 0;
     for file in std::fs::read_dir(&root)
         .unwrap()

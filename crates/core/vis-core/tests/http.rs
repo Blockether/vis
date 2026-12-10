@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use std::{fs, path::Path, rc::Rc};
+use std::{fs, rc::Rc};
 use vis_contract::{Method, routes::ROUTES};
 use vis_core::{
     Body, Config, Gateway, Ports, Request, Response, handler_for,
@@ -52,7 +52,9 @@ fn data(response: &Response) -> Value {
 }
 
 fn schema_registry() -> jsonschema::Registry<'static> {
-    let schema = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../contract/schema");
+    let schema = vis_testkit::current_workspace()
+        .unwrap()
+        .join("contract/schema");
     let mut registry = jsonschema::Registry::new();
     for file in fs::read_dir(schema).unwrap() {
         let file = file.unwrap().path();
@@ -239,7 +241,7 @@ fn capabilities_match_pinned_feature_negotiation() {
 fn sdk_exchanges_use_only_catalog_routes() {
     // A runtime replays these exchanges and refuses a route that the SDK catalog does not name.
     let read = |path: &str| -> Value {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../contract");
+        let root = vis_testkit::current_workspace().unwrap().join("contract");
         serde_json::from_str(&fs::read_to_string(root.join(path)).unwrap()).unwrap()
     };
     let catalog = &read("schema/sdk.json")["x-vis-sdk"];

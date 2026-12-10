@@ -1,3 +1,6 @@
+#[path = "../../../../../tools/testenv/workspace.rs"]
+mod workspace;
+
 // The feature is compiled here until the shell registers it in the program library.
 #[path = "../src/agent_team.rs"]
 pub mod agent_team;
@@ -20,7 +23,7 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 use vis_tui_theme::{Palette, Theme};
 
@@ -305,7 +308,9 @@ fn render_scenario(scenario: Scenario, area: Rect, buffer: &mut Buffer, palette:
 }
 
 fn fixture_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
+    workspace::current_workspace()
+        .unwrap()
+        .join("apps/vis-tui/fixtures")
 }
 
 #[test]

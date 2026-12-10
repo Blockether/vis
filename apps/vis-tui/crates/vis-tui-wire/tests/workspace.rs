@@ -1,10 +1,14 @@
+#[path = "../../../../../tools/testenv/workspace.rs"]
+mod workspace;
+
 use std::path::Path;
 use std::process::Command;
 
 #[test]
 fn terminal_depends_only_on_its_workspace_and_registry_crates() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
+    let root = workspace::current_workspace()
+        .unwrap()
+        .join("apps/vis-tui")
         .canonicalize()
         .unwrap();
     let result = Command::new(env!("CARGO"))

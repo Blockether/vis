@@ -370,7 +370,9 @@ mod tests {
 
     #[test]
     fn locks_masks_and_root_after_mounts() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let root = vis_testkit::current_workspace()
+            .unwrap()
+            .join("crates/guest/vis-guest")
             .canonicalize()
             .unwrap();
         let masked = root.join("src");

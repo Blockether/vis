@@ -1,3 +1,6 @@
+#[path = "../../../../../../tools/testenv/workspace.rs"]
+mod workspace;
+
 use crate::render_check;
 
 use super::*;
@@ -13,18 +16,18 @@ use std::{
 use vis_tui_theme::Theme;
 
 fn path(rel: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)
+    workspace::current_workspace().unwrap().join(rel)
 }
 fn read_value(file: &Path) -> Value {
     serde_json::from_slice(&fs::read(file).unwrap()).unwrap()
 }
 
 fn gallery_fixture(name: &str) -> Value {
-    read_value(&path(&format!("../../../../contract/fixtures/{name}.json")))
+    read_value(&path(&format!("contract/fixtures/{name}.json")))
 }
 
 fn check_gallery(ids: &[&str], family: &str) {
-    let gallery = path("../../fixtures/gallery");
+    let gallery = path("apps/vis-tui/fixtures/gallery");
     let fixture = match family {
         "shell" => Some(gallery_fixture("activity-shell")),
         "cancelled" => Some(gallery_fixture("activity-cancelled")),
@@ -385,7 +388,7 @@ fn ticker_fixture(fixture: &Value) -> status::LiveProgress {
 
 #[test]
 fn bubble_render_keeps_speakers_and_content_visible() {
-    let root = path("../../fixtures/transcript/inputs");
+    let root = path("apps/vis-tui/fixtures/transcript/inputs");
     // One narrow input of each bubble family.
     let mut names: Vec<String> = fs::read_dir(&root)
         .unwrap()
@@ -780,7 +783,7 @@ fn activity_page_replaces_a_window_but_not_a_newer_snapshot() {
 #[test]
 fn progress_clock_changes_the_last_row_without_rebuilding_the_trace() {
     let fixture = read_value(&path(
-        "../../fixtures/transcript/inputs/ticker-wait-96.json",
+        "apps/vis-tui/fixtures/transcript/inputs/ticker-wait-96.json",
     ));
     let now = fixture["ticker"]["now_ms"].as_u64().unwrap();
     let ticker = ticker_fixture(&fixture["ticker"]);
@@ -1246,7 +1249,10 @@ fn java_digest_reference_frames() {
                 let grid = vis_tui_grid::Grid::from_buffer(&buf, theme);
                 let name = format!("{theme}-{cols}-{state}.json");
                 let expected: vis_tui_grid::Grid = serde_json::from_slice(
-                    &fs::read(path(&format!("../../fixtures/java-reference/{name}"))).unwrap(),
+                    &fs::read(path(&format!(
+                        "apps/vis-tui/fixtures/java-reference/{name}"
+                    )))
+                    .unwrap(),
                 )
                 .unwrap();
                 let diff = vis_tui_grid::compare(&expected, &grid);
@@ -1473,7 +1479,10 @@ fn java_joined_execution_reference_frames() {
             let actual = vis_tui_grid::Grid::from_buffer(&buf, theme);
             let name = format!("joined-{theme}-{state}.json");
             let expected: vis_tui_grid::Grid = serde_json::from_slice(
-                &fs::read(path(&format!("../../fixtures/java-reference/{name}"))).unwrap(),
+                &fs::read(path(&format!(
+                    "apps/vis-tui/fixtures/java-reference/{name}"
+                )))
+                .unwrap(),
             )
             .unwrap();
             if let Some(out) = std::env::var_os("VIS_JAVA_COMPARE_OUT") {

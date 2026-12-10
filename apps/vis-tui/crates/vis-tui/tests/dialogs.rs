@@ -1,4 +1,7 @@
 #![allow(dead_code, unused_imports)]
+#[path = "../../../../../tools/testenv/workspace.rs"]
+mod workspace;
+
 #[path = "../src/dialogs.rs"]
 mod dialogs;
 #[path = "support/render.rs"]
@@ -13,7 +16,7 @@ use ratatui::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, path::PathBuf};
+use std::collections::BTreeMap;
 use vis_tui_theme::{Palette, Theme};
 
 #[derive(Deserialize)]
@@ -313,7 +316,9 @@ fn backdrop(buffer: &mut ratatui::buffer::Buffer, palette: &dyn Palette) {
 
 #[test]
 fn dialog_walks_show_controls_and_return_expected_results() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/dialogs");
+    let dir = workspace::current_workspace()
+        .unwrap()
+        .join("apps/vis-tui/fixtures/dialogs");
     let mut total = 0;
     let only = std::env::var("VIS_DIALOG_CASE").ok();
     let only_theme = std::env::var("VIS_DIALOG_THEME").ok();
@@ -448,9 +453,11 @@ fn dialog_walks_show_controls_and_return_expected_results() {
 fn gallery_dialogs_keep_titles_and_controls_visible() {
     use ratatui::buffer::Buffer;
     use serde_json::from_slice;
-    use std::{fs, path::Path};
+    use std::fs;
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/gallery/inputs");
+    let root = workspace::current_workspace()
+        .unwrap()
+        .join("apps/vis-tui/fixtures/gallery/inputs");
     for theme in Theme::all() {
         for id in [
             "dialog-confirm-in-band",

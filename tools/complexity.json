@@ -116,8 +116,8 @@
   },
   "vis-testkit": {
     "files": 1,
-    "loc": 219,
-    "branches": 44
+    "loc": 223,
+    "branches": 45
   },
   "vis-tools": {
     "files": 47,
@@ -126,7 +126,7 @@
   },
   "xtask": {
     "files": 19,
-    "loc": 5280,
-    "branches": 1107
+    "loc": 5272,
+    "branches": 1108
   }
 }

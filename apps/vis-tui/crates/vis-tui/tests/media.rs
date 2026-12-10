@@ -1,3 +1,6 @@
+#[path = "../../../../../tools/testenv/workspace.rs"]
+mod workspace;
+
 #[path = "support/render.rs"]
 mod render_check;
 
@@ -16,7 +19,9 @@ use vis_tui::media::{
 use vis_tui_theme::Theme;
 
 fn fixture_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media")
+    workspace::current_workspace()
+        .unwrap()
+        .join("apps/vis-tui/fixtures/media")
 }
 fn json_file(path: &Path) -> Value {
     serde_json::from_slice(&fs::read(path).unwrap()).unwrap()

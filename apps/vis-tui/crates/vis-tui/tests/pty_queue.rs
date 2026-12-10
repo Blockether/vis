@@ -2,6 +2,9 @@
 //! Run the queue scenarios in a pseudo terminal against their replay worlds.
 //! `e2e/check-queue.sh` does the work. Each scenario waits for the text that it expects.
 
+#[path = "../../../../../tools/testenv/workspace.rs"]
+mod workspace;
+
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -18,7 +21,7 @@ impl Drop for Scratch {
 
 #[test]
 fn queue_scenarios_reach_each_expected_screen() {
-    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let app = workspace::current_workspace().unwrap().join("apps/vis-tui");
     let tui = PathBuf::from(env!("CARGO_BIN_EXE_vis-tui"));
     let tuidiff = tui.with_file_name("tuidiff");
     // The worlds record roots in /private/tmp. On Linux, CI makes that folder.

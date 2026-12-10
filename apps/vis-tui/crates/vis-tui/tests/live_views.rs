@@ -1,3 +1,6 @@
+#[path = "../../../../../tools/testenv/workspace.rs"]
+mod workspace;
+
 #[path = "support/live_fixture.rs"]
 mod live_fixture;
 #[path = "support/render.rs"]
@@ -17,7 +20,9 @@ use vis_tui::live_views::{
 use vis_tui_theme::Theme;
 
 fn fixture_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
+    workspace::current_workspace()
+        .unwrap()
+        .join("apps/vis-tui/fixtures")
 }
 fn read(path: &Path) -> Value {
     serde_json::from_slice(&fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
@@ -320,8 +325,9 @@ fn replace_updates_table_rows_and_rejects_other_nodes() {
 
 #[test]
 fn accepted_patches_match_shared_engine_cases() {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../../contract/fixtures/live-view-checks.json");
+    let source = workspace::current_workspace()
+        .unwrap()
+        .join("contract/fixtures/live-view-checks.json");
     let checks = read(&source);
     let frames = read(&fixture_root().join("live_views/inputs/accepted-patches.json"));
     let cases: Vec<_> = items(&checks["applies"])

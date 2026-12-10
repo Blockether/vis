@@ -1,3 +1,6 @@
+#[path = "../../../../../tools/testenv/workspace.rs"]
+mod workspace;
+
 #[path = "support/render.rs"]
 mod render_check;
 
@@ -89,7 +92,9 @@ fn draft(v: &Value) -> ComposerState {
 
 #[test]
 fn composer_walks_keep_prompt_and_queue_controls_visible() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/composer/inputs");
+    let root = workspace::current_workspace()
+        .unwrap()
+        .join("apps/vis-tui/fixtures/composer/inputs");
     let mut paths: Vec<_> = std::fs::read_dir(root)
         .unwrap()
         .map(|p| p.unwrap().path())
@@ -944,7 +949,9 @@ fn queue_band_rules_and_prompt_gap_survive_themes_and_focus() {
 
 #[test]
 fn java_queue_reference_frames() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/java-reference");
+    let root = workspace::current_workspace()
+        .unwrap()
+        .join("apps/vis-tui/fixtures/java-reference");
     for name in [
         "queue-running",
         "queue-marked",

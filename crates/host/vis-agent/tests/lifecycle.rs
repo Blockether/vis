@@ -3,6 +3,9 @@
 //!
 //! The fake releases contain this test's own `vis-agent` binary as the engine,
 //! with a marker appended, so each version is a different file that still runs.
+#[path = "../../../../tools/testenv/workspace.rs"]
+mod workspace;
+
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -519,7 +522,7 @@ fn keep_data_uninstall_and_a_fresh_path_entry() {
     fs::write(world.releases.join("latest"), "v0.1.0\n").unwrap();
     let _ = bootstrap;
     // The bootstrap script downloads and checks the binary, then runs `install`.
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let script = workspace::current_workspace().unwrap();
     let mut install = vec!["--runtimes", "none"];
     if cfg!(windows) && env::var_os("VIS_AGENT_TEST_USER_PATH").is_none() {
         install.push("--no-modify-path");
@@ -610,7 +613,7 @@ fn install_sh_on_x86_64_mac(world: &World, arm64: &str) -> Output {
         fake.display(),
         env::var("PATH").unwrap_or_default()
     );
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../install.sh");
+    let script = workspace::current_workspace().unwrap().join("install.sh");
     Command::new("sh")
         .arg(script)
         .env("PATH", path)

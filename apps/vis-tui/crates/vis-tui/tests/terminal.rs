@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+#[path = "../../../../../tools/testenv/workspace.rs"]
+mod workspace;
+
 use portable_pty::{Child, CommandBuilder, PtySize, native_pty_system};
 use std::{
     io::{Read, Write},
@@ -381,8 +384,9 @@ where
     std::fs::create_dir_all(&root).unwrap();
     std::fs::create_dir_all(&gates).unwrap();
     let root = root.canonicalize().unwrap();
-    let world =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../e2e/worlds/turn-stream.json");
+    let world = workspace::current_workspace()
+        .unwrap()
+        .join("apps/vis-tui/e2e/worlds/turn-stream.json");
     let mut replay = Command::new(&tuidiff)
         .args(["gateway", "replay"])
         .arg(&world)

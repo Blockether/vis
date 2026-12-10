@@ -6,8 +6,15 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::{error::Error, fs, path::Path};
 
-const CONTRACT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../contract");
+#[path = "../../../../tools/testenv/workspace.rs"]
+mod workspace;
+
 const SCHEMA_BASE: &str = "https://vis.blockether.com/schema/";
+
+/// Find the Cargo workspace above the current directory.
+pub fn current_workspace() -> std::io::Result<std::path::PathBuf> {
+    workspace::current_workspace()
+}
 
 fn file_name(name: &str) -> Option<String> {
     let name = name.strip_suffix(".json").unwrap_or(name);
@@ -21,7 +28,7 @@ fn file_name(name: &str) -> Option<String> {
 
 fn read(group: &str, name: &str) -> Result<Value, Box<dyn Error + Send + Sync>> {
     let name = file_name(name).ok_or_else(|| format!("Invalid contract file name {name:?}"))?;
-    let path = Path::new(CONTRACT).join(group).join(name);
+    let path = current_workspace()?.join("contract").join(group).join(name);
     let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?)
 }

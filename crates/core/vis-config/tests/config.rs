@@ -454,7 +454,7 @@ fn the_jail_keys_that_the_gateway_reads_are_in_the_schema() {
 #[test]
 fn the_repository_configuration_has_no_notices() {
     let text =
-        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../vis.yml")).unwrap();
+        std::fs::read_to_string(vis_testkit::current_workspace().unwrap().join("vis.yml")).unwrap();
     let (host, paths) = setup(&[("/repo/vis.yml", &text)]);
     let config = now(Config::read(host, paths, ConfigSources::default())).unwrap();
     assert_eq!(config.notices(), []);

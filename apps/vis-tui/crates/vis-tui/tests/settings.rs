@@ -1,4 +1,7 @@
 //! Run the settings list without starting a gateway or changing local preferences.
+#[path = "../../../../../tools/testenv/workspace.rs"]
+mod workspace;
+
 #[path = "support/render.rs"]
 mod render_check;
 
@@ -36,8 +39,9 @@ fn from_key(key: &str) -> SettingsMsg {
 }
 
 fn settings_input(folder: &str, case: &str, cols: u16, theme: &str) -> Value {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/settings")
+    let path = workspace::current_workspace()
+        .unwrap()
+        .join("apps/vis-tui/fixtures/settings")
         .join(folder)
         .join(format!("{case}-{cols}-{theme}.json"));
     serde_json::from_slice(

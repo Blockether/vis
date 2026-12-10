@@ -1,9 +1,12 @@
+#[path = "../../../../../../tools/testenv/workspace.rs"]
+mod workspace;
+
 use crate::render_check;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -89,7 +92,9 @@ struct RailInput {
 }
 
 fn fixture_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/navigator")
+    workspace::current_workspace()
+        .unwrap()
+        .join("apps/vis-tui/fixtures/navigator")
 }
 
 fn key(name: &str) -> KeyEvent {

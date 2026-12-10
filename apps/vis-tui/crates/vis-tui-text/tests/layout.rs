@@ -1,11 +1,11 @@
+#[path = "../../../../../tools/testenv/workspace.rs"]
+mod workspace;
+
 #[path = "../../vis-tui/tests/support/render.rs"]
 mod render_check;
 
 use serde_json::Value;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::PathBuf};
 use vis_tui_text::{
     CODE, DIALOG, Style, StyledRun, ansi,
     markdown::{self, Options, PaintRow},
@@ -13,7 +13,9 @@ use vis_tui_text::{
 };
 
 fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/text")
+    workspace::current_workspace()
+        .unwrap()
+        .join("apps/vis-tui/fixtures/text")
 }
 
 fn row_runs(runs: Vec<StyledRun>, base: Style) -> PaintRow {

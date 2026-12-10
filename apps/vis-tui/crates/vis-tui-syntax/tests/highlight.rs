@@ -1,8 +1,13 @@
+#[path = "../../../../../tools/testenv/workspace.rs"]
+mod workspace;
+
 use std::{fs, hint::black_box, path::PathBuf, time::Instant};
 use vis_tui_syntax::{highlight, highlight_utf16, paint_spans, python_tokens};
 
 fn cases() -> Vec<(String, PathBuf, String)> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/syntax/inputs");
+    let root = workspace::current_workspace()
+        .unwrap()
+        .join("apps/vis-tui/fixtures/syntax/inputs");
     let mut cases = Vec::new();
     for language in fs::read_dir(root).unwrap() {
         let language = language.unwrap();

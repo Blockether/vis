@@ -29,15 +29,15 @@ mod reasons;
 mod runtime_names;
 mod speech_catalog;
 mod view_rules;
+#[path = "../../../tools/testenv/workspace.rs"]
+mod workspace;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let Some(root) = std::env::current_dir()
-        .ok()
-        .and_then(|dir| workspace_root(&dir))
-    else {
-        return fail(&std::io::Error::other("run xtask inside the Vis checkout"));
+    let root = match workspace::current_workspace() {
+        Ok(root) => root,
+        Err(error) => return fail(&error),
     };
     let result = match args.as_slice() {
         ["runtime-names"] => runtime_names::check(&root, false),
@@ -74,16 +74,6 @@ fn contract_documents(root: &Path) -> Vec<u8> {
         })
         .collect();
     serde_json::to_vec(&documents).expect("encode contract schemas")
-}
-
-/// The nearest directory at or above `dir` whose `Cargo.toml` declares the workspace.
-fn workspace_root(dir: &Path) -> Option<PathBuf> {
-    dir.ancestors()
-        .find(|dir| {
-            std::fs::read_to_string(dir.join("Cargo.toml"))
-                .is_ok_and(|text| text.lines().any(|line| line.trim() == "[workspace]"))
-        })
-        .map(Path::to_path_buf)
 }
 
 fn fail(error: &std::io::Error) -> ExitCode {
@@ -384,7 +374,7 @@ fn contract_data(schema: &Value, voice: &Value) -> String {
 #[cfg(test)]
 #[test]
 fn workspace_root_is_found_from_a_nested_directory() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let found = workspace_root(&root.join("crates/xtask/src")).unwrap();
-    assert_eq!(found.canonicalize().unwrap(), root.canonicalize().unwrap());
+    let root = workspace::current_workspace().unwrap();
+    let nested = root.join("crates/xtask/src");
+    assert_eq!(workspace::find_workspace(&nested), Some(root.as_path()));
 }

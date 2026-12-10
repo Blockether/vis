@@ -2,8 +2,11 @@
 //! Run terminal replay scenarios at several sizes.
 //! Check the expected text and verify that each update changes the screen.
 
+#[path = "../../../../../tools/testenv/workspace.rs"]
+mod workspace;
+
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::Command,
     sync::atomic::{AtomicUsize, Ordering},
     time::{SystemTime, UNIX_EPOCH},
@@ -35,7 +38,7 @@ impl Drop for Scratch {
 
 #[test]
 fn size_scenarios_show_expected_text_without_extra_frames() {
-    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let app = workspace::current_workspace().unwrap().join("apps/vis-tui");
     let tui = PathBuf::from(env!("CARGO_BIN_EXE_vis-tui"));
     let tuidiff = tui.with_file_name("tuidiff");
     if !tuidiff.is_file() {

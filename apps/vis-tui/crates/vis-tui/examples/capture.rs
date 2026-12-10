@@ -1,5 +1,8 @@
 //! Development PNG captures of production buffers and PTY replay frames.
 
+#[path = "../../../../../tools/testenv/workspace.rs"]
+mod workspace;
+
 use anyhow::{Context, Result, bail, ensure};
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::Value;
@@ -40,7 +43,7 @@ const CASES: [&str; 3] = ["cases", "cases-open", "cases-live"];
 /// Every run case of one turn (`fixtures/gallery/inputs/run-cases.json`). `-open` opens each
 /// digest; `-live` is a running turn.
 fn cases_frame(name: &str, theme: &Theme) -> Result<Terminal<TestBackend>> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = workspace::current_workspace()?.join("apps/vis-tui");
     let input: Value = read_json(&root.join("fixtures/gallery/inputs/run-cases.json"))?;
     let live = name.ends_with("-live");
     // The fixture keeps the wire's one-based `position`; the TUI projection counts from zero
@@ -91,7 +94,7 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
 }
 
 fn review_frame(mode: &str, name: &str, theme: &Theme) -> Result<Grid> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = workspace::current_workspace()?.join("apps/vis-tui");
     let inputs = root.join("fixtures/gallery/inputs");
     let term = if mode == "cases" {
         cases_frame(name, theme)?

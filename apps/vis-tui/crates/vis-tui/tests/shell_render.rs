@@ -1,9 +1,12 @@
+#[path = "../../../../../tools/testenv/workspace.rs"]
+mod workspace;
+
 #[path = "support/render.rs"]
 mod render_check;
 
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::Value;
-use std::{fs, path::Path};
+use std::fs;
 use vis_tui::shell::{
     self, Model, ShellState,
     footer::{self, Footer, Usage},
@@ -17,7 +20,9 @@ use vis_tui_theme::Theme;
 
 #[test]
 fn shell_keeps_chrome_in_its_rows() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/shell/inputs");
+    let root = workspace::current_workspace()
+        .unwrap()
+        .join("apps/vis-tui/fixtures/shell/inputs");
     let mut entries: Vec<_> = fs::read_dir(root)
         .unwrap()
         .map(|e| e.unwrap().path())

@@ -5043,6 +5043,7 @@ version = "1.2.1"
 dependencies = [
  "jsonschema 0.64.1",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

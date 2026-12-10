@@ -616,8 +616,10 @@ mod tests {
 
     #[test]
     fn content_cache_is_bounded_even_for_large_repositories() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let index = Index::open(root, &Settings::default(), Kind::Snapshot).unwrap();
+        let root = vis_testkit::current_workspace()
+            .unwrap()
+            .join("crates/tools/vis-tools");
+        let index = Index::open(&root, &Settings::default(), Kind::Snapshot).unwrap();
         let picker = index.picker.read().unwrap();
         let budget = picker.as_ref().unwrap().cache_budget();
         assert_eq!(budget.max_bytes, CONTENT_BYTES);

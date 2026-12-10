@@ -1,3 +1,6 @@
+#[path = "../../../../../../tools/testenv/workspace.rs"]
+mod workspace;
+
 use std::{fs, path::PathBuf};
 
 use ratatui::{
@@ -7,7 +10,9 @@ use ratatui::{
 use vis_tui_theme::{Palette, Theme};
 
 pub fn fixture_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mermaid")
+    workspace::current_workspace()
+        .unwrap()
+        .join("apps/vis-tui/fixtures/mermaid")
 }
 
 pub fn check(id: &str, source: &str, cols: usize, theme: &Theme) {

@@ -4,11 +4,7 @@ use serde_json::Value;
 use vis_core::trace_run::{Live, assign};
 
 fn fixture() -> Value {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../contract/fixtures/trace-runs.json"
-    );
-    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    vis_testkit::load_fixture("trace-runs")
 }
 
 #[test]

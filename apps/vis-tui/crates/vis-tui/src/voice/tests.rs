@@ -1,3 +1,6 @@
+#[path = "../../../../../../tools/testenv/workspace.rs"]
+mod workspace;
+
 use crate::render_check;
 
 use super::*;
@@ -320,7 +323,9 @@ fn audio_diagnostic_preserves_the_lines_and_order() {
 }
 
 fn fixture_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/voice")
+    workspace::current_workspace()
+        .unwrap()
+        .join("apps/vis-tui/fixtures/voice")
 }
 
 #[test]

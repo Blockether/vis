@@ -52,10 +52,11 @@ impl Script {
         fs::create_dir(&home).unwrap();
         fs::create_dir(home.join("project")).unwrap();
         fs::create_dir(home.join("human-home")).unwrap();
-        let child = Command::new(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../bin/test-env"
-        ))
+        let child = Command::new(
+            vis_testkit::current_workspace()
+                .unwrap()
+                .join("bin/test-env"),
+        )
         .arg("provider")
         .arg(&home)
         .env("HOME", home.join("human-home"))
