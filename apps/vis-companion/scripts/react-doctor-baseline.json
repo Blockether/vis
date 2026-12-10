@@ -132,7 +132,7 @@
   "src/components/TextArtifact.tsx react-doctor/no-fetch-in-effect 34798f0fa015b5672fe572b8dce00de8ac5a1a5750d84307cd4988adabf99304": 1,
   "src/components/ThisComputer.tsx react-doctor/no-high-complexity-react-function 8e256eb24be2c42f633626a3fdabff92ec2c417972f015e9c9a95f8e6beb8ec7": 1,
   "src/components/TranscriptOutline.tsx react-doctor/no-giant-component 5b53d9127705904610cb33fa7af00ce71c9cd878b5ead7e9e43b54a39faf4b05": 1,
-  "src/components/TranscriptOutline.tsx react-doctor/no-high-complexity-react-function ccfb7904e60eea64198ca9fdbd790a4265e94995ce75b9e2df2a78ac2e071518": 1,
+  "src/components/TranscriptOutline.tsx react-doctor/no-high-complexity-react-function 5c75962eb318204a15647fec2fbce58ef394861ef22fbbe9e46f2bb476bfc35d": 1,
   "src/components/TranscriptOutline.tsx react-doctor/prefer-use-effect-event 310ff200149b44a32f124023d7caba19a1a890763a980606813d3a3d4a085d36": 1,
   "src/components/ViewDetail.tsx react-doctor/no-array-index-as-key dca99bc28ef11c9d72caaa70356ae58b214263351a7c2c10bf2cc95ed6d5cb84": 2,
   "src/components/ZipArchive.tsx react-hooks-js/set-state-in-effect d3c6588f8d4d72152a2895c1f9d98b5a90ddbfc1b1cb0cae13724faefb33e3f9": 1,
