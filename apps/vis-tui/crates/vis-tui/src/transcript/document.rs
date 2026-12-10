@@ -8,6 +8,7 @@ use std::{
 };
 
 mod bands;
+mod light;
 mod packed;
 mod worker;
 
@@ -42,7 +43,11 @@ impl Layout<'_> {
             Vec::new()
         };
         if bands.is_empty() {
-            (Measure::new(&rows), Some(rows))
+            let mut size = Measure::new(&rows);
+            if bubble.role == Role::Assistant {
+                size.light = light::Rows::pack(&rows);
+            }
+            (size, Some(rows))
         } else {
             (Measure::packed(packed::Rows::new(rows, bands)), None)
         }
@@ -74,6 +79,7 @@ struct Measure {
     search: Option<SearchRows>,
     packed: Option<Box<packed::Rows>>,
     bands: Vec<bands::Band>,
+    light: Option<Box<light::Rows>>,
     exact: bool,
 }
 
@@ -90,6 +96,7 @@ impl Measure {
             } else {
                 Vec::new()
             },
+            light: None,
             exact: true,
         }
     }
@@ -101,6 +108,7 @@ impl Measure {
             search: None,
             packed: Some(Box::new(rows)),
             bands: Vec::new(),
+            light: None,
             exact: true,
         }
     }
@@ -141,6 +149,7 @@ impl Measure {
             search: None,
             packed: None,
             bands: Vec::new(),
+            light: None,
             exact: false,
         }
     }
@@ -169,13 +178,14 @@ impl Measure {
         }
     }
 
-    fn restore([full, before_user]: [u32; 2]) -> Option<Self> {
+    fn restore(([full, before_user], light): Saved) -> Option<Self> {
         (full != 0).then(|| Self {
             full: full as usize,
             before_user: before_user as usize,
             search: None,
             packed: None,
             bands: Vec::new(),
+            light,
             exact: true,
         })
     }
@@ -416,6 +426,8 @@ impl From<Layout<'_>> for Width {
     }
 }
 
+type Saved = ([u32; 2], Option<Box<light::Rows>>);
+
 #[derive(Default)]
 pub(super) struct Document {
     starts: Vec<usize>,
@@ -424,7 +436,7 @@ pub(super) struct Document {
     cache: RefCell<Cache>,
     heavy: Option<worker::Job>,
     width: Option<Width>,
-    previous_heights: Option<(Width, Vec<[u32; 2]>)>,
+    previous_heights: Option<(Width, Vec<Saved>)>,
     len: usize,
 }
 
@@ -467,7 +479,10 @@ impl Document {
         let chunk = match cache.take(index) {
             Some(chunk) if chunk.covers(&range) => chunk,
             _ => self.band_slice(index, &range).unwrap_or_else(|| {
-                let rows = load();
+                let rows = self.measures[index]
+                    .light
+                    .as_ref()
+                    .map_or_else(load, |light| Arc::new(light.unpack()));
                 if rows.len() <= CACHE_ROWS || range.len() > CACHE_ROWS {
                     Chunk::full(rows)
                 } else {
@@ -621,7 +636,11 @@ impl Document {
             if self.pending.contains(&i) || !cache.wants(i, self.span(i).len()) {
                 break;
             }
-            cache.insert(i, layout.compute(&bubbles[i]));
+            let rows = self.measures[i].light.as_ref().map_or_else(
+                || layout.compute(&bubbles[i]),
+                |light| Arc::new(light.unpack()),
+            );
+            cache.insert(i, rows);
             if start.elapsed() >= std::time::Duration::from_millis(2) {
                 break;
             }
@@ -805,6 +824,7 @@ impl Document {
                     measure.search = size.search;
                     measure.bands = size.bands;
                     measure.packed = size.packed;
+                    measure.light = size.light;
                 }
             }
         };
@@ -852,7 +872,7 @@ impl Document {
     pub fn rebuild(&mut self, old: &[Bubble], new: &[Bubble], layout: Layout<'_>, estimate: bool) {
         self.width = Some(layout.into());
         self.previous_heights = None;
-        self.rebuild_rows(old, new, layout, estimate, &[]);
+        self.rebuild_rows(old, new, layout, estimate, Vec::new());
     }
 
     pub fn reflow(&mut self, bubbles: &[Bubble], layout: Layout<'_>, estimate: bool) {
@@ -872,10 +892,13 @@ impl Document {
             .map(|old| {
                 (
                     old,
-                    self.measures.iter().map(Measure::saved_height).collect(),
+                    self.measures
+                        .iter_mut()
+                        .map(|size| (size.saved_height(), size.light.take()))
+                        .collect(),
                 )
             });
-        self.rebuild_rows(&[], bubbles, layout, estimate, &saved);
+        self.rebuild_rows(&[], bubbles, layout, estimate, saved);
     }
 
     fn rebuild_rows(
@@ -884,7 +907,7 @@ impl Document {
         new: &[Bubble],
         layout: Layout<'_>,
         estimate: bool,
-        heights: &[[u32; 2]],
+        heights: Vec<Saved>,
     ) {
         self.heavy = None;
         #[cfg(test)]
@@ -930,6 +953,7 @@ impl Document {
         if old.is_empty() {
             chunks.clear();
         }
+        let mut heights = heights.into_iter().skip(prefix);
         for (index, bubble) in new.iter().enumerate().skip(prefix) {
             self.starts.push(self.len);
             let size = if let Some((at, previous, size)) = measures.remove(bubble.id.as_str())
@@ -941,8 +965,7 @@ impl Document {
                 size
             } else if estimate {
                 heights
-                    .get(index)
-                    .copied()
+                    .next()
                     .and_then(Measure::restore)
                     .unwrap_or_else(|| {
                         Measure::estimate(previous_sizes.get(index), bubble, layout.cols)
