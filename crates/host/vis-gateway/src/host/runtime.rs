@@ -20,6 +20,7 @@ mod prompt_inspector;
 mod proof;
 pub(super) mod provider_scope;
 mod retained;
+mod sandbox_rules;
 pub(crate) mod scratch;
 mod sdk_shell;
 mod session_facts;
@@ -830,30 +831,7 @@ fn public_descriptor(d: &Descriptor, tool_name: &str, persistent: bool, availabl
         "persistence":if persistent { "persistent" } else { "ephemeral" },"available":available})
 }
 
-/// The runtime's static sandbox rules, with `{shell}` as this host's shell verb.
-/// With shell commands off, each line that names `{shell}` says so instead.
-fn sandbox_body(text: &str, shell_on: bool) -> String {
-    let verb = super::extensions::SHELL_VERB;
-    if shell_on {
-        return text.replace("{shell}", verb);
-    }
-    let setting = if cfg!(windows) {
-        "PowerShell commands"
-    } else {
-        "Bash commands"
-    };
-    let mut lines: Vec<String> = text
-        .lines()
-        .filter(|line| !line.contains("{shell}"))
-        .map(str::to_owned)
-        .collect();
-    lines.push(format!(
-        "Shell commands are off: `{verb}` is not bound; `subprocess`, `os.system` and `os.popen` raise. Turn on '{setting}' in settings."
-    ));
-    lines.join("\n")
-}
-
-/// Static sandbox rules that say shell commands are off, when the session turned them off.
+/// The sandbox rules for a session that turned shell commands off.
 async fn shell_rules(
     gateway: &Weak<vis_core::Gateway>,
     sid: &str,
@@ -863,7 +841,10 @@ async fn shell_rules(
     if let Some(session) = &desc.session
         && !shell_on(gateway, sid).await
     {
-        prompt.sandbox_body = sandbox_body(&session.prompts.capabilities, false);
+        prompt.sandbox_body = sandbox_rules::render(
+            &session.prompts.capabilities,
+            sandbox_rules::Facts { shell_on: false },
+        );
     }
 }
 
@@ -889,7 +870,10 @@ fn package_tool(desc: &Descriptor) -> Option<(ToolDefinition, String, String, pr
         tool_name: tool.name.clone(),
         core: [core.clone(), core.clone()],
         sandbox_tag: "sandbox-shims".into(),
-        sandbox_body: sandbox_body(&session.prompts.capabilities, true),
+        sandbox_body: sandbox_rules::render(
+            &session.prompts.capabilities,
+            sandbox_rules::Facts { shell_on: true },
+        ),
         presentation: session
             .presentation
             .as_ref()
@@ -2621,25 +2605,6 @@ mod file_gate_tests {
         ] {
             assert_eq!(default_needs_extensions(provider), expected, "{provider:?}");
         }
-    }
-
-    #[test]
-    fn sandbox_rules_name_only_this_hosts_shell_verb() {
-        let body = super::sandbox_body("Prefer `{shell}` over `subprocess`.", true);
-        let (verb, other) = if cfg!(windows) {
-            ("powershell", "bash")
-        } else {
-            ("bash", "powershell")
-        };
-        assert_eq!(body, format!("Prefer `{verb}` over `subprocess`."));
-        assert!(!body.contains(other));
-        let off = super::sandbox_body("Vis Python.\nPrefer `{shell}` over `subprocess`.", false);
-        assert!(
-            off.starts_with("Vis Python.\nShell commands are off: "),
-            "{off}"
-        );
-        assert!(off.contains("`os.system` and `os.popen` raise"));
-        assert!(!off.contains("Prefer") && !off.contains("{shell}"));
     }
 
     #[test]

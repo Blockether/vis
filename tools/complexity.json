@@ -40,9 +40,9 @@
     "branches": 582
   },
   "vis-gateway": {
-    "files": 172,
-    "loc": 55668,
-    "branches": 10492
+    "files": 173,
+    "loc": 55724,
+    "branches": 10504
   },
   "vis-guest": {
     "files": 55,
