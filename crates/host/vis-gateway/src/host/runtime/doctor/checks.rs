@@ -578,7 +578,7 @@ mod tests {
                 .message
                 .contains("apparmor_restrict_unprivileged_userns")
         );
-        assert!(message.remediation.unwrap().contains("apparmor_parser -r"));
+        assert!(message.remediation.unwrap().contains("vis-agent apparmor"));
         assert_eq!(jail(&Namespaces::Available, exe), None);
     }
     use serde_json::json;

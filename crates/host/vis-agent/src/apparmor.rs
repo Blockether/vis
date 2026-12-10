@@ -25,12 +25,18 @@ pub(crate) enum Consent {
 }
 
 /// The profile for the engines of this installation.
-pub(crate) fn expected(layout: &Layout) -> String {
+pub(crate) fn expected(layout: &Layout) -> io::Result<String> {
     let home = fs::canonicalize(&layout.home).unwrap_or_else(|_| layout.home.clone());
     let engine = Layout::at(home)
         .bundle("bundle")
         .join(crate::paths::engine_file());
-    userns::profile(&userns::program_pattern(&engine))
+    let program = userns::program_pattern(&engine).ok_or_else(|| {
+        io::Error::other(format!(
+            "cannot write an AppArmor profile for {}: install Vis in a directory with a plain path",
+            engine.display()
+        ))
+    })?;
+    Ok(userns::profile(&program))
 }
 
 /// True when AppArmor restricts user namespaces and the installed profile is
@@ -49,8 +55,11 @@ pub(crate) fn after_install(ctx: &Ctx, consent: Consent) -> io::Result<()> {
     if !cfg!(target_os = "linux") || consent == Consent::No {
         return Ok(());
     }
-    let text = expected(&ctx.layout);
     let sysctl = fs::read_to_string(userns::RESTRICT_SYSCTL).ok();
+    if !sysctl.as_deref().is_some_and(userns::apparmor_restricts) {
+        return Ok(());
+    }
+    let text = expected(&ctx.layout)?;
     let installed = fs::read_to_string(userns::PROFILE_PATH).ok();
     if !needed(sysctl.as_deref(), installed.as_deref(), &text) {
         return Ok(());
@@ -86,7 +95,7 @@ pub(crate) fn command(ctx: &Ctx) -> io::Result<()> {
         ctx.say("This system has no AppArmor profiles folder. Nothing to do.");
         return Ok(());
     }
-    load(ctx, &expected(&ctx.layout))
+    load(ctx, &expected(&ctx.layout)?)
 }
 
 fn load(ctx: &Ctx, text: &str) -> io::Result<()> {
@@ -142,7 +151,7 @@ mod tests {
     #[test]
     fn the_profile_names_every_bundle_of_this_home() {
         let layout = Layout::at("/home/ann/.vis".into());
-        let text = expected(&layout);
+        let text = expected(&layout).unwrap();
         assert!(
             text.contains("\"/home/ann/.vis/install/bundles/*/vis-agent-native\""),
             "{text}"

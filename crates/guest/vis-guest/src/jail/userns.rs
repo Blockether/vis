@@ -16,8 +16,6 @@ pub const RESTRICT_SYSCTL: &str = "/proc/sys/kernel/apparmor_restrict_unprivileg
 pub const PROFILE_PATH: &str = "/etc/apparmor.d/vis-agent";
 /// The name of the AppArmor profile that Vis installs.
 pub const PROFILE_NAME: &str = "vis-agent";
-/// A file that keeps the sysctl after a restart.
-pub const SYSCTL_FILE: &str = "/etc/sysctl.d/60-vis-userns.conf";
 
 /// Whether this program can make the user namespace that the jail needs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,21 +33,29 @@ pub enum Namespaces {
 pub struct Diagnosis {
     /// One sentence for the person: the problem and its effect.
     pub problem: String,
-    /// The commands that fix it, the preferred fix first.
+    /// How to fix it.
     pub fix: String,
 }
 
 /// The program pattern for the AppArmor profile. An installed bundle changes
 /// its folder on each update, so its folder name becomes a glob.
-pub fn program_pattern(exe: &Path) -> String {
-    let text = exe.to_string_lossy();
-    let parts: Vec<&str> = text.split('/').collect();
-    match parts.as_slice() {
-        [head @ .., "install", "bundles", _bundle, file] if !head.is_empty() => {
-            format!("{}/install/bundles/*/{file}", head.join("/"))
-        }
-        _ => text.into_owned(),
+pub fn program_pattern(exe: &Path) -> Option<String> {
+    let text = exe.to_str()?;
+    // Quoted attachments still expand AppArmor patterns and variables.
+    if !exe.is_absolute()
+        || !text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/._-+ ".contains(&b))
+    {
+        return None;
     }
+    let parts: Vec<&str> = text.split('/').collect();
+    Some(match parts.as_slice() {
+        [head @ .., "install", "bundles", _bundle, "vis-agent-native"] if !head.is_empty() => {
+            format!("{}/install/bundles/*/vis-agent-native", head.join("/"))
+        }
+        _ => text.to_owned(),
+    })
 }
 
 /// The AppArmor profile that lets `program` make user namespaces. It confines
@@ -78,17 +84,7 @@ pub fn diagnose(state: &Namespaces, exe: &Path) -> Option<Diagnosis> {
                       (kernel.apparmor_restrict_unprivileged_userns is 1). Session runtime tools \
                       cannot start."
                 .into(),
-            fix: format!(
-                "Install an AppArmor profile for Vis (preferred). Run \
-                 `vis-agent apparmor`, or do it by hand:\n\
-                 sudo tee {PROFILE_PATH} <<'EOF'\n{}EOF\n\
-                 sudo apparmor_parser -r {PROFILE_PATH}\n\
-                 Or allow user namespaces for all programs:\n\
-                 sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n\
-                 echo kernel.apparmor_restrict_unprivileged_userns=0 | sudo tee {SYSCTL_FILE}\n\
-                 Then restart the gateway: vis-agent gateway stop",
-                profile(&program_pattern(exe))
-            ),
+            fix: apparmor_fix(exe),
         }),
         Namespaces::Unavailable(reason) => Some(Diagnosis {
             problem: format!(
@@ -101,6 +97,23 @@ pub fn diagnose(state: &Namespaces, exe: &Path) -> Option<Diagnosis> {
                 .into(),
         }),
     }
+}
+
+fn apparmor_fix(exe: &Path) -> String {
+    let Some(program) = program_pattern(exe) else {
+        return "Install Vis in a directory with a plain path, then run `vis-agent apparmor`."
+            .into();
+    };
+    let restart = "Then restart the gateway: vis-agent gateway stop";
+    if program.contains('*') {
+        return format!("Run `vis-agent apparmor` as the Vis user (it asks for sudo).\n{restart}");
+    }
+    format!(
+        "Load an AppArmor profile for this standalone engine:\n\
+         sudo tee {PROFILE_PATH} <<'EOF'\n{}EOF\n\
+         sudo apparmor_parser -r {PROFILE_PATH}\n{restart}",
+        profile(&program)
+    )
 }
 
 /// True when the sysctl says that AppArmor restricts user namespaces.
@@ -231,13 +244,30 @@ mod tests {
     fn bundle_folders_become_a_glob() {
         assert_eq!(
             program_pattern(Path::new(
-                "/home/ann/.vis/install/bundles/v1.2.3.vis.0a1b/vis-agent-native"
-            )),
-            "/home/ann/.vis/install/bundles/*/vis-agent-native"
+                "/home/ann/.vis/install/bundles/build-0a1b/vis-agent-native"
+            ))
+            .as_deref(),
+            Some("/home/ann/.vis/install/bundles/*/vis-agent-native")
         );
         assert_eq!(
-            program_pattern(Path::new("/usr/local/bin/vis-agent")),
-            "/usr/local/bin/vis-agent"
+            program_pattern(Path::new("/usr/local/bin/vis-agent")).as_deref(),
+            Some("/usr/local/bin/vis-agent")
+        );
+    }
+
+    #[test]
+    fn the_executable_path_cannot_add_profile_patterns() {
+        for path in [
+            "/home/*/.vis/install/bundles/build/vis-agent-native",
+            "/home/{ann,bob}/vis-agent",
+            "/home/ann\nEOF\n/vis-agent",
+            "relative/vis-agent",
+        ] {
+            assert!(program_pattern(Path::new(path)).is_none(), "{path:?}");
+        }
+        assert_eq!(
+            program_pattern(Path::new("/tmp/install/bundles/build/other-program")).as_deref(),
+            Some("/tmp/install/bundles/build/other-program")
         );
     }
 
@@ -253,8 +283,8 @@ mod tests {
     }
 
     #[test]
-    fn an_apparmor_refusal_names_the_cause_and_both_fixes() {
-        let exe = Path::new("/home/ann/.vis/install/bundles/v1.vis.1/vis-agent-native");
+    fn an_apparmor_refusal_names_only_the_scoped_fix() {
+        let exe = Path::new("/home/ann/.vis/install/bundles/build/vis-agent-native");
         let found = diagnose(&Namespaces::AppArmor, exe).unwrap();
         assert!(
             found
@@ -262,14 +292,12 @@ mod tests {
                 .contains("apparmor_restrict_unprivileged_userns")
         );
         assert!(found.problem.contains("cannot start"));
-        let profile_at = found.fix.find("apparmor_parser -r").unwrap();
-        let sysctl_at = found.fix.find("sysctl -w").unwrap();
-        assert!(profile_at < sysctl_at, "the profile is the preferred fix");
-        assert!(
-            found
-                .fix
-                .contains("/home/ann/.vis/install/bundles/*/vis-agent-native")
-        );
+        assert!(found.fix.contains("vis-agent apparmor"));
+        assert!(!found.fix.contains("sysctl"), "{}", found.fix);
+        let standalone = apparmor_fix(Path::new("/tmp/vis-agent"));
+        assert!(standalone.contains("apparmor_parser -r"));
+        assert!(standalone.contains("\"/tmp/vis-agent\""));
+        assert!(!standalone.contains("sysctl"), "{standalone}");
         assert_eq!(diagnose(&Namespaces::Available, exe), None);
     }
 

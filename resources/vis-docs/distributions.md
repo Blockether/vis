@@ -40,6 +40,23 @@ curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh
 Set `VIS_AGENT_TAG` to choose the launcher release, or download `vis-agent-<target>` and run
 `vis-agent install`.
 
+### Linux requirements
+
+On Ubuntu 23.10 and later, AppArmor can block the user namespaces that Vis needs
+for session tools and shells. If `vis-agent doctor` reports this, run as the user
+who installed Vis:
+
+```sh
+vis-agent apparmor
+vis-agent gateway stop
+```
+
+The first command uses `sudo` to load `/etc/apparmor.d/vis-agent`. The profile
+matches only `vis-agent-native` in your installed bundles, including later updates.
+It does not change the system-wide user namespace restriction. Start the gateway
+again the way you normally do. The installer asks before adding the profile in a
+terminal. Pass `--apparmor` to agree or `--no-apparmor` to skip it.
+
 ### Pin an exact version
 
 Use `--version` to pin the release.

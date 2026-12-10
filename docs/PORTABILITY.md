@@ -27,10 +27,9 @@ The pinned Windows sidecar fixture checks staging, ACLs, streams, ConPTY and Job
 
 Ubuntu 23.10+ can block worker startup with `kernel.apparmor_restrict_unprivileged_userns = 1`. `vis_guest::jail::userns::probe` tries user and mount namespaces in a child. Startup and failed turns report the error and fix. `vis-agent doctor` reports it as an error.
 
-| Fix | Scope |
-| --- | --- |
-| `vis-agent apparmor` | Uses sudo to write and load `/etc/apparmor.d/vis-agent` for installed engines, which load the jail library. `vis-agent install` offers it in a terminal (`--apparmor`, `--no-apparmor`). |
-| Change the sysctl | Disables the AppArmor namespace restriction for all programs. The `linux-jail` job does this when the setting exists on Ubuntu 24.04 x64 and arm64 and checks unprivileged namespace creation and confined launch. |
+See [Linux requirements](../resources/vis-docs/distributions.md#linux-requirements)
+for the profile setup. The `linux-jail` CI job checks unprivileged namespace creation
+and confined launch on Ubuntu 24.04 x64 and arm64.
 
 The jail test runs the pinned runtime, checks denied writes and exercises open, off and proxy networking. With `VIS_REQUIRE_LINUX_JAIL`, missing assets or unavailable user namespaces fail. Without it they print `SKIP real jail test`. Invalid artifacts and other probe failures always fail.
 

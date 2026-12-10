@@ -3203,7 +3203,7 @@ mod start_failure_tests {
             "{text}"
         );
         assert!(text.contains("vis-agent apparmor"), "{text}");
-        assert!(text.contains("sysctl -w"), "{text}");
+        assert!(!text.contains("sysctl -w"), "{text}");
 
         let present = env::current_exe().unwrap();
         let other = start_failure(&error, &Namespaces::Available, &present);
