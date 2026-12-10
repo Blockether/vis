@@ -818,6 +818,11 @@ fn public_descriptor(d: &Descriptor, tool_name: &str, persistent: bool, availabl
         "persistence":if persistent { "persistent" } else { "ephemeral" },"available":available})
 }
 
+/// The runtime's static sandbox rules, with `{shell}` as this host's shell verb.
+fn sandbox_body(text: &str) -> String {
+    text.replace("{shell}", super::extensions::SHELL_VERB)
+}
+
 fn package_tool(desc: &Descriptor) -> Option<(ToolDefinition, String, String, prompt::Runtime)> {
     let session = desc.session.as_ref()?;
     let tool = &session.tool;
@@ -828,7 +833,7 @@ fn package_tool(desc: &Descriptor) -> Option<(ToolDefinition, String, String, pr
         tool_name: tool.name.clone(),
         core: [core.clone(), core.clone()],
         sandbox_tag: "sandbox-shims".into(),
-        sandbox_body: session.prompts.capabilities.clone(),
+        sandbox_body: sandbox_body(&session.prompts.capabilities),
         presentation: session
             .presentation
             .as_ref()
@@ -2558,6 +2563,18 @@ mod file_gate_tests {
         ] {
             assert_eq!(default_needs_extensions(provider), expected, "{provider:?}");
         }
+    }
+
+    #[test]
+    fn sandbox_rules_name_only_this_hosts_shell_verb() {
+        let body = super::sandbox_body("Prefer `{shell}` over `subprocess`.");
+        let (verb, other) = if cfg!(windows) {
+            ("powershell", "bash")
+        } else {
+            ("bash", "powershell")
+        };
+        assert_eq!(body, format!("Prefer `{verb}` over `subprocess`."));
+        assert!(!body.contains(other));
     }
 
     #[test]

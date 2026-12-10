@@ -139,7 +139,7 @@ impl extensions::Host for NativeExtensions {
     ),
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
-const SHELL_VERB: &str = vis_tools::powershell::VERB;
+pub(super) const SHELL_VERB: &str = vis_tools::powershell::VERB;
 #[cfg(not(any(
     all(
         any(target_os = "macos", target_os = "linux"),
@@ -147,7 +147,7 @@ const SHELL_VERB: &str = vis_tools::powershell::VERB;
     ),
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 )))]
-const SHELL_VERB: &str = if cfg!(windows) { "powershell" } else { "bash" };
+pub(super) const SHELL_VERB: &str = if cfg!(windows) { "powershell" } else { "bash" };
 
 pub(super) fn builtin_names() -> Names {
     Names {
