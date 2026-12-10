@@ -3,17 +3,23 @@
   "$id": "https://vis.blockether.com/schema/runtime-package.json",
   "title": "Runtime package descriptor",
   "description": "The vis-runtime.json file at the root of a runtime package.",
-  "x-vis-max-descriptor-bytes": {"2": 262144},
+  "x-vis-max-descriptor-bytes": {"2": 262144, "3": 262144},
   "type": "object",
   "additionalProperties": false,
   "maxProperties": 16,
   "properties": {
-    "descriptor_version": {"enum": [1, 2]},
+    "descriptor_version": {"enum": [1, 2, 3]},
     "id": {"$ref": "#/$defs/runtime_id"},
     "version": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 80},
     "display_name": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 128},
     "language": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 80},
     "protocol_version": {"const": 1},
+    "protocols": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session"],
+      "properties": {"session": {"const": 2}, "extension": {"const": 1}}
+    },
     "roles": {"type": "array", "maxItems": 2, "items": {"$ref": "#/$defs/role"}, "minItems": 1, "uniqueItems": true},
     "commands": {"$ref": "#/$defs/commands"},
     "interpreter": {
@@ -54,14 +60,30 @@
     "version",
     "display_name",
     "language",
-    "protocol_version",
     "roles"
   ],
   "allOf": [
     {
-      "if": {"properties": {"descriptor_version": {"const": 1}}},
-      "then": {"required": ["commands"], "not": {"required": ["browser"]}},
-      "else": {"required": ["browser"]}
+      "if": {"properties": {"descriptor_version": {"const": 3}}},
+      "then": {
+        "required": ["protocols", "commands", "session"],
+        "not": {"anyOf": [{"required": ["protocol_version"]}, {"required": ["browser"]}]},
+        "properties": {
+          "roles": {"contains": {"const": "session"}},
+          "session": {"properties": {"state": {"required": ["format_id", "format_version"]}}}
+        },
+        "if": {"properties": {"roles": {"contains": {"const": "extension"}}}},
+        "then": {"properties": {"protocols": {"required": ["extension"]}}},
+        "else": {"properties": {"protocols": {"not": {"required": ["extension"]}}}}
+      },
+      "else": {
+        "required": ["protocol_version"],
+        "not": {"required": ["protocols"]},
+        "properties": {"session": {"not": {"required": ["required_features"]}}},
+        "if": {"properties": {"descriptor_version": {"const": 1}}},
+        "then": {"required": ["commands"], "not": {"required": ["browser"]}},
+        "else": {"required": ["browser"]}
+      }
     },
     {
       "if": {"properties": {"roles": {"contains": {"const": "session"}}}},
@@ -383,11 +405,21 @@
         }
       }
     },
+    "session_features": {
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/runtime_id"}
+    },
     "session": {
       "type": "object",
       "additionalProperties": false,
-      "maxProperties": 4,
+      "maxProperties": 5,
       "properties": {
+        "required_features": {
+          "description": "Session v2 features that the peer must confirm in hello.",
+          "$ref": "#/$defs/session_features"
+        },
         "tool": {
           "type": "object",
           "additionalProperties": false,

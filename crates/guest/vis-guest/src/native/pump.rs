@@ -120,6 +120,9 @@ impl PackageRuntime {
     }
 
     fn spawn(self, role: Role, sharing: Sharing) -> Result<Worker, Fault> {
+        if self.package.descriptor().protocol_for(role) != Some(PROTOCOL_VERSION) {
+            return Err(protocol());
+        }
         let (command, wait) = match role {
             Role::Session => (CommandKind::Session, START),
             Role::Extension => (CommandKind::Extension, EXTENSION_START),

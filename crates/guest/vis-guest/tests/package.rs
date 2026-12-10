@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use vis_guest::runtime::package::parse_descriptor;
+use vis_guest::runtime::{Role, package::parse_descriptor};
 use vis_testkit::{load_fixture, validate_root_schema, validate_schema};
 
 #[test]
@@ -154,4 +154,63 @@ fn checks_raw_limits_and_browser_key_identity() {
             "{limit}"
         );
     }
+}
+
+#[test]
+fn native_descriptor_v3_splits_session_and_extension_protocols() {
+    let fixtures = load_fixture("runtime-package");
+    let mut v3 = fixtures["valid"]["Both roles with platform overrides and unavailable operations"]
+        ["value"]
+        .clone();
+    v3.as_object_mut().unwrap().remove("protocol_version");
+    v3["descriptor_version"] = json!(3);
+    v3["protocols"] = json!({"session": 2, "extension": 1});
+    v3["session"]["required_features"] = json!(["stacks"]);
+    let check = |value: &Value, good| {
+        let parsed = parse_descriptor(&serde_json::to_vec(value).unwrap());
+        let schema = validate_root_schema("runtime-package", value);
+        assert_eq!(parsed.is_ok(), good, "parser: {value}: {parsed:?}");
+        assert_eq!(schema.is_ok(), good, "schema: {value}: {schema:?}");
+        if let Ok(descriptor) = parsed {
+            assert_eq!(serde_json::to_value(descriptor).unwrap(), *value);
+        }
+    };
+    check(&v3, true);
+    let parsed = parse_descriptor(&serde_json::to_vec(&v3).unwrap()).unwrap();
+    assert_eq!(parsed.protocol_for(Role::Session), Some(2));
+    assert_eq!(parsed.protocol_for(Role::Extension), Some(1));
+    let mut duplicates = v3.clone();
+    duplicates["session"]["required_features"] = json!(["stacks", "stacks"]);
+    check(&duplicates, false);
+    for (key, value) in [
+        ("descriptor_version", json!(1)),
+        ("protocol_version", json!(1)),
+        ("protocols", json!(null)),
+        ("protocols", json!({"session": 1, "extension": 1})),
+        ("protocols", json!({"session": 2})),
+        ("protocols", json!({"session": 2, "extension": 2})),
+        (
+            "browser",
+            fixtures["valid"]["A browser-only runtime has no native argv"]["value"]["browser"]
+                .clone(),
+        ),
+        ("session", json!({"state": {"ephemeral": "none"}})),
+    ] {
+        let mut bad = v3.clone();
+        bad[key] = value;
+        check(&bad, false);
+    }
+    let mut session_only = fixtures["valid"]["Session role only"]["value"].clone();
+    check(&session_only, true);
+    session_only
+        .as_object_mut()
+        .unwrap()
+        .remove("protocol_version");
+    session_only["descriptor_version"] = json!(3);
+    session_only["protocols"] = json!({"session": 2});
+    check(&session_only, false); // The v2 hello needs a codec from reviewed state.
+    session_only["session"]["state"] = v3["session"]["state"].clone();
+    check(&session_only, true);
+    session_only["protocols"]["extension"] = json!(1);
+    check(&session_only, false);
 }

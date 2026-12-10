@@ -20,6 +20,7 @@ mod retained;
 pub(crate) mod scratch;
 mod sdk_shell;
 mod session_facts;
+mod session_v2;
 pub(super) mod setting_owner;
 mod skills;
 pub(crate) mod store_cleanup;
@@ -782,7 +783,7 @@ impl Installed {
 }
 
 fn can_run(package: &Package) -> bool {
-    package.descriptor().roles.contains(&Role::Session)
+    session_v2::available(package.descriptor())
         && !package.operation_unavailable(package::PackageOperation::Session)
 }
 
@@ -813,7 +814,7 @@ fn runtime_unavailable(id: &str) -> ApiError {
 
 fn public_descriptor(d: &Descriptor, tool_name: &str, persistent: bool, available: bool) -> Value {
     json!({"id":d.id,"display_name":d.display_name,"language":d.language,"version":d.version,
-        "guest_protocol":d.protocol_version,"tool_name":tool_name,
+        "guest_protocol":d.protocol_for(Role::Session),"tool_name":tool_name,
         "persistence":if persistent { "persistent" } else { "ephemeral" },"available":available})
 }
 
@@ -1734,16 +1735,18 @@ impl LazyWorker {
             let store = self.home.join("runtimes");
             let pin = pinned.map(str::to_owned);
             let migrate = migration.is_some();
-            crate::host::spawn_blocking(move || {
-                if let Some(pin) = pin {
-                    admit_pin(&package, &store, &pin, migrate)?;
-                } else {
-                    package.review(&store)?;
-                }
-                Ok::<_, io::Error>(())
+            let wire = crate::host::spawn_blocking(move || {
+                session_v2::reviewed_wire(
+                    &package,
+                    &store,
+                    pin.as_deref(),
+                    migrate,
+                    session_v2::Gate::Off,
+                )
             })
             .await
             .map_err(io::Error::other)??;
+            wire.require_v1()?;
         }
         let mut bindings = self.bindings().await;
         let declarations = bindings.declarations();

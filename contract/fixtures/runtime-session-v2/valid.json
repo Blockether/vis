@@ -1,0 +1,164 @@
+{
+  "hello": {
+    "frame": {
+      "id": 1,
+      "op": "hello",
+      "protocol_version": 2,
+      "role": "session",
+      "limits": {
+        "frame_bytes": 20971520,
+        "depth": 64,
+        "source_inline_bytes": 65536,
+        "source_bytes": 4194304,
+        "args_bytes": 1048576,
+        "tool_result_bytes": 1048576,
+        "pending_invokes": 16,
+        "invokes_per_eval": 4096,
+        "metadata_bytes": 65536,
+        "display_bytes": 65536,
+        "state_bytes": 268435456,
+        "output_bytes": 8388608,
+        "output_events": 2048,
+        "output_event_bytes": 16384,
+        "pending_output_bytes": 2097152,
+        "inbound_work_bytes": 33554432
+      },
+      "features": ["stacks", "extra"]
+    }
+  },
+  "hello reply": {
+    "definition": "hello_reply",
+    "frame": {
+      "id": 1,
+      "value": {
+        "protocol_version": 2,
+        "role": "session",
+        "limits": {
+          "frame_bytes": 20971520,
+          "depth": 32,
+          "source_inline_bytes": 65536,
+          "source_bytes": 4194304,
+          "args_bytes": 1048576,
+          "tool_result_bytes": 1048576,
+          "pending_invokes": 16,
+          "invokes_per_eval": 4096,
+          "metadata_bytes": 65536,
+          "display_bytes": 65536,
+          "state_bytes": 268435456,
+          "output_bytes": 8388608,
+          "output_events": 2048,
+          "output_event_bytes": 16384,
+          "pending_output_bytes": 2097152,
+          "inbound_work_bytes": 33554432
+        },
+        "features": ["stacks"],
+        "codec": {"id": "fixture", "version": 3}
+      }
+    }
+  },
+  "configure": {
+    "frame": {
+      "id": 2,
+      "op": "configure",
+      "revision": 1,
+      "context": {"cwd": "."},
+      "tools": [
+        {
+          "id": "say",
+          "path": ["demo", "say"],
+          "params": [{"name": "value", "kind": "positional_or_keyword", "required": true}],
+          "doc": "Say a word."
+        }
+      ]
+    }
+  },
+  "configure ack": {"definition": "ack", "frame": {"id": 2, "value": {}}},
+  "inline eval": {
+    "frame": {"id": 3, "op": "eval", "revision": 1, "source": {"text": "print(\"hé\")"}, "name": "example"}
+  },
+  "standard output": {"frame": {"event": "output", "eval": 3, "seq": 1, "stream": "stdout", "text": "hé\n"}},
+  "standard error": {"frame": {"event": "output", "eval": 3, "seq": 2, "stream": "stderr", "text": "warning\n"}},
+  "invoke": {
+    "frame": {"id": 1, "op": "invoke", "eval": 3, "revision": 1, "tool": "say", "args": {"value": "hello"}}
+  },
+  "invoke reply": {"frame": {"id": 1, "value": ["hello"]}},
+  "invoke cancel": {"frame": {"id": 2, "op": "invoke_cancel", "eval": 3, "call": 1}},
+  "cancel reply": {"definition": "cancel_reply", "frame": {"id": 2, "value": "already_done"}},
+  "eval reply with explicit null": {
+    "definition": "eval_reply",
+    "frame": {
+      "id": 3,
+      "value": {
+        "status": "ok",
+        "reusable": true,
+        "last_seq": 2,
+        "truncated": false,
+        "value": null,
+        "display": "example"
+      }
+    }
+  },
+  "blob eval": {
+    "frame": {
+      "id": 4,
+      "op": "eval",
+      "revision": 1,
+      "source": {
+        "blob": {
+          "token": "inbound-0",
+          "bytes": 41,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    }
+  },
+  "interrupt": {"frame": {"id": 5, "op": "interrupt", "eval": 4, "reason": "user"}},
+  "interrupt reply": {"definition": "cancel_reply", "frame": {"id": 5, "value": "accepted"}},
+  "eval fault": {
+    "definition": "eval_reply",
+    "frame": {
+      "id": 4,
+      "value": {
+        "status": "error",
+        "reusable": true,
+        "last_seq": 0,
+        "truncated": false,
+        "fault": {
+          "code": "syntax",
+          "message": "Invalid syntax.",
+          "span": {"start": 2, "end": 4},
+          "frames": [{"name": "example"}]
+        },
+        "repair": {"start": 4, "end": 4, "text": ")"}
+      }
+    }
+  },
+  "capture": {"frame": {"id": 6, "op": "capture", "sink": {"token": "outbound-0", "max_bytes": 1024}}},
+  "capture reply": {
+    "definition": "capture_reply",
+    "frame": {"id": 6, "value": {"omissions": [{"name": "handle", "reason": "not serializable"}]}}
+  },
+  "restore": {
+    "frame": {
+      "id": 7,
+      "op": "restore",
+      "source": {
+        "token": "inbound-0",
+        "bytes": 41,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "codec": {"id": "fixture", "version": 3}
+    }
+  },
+  "restore ack": {"definition": "ack", "frame": {"id": 7, "value": {}}},
+  "diagnostics": {"frame": {"id": 8, "op": "diagnostics", "kind": "stacks", "eval": 4}},
+  "diagnostics reply": {"definition": "diagnostics_reply", "frame": {"id": 8, "value": {"stacks": "example:1"}}},
+  "shutdown": {"frame": {"id": 9, "op": "shutdown"}},
+  "shutdown ack": {"definition": "ack", "frame": {"id": 9, "value": {}}},
+  "error": {
+    "frame": {
+      "id": 10,
+      "error": {"code": "invalid-args", "message": "A named argument is missing.", "data": {"name": "argument"}}
+    }
+  }
+}

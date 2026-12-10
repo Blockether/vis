@@ -58,7 +58,10 @@ pub struct Descriptor {
     pub version: String,
     pub display_name: String,
     pub language: String,
-    pub protocol_version: u8,
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
+    pub protocol_version: Option<u8>,
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
+    pub protocols: Option<Protocols>,
     pub roles: Vec<Role>,
     #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub commands: Option<Commands>,
@@ -82,6 +85,29 @@ pub struct Descriptor {
     pub docs: Option<Manual>,
     #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub discovery: Option<Discovery>,
+}
+
+/// Native descriptor v3 selects each role independently.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Protocols {
+    pub session: u8,
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
+    pub extension: Option<u8>,
+}
+
+impl Descriptor {
+    /// A worker may speak only the wire declared for its role.
+    pub fn protocol_for(&self, role: Role) -> Option<u8> {
+        if !self.roles.contains(&role) {
+            return None;
+        }
+        match (self.protocols, role) {
+            (None, _) => self.protocol_version,
+            (Some(protocols), Role::Session) => Some(protocols.session),
+            (Some(protocols), Role::Extension) => protocols.extension,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -123,7 +149,7 @@ pub fn parse_descriptor(bytes: &[u8]) -> Result<Descriptor, DescriptorError> {
         serde_json::from_slice(bytes).map_err(|_| DescriptorError::InvalidJson)?;
     match descriptor.descriptor_version {
         1 if bytes.len() > V1_DESCRIPTOR_BYTES => return Err(DescriptorError::TooLarge),
-        1 if descriptor.browser.is_none() && descriptor.commands.is_some() => (),
+        1 | 3 if descriptor.browser.is_none() && descriptor.commands.is_some() => (),
         2 if descriptor.browser.is_some() => (),
         _ => return Err(DescriptorError::Version),
     }
@@ -486,6 +512,8 @@ pub struct Session {
     pub tool: Tool,
     pub state: State,
     pub prompts: Prompts,
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
+    pub required_features: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub presentation: Option<Presentation>,
 }

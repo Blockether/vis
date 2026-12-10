@@ -1,0 +1,438 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vis.blockether.com/schema/runtime-session-v2.json",
+  "title": "Native session v2 control frames",
+  "description": "Strict UTF-8 NDJSON, no duplicate keys. Limit encoded bytes including LF, JSON nesting, and each decoded UTF-8 byte field. IDs increase per sender. The pending request, not the peer, selects the success reply definition. Aggregate metadata, argument, result, state and queue budgets require transport checks beyond JSON Schema.",
+  "oneOf": [
+    {"$ref": "#/$defs/hello"},
+    {"$ref": "#/$defs/configure"},
+    {"$ref": "#/$defs/eval"},
+    {"$ref": "#/$defs/output"},
+    {"$ref": "#/$defs/invoke"},
+    {"$ref": "#/$defs/invoke_cancel"},
+    {"$ref": "#/$defs/interrupt"},
+    {"$ref": "#/$defs/capture"},
+    {"$ref": "#/$defs/restore"},
+    {"$ref": "#/$defs/shutdown"},
+    {"$ref": "#/$defs/diagnostics"},
+    {"$ref": "#/$defs/success_reply"},
+    {"$ref": "#/$defs/error_reply"}
+  ],
+  "$defs": {
+    "id": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+    "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+    "features": {"$ref": "runtime-package.json#/$defs/session_features"},
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "frame_bytes": {"type": "integer", "minimum": 1, "maximum": 20971520},
+        "depth": {"type": "integer", "minimum": 1, "maximum": 64},
+        "source_inline_bytes": {"type": "integer", "minimum": 1, "maximum": 65536},
+        "source_bytes": {"type": "integer", "minimum": 1, "maximum": 4194304},
+        "args_bytes": {"type": "integer", "minimum": 1, "maximum": 1048576},
+        "tool_result_bytes": {"type": "integer", "minimum": 1, "maximum": 1048576},
+        "pending_invokes": {"type": "integer", "minimum": 1, "maximum": 16},
+        "invokes_per_eval": {"type": "integer", "minimum": 1, "maximum": 4096},
+        "metadata_bytes": {"type": "integer", "minimum": 1, "maximum": 65536},
+        "display_bytes": {"type": "integer", "minimum": 1, "maximum": 65536},
+        "state_bytes": {"type": "integer", "minimum": 1, "maximum": 268435456},
+        "output_bytes": {"type": "integer", "minimum": 1, "maximum": 8388608},
+        "output_events": {"type": "integer", "minimum": 1, "maximum": 2048},
+        "output_event_bytes": {"type": "integer", "minimum": 1, "maximum": 16384},
+        "pending_output_bytes": {"type": "integer", "minimum": 1, "maximum": 2097152},
+        "inbound_work_bytes": {"type": "integer", "minimum": 1, "maximum": 33554432}
+      },
+      "required": [
+        "frame_bytes",
+        "depth",
+        "source_inline_bytes",
+        "source_bytes",
+        "args_bytes",
+        "tool_result_bytes",
+        "pending_invokes",
+        "invokes_per_eval",
+        "metadata_bytes",
+        "display_bytes",
+        "state_bytes",
+        "output_bytes",
+        "output_events",
+        "output_event_bytes",
+        "pending_output_bytes",
+        "inbound_work_bytes"
+      ],
+      "description": "Offer positive limits within these initial ceilings. A peer returns each limit at or below the offered value. Byte limits count UTF-8 bytes, not code points."
+    },
+    "codec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "minLength": 1, "maxLength": 128, "x-vis-max-bytes": 128},
+        "version": {"$ref": "#/$defs/id"}
+      },
+      "required": ["id", "version"]
+    },
+    "blob": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "token": {"type": "string", "minLength": 1, "maxLength": 128, "x-vis-max-bytes": 128},
+        "bytes": {"type": "integer", "minimum": 0, "maximum": 268435456},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$(?![\\s\\S])"}
+      },
+      "required": ["token", "bytes", "sha256"],
+      "description": "One-use host-issued input reference for the separate private bulk stream. Bind token to the operation, direction and generation."
+    },
+    "sink": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "token": {"type": "string", "minLength": 1, "maxLength": 128, "x-vis-max-bytes": 128},
+        "max_bytes": {"type": "integer", "minimum": 1, "maximum": 268435456}
+      },
+      "required": ["token", "max_bytes"]
+    },
+    "source": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"text": {"type": "string", "minLength": 0, "maxLength": 65536, "x-vis-max-bytes": 65536}},
+          "required": ["text"]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "blob": {
+              "$ref": "#/$defs/blob",
+              "properties": {"bytes": {"type": "integer", "minimum": 0, "maximum": 4194304}}
+            }
+          },
+          "required": ["blob"]
+        }
+      ]
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "code": {"type": "string", "minLength": 1, "maxLength": 128, "x-vis-max-bytes": 128},
+        "message": {"type": "string", "minLength": 1, "maxLength": 65536, "x-vis-max-bytes": 65536},
+        "data": true
+      },
+      "required": ["code", "message"]
+    },
+    "error_reply": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"id": {"$ref": "#/$defs/id"}, "error": {"$ref": "#/$defs/error"}},
+      "required": ["id", "error"]
+    },
+    "success_reply": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"id": {"$ref": "#/$defs/id"}, "value": true},
+      "required": ["id", "value"]
+    },
+    "ack": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "value": {"type": "object", "additionalProperties": false, "properties": {}, "required": []}
+      },
+      "required": ["id", "value"]
+    },
+    "hello": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "op": {"const": "hello"},
+        "protocol_version": {"const": 2},
+        "role": {"const": "session"},
+        "limits": {"$ref": "#/$defs/limits"},
+        "features": {"$ref": "#/$defs/features"}
+      },
+      "required": ["id", "op", "protocol_version", "role", "limits", "features"],
+      "description": "Host to peer, first request. The peer confirms version, role, limits, features and the reviewed codec before user code runs."
+    },
+    "hello_reply": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "value": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "protocol_version": {"const": 2},
+            "role": {"const": "session"},
+            "limits": {"$ref": "#/$defs/limits"},
+            "features": {"$ref": "#/$defs/features"},
+            "codec": {"$ref": "#/$defs/codec"}
+          },
+          "required": ["protocol_version", "role", "limits", "features", "codec"]
+        }
+      },
+      "required": ["id", "value"]
+    },
+    "param": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "minLength": 1, "maxLength": 128, "x-vis-max-bytes": 128},
+        "kind": {
+          "enum": ["positional_only", "positional_or_keyword", "var_positional", "keyword_only", "var_keyword"]
+        },
+        "required": {"type": "boolean"}
+      },
+      "required": ["name", "kind", "required"]
+    },
+    "configure": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "op": {"const": "configure"},
+        "revision": {"$ref": "#/$defs/revision"},
+        "context": {"type": "object"},
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {"type": "string", "minLength": 1, "maxLength": 128, "x-vis-max-bytes": 128},
+              "path": {
+                "type": "array",
+                "items": {"type": "string", "minLength": 1, "maxLength": 128, "x-vis-max-bytes": 128},
+                "minItems": 1
+              },
+              "params": {"type": "array", "items": {"$ref": "#/$defs/param"}},
+              "doc": {"type": "string", "minLength": 0, "maxLength": 65536, "x-vis-max-bytes": 65536}
+            },
+            "required": ["id", "path", "params"]
+          }
+        }
+      },
+      "required": ["id", "op", "revision", "context", "tools"],
+      "description": "Replace context and tools atomically while idle. A collision fails the update."
+    },
+    "eval": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "op": {"const": "eval"},
+        "revision": {"$ref": "#/$defs/revision"},
+        "source": {"$ref": "#/$defs/source"},
+        "name": {"type": "string", "minLength": 1, "maxLength": 1024, "x-vis-max-bytes": 1024}
+      },
+      "required": ["id", "op", "revision", "source"]
+    },
+    "span": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "start": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+        "end": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}
+      },
+      "required": ["start", "end"],
+      "description": "Half-open UTF-8 byte offsets from the named, repaired source."
+    },
+    "repair": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "start": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+        "end": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+        "text": {"type": "string", "minLength": 0, "maxLength": 4194304, "x-vis-max-bytes": 4194304}
+      },
+      "required": ["start", "end", "text"],
+      "description": "Replacement to check against original source; applies only before execution."
+    },
+    "fault": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "code": {"type": "string", "minLength": 1, "maxLength": 128, "x-vis-max-bytes": 128},
+        "message": {"type": "string", "minLength": 1, "maxLength": 65536, "x-vis-max-bytes": 65536},
+        "span": {"$ref": "#/$defs/span"},
+        "frames": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {"type": "string", "minLength": 1, "maxLength": 1024, "x-vis-max-bytes": 1024},
+              "span": {"$ref": "#/$defs/span"}
+            },
+            "required": ["name"]
+          }
+        }
+      },
+      "required": ["code", "message"]
+    },
+    "eval_reply": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "value": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "status": {"enum": ["ok", "error", "interrupted"]},
+            "reusable": {"type": "boolean"},
+            "last_seq": {"type": "integer", "minimum": 0, "maximum": 2048},
+            "truncated": {"type": "boolean"},
+            "value": true,
+            "display": {"type": "string", "minLength": 0, "maxLength": 65536, "x-vis-max-bytes": 65536},
+            "fault": {"$ref": "#/$defs/fault"},
+            "repair": {"$ref": "#/$defs/repair"}
+          },
+          "required": ["status", "reusable", "last_seq", "truncated"]
+        }
+      },
+      "required": ["id", "value"]
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "event": {"const": "output"},
+        "eval": {"$ref": "#/$defs/id"},
+        "seq": {"type": "integer", "minimum": 1, "maximum": 2048},
+        "stream": {"enum": ["stdout", "stderr"]},
+        "text": {"type": "string", "minLength": 0, "maxLength": 16384, "x-vis-max-bytes": 16384}
+      },
+      "required": ["event", "eval", "seq", "stream", "text"],
+      "description": "One sequence across streams starting at 1. The eval reply fences admitted output."
+    },
+    "invoke": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "op": {"const": "invoke"},
+        "eval": {"$ref": "#/$defs/id"},
+        "revision": {"$ref": "#/$defs/revision"},
+        "tool": {"type": "string", "minLength": 1, "maxLength": 128, "x-vis-max-bytes": 128},
+        "args": {"type": "object"}
+      },
+      "required": ["id", "op", "eval", "revision", "tool", "args"],
+      "description": "Peer to host. Validate the tool, named arguments and permission in the matching eval and revision."
+    },
+    "invoke_cancel": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "op": {"const": "invoke_cancel"},
+        "eval": {"$ref": "#/$defs/id"},
+        "call": {"$ref": "#/$defs/id"}
+      },
+      "required": ["id", "op", "eval", "call"],
+      "description": "Peer to host. Cancel the named invoke without undoing effects; the invoke still has exactly one terminal reply."
+    },
+    "interrupt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "op": {"const": "interrupt"},
+        "eval": {"$ref": "#/$defs/id"},
+        "reason": {"enum": ["user", "deadline", "stop"]}
+      },
+      "required": ["id", "op", "eval", "reason"],
+      "description": "Host to peer. Target an eval; accepting does not mean the eval is idle."
+    },
+    "cancel_reply": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"id": {"$ref": "#/$defs/id"}, "value": {"enum": ["accepted", "already_done"]}},
+      "required": ["id", "value"]
+    },
+    "capture": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"id": {"$ref": "#/$defs/id"}, "op": {"const": "capture"}, "sink": {"$ref": "#/$defs/sink"}},
+      "required": ["id", "op", "sink"],
+      "description": "Host to peer, while idle. Stream native state to one host-allocated sink and return omissions."
+    },
+    "capture_reply": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "value": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "omissions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "name": {"type": "string", "minLength": 1, "maxLength": 1024, "x-vis-max-bytes": 1024},
+                  "reason": {"type": "string", "minLength": 1, "maxLength": 65536, "x-vis-max-bytes": 65536}
+                },
+                "required": ["name", "reason"]
+              }
+            }
+          },
+          "required": ["omissions"]
+        }
+      },
+      "required": ["id", "value"]
+    },
+    "restore": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "op": {"const": "restore"},
+        "source": {"$ref": "#/$defs/blob"},
+        "codec": {"$ref": "#/$defs/codec"}
+      },
+      "required": ["id", "op", "source", "codec"],
+      "description": "Host to peer, once in a fresh configured generation before eval. Acknowledge only after verifying all input and decoding it."
+    },
+    "shutdown": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"id": {"$ref": "#/$defs/id"}, "op": {"const": "shutdown"}},
+      "required": ["id", "op"],
+      "description": "Host to peer, while idle. Acknowledge, then close and reap."
+    },
+    "diagnostics": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "op": {"const": "diagnostics"},
+        "kind": {"const": "stacks"},
+        "eval": {"$ref": "#/$defs/id"}
+      },
+      "required": ["id", "op", "kind", "eval"],
+      "description": "Optional host request for stack evidence. Use an independent deadline and evidence cap."
+    },
+    "diagnostics_reply": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "value": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"stacks": {"type": "string", "minLength": 0, "maxLength": 65536, "x-vis-max-bytes": 65536}},
+          "required": ["stacks"]
+        }
+      },
+      "required": ["id", "value"]
+    }
+  }
+}

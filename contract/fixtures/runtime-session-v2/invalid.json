@@ -1,0 +1,257 @@
+{
+  "legacy hello": {
+    "frame": {
+      "id": 1,
+      "op": "hello",
+      "protocol_version": 1,
+      "role": "session",
+      "limits": {
+        "frame_bytes": 20971520,
+        "depth": 64,
+        "source_inline_bytes": 65536,
+        "source_bytes": 4194304,
+        "args_bytes": 1048576,
+        "tool_result_bytes": 1048576,
+        "pending_invokes": 16,
+        "invokes_per_eval": 4096,
+        "metadata_bytes": 65536,
+        "display_bytes": 65536,
+        "state_bytes": 268435456,
+        "output_bytes": 8388608,
+        "output_events": 2048,
+        "output_event_bytes": 16384,
+        "pending_output_bytes": 2097152,
+        "inbound_work_bytes": 33554432
+      },
+      "features": ["stacks", "extra"]
+    }
+  },
+  "wrong role": {
+    "frame": {
+      "id": 1,
+      "op": "hello",
+      "protocol_version": 2,
+      "role": "extension",
+      "limits": {
+        "frame_bytes": 20971520,
+        "depth": 64,
+        "source_inline_bytes": 65536,
+        "source_bytes": 4194304,
+        "args_bytes": 1048576,
+        "tool_result_bytes": 1048576,
+        "pending_invokes": 16,
+        "invokes_per_eval": 4096,
+        "metadata_bytes": 65536,
+        "display_bytes": 65536,
+        "state_bytes": 268435456,
+        "output_bytes": 8388608,
+        "output_events": 2048,
+        "output_event_bytes": 16384,
+        "pending_output_bytes": 2097152,
+        "inbound_work_bytes": 33554432
+      },
+      "features": ["stacks", "extra"]
+    }
+  },
+  "unsafe id": {"frame": {"id": 9007199254740992, "op": "shutdown"}},
+  "unknown request": {"frame": {"id": 1, "op": "park"}},
+  "unknown hello feature key": {
+    "frame": {
+      "id": 1,
+      "op": "hello",
+      "protocol_version": 2,
+      "role": "session",
+      "limits": {
+        "frame_bytes": 20971520,
+        "depth": 64,
+        "source_inline_bytes": 65536,
+        "source_bytes": 4194304,
+        "args_bytes": 1048576,
+        "tool_result_bytes": 1048576,
+        "pending_invokes": 16,
+        "invokes_per_eval": 4096,
+        "metadata_bytes": 65536,
+        "display_bytes": 65536,
+        "state_bytes": 268435456,
+        "output_bytes": 8388608,
+        "output_events": 2048,
+        "output_event_bytes": 16384,
+        "pending_output_bytes": 2097152,
+        "inbound_work_bytes": 33554432
+      },
+      "features": ["stacks", "extra"],
+      "capabilities": []
+    }
+  },
+  "repeated feature": {
+    "frame": {
+      "id": 1,
+      "op": "hello",
+      "protocol_version": 2,
+      "role": "session",
+      "limits": {
+        "frame_bytes": 20971520,
+        "depth": 64,
+        "source_inline_bytes": 65536,
+        "source_bytes": 4194304,
+        "args_bytes": 1048576,
+        "tool_result_bytes": 1048576,
+        "pending_invokes": 16,
+        "invokes_per_eval": 4096,
+        "metadata_bytes": 65536,
+        "display_bytes": 65536,
+        "state_bytes": 268435456,
+        "output_bytes": 8388608,
+        "output_events": 2048,
+        "output_event_bytes": 16384,
+        "pending_output_bytes": 2097152,
+        "inbound_work_bytes": 33554432
+      },
+      "features": ["stacks", "stacks"]
+    }
+  },
+  "limit above ceiling": {
+    "frame": {
+      "id": 1,
+      "op": "hello",
+      "protocol_version": 2,
+      "role": "session",
+      "limits": {
+        "frame_bytes": 20971521,
+        "depth": 64,
+        "source_inline_bytes": 65536,
+        "source_bytes": 4194304,
+        "args_bytes": 1048576,
+        "tool_result_bytes": 1048576,
+        "pending_invokes": 16,
+        "invokes_per_eval": 4096,
+        "metadata_bytes": 65536,
+        "display_bytes": 65536,
+        "state_bytes": 268435456,
+        "output_bytes": 8388608,
+        "output_events": 2048,
+        "output_event_bytes": 16384,
+        "pending_output_bytes": 2097152,
+        "inbound_work_bytes": 33554432
+      },
+      "features": ["stacks", "extra"]
+    }
+  },
+  "incomplete limits": {
+    "frame": {
+      "id": 1,
+      "op": "hello",
+      "protocol_version": 2,
+      "role": "session",
+      "limits": {"depth": 1},
+      "features": ["stacks", "extra"]
+    }
+  },
+  "configure missing revision": {"frame": {"id": 2, "op": "configure", "context": {}, "tools": []}},
+  "invalid binding kind": {
+    "frame": {
+      "id": 2,
+      "op": "configure",
+      "revision": 1,
+      "context": {},
+      "tools": [
+        {
+          "id": "say",
+          "path": ["demo", "say"],
+          "params": [{"name": "value", "kind": "other", "required": true}]
+        }
+      ]
+    }
+  },
+  "ambiguous eval source": {
+    "frame": {
+      "id": 3,
+      "op": "eval",
+      "revision": 1,
+      "source": {
+        "text": "x",
+        "blob": {
+          "token": "inbound-0",
+          "bytes": 41,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    }
+  },
+  "eval source above ceiling": {
+    "frame": {
+      "id": 3,
+      "op": "eval",
+      "revision": 1,
+      "source": {
+        "blob": {
+          "token": "inbound-0",
+          "bytes": 4194305,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    }
+  },
+  "output zero sequence": {"frame": {"event": "output", "eval": 3, "seq": 0, "stream": "stdout", "text": "x"}},
+  "v1 output frame": {"frame": {"event": "output", "block": "test", "stream": "stdout", "data": "x"}},
+  "invoke positional args": {"frame": {"id": 1, "op": "invoke", "eval": 3, "revision": 1, "tool": "say", "args": []}},
+  "cancel with no call": {"frame": {"id": 1, "op": "invoke_cancel", "eval": 3}},
+  "interrupt with no eval": {"frame": {"id": 2, "op": "interrupt", "reason": "deadline"}},
+  "nonempty shutdown": {"frame": {"id": 4, "op": "shutdown", "session": "unknown"}},
+  "restore excludes durable path": {
+    "frame": {
+      "id": 5,
+      "op": "restore",
+      "source": {
+        "token": "inbound-0",
+        "bytes": 41,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "path": "/tmp/state"
+      },
+      "codec": {"id": "fixture", "version": 3}
+    }
+  },
+  "capture sink above ceiling": {"frame": {"id": 8, "op": "capture", "sink": {"token": "output", "max_bytes": 268435457}}},
+  "unknown diagnostic kind": {"frame": {"id": 8, "op": "diagnostics", "kind": "process", "eval": 3}},
+  "error and value": {"frame": {"id": 2, "value": {}, "error": {"code": "state", "message": "not idle"}}},
+  "error without code": {"frame": {"id": 2, "error": {"message": "not idle"}}},
+  "hello reply omits codec": {
+    "definition": "hello_reply",
+    "frame": {
+      "id": 1,
+      "value": {
+        "protocol_version": 2,
+        "role": "session",
+        "limits": {
+          "frame_bytes": 20971520,
+          "depth": 64,
+          "source_inline_bytes": 65536,
+          "source_bytes": 4194304,
+          "args_bytes": 1048576,
+          "tool_result_bytes": 1048576,
+          "pending_invokes": 16,
+          "invokes_per_eval": 4096,
+          "metadata_bytes": 65536,
+          "display_bytes": 65536,
+          "state_bytes": 268435456,
+          "output_bytes": 8388608,
+          "output_events": 2048,
+          "output_event_bytes": 16384,
+          "pending_output_bytes": 2097152,
+          "inbound_work_bytes": 33554432
+        },
+        "features": ["stacks", "extra"]
+      }
+    }
+  },
+  "eval reply includes terminal stdout": {
+    "definition": "eval_reply",
+    "frame": {
+      "id": 3,
+      "value": {"status": "ok", "reusable": true, "last_seq": 2, "truncated": false, "stdout": "x"}
+    }
+  },
+  "bad cancel reply": {"definition": "cancel_reply", "frame": {"id": 5, "value": "ok"}},
+  "bad capture omission": {"definition": "capture_reply", "frame": {"id": 5, "value": {"omissions": [{"name": "test"}]}}},
+  "bad diagnostic reply": {"definition": "diagnostics_reply", "frame": {"id": 5, "value": {"stacks": ["x"]}}}
+}

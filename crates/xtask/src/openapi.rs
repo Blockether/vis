@@ -6,7 +6,7 @@ use std::{collections::BTreeSet, path::Path};
 pub(crate) fn read_schema(root: &Path, name: &str) -> Value {
     assert!(
         name.bytes()
-            .all(|b| b.is_ascii_lowercase() || b == b'-' || b == b'_')
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
     );
     let bytes = std::fs::read(root.join(format!("contract/schema/{name}.json")))
         .expect("read contract schema");

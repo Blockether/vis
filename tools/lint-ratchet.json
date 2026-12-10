@@ -552,7 +552,7 @@
       "vis-core": 209,
       "vis-engine": 54,
       "vis-events": 11,
-      "vis-gateway": 262,
+      "vis-gateway": 260,
       "vis-guest": 26,
       "vis-inference": 35,
       "vis-inference-ffi": 1,
@@ -562,7 +562,7 @@
       "vis-providers": 37,
       "vis-schema": 34,
       "vis-store-sqlite": 36,
-      "vis-tools": 42,
+      "vis-tools": 40,
       "xtask": 14
     },
     "clippy::exit": {
@@ -673,7 +673,7 @@
       "vis-model": 5,
       "vis-providers": 3,
       "vis-schema": 2,
-      "vis-tools": 10
+      "vis-tools": 8
     },
     "clippy::option_if_let_else": {
       "vis-config": 2,

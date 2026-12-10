@@ -40,14 +40,14 @@
     "branches": 582
   },
   "vis-gateway": {
-    "files": 164,
-    "loc": 53230,
-    "branches": 10063
+    "files": 165,
+    "loc": 53287,
+    "branches": 10070
   },
   "vis-guest": {
     "files": 45,
-    "loc": 10464,
-    "branches": 1911
+    "loc": 10510,
+    "branches": 1924
   },
   "vis-inference": {
     "files": 20,

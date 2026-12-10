@@ -17,6 +17,9 @@ async fn start(
     resources: &Path,
     package: Arc<Package>,
 ) -> Option<(Box<dyn RuntimeWorker>, Capabilities)> {
+    if !session_v2::available(package.descriptor()) {
+        return None;
+    }
     let package = python::bind_scope(package, home).await.ok()?;
     let (jail, scope, authority, scratch) = prepare(
         home,
@@ -35,7 +38,6 @@ async fn start(
         package.boot_paths(),
     ));
     let descriptor = package.descriptor().clone();
-    let version = descriptor.protocol_version;
     let peer = PackageRuntime::new(
         package,
         scope.root,
@@ -49,7 +51,7 @@ async fn start(
     .ok()?;
     let capabilities = peer
         .hello(Hello {
-            protocol_version: version,
+            protocol_version: runtime::PROTOCOL_VERSION,
             role: Role::Session,
             limits: Object::new(),
         })

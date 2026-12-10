@@ -19,7 +19,7 @@ pub(super) fn descriptor(d: &Descriptor) -> bool {
     let native_session = d.commands.as_ref().is_some_and(|c| c.session.is_some());
     let native_extension = d.commands.as_ref().is_some_and(|c| c.extension.is_some());
     let native_tool = d.commands.as_ref().is_some_and(|c| c.package.is_some());
-    if d.protocol_version != super::super::PROTOCOL_VERSION
+    if !protocols(d, extension)
         || !valid_id(&d.id)
         || !non_blank(&d.version, 80)
         || !non_blank(&d.language, 80)
@@ -158,6 +158,26 @@ pub(super) fn descriptor(d: &Descriptor) -> bool {
         }
     }
     true
+}
+
+fn protocols(d: &Descriptor, extension: bool) -> bool {
+    use super::super::PROTOCOL_VERSION;
+    if d.descriptor_version != 3 {
+        return d.protocol_version == Some(PROTOCOL_VERSION)
+            && d.protocols.is_none()
+            && d.session
+                .as_ref()
+                .is_none_or(|s| s.required_features.is_none());
+    }
+    d.protocol_version.is_none()
+        && d.protocols
+            .is_some_and(|p| p.session == 2 && p.extension == extension.then_some(PROTOCOL_VERSION))
+        && d.session.as_ref().is_some_and(|s| {
+            matches!(s.state, State::Stored { .. })
+                && s.required_features.as_ref().is_none_or(|features| {
+                    unique(features, 32) && features.iter().all(|feature| valid_id(feature))
+                })
+        })
 }
 
 fn browser(b: &Browser) -> bool {

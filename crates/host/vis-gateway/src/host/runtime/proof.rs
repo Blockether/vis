@@ -132,7 +132,7 @@ async fn released_session_block_past_its_deadline() {
         .await
         .unwrap();
     peer.hello(Hello {
-        protocol_version: descriptor.protocol_version,
+        protocol_version: runtime::PROTOCOL_VERSION,
         role: Role::Session,
         limits: Object::new(),
     })
@@ -209,7 +209,7 @@ async fn released_session_eval_park() {
         .unwrap();
     let cap = peer
         .hello(Hello {
-            protocol_version: descriptor.protocol_version,
+            protocol_version: runtime::PROTOCOL_VERSION,
             role: Role::Session,
             limits: Object::new(),
         })
