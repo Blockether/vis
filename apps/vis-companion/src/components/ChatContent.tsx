@@ -17,6 +17,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { CODE_DEFAULT_CLASS, highlightSegments, type SyntaxSegment } from '../lib/syntax';
 import { fetchArtifact } from '../lib/artifact-fetch';
 import { useClock } from '../lib/clock';
@@ -4316,6 +4317,8 @@ function TurnPhaseLine({
 // a 24-turn transcript that really stands 443 315 px measured 100 701 px.
 const PAINT_SKIP_QUIET_MS = 400;
 
+type ParkedTurn = { height: number; text: string; matched?: boolean };
+
 // Keep the observed turn and one neighbor on each side warm; IntersectionObserver avoids
 // forced layout on the scroll path.
 const PAINT_SKIP_NEAR_MARGIN = '100%';
@@ -4470,8 +4473,9 @@ function observeNear(box: Element, onNear: (near: boolean) => void): () => void 
 function useMeasuredPaintSkip<Box extends HTMLElement = HTMLElement>(
   live: boolean,
   /** Opt-in spike: replace the body instead of skipping its paint. */
-  park?: (height: number | null) => void,
+  park?: (placeholder: ParkedTurn | null) => void,
   revision?: TranscriptTurn,
+  findable = false,
 ) {
   const ref = useRef<Box | null>(null);
 
@@ -4611,13 +4615,17 @@ function useMeasuredPaintSkip<Box extends HTMLElement = HTMLElement>(
         soon();
         return;
       }
-      return () => {
-        if (park) {
-          if (box.contains(document.activeElement) || document.getSelection()?.containsNode(box, true)) return;
+      if (park) {
+        if (box.contains(document.activeElement) || document.getSelection()?.containsNode(box, true)) return;
+        // Read beside the geometry, before the batch writes. Take the rendered
+        // text, including formatted prose and labels, not the Markdown source.
+        const text = findable ? (box.innerText ?? box.textContent ?? '') : '';
+        return () => {
           armed = size;
-          park(height);
-          return;
-        }
+          park({ height, text });
+        };
+      }
+      return () => {
         armed = size;
         // The one-size shorthand applies the tall turn's HEIGHT to both axes. An
         // off-screen 20 000 px turn then advertises a 20 000 px intrinsic WIDTH,
@@ -4643,23 +4651,47 @@ function useMeasuredPaintSkip<Box extends HTMLElement = HTMLElement>(
       unwatchNear();
       drop();
     };
-  }, [live, park, revision]);
+  }, [findable, live, park, revision]);
 
   return ref;
 }
 
-/** A measured shell for the opt-in history spike. */
-export function MeasuredHistoryRow({ turn, children }: { turn: TranscriptTurn; children: ReactNode }) {
-  const [height, setHeight] = useState<number | null>(null);
-  const measure = useMeasuredPaintSkip<HTMLDivElement>(false, setHeight, turn);
+/** Hold the measured height and the browser's search target while the turn is parked. */
+export function MeasuredHistoryRow({ turn, findable, children }: {
+  turn: TranscriptTurn;
+  findable: boolean;
+  children: ReactNode;
+}) {
+  const [parked, setParked] = useState<ParkedTurn | null>(null);
+  const measure = useMeasuredPaintSkip<HTMLDivElement>(false, setParked, turn, findable);
+  const findTarget = useCallback((target: HTMLDivElement | null) => {
+    if (!target) return;
+    // React treats `hidden` as boolean. This mode needs the string attribute.
+    target.setAttribute('hidden', 'until-found');
+    const reveal = () => {
+      // Keep the text node connected and the height fixed while the browser
+      // reveals and scrolls to it. The near observer then drops the placeholder.
+      flushSync(() => setParked((saved) => saved && { ...saved, matched: true }));
+    };
+    target.addEventListener('beforematch', reveal);
+    return () => target.removeEventListener('beforematch', reveal);
+  }, []);
+  const showTurn = !parked || parked.matched;
   return (
     <div
       ref={measure}
       data-turn-id={turn.turn_id}
-      data-history-placeholder={height === null ? undefined : ''}
-      style={{ height: height ?? undefined }}
+      data-history-placeholder={showTurn ? undefined : ''}
+      className={parked?.text ? 'relative' : undefined}
+      style={{ height: parked?.height }}
     >
-      {height === null && children}
+      {showTurn && children}
+      {parked?.text && (
+        <div ref={findTarget} aria-hidden="true"
+          className="pointer-events-none absolute inset-0 whitespace-pre-line opacity-0 [overflow-wrap:anywhere]">
+          {parked.text}
+        </div>
+      )}
     </div>
   );
 }
