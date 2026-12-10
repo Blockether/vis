@@ -2,6 +2,14 @@
 
 All notable changes to Vis are in this file.
 
+## [v1.2.0] - 2026-12-10
+
+- Companion can select sessions within a group or set.
+- Sessions list long-running shells and deliver updates when a shell settles.
+- Grep accepts regular expressions by default. Use `is_literal` for exact text.
+- Alibaba Cloud sign-in can read the remaining plan quota.
+- The gateway reclaims idle turn and event state. Subagents receive their own session snapshots.
+
 ## [v1.1.0] - 2026-12-08
 
 - Vis ships as one edition with local inference.
