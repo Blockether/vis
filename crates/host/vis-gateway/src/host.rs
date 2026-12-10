@@ -88,6 +88,14 @@ pub(crate) fn spawn_blocking<T: Send + 'static>(
     }
 }
 
+pub(crate) fn retention_duration(name: &str, default: i64) -> std::time::Duration {
+    let ms = std::env::var(name)
+        .ok()
+        .and_then(|value| value.trim().parse::<i64>().ok())
+        .unwrap_or(default);
+    std::time::Duration::from_millis(ms.max(0).unsigned_abs())
+}
+
 pub(crate) async fn join(
     home: PathBuf,
     store: Rc<NativeStore>,

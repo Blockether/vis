@@ -393,6 +393,31 @@ impl NativeTurns {
 
     pub(crate) fn start_retention(&self) {
         crate::server::spawn_local(Box::pin(Self::retention_loop(Rc::downgrade(&self.0))));
+        let ttl = crate::host::retention_duration("VIS_FILE_INDEX_IDLE_TTL_MS", 600_000);
+        let period = crate::host::retention_duration("VIS_FILE_INDEX_REAPER_INTERVAL_MS", 60_000);
+        if !ttl.is_zero() && !period.is_zero() {
+            crate::server::spawn_local(Box::pin(Self::index_retention_loop(
+                Rc::downgrade(&self.0),
+                period,
+                ttl,
+            )));
+        }
+    }
+
+    async fn index_retention_loop(
+        inner: Weak<Inner>,
+        period: std::time::Duration,
+        ttl: std::time::Duration,
+    ) {
+        loop {
+            tokio::time::sleep(period).await;
+            if inner.strong_count() == 0 {
+                break;
+            }
+            // A watcher can take time to close. Keep it off the local engine thread.
+            let _ = tokio::task::spawn_blocking(move || vis_tools::native::index::sweep_idle(ttl))
+                .await;
+        }
     }
 
     async fn retention_loop(inner: Weak<Inner>) {
@@ -400,7 +425,6 @@ impl NativeTurns {
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
             let Some(inner) = inner.upgrade() else { break };
             Self(inner).sweep_idle();
-            let _ = tokio::task::spawn_blocking(vis_tools::native::index::sweep_idle).await;
         }
     }
 

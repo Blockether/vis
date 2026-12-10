@@ -238,6 +238,14 @@ default. For the others, `0` turns that limit off.
 | `VIS_EXTENSION_IDLE_TTL_MS` | `1800000` | Idle milliseconds before a session's extension workers stop |
 | `VIS_EXTENSION_CACHE_MAX` | `128` | Sessions that keep extension workers; Vis stops the least recently used first |
 | `VIS_EXTENSION_REAPER_INTERVAL_MS` | `60000` | How often Vis checks for idle extension workers |
+| `VIS_SDK_SHELL_IDLE_TTL_MS` | `600000` | Idle milliseconds before Vis closes an SDK or extension Shell registry with no running processes |
+| `VIS_SDK_SHELL_REAPER_INTERVAL_MS` | `60000` | Milliseconds between checks for idle Shell registries |
+| `VIS_FILE_INDEX_IDLE_TTL_MS` | `600000` | Idle milliseconds before Vis closes a file index and its watcher |
+| `VIS_FILE_INDEX_REAPER_INTERVAL_MS` | `60000` | Milliseconds between checks for idle file indexes |
+
+A running process keeps its Shell registry open. A search or file update keeps its index
+open while it runs. Setting either idle time or its check interval to `0` disables timed
+expiry for that resource, not the cache limit.
 
 `GET /metrics` shows what is live now: `extension_scopes` (sessions and projects with
 extension workers), `extension_workers` (each extension in a shared process counts once) and

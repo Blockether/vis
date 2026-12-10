@@ -565,6 +565,18 @@ fn open_log(path: &std::path::Path) -> io::Result<File> {
 }
 
 impl NativeProcesses<'_> {
+    /// A stop request is not an exit. Do not read logs or sample process usage.
+    pub(super) fn is_idle(&self) -> bool {
+        self.active.lock().is_ok_and(|active| {
+            active.values().all(|entry| {
+                entry
+                    .state
+                    .lock()
+                    .is_ok_and(|state| matches!(*state, Life::Settled(_)))
+            })
+        })
+    }
+
     /// Keep the final process state and log available until the actor has reported them.
     pub(super) fn settle(&self) {
         let threads = self

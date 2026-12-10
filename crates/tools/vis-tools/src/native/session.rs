@@ -116,6 +116,7 @@ enum ActorCall {
     Shell(ShellCall),
     Work(WorkCall),
     SampleShells,
+    ShellIdle,
 }
 
 struct Sdk {
@@ -458,7 +459,7 @@ fn serve_state(
         let command = match command {
             Command::Sdk(sdk) => {
                 if !sdk.cancelled.load(Ordering::Acquire) {
-                    serve_sdk(&mut dispatcher, scope, &sdk, &sample);
+                    serve_sdk(&mut dispatcher, scope, &sdk, &sample, processes.as_ref());
                 }
                 continue;
             }
@@ -503,6 +504,7 @@ fn serve_sdk(
     scope: &Scope,
     sdk: &Sdk,
     sample: &impl Fn(&Tools<'_>, bool),
+    processes: Option<&NativeProcesses<'_>>,
 ) {
     let caller = Caller {
         session: scope.session.clone(),
@@ -514,6 +516,7 @@ fn serve_sdk(
         ActorCall::Shell(call) => dispatcher.sdk_shell(&caller, call.clone(), move || {
             cancelled.load(Ordering::Acquire)
         }),
+        ActorCall::ShellIdle => Ok(Value::Bool(processes.is_none_or(NativeProcesses::is_idle))),
         ActorCall::SampleShells => {
             sample(dispatcher, false);
             Ok(Value::Null)
@@ -703,6 +706,14 @@ impl ShellActor {
             commands,
             thread: Some(thread),
         }))
+    }
+
+    /// Check process liveness on the actor thread, behind any queued calls.
+    pub async fn is_idle(&self) -> bool {
+        matches!(
+            self.0.request(ActorCall::ShellIdle).await,
+            Ok(Value::Bool(true))
+        )
     }
 
     pub async fn shell(&self, call: ShellCall) -> Result<Value, ApiError> {

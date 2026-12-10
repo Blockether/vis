@@ -170,7 +170,7 @@ mod native {
         })
     }
 
-    const IDLE: Duration = Duration::from_secs(10 * 60);
+    const IDLE_MS: i64 = 600_000;
     type Key = (String, String);
     #[derive(Default)]
     pub(crate) struct Shells(RefCell<BTreeMap<Key, Rc<Entry>>>);
@@ -184,8 +184,8 @@ mod native {
     }
 
     impl Entry {
-        fn expired(&self, now: Instant) -> bool {
-            now.saturating_duration_since(self.used.get()) >= IDLE
+        fn expired(&self, now: Instant, ttl: Duration) -> bool {
+            now.saturating_duration_since(self.used.get()) >= ttl
         }
 
         async fn work(&self, call: WorkCall) -> Result<Value, ApiError> {
@@ -197,11 +197,11 @@ mod native {
         }
     }
 
-    async fn retention_loop(host: Weak<Installed>) {
+    async fn retention_loop(host: Weak<Installed>, period: Duration, ttl: Duration) {
         loop {
-            tokio::time::sleep(Duration::from_secs(60)).await;
+            tokio::time::sleep(period).await;
             let Some(host) = host.upgrade() else { break };
-            host.shells.sweep_idle(Instant::now()).await;
+            host.shells.sweep_idle(Instant::now(), ttl).await;
         }
     }
 
@@ -256,7 +256,16 @@ mod native {
 
     impl Shells {
         pub(crate) fn start_retention(host: &Rc<Installed>) {
-            crate::server::spawn_local(Box::pin(retention_loop(Rc::downgrade(host))));
+            let ttl = crate::host::retention_duration("VIS_SDK_SHELL_IDLE_TTL_MS", IDLE_MS);
+            let period =
+                crate::host::retention_duration("VIS_SDK_SHELL_REAPER_INTERVAL_MS", 60_000);
+            if !ttl.is_zero() && !period.is_zero() {
+                crate::server::spawn_local(Box::pin(retention_loop(
+                    Rc::downgrade(host),
+                    period,
+                    ttl,
+                )));
+            }
         }
 
         fn get(&self, key: &Key) -> Option<Rc<Entry>> {
@@ -265,38 +274,39 @@ mod native {
             Some(entry)
         }
 
-        async fn sweep_idle(&self, now: Instant) {
+        async fn sweep_idle(&self, now: Instant, ttl: Duration) {
             let keys: Vec<_> = self.0.borrow().keys().cloned().collect();
             for key in keys {
-                self.expire(&key, now).await;
+                self.expire(&key, now, ttl).await;
             }
         }
 
-        async fn expire(&self, key: &Key, now: Instant) {
+        async fn expire(&self, key: &Key, now: Instant, ttl: Duration) {
             let Some(entry) = self
                 .0
                 .borrow()
                 .get(key)
-                .filter(|entry| Rc::strong_count(entry) == 1 && entry.expired(now))
+                .filter(|entry| Rc::strong_count(entry) == 1 && entry.expired(now, ttl))
                 .cloned()
             else {
                 return;
             };
             // A background process can outlive its SDK call. Keep its registry.
-            let result = tokio::time::timeout(
-                Duration::from_secs(1),
-                entry.actor.work(WorkCall::Resources),
-            )
-            .await;
-            let Ok(Ok(value)) = result else { return };
-            if value
-                .get("resources")
-                .and_then(Value::as_array)
-                .is_some_and(Vec::is_empty)
-                && entry.expired(now)
-                && Rc::strong_count(&entry) == 2
+            if !matches!(
+                tokio::time::timeout(Duration::from_secs(1), entry.actor.is_idle()).await,
+                Ok(true)
+            ) {
+                return;
+            }
+            // A call or lease release can run while the actor answers.
+            let mut entries = self.0.borrow_mut();
+            if Rc::strong_count(&entry) == 2
+                && entry.expired(now, ttl)
+                && entries
+                    .get(key)
+                    .is_some_and(|saved| Rc::ptr_eq(saved, &entry))
             {
-                self.0.borrow_mut().remove(key);
+                entries.remove(key);
             }
         }
 
@@ -611,29 +621,38 @@ mod native {
         Ok(entry)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     #[tokio::test]
-    async fn sweep_releases_an_expired_actor_only_after_its_calls_end() {
+    async fn sweep_releases_only_unused_actors_without_live_processes() {
         use super::super::{Scope, WorkerAuthority};
-        let root = std::env::temp_dir();
+        let (_, root) = turn_scratch().unwrap();
+        let root = root.canonicalize().unwrap();
         let now = Instant::now();
         let authority = Arc::new(LivePolicy(RwLock::new(Arc::new(WorkerAuthority::new(
             Policy::default(),
             None,
         )))));
+        let scope = Scope {
+            session: "session".into(),
+            namespace: vis_tools::Namespace("sdk".into()),
+            root: root.clone(),
+            scratch: Some(root.clone()),
+            home: root.clone(),
+        };
         let actor = ShellActor::start(
-            Scope {
-                session: "session".into(),
-                namespace: vis_tools::Namespace("sdk".into()),
-                root: root.clone(),
-                scratch: None,
-                home: root.clone(),
-            },
+            scope.clone(),
             ToolPorts {
                 authority: authority.clone(),
                 random: Box::new(NativeRandom),
                 clock: Box::new(ToolClock(now)),
-                shell: None,
+                shell: Some((
+                    Box::new(vis_tools::native::HostShell {
+                        scope,
+                        authority: authority.clone(),
+                        environment: Box::new(super::super::UserEnv),
+                    }),
+                    root.clone(),
+                )),
                 bridge: None,
                 shell_logs: None,
                 shell_context: None,
@@ -644,24 +663,52 @@ mod native {
             },
         )
         .unwrap();
+        let live = actor
+            .shell(ShellCall::Start(json!({
+                "id":"live", "command":"while [ ! -f go ]; do sleep 0.05; done"
+            })))
+            .await
+            .unwrap();
+        let id = live["id"].as_str().unwrap().to_owned();
+        assert_eq!(live["status"], "running");
         let key = ("extension:tools".into(), "session".into());
         let entry = Rc::new(Entry {
             actor,
             root: root.clone(),
-            scratch: root,
+            scratch: root.clone(),
             authority,
             used: Cell::new(now),
         });
         let shells = Shells::default();
         shells.0.borrow_mut().insert(key.clone(), entry.clone());
-        let future = now.checked_add(IDLE).unwrap();
-        shells.sweep_idle(future).await;
+        let ttl = Duration::from_millis(IDLE_MS.unsigned_abs());
+        let future = now.checked_add(ttl).unwrap();
+        shells.sweep_idle(future, ttl).await;
         assert!(shells.0.borrow().contains_key(&key));
         drop(entry);
-        shells.sweep_idle(now).await;
+        shells.sweep_idle(now, ttl).await;
         assert!(shells.0.borrow().contains_key(&key));
-        shells.sweep_idle(future).await;
+        shells.sweep_idle(future, ttl).await;
+        assert!(shells.0.borrow().contains_key(&key));
+        let entry = shells.0.borrow().get(&key).cloned().unwrap();
+        std::fs::write(root.join("go"), b"").unwrap();
+        let end = entry
+            .actor
+            .shell(ShellCall::Read { id, wait_ms: 5000 })
+            .await
+            .unwrap();
+        assert_eq!(end["exit"], 0);
+        std::fs::remove_file(live["log_path"].as_str().unwrap()).unwrap();
+        drop(entry);
+        shells.sweep_idle(future, ttl).await;
         assert!(!shells.0.borrow().contains_key(&key));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while root.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
     }
 }
 

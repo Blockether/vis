@@ -29,7 +29,6 @@ use std::{
 
 /// The largest file that a search reads.
 pub const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
-const IDLE: Duration = Duration::from_secs(10 * 60);
 const SLOTS: usize = 24;
 const CONTENT_BYTES: u64 = 8 * 1024 * 1024;
 const CONTENT_FILE_BYTES: u64 = 1024 * 1024;
@@ -399,7 +398,7 @@ struct Pool {
 }
 
 impl Pool {
-    fn retire(&mut self, now: Instant, slots: usize) -> Vec<(Arc<Index>, Instant)> {
+    fn retire(&mut self, now: Instant, slots: usize, ttl: Duration) -> Vec<(Arc<Index>, Instant)> {
         let mut idle: Vec<_> = self
             .slots
             .iter()
@@ -409,7 +408,7 @@ impl Pool {
         idle.sort_unstable_by_key(|(used, _)| *used);
         let mut retired = Vec::new();
         for (used, key) in idle {
-            if self.slots.len() <= slots && now.saturating_duration_since(used) < IDLE {
+            if self.slots.len() <= slots && now.saturating_duration_since(used) < ttl {
                 break;
             }
             retired.extend(self.slots.remove(&key));
@@ -419,8 +418,8 @@ impl Pool {
 }
 
 /// Retire idle indexes even when no new search roots are opened.
-pub fn sweep_idle() {
-    let retired = pool().retire(Instant::now(), SLOTS);
+pub fn sweep_idle(ttl: Duration) {
+    let retired = pool().retire(Instant::now(), SLOTS, ttl);
     // Dropping an index stops its watcher. Do not hold the pool lock then.
     drop(retired);
 }
@@ -500,7 +499,7 @@ pub fn index(root: &Path, settings: &Settings) -> Result<Arc<Index>, String> {
             (Arc::clone(existing), Vec::new())
         } else {
             let now = Instant::now();
-            let retired = pool.retire(now, SLOTS.saturating_sub(1));
+            let retired = pool.retire(now, SLOTS.saturating_sub(1), Duration::MAX);
             if pool.slots.len() < SLOTS {
                 pool.slots.insert(key, (Arc::clone(&fresh), now));
             }
@@ -522,11 +521,15 @@ pub fn prewarm(root: PathBuf) {
 }
 
 fn covering(path: &Path) -> Vec<Arc<Index>> {
+    let now = Instant::now();
     pool()
         .slots
-        .values()
+        .values_mut()
         .filter(|(index, _)| path.starts_with(&index.root))
-        .map(|(index, _)| Arc::clone(index))
+        .map(|(index, used)| {
+            *used = now;
+            Arc::clone(index)
+        })
         .collect()
 }
 
@@ -581,12 +584,34 @@ mod tests {
             .insert((busy.root.clone(), settings.clone()), (busy.clone(), now));
         pool.slots
             .insert((PathBuf::from("idle"), settings), (index("idle"), now));
-        let later = now.checked_add(IDLE).unwrap();
-        assert_eq!(pool.retire(later, SLOTS).len(), 1);
+        let ttl = Duration::from_secs(60);
+        let later = now.checked_add(ttl).unwrap();
+        assert_eq!(pool.retire(later, SLOTS, ttl).len(), 1);
         assert_eq!(pool.slots.len(), 1);
         drop(busy);
-        assert_eq!(pool.retire(later, SLOTS).len(), 1);
+        assert_eq!(pool.retire(later, SLOTS, ttl).len(), 1);
         assert!(pool.slots.is_empty());
+    }
+
+    #[test]
+    fn updating_a_path_keeps_its_index_warm() {
+        let root = PathBuf::from("index-refresh-test");
+        let key = (root.clone(), Settings::default());
+        let now = Instant::now();
+        let index = Arc::new(Index {
+            root: root.clone(),
+            picker: SharedFilePicker::default(),
+        });
+        pool().slots.insert(
+            key.clone(),
+            (
+                index.clone(),
+                now.checked_sub(Duration::from_secs(60)).unwrap(),
+            ),
+        );
+        changed(&[root.join("file")]);
+        let (_, used) = pool().slots.remove(&key).unwrap();
+        assert!(used >= now, "a file update did not refresh the idle clock");
     }
 
     #[test]
