@@ -69,6 +69,11 @@ pub trait Turns {
         Box::pin(async { Ok(false) })
     }
 
+    /// Whether there is still a durable turn waiting to run for this session.
+    fn has_pending_turn<'a>(&'a self, _session: &'a str) -> ApiFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
     fn host_commands(&self) -> bool {
         false
     }

@@ -112,6 +112,7 @@ pub struct Team {
     watches: RefCell<BTreeMap<(String, String), Watch>>,
     cooled: RefCell<BTreeMap<String, u64>>,
     stopping: RefCell<BTreeSet<String>>,
+    advancing: RefCell<BTreeMap<String, bool>>,
     attempts: RefCell<BTreeMap<String, Attempt>>,
 }
 
@@ -496,7 +497,7 @@ fn check_spawn(args: &mut Value, batch: bool) -> Result<(), ApiError> {
             FIELDS
         },
     )?;
-    bounded(args, "task", 65_536, false)?;
+    council::safe_text(needed(args, "task")?, 65_536)?;
     if let Some(files) = args.get("files") {
         valid_files(files)?;
     }
@@ -751,9 +752,10 @@ async fn spawn(
         .check_files(sid, None, args.get("files"))
         .await?;
     let task = needed(&args, "task")?;
+    let child = council::call_id(gw)?;
     let row = store
         .agent_create(NewAgent {
-            id: council::call_id(gw)?,
+            id: child.clone(),
             state_id: council::call_id(gw)?,
             parent: sid.clone(),
             turn: context.turn_id,
@@ -784,14 +786,63 @@ async fn spawn(
             "The spawn key already names a different delegation",
         ));
     }
+    if row["session_id"] != child {
+        return Ok(row);
+    }
     if row["status"] == "queued" {
-        delegate(gw, &row, task).await?;
+        return dispatch(gw, row, task, None).await;
     }
     changed_row(gw, &row).await?;
     Ok(row)
 }
 
-async fn delegate(gw: &Gateway, row: &Value, task: &str) -> Result<(), ApiError> {
+async fn dispatch(
+    gw: &Gateway,
+    row: Value,
+    task: &str,
+    files: Option<&Value>,
+) -> Result<Value, ApiError> {
+    if let Err(error) = delegate(gw, &row, task, files).await {
+        let failed = fail_dispatch(gw, &row, error.message()).await?;
+        advance_waiting(gw, needed(&failed, "leader_id")?).await?;
+        return Ok(failed);
+    }
+    changed_row(gw, &row).await?;
+    Ok(row)
+}
+
+pub(crate) async fn fail_dispatch(
+    gw: &Gateway,
+    row: &Value,
+    message: &str,
+) -> Result<Value, ApiError> {
+    let message: String = message.chars().take(400).collect();
+    let failed = gw
+        .services()
+        .store
+        .agent_patch(
+            needed(row, "session_id")?.into(),
+            json!({"expected_status":"queued", "status":"failed", "result":message}),
+        )
+        .await?
+        .ok_or_else(|| unknown("Unknown subagent of this session"))?;
+    if terminal(&failed["status"]) {
+        settle_attempts(gw, &failed).await?;
+    }
+    changed_row(gw, &failed).await?;
+    Ok(failed)
+}
+
+fn delegation_key(child: &str, row: &Value) -> String {
+    format!("agent-task:{child}:{}", row["resumed_at"])
+}
+
+async fn delegate(
+    gw: &Gateway,
+    row: &Value,
+    task: &str,
+    files: Option<&Value>,
+) -> Result<(), ApiError> {
     let sid = needed(row, "parent_id")?;
     let child = needed(row, "session_id")?;
     let context = gw.services().turns.parent_context(sid).ok_or_else(|| {
@@ -800,20 +851,21 @@ async fn delegate(gw: &Gateway, row: &Value, task: &str) -> Result<(), ApiError>
             "Spawn requires an active parent with Council enabled",
         )
     })?;
-    council::publish(
+    if let Some(files) = files {
+        gw.services()
+            .store
+            .agent_patch(child.into(), json!({"files":files}))
+            .await?;
+    }
+    council::publish_task(
         gw,
         sid,
         Map::from_iter([
             ("content".into(), json!(task)),
             ("ping".into(), json!([child])),
             ("activation_id".into(), json!(context.activation_id)),
-            (
-                "idempotency_key".into(),
-                json!(format!("agent-task:{}:{}", child, row["resumed_at"])),
-            ),
+            ("idempotency_key".into(), json!(delegation_key(child, row))),
         ]),
-        false,
-        "host",
     )
     .await?;
     Ok(())
@@ -1238,7 +1290,12 @@ async fn record(gw: &Gateway, row: &Value) -> Result<Value, ApiError> {
             result.insert("warning".into(), "No verifier outcome.".into());
         }
         if row["status"] == "failed" {
-            let failure = turn_failure(&route, content.as_ref());
+            let mut failure = turn_failure(&route, content.as_ref());
+            if failure["code"] == "not_started"
+                && let Some(message) = str_field(row, "result")
+            {
+                failure["message"] = message.into();
+            }
             result.insert("error".into(), failure);
             result.insert(
                 "alternatives".into(),
@@ -1378,19 +1435,11 @@ async fn resume(
         .map(|f| f.turn_count)
         .unwrap_or_default();
     let at = gw.ports().clock.wall_ms().min(i64::MAX as u64) as i64;
-    let mut row = store
+    let row = store
         .agent_resume(child.into(), turns, at)
         .await?
         .ok_or_else(|| unknown("Unknown subagent of this session"))?;
-    if let Some(files) = files {
-        row = store
-            .agent_patch(child.into(), json!({"files":files}))
-            .await?
-            .unwrap_or(row);
-    }
-    delegate(gw, &row, task).await?;
-    changed_row(gw, &row).await?;
-    Ok(row)
+    dispatch(gw, row, task, files).await
 }
 
 async fn run(gw: &Gateway, parent: &SessionFacts, args: Value) -> Result<Value, ApiError> {
@@ -1823,10 +1872,79 @@ pub async fn stop_children(gw: &Gateway, leader: &str) -> Result<(), ApiError> {
     failure.map_or(Ok(()), Err)
 }
 
-async fn advance_waiting(gw: &Gateway, leader: &str) -> Result<(), ApiError> {
-    if gw.team().stopping.borrow().contains(leader) {
-        return Ok(());
+/// Fail admissions lost before the previous leader activation ended. The host
+/// calls this before exposing the new Council context, so waiting tasks cannot
+/// be promoted concurrently by a child finishing in the old team.
+pub async fn recover_queued(gw: &Gateway, leader: &str) -> Result<(), ApiError> {
+    let store = &gw.services().store;
+    for row in store.agent_list(leader.into()).await? {
+        if row["status"] != "queued" {
+            continue;
+        }
+        let child = needed(&row, "session_id")?;
+        let before = row["resumed_turns"]
+            .as_i64()
+            .unwrap_or_default()
+            .max(row["inherited_turns"].as_i64().unwrap_or_default());
+        let has_turn = store
+            .session_get(child.into())
+            .await?
+            .is_some_and(|facts| facts.turn_count > before);
+        if has_turn || gw.services().turns.has_pending_turn(child).await? {
+            continue;
+        }
+        fail_dispatch(
+            gw,
+            &row,
+            "The previous leader turn ended before dispatching this task. Run it again.",
+        )
+        .await?;
+        // A crash between publishing and admission can also leave a wake behind.
+        if let Some(record) = store
+            .council_replay(leader.into(), delegation_key(child, &row))
+            .await?
+            && let Some(entry) = record.entry["entry_id"].as_i64()
+        {
+            store.council_skip_wake(entry, child.into(), false).await?;
+        }
     }
+    Ok(())
+}
+
+/// Move waiting tasks into slots freed by completed or refused attempts.
+pub async fn advance_waiting(gw: &Gateway, leader: &str) -> Result<(), ApiError> {
+    let passes = &gw.team().advancing;
+    {
+        let mut passes = passes.borrow_mut();
+        if let Some(recheck) = passes.get_mut(leader) {
+            *recheck = true;
+            return Ok(());
+        }
+        passes.insert(leader.into(), false);
+    }
+    struct Pass<'a>(&'a RefCell<BTreeMap<String, bool>>, &'a str);
+    impl Drop for Pass<'_> {
+        fn drop(&mut self) {
+            self.0.borrow_mut().remove(self.1);
+        }
+    }
+    let _pass = Pass(passes, leader);
+    loop {
+        if gw.team().stopping.borrow().contains(leader) {
+            return Ok(());
+        }
+        promote_waiting(gw, leader).await?;
+        if !passes
+            .borrow_mut()
+            .insert(leader.into(), false)
+            .unwrap_or_default()
+        {
+            return Ok(());
+        }
+    }
+}
+
+async fn promote_waiting(gw: &Gateway, leader: &str) -> Result<(), ApiError> {
     let store = &gw.services().store;
     let mut slots = 8_usize;
     let mut rows = store.agent_list(leader.into()).await?;
@@ -1861,21 +1979,35 @@ async fn advance_waiting(gw: &Gateway, leader: &str) -> Result<(), ApiError> {
         {
             continue;
         }
-        if let Some(next) = store
-            .agent_patch(needed(row, "session_id")?.into(), json!({"status":status}))
+        let Some(mut next) = store
+            .agent_patch(
+                needed(row, "session_id")?.into(),
+                json!({"expected_status":"waiting", "status":status}),
+            )
             .await?
-        {
-            if status == "queued" {
-                slots -= 1;
-                delegate(gw, &next, needed(&next, "task")?).await?;
+        else {
+            continue;
+        };
+        let admission = async {
+            if next["status"] == "queued" {
+                delegate(gw, &next, needed(&next, "task")?, None).await?;
             }
-            if status == "blocked" {
+            Ok::<_, ApiError>(())
+        }
+        .await;
+        if let Err(error) = admission {
+            next = fail_dispatch(gw, &next, error.message()).await?;
+        } else {
+            if next["status"] == "blocked" {
                 settle_attempts(gw, &next).await?;
             }
             changed_row(gw, &next).await?;
-            if let Some(slot) = rows.get_mut(i) {
-                *slot = next;
-            }
+        }
+        if active(&next["status"]) {
+            slots = slots.saturating_sub(1);
+        }
+        if let Some(slot) = rows.get_mut(i) {
+            *slot = next;
         }
     }
     Ok(())
@@ -2944,3 +3076,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod scheduler_tests;

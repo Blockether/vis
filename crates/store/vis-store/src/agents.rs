@@ -74,6 +74,7 @@ pub struct TeamClock {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct AgentPatch {
+    pub expected_status: Option<String>,
     pub status: Option<String>,
     pub resumed_turns: Option<i64>,
     #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]

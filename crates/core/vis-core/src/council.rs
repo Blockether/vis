@@ -354,7 +354,7 @@ fn bounded(rows: Vec<Value>, mut after: i64, limit: usize, key: &str) -> Value {
     json!({"has_more": entries.len() < total, "entries": entries, "after": after})
 }
 
-fn safe_text(text: &str, limit: usize) -> Result<&str, ApiError> {
+pub(crate) fn safe_text(text: &str, limit: usize) -> Result<&str, ApiError> {
     if text.trim().is_empty()
         || text.len() > limit
         || text
@@ -435,7 +435,20 @@ fn can_wake(
     })
 }
 
-async fn dispatched(gw: &Gateway, entry: &Value, files: Option<&Value>) -> Result<(), ApiError> {
+fn dispatch_refused() -> ApiError {
+    error(
+        409,
+        "inactive-session",
+        "Council could not start a child turn. Run the task again.",
+    )
+}
+
+async fn dispatched(
+    gw: &Gateway,
+    entry: &Value,
+    files: Option<&Value>,
+    task: bool,
+) -> Result<(), ApiError> {
     let snapshot = snapshot(gw);
     let store = &gw.services().store;
     let id = entry["entry_id"].as_i64().unwrap_or_default();
@@ -464,10 +477,10 @@ async fn dispatched(gw: &Gateway, entry: &Value, files: Option<&Value>) -> Resul
             leader_active,
             !entry["reply_to"].is_null(),
         );
-        if allowed
-            && let Some(row) = child
+        let resumed = if allowed
+            && child
                 .as_ref()
-                .filter(|row| crate::agents::terminal(&row["status"]))
+                .is_some_and(|row| crate::agents::terminal(&row["status"]))
         {
             let turns = store
                 .session_get(recipient.into())
@@ -475,23 +488,49 @@ async fn dispatched(gw: &Gateway, entry: &Value, files: Option<&Value>) -> Resul
                 .map(|f| f.turn_count)
                 .unwrap_or_default();
             let at = gw.ports().clock.wall_ms().min(i64::MAX as u64) as i64;
-            allowed = store
-                .agent_resume(recipient.into(), turns, at)
-                .await?
-                .is_some();
-            if allowed
-                && row["parent_id"] == author
+            let resumed = store.agent_resume(recipient.into(), turns, at).await?;
+            allowed = resumed.is_some();
+            resumed
+        } else {
+            None
+        };
+        let admission = async {
+            if !allowed {
+                return Ok(false);
+            }
+            if resumed
+                .as_ref()
+                .is_some_and(|row| row["parent_id"] == author)
                 && let Some(files) = files
             {
                 store
                     .agent_patch(recipient.into(), json!({"files":files}))
                     .await?;
             }
+            crate::agents::start_council_turn(gw, recipient, entry).await
         }
-        if !allowed || !crate::agents::start_council_turn(gw, recipient, entry).await? {
-            store
-                .council_skip_wake(id, recipient.into(), required)
-                .await?;
+        .await;
+        if matches!(admission, Ok(true)) {
+            continue;
+        }
+        let skipped = store
+            .council_skip_wake(id, recipient.into(), required)
+            .await;
+        if let Some(row) = resumed {
+            let failure = admission
+                .as_ref()
+                .err()
+                .cloned()
+                .unwrap_or_else(dispatch_refused);
+            crate::agents::fail_dispatch(gw, &row, failure.message()).await?;
+            if let Some(leader) = row["leader_id"].as_str() {
+                crate::agents::advance_waiting(gw, leader).await?;
+            }
+        }
+        admission?;
+        skipped?;
+        if task {
+            return Err(dispatch_refused());
         }
     }
     Ok(())
@@ -535,7 +574,15 @@ pub async fn publish(
     wake: bool,
     source: &'static str,
 ) -> Result<Value, ApiError> {
-    publish_future(gw, sid, opts, wake, source, None).await
+    publish_future(gw, sid, opts, wake, source, None, false).await
+}
+
+pub(crate) async fn publish_task(
+    gw: &Gateway,
+    sid: &str,
+    opts: Map<String, Value>,
+) -> Result<Value, ApiError> {
+    publish_future(gw, sid, opts, false, "host", None, true).await
 }
 
 /// Publish with the source of the active guest block, verified by the host.
@@ -547,7 +594,7 @@ pub async fn publish_from_host(
     source_ref: Value,
 ) -> Result<Value, ApiError> {
     opts.insert("activation_id".into(), activation.into());
-    publish_future(gw, sid, opts, false, "host", Some(source_ref)).await
+    publish_future(gw, sid, opts, false, "host", Some(source_ref), false).await
 }
 
 // Share one poll function with HTTP routes and host callbacks.
@@ -559,8 +606,9 @@ fn publish_future<'a>(
     wake: bool,
     source: &'static str,
     source_ref: Option<Value>,
+    task: bool,
 ) -> ApiFuture<'a, Value> {
-    Box::pin(publish_inner(gw, sid, opts, wake, source, source_ref))
+    Box::pin(publish_inner(gw, sid, opts, wake, source, source_ref, task))
 }
 
 async fn publish_inner(
@@ -570,6 +618,7 @@ async fn publish_inner(
     wake: bool,
     source: &'static str,
     source_ref: Option<Value>,
+    task: bool,
 ) -> Result<Value, ApiError> {
     const WAKE: &[&str] = &[
         "content",
@@ -696,7 +745,12 @@ async fn publish_inner(
     );
     let store = &gw.services().store;
     if let Some(record) = store.council_replay(sid.into(), key.clone()).await? {
-        return replay(record, &fingerprint);
+        let entry = replay(record, &fingerprint)?;
+        return if task {
+            Err(dispatch_refused())
+        } else {
+            Ok(entry)
+        };
     }
     let members = members(gw, &gid).await?;
     if !wake
@@ -855,7 +909,9 @@ async fn publish_inner(
     if inserted {
         gw.team().published(&entry);
         host.inserted(&entry).await?;
-        dispatched(gw, &entry, opts.get("files")).await?;
+        dispatched(gw, &entry, opts.get("files"), task).await?;
+    } else if task {
+        return Err(dispatch_refused());
     }
     if inserted && required {
         return Ok(store

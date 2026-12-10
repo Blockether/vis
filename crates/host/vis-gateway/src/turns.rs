@@ -527,6 +527,12 @@ impl NativeTurns {
                 }
             }
             if group.is_some() {
+                if child.is_none()
+                    && let Some(gw) = this.gateway()
+                    && let Err(error) = agents::recover_queued(&gw, &sid).await
+                {
+                    glog!(session = sid; "Cannot recover queued subagents: {error:?}");
+                }
                 this.0.contexts.borrow_mut().insert(
                     sid.clone(),
                     CouncilRun {
@@ -543,6 +549,12 @@ impl NativeTurns {
                         iteration: None,
                     },
                 );
+                if child.is_none()
+                    && let Some(gw) = this.gateway()
+                    && let Err(error) = agents::advance_waiting(&gw, &sid).await
+                {
+                    glog!(session = sid; "Cannot advance waiting subagents: {error:?}");
+                }
                 if prompt.is_none() {
                     let pos = base.messages.iter().take_while(|m| m.role == Role::System).count();
                     base.messages.insert(pos, text_message(Role::System, agents::role_guide(child.is_some())));
@@ -1217,6 +1229,13 @@ impl Turns for NativeTurns {
 
     fn council_turn(&self, facts: SessionFacts, entry: Value) -> ApiFuture<'_, bool> {
         Box::pin(self.admit_council(facts, entry))
+    }
+
+    fn has_pending_turn<'a>(&'a self, sid: &'a str) -> ApiFuture<'a, bool> {
+        Box::pin(async move {
+            let pending = self.0.store.pending_turns().await?;
+            Ok(pending.turns.iter().any(|turn| turn.session_id == sid))
+        })
     }
 
     fn host_commands(&self) -> bool {

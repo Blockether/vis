@@ -1,0 +1,344 @@
+use super::*;
+use crate::{
+    Config, Ports,
+    ports::Readiness,
+    services::{Routing, Services},
+    store::{Group, Session, SettingOwner, Settings, Store, StoreFuture},
+    testing::{CountedIds, InlineSpawner, ManualClock, ready},
+    turns::Turns,
+};
+
+const LEADER: &str = "00000000-0000-4000-8000-000000000001";
+
+fn facts(id: String) -> SessionFacts {
+    SessionFacts {
+        session: Session {
+            id,
+            kind: "main".into(),
+            channel: "tui".into(),
+            runtime_id: "fixture".into(),
+            runtime_artifact_digest: None,
+            external_id: None,
+            title: None,
+            goal: None,
+            model: None,
+            version: 1,
+            created_at: 0,
+            owner_id: None,
+            project_id: None,
+            project_position: 0,
+            group_id: Some("group".into()),
+            favorite_rank: None,
+            archived_at: None,
+            origin: None,
+            imported_from: None,
+            provider: None,
+            project_name: None,
+            model_pref: None,
+            forked_from: None,
+        },
+        root: None,
+        last_activity_ms: 0,
+        answer_count: 0,
+        turn_count: 0,
+        is_claimed: false,
+        was_failed: false,
+        was_interrupted: false,
+        is_routing_locked: false,
+    }
+}
+
+#[derive(Default)]
+struct Scheduler {
+    rows: RefCell<Vec<Value>>,
+    sequence: Cell<i64>,
+    admitted: RefCell<Vec<String>>,
+    pending: RefCell<BTreeSet<String>>,
+    entries: RefCell<BTreeMap<String, council::Replay>>,
+}
+
+impl Turns for Scheduler {
+    fn parent_context(&self, sid: &str) -> Option<ParentContext> {
+        (sid == LEADER).then(|| ParentContext {
+            turn_id: "parent-turn".into(),
+            activation_id: "active".into(),
+            route: None,
+            checkpoint: Some(ParentCheckpoint::defer(|| Some(json!([])))),
+        })
+    }
+
+    fn council_members(&self) -> Vec<council::Member> {
+        vec![council::Member {
+            session_id: LEADER.into(),
+            activation_id: "active".into(),
+            state: "running",
+        }]
+    }
+
+    fn council_turn(&self, session: SessionFacts, entry: Value) -> ApiFuture<'_, bool> {
+        Box::pin(async move {
+            if entry["content"] == "refuse" {
+                return Ok(false);
+            }
+            if entry["content"] == "error" {
+                return Err(conflict("inactive-session", "fixture admission error"));
+            }
+            self.admitted.borrow_mut().push(session.session.id);
+            Ok(true)
+        })
+    }
+    fn has_pending_turn<'a>(&'a self, sid: &'a str) -> ApiFuture<'a, bool> {
+        Box::pin(async move { Ok(self.pending.borrow().contains(sid)) })
+    }
+}
+
+impl Routing for Scheduler {
+    fn default_model(&self) -> ApiFuture<'_, ModelPin> {
+        Box::pin(async {
+            Ok(ModelPin {
+                provider: "fixture".into(),
+                model: "fixture".into(),
+            })
+        })
+    }
+}
+
+impl Store for Scheduler {
+    fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
+        Box::pin(async move {
+            let turn_count = i64::from(self.admitted.borrow().contains(&id));
+            Ok(Some(SessionFacts {
+                turn_count,
+                ..facts(id)
+            }))
+        })
+    }
+
+    fn settings_read(&self, _: SettingOwner) -> StoreFuture<'_, Settings> {
+        Box::pin(async { Ok(Settings::new()) })
+    }
+
+    fn group_get(&self, _: String) -> StoreFuture<'_, Option<Group>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn agent_list(&self, _: String) -> StoreFuture<'_, Vec<Value>> {
+        Box::pin(async { Ok(self.rows.borrow().clone()) })
+    }
+
+    fn agent_get(&self, id: String) -> StoreFuture<'_, Option<Value>> {
+        Box::pin(async move {
+            Ok(self
+                .rows
+                .borrow()
+                .iter()
+                .find(|row| row["session_id"] == id)
+                .cloned())
+        })
+    }
+
+    fn agent_create(&self, spec: NewAgent) -> StoreFuture<'_, Value> {
+        Box::pin(async move {
+            let mut rows = self.rows.borrow_mut();
+            let row = json!({"session_id":spec.id,"id":format!("a{}", rows.len()+1),
+                "leader_id":spec.parent,"parent_id":spec.parent,"team_id":spec.turn,"task":spec.task,
+                "status":spec.status,"iterations_used":0,"iteration_budget":spec.budget,
+                "spawn_fingerprint":spec.fingerprint});
+            rows.push(row.clone());
+            Ok(row)
+        })
+    }
+
+    fn agent_patch(&self, id: String, patch: Value) -> StoreFuture<'_, Option<Value>> {
+        Box::pin(async move {
+            let mut rows = self.rows.borrow_mut();
+            Ok(rows
+                .iter_mut()
+                .find(|row| row["session_id"] == id)
+                .map(|row| {
+                    let mut patch = patch.as_object().unwrap().clone();
+                    if patch
+                        .remove("expected_status")
+                        .is_none_or(|status| status == row["status"])
+                    {
+                        row.as_object_mut().unwrap().extend(patch);
+                    }
+                    row.clone()
+                }))
+        })
+    }
+
+    fn agent_task_number(&self, _: String) -> StoreFuture<'_, i64> {
+        let n = self.sequence.get() + 1;
+        self.sequence.set(n);
+        Box::pin(async move { Ok(n) })
+    }
+
+    fn team_clocks(&self, _: String) -> StoreFuture<'_, Vec<Value>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+
+    fn agent_answer(&self, _: String, _: i64) -> StoreFuture<'_, Option<Value>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn council_replay(&self, _: String, key: String) -> StoreFuture<'_, Option<council::Replay>> {
+        Box::pin(async move { Ok(self.entries.borrow().get(&key).cloned()) })
+    }
+
+    fn council_insert(
+        &self,
+        p: council::Publication,
+        _: Vec<council::Member>,
+    ) -> StoreFuture<'_, council::Replay> {
+        Box::pin(async move {
+            let mut entries = self.entries.borrow_mut();
+            let record = council::Replay {
+                fingerprint: p.fingerprint,
+                inserted: true,
+                entry: json!({
+                    "entry_id": entries.len()+1,"author_session_id":p.author_session_id,"content":p.content,
+                    "ping":p.recipients.into_iter().map(|r| r.session_id).collect::<Vec<_>>(),
+                }),
+            };
+            entries.insert(p.idempotency_key, record.clone());
+            Ok(record)
+        })
+    }
+
+    fn council_skip_wake(&self, _: i64, _: String, _: bool) -> StoreFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+fn gateway(scheduler: Rc<Scheduler>) -> Gateway {
+    Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: Rc::new(ManualClock::default()),
+            random: Rc::new(CountedIds::default()),
+            spawner: Rc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: scheduler.clone(),
+            turns: scheduler.clone(),
+            routing: scheduler,
+            ..Services::default()
+        },
+    )
+}
+
+#[test]
+fn run_rejects_controls_before_creating_any_child() {
+    let scheduler = Rc::<Scheduler>::default();
+    let gw = gateway(scheduler.clone());
+    let parent = facts(LEADER.into());
+    let error = ready(run(
+        &gw,
+        &parent,
+        json!({"tasks":["first","\u{1b}[31mboom\u{1b}[0m"]}),
+    ))
+    .unwrap_err();
+    assert!(error.message().contains("contains controls"), "{error:?}");
+    assert!(scheduler.rows.borrow().is_empty());
+    assert!(scheduler.admitted.borrow().is_empty());
+    ready(run(&gw, &parent, json!({"tasks":["boom"]}))).unwrap();
+    assert_eq!(scheduler.admitted.borrow().len(), 1);
+}
+
+#[test]
+fn refused_promotion_fails_and_leaves_the_slot_for_the_next_sibling() {
+    for (task, message) in [
+        ("refuse", "Council could not start"),
+        ("error", "fixture admission error"),
+    ] {
+        assert_promotion_failure(task, message);
+    }
+}
+
+fn assert_promotion_failure(task: &str, message: &str) {
+    let scheduler = Rc::<Scheduler>::default();
+    let gw = gateway(scheduler.clone());
+    let parent = facts(LEADER.into());
+    let batch = ready(run(
+        &gw,
+        &parent,
+        json!({"tasks":["1","2","3","4","5","6","7","8",task,"next"]}),
+    ))
+    .unwrap();
+    let rows = scheduler.rows.borrow();
+    assert_eq!(rows[8]["status"], "waiting");
+    assert_eq!(rows[9]["status"], "waiting");
+    let first = rows[0]["session_id"].as_str().unwrap().to_owned();
+    drop(rows);
+    ready(scheduler.agent_patch(first, json!({"status":"completed"}))).unwrap();
+    ready(advance_waiting(&gw, LEADER)).unwrap();
+    let rows = scheduler.rows.borrow();
+    assert_eq!(rows[8]["status"], "failed");
+    assert_eq!(rows[9]["status"], "queued");
+    assert_eq!(
+        scheduler.admitted.borrow().last().unwrap(),
+        rows[9]["session_id"].as_str().unwrap()
+    );
+    let task = batch[8]["task_id"].as_str().unwrap();
+    let result = ready(guest_task(&gw, LEADER, "active", task, GuestTask::Await)).unwrap();
+    assert_eq!(result["state"], "done");
+    assert_eq!(result["value"]["error"]["code"], "not_started");
+    assert!(
+        result["value"]["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(message)
+    );
+}
+
+#[test]
+fn a_new_leader_activation_recovers_orphans_without_touching_admitted_turns() {
+    let scheduler = Rc::<Scheduler>::default();
+    let gw = gateway(scheduler.clone());
+    let parent = facts(LEADER.into());
+    let batch = ready(run(
+        &gw,
+        &parent,
+        json!({"tasks":["before publish","after publish","pending", "admitted"]}),
+    ))
+    .unwrap();
+    let child = |index: usize| batch[index]["session_id"].as_str().unwrap().to_owned();
+    // Leave one orphan at each boundary, and two real turns to preserve.
+    scheduler
+        .entries
+        .borrow_mut()
+        .remove(&format!("agent-task:{}:null", child(0)));
+    scheduler.admitted.borrow_mut().retain(|id| id == &child(3));
+    scheduler.pending.borrow_mut().insert(child(2));
+    ready(recover_queued(&gw, LEADER)).unwrap();
+    let rows = scheduler.rows.borrow();
+    assert_eq!(rows[0]["status"], "failed");
+    assert_eq!(rows[1]["status"], "failed");
+    assert_eq!(rows[2]["status"], "queued");
+    assert_eq!(rows[3]["status"], "queued");
+}
+
+#[test]
+fn run_returns_a_failed_attempt_when_the_first_dispatch_is_refused() {
+    let scheduler = Rc::<Scheduler>::default();
+    let gw = gateway(scheduler.clone());
+    let batch = ready(run(
+        &gw,
+        &facts(LEADER.into()),
+        json!({"tasks":["refuse","next"]}),
+    ))
+    .unwrap();
+    let result = ready(guest_task(
+        &gw,
+        LEADER,
+        "active",
+        batch[0]["task_id"].as_str().unwrap(),
+        GuestTask::Await,
+    ))
+    .unwrap();
+    assert_eq!(result["value"]["status"], "failed");
+    assert_eq!(result["state"], "done");
+    assert_eq!(scheduler.admitted.borrow().len(), 1);
+}

@@ -274,6 +274,9 @@ impl AgentStore for SqliteStore {
         }
         self.write(|db| {
             let Some(before)=agent_info(db,sid)? else {return Ok(None)};
+            if patch.expected_status.as_ref().is_some_and(|status| status != &before.status) {
+                return Ok(Some(before));
+            }
             if let Some(attempt)= &patch.budget_attempt && (before.iterations_used<before.iteration_budget
                 || attempt.status!=before.status || attempt.resumed_at!=before.resumed_at || attempt.resumed_turns!=before.resumed_turns
                 || attempt.started_at!=before.started_at || attempt.iterations_used!=before.iterations_used) {
@@ -613,6 +616,31 @@ mod tests {
             lead_turn
         );
         assert_eq!(db.latest_child_turn(&child).unwrap().total, 0);
+    }
+
+    #[test]
+    fn dispatch_failure_does_not_replace_a_cancelled_status() {
+        let (db, _, child, _) = sessions();
+        let cancelled = db
+            .agent_update(
+                &child,
+                &AgentPatch {
+                    status: Some("cancelled".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let attempted = db
+            .agent_update(
+                &child,
+                &AgentPatch {
+                    expected_status: Some("queued".into()),
+                    status: Some("failed".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(attempted, cancelled);
     }
 
     #[test]
