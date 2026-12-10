@@ -213,6 +213,7 @@ pub struct TerminalBackend<W: Write> {
     cols: u16,
     frame: FrameLog,
     hold: Hold,
+    pub(super) discarded: bool,
 }
 
 /// The bytes of a frame that is not sent yet. `None` sends output at once.
@@ -237,6 +238,7 @@ impl<W: Write> TerminalBackend<W> {
             cols: 0,
             frame: FrameLog::default(),
             hold: Hold::default(),
+            discarded: false,
         }
     }
 

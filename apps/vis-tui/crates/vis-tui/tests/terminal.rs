@@ -41,6 +41,77 @@ fn contains(output: &[u8], sequence: &[u8]) -> bool {
         .any(|window| window == sequence)
 }
 
+#[test]
+fn resize_during_render_does_not_send_a_stale_frame() {
+    use vis_tui::terminal::{Surface, paint};
+
+    const TEST: &str = "resize_during_render_does_not_send_a_stale_frame";
+    fn size(cols: u16) -> PtySize {
+        PtySize {
+            rows: 15,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        }
+    }
+
+    if let Some(path) = std::env::var_os("VIS_TEST_RESIZE_DURING_RENDER") {
+        let sync = std::path::PathBuf::from(path);
+        let (_surface, mut tty) = Surface::enter().unwrap();
+        paint(&mut tty, false, |frame| {
+            let (width, word) = if frame.area().width == 80 {
+                std::fs::write(sync.join("painting"), []).unwrap();
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while !sync.join("resized").exists() {
+                    assert!(Instant::now() < deadline, "resize did not arrive");
+                    thread::sleep(Duration::from_millis(1));
+                }
+                (80, "stale-frame")
+            } else {
+                (50, "correct-frame")
+            };
+            assert_eq!(frame.area().width, width);
+            let row = frame.area().bottom() - 1;
+            frame
+                .buffer_mut()
+                .set_string(0, row, word, ratatui::style::Style::default());
+        })
+        .unwrap();
+        return;
+    }
+    let sync = tempfile::tempdir().unwrap();
+    let pair = native_pty_system().openpty(size(80)).unwrap();
+    let mut command = CommandBuilder::new(std::env::current_exe().unwrap());
+    command.args(["--exact", TEST, "--nocapture"]);
+    command.env("VIS_TEST_RESIZE_DURING_RENDER", sync.path());
+    let mut child = ChildGuard(pair.slave.spawn_command(command).unwrap());
+    drop(pair.slave);
+    let mut reader = pair.master.try_clone_reader().unwrap();
+    let read = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = reader.read_to_end(&mut bytes);
+        bytes
+    });
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !sync.path().join("painting").exists() {
+        assert!(Instant::now() < deadline, "the child did not reach paint");
+        thread::sleep(Duration::from_millis(1));
+    }
+    pair.master.resize(size(50)).unwrap();
+    std::fs::write(sync.path().join("resized"), []).unwrap();
+    assert!(child.wait_until(deadline).unwrap().unwrap().success());
+    drop(pair.master);
+    let bytes = read.join().unwrap();
+    assert!(
+        !contains(&bytes, b"stale-frame"),
+        "sent a frame drawn at the old width"
+    );
+    assert!(
+        contains(&bytes, b"correct-frame"),
+        "no replacement frame arrived"
+    );
+}
+
 fn boot_and_exit(signal: Option<&str>, exit_code: u32, win32: bool, full_frame: bool) {
     const GRAPHICS_QUERY: &[u8] = b"\x1b[16t\x1b[14t\x1b[18t";
     let pair = native_pty_system()

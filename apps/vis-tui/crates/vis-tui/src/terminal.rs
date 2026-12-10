@@ -189,12 +189,29 @@ impl Surface {
     }
 }
 
+/// Send a frame only if its geometry still matches the terminal.
+/// `false` means neither attempt reached the terminal; retry on the next loop.
 pub fn paint(
     terminal: &mut Tui,
     full: bool,
+    mut paint: impl FnMut(&mut ratatui::Frame<'_>),
+) -> io::Result<bool> {
+    for _ in 0..2 {
+        let full = full || terminal.backend().discarded;
+        if paint_frame(terminal, full, &mut paint)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn paint_frame(
+    terminal: &mut Tui,
+    full: bool,
     paint: impl FnOnce(&mut ratatui::Frame<'_>),
-) -> io::Result<()> {
+) -> io::Result<bool> {
     use crossterm::queue;
+    use ratatui::backend::Backend;
     let before = terminal.backend_mut().begin_frame();
     hold(terminal);
     let painted = (|| {
@@ -207,26 +224,28 @@ pub fn paint(
             terminal.swap_buffers();
         }
         let other_widths = terminal.backend_mut().uses_other_widths();
-        terminal
-            .draw(|frame| {
-                paint(frame);
-                if other_widths {
-                    width::mark_widths(frame.buffer_mut());
-                }
-            })
-            .map(|_| ())
+        let frame = terminal.draw(|frame| {
+            paint(frame);
+            if other_widths {
+                width::mark_widths(frame.buffer_mut());
+            }
+        })?;
+        let drawn = frame.area.as_size();
+        Ok::<_, io::Error>(drawn == terminal.backend().size()?)
     })();
+    let Ok(true) = painted else {
+        // Ratatui advanced its diff buffer, but not a byte reached the PTY.
+        terminal.backend_mut().discarded = true;
+        release(terminal, false)?;
+        return painted;
+    };
     let end = queue!(terminal.backend_mut(), EndSynchronizedUpdate);
     let after = terminal.backend_mut().frame();
-    // A frame that writes no cell, erases nothing and keeps the cursor would only
-    // hide and show the cursor. Do not send it.
-    let changed = full
-        || painted.is_err()
-        || after.cells > 0
-        || after.erased
-        || after.cursor != before.cursor;
-    let sent = release(terminal, changed);
-    painted.and(end).and(sent)
+    // Do not hide and show the cursor for a frame that does not change it or any cell.
+    let changed = full || after.cells > 0 || after.erased || after.cursor != before.cursor;
+    terminal.backend_mut().discarded = false;
+    release(terminal, changed)?;
+    end.map(|_| true)
 }
 
 pub fn set_theme(

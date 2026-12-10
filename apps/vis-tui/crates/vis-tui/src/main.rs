@@ -231,6 +231,10 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             };
             let message = tokio::select! {
                 _ = native.ready(), if native.preparing() => { repaint = true; None }
+                _ = wait_until(deferred.map(|at| at + INPUT_BURST)) => {
+                    repaint = true;
+                    None
+                }
                 _ = wait_until(paint_delay.map(|ms| painted_at + Duration::from_millis(ms))) => {
                     repaint = true;
                     None
@@ -611,7 +615,10 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             }
             if repaint {
                 log.detail("Update visible state");
-                paint(&mut tty, &app, &mut host, &mut runtime, full_frame, now)?;
+                if !paint(&mut tty, &app, &mut host, &mut runtime, full_frame, now)? {
+                    deferred = Some(Instant::now());
+                    continue;
+                }
                 painted_at = Instant::now();
                 painted_modal = runtime.dialogs.top().map(|modal| modal.id.clone());
                 if let Some(session) = app.active_session()
@@ -692,15 +699,15 @@ fn paint(
     runtime: &mut Runtime,
     full_frame: bool,
     now_ms: u64,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     let mut meta = None;
-    terminal::paint(tty, full_frame, |frame| {
+    let sent = terminal::paint(tty, full_frame, |frame| {
         meta = Some(view::draw(frame, app, host, runtime, now_ms));
     })?;
-    if let Some(meta) = meta {
+    if sent && let Some(meta) = meta {
         shell::update(host, ShellMsg::Painted(meta));
     }
-    Ok(())
+    Ok(sent)
 }
 
 #[cfg(unix)]
