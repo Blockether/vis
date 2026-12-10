@@ -2573,6 +2573,7 @@ export const AttachmentRail = memo(function AttachmentRail({
   // Keep each page small. Fetch playable artifacts only near the viewport,
   // so hidden media cannot delay a session switch on a slow connection.
   const [pages, setPages] = useState(1);
+  if (!given.length) return null;
   // A FILE THAT THE SESSION DATABASE DOES NOT KEEP is never downloaded (#450). It
   // leaves the rail before anything below can ask for its bytes: a tile, a document
   // reader, the captions of a recording and the share control of a recorded file all
@@ -3366,6 +3367,8 @@ const TraceSegment = memo(function TraceSegment({
   appViews,
   settled,
 }: TraceSegmentProps) {
+  'use no memo'; // The comparator and useMemo cache the derived data.
+
   const [open, setOpen] = useState(false);
   // The running turn is never skipped, so without this each resize lays out and paints
   // every step of a long turn. Only the newest step still moves.
@@ -4603,6 +4606,8 @@ function useMeasuredPaintSkip(live: boolean) {
 }
 
 function TurnStamp({ position, createdAt }: { position?: number; createdAt?: number }) {
+  'use no memo'; // The owner caches the stamp; it has no state.
+
   const date = createdAt == null ? null : new Date(createdAt);
   const hasDate = date != null && Number.isFinite(date.getTime());
   const hasPosition = position != null && Number.isInteger(position) && position > 0;
@@ -4663,6 +4668,8 @@ function TurnTrace(props: TurnTraceProps) {
 }
 
 function WindowedTurnTrace({ turn, ...props }: TurnTraceProps) {
+  'use no memo'; // Keep history state, not a render cache for every trace.
+
   // A trace that an earlier visit read paints the whole turn at once, so the turn never grows in view.
   const [history, setHistory] = useState(() =>
     cachedHistory(turn, props.client, props.sid));
@@ -4670,17 +4677,16 @@ function WindowedTurnTrace({ turn, ...props }: TurnTraceProps) {
   const markRef = useRef<HTMLDivElement>(null);
   const reading = useRef(false);
   // A read ends with its turn: a session switch must not keep downloading hidden steps.
-  const alive = useRef<AbortSignal | null>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    alive.current = controller.signal;
-    return () => controller.abort();
+  const historyRead = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    historyRead.current?.abort();
+    historyRead.current = null;
   }, []);
   const iterations = useMemo(() => mergeTraceHistory(turn, history), [history, turn]);
   const canRead = !history && !!turn.iterations_offset && !!props.client && !!props.sid;
   const readHistory = async () => {
-    const signal = alive.current;
-    if (reading.current || !signal || !props.client || !props.sid) return;
+    if (reading.current || !props.client || !props.sid) return;
+    const signal = (historyRead.current ??= new AbortController()).signal;
     reading.current = true;
     setHistoryError('');
     try {
@@ -4992,25 +4998,29 @@ function useStoredBytes(
   turnId: string | undefined,
 ): StoredBytes {
   const source = useMemo(() => (client && sid && turnId ? { client, sid, turnId } : null), [client, sid, turnId]);
-  const reads = useRef(new Map<string, AttachmentRead>());
+  const reads = useRef<Map<string, AttachmentRead> | null>(null);
   const [snapshot, setSnapshot] = useState<{
     source: typeof source;
     rows: Map<string, StoredAttachment | StoredBytesState>;
   }>();
   useLayoutEffect(() => {
-    const active = reads.current;
     setSnapshot(undefined);
     return () => {
-      for (const entry of active.values()) releaseAttachmentRead(entry);
-      active.clear();
+      const active = reads.current;
+      active?.forEach(releaseAttachmentRead);
+      active?.clear();
+      reads.current = null;
     };
   }, [source]);
   useLayoutEffect(() => {
     const ids = new Set(attachments.filter(isStoredAttachment).map((att) => att.id));
-    for (const [id, entry] of reads.current) {
-      if (ids.has(id)) continue;
-      reads.current.delete(id);
-      releaseAttachmentRead(entry);
+    const active = reads.current;
+    if (active) {
+      for (const [id, entry] of active) {
+        if (ids.has(id)) continue;
+        active.delete(id);
+        releaseAttachmentRead(entry);
+      }
     }
     setSnapshot((current) => {
       if (!current || [...current.rows.keys()].every((id) => ids.has(id))) return current;
@@ -5021,7 +5031,8 @@ function useStoredBytes(
   const read = useCallback(
     (id: string, size = 0): Promise<StoredAttachment> => {
       if (!source) return Promise.reject(new Error('The attachment has no bytes to read.'));
-      const reading = reads.current.get(id);
+      const active = reads.current ??= new Map();
+      const reading = active.get(id);
       if (reading) return reading.result;
       const show = (value: StoredAttachment | StoredBytesState) => {
         setSnapshot((current) => ({
@@ -5041,14 +5052,14 @@ function useStoredBytes(
           return asset;
         })
         .catch((error: unknown) => {
-          if (reads.current.get(id) === entry) {
-            reads.current.delete(id);
+          if (active.get(id) === entry) {
+            active.delete(id);
             show('failed');
           }
           throw error;
         });
       const entry: AttachmentRead = { controller, result };
-      reads.current.set(id, entry);
+      active.set(id, entry);
       show('loading');
       return result;
     },
@@ -5327,6 +5338,8 @@ function UserMessageParts({
   sid?: string;
   turnId?: string;
 }) {
+  'use no memo'; // Plain requests need no cache of the intermediate render data.
+
   const openPath = useOpenPath();
   // Match authored image markers to the stored pictures in order.
   const markers = pictures.length ? parts.filter((part) => part.type === 'image') : null;
@@ -5775,6 +5788,8 @@ export const UserMessage = memo(function UserMessage({
   sid?: string;
   turnId?: string;
 }) {
+  'use no memo'; // UserMessage is already memoized by its props.
+
   const isCouncil = requestKind === 'council';
   const councilContent = isCouncil ? councilRequestContent(council) : undefined;
   const [councilOpen, setCouncilOpen] = useState(false);
@@ -5831,7 +5846,9 @@ export const UserMessage = memo(function UserMessage({
           <UserMessageParts parts={parts} pictures={pictures} stored={stored} sid={sid} turnId={turnId} />
         </div>
       ) : null}
-      <UserAttachments attachments={userAttachments} stored={stored} sid={sid} turnId={turnId} />
+      {userAttachments.length > 0 && (
+        <UserAttachments attachments={userAttachments} stored={stored} sid={sid} turnId={turnId} />
+      )}
     </article>
   );
 });
