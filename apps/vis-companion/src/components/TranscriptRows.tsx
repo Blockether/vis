@@ -1,6 +1,5 @@
 import type { ComponentProps } from 'react';
-import { AssistantMessage, UserMessage } from './ChatContent';
-import type { TranscriptTurn } from '../lib/types';
+import { AssistantMessage, MeasuredHistoryRow, UserMessage } from './ChatContent';
 
 /**
  * The scroller of a transcript. The session screen and the HTML export share it, so an exported
@@ -34,20 +33,27 @@ export const OUTLINE_MIN_TURNS = 2;
 export const OUTLINE_RAIL_CLASS =
   'pointer-events-none absolute inset-0 z-10 mx-auto flex max-w-3xl items-center justify-end pr-[env(safe-area-inset-right)] mouse:max-w-6xl';
 
-/**
- * One persisted turn of a transcript: the request, then the answer. The HTML export draws the same row.
- */
-export function StoredTurnRow({
-  turn,
-  ...answer
-}: Omit<ComponentProps<typeof AssistantMessage>, 'turn'> & {
-  turn: TranscriptTurn;
-}) {
+type StoredTurnProps = ComponentProps<typeof AssistantMessage>;
+
+/** A persisted request and answer. The HTML export draws the same row. */
+export function StoredTurnRow({ measuredHistory, ...row }: StoredTurnProps) {
+  const { turn } = row;
+  // The spike covers finished prose, not stateful traces, media or live content.
+  const step = measuredHistory && turn.iterations?.length === 1 ? turn.iterations[0] : null;
+  if (step?.assistant_prose && turn.status === 'completed' && !row.whole && !row.isForking && !row.team &&
+      !turn.attachments?.length && !turn.content?.length && !turn.iterations_offset &&
+      !step.forms?.length && !step.attachments?.length && !step.user_input?.length) {
+    return <MeasuredHistoryRow turn={turn}>{storedTurnBody({ ...row, measuredHistory: true })}</MeasuredHistoryRow>;
+  }
+  return <div data-turn-id={turn.turn_id}>{storedTurnBody(row)}</div>;
+}
+
+function storedTurnBody({ turn, ...answer }: StoredTurnProps) {
   const request = turn.display_request || turn.request || '';
   // A turn skips its own paint, in `AssistantMessage` (`useMeasuredPaintSkip`), never from
   // this wrapper: the size a skip stands in for has to be the one that turn MEASURED.
   return (
-    <div data-turn-id={turn.turn_id}>
+    <>
       {(turn.request_kind === 'council' || request || (turn.attachments?.length ?? 0) > 0) && (
         <UserMessage
           position={turn.position}
@@ -63,6 +69,6 @@ export function StoredTurnRow({
         </UserMessage>
       )}
       <AssistantMessage turn={turn} {...answer} />
-    </div>
+    </>
   );
 }

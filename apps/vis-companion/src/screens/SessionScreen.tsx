@@ -5637,6 +5637,8 @@ export function SessionScreen({
         <StoredTurnRow
           key={turn.turn_id}
           turn={turn}
+          // Benchmark only. Unmounted text cannot participate in native find-in-page.
+          measuredHistory={import.meta.env.VITE_MEASURED_HISTORY === '1'}
           agentName={sessionAgentName}
           onFork={turn.turn_id ? () => void forkThrough(turn.turn_id) : undefined}
           isForking={forkingTurnId === turn.turn_id}

@@ -2,6 +2,7 @@
 import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AssistantMessage } from './ChatContent';
+import { StoredTurnRow } from './TranscriptRows';
 import type { TranscriptTurn } from '../lib/types';
 
 // Regression, reported as "scrolling a big session is slow, and it flickers":
@@ -523,5 +524,49 @@ describe('the turn beside the one being read is never skipped', () => {
     } finally {
       compare.mockRestore();
     }
+  });
+});
+
+describe('measured history placeholders', () => {
+  const proseTurn = { ...turn, request: 'Reader request', iterations: [{ assistant_prose: 'Reader answer' }] };
+
+  it('keeps the measured shell while far and restores the same row near the reader', () => {
+    const view = render(<StoredTurnRow turn={proseTurn} measuredHistory />);
+    const row = view.container.querySelector<HTMLElement>('[data-turn-id]')!;
+    layout(row, 390, 432.25);
+    expect(view.getByText('Reader request')).toBeTruthy();
+    flushFrames();
+    nearby(row, false);
+    waitOut();
+
+    expect(view.queryByText('Reader request')).toBeNull();
+    expect(row.style.height).toBe('432.25px');
+
+    nearby(row, true);
+
+    expect(view.getByText('Reader request')).toBeTruthy();
+    expect(view.container.querySelector('[data-turn-id]')).toBe(row);
+    expect(row.style.height).toBe('');
+  });
+
+  it('restores a parked row before measuring at a new width', () => {
+    const view = render(<StoredTurnRow turn={proseTurn} measuredHistory />);
+    const row = view.container.querySelector<HTMLElement>('[data-turn-id]')!;
+    layout(row, 390, 432.25);
+    flushFrames();
+    nearby(row, false);
+    waitOut();
+    expect(row.style.height).toBe('432.25px');
+
+    layout(row, 620, 432.25);
+    act(() => resized(row));
+    flushFrames();
+    waitOut();
+    expect(view.queryByText('Reader request')).toBeTruthy();
+
+    layout(row, 620, 201);
+    flushFrames();
+    waitOut();
+    expect(row.style.height).toBe('201px');
   });
 });

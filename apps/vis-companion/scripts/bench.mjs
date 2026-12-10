@@ -355,14 +355,15 @@ async function measure(browser, gateway, origin, files) {
       if (gateway.firstPageReads === reads) console.error('Transcript jump did not request page zero');
     }
     assert(gateway.firstPageReads > reads, 'Outline could not load the first page');
-    await oldest.waitFor();
+    await oldest.getByText(gateway.turns[0].request, { exact: true }).waitFor();
     if (process.env.BENCH_DEBUG) console.error('Mounted oldest turn');
     await returnToTail(transcript);
     const history_rows = await transcript.locator('[data-turn-id]').count();
-    assert.equal(history_rows, TURNS, 'The full history must be rendered before replay');
+    assert.equal(history_rows, TURNS, 'The transcript must contain all history rows before replay');
     // Let history layout and paint settle outside the timed interval.
     await sleep(1_000);
     const history_heap = await heap(cdp, page);
+    const history_mounted_rows = history_rows - await transcript.locator('[data-history-placeholder]').count();
 
     if (process.env.BENCH_DEBUG) console.error('Replaying live turn');
     const traceEvents = [];
@@ -411,7 +412,7 @@ async function measure(browser, gateway, origin, files) {
     assert.deepEqual([...gateway.unknown], [], 'Unmocked gateway routes');
     return {
       ...timing, initial_js: scriptSizes(files, paths), idle_heap, history_heap,
-      stream: { ...perf, history_rows, deltas: rendered.length,
+      stream: { ...perf, history_rows, history_mounted_rows, deltas: rendered.length,
         script_ms: (after.ScriptDuration - before.ScriptDuration) * 1_000,
         task_ms: (after.TaskDuration - before.TaskDuration) * 1_000,
         layout_ms: (after.LayoutDuration - before.LayoutDuration) * 1_000,

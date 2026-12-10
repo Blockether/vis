@@ -4467,8 +4467,13 @@ function observeNear(box: Element, onNear: (near: boolean) => void): () => void 
  * loads or size mismatches disarm it before remeasurement. `flow-root` keeps geometry
  * identical across the switch, and nearby turns remain warm before reveal.
  */
-function useMeasuredPaintSkip(live: boolean) {
-  const ref = useRef<HTMLElement | null>(null);
+function useMeasuredPaintSkip<Box extends HTMLElement = HTMLElement>(
+  live: boolean,
+  /** Opt-in spike: replace the body instead of skipping its paint. */
+  park?: (height: number | null) => void,
+  revision?: TranscriptTurn,
+) {
+  const ref = useRef<Box | null>(null);
 
   useLayoutEffect(() => {
     const box = ref.current;
@@ -4487,6 +4492,7 @@ function useMeasuredPaintSkip(live: boolean) {
 
     /** True while this turn is within a screenful of what the reader sees. */
     let near = false;
+    let reported = false;
 
     const same = (a: Size, b: Size) =>
       Math.abs(a.width - b.width) < 0.5 && Math.abs(a.height - b.height) < 0.5;
@@ -4508,6 +4514,7 @@ function useMeasuredPaintSkip(live: boolean) {
 
     const drop = () => {
       unwatch();
+      if (park && armed) park(null);
       armed = null;
       seen = null;
       moving = null;
@@ -4543,6 +4550,7 @@ function useMeasuredPaintSkip(live: boolean) {
     }
 
     const measure = () => {
+      if (park && !reported) return;
       const width = box.offsetWidth;
 
       // The reader's own neighbourhood is never skipped, and a turn that walked
@@ -4553,7 +4561,7 @@ function useMeasuredPaintSkip(live: boolean) {
         return drop;
       }
 
-      if (isPaintSkipped(box)) {
+      if ((park && armed) || isPaintSkipped(box)) {
         // Everything a skipped turn reports is the placeholder it was given —
         // except the WIDTH, which is still the layout's own answer.
         if (!armed || Math.abs(width - armed.width) < 0.5) {
@@ -4604,6 +4612,12 @@ function useMeasuredPaintSkip(live: boolean) {
         return;
       }
       return () => {
+        if (park) {
+          if (box.contains(document.activeElement) || document.getSelection()?.containsNode(box, true)) return;
+          armed = size;
+          park(height);
+          return;
+        }
         armed = size;
         // The one-size shorthand applies the tall turn's HEIGHT to both axes. An
         // off-screen 20 000 px turn then advertises a 20 000 px intrinsic WIDTH,
@@ -4615,8 +4629,9 @@ function useMeasuredPaintSkip(live: boolean) {
     };
 
     const unwatchNear = observeNear(box, (isNear) => {
-      if (isNear === near) return;
+      if (isNear === near && (!park || reported)) return;
       near = isNear;
+      reported = true;
       scheduleBoxes([box]);
     });
 
@@ -4628,9 +4643,25 @@ function useMeasuredPaintSkip(live: boolean) {
       unwatchNear();
       drop();
     };
-  }, [live]);
+  }, [live, park, revision]);
 
   return ref;
+}
+
+/** A measured shell for the opt-in history spike. */
+export function MeasuredHistoryRow({ turn, children }: { turn: TranscriptTurn; children: ReactNode }) {
+  const [height, setHeight] = useState<number | null>(null);
+  const measure = useMeasuredPaintSkip<HTMLDivElement>(false, setHeight, turn);
+  return (
+    <div
+      ref={measure}
+      data-turn-id={turn.turn_id}
+      data-history-placeholder={height === null ? undefined : ''}
+      style={{ height: height ?? undefined }}
+    >
+      {height === null && children}
+    </div>
+  );
 }
 
 function TurnStamp({ position, createdAt }: { position?: number; createdAt?: number }) {
@@ -4778,6 +4809,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   onFork,
   isForking = false,
   team,
+  measuredHistory = false,
 }: {
   turn: TranscriptTurn;
   agentName?: string;
@@ -4810,6 +4842,8 @@ export const AssistantMessage = memo(function AssistantMessage({
   /** Fork through this persisted turn, including its answer. Absent before persistence. */
   onFork?: () => void;
   isForking?: boolean;
+  /** The whole row measures its own height in the history spike. */
+  measuredHistory?: boolean;
   /** The subagents that this turn started, under its activity and above its answer. */
   team?: ReactNode;
 }) {
@@ -4854,7 +4888,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   // from its own measured height. The running turn is never skipped: it is the row
   // being read, and its height is still moving. The box is a `flow-root` so that
   // arming it cannot change the height it was armed with.
-  const paintSkip = useMeasuredPaintSkip(streaming);
+  const paintSkip = useMeasuredPaintSkip(streaming || measuredHistory);
 
   return (
     <article
