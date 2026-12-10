@@ -14,6 +14,20 @@ mod process;
 #[cfg(any(unix, windows))]
 mod pump;
 mod review;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "Wire caps and reservation counts bound offsets, queue bytes and clock increments"
+)]
+#[expect(
+    clippy::expect_used,
+    reason = "Schema checks and the generation lock establish field and slot invariants"
+)]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "Schema fields and checked buffer or UTF-8 boundaries govern wire indexing"
+)]
+pub mod session_v2;
 mod target;
 pub mod transfer;
 

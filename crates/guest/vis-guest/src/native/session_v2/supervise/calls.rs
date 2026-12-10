@@ -1,0 +1,363 @@
+use super::*;
+
+#[derive(Clone, Debug)]
+pub struct Call {
+    pub generation: u64,
+    pub eval: u64,
+    pub revision: u64,
+    pub id: u64,
+    pub tool: String,
+    pub args: Map<String, Value>,
+}
+
+/// Invoked in receive order off the reader. Enqueue work on your executor and return.
+/// Cancel must return promptly and must not wait on the peer or another call.
+pub trait CallHandler: Send + Sync + 'static {
+    fn invoke(&self, call: Call, reply: CallReply);
+    fn cancel(&self, _call: &Call) {}
+}
+
+pub(super) struct Lease {
+    core: Weak<Core>,
+    _permit: Arc<Permit>,
+    charge: usize,
+    call: Call,
+    cancelled: AtomicBool,
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        if let Some(core) = self.core.upgrade() {
+            core.working_calls.fetch_sub(1, Ordering::AcqRel);
+            core.work.fetch_sub(self.charge, Ordering::AcqRel);
+        }
+    }
+}
+
+pub struct CallReply {
+    lease: Option<Arc<Lease>>,
+}
+impl CallReply {
+    pub fn is_cancelled(&self) -> bool {
+        self.lease.as_ref().is_none_or(|lease| {
+            lease.cancelled.load(Ordering::Acquire) || lease.core.strong_count() == 0
+        })
+    }
+
+    pub fn set_waiting(&self, waiting: bool) -> bool {
+        let Some(lease) = self.lease.as_ref() else {
+            return false;
+        };
+        let Some(core) = lease.core.upgrade() else {
+            return false;
+        };
+        let mut state = core.state();
+        if !current(&state, lease) {
+            return false;
+        }
+        let alive = state
+            .eval
+            .as_mut()
+            .and_then(|eval| eval.clock.as_mut())
+            .is_some_and(|clock| clock.waiting(lease.call.id, waiting, Instant::now()));
+        core.changed.notify_all();
+        alive
+    }
+
+    pub fn finish(mut self, result: Reply) -> bool {
+        self.lease
+            .take()
+            .is_some_and(|lease| finish(&lease, result))
+    }
+}
+
+impl Drop for CallReply {
+    fn drop(&mut self) {
+        if let Some(lease) = self.lease.take() {
+            finish(
+                &lease,
+                Err(PeerError::new("tool", "Host service dropped the reply")),
+            );
+        }
+    }
+}
+
+fn current(state: &State, lease: &Arc<Lease>) -> bool {
+    state.closed.is_none()
+        && state
+            .calls
+            .get(&lease.call.id)
+            .is_some_and(|current| Arc::ptr_eq(current, lease))
+}
+
+fn finish(lease: &Arc<Lease>, result: Reply) -> bool {
+    let Some(core) = lease.core.upgrade() else {
+        return false;
+    };
+    let id = lease.call.id;
+    let limits = {
+        let state = core.state();
+        if !current(&state, lease) {
+            return false;
+        }
+        state.limits
+    };
+    let bytes = encoded_reply(id, result, limits).or_else(|_| {
+        encoded_reply(
+            id,
+            Err(PeerError::new(
+                "limit",
+                "Host service result exceeds wire bounds",
+            )),
+            limits,
+        )
+    });
+    let mut state = core.state();
+    if !current(&state, lease) || !end_wait(&mut state, id) {
+        return false;
+    }
+    state.calls.remove(&id);
+    let queued = bytes.and_then(|bytes| {
+        state.urgent(Message {
+            request: None,
+            bytes,
+        })
+    });
+    core.changed.notify_all();
+    drop(state);
+    if let Err(error) = queued {
+        core.fail(error.to_string());
+        false
+    } else {
+        true
+    }
+}
+
+fn encoded_reply(id: u64, result: Reply, limits: Limits) -> io::Result<Vec<u8>> {
+    let frame = match result {
+        Ok(value) if wire::fits(&value, limits.tool_result_bytes, limits.depth) => {
+            json!({"id":id,"value":value})
+        }
+        Ok(_) => return Err(wire::invalid("tool result limit")),
+        Err(error) => {
+            let error = serde_json::to_value(error)?;
+            if !wire::fits(&error, limits.metadata_bytes, limits.depth) {
+                return Err(wire::invalid("tool error limit"));
+            }
+            wire::validate("error", &error)?;
+            json!({"id":id,"error":error})
+        }
+    };
+    wire::encode(&frame, limits)
+}
+
+fn end_wait(state: &mut State, id: u64) -> bool {
+    state
+        .eval
+        .as_mut()
+        .and_then(|eval| eval.clock.as_mut())
+        .is_some_and(|clock| clock.waiting(id, false, Instant::now()))
+}
+
+pub(super) enum Work {
+    Invoke(Arc<Lease>),
+    Cancel(Arc<Lease>),
+}
+
+pub(super) fn dispatch(handler: Arc<dyn CallHandler>) -> io::Result<mpsc::SyncSender<Work>> {
+    let (send, receive) = mpsc::sync_channel(Limits::default().pending_invokes * 2);
+    thread::Builder::new()
+        .name("vis-v2-dispatch".into())
+        .spawn(move || {
+            while let Ok(work) = receive.recv() {
+                run(&*handler, work);
+            }
+        })?;
+    Ok(send)
+}
+
+fn run(handler: &dyn CallHandler, work: Work) {
+    match work {
+        Work::Invoke(lease) => {
+            let reply = CallReply {
+                lease: Some(Arc::clone(&lease)),
+            };
+            if lease
+                .core
+                .upgrade()
+                .is_some_and(|core| can_dispatch(&core.state(), &lease))
+            {
+                // The reply guard supplies a terminal error even if the handler unwinds.
+                drop(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                    || handler.invoke(lease.call.clone(), reply),
+                )));
+            }
+        }
+        Work::Cancel(lease) => {
+            drop(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                || handler.cancel(&lease.call),
+            )));
+            lease.cancelled.store(true, Ordering::Release);
+        }
+    }
+}
+
+fn can_dispatch(state: &State, lease: &Arc<Lease>) -> bool {
+    current(state, lease)
+        && state
+            .eval
+            .as_ref()
+            .and_then(|eval| eval.clock.as_ref())
+            .is_some_and(|clock| !clock.expired(Instant::now()))
+}
+
+pub(super) fn cancel(dispatch: Option<&mpsc::SyncSender<Work>>, lease: &Arc<Lease>) {
+    if !dispatch.is_some_and(|send| send.try_send(Work::Cancel(Arc::clone(lease))).is_ok()) {
+        lease.cancelled.store(true, Ordering::Release);
+    }
+}
+
+impl fmt::Debug for CallReply {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("CallReply").finish_non_exhaustive()
+    }
+}
+
+pub(super) fn abort_all(state: &mut State) -> io::Result<()> {
+    let mut result = Ok(());
+    for (id, lease) in std::mem::take(&mut state.calls) {
+        cancel(state.dispatch.as_ref(), &lease);
+        result = result.and_then(|()| {
+            reply(
+                state,
+                id,
+                Err(PeerError::new("cancelled", "Eval cancelled")),
+            )
+        });
+    }
+    result
+}
+
+fn reply(state: &mut State, id: u64, result: Reply) -> io::Result<()> {
+    let bytes = encoded_reply(id, result, state.limits)?;
+    state.urgent(Message {
+        request: None,
+        bytes,
+    })
+}
+
+pub(super) fn invoke(core: &Arc<Core>, mut frame: Value, charge: usize) -> io::Result<()> {
+    let id = frame["id"].as_u64().expect("validated id");
+    let args = frame["args"].take();
+    let eval = frame["eval"].as_u64().expect("validated eval");
+    let revision = frame["revision"].as_u64().expect("validated revision");
+    let tool = frame["tool"].as_str().expect("validated tool").into();
+    let limits = core.state().limits;
+    let fits = wire::fits(&args, limits.args_bytes, limits.depth);
+    let Value::Object(args) = args else {
+        return Err(wire::invalid("named invoke arguments required"));
+    };
+    let call = Call {
+        generation: core.generation,
+        eval,
+        revision,
+        id,
+        tool,
+        args,
+    };
+    let charge = charge * 2;
+    {
+        let mut state = core.state();
+        if let Some(refusal) = admission(core, &mut state, &call, fits, charge)? {
+            reply(&mut state, id, Err(refusal))?;
+            core.changed.notify_all();
+            return Ok(());
+        }
+        let lease = Arc::new(Lease {
+            core: Arc::downgrade(core),
+            _permit: Arc::clone(&core.permit),
+            charge,
+            call,
+            cancelled: AtomicBool::new(false),
+        });
+        state.calls.insert(id, Arc::clone(&lease));
+        state
+            .dispatch
+            .as_ref()
+            .ok_or_else(|| wire::invalid("no invoke dispatcher"))?
+            .try_send(Work::Invoke(lease))
+            .map_err(|_| wire::invalid("invoke dispatcher overloaded"))?;
+    }
+    Ok(())
+}
+
+fn admission(
+    core: &Core,
+    state: &mut State,
+    call: &Call,
+    fits: bool,
+    charge: usize,
+) -> io::Result<Option<PeerError>> {
+    let live = state
+        .eval
+        .as_mut()
+        .filter(|eval| {
+            eval.clock.is_some() && eval.id == call.eval && eval.revision == call.revision
+        })
+        .ok_or_else(|| wire::invalid("invoke has no matching eval and revision"))?;
+    if state.pending[&call.eval].result.is_some() {
+        return Err(wire::invalid("invoke after terminal"));
+    }
+    if state.closed.is_some()
+        || live.cancelled.is_some()
+        || live
+            .clock
+            .as_ref()
+            .is_some_and(|clock| clock.expired(Instant::now()))
+    {
+        return Ok(Some(PeerError::new(
+            "cancelled",
+            "Eval is no longer admitting calls",
+        )));
+    }
+    live.invokes = live.invokes.saturating_add(1);
+    if !fits || live.invokes > state.limits.invokes_per_eval {
+        return Ok(Some(PeerError::new(
+            "limit",
+            "Invoke exceeds eval or argument bounds",
+        )));
+    }
+    if core.working_calls.load(Ordering::Acquire) >= state.limits.pending_invokes
+        || core.work.load(Ordering::Acquire) + charge > state.limits.inbound_work_bytes / 2
+    {
+        return Ok(Some(PeerError::new("overload", "Invoke lane is full")));
+    }
+    core.working_calls.fetch_add(1, Ordering::AcqRel);
+    core.work.fetch_add(charge, Ordering::AcqRel);
+    Ok(None)
+}
+
+pub(super) fn invoke_cancel(core: &Core, frame: &Value) -> io::Result<()> {
+    let id = frame["id"].as_u64().expect("validated id");
+    let eval = frame["eval"].as_u64().expect("validated eval");
+    let call = frame["call"].as_u64().expect("validated call id");
+    let mut state = core.state();
+    if state.eval.as_ref().is_none_or(|live| live.id != eval) || call >= id {
+        return Err(wire::invalid("invalid invoke cancel target"));
+    }
+    let status = if let Some(lease) = state.calls.remove(&call) {
+        end_wait(&mut state, call);
+        cancel(state.dispatch.as_ref(), &lease);
+        reply(
+            &mut state,
+            call,
+            Err(PeerError::new("cancelled", "Invoke cancelled")),
+        )?;
+        "accepted"
+    } else {
+        "already_done"
+    };
+    reply(&mut state, id, Ok(status.into()))?;
+    core.changed.notify_all();
+    Ok(())
+}

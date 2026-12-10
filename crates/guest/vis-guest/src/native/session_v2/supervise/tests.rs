@@ -1,0 +1,356 @@
+use super::super::clock::FOREGROUND;
+use super::*;
+use std::io::{BufRead, BufReader};
+use std::sync::mpsc;
+
+struct Fake {
+    read: BufReader<UnixStream>,
+    write: UnixStream,
+}
+impl Fake {
+    fn new(socket: UnixStream) -> Self {
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        socket
+            .set_write_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        Self {
+            read: BufReader::new(socket.try_clone().unwrap()),
+            write: socket,
+        }
+    }
+    fn recv(&mut self, op: &str) -> Value {
+        let frame = self.frame();
+        assert_eq!(frame["op"], op, "{frame}");
+        frame
+    }
+    fn frame(&mut self) -> Value {
+        let mut line = String::new();
+        self.read.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+    fn send(&mut self, frame: Value) {
+        writeln!(self.write, "{frame}").unwrap();
+    }
+    fn hello(&mut self, select: impl FnOnce(&mut Value)) {
+        let hello = self.recv("hello");
+        let mut limits = hello["limits"].clone();
+        select(&mut limits);
+        self.send(json!({"id":hello["id"],"value":{"protocol_version":2,"role":"session","limits":limits,"features":[],"codec":{"id":"fake","version":1}}}));
+    }
+    fn configure(&mut self) {
+        let configure = self.recv("configure");
+        self.send(json!({"id":configure["id"],"value":{}}));
+    }
+    fn terminal(&mut self, eval: &Value, seq: u64) {
+        self.send(json!({"id":eval,"value":{"status":"ok","last_seq":seq,"reusable":true,"truncated":false}}));
+    }
+    fn output(&mut self, eval: &Value, seq: u64, text: &str) {
+        self.send(json!({"event":"output","eval":eval,"seq":seq,"stream":"stdout","text":text}));
+    }
+    fn invoke(&mut self, eval: &Value, id: u64) {
+        self.send(json!({"id":id,"op":"invoke","eval":eval,"revision":1,"tool":"echo","args":{}}));
+    }
+}
+
+struct Calls(mpsc::Sender<(Call, CallReply)>);
+impl CallHandler for Calls {
+    fn invoke(&self, call: Call, reply: CallReply) {
+        self.0.send((call, reply)).unwrap();
+    }
+}
+
+fn deadline() -> Instant {
+    Instant::now() + Duration::from_secs(4)
+}
+
+fn make_session(
+    handler: Arc<dyn CallHandler>,
+    body: impl FnOnce(Fake) + Send + 'static,
+) -> (Session, thread::JoinHandle<()>) {
+    static GENERATION: AtomicUsize = AtomicUsize::new(1);
+    let (host, peer) = UnixStream::pair().unwrap();
+    let fake = thread::spawn(move || body(Fake::new(peer)));
+    let session = Session::connect(
+        Connection {
+            generation: GENERATION.fetch_add(1, Ordering::Relaxed) as u64,
+            stream: host,
+            endpoint: None,
+            process: None,
+            offer: Offer {
+                codec: Codec {
+                    id: "fake".into(),
+                    version: 1,
+                },
+                limits: Limits::default(),
+                features: vec![],
+                required_features: vec![],
+            },
+            handler,
+            retired: Arc::new(|_| {}),
+            permit: Permit::reserve().unwrap(),
+        },
+        deadline(),
+    )
+    .unwrap();
+    session
+        .configure(1, json!({}), json!([]), deadline())
+        .unwrap();
+    (session, fake)
+}
+
+#[test]
+fn reader_admits_independent_invokes_and_fences_retained_output() {
+    let (tx, rx) = mpsc::channel();
+    let (session, fake) = make_session(Arc::new(Calls(tx)), |mut peer| {
+        peer.hello(|limits| limits["output_bytes"] = 4.into());
+        peer.configure();
+        let request = peer.recv("eval");
+        let eval = &request["id"];
+        peer.invoke(eval, 1);
+        peer.invoke(eval, 2);
+        assert_eq!(peer.frame(), json!({"id":2,"value":"second"}));
+        assert_eq!(peer.frame(), json!({"id":1,"value":"first"}));
+        peer.output(eval, 1, "abc");
+        peer.output(eval, 2, "def");
+        peer.output(eval, 3, "g");
+        peer.terminal(eval, 3);
+        let _ = peer.frame();
+    });
+    thread::scope(|scope| {
+        let eval = scope.spawn(|| session.eval("", None, FOREGROUND).unwrap());
+        let mut calls: BTreeMap<_, _> = (0..2)
+            .map(|_| {
+                let (call, reply) = rx.recv_timeout(Duration::from_secs(1)).unwrap();
+                (call.id, reply)
+            })
+            .collect();
+        assert!(calls.remove(&2).unwrap().finish(Ok("second".into())));
+        assert!(calls.remove(&1).unwrap().finish(Ok("first".into())));
+        let report = eval.join().unwrap();
+        assert!(report.reusable && report.truncated && !report.incomplete);
+        assert_eq!(report.output.len(), 1);
+        assert_eq!(report.output[0].text, "abc");
+    });
+    // Let the fake exit while retaining the main thread's report assertions.
+    let _ = session.core.enqueue("shutdown", "ack", json!({})).unwrap();
+    fake.join().unwrap();
+}
+
+#[test]
+fn invalid_frame_keeps_output_prefix_and_retires() {
+    let (tx, _) = mpsc::channel();
+    let (session, fake) = make_session(Arc::new(Calls(tx)), |mut peer| {
+        peer.hello(|_| {});
+        peer.configure();
+        let eval = peer.recv("eval")["id"].clone();
+        peer.output(&eval, 1, "prefix");
+        peer.output(&eval, 3, "gap");
+    });
+    let report = session.eval("", None, FOREGROUND).unwrap();
+    assert!(report.incomplete && !report.reusable);
+    assert_eq!(report.output[0].text, "prefix");
+    fake.join().unwrap();
+}
+
+#[test]
+fn interrupt_ack_alone_cannot_reuse_generation() {
+    let (tx, _) = mpsc::channel();
+    let (started, ready) = mpsc::channel();
+    let (session, fake) = make_session(Arc::new(Calls(tx)), move |mut peer| {
+        peer.hello(|_| {});
+        peer.configure();
+        let eval = peer.recv("eval")["id"].clone();
+        started.send(()).unwrap();
+        let interrupt = peer.recv("interrupt");
+        assert_eq!(interrupt["eval"], eval);
+        peer.send(json!({"id":interrupt["id"],"value":"accepted"}));
+        let mut rest = Vec::new();
+        peer.read.read_to_end(&mut rest).unwrap();
+        assert!(rest.is_empty());
+    });
+    thread::scope(|scope| {
+        let eval = scope.spawn(|| session.eval("", None, FOREGROUND).unwrap());
+        ready.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(session.interrupt(InterruptReason::User).unwrap());
+        assert!(!session.interrupt(InterruptReason::Stop).unwrap());
+        let report = eval.join().unwrap();
+        assert_eq!(report.cancelled, Some(InterruptReason::User));
+        assert!(report.incomplete && !report.reusable);
+    });
+    fake.join().unwrap();
+}
+
+#[test]
+fn cancel_during_wait_fences_old_reply_and_requires_interrupt_settlement() {
+    let (tx, rx) = mpsc::channel();
+    let (session, fake) = make_session(Arc::new(Calls(tx)), |mut peer| {
+        peer.hello(|_| {});
+        peer.configure();
+        let id = peer.recv("eval")["id"].clone();
+        peer.invoke(&id, 1);
+        let interrupt = peer.recv("interrupt");
+        assert_eq!(peer.frame()["error"]["code"], "cancelled");
+        peer.terminal(&id, 0);
+        peer.send(json!({"id":interrupt["id"],"value":"already_done"}));
+        let id = peer.recv("eval")["id"].clone();
+        peer.terminal(&id, 0);
+        let _ = peer.recv("shutdown");
+    });
+    thread::scope(|scope| {
+        let eval = scope.spawn(|| session.eval("", None, FOREGROUND).unwrap());
+        let (_, reply) = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(reply.set_waiting(true));
+        assert!(session.interrupt(InterruptReason::User).unwrap());
+        let report = eval.join().unwrap();
+        assert!(report.reusable && report.result.is_err());
+        assert!(!reply.finish(Ok("stale".into())));
+    });
+    assert!(session.eval("", None, FOREGROUND).unwrap().result.is_ok());
+    let _ = session.core.enqueue("shutdown", "ack", json!({})).unwrap();
+    fake.join().unwrap();
+}
+
+#[test]
+fn cancel_before_writer_commit_removes_eval_ticket() {
+    let (tx, _) = mpsc::channel();
+    let (session, fake) = make_session(Arc::new(Calls(tx)), |mut peer| {
+        peer.hello(|_| {});
+        peer.configure();
+        let _ = peer.recv("shutdown");
+    });
+    let _op = session.operation().unwrap();
+    let id = session.reserve_eval(Arc::from(""), FOREGROUND).unwrap();
+    assert!(session.interrupt(InterruptReason::User).unwrap());
+    session.submit_eval(id, Arc::from(""), None).unwrap();
+    let report = session.await_eval(id, deadline());
+    assert!(report.reusable && report.result.is_err());
+    let _ = session.core.enqueue("shutdown", "ack", json!({})).unwrap();
+    fake.join().unwrap();
+}
+
+#[test]
+fn dispatcher_delivers_one_hundred_invokes_in_order() {
+    let (tx, rx) = mpsc::channel();
+    let (session, fake) = make_session(Arc::new(Calls(tx)), |mut peer| {
+        peer.hello(|_| {});
+        peer.configure();
+        let eval = peer.recv("eval")["id"].clone();
+        for start in (1..=100).step_by(10) {
+            for id in start..start + 10 {
+                peer.invoke(&eval, id);
+            }
+            for id in start..start + 10 {
+                assert_eq!(peer.frame()["id"], id);
+            }
+        }
+        peer.terminal(&eval, 0);
+        peer.recv("shutdown");
+    });
+    thread::scope(|scope| {
+        let eval = scope.spawn(|| session.eval("", None, FOREGROUND).unwrap());
+        for id in 1..=100 {
+            let (call, reply) = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert_eq!(call.id, id);
+            assert!(reply.finish(Ok(Value::Null)));
+        }
+        assert!(eval.join().unwrap().reusable);
+    });
+    let _ = session.core.enqueue("shutdown", "ack", json!({})).unwrap();
+    fake.join().unwrap();
+}
+
+#[test]
+fn stalled_writer_does_not_block_cancel() {
+    let (tx, _) = mpsc::channel();
+    let (sent, ready) = mpsc::channel();
+    let (release, stalled) = mpsc::channel();
+    let (session, fake) = make_session(Arc::new(Calls(tx)), move |mut peer| {
+        peer.hello(|_| {});
+        peer.configure();
+        sent.send(()).unwrap();
+        stalled.recv_timeout(Duration::from_secs(3)).unwrap();
+    });
+    ready.recv_timeout(Duration::from_secs(2)).unwrap();
+    use std::os::fd::AsRawFd;
+    let size: libc::c_int = 4096;
+    // SAFETY: socket is owned and the option reads one initialized integer.
+    assert_eq!(
+        unsafe {
+            libc::setsockopt(
+                session.core.sock.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_SNDBUF,
+                (&raw const size).cast(),
+                size_of_val(&size) as libc::socklen_t,
+            )
+        },
+        0
+    );
+    thread::scope(|scope| {
+        let eval = scope.spawn(|| {
+            session
+                .eval(&"\n".repeat(60 * 1024), None, FOREGROUND)
+                .unwrap()
+        });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !session
+            .core
+            .state()
+            .eval
+            .as_ref()
+            .is_some_and(|eval| eval.clock.is_some())
+        {
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        assert!(session.interrupt(InterruptReason::User).unwrap());
+        let report = eval.join().unwrap();
+        assert!(report.incomplete && !report.reusable);
+    });
+    release.send(()).unwrap();
+    fake.join().unwrap();
+}
+
+#[cfg(target_os = "macos")]
+mod macos;
+
+#[test]
+fn late_reply_cannot_reach_another_generation_with_same_call_ids() {
+    let (tx, rx) = mpsc::channel();
+    let (old, fake) = make_session(Arc::new(Calls(tx.clone())), |mut peer| {
+        peer.hello(|_| {});
+        peer.configure();
+        let eval = peer.recv("eval")["id"].clone();
+        peer.invoke(&eval, 1);
+        let _ = peer.recv("interrupt");
+    });
+    let old_reply = thread::scope(|scope| {
+        let eval = scope.spawn(|| old.eval("", None, FOREGROUND).unwrap());
+        let (_, reply) = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        old.interrupt(InterruptReason::User).unwrap();
+        assert!(!eval.join().unwrap().reusable);
+        reply
+    });
+    fake.join().unwrap();
+    let (new, fake) = make_session(Arc::new(Calls(tx)), |mut peer| {
+        peer.hello(|_| {});
+        peer.configure();
+        let eval = peer.recv("eval")["id"].clone();
+        peer.invoke(&eval, 1);
+        assert_eq!(peer.frame(), json!({"id":1,"value":"new"}));
+        peer.terminal(&eval, 0);
+        let shutdown = peer.recv("shutdown");
+        peer.send(json!({"id":shutdown["id"],"value":{}}));
+    });
+    thread::scope(|scope| {
+        let eval = scope.spawn(|| new.eval("", None, FOREGROUND).unwrap());
+        let (_, reply) = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(!old_reply.finish(Ok("old".into())));
+        assert!(reply.finish(Ok("new".into())));
+        assert!(eval.join().unwrap().reusable);
+    });
+    new.shutdown(deadline()).unwrap();
+    fake.join().unwrap();
+}

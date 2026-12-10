@@ -1,0 +1,406 @@
+//! Strict NDJSON for one native session generation.
+
+use serde::{
+    Deserialize, Serialize,
+    de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor},
+};
+use serde_json::{Map, Value};
+use std::{
+    fmt,
+    io::{self, BufRead, Write},
+    sync::LazyLock,
+};
+
+static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../../../../contract/schema/runtime-session-v2.json"
+    ))
+    .expect("session v2 schema")
+});
+static PACKAGE: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../../../../contract/schema/runtime-package.json"
+    ))
+    .expect("runtime package schema")
+});
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Codec {
+    pub id: String,
+    pub version: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PeerError {
+    pub code: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
+}
+
+impl PeerError {
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+            data: None,
+        }
+    }
+}
+
+macro_rules! limits {
+    ($($name:ident),+) => {
+        #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+        #[serde(deny_unknown_fields)]
+        pub struct Limits { $(pub $name: usize),+ }
+
+        impl Default for Limits {
+            fn default() -> Self {
+                let rules = &SCHEMA["$defs"]["limits"]["properties"];
+                Self { $($name: usize::try_from(rules[stringify!($name)]["maximum"].as_u64().expect("limit maximum")).expect("bounded limit")),+ }
+            }
+        }
+
+        impl Limits {
+            pub fn within(self, offer: Self) -> bool {
+                $(self.$name != 0 && self.$name <= offer.$name)&&+
+            }
+        }
+    }
+}
+
+limits!(
+    frame_bytes,
+    depth,
+    source_inline_bytes,
+    source_bytes,
+    args_bytes,
+    tool_result_bytes,
+    pending_invokes,
+    invokes_per_eval,
+    metadata_bytes,
+    display_bytes,
+    state_bytes,
+    output_bytes,
+    output_events,
+    output_event_bytes,
+    pending_output_bytes,
+    inbound_work_bytes
+);
+
+pub(crate) fn invalid(reason: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, reason)
+}
+
+/// Returns the parsed value and conservative heap charge for its retained tree.
+pub(crate) fn read(input: &mut impl BufRead, limits: Limits) -> io::Result<(Value, usize)> {
+    let mut line = Vec::new();
+    let cap = limits.frame_bytes.min(limits.inbound_work_bytes / 2);
+    loop {
+        let chunk = input.fill_buf()?;
+        if chunk.is_empty() {
+            return if line.is_empty() {
+                Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "session peer closed",
+                ))
+            } else {
+                Err(invalid("incomplete session frame"))
+            };
+        }
+        let lf = chunk.iter().position(|byte| *byte == b'\n');
+        let take = lf.map_or(chunk.len(), |at| at + 1);
+        if line.len() + take > cap {
+            return Err(invalid("session frame too large"));
+        }
+        line.extend_from_slice(&chunk[..take]);
+        input.consume(take);
+        if lf.is_some() {
+            break;
+        }
+    }
+    // Vec may reserve up to twice its length. JSON's scratch buffer can also
+    // reach the encoded line size (e.g. one long escaped string).
+    let mut remaining = limits
+        .inbound_work_bytes
+        .saturating_sub(line.capacity() + line.len());
+    let budget = remaining;
+    let mut json = serde_json::Deserializer::from_slice(&line);
+    let frame = Strict {
+        depth: limits.depth,
+        remaining: &mut remaining,
+    }
+    .deserialize(&mut json)?;
+    json.end()?;
+    Ok((frame, budget - remaining))
+}
+
+struct Strict<'a> {
+    depth: usize,
+    remaining: &'a mut usize,
+}
+
+impl Strict<'_> {
+    fn spend<E: de::Error>(&mut self, n: usize) -> Result<(), E> {
+        *self.remaining = self
+            .remaining
+            .checked_sub(n)
+            .ok_or_else(|| E::custom("session decode budget exceeded"))?;
+        Ok(())
+    }
+    fn child(&mut self) -> Strict<'_> {
+        Strict {
+            depth: self.depth - 1,
+            remaining: self.remaining,
+        }
+    }
+}
+
+impl<'de> DeserializeSeed<'de> for Strict<'_> {
+    type Value = Value;
+    fn deserialize<D: de::Deserializer<'de>>(mut self, deserializer: D) -> Result<Value, D::Error> {
+        // BTreeMap nodes, Vec spare capacity and scalar Value storage.
+        self.spend(160)?;
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Strict<'_> {
+    type Value = Value;
+    fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str("bounded JSON without duplicate keys")
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_bool<E: de::Error>(self, v: bool) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_u64<E: de::Error>(self, v: u64) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_i64<E: de::Error>(self, v: i64) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_f64<E: de::Error>(self, v: f64) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_str<E: de::Error>(mut self, v: &str) -> Result<Value, E> {
+        self.spend(v.len())?;
+        Ok(v.into())
+    }
+    fn visit_seq<A: SeqAccess<'de>>(mut self, mut values: A) -> Result<Value, A::Error> {
+        if self.depth == 0 {
+            return Err(de::Error::custom("session depth exceeded"));
+        }
+        let mut items = Vec::new();
+        while let Some(value) = values.next_element_seed(self.child())? {
+            items.push(value);
+        }
+        Ok(Value::Array(items))
+    }
+    fn visit_map<A: MapAccess<'de>>(mut self, mut values: A) -> Result<Value, A::Error> {
+        if self.depth == 0 {
+            return Err(de::Error::custom("session depth exceeded"));
+        }
+        let mut items = Map::new();
+        while let Some(key) = values.next_key_seed(self.child())? {
+            let Value::String(key) = key else {
+                return Err(de::Error::custom("invalid session key"));
+            };
+            if items.contains_key(&key) {
+                return Err(de::Error::custom("duplicate session key"));
+            }
+            items.insert(key, values.next_value_seed(self.child())?);
+        }
+        Ok(Value::Object(items))
+    }
+}
+
+struct Budget {
+    left: usize,
+    out: Option<Vec<u8>>,
+}
+impl Write for Budget {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.left = self
+            .left
+            .checked_sub(bytes.len())
+            .ok_or_else(|| invalid("session byte limit exceeded"))?;
+        if let Some(out) = &mut self.out {
+            out.extend_from_slice(bytes);
+        }
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn depth_ok(value: &Value, depth: usize) -> bool {
+    match value {
+        Value::Array(values) => depth > 0 && values.iter().all(|v| depth_ok(v, depth - 1)),
+        Value::Object(values) => depth > 0 && values.values().all(|v| depth_ok(v, depth - 1)),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => true,
+    }
+}
+
+pub(crate) fn fits(value: &Value, cap: usize, depth: usize) -> bool {
+    depth_ok(value, depth)
+        && serde_json::to_writer(
+            Budget {
+                left: cap,
+                out: None,
+            },
+            value,
+        )
+        .is_ok()
+}
+
+pub(crate) fn encode(value: &Value, limits: Limits) -> io::Result<Vec<u8>> {
+    if !depth_ok(value, limits.depth) {
+        return Err(invalid("session depth exceeded"));
+    }
+    let mut budget = Budget {
+        left: limits.frame_bytes,
+        out: Some(Vec::new()),
+    };
+    serde_json::to_writer(&mut budget, value)?;
+    budget.write_all(b"\n")?;
+    Ok(budget.out.expect("encoding buffer"))
+}
+
+/// Validate only the keywords used by the session wire. The contract, not
+/// serde's treatment of unknown fields, owns the accepted frame shapes.
+pub(crate) fn validate(def: &str, value: &Value) -> io::Result<()> {
+    let rule = &SCHEMA["$defs"][def];
+    if !rule.is_null() && matches_rule(&SCHEMA, rule, value) {
+        Ok(())
+    } else {
+        Err(invalid("session frame violates the wire contract"))
+    }
+}
+
+fn matches_rule(schema: &Value, rule: &Value, value: &Value) -> bool {
+    if rule == true {
+        return true;
+    }
+    rule.as_object().is_some_and(|fields| {
+        let keys_ok = fields.get("additionalProperties") != Some(&Value::Bool(false))
+            || value
+                .as_object()
+                .is_some_and(|keys| keys.keys().all(|key| rule["properties"].get(key).is_some()));
+        keys_ok
+            && fields
+                .iter()
+                .all(|(key, rule)| constraint(schema, key, rule, value))
+    })
+}
+
+fn constraint(schema: &Value, key: &str, rule: &Value, v: &Value) -> bool {
+    match key {
+        "$ref" => reference(schema, rule, v),
+        "description" => true,
+        "type" => match rule.as_str() {
+            Some("string") => v.is_string(),
+            Some("integer") => v.is_u64(),
+            Some("object") => v.is_object(),
+            Some("array") => v.is_array(),
+            Some("boolean") => v.is_boolean(),
+            _ => false,
+        },
+        "const" => v == rule,
+        "enum" => rule.as_array().is_some_and(|xs| xs.contains(v)),
+        "oneOf" => rule
+            .as_array()
+            .is_some_and(|xs| xs.iter().filter(|r| matches_rule(schema, r, v)).count() == 1),
+        "minimum" => v.as_u64().zip(rule.as_u64()).is_some_and(|(v, n)| v >= n),
+        "maximum" => v.as_u64().zip(rule.as_u64()).is_some_and(|(v, n)| v <= n),
+        "properties" => properties(schema, rule, v),
+        "required" => rule.as_array().is_some_and(|xs| {
+            xs.iter()
+                .all(|key| key.as_str().and_then(|k| v.get(k)).is_some())
+        }),
+        "items" => v
+            .as_array()
+            .is_some_and(|xs| xs.iter().all(|v| matches_rule(schema, rule, v))),
+        "uniqueItems" => {
+            rule == true
+                && v.as_array()
+                    .is_some_and(|xs| xs.iter().enumerate().all(|(i, v)| !xs[..i].contains(v)))
+        }
+        "minItems" => v
+            .as_array()
+            .zip(rule.as_u64())
+            .is_some_and(|(v, n)| usize::try_from(n).is_ok_and(|n| v.len() >= n)),
+        "maxItems" => v
+            .as_array()
+            .zip(rule.as_u64())
+            .is_some_and(|(v, n)| usize::try_from(n).is_ok_and(|n| v.len() <= n)),
+        "minLength" => v
+            .as_str()
+            .zip(rule.as_u64())
+            .is_some_and(|(v, n)| usize::try_from(n).is_ok_and(|n| v.chars().count() >= n)),
+        "maxLength" => v
+            .as_str()
+            .zip(rule.as_u64())
+            .is_some_and(|(v, n)| usize::try_from(n).is_ok_and(|n| v.chars().count() <= n)),
+        "x-vis-max-bytes" => v
+            .as_str()
+            .zip(rule.as_u64())
+            .is_some_and(|(v, n)| usize::try_from(n).is_ok_and(|n| v.len() <= n)),
+        "pattern" => pattern(rule, v),
+        "not" => !matches_rule(schema, rule, v),
+        // Checked next to `properties`, with the complete rule in scope.
+        "additionalProperties" => rule == false,
+        _ => false,
+    }
+}
+
+fn reference(schema: &Value, rule: &Value, v: &Value) -> bool {
+    let Some((file, path)) = rule.as_str().and_then(|s| s.split_once('#')) else {
+        return false;
+    };
+    let schema = match file {
+        "" => schema,
+        "runtime-package.json" => &PACKAGE,
+        _ => return false,
+    };
+    schema
+        .pointer(path)
+        .is_some_and(|rule| matches_rule(schema, rule, v))
+}
+
+fn properties(schema: &Value, rule: &Value, v: &Value) -> bool {
+    v.as_object().is_some_and(|fields| {
+        fields.iter().all(|(key, value)| {
+            rule.get(key)
+                .is_none_or(|rule| matches_rule(schema, rule, value))
+        })
+    })
+}
+
+fn pattern(rule: &Value, v: &Value) -> bool {
+    let Some(v) = v.as_str() else {
+        return false;
+    };
+    match rule.as_str() {
+        Some(r"^[0-9a-f]{64}$(?![\s\S])") => sha256(v),
+        Some("^[a-z][a-z0-9-]{0,39}$") => {
+            v.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                && v.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        }
+        Some(r"[\r\n\u2028\u2029]") => v.contains(['\r', '\n', '\u{2028}', '\u{2029}']),
+        _ => false,
+    }
+}
+
+pub(crate) fn sha256(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}

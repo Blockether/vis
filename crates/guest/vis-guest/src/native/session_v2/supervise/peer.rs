@@ -1,0 +1,337 @@
+use super::*;
+
+pub(super) fn start(core: &Arc<Core>, stream: UnixStream) -> io::Result<()> {
+    let retire = Arc::clone(core);
+    thread::Builder::new()
+        .name("vis-v2-reaper".into())
+        .spawn(move || retire.reap_when_closed())?;
+    let reader = Arc::clone(core);
+    let writer = Arc::clone(core);
+    let send = stream.try_clone()?;
+    thread::Builder::new()
+        .name("vis-v2-reader".into())
+        .spawn(move || {
+            let error =
+                read_all(&reader, BufReader::new(stream)).expect_err("reader ends on error");
+            if error.kind() == io::ErrorKind::UnexpectedEof {
+                reader.state().clean_eof = true;
+            }
+            reader.fail(error.to_string());
+        })?;
+    thread::Builder::new()
+        .name("vis-v2-writer".into())
+        .spawn(move || {
+            if let Err(error) = write_all(&writer, send) {
+                writer.fail(error.to_string());
+            }
+        })?;
+    Ok(())
+}
+
+fn write_all(core: &Core, mut stream: UnixStream) -> io::Result<()> {
+    loop {
+        let Some(message) = take(core) else {
+            return Ok(());
+        };
+        bulk::write_to(&mut stream, &message.bytes, Instant::now() + WRITE_LIMIT)?;
+    }
+}
+
+fn take(core: &Core) -> Option<Message> {
+    let mut state = core.state();
+    loop {
+        if state.closed.is_some() {
+            return None;
+        }
+        if let Some(message) = state.urgent.pop_front() {
+            state.urgent_bytes -= message.bytes.capacity();
+            commit(core, &mut state, &message);
+            return Some(message);
+        }
+        if let Some(message) = state.normal.take() {
+            commit(core, &mut state, &message);
+            return Some(message);
+        }
+        state = core
+            .changed
+            .wait(state)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+}
+
+fn commit(core: &Core, state: &mut State, message: &Message) {
+    if let Some(id) = message.request {
+        state.pending.get_mut(&id).expect("message registered").sent = true;
+        if let Some(eval) = state.eval.as_mut().filter(|eval| eval.id == id) {
+            eval.clock = Some(Clock::new(Instant::now(), eval.foreground));
+        }
+        core.changed.notify_all();
+    }
+}
+
+fn read_all(core: &Arc<Core>, mut input: impl io::BufRead) -> io::Result<()> {
+    loop {
+        let mut limits = core.state().limits;
+        limits.inbound_work_bytes = limits
+            .inbound_work_bytes
+            .saturating_sub(core.work.load(Ordering::Acquire));
+        let (frame, charge) = wire::read(&mut input, limits)?;
+        dispatch(core, frame, charge)?;
+    }
+}
+
+fn dispatch(core: &Arc<Core>, frame: Value, charge: usize) -> io::Result<()> {
+    if frame.get("event").is_some() {
+        wire::validate("output", &frame)?;
+        return output(core, frame);
+    }
+    if let Some(op) = frame["op"].as_str() {
+        match op {
+            "invoke" | "invoke_cancel" => wire::validate(op, &frame)?,
+            _ => return Err(wire::invalid("unexpected peer request")),
+        }
+        let id = frame["id"].as_u64().expect("validated peer id");
+        {
+            let mut state = core.state();
+            if id <= state.peer_id {
+                return Err(wire::invalid("peer request id not increasing"));
+            }
+            state.peer_id = id;
+        }
+        return if op == "invoke" {
+            calls::invoke(core, frame, charge)
+        } else {
+            calls::invoke_cancel(core, &frame)
+        };
+    }
+    reply(core, frame)
+}
+
+fn output(core: &Core, mut frame: Value) -> io::Result<()> {
+    let id = frame["eval"].as_u64().expect("validated eval id");
+    let seq = frame["seq"].as_u64().expect("validated output sequence");
+    let stream = if frame["stream"] == "stdout" {
+        Stream::Stdout
+    } else {
+        Stream::Stderr
+    };
+    let Value::String(text) = frame["text"].take() else {
+        return Err(wire::invalid("invalid output text"));
+    };
+    let mut state = core.state();
+    let limits = state.limits;
+    let waiting = state
+        .pending
+        .get(&id)
+        .is_some_and(|p| p.sent && p.result.is_none());
+    let eval = state
+        .eval
+        .as_mut()
+        .filter(|eval| waiting && eval.id == id)
+        .ok_or_else(|| wire::invalid("output after terminal or for another eval"))?;
+    if seq != eval.last_seq + 1
+        || !usize::try_from(seq).is_ok_and(|seq| seq <= limits.output_events)
+        || text.len() > limits.output_event_bytes
+    {
+        return Err(wire::invalid("invalid output sequence or event size"));
+    }
+    eval.last_seq = seq;
+    let bytes = eval.bytes + text.len();
+    if eval.truncated || bytes > limits.output_bytes || bytes > limits.inbound_work_bytes / 4 {
+        eval.truncated = true;
+    } else {
+        eval.bytes = bytes;
+        eval.output.push(Output { seq, stream, text });
+    }
+    Ok(())
+}
+
+fn reply(core: &Core, mut frame: Value) -> io::Result<()> {
+    let id = frame["id"]
+        .as_u64()
+        .ok_or_else(|| wire::invalid("missing reply id"))?;
+    let (definition, limits, source) = {
+        let state = core.state();
+        let pending = state
+            .pending
+            .get(&id)
+            .filter(|p| p.sent && p.result.is_none())
+            .ok_or_else(|| wire::invalid("unmatched or duplicate reply"))?;
+        let source = state
+            .eval
+            .as_ref()
+            .filter(|eval| eval.id == id)
+            .map(|eval| Arc::clone(&eval.source));
+        (pending.def, state.limits, source)
+    };
+    let body = decode_reply(&mut frame, definition, limits, source.as_deref())?;
+    let negotiated = if definition == "hello_reply" {
+        body.as_ref()
+            .ok()
+            .map(|value| negotiate(&core.offer, value))
+            .transpose()?
+    } else {
+        None
+    };
+    let mut state = core.state();
+    if let Some(limits) = negotiated {
+        state.limits = limits;
+    }
+    if state.closed.is_some() {
+        return Err(wire::invalid("session closed"));
+    }
+    if matches!(definition, "eval_reply" | "cancel_reply")
+        && state
+            .eval
+            .as_ref()
+            .and_then(|eval| eval.cancelled)
+            .is_some_and(|c| Instant::now() >= c.expires)
+    {
+        return Err(wire::invalid("interrupt grace expired before peer proof"));
+    }
+    if definition == "eval_reply" {
+        terminal(&mut state, id, &body)?;
+    }
+    state
+        .pending
+        .get_mut(&id)
+        .ok_or_else(|| wire::invalid("reply abandoned"))?
+        .result = Some(body);
+    core.changed.notify_all();
+    Ok(())
+}
+
+fn decode_reply(
+    frame: &mut Value,
+    definition: &str,
+    limits: Limits,
+    source: Option<&str>,
+) -> io::Result<Reply> {
+    let body = if frame.get("error").is_some() {
+        wire::validate("error_reply", frame)?;
+        metadata(&frame["error"], limits)?;
+        Err(serde_json::from_value(frame["error"].take())?)
+    } else {
+        wire::validate(definition, frame)?;
+        let value = frame["value"].take();
+        if let Some(source) = source {
+            eval_bounds(&value, source, limits)?;
+        } else if definition != "hello_reply" {
+            metadata(&value, limits)?;
+        }
+        Ok(value)
+    };
+    Ok(body)
+}
+
+fn metadata(value: &Value, limits: Limits) -> io::Result<()> {
+    if wire::fits(value, limits.metadata_bytes, limits.depth) {
+        Ok(())
+    } else {
+        Err(wire::invalid("session metadata exceeds limit"))
+    }
+}
+
+fn terminal(state: &mut State, id: u64, body: &Reply) -> io::Result<()> {
+    let eval = state
+        .eval
+        .as_mut()
+        .filter(|eval| eval.id == id)
+        .ok_or_else(|| wire::invalid("eval not active"))?;
+    if !state.calls.is_empty() {
+        return Err(wire::invalid("eval settled with pending calls"));
+    }
+    if let Ok(value) = body
+        && value["last_seq"].as_u64() != Some(eval.last_seq)
+    {
+        return Err(wire::invalid("eval terminal output fence mismatch"));
+    }
+    eval.truncated |= body.as_ref().is_ok_and(|value| value["truncated"] == true);
+    if eval.cancelled.is_none()
+        && eval
+            .clock
+            .as_ref()
+            .is_some_and(|clock| clock.expired(Instant::now()))
+    {
+        eval.cancelled = Some(Cancelled {
+            reason: InterruptReason::Deadline,
+            expires: Instant::now(),
+            interrupt: None,
+        });
+    }
+    Ok(())
+}
+
+fn eval_bounds(value: &Value, source: &str, limits: Limits) -> io::Result<()> {
+    if value["display"]
+        .as_str()
+        .is_some_and(|s| s.len() > limits.display_bytes)
+    {
+        return Err(wire::invalid("eval display exceeds limit"));
+    }
+    if let Some(fault) = value.get("fault") {
+        metadata(fault, limits)?;
+    }
+    if let Some(result) = value.get("value")
+        && !wire::fits(result, limits.tool_result_bytes, limits.depth)
+    {
+        return Err(wire::invalid("eval result exceeds limit"));
+    }
+    let repaired;
+    let actual = if let Some(repair) = value.get("repair") {
+        let (start, end) = span(repair, source)?;
+        let text = repair["text"].as_str().expect("validated repair text");
+        if source.len() - (end - start) + text.len() > limits.source_bytes {
+            return Err(wire::invalid("repaired source exceeds limit"));
+        }
+        let prefix = source
+            .get(..start)
+            .ok_or_else(|| wire::invalid("invalid repair start"))?;
+        let suffix = source
+            .get(end..)
+            .ok_or_else(|| wire::invalid("invalid repair end"))?;
+        repaired = [prefix, text, suffix].concat();
+        repaired.as_str()
+    } else {
+        source
+    };
+    if let Some(location) = value["fault"].get("span") {
+        span(location, actual)?;
+    }
+    Ok(())
+}
+
+fn span(location: &Value, source: &str) -> io::Result<(usize, usize)> {
+    let start = usize::try_from(location["start"].as_u64().expect("validated start"))
+        .map_err(io::Error::other)?;
+    let end = usize::try_from(location["end"].as_u64().expect("validated end"))
+        .map_err(io::Error::other)?;
+    if start <= end && source.is_char_boundary(start) && source.is_char_boundary(end) {
+        Ok((start, end))
+    } else {
+        Err(wire::invalid("invalid UTF-8 source span"))
+    }
+}
+
+fn negotiate(offer: &Offer, value: &Value) -> io::Result<Limits> {
+    let limits: Limits = serde_json::from_value(value["limits"].clone())?;
+    let codec: Codec = serde_json::from_value(value["codec"].clone())?;
+    let features = value["features"]
+        .as_array()
+        .expect("validated feature list");
+    let offered = features.iter().all(|feature| {
+        feature
+            .as_str()
+            .is_some_and(|s| offer.features.iter().any(|f| f == s))
+    });
+    let required = offer
+        .required_features
+        .iter()
+        .all(|feature| features.iter().any(|v| v == feature));
+    if codec != offer.codec || !limits.within(offer.limits) || !offered || !required {
+        return Err(wire::invalid(
+            "session hello disagrees with reviewed requirements",
+        ));
+    }
+    Ok(limits)
+}
