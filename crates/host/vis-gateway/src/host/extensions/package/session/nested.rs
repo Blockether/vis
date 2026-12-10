@@ -19,16 +19,14 @@ pub(super) struct Scope<'a> {
     pub session: Option<&'a str>,
     pub active: &'a Active,
     pub chains: &'a Chains,
-    pub activity: Option<&'a services::activity::Activity>,
 }
 
 pub(super) async fn invoke(
-    worker: impl FnOnce(usize) -> Option<Rc<Worker>>,
+    worker: &Worker,
     export: &Export,
     args: HostArguments,
-    cancel: &CallbackCancel,
     scope: Scope<'_>,
-    ancestors: Chain,
+    mut ancestors: Chain,
 ) -> Result<Value, ApiError> {
     if ancestors.len() >= MAX_DEPTH {
         return Err(ApiError::new(
@@ -37,7 +35,13 @@ pub(super) async fn invoke(
             "The runtime extension call depth limit was reached.",
         ));
     }
-    let input = checked_arguments(export, args)?;
+    let input = arguments(&export.declaration, args).ok_or_else(|| {
+        ApiError::new(
+            400,
+            "invalid-extension-arguments",
+            "Invalid extension tool arguments.",
+        )
+    })?;
     let call = crate::server::NativeRandom
         .uuid()
         .map(CallId)
@@ -48,69 +52,6 @@ pub(super) async fn invoke(
                 "The extension tool is not available.",
             )
         })?;
-    match &export.backend {
-        Backend::Worker(index) => {
-            let worker = worker(*index).ok_or_else(unavailable)?;
-            invoke_worker(&worker, export, input, call, scope, (*index, ancestors)).await
-        }
-        Backend::Builtin(instance) => {
-            let session = scope.session.ok_or_else(unavailable)?;
-            let activity = scope
-                .activity
-                .and_then(|activity| activity.begin(&call, &export.target, &export.declaration));
-            let cx = builtin::CallContext {
-                session,
-                call: &call,
-                cancel,
-            };
-            let reply = tokio::select! {
-                biased;
-                () = crate::host::callbacks::cancelled(cancel) => {
-                    Err(ApiError::new(499, "cancelled", "The extension tool call was cancelled."))
-                }
-                reply = instance.call(&export.target, input, cx) => reply,
-            };
-            settle(activity, &reply, |error| error.status == 499).await;
-            reply
-        }
-    }
-}
-
-fn unavailable() -> ApiError {
-    ApiError::new(
-        404,
-        "extension-tool-unavailable",
-        "This extension tool is not available.",
-    )
-}
-
-fn checked_arguments(export: &Export, args: HostArguments) -> Result<Object, ApiError> {
-    let invalid = || {
-        ApiError::new(
-            400,
-            "invalid-extension-arguments",
-            "Invalid extension tool arguments.",
-        )
-    };
-    let input = arguments(&export.declaration, args).ok_or_else(invalid)?;
-    if let Backend::Builtin(instance) = &export.backend
-        && let Some(name) = invalid_type(&export.declaration, &input)
-    {
-        return Err(instance
-            .type_error(&export.target, name)
-            .unwrap_or_else(invalid));
-    }
-    Ok(input)
-}
-
-async fn invoke_worker(
-    worker: &Worker,
-    export: &Export,
-    input: Object,
-    call: CallId,
-    scope: Scope<'_>,
-    (index, mut ancestors): (usize, Chain),
-) -> Result<Value, ApiError> {
     let _provider = scope
         .session
         .and_then(|sid| scope.active.provider(sid))
@@ -122,9 +63,9 @@ async fn invoke_worker(
     let parent = ancestors
         .iter()
         .rev()
-        .find(|(owner, _)| *owner == index)
+        .find(|(owner, _)| *owner == export.worker)
         .map(|(_, id)| id.clone());
-    ancestors.push((index, call.clone()));
+    ancestors.push((export.worker, call.clone()));
     scope.chains.borrow_mut().insert(call.clone(), ancestors);
     let _guard = ChainGuard(scope.chains, call.clone());
     let context = scope.session.map_or_else(Object::new, |sid| {
@@ -146,7 +87,15 @@ async fn invoke_worker(
     } else {
         worker.peer.call(request).await
     };
-    settle(activity, &reply, |error| error.code == "cancelled").await;
+    if let Some(activity) = activity {
+        use services::activity::State;
+        let state = match &reply {
+            Ok(_) => State::Succeeded,
+            Err(fault) if fault.code == "cancelled" => State::Cancelled,
+            Err(_) => State::Failed,
+        };
+        activity.finish(state).await;
+    }
     reply.map_err(|error| {
         ApiError::new(
             if error.code == "runtime-busy" {
@@ -162,22 +111,6 @@ async fn invoke_worker(
             error.message,
         )
     })
-}
-
-async fn settle<E>(
-    activity: Option<services::activity::Scope<'_>>,
-    reply: &Result<Value, E>,
-    cancelled: impl FnOnce(&E) -> bool,
-) {
-    if let Some(activity) = activity {
-        use services::activity::State;
-        let state = match reply {
-            Ok(_) => State::Succeeded,
-            Err(fault) if cancelled(fault) => State::Cancelled,
-            Err(_) => State::Failed,
-        };
-        activity.finish(state).await;
-    }
 }
 
 struct ChainGuard<'a>(&'a Chains, CallId);
@@ -209,7 +142,6 @@ struct Invocation {
 struct Session {
     sid: Option<String>,
     active: Active,
-    activity: Option<Rc<services::activity::Activity>>,
     chains: Chains,
     workers: Vec<Weak<Worker>>,
     tools: Rc<BTreeMap<String, Export>>,
@@ -232,7 +164,6 @@ impl Dispatcher {
         let state = Rc::new(Session {
             sid: extensions.session.clone(),
             active: extensions.active.clone(),
-            activity: extensions.activity.clone(),
             chains: Rc::clone(&extensions.chains),
             workers: extensions.workers.iter().map(Rc::downgrade).collect(),
             tools: Rc::clone(&extensions.tools),
@@ -327,16 +258,19 @@ impl Session {
             .iter()
             .find(|(name, _)| crate::host::callbacks::same_binding(name, &call.name))
             .ok_or_else(|| unknown(&call.name, self.tools.keys()))?;
+        let worker = self
+            .workers
+            .get(export.worker)
+            .and_then(Weak::upgrade)
+            .ok_or_else(|| unknown(&call.name, self.tools.keys()))?;
         invoke(
-            |index| self.workers.get(index).and_then(Weak::upgrade),
+            &worker,
             export,
             call.args.clone(),
-            &call.cancel,
             Scope {
                 session: self.sid.as_deref(),
                 active: &self.active,
                 chains: &self.chains,
-                activity: self.activity.as_deref(),
             },
             chain,
         )

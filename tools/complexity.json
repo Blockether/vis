@@ -25,7 +25,7 @@
     "branches": 33
   },
   "vis-core": {
-    "files": 107,
+    "files": 106,
     "loc": 32602,
     "branches": 6520
   },
@@ -40,14 +40,14 @@
     "branches": 582
   },
   "vis-expr": {
-    "files": 2,
+    "files": 1,
     "loc": 609,
     "branches": 160
   },
   "vis-gateway": {
-    "files": 176,
-    "loc": 57618,
-    "branches": 10841
+    "files": 175,
+    "loc": 57294,
+    "branches": 10808
   },
   "vis-guest": {
     "files": 55,
@@ -103,11 +103,6 @@
     "files": 1,
     "loc": 219,
     "branches": 44
-  },
-  "vis-tool-spel": {
-    "files": 3,
-    "loc": 190,
-    "branches": 65
   },
   "vis-tools": {
     "files": 47,

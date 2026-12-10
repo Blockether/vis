@@ -726,19 +726,12 @@ impl Installed {
         let (extensions, attachment_owner) = if let Some(catalog) = &catalog {
             (catalog.workers.clone(), catalog.attachments.clone())
         } else {
-            let attachments = prior
-                .as_ref()
-                .map_or_else(AttachmentOwner::default, |entry| entry.owner.clone());
-            let extensions = super::extensions::Installed::builtin_only(
-                self.home.clone(),
-                &super::extensions::InstalledContext {
-                    store: self.store.clone(),
-                    session: facts.session.id.clone(),
-                    attachments: attachments.clone(),
-                    gateway: gateway.clone(),
-                },
-            );
-            (Rc::new(extensions), attachments)
+            (
+                Default::default(),
+                prior
+                    .as_ref()
+                    .map_or_else(AttachmentOwner::default, |entry| entry.owner.clone()),
+            )
         };
         if let Some(text) = &mut definition.description {
             extensions.description(text);

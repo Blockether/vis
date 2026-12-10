@@ -15,14 +15,6 @@ mod approval;
     ),
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
-pub(super) mod builtin;
-#[cfg(any(
-    all(
-        any(target_os = "macos", target_os = "linux"),
-        any(target_arch = "aarch64", target_arch = "x86_64")
-    ),
-    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-))]
 mod loose_review;
 #[cfg(unix)]
 pub(crate) use loose_review::worker::{Gate, Proxy, Verdict, gateway_ports};
@@ -161,21 +153,12 @@ pub(super) const SHELL_VERB: &str = vis_tools::powershell::VERB;
 pub(super) const SHELL_VERB: &str = if cfg!(windows) { "powershell" } else { "bash" };
 
 pub(super) fn builtin_names() -> Names {
-    let symbols = [
-        "py3", SHELL_VERB, "council", "vis", "doc", "apropos", "ls", "grep", "attach",
-    ]
-    .map(str::to_owned)
-    .into();
-    #[cfg(any(
-        all(
-            any(target_os = "macos", target_os = "linux"),
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        ),
-        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-    ))]
-    let symbols = builtin::with_symbols(symbols);
     Names {
-        symbols,
+        symbols: [
+            "py3", SHELL_VERB, "council", "vis", "doc", "apropos", "ls", "grep", "attach",
+        ]
+        .map(str::to_owned)
+        .into(),
         extensions: vec![],
     }
 }

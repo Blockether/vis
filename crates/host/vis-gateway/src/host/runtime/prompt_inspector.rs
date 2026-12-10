@@ -200,11 +200,6 @@ impl Installed {
                 .borrow()
                 .clone()
                 .unwrap_or_else(|| catalog.workers.static_prompts());
-        } else {
-            rendered.extensions = super::super::extensions::builtin::registry()
-                .iter()
-                .map(|extension| extension.prompt())
-                .collect();
         }
         let live = self
             .active_prompts

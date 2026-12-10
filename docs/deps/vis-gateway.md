@@ -30,7 +30,6 @@
 | `vis-model` (`native`) | Select a provider and run the canonical model call. Outbound HTTP, TLS and provider credentials | Included in the production build measurement below |
 | `vis-mcp` | Read MCP over the shared HTTP port or a jailed stdio service | MCP and client callbacks added 66,800 Micro and 83,216 Full bytes on macOS arm64 |
 | `vis-guest` (`native`) | Neutral worker messages. Launch installed Unix workers and verify Windows CLI packages and grants | Shared parser and digest. Separate worker artifact |
-| `vis-tool-spel` | Bind the offline Spel catalog and read its selected installation | Embedded catalog and adapter; shares JSON and bundled SQLite; binary delta unmeasured |
 | `vis-tools` (feature `native`) | Supply tool ports and run session tools in the host | Included in the production join measurement |
 | `vis-guest` (`native`, `jail`) | Resolve paths in settings and confine the worker | Loads the pinned jail library at runtime |
 | `vis-policy` | Check project access and limit worker grants | Shares policy rules and bounds |

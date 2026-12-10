@@ -4830,7 +4830,6 @@ dependencies = [
  "vis-store",
  "vis-store-sqlite",
  "vis-testkit",
- "vis-tool-spel",
  "vis-tools",
  "windows-sys 0.61.2",
 ]
@@ -4971,14 +4970,6 @@ name = "vis-testkit"
 version = "1.2.1"
 dependencies = [
  "jsonschema 0.64.1",
- "serde_json",
-]
-
-[[package]]
-name = "vis-tool-spel"
-version = "1.2.1"
-dependencies = [
- "rusqlite",
  "serde_json",
 ]
 

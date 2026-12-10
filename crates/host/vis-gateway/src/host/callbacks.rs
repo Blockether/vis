@@ -682,7 +682,7 @@ async fn dispatch(
             return super::mcp::guest_call(&gw.services().mcp, owners, args, context).await;
         }
         if !client && let Some(extension) = extension {
-            return extension.call_cancellable(name, args, control.cancel).await;
+            return extension.call(name, args).await;
         }
         return super::extensions::call(gw, bindings.client.as_ref(), name, args).await;
     }
