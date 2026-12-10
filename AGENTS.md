@@ -28,7 +28,7 @@ Each line: situation -> what to do. Commands run from the repo root with 2 jobs 
   `contract/engine/runtimes.lock`.
 - Bug a person could see -> first a test that fails without the fix.
 - Snapshot test fails -> fix the code, never the snapshot.
-- Rust edit -> `cargo check --locked -j2 -p <crate>`, then `cargo test --locked -j2 -p <crate>`.
+- Rust edit -> `cargo test --locked -j2 -p <crate>`.
 - Terminal client edit -> `cargo test --locked -j2 -p vis-tui`.
 - Companion edit -> `npm ci && npm run typecheck` in `apps/vis-companion`.
 - Edit in `contract/schema/`, `contract/engine/` or a file that `xtask gen` reads ->
@@ -58,5 +58,6 @@ Each line: situation -> what to do. Commands run from the repo root with 2 jobs 
 - Your push moves or deletes a file that another session edits -> `council.publish` with the path and
   the step it needs, `ping="all"`.
 - Writing docs, comments, commits -> short words, short sentences, nothing the reader does not need.
-- Answer to the user -> terse technical English: facts, paths, decisions; no filler, no recap.
+- Answer to the user -> in the person's language, terse and technical: facts, paths, decisions; no
+  filler, no recap. Code, commits and docs stay in English.
 - macOS arm64 CI runs on the local Mac. Each job gets its own home, never the user's Vis state.
