@@ -140,7 +140,7 @@
     }
   },
   "invoke blob": {"frame": {"id": 4, "op": "invoke", "eval": 3, "revision": 1, "tool": "echo", "args_blob": {"bytes": 2, "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"}}},
-  "invoke blob reply": {"frame": {"id": 4, "value_blob": {"bytes": 2, "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"}}},
+  "invoke blob reply": {"definition": "invoke_blob_reply", "frame": {"id": 4, "value_blob": {"bytes": 2, "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"}}},
   "capture": {"frame": {"id": 6, "op": "capture", "sink": {"max_bytes": 1024}}},
   "capture reply": {
     "definition": "capture_reply",
