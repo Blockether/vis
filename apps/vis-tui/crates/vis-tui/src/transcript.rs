@@ -702,12 +702,14 @@ impl TranscriptState {
     }
 
     pub(crate) fn prepare_scrollbar(&mut self, area: Rect) {
-        let top = self.scroll.displayed(self.bottom());
+        let bottom = self.bottom();
+        let top = self.scroll.displayed(bottom);
+        let following = self.scroll.following() && !self.scroll.animating(bottom);
         if area.width >= 5
             && area.height >= 3
             && !self
                 .lines
-                .thumb_is_exact(top, self.rows, area.height.into())
+                .thumb_is_exact(top, self.rows, area.height.into(), following)
         {
             self.finish_measurements();
         }
@@ -736,19 +738,23 @@ impl TranscriptState {
         }
         point
     }
+    fn pack_search(&mut self) {
+        self.lines.pack_search(
+            &self.messages,
+            RowLayout {
+                cols: self.cols,
+                folds: &self.folds,
+                answer_band: self.answer_band,
+                native: self.native,
+            },
+        );
+    }
+
     fn recompute_find(&mut self) {
         if self.find.query.trim().is_empty() {
             self.find.recompute(std::iter::empty());
         } else {
-            self.lines.pack_search(
-                &self.messages,
-                RowLayout {
-                    cols: self.cols,
-                    folds: &self.folds,
-                    answer_band: self.answer_band,
-                    native: self.native,
-                },
-            );
+            self.pack_search();
             self.find.recompute(self.lines.search_rows(&self.messages));
         }
     }
@@ -775,7 +781,10 @@ impl TranscriptState {
             let previous = old.as_deref().unwrap_or(&self.messages).get(i)?;
             let index = self.messages.iter().position(|b| b.id == previous.id)?;
             let line = (previous != &self.messages[index])
-                .then(|| self.lines.reading_line(i, relative))
+                .then(|| {
+                    self.lines
+                        .reading_line(i, relative, previous, self.row_layout())
+                })
                 .flatten();
             Some((index, relative, line))
         });
@@ -785,17 +794,23 @@ impl TranscriptState {
             && self.selection.is_none()
             && self.find.query.is_empty()
             && (cold || (reflowing && !self.scroll.animating(bottom)));
-        self.lines.rebuild(
-            old.as_deref().unwrap_or_default(),
-            &self.messages,
-            RowLayout {
-                cols: self.cols,
-                folds: &self.folds,
-                answer_band: self.answer_band,
-                native: self.native,
-            },
-            estimate,
-        );
+        let layout = RowLayout {
+            cols: self.cols,
+            folds: &self.folds,
+            answer_band: self.answer_band,
+            native: self.native,
+        };
+        let first_width = self.lines.len() == 0;
+        if reflowing {
+            self.lines.reflow(&self.messages, layout, estimate);
+        } else {
+            self.lines.rebuild(
+                old.as_deref().unwrap_or_default(),
+                &self.messages,
+                layout,
+                estimate,
+            );
+        }
         if let Some((i, relative, line)) = anchor
             && let Some(start) = self.lines.start(i)
         {
@@ -813,6 +828,11 @@ impl TranscriptState {
             }
         }
         self.measure_view();
+        if estimate && first_width {
+            // An immediate Find or scrollbar jump must not lay out the entire
+            // history on input. Keep packed text here, not off-screen paint rows.
+            self.pack_search();
+        }
         if self.find.active {
             self.recompute_find();
         }

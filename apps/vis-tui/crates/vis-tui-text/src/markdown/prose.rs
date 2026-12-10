@@ -1,6 +1,6 @@
 use super::{Inline, InlineStyle, Line, plain};
 use crate::{graphemes, width};
-use std::ops::Range;
+use std::{cell::RefCell, collections::HashMap, ops::Range};
 
 pub(super) fn blank_char(ch: char) -> bool {
     matches!(ch, '\u{0009}'..='\u{000d}' | '\u{001c}'..='\u{0020}' | '\u{1680}' | '\u{2000}'..='\u{2006}' | '\u{2008}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{205f}' | '\u{3000}')
@@ -237,22 +237,40 @@ fn is_prose(text: &str) -> bool {
         })
 }
 
-#[derive(Clone, Copy)]
-struct Candidate {
-    point: Break,
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct Shape {
     end_width: usize,
     next_width: usize,
     word: usize,
     hyphen: bool,
 }
 
+#[derive(Clone, Copy)]
+struct Candidate {
+    point: Break,
+    shape: Shape,
+}
+
+#[derive(Hash, PartialEq, Eq)]
+struct WrapKey {
+    initial: usize,
+    continuation: usize,
+    points: Vec<Shape>,
+}
+
+thread_local! {
+    static BREAKS: RefCell<HashMap<WrapKey, Vec<usize>>> = RefCell::default();
+}
+
 fn candidates(text: &str) -> Vec<Candidate> {
     let mut breaks = vec![Candidate {
         point: Break { end: 0, next: 0 },
-        end_width: 0,
-        next_width: 0,
-        word: 0,
-        hyphen: false,
+        shape: Shape {
+            end_width: 0,
+            next_width: 0,
+            word: 0,
+            hyphen: false,
+        },
     }];
     let mut start = 0;
     let mut cols = 0;
@@ -275,10 +293,12 @@ fn candidates(text: &str) -> Vec<Candidate> {
                 };
                 breaks.push(Candidate {
                     point,
-                    end_width: w,
-                    next_width: w,
-                    word,
-                    hyphen: true,
+                    shape: Shape {
+                        end_width: w,
+                        next_width: w,
+                        word,
+                        hyphen: true,
+                    },
                 });
             }
         }
@@ -288,10 +308,12 @@ fn candidates(text: &str) -> Vec<Candidate> {
         let next_width = cols + usize::from(next != end);
         breaks.push(Candidate {
             point: Break { end, next },
-            end_width: cols,
-            next_width,
-            word: word + 1,
-            hyphen: false,
+            shape: Shape {
+                end_width: cols,
+                next_width,
+                word: word + 1,
+                hyphen: false,
+            },
         });
         start = next;
         cols = next_width;
@@ -364,12 +386,12 @@ struct Cost {
 }
 
 fn solve(
-    nodes: &[Candidate],
+    nodes: &[Shape],
     initial: usize,
     cont: usize,
     emergency: bool,
     fits_only: bool,
-) -> Option<Vec<Range<usize>>> {
+) -> Option<Vec<usize>> {
     let n = nodes.len();
     let mut costs = vec![
         [Cost {
@@ -433,7 +455,7 @@ fn solve(
         {
             return Some(Vec::new());
         }
-        out.push(nodes[start].point.next..nodes[end].point.end);
+        out.push(end);
         end = start;
         slot = previous;
     }
@@ -449,10 +471,50 @@ fn optimize(text: &str, initial: usize, cont: usize) -> Option<Vec<Range<usize>>
         return Some(std::iter::once(0..text.len()).collect());
     }
     let points = candidates(text);
-    solve(&points, initial, cont, false, true)
-        .or_else(|| solve(&points, initial, cont, true, true))
-        .or_else(|| solve(&points, initial, cont, true, false))
-        .filter(|ranges| !ranges.is_empty())
+    let key = WrapKey {
+        initial,
+        continuation: cont,
+        points: points.iter().map(|p| p.shape).collect(),
+    };
+    if key.points.len() > 128 {
+        return cuts(&points, &choose_breaks(&key));
+    }
+    BREAKS.with_borrow_mut(|cache| {
+        if let Some(path) = cache.get(&key) {
+            return cuts(&points, path);
+        }
+        let path = choose_breaks(&key);
+        if cache.len() >= 128 {
+            cache.clear();
+        }
+        let result = cuts(&points, &path);
+        cache.insert(key, path);
+        result
+    })
+}
+
+// The solver depends only on break column positions, word counts and hyphens.
+// Convert its cached break indices back to byte ranges in each source string.
+fn cuts(points: &[Candidate], path: &[usize]) -> Option<Vec<Range<usize>>> {
+    (!path.is_empty()).then(|| {
+        std::iter::once(&0)
+            .chain(path)
+            .zip(path)
+            .map(|(&start, &end)| points[start].point.next..points[end].point.end)
+            .collect()
+    })
+}
+
+fn choose_breaks(key: &WrapKey) -> Vec<usize> {
+    let WrapKey {
+        initial,
+        continuation,
+        points,
+    } = key;
+    solve(points, *initial, *continuation, false, true)
+        .or_else(|| solve(points, *initial, *continuation, true, true))
+        .or_else(|| solve(points, *initial, *continuation, true, false))
+        .unwrap_or_default()
 }
 
 fn segment(runs: &[Inline], cols: usize, first: &[Inline], hanging: &[Inline]) -> Vec<Line> {
@@ -527,6 +589,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cached_breaks_use_the_current_sources_byte_positions() {
+        let first = "alpha h-ello wide word cool word hello world";
+        let second = "άλφαx h‐ello wide word cool word hello world";
+        let a = candidates(first);
+        let b = candidates(second);
+        assert_eq!(
+            a.iter().map(|p| p.shape).collect::<Vec<_>>(),
+            b.iter().map(|p| p.shape).collect::<Vec<_>>()
+        );
+        for text in [first, second] {
+            let points = candidates(text);
+            let key = WrapKey {
+                initial: 14,
+                continuation: 13,
+                points: points.iter().map(|p| p.shape).collect(),
+            };
+            let expected = cuts(&points, &choose_breaks(&key));
+            assert_eq!(optimize(text, 14, 13), expected);
+        }
+    }
+
+    #[test]
     fn bounded_emergency_uses_the_same_breaks_as_the_full_pass() {
         let mut state = 0x1829_u32;
         let mut word_len = || {
@@ -545,7 +629,7 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
                 .join(" ");
-            let points = candidates(&text);
+            let points: Vec<_> = candidates(&text).into_iter().map(|p| p.shape).collect();
             for first in [1, 12, 24, 31, 48, 70] {
                 for cont in [8, 24, 35, 80] {
                     let full = solve(&points, first, cont, true, false);

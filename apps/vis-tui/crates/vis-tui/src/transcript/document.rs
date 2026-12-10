@@ -8,6 +8,7 @@ use std::{
 };
 
 mod bands;
+mod packed;
 mod worker;
 
 use super::{Bubble, Disclosure, Role, bubble, paint::Row};
@@ -26,6 +27,27 @@ pub(super) struct Layout<'a> {
 }
 
 impl Layout<'_> {
+    fn measure(self, bubble: &Bubble) -> (Measure, Option<Vec<Row>>) {
+        let mut bands = Vec::new();
+        let rows = if self.cols > 4 {
+            bubble::layout_with_output(
+                bubble,
+                self.cols - 4,
+                self.folds,
+                self.answer_band,
+                self.native,
+                Some(&mut bands),
+            )
+        } else {
+            Vec::new()
+        };
+        if bands.is_empty() {
+            (Measure::new(&rows), Some(rows))
+        } else {
+            (Measure::packed(packed::Rows::new(rows, bands)), None)
+        }
+    }
+
     fn compute(self, bubble: &Bubble) -> Rows {
         Arc::new(self.rows(bubble))
     }
@@ -50,6 +72,7 @@ struct Measure {
     full: usize,
     before_user: usize,
     search: Option<SearchRows>,
+    packed: Option<Box<packed::Rows>>,
     bands: Vec<bands::Band>,
     exact: bool,
 }
@@ -61,6 +84,7 @@ impl Measure {
             full: search.full(),
             before_user: search.before_user,
             search: Some(search),
+            packed: None,
             bands: if rows.len() > CACHE_ROWS {
                 bands::Band::collect(rows)
             } else {
@@ -70,10 +94,36 @@ impl Measure {
         }
     }
 
+    fn packed(rows: packed::Rows) -> Self {
+        Self {
+            full: rows.len(),
+            before_user: rows.before_user(),
+            search: None,
+            packed: Some(Box::new(rows)),
+            bands: Vec::new(),
+            exact: true,
+        }
+    }
+
+    fn searchable(&self) -> bool {
+        self.search.is_some() || self.packed.is_some()
+    }
+
+    fn search(&self) -> Option<&SearchRows> {
+        self.search
+            .as_ref()
+            .or_else(|| self.packed.as_ref().map(|rows| rows.search()))
+    }
+
     fn adopt_search_height(&mut self) {
-        let search = self.search.as_ref().expect("packed search rows");
-        self.full = search.full();
-        self.before_user = search.before_user;
+        let (full, before_user) = if let Some(rows) = &self.packed {
+            (rows.len(), rows.before_user())
+        } else {
+            let search = self.search.as_ref().expect("packed search rows");
+            (search.full(), search.before_user)
+        };
+        self.full = full;
+        self.before_user = before_user;
         self.exact = true;
     }
 
@@ -89,6 +139,7 @@ impl Measure {
             full,
             before_user,
             search: None,
+            packed: None,
             bands: Vec::new(),
             exact: false,
         }
@@ -100,6 +151,33 @@ impl Measure {
         } else {
             self.full
         }
+    }
+
+    fn saved_height(&self) -> [u32; 2] {
+        // Large results need their paint window index as well as their height.
+        let (full, before_user) = if self.exact {
+            (self.full, self.before_user)
+        } else if let Some(search) = &self.search {
+            (search.full(), search.before_user)
+        } else {
+            return [0, 0];
+        };
+        if full <= CACHE_ROWS {
+            [full as u32, before_user as u32]
+        } else {
+            [0, 0]
+        }
+    }
+
+    fn restore([full, before_user]: [u32; 2]) -> Option<Self> {
+        (full != 0).then(|| Self {
+            full: full as usize,
+            before_user: before_user as usize,
+            search: None,
+            packed: None,
+            bands: Vec::new(),
+            exact: true,
+        })
     }
 }
 
@@ -321,6 +399,23 @@ impl Deref for RowAt {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Width {
+    cols: usize,
+    native: bool,
+    answer_band: bool,
+}
+
+impl From<Layout<'_>> for Width {
+    fn from(layout: Layout<'_>) -> Self {
+        Self {
+            cols: layout.cols,
+            native: layout.native,
+            answer_band: layout.answer_band,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Document {
     starts: Vec<usize>,
@@ -328,6 +423,8 @@ pub(super) struct Document {
     pending: BTreeSet<usize>,
     cache: RefCell<Cache>,
     heavy: Option<worker::Job>,
+    width: Option<Width>,
+    previous_heights: Option<(Width, Vec<[u32; 2]>)>,
     len: usize,
 }
 
@@ -390,10 +487,18 @@ impl Document {
     }
 
     fn band_slice(&self, index: usize, range: &Range<usize>) -> Option<Chunk> {
+        let measure = self.measures.get(index)?;
+        if let Some(rows) = &measure.packed {
+            let start = range.start.saturating_sub(PAINT_MARGIN);
+            let end = range.end.saturating_add(PAINT_MARGIN).min(rows.len());
+            return Some(Chunk {
+                start,
+                rows: Arc::new(rows.slice(start..end)),
+            });
+        }
         if range.len() > CACHE_ROWS {
             return None;
         }
-        let measure = self.measures.get(index)?;
         let search = measure.search.as_ref()?;
         let (start, rows) = measure
             .bands
@@ -476,7 +581,7 @@ impl Document {
             .iter()
             .enumerate()
             .flat_map(|(index, measure)| {
-                let search = measure.search.as_ref().expect("packed search rows");
+                let search = measure.search().expect("packed search rows");
                 search
                     .iter(search.len(bubbles.get(index + 1)))
                     .enumerate()
@@ -527,32 +632,51 @@ impl Document {
         !self.pending.is_empty()
     }
 
-    pub fn thumb_is_exact(&self, top: usize, height: usize, track: usize) -> bool {
-        let bottom = self.len.saturating_sub(height);
-        if !self.measuring() || top == 0 || top >= bottom {
+    pub fn thumb_is_exact(&self, top: usize, height: usize, track: usize, following: bool) -> bool {
+        if !self.measuring() {
             return true;
         }
-        let (index, _) = self.bubble_at(top).expect("interior row");
         // Every bubble has a header and separator. Far from the opposite edge,
         // a known prefix/suffix pins the thumb to one cell even at this lower bound.
         let min_bottom = self.measures.len().saturating_mul(2).saturating_sub(height);
+        let bottom = self.len.saturating_sub(height);
+        if min_bottom == 0 || bottom == 0 {
+            return false;
+        }
+        let top = top.min(bottom);
+        if top == 0 || (top == bottom && following) {
+            return true;
+        }
+        let (index, _) = self.bubble_at(top).expect("interior row");
         let span = track.saturating_sub(1);
         (self.pending.first().is_some_and(|&i| i > index) && top.saturating_mul(span) < min_bottom)
             || (self.pending.last().is_some_and(|&i| i < index)
                 && (bottom - top).saturating_mul(span) < min_bottom)
     }
 
-    pub fn reading_line(&self, index: usize, relative: usize) -> Option<ReadingLine> {
-        let rows = self.measures.get(index)?.search.as_ref()?;
+    pub fn reading_line(
+        &self,
+        index: usize,
+        relative: usize,
+        bubble: &Bubble,
+        layout: Layout<'_>,
+    ) -> Option<ReadingLine> {
+        let measure = self.measures.get(index)?;
+        let search = measure.search();
+        let fresh = (search.is_none() && measure.exact).then(|| layout.compute(bubble));
         let context = std::array::from_fn(|i| {
             let row = relative.checked_add_signed(i as isize - 2)?;
-            Some(rows.row(row)?.trim().to_owned())
+            if let Some(rows) = search {
+                Some(rows.row(row)?.trim().to_owned())
+            } else {
+                Some(fresh.as_ref()?.get(row)?.text().trim().to_owned())
+            }
         });
         Some(ReadingLine { relative, context })
     }
 
     pub fn relocate(&self, index: usize, line: ReadingLine) -> Option<usize> {
-        line.relocate(self.measures.get(index)?.search.as_ref()?)
+        line.relocate(self.measures.get(index)?.search()?)
     }
 
     pub fn anchor(&self, (index, relative): (usize, usize)) -> Option<usize> {
@@ -594,6 +718,9 @@ impl Document {
     }
 
     pub fn warm(&mut self, index: usize, limit: usize, bubbles: &[Bubble], layout: Layout<'_>) {
+        if !self.measuring() {
+            return;
+        }
         if limit == usize::MAX {
             self.finish_measurements(bubbles, layout);
             return;
@@ -613,7 +740,7 @@ impl Document {
             }) else {
                 break;
             };
-            if self.measures[next].search.is_none() && worker::heavy(&bubbles[next]) {
+            if !self.measures[next].searchable() && worker::heavy(&bubbles[next]) {
                 self.heavy = worker::Job::start(next, &bubbles[next], layout);
                 break;
             }
@@ -647,13 +774,13 @@ impl Document {
     fn measure(&mut self, index: usize, bubbles: &[Bubble], layout: Layout<'_>) -> usize {
         if self.pending.remove(&index) {
             let measure = &mut self.measures[index];
-            if measure.search.is_some() {
+            if measure.searchable() {
                 measure.adopt_search_height();
             } else {
-                let rows = layout.compute(&bubbles[index]);
-                *measure = Measure::new(&rows);
-                if !rows.is_empty() {
-                    self.cache.get_mut().insert(index, rows);
+                let (size, rows) = layout.measure(&bubbles[index]);
+                *measure = size;
+                if let Some(rows) = rows.filter(|rows| !rows.is_empty()) {
+                    self.cache.get_mut().insert(index, Arc::new(rows));
                 }
             }
         }
@@ -661,26 +788,39 @@ impl Document {
     }
 
     pub fn pack_search(&mut self, bubbles: &[Bubble], layout: Layout<'_>) {
-        if !self.measuring() || self.measures.iter().all(|m| m.search.is_some()) {
-            return;
-        }
+        self.pack(bubbles, layout, false);
+    }
+
+    fn pack(&mut self, bubbles: &[Bubble], layout: Layout<'_>, heights_only: bool) {
         // Search the same wrapped text as paint, including chrome, without
         // committing off-screen heights or retaining paint rows.
+        let missing = |m: &Measure| !(m.searchable() || heights_only && m.exact);
+        if !self.measures.iter().any(missing) {
+            return;
+        }
         let pack = |measures: &mut [Measure], offset| {
             for (i, measure) in measures.iter_mut().enumerate() {
-                if measure.search.is_none() {
-                    let rows = layout.rows(&bubbles[i + offset]);
-                    if rows.len() > CACHE_ROWS {
-                        measure.bands = bands::Band::collect(&rows);
-                    }
-                    measure.search = Some(SearchRows::new(&rows));
+                if missing(measure) {
+                    let (size, _) = layout.measure(&bubbles[i + offset]);
+                    measure.search = size.search;
+                    measure.bands = size.bands;
+                    measure.packed = size.packed;
                 }
             }
         };
-        if self.pending.len() < 512 {
+        let n = if heights_only {
+            self.pending.len()
+        } else {
+            self.measures.len()
+        };
+        if n < 512 {
             pack(&mut self.measures, 0);
         } else {
-            let mid = *self.pending.iter().nth(self.pending.len() / 2).unwrap();
+            let mid = if heights_only {
+                *self.pending.iter().nth(n / 2).unwrap()
+            } else {
+                n / 2
+            };
             let (left, right) = self.measures.split_at_mut(mid);
             std::thread::scope(|scope| {
                 scope.spawn(|| pack(left, 0));
@@ -690,8 +830,11 @@ impl Document {
     }
 
     fn finish_measurements(&mut self, bubbles: &[Bubble], layout: Layout<'_>) {
+        if !self.measuring() {
+            return;
+        }
         self.heavy = None;
-        self.pack_search(bubbles, layout);
+        self.pack(bubbles, layout, true);
         for i in std::mem::take(&mut self.pending) {
             self.measures[i].adopt_search_height();
         }
@@ -707,6 +850,42 @@ impl Document {
     }
 
     pub fn rebuild(&mut self, old: &[Bubble], new: &[Bubble], layout: Layout<'_>, estimate: bool) {
+        self.width = Some(layout.into());
+        self.previous_heights = None;
+        self.rebuild_rows(old, new, layout, estimate, &[]);
+    }
+
+    pub fn reflow(&mut self, bubbles: &[Bubble], layout: Layout<'_>, estimate: bool) {
+        // Across a width-only change, bubble identity and disclosure are unchanged.
+        // A rebuild for new content or folds clears the spare width.
+        let width = Width::from(layout);
+        let saved = self
+            .previous_heights
+            .take()
+            .filter(|(old, _)| *old == width)
+            .map(|(_, heights)| heights)
+            .unwrap_or_default();
+        self.previous_heights = self
+            .width
+            .replace(width)
+            .filter(|old| *old != width)
+            .map(|old| {
+                (
+                    old,
+                    self.measures.iter().map(Measure::saved_height).collect(),
+                )
+            });
+        self.rebuild_rows(&[], bubbles, layout, estimate, &saved);
+    }
+
+    fn rebuild_rows(
+        &mut self,
+        old: &[Bubble],
+        new: &[Bubble],
+        layout: Layout<'_>,
+        estimate: bool,
+        heights: &[[u32; 2]],
+    ) {
         self.heavy = None;
         #[cfg(test)]
         let old = if self.cache.get_mut().eager {
@@ -761,12 +940,17 @@ impl Document {
                 }
                 size
             } else if estimate {
-                Measure::estimate(previous_sizes.get(index), bubble, layout.cols)
+                heights
+                    .get(index)
+                    .copied()
+                    .and_then(Measure::restore)
+                    .unwrap_or_else(|| {
+                        Measure::estimate(previous_sizes.get(index), bubble, layout.cols)
+                    })
             } else {
-                let rows = layout.compute(bubble);
-                let size = Measure::new(&rows);
-                if !rows.is_empty() {
-                    cache.insert(index, rows);
+                let (size, rows) = layout.measure(bubble);
+                if let Some(rows) = rows.filter(|rows| !rows.is_empty()) {
+                    cache.insert(index, Arc::new(rows));
                 }
                 size
             };
@@ -903,7 +1087,7 @@ mod tests {
         document.rebuild(&[], &bubbles, layout, false);
         assert!(document.len() >= 100_000);
         let exact = layout.rows(&bubbles[0]);
-        for start in [400, 50_000, 99_900] {
+        for start in [0, 400, 50_000, exact.len() - 24] {
             let paint = || {
                 document
                     .paint_window(start..start + 24, &bubbles, layout)
@@ -921,10 +1105,78 @@ mod tests {
             let first = paint();
             let hit_pass = paint();
             assert_eq!(first.len(), 24);
-            assert!(first.iter().all(|row| row.text().trim() == "tool result"));
+            assert_eq!(
+                first.iter().map(|row| row.text()).collect::<Vec<_>>(),
+                exact[start..start + 24]
+                    .iter()
+                    .map(Row::text)
+                    .collect::<Vec<_>>()
+            );
             assert!(Arc::ptr_eq(&first[0].0, &hit_pass[0].0));
             assert!(document.cache.borrow().rows <= 24 + 64);
         }
+    }
+
+    #[test]
+    fn an_estimated_bottom_does_not_prove_a_parked_thumb_or_track() {
+        let bubbles: Vec<_> = (0..100)
+            .map(|i| Bubble::assistant(i.to_string(), ""))
+            .collect();
+        let folds = Disclosure::default();
+        let layout = Layout {
+            cols: 80,
+            folds: &folds,
+            answer_band: false,
+            native: false,
+        };
+        let mut doc = Document::default();
+        doc.rebuild(&[], &bubbles, layout, true);
+        assert!(!doc.thumb_is_exact(0, 320, 321, false));
+        let bottom = doc.len() - 24;
+        assert!(!doc.thumb_is_exact(bottom, 24, 25, false));
+        assert!(doc.thumb_is_exact(bottom, 24, 25, true));
+    }
+
+    #[test]
+    fn reflow_reuses_heights_but_not_rows_at_a_previous_width() {
+        let bubbles: Vec<_> = (0..70)
+            .map(|i| Bubble::assistant(i.to_string(), "the long answer wraps ".repeat(4)))
+            .collect();
+        let folds = Disclosure::default();
+        let mut wide = Layout {
+            cols: 80,
+            folds: &folds,
+            answer_band: false,
+            native: false,
+        };
+        let narrow = Layout { cols: 40, ..wide };
+        let mut doc = Document::default();
+        doc.rebuild(&[], &bubbles, wide, false);
+        let length = doc.len();
+        doc.reflow(&bubbles, narrow, true);
+        doc.finish_measurements(&bubbles, narrow);
+        assert!(doc.len() > length);
+        doc.reflow(&bubbles, wide, true);
+        assert_eq!(doc.len(), length);
+        assert!(!doc.measuring());
+        assert!(doc.measures.iter().all(|m| !m.searchable()));
+        doc.pack_search(&bubbles, wide);
+        assert_eq!(doc.search_rows(&bubbles).count(), length);
+
+        let mut edited = bubbles.clone();
+        edited[10].text.push_str("more text ".repeat(25).as_str());
+        doc.rebuild(&bubbles, &edited, wide, false);
+        doc.reflow(&edited, narrow, true);
+        assert!(
+            doc.measuring(),
+            "content change must discard the previous width"
+        );
+        wide.answer_band = true;
+        doc.reflow(&edited, wide, true);
+        assert!(
+            doc.measuring(),
+            "an answer surface change must not reuse stale heights"
+        );
     }
 
     #[test]

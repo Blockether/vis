@@ -2362,3 +2362,158 @@ fn perf_heavy_transcript_input() {
         &mut switches,
     );
 }
+
+/// Run in release mode, once per fixture and binary, with the benchmark lock held.
+#[test]
+#[ignore = "manual input latency benchmark"]
+fn perf_input_frames() {
+    use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    use std::{hint::black_box, time::Instant};
+
+    let fixture = std::env::var("VIS_TRANSCRIPT_LATENCY").unwrap_or_else(|_| "wheel".into());
+    let turns = if fixture == "heavy" {
+        100
+    } else {
+        std::env::var("VIS_TRANSCRIPT_BENCH_TURNS")
+            .unwrap_or_else(|_| "2000".into())
+            .parse::<usize>()
+            .unwrap()
+    };
+    let mut bubbles: Vec<_> = (0..turns)
+        .map(|i| {
+            let text = if fixture == "heavy" {
+                format!("Turn {i}")
+            } else {
+                format!(
+                    "Turn {i}. {}",
+                    "**Verbatim** [site](https://example.com) wraps at normal widths. ".repeat(4)
+                )
+            };
+            Bubble::assistant(i.to_string(), text)
+        })
+        .collect();
+    if fixture == "heavy" {
+        let mut bubble = Bubble::assistant("huge", "");
+        bubble
+            .iterations
+            .push(json!({"forms": [{"stdout": "tool result
+".repeat(100_000)}]}));
+        bubbles.insert(80, bubble);
+    }
+    let area = Rect::new(0, 0, 82, 25);
+    let resize = |state: &mut TranscriptState, area| {
+        let body = crate::shell::viewport::content(area);
+        update(
+            state,
+            TranscriptMsg::Resize {
+                columns: body.width.into(),
+                rows: body.height.into(),
+                answer_band: false,
+            },
+        );
+    };
+    let open = || {
+        let mut state = TranscriptState {
+            session: Some(("input".into(), 1)),
+            ..Default::default()
+        };
+        state.folds.set_all(true);
+        resize(&mut state, area);
+        update(
+            &mut state,
+            TranscriptMsg::Replace {
+                bubbles: bubbles.clone(),
+                has_older: false,
+            },
+        );
+        state
+    };
+    let mut runtime = crate::shell::runtime::Runtime::default();
+    runtime.transcript.insert("input".into(), open());
+    if fixture == "tabs" {
+        runtime.transcript.insert("other".into(), open());
+    }
+    if fixture == "resize" {
+        let state = runtime.transcript.get_mut("input").unwrap();
+        state.finish_measurements();
+        update(state, TranscriptMsg::ScrollTo(state.bottom() / 2));
+    }
+    let theme = Theme::by_id("blockether-dark").unwrap();
+    let mut samples = Vec::new();
+    for i in 0..31 {
+        let sid = if fixture == "tabs" && i % 2 == 1 {
+            "other"
+        } else {
+            "input"
+        };
+        let area = Rect {
+            width: area.width + u16::from(fixture == "resize" && i % 2 == 0),
+            ..area
+        };
+        let start = Instant::now();
+        if fixture == "bar" {
+            let button = MouseButton::Left;
+            let kind = if i == 0 {
+                MouseEventKind::Down(button)
+            } else {
+                MouseEventKind::Drag(button)
+            };
+            black_box(runtime.transcript_mouse(
+                sid,
+                area,
+                MouseEvent {
+                    kind,
+                    column: area.right() - 2,
+                    row: 10 + (i % 5),
+                    modifiers: KeyModifiers::NONE,
+                },
+                1,
+            ));
+        }
+        let state = runtime.transcript.get_mut(sid).unwrap();
+        match fixture.as_str() {
+            "resize" => resize(state, area),
+            "midpoint" => {
+                state.finish_measurements();
+                let offset = if i % 2 == 0 {
+                    state.bottom() / 2
+                } else {
+                    state.bottom()
+                };
+                update(state, TranscriptMsg::ScrollTo(offset));
+            }
+            "bar" => {}
+            "wheel" | "tabs" | "heavy" => {
+                update(state, TranscriptMsg::ScrollUp(1));
+            }
+            _ => panic!("unknown fixture {fixture}"),
+        }
+        update(state, TranscriptMsg::Tick);
+        state.prepare_scrollbar(area);
+        let body = crate::shell::viewport::content(area);
+        let mut buffer = Buffer::empty(area);
+        render_body(body, &mut buffer, state, theme);
+        if let Some(bar) = crate::shell::viewport::Bar::new(area, state) {
+            bar.paint(&mut buffer, theme);
+        }
+        black_box(body_hits(body, state));
+        samples.push(start.elapsed().as_secs_f64() * 1_000.0);
+        state.prefetch();
+        state.warm();
+    }
+    println!("sample order {samples:?}");
+    samples.sort_by(f64::total_cmp);
+    let max = samples[samples.len() - 1];
+    println!(
+        "{fixture}/{turns} ms: {:.3} [{:.3}, {max:.3}]",
+        samples[samples.len() / 2],
+        samples[0]
+    );
+    if let Ok(limit) = std::env::var("VIS_TRANSCRIPT_BASELINE_MAX_MS") {
+        let limit: f64 = limit.parse().unwrap();
+        assert!(
+            max <= limit + 2.0,
+            "{fixture}: {max:.3} ms > baseline {limit:.3} ms + 2 ms"
+        );
+    }
+}

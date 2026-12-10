@@ -47,7 +47,7 @@ impl Job {
                     answer_band,
                     native,
                 };
-                let size = Measure::new(&layout.rows(&bubble));
+                let (size, _) = layout.measure(&bubble);
                 let _ = send.send(size);
             })
             .ok()?;

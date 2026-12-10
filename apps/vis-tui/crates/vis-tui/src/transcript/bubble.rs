@@ -1,3 +1,6 @@
+mod output;
+pub(super) use output::PlainOutput;
+
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
 use serde_json::Value;
 use vis_tui_text::{Style, ellipsize, width, word_wrap};
@@ -15,6 +18,17 @@ pub(super) fn layout(
     folds: &Disclosure,
     answer_band: bool,
     native: bool,
+) -> Vec<Row> {
+    layout_with_output(bubble, cols, folds, answer_band, native, None)
+}
+
+pub(super) fn layout_with_output(
+    bubble: &Bubble,
+    cols: usize,
+    folds: &Disclosure,
+    answer_band: bool,
+    native: bool,
+    mut output: Option<&mut Vec<PlainOutput>>,
 ) -> Vec<Row> {
     let mut rows = Vec::new();
     let user = bubble.role == Role::User;
@@ -116,7 +130,7 @@ pub(super) fn layout(
     if user {
         user_body(&mut rows, bubble, cols, queued, folds, native);
     } else if error {
-        trace_rows(&mut rows, bubble, cols, folds);
+        trace_rows(&mut rows, bubble, cols, folds, &mut output);
         let error = if bubble.error.is_null() {
             Value::String(bubble.text.clone())
         } else {
@@ -144,6 +158,7 @@ pub(super) fn layout(
             answer_band,
             cancelled,
             native,
+            &mut output,
         );
         for row in rows
             .iter_mut()
@@ -564,6 +579,10 @@ fn error_body(rows: &mut Vec<Row>, error: &Value, cols: usize) {
     rows.push(bottom);
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "paint and compact output share the same answer layout"
+)]
 fn assistant_body(
     rows: &mut Vec<Row>,
     bubble: &Bubble,
@@ -572,8 +591,9 @@ fn assistant_body(
     answer_band: bool,
     cancelled: bool,
     native: bool,
+    output: &mut Option<&mut Vec<PlainOutput>>,
 ) {
-    trace_rows(rows, bubble, cols, folds);
+    trace_rows(rows, bubble, cols, folds, output);
     if let Some(progress) = &bubble.progress {
         while rows.len() > 1
             && rows
@@ -649,7 +669,13 @@ fn assistant_body(
 /// The gateway puts the steps into runs (`run: {head, kind}` on each step). Adjacent steps
 /// with the same head are one run with one digest. A run of kind `error` is one error card,
 /// with a count when the error repeats. A step without `run` is a run of its own.
-fn trace_rows(rows: &mut Vec<Row>, bubble: &Bubble, cols: usize, folds: &Disclosure) {
+fn trace_rows(
+    rows: &mut Vec<Row>,
+    bubble: &Bubble,
+    cols: usize,
+    folds: &Disclosure,
+    output: &mut Option<&mut Vec<PlainOutput>>,
+) {
     if !bubble.show_iterations {
         return;
     }
@@ -660,7 +686,7 @@ fn trace_rows(rows: &mut Vec<Row>, bubble: &Bubble, cols: usize, folds: &Disclos
             .or_else(|| step_error(step));
         match (step["run"]["kind"].as_str(), error) {
             (Some("error"), Some(error)) => trace_error(rows, error, run.len(), cols),
-            _ => iteration(rows, bubble, &run, cols, folds),
+            _ => iteration(rows, bubble, &run, cols, folds, output),
         }
     }
 }
@@ -731,7 +757,13 @@ pub(super) fn copy_trace(bubble: &Bubble, cols: usize) -> String {
     folds.set_all(true);
     // Clipboard content is narrower than the visible transcript band.
     let mut trace = Vec::new();
-    trace_rows(&mut trace, bubble, cols.saturating_sub(7).max(12), &folds);
+    trace_rows(
+        &mut trace,
+        bubble,
+        cols.saturating_sub(7).max(12),
+        &folds,
+        &mut None,
+    );
     let mut lines: Vec<_> = trace.iter().map(clipboard_line).collect();
     if !trace.is_empty() {
         // Keep the outside margin and inside answer pad as separate blank lines.
@@ -896,6 +928,7 @@ fn iteration(
     run: &[(usize, &Value)],
     cols: usize,
     folds: &Disclosure,
+    output: &mut Option<&mut Vec<PlainOutput>>,
 ) {
     let Some(&(head, first)) = run.first() else {
         return;
@@ -1040,7 +1073,7 @@ fn iteration(
     }
     for group in super::execution::groups(run) {
         let node = format!("{}:{}:{}", bubble.id, group.step + 1, group.form + 1);
-        form_rows(rows, &group.value, cols, folds, &node);
+        form_rows(rows, &group.value, cols, folds, &node, output);
     }
     for &(index, step) in run {
         for error in list(step, "errors") {
@@ -1051,7 +1084,14 @@ fn iteration(
     }
 }
 
-fn form_rows(rows: &mut Vec<Row>, form: &Value, cols: usize, folds: &Disclosure, node: &str) {
+fn form_rows(
+    rows: &mut Vec<Row>,
+    form: &Value,
+    cols: usize,
+    folds: &Disclosure,
+    node: &str,
+    output: &mut Option<&mut Vec<PlainOutput>>,
+) {
     let source = source(form);
     let code_id = format!("{node}:code");
     let expanded = folds.open(&code_id, false);
@@ -1128,12 +1168,15 @@ fn form_rows(rows: &mut Vec<Row>, form: &Value, cols: usize, folds: &Disclosure,
             style,
             2,
             true,
+            output,
         );
     }
     let stdout = text(form, "stdout").trim_end();
     let has_result = !stdout.trim().is_empty() && (source.is_empty() || expanded);
     if has_result {
-        result_band(rows, stdout, cols, folds, node, "RESULT", CODE, 4, false);
+        result_band(
+            rows, stdout, cols, folds, node, "RESULT", CODE, 4, false, output,
+        );
     }
     let activity = &form["activity"];
     if !has_result
@@ -1145,7 +1188,10 @@ fn form_rows(rows: &mut Vec<Row>, form: &Value, cols: usize, folds: &Disclosure,
     activity::band(rows, activity, cols, folds, node);
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "both output modes use the same band chrome"
+)]
 fn result_band(
     rows: &mut Vec<Row>,
     body: &str,
@@ -1156,10 +1202,21 @@ fn result_band(
     style: Style,
     inset: usize,
     error: bool,
+    output: &mut Option<&mut Vec<PlainOutput>>,
 ) {
     let key = format!("{node}:{}", if error { "failed" } else { "result" });
-    let lines = prose::code_rows(body, "", cols.saturating_sub(inset + 2));
     let open = folds.open(&key, false);
+    let room = cols.saturating_sub(inset + 2).max(1);
+    let plain = if open && output.is_some() {
+        PlainOutput::new(body, room, cols, inset, style)
+    } else {
+        None
+    };
+    let lines = if plain.is_none() {
+        prose::code_rows(body, "", room)
+    } else {
+        Vec::new()
+    };
     let fill = ink(style, CODE.fg);
     if error
         || rows
@@ -1181,6 +1238,10 @@ fn result_band(
     rows.push(row);
     rows.push(Row::band(cols, fill));
     if open {
+        if let Some((mut plain, output)) = plain.zip(output.as_deref_mut()) {
+            plain.at = rows.len();
+            output.push(plain);
+        }
         for line in lines {
             let mut row = Row::band(cols, style);
             let mut at = inset;
