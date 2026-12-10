@@ -174,7 +174,6 @@
       "source": {
         "text": "x",
         "blob": {
-          "token": "inbound-0",
           "bytes": 41,
           "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         }
@@ -188,7 +187,6 @@
       "revision": 1,
       "source": {
         "blob": {
-          "token": "inbound-0",
           "bytes": 4194305,
           "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         }
@@ -206,7 +204,6 @@
       "id": 5,
       "op": "restore",
       "source": {
-        "token": "inbound-0",
         "bytes": 41,
         "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "path": "/tmp/state"
@@ -214,7 +211,7 @@
       "codec": {"id": "fixture", "version": 3}
     }
   },
-  "capture sink above ceiling": {"frame": {"id": 8, "op": "capture", "sink": {"token": "output", "max_bytes": 268435457}}},
+  "capture sink above ceiling": {"frame": {"id": 8, "op": "capture", "sink": {"max_bytes": 268435457}}},
   "unknown diagnostic kind": {"frame": {"id": 8, "op": "diagnostics", "kind": "process", "eval": 3}},
   "error and value": {"frame": {"id": 2, "value": {}, "error": {"code": "state", "message": "not idle"}}},
   "error without code": {"frame": {"id": 2, "error": {"message": "not idle"}}},

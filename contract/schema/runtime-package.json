@@ -297,7 +297,11 @@
       "maxProperties": 3,
       "properties": {
         "package": {"$ref": "#/$defs/argv"},
-        "session": {"$ref": "#/$defs/argv"},
+        "session": {
+          "$ref": "#/$defs/argv",
+          "description": "Use stdin and stdout for the session protocol. Do not pass a control socket path.",
+          "items": {"not": {"pattern": "\\$\\{control_socket\\}"}}
+        },
         "extension": {"$ref": "#/$defs/argv"}
       }
     },

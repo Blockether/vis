@@ -105,7 +105,6 @@
       "revision": 1,
       "source": {
         "blob": {
-          "token": "inbound-0",
           "bytes": 41,
           "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         }
@@ -140,7 +139,9 @@
       }
     }
   },
-  "capture": {"frame": {"id": 6, "op": "capture", "sink": {"token": "outbound-0", "max_bytes": 1024}}},
+  "invoke blob": {"frame": {"id": 4, "op": "invoke", "eval": 3, "revision": 1, "tool": "echo", "args_blob": {"bytes": 2, "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"}}},
+  "invoke blob reply": {"frame": {"id": 4, "value_blob": {"bytes": 2, "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"}}},
+  "capture": {"frame": {"id": 6, "op": "capture", "sink": {"max_bytes": 1024}}},
   "capture reply": {
     "definition": "capture_reply",
     "frame": {"id": 6, "value": {"omissions": [{"name": "handle", "reason": "not serializable"}]}}
@@ -150,7 +151,6 @@
       "id": 7,
       "op": "restore",
       "source": {
-        "token": "inbound-0",
         "bytes": 41,
         "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       },

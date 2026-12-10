@@ -1,0 +1,5 @@
+{
+  "chunk": {"stream_id": 4, "data_hex": "610a0062", "frame_hex": "00000000000000000400000004610a0062"},
+  "end": {"stream_id": 4, "data_hex": "", "frame_hex": "00000000000000000400000000"},
+  "oversize_header_hex": "00000000000000000400010001"
+}

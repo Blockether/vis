@@ -2,7 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://vis.blockether.com/schema/runtime-session.json",
   "title": "Native session control frames",
-  "description": "Strict UTF-8 NDJSON, no duplicate keys. Limit encoded bytes including LF, JSON nesting, and each decoded UTF-8 byte field. IDs increase per sender. The pending request, not the peer, selects the success reply definition. Aggregate metadata, argument, result, state and queue budgets require transport checks beyond JSON Schema.",
+  "description": "The host writes to peer stdin; the peer writes to stdout. Only protocol frames use these pipes. Control frames are strict UTF-8 NDJSON with no duplicate keys. Limit encoded bytes including LF, JSON nesting, and each decoded UTF-8 byte field. IDs increase per sender. The pending request, not the peer, selects the success reply definition. Aggregate metadata, argument, result, state and queue budgets require transport checks beyond JSON Schema.",
+  "x-vis-pipe-transport": {
+    "bulk_chunk_bytes": 65536,
+    "description": "At a frame boundary a NUL starts a bulk frame; any other first byte starts an NDJSON control frame. After NUL, read an unsigned 64-bit stream ID and an unsigned 32-bit payload length, both big-endian, then exactly that many raw bytes. Header bytes do not count toward frame_bytes. A zero payload length ends the stream. EOF is not an end marker. The sender writes at most one bulk chunk before giving ready control frames a chance to write. The reader must keep routing control while a bulk stream is open.",
+    "lifecycle": "Eval source, restore state and an invoke reply with value_blob open host-to-peer streams. A capture request or an invoke with args_blob opens a peer-to-host stream. The stream ID is the matching request ID. The control frame that opens the stream must precede all chunks. Each direction may have one open stream. A capture ends the stream before its success reply; an error reply may abort its stream. A stream with sealed input must end before the receiver consumes the value. The receiver enforces the declared byte count or sink limit and verifies the input SHA-256. A seal mismatch fails the operation. An oversize chunk, overflow, unknown stream, second end marker, or partial frame is a connection error."
+  },
   "oneOf": [
     {"$ref": "#/$defs/hello"},
     {"$ref": "#/$defs/configure"},
@@ -16,6 +21,7 @@
     {"$ref": "#/$defs/shutdown"},
     {"$ref": "#/$defs/diagnostics"},
     {"$ref": "#/$defs/success_reply"},
+    {"$ref": "#/$defs/invoke_blob_reply"},
     {"$ref": "#/$defs/error_reply"}
   ],
   "$defs": {
@@ -76,21 +82,31 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "token": {"type": "string", "minLength": 1, "maxLength": 128, "x-vis-max-bytes": 128},
         "bytes": {"type": "integer", "minimum": 0, "maximum": 268435456},
         "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$(?![\\s\\S])"}
       },
-      "required": ["token", "bytes", "sha256"],
-      "description": "One-use host-issued input reference for the separate private bulk stream. Bind token to the operation, direction and generation."
+      "required": ["bytes", "sha256"],
+      "description": "Length and SHA-256 of the host-to-peer stream opened by this request."
     },
     "sink": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "token": {"type": "string", "minLength": 1, "maxLength": 128, "x-vis-max-bytes": 128},
         "max_bytes": {"type": "integer", "minimum": 1, "maximum": 268435456}
       },
-      "required": ["token", "max_bytes"]
+      "required": ["max_bytes"]
+    },
+    "invoke_blob": {
+      "$ref": "#/$defs/blob",
+      "properties": {"bytes": {"minimum": 1, "maximum": 1048576}},
+      "description": "Seal for one strict UTF-8 JSON value with no trailing data or duplicate keys. Large invoke arguments or results can use this instead of inline JSON."
+    },
+    "invoke_blob_reply": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"id": {"$ref": "#/$defs/id"}, "value_blob": {"$ref": "#/$defs/invoke_blob"}},
+      "required": ["id", "value_blob"],
+      "description": "Only an invoke success reply may send its value in a bulk stream instead of inline."
     },
     "source": {
       "oneOf": [
@@ -320,9 +336,11 @@
         "eval": {"$ref": "#/$defs/id"},
         "revision": {"$ref": "#/$defs/revision"},
         "tool": {"type": "string", "minLength": 1, "maxLength": 128, "x-vis-max-bytes": 128},
-        "args": {"type": "object"}
+        "args": {"type": "object"},
+        "args_blob": {"$ref": "#/$defs/invoke_blob"}
       },
-      "required": ["id", "op", "eval", "revision", "tool", "args"],
+      "required": ["id", "op", "eval", "revision", "tool"],
+      "oneOf": [{"required": ["args"]}, {"required": ["args_blob"]}],
       "description": "Peer to host. Validate the tool, named arguments and permission in the matching eval and revision."
     },
     "invoke_cancel": {
