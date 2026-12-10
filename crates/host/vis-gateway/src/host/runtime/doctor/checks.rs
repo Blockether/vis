@@ -125,6 +125,41 @@ pub(super) fn jail(
     Some(vis(Level::Error, "jail", found.problem).fix(found.fix))
 }
 
+#[cfg(unix)]
+pub(super) fn rootless_jail(config: &Value, cwd: &Path, home: &Path) -> Vec<Message> {
+    use std::os::unix::fs::FileTypeExt;
+
+    let mut messages = vec![vis(
+        Level::Info,
+        "jail",
+        "Linux rootless shell: no AF_UNIX endpoints, no /proc reads (ps is unavailable), and no explicit bind.".into(),
+    )];
+    if config.pointer("/jail/enabled").and_then(Value::as_bool) != Some(true) {
+        return messages;
+    }
+    let roots = crate::policy_settings::declared_roots(config, cwd, home, true).unwrap_or_default();
+    for root in roots {
+        if root
+            .path
+            .metadata()
+            .is_ok_and(|meta| meta.file_type().is_socket())
+        {
+            messages.push(
+                vis(
+                    Level::Warn,
+                    "jail",
+                    format!(
+                        "Linux rootless jail cannot grant the Unix socket {}.",
+                        root.path.display()
+                    ),
+                )
+                .fix("Enable user namespaces or turn off the shell jail."),
+            );
+        }
+    }
+    messages
+}
+
 fn host_os() -> &'static str {
     match std::env::consts::OS {
         "macos" => "macos",
@@ -582,6 +617,27 @@ mod tests {
         );
         assert_eq!(jail(&Namespaces::Available, false), None);
         assert_eq!(jail(&unavailable, true), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rootless_doctor_names_configured_unix_sockets() {
+        let root = Path::new("/tmp").join(format!("vis-doctor-socket-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let socket = root.join("agent.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let config = json!({
+            "jail": {"enabled": true, "filesystem": {"allow": ["agent"]}},
+            "filesystem": {"roots": [{"id": "agent", "path": socket}]}
+        });
+        let messages = rootless_jail(&config, &root, &root);
+        drop(listener);
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(messages[0].level, Level::Info);
+        assert!(messages[0].message.contains("AF_UNIX"));
+        assert!(messages[0].message.contains("/proc"));
+        assert_eq!(messages[1].level, Level::Warn);
+        assert!(messages[1].message.contains("agent.sock"));
     }
 
     use serde_json::json;

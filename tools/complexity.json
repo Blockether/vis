@@ -61,13 +61,13 @@
   },
   "vis-gateway": {
     "files": 168,
-    "loc": 54694,
-    "branches": 10194
+    "loc": 54731,
+    "branches": 10199
   },
   "vis-guest": {
     "files": 54,
-    "loc": 12249,
-    "branches": 2310
+    "loc": 12284,
+    "branches": 2317
   },
   "vis-inference": {
     "files": 20,
@@ -91,7 +91,7 @@
   },
   "vis-policy": {
     "files": 4,
-    "loc": 725,
+    "loc": 727,
     "branches": 180
   },
   "vis-providers": {
@@ -121,7 +121,7 @@
   },
   "vis-tools": {
     "files": 47,
-    "loc": 15234,
+    "loc": 15235,
     "branches": 2755
   },
   "xtask": {

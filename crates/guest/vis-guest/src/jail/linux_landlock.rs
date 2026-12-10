@@ -6,7 +6,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::CString,
     io,
-    os::unix::ffi::OsStrExt,
+    os::unix::{ffi::OsStrExt, fs::FileTypeExt},
     path::{Path, PathBuf},
     process::Command,
 };
@@ -20,22 +20,25 @@ type Grants = BTreeMap<PathBuf, u8>;
 
 pub(in crate::jail) fn compile(
     profile: &Profile,
+    home: &Path,
     temp: &Path,
     command: &mut Command,
 ) -> io::Result<LaunchPolicy> {
-    let mode = match profile.egress {
-        Egress::Off => b"landlock:off\n".as_slice(),
-        Egress::Open => b"landlock:open\n".as_slice(),
-        Egress::Proxy { .. } => return Err(unsupported("network proxy ports")),
+    let mode = match (&profile.egress, profile.landlock_shell) {
+        (Egress::Off, false) => b"landlock:off\n".as_slice(),
+        (Egress::Open, false) => b"landlock:open\n".as_slice(),
+        (Egress::Off, true) => b"landlock:shell-off\n".as_slice(),
+        (Egress::Open, true) => b"landlock:shell-open\n".as_slice(),
+        (Egress::Proxy { .. }, _) => return Err(unsupported("network proxy ports")),
     };
     if !profile.inbound.is_empty() {
         return Err(unsupported("inbound network ports"));
     }
-    if profile.keychain || !profile.unix_connect.is_empty() || !profile.unix_socket_dirs.is_empty()
-    {
-        return Err(unsupported("Unix socket grants"));
+    check_sockets(profile)?;
+    if profile.keychain {
+        return Err(unsupported("keychain socket access"));
     }
-    let grants = grants(profile, temp)?;
+    let grants = grants(profile, home, temp)?;
     check_rules(profile, &grants, "deny_read", &profile.deny_read, 0)?;
     check_rules(profile, &grants, "deny_write", &profile.deny_write, WRITE)?;
     // On Linux this field also masks system executables by basename.
@@ -52,7 +55,31 @@ pub(in crate::jail) fn compile(
     })
 }
 
-fn grants(profile: &Profile, temp: &Path) -> io::Result<Grants> {
+fn check_sockets(profile: &Profile) -> io::Result<()> {
+    let socket = profile
+        .unix_connect
+        .first()
+        .or_else(|| profile.unix_socket_dirs.first())
+        .or_else(|| {
+            profile
+                .read_only
+                .iter()
+                .chain(&profile.read_write)
+                .find(|path| {
+                    path.metadata()
+                        .is_ok_and(|meta| meta.file_type().is_socket())
+                })
+        });
+    if let Some(path) = socket {
+        return Err(unsupported(&format!(
+            "the Unix socket grant for {}. Enable user namespaces or turn off the shell jail",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+fn grants(profile: &Profile, home: &Path, temp: &Path) -> io::Result<Grants> {
     let restricted = profile.exec_root.is_some();
     let mut grants = Grants::new();
     for path in (if restricted { LOADER_DATA } else { SYSTEM })
@@ -78,6 +105,16 @@ fn grants(profile: &Profile, temp: &Path) -> io::Result<Grants> {
         "/dev/urandom",
     ] {
         grant(&mut grants, Path::new(path), WRITE)?;
+    }
+    if profile.landlock_shell {
+        grant(&mut grants, Path::new("/dev/shm"), WRITE)?;
+        for path in [home.join(".local/bin"), home.join(".cargo/bin")] {
+            // Do not turn a symlink out of the bin directory into a new grant.
+            if path.canonicalize().is_ok_and(|resolved| resolved == path) {
+                grant_path(&path)?;
+                *grants.entry(path).or_default() |= EXECUTE;
+            }
+        }
     }
     for path in &profile.read_only {
         grant(&mut grants, path, EXECUTE)?;
@@ -204,6 +241,46 @@ fn unsupported(field: &str) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refuses_a_granted_socket_by_name() {
+        let temp = tempfile::tempdir().unwrap();
+        let socket = temp.path().join("agent.sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let profile = Profile {
+            read_only: vec![socket.clone()],
+            ..Profile::default()
+        };
+        let mut command = Command::new("/bin/bash");
+        let err = compile(&profile, temp.path(), temp.path(), &mut command)
+            .err()
+            .expect("socket grant must fail");
+        let message = err.to_string();
+        assert!(message.contains(socket.to_str().unwrap()), "{message}");
+        assert!(message.contains("user namespaces") && message.contains("shell jail"));
+    }
+
+    #[test]
+    fn only_shells_get_shared_memory_and_home_executables() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let bin = home.join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let profile = Profile::default();
+        let strict = grants(&profile, &home, &home).unwrap();
+        assert!(!strict.contains_key(&bin));
+        let shell = Profile {
+            landlock_shell: true,
+            ..profile
+        };
+        let grants = grants(&shell, &home, &home).unwrap();
+        assert_eq!(grants.get(&bin), Some(&EXECUTE));
+        if let Ok(shm) = Path::new("/dev/shm").canonicalize() {
+            assert!(!strict.contains_key(&shm));
+            assert_eq!(grants.get(&shm), Some(&WRITE));
+        }
+        assert!(!grants.contains_key(Path::new("/proc")));
+    }
 
     #[test]
     fn disjoint_deny_write_keeps_package_files_read_only() {

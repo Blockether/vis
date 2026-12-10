@@ -29,11 +29,15 @@ Linux prefers the namespace jail. On a host that blocks unprivileged user or mou
 namespaces, it uses Landlock (ABI 3 or later) and seccomp. The latter uses host paths
 and PIDs. It exposes no shared `/tmp` unless granted and refuses nested path masks,
 Unix socket grants, proxies, and inbound port rules. Session shells and installed
-extensions run without network access in this mode. The policy does not allow inode
-metadata changes or terminal job groups in that mode. With Landlock ABI 6 or later
-it scopes signals and abstract Unix sockets. On earlier kernels it denies signalling
-individual processes from inside the sandbox. Both modes stop the entire tree.
-`vis-agent doctor` reports when neither mode is available.
+extensions run without network access in this mode. The shell can use `/dev/shm` and
+run programs from the project, private scratch, `~/.local/bin`, and `~/.cargo/bin`.
+It can change modes and timestamps on files you own, even outside the project. Runtime
+peers and extensions still cannot change that metadata. Explicit `bind`, AF_UNIX endpoints,
+terminal job groups, and shell reads from `/proc` are blocked, so `ps` does not work.
+Landlock ABI 6 or later scopes signals and abstract Unix sockets. On earlier kernels
+it denies signalling individual processes from inside the sandbox. Both modes stop
+the entire tree. `vis-agent doctor` reports the rootless limits and names any mounted
+Unix socket grants it cannot enforce.
 
 See [Linux requirements](../resources/vis-docs/distributions.md#linux-requirements)
 for the profile setup. The `linux-jail` CI job checks unprivileged namespace creation

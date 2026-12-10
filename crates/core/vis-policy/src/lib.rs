@@ -264,6 +264,7 @@ impl Policy {
             keychain: self.keychain,
             exec_root: None,
             exec_files: Vec::new(),
+            landlock_shell: false,
         })
     }
 }
@@ -284,6 +285,8 @@ pub struct Profile {
     pub egress: Egress,
     pub inbound: Vec<u16>,
     pub keychain: bool,
+    /// Use the interactive work profile in the namespace-free Linux jail.
+    pub landlock_shell: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

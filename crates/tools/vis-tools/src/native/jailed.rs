@@ -119,6 +119,7 @@ impl crate::native::Launcher for JailedShell {
                 self.egress.clone(),
             )
             .ok_or_else(|| Error::tool("The bash jail is not enabled."))?;
+        profile.landlock_shell = request.door == ShellDoor::Sandbox;
         for (kind, paths) in &request.jail_requests {
             if request.door != ShellDoor::JailedExtension {
                 return Err(Error::tool("This shell door does not take jail grants."));

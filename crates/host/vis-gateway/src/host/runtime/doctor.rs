@@ -109,10 +109,15 @@ async fn run_async(inputs: &Inputs<'_>, config: Option<Config>, gateway: Gateway
         .unwrap_or_else(|| inputs.home.to_owned());
     let mut out = checks::system(inputs.db);
     if cfg!(target_os = "linux") {
-        out.extend(checks::jail(
-            &vis_guest::jail::userns::probe(),
-            vis_guest::jail::userns::landlock_available(),
-        ));
+        use vis_guest::jail::userns;
+        let namespaces = userns::probe();
+        let landlock = userns::landlock_available();
+        out.extend(checks::jail(&namespaces, landlock));
+        #[cfg(unix)]
+        if landlock && matches!(namespaces, userns::Namespaces::Unavailable(_)) {
+            let raw = config.as_ref().map_or(Value::Null, Config::raw);
+            out.extend(checks::rootless_jail(&raw, inputs.root, &user));
+        }
     }
     if let Some(config) = &config {
         out.extend(checks::config(&crate::config::host_notices(config)));

@@ -227,7 +227,7 @@ fn start(
     let launch = if namespace {
         super::linux::compile(profile, home, temp, &mut command)?
     } else {
-        super::linux::landlock::compile(profile, temp, &mut command)?
+        super::linux::landlock::compile(profile, home, temp, &mut command)?
     };
     #[cfg(target_os = "linux")]
     let group = !namespace;

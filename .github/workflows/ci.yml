@@ -235,7 +235,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-python@v6
+      - &test_interpreter
+        uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Stage the pinned jail and session package
@@ -251,6 +252,15 @@ jobs:
         run: |
           bin/build --release -p vis-gateway --bin vis
           wc -c target/release/vis
+      - name: Check normal shell work in the rootless jail
+        run: |
+          if unshare --user --mount --map-root-user true 2>/dev/null; then
+            echo 'SKIP rootless shell probe: the namespace jail is available'
+          else
+            jail="$RUNNER_TEMP/vis-linux-jail"
+            bin/test-env e2e shell-work.py --binary "target/release/vis" \
+              --packages "$jail/runtimes" --resources "$jail"
+          fi
       - name: Install the SDK that the runtime pin selects
         run: |
           # The SDK must use protocol 25. Build it from the pinned runtime and this contract.
@@ -338,6 +348,7 @@ jobs:
             echo "HOME=$home"
           } >> "$GITHUB_ENV"
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+      - *test_interpreter
       - name: Test the pinned session peer under Seatbelt
         run: |
           rm -rf target/test-runtime target/test-packages
@@ -353,6 +364,9 @@ jobs:
           export VIS_HOME VIS_GATEWAY_RESOURCES VIS_TEST_SESSION_PACKAGE
           cargo test --locked -j2 -p vis-gateway host::runtime::session_peer::tests::jailed \
             -- --ignored --test-threads=1
+          cargo build --locked -j2 -p vis-gateway --bin vis
+          bin/test-env e2e shell-work.py --binary "target/debug/vis" \
+            --packages "$store" --resources "$VIS_GATEWAY_RESOURCES"
 
   # The Windows host builds on x64 and Arm. Release installation on Arm uses x64.
   windows-portable:
