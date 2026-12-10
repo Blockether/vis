@@ -150,7 +150,19 @@ impl Generation {
         turn: String,
         capture: impl FnOnce(&mut (dyn Write + Send)) -> io::Result<Report> + Send + 'static,
     ) -> io::Result<Vec<Omission>> {
+        // An abandoned capture must not let another eval race the bulk transfer.
         self.transition(Phase::Settled, Phase::Retired)?;
+        let result = self.capture_settled(store, turn, capture).await;
+        self.phase = Phase::Ready;
+        result
+    }
+
+    async fn capture_settled(
+        &mut self,
+        store: &NativeStore,
+        turn: String,
+        capture: impl FnOnce(&mut (dyn Write + Send)) -> io::Result<Report> + Send + 'static,
+    ) -> io::Result<Vec<Omission>> {
         let pin = self.approved.pin.clone();
         if self.pin.as_ref() != Some(&pin) {
             return Err(io::Error::other(

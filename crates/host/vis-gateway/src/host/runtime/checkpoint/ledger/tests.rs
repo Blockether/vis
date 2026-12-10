@@ -111,6 +111,8 @@ async fn generation_captures_only_settled_state_and_restore_is_one_shot() {
             .await
             .is_err()
     );
+    generation.before_eval().unwrap();
+    generation.settled(false).unwrap();
     assert!(generation.before_eval().is_err());
     drop(generation);
     let mut fresh = Generation::claim(&store, &home.0, key, pin, approved("peer"))

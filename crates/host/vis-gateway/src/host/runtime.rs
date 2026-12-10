@@ -1271,16 +1271,16 @@ impl LazyWorker {
             }
             let mut result = worker.run(call).await;
             #[cfg(any(target_os = "macos", target_os = "linux"))]
-            let checkpoint_failed = self.checkpoint_failed(worker, &mut result).await;
+            let retire_peer = self.settle_peer(worker, &mut result).await;
             #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-            let checkpoint_failed = false;
+            let retire_peer = false;
             if let Some(payload) = &mut hook {
                 hook_result(payload, &result);
             }
             result.fold_count = self.fold_count.replace(0);
             self.extensions.clear_activity();
             drop(owner);
-            if checkpoint_failed || !result.fatal && worker.is_stopped() {
+            if retire_peer || !result.fatal && worker.is_stopped() {
                 // The worker is no longer safe to reuse, but the block already settled.
                 *slot = None;
                 self.live.replace(None);
@@ -1444,13 +1444,16 @@ fn extend_temp_roots(write: &mut Vec<PathBuf>, tmpdir: Option<std::ffi::OsString
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-const CHECKPOINT_WARNING: &str = "The runtime checkpoint did not advance. The next block starts from the last saved state, if any.";
+const CHECKPOINT_WARNING: &str = "The runtime checkpoint did not advance. This live session keeps its state, but a restart would lose changes since the last saved checkpoint.";
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn checkpoint_failure(result: &mut ToolResult) {
+const CHECKPOINT_RESTART_WARNING: &str = "The runtime checkpoint did not advance. The next block starts from the last saved state, if any.";
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn checkpoint_failure(result: &mut ToolResult, warning: &str) {
     let text = result.replay_text();
     let separator = if text.is_empty() { "" } else { "\n\n" };
-    result.model_text = Some(format!("{text}{separator}Warning: {CHECKPOINT_WARNING}"));
+    result.model_text = Some(format!("{text}{separator}Warning: {warning}"));
 }
 
 #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
@@ -1463,7 +1466,7 @@ fn checkpoint_failure_keeps_the_settled_block_result() {
         ..ToolResult::default()
     };
     let original = result.clone();
-    checkpoint_failure(&mut result);
+    checkpoint_failure(&mut result, CHECKPOINT_WARNING);
     let report = result.replay_text();
     assert!(report.contains("checkpoint did not advance"));
     assert!(report.contains("block error"));
@@ -1558,34 +1561,38 @@ fn removed_program_folder(exe: &Path) -> Option<&Path> {
 
 impl LazyWorker {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    async fn checkpoint_failed(
-        &self,
-        worker: &mut retained::Worker,
-        result: &mut ToolResult,
-    ) -> bool {
-        let reusable = self.lease.current()
-            && !result.fatal
-            && !worker.is_stopped()
-            && worker.worker().is_active();
-        if let Some(peer) = worker.peer.as_mut()
-            && let Err(error) = peer.settle(self, reusable).await
-        {
+    async fn settle_peer(&self, worker: &mut retained::Worker, result: &mut ToolResult) -> bool {
+        let fatal = result.fatal;
+        let reusable = |worker: &retained::Worker| {
+            self.lease.current() && !fatal && !worker.is_stopped() && worker.worker().is_active()
+        };
+        let reusable_before_capture = reusable(worker);
+        let Some(peer) = worker.peer.as_mut() else {
+            return false;
+        };
+        let saved = peer.settle(self, reusable_before_capture).await;
+        let retire = !reusable_before_capture || !reusable(worker);
+        if let Err(error) = saved {
             glog!(session = self.facts.session.id; "Cannot save the session peer state: {error}");
-            checkpoint_failure(result);
-            self.warn_checkpoint_failure().await;
-            return true;
+            let warning = if retire {
+                CHECKPOINT_RESTART_WARNING
+            } else {
+                CHECKPOINT_WARNING
+            };
+            checkpoint_failure(result, warning);
+            self.warn_checkpoint_failure(warning).await;
         }
-        false
+        retire
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    async fn warn_checkpoint_failure(&self) {
+    async fn warn_checkpoint_failure(&self, warning: &str) {
         let Some(gw) = self.gateway.upgrade() else {
             return;
         };
         let sid = &self.facts.session.id;
         let fields = vis_events::Fields::from_iter([
-            ("text".into(), json!(CHECKPOINT_WARNING)),
+            ("text".into(), json!(warning)),
             ("level".into(), json!("warn")),
             ("scope".into(), json!("session")),
             ("notice_id".into(), json!("runtime-checkpoint")),

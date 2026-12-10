@@ -94,24 +94,25 @@ fn read_from(socket: &mut UnixStream, buf: &mut [u8], deadline: Instant) -> io::
     }
 }
 
-pub(super) fn bind(
+pub(super) fn bind<E: From<io::Error>>(
     listener: &UnixListener,
     token: &str,
     deadline: Instant,
-    alive: impl Fn() -> bool,
-) -> io::Result<UnixStream> {
+    ready: impl Fn() -> Result<(), E>,
+) -> Result<UnixStream, E> {
     let mut peer = loop {
         let time = time_left(deadline)?;
-        if !alive() {
-            return Err(io::Error::from(io::ErrorKind::BrokenPipe));
-        }
+        // Observe control first. If a stream was opened before the reply,
+        // accept and drain it even when the reply is a capture refusal.
+        let status = ready();
         match listener.accept() {
             Ok((socket, _)) => break socket,
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                thread::sleep(time.min(Duration::from_millis(5)))
+                status?;
+                thread::sleep(time.min(Duration::from_millis(5)));
             }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(e),
+            Err(e) => return Err(e.into()),
         }
     };
     peer.set_nonblocking(false)?;
@@ -123,12 +124,12 @@ pub(super) fn bind(
     while offset < header.len() {
         let n = read_from(&mut peer, &mut header[offset..], deadline)?;
         if n == 0 {
-            return Err(invalid("incomplete bulk binding"));
+            return Err(invalid("incomplete bulk binding").into());
         }
         offset += n;
     }
     if &header[..64] != token.as_bytes() || header[64] != b'\n' {
-        return Err(invalid("invalid or used bulk token"));
+        return Err(invalid("invalid or used bulk token").into());
     }
     Ok(peer)
 }
@@ -138,7 +139,8 @@ pub(super) fn receive(
     mut sink: impl Write,
     max_bytes: u64,
     deadline: Instant,
-) -> io::Result<Seal> {
+) -> io::Result<(Seal, Option<io::Error>)> {
+    let mut sink_error = None;
     let mut bytes = 0;
     let mut digest = Sha256::new();
     let mut buffer = [0; 16 * 1024];
@@ -152,15 +154,21 @@ pub(super) fn receive(
             return Err(invalid("bulk sink bound exceeded"));
         }
         let contents = &buffer[..read];
-        sink.write_all(contents)?;
+        // A host write error must not strand the peer mid-transfer.
+        if sink_error.is_none() {
+            sink_error = sink.write_all(contents).err();
+        }
         digest.update(contents);
     }
-    sink.flush()?;
+    let sink_error = sink_error.or_else(|| sink.flush().err());
     time_left(deadline)?;
-    Ok(Seal {
-        bytes,
-        sha256: hex(&digest.finalize()),
-    })
+    Ok((
+        Seal {
+            bytes,
+            sha256: hex(&digest.finalize()),
+        },
+        sink_error,
+    ))
 }
 
 pub(super) fn send(

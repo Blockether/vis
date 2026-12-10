@@ -125,10 +125,11 @@ impl Session {
             .name("vis-peer-eval-blob".into())
             .spawn(move || {
                 let deadline = Instant::now() + START_LIMIT;
-                let stream = bulk::bind(&listener, &token, deadline, || core.alive());
-                if let Err(error) =
-                    stream.and_then(|stream| bulk::send(stream, source.as_bytes(), &seal, deadline))
-                {
+                let stream = bulk::bind(&listener, &token, deadline, || core.state().check_open());
+                if let Err(error) = stream.and_then(|stream| {
+                    bulk::send(stream, source.as_bytes(), &seal, deadline)
+                        .map_err(SessionError::from)
+                }) {
                     core.fail(error.to_string());
                     return;
                 }

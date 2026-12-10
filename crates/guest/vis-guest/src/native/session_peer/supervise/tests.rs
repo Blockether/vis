@@ -69,6 +69,14 @@ fn make_session(
     handler: Arc<dyn CallHandler>,
     body: impl FnOnce(Fake) + Send + 'static,
 ) -> (Session, thread::JoinHandle<()>) {
+    connect_fake(handler, None, body)
+}
+
+fn connect_fake(
+    handler: Arc<dyn CallHandler>,
+    endpoint: Option<Endpoint>,
+    body: impl FnOnce(Fake) + Send + 'static,
+) -> (Session, thread::JoinHandle<()>) {
     static GENERATION: AtomicUsize = AtomicUsize::new(1);
     let (host, peer) = UnixStream::pair().unwrap();
     let fake = thread::spawn(move || body(Fake::new(peer)));
@@ -76,7 +84,7 @@ fn make_session(
         Connection {
             generation: GENERATION.fetch_add(1, Ordering::Relaxed) as u64,
             stream: host,
-            endpoint: None,
+            endpoint,
             process: None,
             offer: Offer {
                 codec: Codec {
@@ -354,3 +362,5 @@ fn late_reply_cannot_reach_another_generation_with_same_call_ids() {
     new.shutdown(deadline()).unwrap();
     fake.join().unwrap();
 }
+
+mod capture;

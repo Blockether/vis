@@ -609,13 +609,16 @@ impl Session {
             "capture_reply",
             json!({"sink":{"token":token,"max_bytes":max_bytes}}),
         )?;
-        self.bulk_result((|| {
-            let seal = bulk::receive(self.bind(&token, deadline)?, sink, max_bytes, deadline)?;
+        let result = (|| {
+            let stream = self.bind(&token, deadline, Some(id))?;
+            let (seal, sink_error) = bulk::receive(stream, sink, max_bytes, deadline)?;
             let reply = self.core.wait_reply(id, deadline)?;
             let omissions =
                 serde_json::from_value(reply["omissions"].clone()).map_err(io::Error::other)?;
-            Ok(Capture { seal, omissions })
-        })())
+            Ok((Capture { seal, omissions }, sink_error))
+        })();
+        let (capture, sink_error) = self.bulk_result(result, true)?;
+        sink_error.map_or(Ok(capture), |error| Err(error.into()))
     }
 
     pub fn restore(
@@ -641,11 +644,12 @@ impl Session {
             json!({"source":{"token":token,"bytes":seal.bytes,"sha256":seal.sha256},"codec":codec}),
         )?;
         self.core.state().used = true;
-        self.bulk_result((|| {
-            bulk::send(self.bind(&token, deadline)?, source, seal, deadline)?;
+        let result = (|| {
+            bulk::send(self.bind(&token, deadline, None)?, source, seal, deadline)?;
             self.core.wait_reply(id, deadline)?;
             Ok(())
-        })())
+        })();
+        self.bulk_result(result, false)
     }
 
     fn check_bulk(&self, bytes: u64) -> Result<()> {
@@ -662,18 +666,34 @@ impl Session {
         Ok(())
     }
 
-    fn bind(&self, token: &str, deadline: Instant) -> Result<UnixStream> {
+    fn bind(&self, token: &str, deadline: Instant, capture: Option<u64>) -> Result<UnixStream> {
         let endpoint = self
             .endpoint
             .as_ref()
             .ok_or_else(|| wire::invalid("no private bulk endpoint"))?;
-        Ok(bulk::bind(&endpoint.listener, token, deadline, || {
-            self.core.alive()
-        })?)
+        let bound = bulk::bind(&endpoint.listener, token, deadline, || {
+            let state = self.core.state();
+            state.check_open()?;
+            if let Some(Err(error)) = capture
+                .and_then(|id| state.pending.get(&id))
+                .and_then(|pending| pending.result.as_ref())
+            {
+                return Err(SessionError::Peer(error.clone()));
+            }
+            Ok(())
+        });
+        if let (Err(SessionError::Peer(_)), Some(id)) = (&bound, capture) {
+            self.core.wait_reply(id, deadline)?;
+        }
+        bound
     }
 
-    fn bulk_result<T>(&self, result: Result<T>) -> Result<T> {
-        if let Err(error) = &result {
+    fn bulk_result<T>(&self, result: Result<T>, capture: bool) -> Result<T> {
+        // A validated capture refusal is terminal once the stream is closed or
+        // was never opened. Restore failure still poisons the fresh peer.
+        if let Err(error) = &result
+            && !(capture && matches!(error, SessionError::Peer(_)))
+        {
             self.core.fail(error.to_string());
             self.core.reap()?;
         } else if let Some(endpoint) = &self.endpoint {
