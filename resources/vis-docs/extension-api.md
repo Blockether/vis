@@ -416,8 +416,7 @@ with several repositories.
 ## Python environment
 
 `python.environment()` reports the project environment. `python.dependency_sync()` reports sync settings.
-`python.runtime()` gives Python and uv commands. Build shared argument lists with
-`runtime.python(*args, shared=True)` or `runtime.uv(*args, shared=True)`.
+`python.runtime()` gives Python and uv commands for the project.
 
 ## Find and read sessions
 

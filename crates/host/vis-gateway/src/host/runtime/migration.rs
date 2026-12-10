@@ -31,7 +31,7 @@ pub(super) fn failed(id: &str) -> ApiError {
     clippy::expect_used,
     reason = "the build embeds this file and the tests read it"
 )]
-pub(super) fn distribution() -> &'static Value {
+fn distribution() -> &'static Value {
     static CONFIG: OnceLock<Value> = OnceLock::new();
     CONFIG.get_or_init(|| {
         serde_json::from_slice(include_bytes!(

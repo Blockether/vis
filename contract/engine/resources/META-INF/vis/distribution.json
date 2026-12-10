@@ -2,46 +2,11 @@
   "runtime": "python",
   "legacy_runtime_settings": {
     "group": "python",
+    "removed_setting": {
+      "key": "environment",
+      "value": "shared",
+      "hint": "Remove this setting; Vis uses the project .venv."
+    },
     "root_alias_key": "python_name"
-  },
-  "runtime_cli_aliases": {
-    "python": {
-      "id": "python",
-      "prefix": [],
-      "help": "Run embedded Python, or pass commands unchanged to bundled uv: vis-agent python uv [ARGS...]",
-      "usage": "vis-agent python [OPTS] [-V | -c CODE | -m MODULE | FILE.py | -] [ARG...]",
-      "legacy": {
-        "dispatch": "dispatch!",
-        "early_exit": "early-exit",
-        "package_selectors": ["-V", "--version"],
-        "switches": [
-          "--shared",
-          "--no-network",
-          "--no-env"
-        ],
-        "value_options": [
-          "--env"
-        ]
-      },
-      "examples": [
-        "vis-agent python --shared -c \"import requests; print(requests.__version__)\"",
-        "vis-agent python --shared -m pip install requests   # shared sandbox packages",
-        "vis-agent python --shared uv sync --all-groups --all-extras   # shared project dependencies",
-        "vis-agent python --shared uv add requests   # add to the project, install in shared packages",
-        "vis-agent python --shared uv run pytest tests/ -q   # run in embedded Python, shared packages",
-        "vis-agent python uv sync --project ./einmal --locked   # prepare extension dependencies",
-        "vis-agent python -m pytest tests/ -q   # module run as __main__",
-        "vis-agent python -m pytest tests/   # src layout inferred from project metadata",
-        "PYTHONPATH=extra vis-agent python -m pytest tests/   # merged with inferred roots",
-        "vis-agent python script.py --flag foo   # ARGs land in sys.argv",
-        "vis-agent python -c \"import os; print(os.environ['HOME'])\"   # env inherited",
-        "vis-agent python --no-env -c \"import os; print(dict(os.environ))\"   # scrubbed",
-        "vis-agent python --env FOO=bar -c \"import os; print(os.environ['FOO'])\"",
-        "vis-agent python -c \"import sys; sys.exit(3)\"   # exit status 3, as with python",
-        "vis-agent python --version",
-        "echo 'print(1 + 1)' | vis-agent python",
-        "vis-agent python   # interactive REPL"
-      ]
-    }
   }
 }

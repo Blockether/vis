@@ -25,11 +25,33 @@ pub struct Problem {
     pub message: String,
 }
 
-/// Validate a raw YAML map before it is written. Reads can keep invalid maps.
+pub(crate) fn removed_runtime_setting(
+    config: &Value,
+    expand: impl FnOnce(&str) -> String,
+) -> Option<Problem> {
+    let spec = legacy_runtime_settings();
+    let runtime = spec["group"].as_str()?;
+    let removed = &spec["removed_setting"];
+    let key = removed["key"].as_str()?;
+    let value = removed["value"].as_str()?;
+    let hint = removed["hint"].as_str()?;
+    let configured = config
+        .get("runtime_settings")?
+        .get(runtime)?
+        .get(key)?
+        .as_str()?;
+    (expand(configured) == value).then(|| Problem {
+        path: format!("runtime_settings.{runtime}.{key}"),
+        message: format!("{runtime}.{key}: {value} was removed. {hint}"),
+    })
+}
+
+/// Validate a raw YAML map before it is written. Reads can keep some invalid maps.
 pub fn validate(config: &Value) -> Result<(), Vec<Problem>> {
     let mut errors = Vec::new();
     let schema = &SCHEMAS["config"];
     check(schema, schema, config, "", &mut errors);
+    errors.extend(removed_runtime_setting(config, str::to_owned));
     if errors.is_empty() {
         Ok(())
     } else {

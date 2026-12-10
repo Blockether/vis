@@ -632,7 +632,6 @@ profile. [Jail and network rules](jail.md).
 | Runtime setting | Default or use |
 | --- | --- |
 | `VIS_HOME` | Vis grants access to the state directory. Setting this replaces the default grant of `~/.vis`. |
-| `VIS_PYTHON_PACKAGES` | Shared packages default to `~/.vis/python/packages`. Project installs use their uv environment. |
 | `VIS_PYTHON_PYCACHE_PREFIX` | Bytecode defaults to `~/.vis/python/pycache`. |
 | `VIS_PYTHON_HOME`, `VIS_PYTHON_NATIVE_PATH` | Choose another runtime at startup. |
 
@@ -662,7 +661,7 @@ signature, expiry, and hostname still get checked, including on retries.
 
 | Uses this setting | Uses separate TLS settings |
 | --- | --- |
-| `py3`, trusted extensions, `vis-agent python` with or without `--shared`, REPLs that use it, and Python `ssl` contexts including `ssl.SSLContext` | `gh`, `curl`, uv, external Python, and other TLS implementations |
+| `py3`, trusted extensions, and their Python `ssl` contexts, including `ssl.SSLContext` | `gh`, `curl`, uv, external Python, and other TLS implementations |
 
 Vis sets `VIS_PYTHON_TLS_STRICT` to `true` or `false` for Python. Run `/reload` to
 rebuild workers. Restart Vis if the gateway has an extension registration worker.
@@ -680,7 +679,7 @@ runtime_settings:
     index_url: https://gateway.example.com/simple
 ```
 
-The index applies to managed pip, `vis-agent python uv`, and automatic extension setup.
+The index applies to automatic extension setup.
 
 | Installer | Precedence |
 | --- | --- |
@@ -694,30 +693,8 @@ even when the primary index has the package, which can cause dependency confusio
 
 ## Python import roots
 
-Run `vis-agent python uv sync --project .`, then `vis-agent python -m your_package`
-from the same directory. The CLI selects one environment before Python starts.
-
-| Mode | When the CLI uses it | What Python loads |
-| --- | --- | --- |
-| Project | The current directory has `.venv` or `pyproject.toml`, or you set `UV_PROJECT_ENVIRONMENT`. | Only that environment's packages, distribution metadata, editable `.pth` files, and import hooks. No shared Vis packages or their startup hooks. |
-| Shared packages | You run outside a project. | Packages in `~/.vis/python/packages` or `VIS_PYTHON_PACKAGES`. |
-| Shared packages inside a project | You run `vis-agent python --shared -m your_tool`. | Shared packages and explicit `PYTHONPATH`, but no project activation or configured or inferred source roots. |
-
-`UV_PROJECT_ENVIRONMENT` selects another project environment. Relative paths start at
-the current directory. The CLI searches only that directory and neither creates nor
-syncs environments. A `pyproject.toml` without a prepared environment gives a sync error.
-The environment must match embedded Python's version and platform. Missing matching
-`site-packages` gives a diagnostic.
-Both errors stop startup without shared fallback. For the project's interpreter, run
-`vis-agent python uv run --no-sync python -m your_package`.
-
-Activation runs in the sandbox. Allow roots with editable source or custom environments.
-Use trusted environments because editable hooks can run code. Standalone activation
-leaves the agent's `py3` packages alone.
-
-`vis-agent python -m pytest tests/` can find `src/` without `PYTHONPATH`. Vis adds roots
-to `sys.path` from `pyproject.toml` (setuptools, pdm, poetry, hatch, pytest `pythonpath`),
-`setup.cfg`, `pytest.ini`, or `tox.ini`. Or declare roots.
+Run Python programs with your project interpreter, for example `uv run python -m your_package`.
+For Vis workers, declare source roots if the project layout is not detected.
 
 ```yaml
 # vis.yml
@@ -732,19 +709,12 @@ Import roots grant no access and install no packages. [Editable installs](extens
 
 ## Python extension environment
 
-uv project extensions default to `project`, usually `.venv`. After
-`vis-agent python --shared uv sync`, set `runtime_settings.python.environment` to `shared`.
+Python language tools use the project's own `.venv`, Poetry, or uv interpreter. Without a project
+interpreter they use system `python3` (3.12 or later).
 
-```yaml
-# vis.yml
-runtime_settings:
-  python:
-    environment: shared
-```
-
-With `shared`, workers import `~/.vis/python/packages`. `py.run_tests` and `py.repl_start`
-use `vis-agent python --shared`. Run `/reload` after changes.
-[`python.environment()`](extension-api.md#python-environment) and [shared package setup](extension-development.md#use-shared-packages-for-project-extensions).
+`runtime_settings.python.environment: shared` was removed. Remove it from your config and
+install dependencies in the project `.venv` instead. For example, run `uv sync` in a uv project.
+The `vis-agent python` command was removed. Run `python` from your environment or use `uv run`.
 
 `py.repl_start` installs project dependencies before opening. Set
 `runtime_settings.python.dependency_sync` to `never` to keep a prepared environment.

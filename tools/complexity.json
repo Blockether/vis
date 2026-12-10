@@ -6,8 +6,8 @@
   },
   "vis-cli": {
     "files": 4,
-    "loc": 3870,
-    "branches": 297
+    "loc": 3802,
+    "branches": 286
   },
   "vis-codec": {
     "files": 8,
@@ -16,8 +16,8 @@
   },
   "vis-config": {
     "files": 9,
-    "loc": 2607,
-    "branches": 566
+    "loc": 2664,
+    "branches": 582
   },
   "vis-contract": {
     "files": 4,
@@ -41,12 +41,12 @@
   },
   "vis-gateway": {
     "files": 162,
-    "loc": 52551,
-    "branches": 9921
+    "loc": 52495,
+    "branches": 9912
   },
   "vis-guest": {
     "files": 44,
-    "loc": 10257,
+    "loc": 10254,
     "branches": 1891
   },
   "vis-inference": {

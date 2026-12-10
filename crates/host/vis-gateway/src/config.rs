@@ -106,18 +106,27 @@ pub(crate) async fn read_notices(
     root: Option<&Path>,
     sources: vis_config::ConfigSources,
 ) -> Vec<vis_config::Notice> {
-    read_config(home, root, sources)
-        .await
-        .map(|config| host_notices(&config))
-        .unwrap_or_default()
+    match read_config(home, root, sources).await {
+        Ok(config) => host_notices(&config),
+        Err(ConfigError::Invalid { path, problems }) => problems
+            .into_iter()
+            .map(|problem| vis_config::Notice {
+                severity: vis_config::Severity::Error,
+                file: path.clone(),
+                key: problem.path,
+                message: problem.message,
+            })
+            .collect(),
+        Err(_) => Vec::new(),
+    }
 }
 
-/// The merged configuration, or none when it cannot be read.
+/// The merged configuration after moving old keys in state.yml.
 pub(crate) async fn read_config(
     home: &Path,
     root: Option<&Path>,
     sources: vis_config::ConfigSources,
-) -> Option<vis_config::Config> {
+) -> Result<vis_config::Config, ConfigError> {
     let paths = ConfigPaths {
         home: home.to_string_lossy().into_owned(),
         root: root.map(|root| root.to_string_lossy().into_owned()),
@@ -129,12 +138,12 @@ pub(crate) async fn read_config(
             sources,
         )
     };
-    let config = read().await.ok()?;
+    let config = read().await?;
     // Vis owns state.yml, so it renames older keys there instead of warning.
     if sources.global && config.migrate_state().await == Ok(true) {
-        return read().await.ok();
+        return read().await;
     }
-    Some(config)
+    Ok(config)
 }
 
 /// A Windows session command has no network, inbound ports or keychain.

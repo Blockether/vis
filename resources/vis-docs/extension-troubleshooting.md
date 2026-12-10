@@ -50,7 +50,7 @@ to `demo_tools.py`.
 | Automatic preparation fails | Check the uv phase and error. Reinstall the runtime if bundled uv is missing. |
 | PEP 723 dependency has no wheel | Pick a dependency with a wheel. This mode installs wheels only. |
 | Import works in the project environment but fails in Vis | Point `tool.vis.project` at that project, check interpreter compatibility, and run `/reload`. |
-| Import works in the extension but fails in the sandbox | The extension uses its project environment. The sandbox uses shared packages. Installing packages grants no [filesystem access](jail.md#filesystem-access). |
+| Import works in the extension but fails in the sandbox | The extension uses its project environment. Extension dependencies are not added to the sandbox. Installing packages grants no [filesystem access](jail.md#filesystem-access). |
 
 [Pick one layout](extension-packages.md#choose-a-layout) per entry. Use a package manifest, script
 dependencies, or `tool.vis.project`. Prepare a manually managed uv project before reloading or importing it.

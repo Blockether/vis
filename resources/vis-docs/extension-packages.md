@@ -94,8 +94,7 @@ Adding a folder in **Projects** or opening its session makes the gateway read me
 packages, and prepare dependencies before tool use. The first open can take longer or need the network.
 
 Each session gets its project's tools, providers, environment, and toggles, wherever the gateway started.
-Python uses the package environment or declared uv project. PEP 723 wheels and shared sync use
-`~/.vis/python/packages` across projects on that gateway.
+Python uses the package environment or declared uv project.
 
 On Unix, with the jail off, the extensions of one session share one runtime process: installed packages and loose files. They must use the same runtime, and the runtime must support package sharing. Their grants can differ: with the jail off they do not change the process. Each extension keeps its own state, temporary directory and `VIS_EXTENSION_EXECUTABLES`. A loose file keeps its access review, its approved environment and its proxy. An older runtime that cannot share a loose file gives it its own process. With the jail on, each extension runs in its own process.
 
@@ -492,7 +491,7 @@ Keep code inside the package and PEP 723 metadata out of its `extension.py`.
 | --- | --- |
 | Before registration | Vis prepares global packages at startup and project packages when added or opened. `/reload` prepares them again as needed. Failure skips the package and reports the error, with no shared-package fallback. |
 | Private environment | Bundled standard `uv sync` passes the gateway's embedded interpreter to `--python` and blocks Python downloads. uv manages locks, default groups, and extra package removal. It can update existing locks. [Default index and overrides](configuration.md#python-package-index) |
-| Source only | If uv selects only the bundled SDK or no dependencies, Vis uses shared packages without a `.venv`. [Worker imports and trusted builds](extension-development.md#project-and-shared-environments) |
+| Source only | If your extension only uses the bundled SDK, it does not need third-party packages. [Project environments](extension-development.md#project-environments) |
 
 ## Bind tools in other runtimes
 
@@ -572,7 +571,7 @@ copies source, and installs dependencies before running the entry.
 | Key or action | Behavior |
 | --- | --- |
 | `source_paths` | Import roots, such as `src` with your packages or modules. Leave out package directories, whole checkouts, and virtual environments. Paths can be absolute or relative to the entry directory. Vis merges roots into the frozen extension directory. Missing roots, duplicate relative file names, and roots containing the extension directory are invalid. |
-| `dependencies` | Standard requirements with pins, extras, and environment markers. Bundled pip installs wheels only in `~/.vis/python/packages`, shared by `py3` and other extensions. It leaves project `.venv` alone. Both embedded workers import the shared packages. Tool calls use existing installs. |
+| `dependencies` | Standard requirements with pins, extras, and environment markers. Only wheels are supported. Tool calls use existing installs. Use an extension package for project dependencies. |
 | Package index | Set [`runtime_settings.python.index_url` in `vis.yml`](configuration.md#python-package-index). Normal pip authentication and certificate settings apply. Missing wheels and failed installs block the entry. |
 | `requires-python` | Checks embedded Python without downloading another interpreter. |
 | `/reload` | Snapshots source and resolves dependencies for changed or failed extensions. Unchanged scans skip both. Reload rebuilds workers after dependency changes. [In-progress calls](extension-development.md#reload-after-changes) |

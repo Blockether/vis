@@ -87,7 +87,6 @@ COMMANDS
   web             Open the Vis web app in a browser from the gateway at --host/--port, starting this database's gateway there when none answers. Keep it running while you use the app; Ctrl-C stops it.
   mcp             Configure MCP servers with the commands and arguments of `claude mcp`, and manage gateway servers.
   runtime         List runtimes or run a command from a runtime package.
-  python          Run embedded Python, or pass commands unchanged to bundled uv: vis-agent python uv [ARGS...]
 
 Run "vis-agent <command> --help" for more information about a command.
 
@@ -1310,29 +1309,3 @@ USAGE
 
 DESCRIPTION
   List runtimes or run a command from a runtime package.
-
-@@ python
-USAGE
-  vis-agent python [OPTS] [-V | -c CODE | -m MODULE | FILE.py | -] [ARG...]
-
-DESCRIPTION
-  Run embedded Python, or pass commands unchanged to bundled uv: vis-agent python uv [ARGS...]
-
-EXAMPLES
-  $ vis-agent python --shared -c "import requests; print(requests.__version__)"
-  $ vis-agent python --shared -m pip install requests   # shared sandbox packages
-  $ vis-agent python --shared uv sync --all-groups --all-extras   # shared project dependencies
-  $ vis-agent python --shared uv add requests   # add to the project, install in shared packages
-  $ vis-agent python --shared uv run pytest tests/ -q   # run in embedded Python, shared packages
-  $ vis-agent python uv sync --project ./einmal --locked   # prepare extension dependencies
-  $ vis-agent python -m pytest tests/ -q   # module run as __main__
-  $ vis-agent python -m pytest tests/   # src layout inferred from project metadata
-  $ PYTHONPATH=extra vis-agent python -m pytest tests/   # merged with inferred roots
-  $ vis-agent python script.py --flag foo   # ARGs land in sys.argv
-  $ vis-agent python -c "import os; print(os.environ['HOME'])"   # env inherited
-  $ vis-agent python --no-env -c "import os; print(dict(os.environ))"   # scrubbed
-  $ vis-agent python --env FOO=bar -c "import os; print(os.environ['FOO'])"
-  $ vis-agent python -c "import sys; sys.exit(3)"   # exit status 3, as with python
-  $ vis-agent python --version
-  $ echo 'print(1 + 1)' | vis-agent python
-  $ vis-agent python   # interactive REPL

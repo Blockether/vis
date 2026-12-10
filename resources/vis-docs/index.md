@@ -48,9 +48,6 @@ Build tools, run real tasks, measure results, and fix failures. Run the same tas
 - [Live views](live-views.md) show progress, tables, logs, and controls while the agent waits.
   Forms and views share [components](components.md).
 
-[`vis-agent python --shared`](python-sandbox.md#run-programs-with-vis-agent-python) runs your
-script with the agent's CPython and packages. Bind a client and session before calling `tools`.
-
 - [Extensions call `tools`](extension-api.md#call-other-session-tools) in the calling session.
 - The [Python SDK](python-sdk.md) runs code via [`post_session_run`](sessions-api.md#operations)
   with all session tools and no model.

@@ -200,10 +200,10 @@ fn migrates_legacy_runtime_settings_before_merging_and_writing() {
     let (host, paths) = setup(&[(
         "/repo/.vis/config.yml",
         r#"
-python: {tls_strict: false, environment: shared}
+python: {tls_strict: false, dependency_sync: never}
 runtime: local-runtime
 runtime_settings:
-  python: {environment: project}
+  python: {dependency_sync: auto}
   local-runtime: {cache: false}
 workspace:
   filesystem:
@@ -219,21 +219,26 @@ workspace:
     let config = now(Config::read(host.clone(), paths, ConfigSources::default())).unwrap();
     let raw = config.raw();
     assert_eq!(config.runtime().unwrap(), "local-runtime");
-    assert!(raw.get("python").is_none());
+    let runtime = vis_config::distribution_runtime();
+    assert!(raw.get(runtime).is_none());
     assert_eq!(
-        raw["runtime_settings"]["python"],
-        json!({"tls_strict": false, "environment":"project"})
+        raw["runtime_settings"][runtime],
+        json!({"tls_strict": false, "dependency_sync":"auto"})
     );
     assert_eq!(
         raw.pointer("/filesystem/roots/0/runtime_settings/local-runtime/root_alias"),
         Some(&json!("notes"))
     );
     assert_eq!(
-        raw.pointer("/filesystem/roots/0/runtime_settings/python/root_alias"),
+        raw.pointer(&format!(
+            "/filesystem/roots/0/runtime_settings/{runtime}/root_alias"
+        )),
         Some(&json!("notes_path"))
     );
     assert_eq!(
-        raw.pointer("/filesystem/roots/1/runtime_settings/python/root_alias"),
+        raw.pointer(&format!(
+            "/filesystem/roots/1/runtime_settings/{runtime}/root_alias"
+        )),
         Some(&json!("library_path"))
     );
     now(config.update(Tier::Overlay, |v| {
@@ -245,6 +250,30 @@ workspace:
     assert!(written.contains("runtime_settings"));
     assert!(!written.contains("workspace"), "{written}");
     assert!(written.contains("roots"), "{written}");
+}
+
+#[test]
+fn rejects_shared_python_with_migration_help() {
+    let runtime = vis_config::distribution_runtime();
+    let legacy = format!("{runtime}: {{environment: shared}}");
+    let current = format!("runtime_settings: {{{legacy}}}");
+    for settings in [&legacy, &current] {
+        let (host, paths) = setup(&[("/repo/vis.yml", settings)]);
+        let err = now(Config::read(host, paths, ConfigSources::default())).unwrap_err();
+        let message = err.to_string();
+        assert!(message.contains("/repo/vis.yml"), "{message}");
+        assert!(
+            message.contains(&format!("{runtime}.environment: shared was removed")),
+            "{message}"
+        );
+        assert!(message.contains("the project .venv"), "{message}");
+    }
+    let errors =
+        validate(&json!({"runtime_settings": {runtime: {"environment": "shared"}}})).unwrap_err();
+    assert_eq!(
+        errors[0].path,
+        format!("runtime_settings.{runtime}.environment")
+    );
 }
 
 #[test]

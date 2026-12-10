@@ -307,24 +307,6 @@ impl vis_cli::Local for NativeLocal {
             ),
             all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
-        if let vis_cli::LocalCommand::Domain([name]) = command
-            && crate::host::runtime::cli_alias_available(name)
-        {
-            match Options::new(globals, &args)
-                .and_then(|options| host::runtime::cli_alias(&options.home, name, &args.raw))
-            {
-                Ok(Some(output)) => return output,
-                Ok(None) => (),
-                Err(error) => return vis_cli::Output::user_error(error),
-            }
-        }
-        #[cfg(any(
-            all(
-                any(target_os = "macos", target_os = "linux"),
-                any(target_arch = "aarch64", target_arch = "x86_64")
-            ),
-            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-        ))]
         if command == vis_cli::LocalCommand::Domain(&["extension", "bash", "attach"]) {
             use vis_tools::native::bridge;
             return match Options::new(globals, &args).and_then(|options| {

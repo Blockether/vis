@@ -23,13 +23,7 @@ pub(super) mod setting_owner;
 mod skills;
 pub(crate) mod store_cleanup;
 use super::tokenizer;
-pub(crate) use cli::{alias as cli_alias, run as cli};
-
-pub(crate) fn cli_alias_available(name: &str) -> bool {
-    migration::distribution()["runtime_cli_aliases"]
-        .get(name)
-        .is_some_and(Value::is_object)
-}
+pub(crate) use cli::run as cli;
 
 use super::callbacks::TaskHandles;
 #[cfg(windows)]
@@ -208,7 +202,7 @@ impl Installed {
                 ConfigSources::default(),
             )
             .await
-            .map_err(|_| config_error())?
+            .map_err(|error| config_read_error(&error))?
             .runtime()
             .map_err(|_| config_error())?;
             let root = root_dir.map(PathBuf::from);
@@ -305,7 +299,7 @@ impl Installed {
         let sources = ConfigSources::from_saved(raw_sources.as_ref());
         let config = Config::read(self.configuration.files.clone(), paths, sources)
             .await
-            .map_err(|_| config_error())?;
+            .map_err(|error| config_read_error(&error))?;
         let id = match input.runtime_id.take() {
             Some(id) => id,
             None => config.runtime().map_err(|_| config_error())?,
@@ -783,6 +777,14 @@ impl Installed {
 fn can_run(package: &Package) -> bool {
     package.descriptor().roles.contains(&Role::Session)
         && !package.operation_unavailable(package::PackageOperation::Session)
+}
+
+fn config_read_error(error: &vis_config::ConfigError) -> ApiError {
+    if let vis_config::ConfigError::Invalid { .. } = error {
+        let message = error.to_string();
+        return ApiError::new(400, "invalid-config", &message).public(message);
+    }
+    config_error()
 }
 
 fn config_error() -> ApiError {

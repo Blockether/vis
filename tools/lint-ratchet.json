@@ -735,7 +735,7 @@
       "vis-tools": 3
     },
     "clippy::too_many_lines": {
-      "vis-cli": 4,
+      "vis-cli": 3,
       "vis-config": 2,
       "vis-core": 75,
       "vis-engine": 13,
@@ -781,7 +781,7 @@
       "vis-inference": 3
     },
     "clippy::unwrap_used": {
-      "vis-cli": 10,
+      "vis-cli": 9,
       "vis-guest": 8,
       "vis-schema": 3,
       "xtask": 28
@@ -822,7 +822,7 @@
     "unused_qualifications": {
       "vis-core": 3,
       "vis-engine": 2,
-      "vis-gateway": 31,
+      "vis-gateway": 30,
       "vis-guest": 3,
       "vis-model": 1,
       "vis-providers": 1,

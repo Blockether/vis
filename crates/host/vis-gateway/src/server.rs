@@ -733,11 +733,16 @@ pub(crate) async fn build_gateway(
 pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     let settings =
         crate::config::read_config(&options.home, None, vis_config::ConfigSources::default()).await;
-    let notices = settings
-        .as_ref()
-        .map(crate::config::host_notices)
-        .unwrap_or_default();
-    let spec = settings.and_then(|config| config.expanded().get("db_spec").cloned());
+    let notices = match &settings {
+        Ok(config) => crate::config::host_notices(config),
+        Err(error @ vis_config::ConfigError::Invalid { .. }) => {
+            return Err(io::Error::other(error.to_string()));
+        }
+        Err(_) => Vec::new(),
+    };
+    let spec = settings
+        .ok()
+        .and_then(|config| config.expanded().get("db_spec").cloned());
     let backend =
         crate::store::backend::Backend::configured(spec.as_ref(), &options.db, options.db_default)?;
     options.db = backend.path().to_owned();

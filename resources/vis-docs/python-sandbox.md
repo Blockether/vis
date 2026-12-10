@@ -202,39 +202,10 @@ also cover imports.
 
 Missing packages raise `ModuleNotFoundError` on import. Install packages explicitly.
 
-### Where each kind of code gets its packages
-
-| Code | Environment |
-| --- | --- |
-| `py3` and extensions without a declared uv project | `~/.vis/python/packages`, shared across projects on the gateway |
-| Extension package or declared uv project | Its own uv environment, prepared at load. There is no shared fallback, and its dependencies stay out of `py3`. |
-
-### Install shared packages
-
-In a terminal, run `vis-agent python --shared -m pip install <package>` to install or
-`vis-agent python --shared -m <module>` to run a shared tool from any directory. After an update,
-run `/reload` to rebuild workers. Sandbox limits still apply. A blocked native operation may need an
-extension.
-
-### Run programs with `vis-agent python`
-
-Use it like `python` from a terminal. Put Vis options first, as in
-`vis-agent python --no-network script.py --help`.
-
-| Input or behavior | Details |
-| --- | --- |
-| Program | `-c CODE`, `-m MODULE`, a script path, or `-` for stdin. Runs as `__main__`. |
-| Arguments | Remaining arguments, including `--help` and `-v`, go to `sys.argv`. Interpreter flags such as `-u` and `-X` are unsupported. |
-| Python version | `vis-agent python --version` |
-| Exit | Returns the program's exit status. Uncaught errors print a traceback to stderr. |
-| Tools | Runs without tool functions or automatic imports. Use [`client.routes.post_session_run`](sessions-api.md#operations) for a block with session tools and no model. |
-| `vis-agent python uv sync --project PATH` | Uses standard uv to prepare the project environment, usually `.venv`. Shared packages stay as they are. |
-| `vis-agent python -m <module>` in the project | Uses embedded Python with the project environment. A missing or incompatible environment raises an error. |
-| `vis-agent python uv run --project PATH --no-sync python -m <module>` | Uses the project's interpreter. |
-| `vis-agent python -m pip install` | Installs in the CLI's environment. Call pip this way even when a uv environment has no pip. |
-| `sys.executable` | Child processes import the same packages. In a project they use its interpreter. Installed console scripts also run directly. |
-
-[Environment selection and source paths](configuration.md#python-import-roots)
+Extension packages use their own environment. Their dependencies are not added to `py3`.
+See [project environments](configuration.md#python-extension-environment) for `py.repl_start` and
+`py.run_tests`. To run Python with session tools and no model, use
+[`client.routes.post_session_run`](sessions-api.md#operations).
 
 ### Editable projects
 
@@ -275,7 +246,7 @@ Normal installs need neither override.
 ## TLS compatibility
 
 In user or project YAML, `runtime_settings.python.tls_strict` defaults to `true`. Setting it to
-`false` disables strict X.509 validation in the sandbox, trusted extensions, and `vis-agent python`. Trust and hostname checks stay on.
+`false` disables strict X.509 validation in the sandbox and trusted extensions. Trust and hostname checks stay on.
 [Risks and reload steps](configuration.md#python-tls-validation)
 
 ## Diagnosing an unresponsive worker

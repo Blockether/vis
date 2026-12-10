@@ -192,25 +192,7 @@ fn globals(args: Vec<String>) -> (Globals, Vec<String>, Vec<String>) {
         }
     }
     while let Some(mut arg) = args.next() {
-        if arg == "--"
-            || out.first().is_some_and(|s| s == "runtime")
-            || (out.first().is_some_and(|s| s == "python")
-                && !matches!(
-                    arg.as_str(),
-                    "--shared"
-                        | "--no-network"
-                        | "--no-env"
-                        | "--env"
-                        | "--measure"
-                        | "--debug"
-                        | "--verbose"
-                        | "-v"
-                        | "--stream-trace"
-                )
-                && !arg.starts_with("--env=")
-                && !["--gateway", "--gateway-token", "--runtime"]
-                    .contains(&arg.split('=').next().unwrap()))
-        {
+        if arg == "--" || out.first().is_some_and(|s| s == "runtime") {
             out.push(arg.clone());
             run.push(arg);
             let rest: Vec<_> = args.collect();
@@ -306,21 +288,6 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> (Globals, Command) {
     (globals, command)
 }
 
-fn python_program(args: &[String]) -> Option<&str> {
-    let mut args = args.iter().map(String::as_str);
-    while let Some(word) = args.next() {
-        match word {
-            "--shared" | "--no-network" | "--no-env" => (),
-            "--env" => {
-                args.next();
-            }
-            word if word.starts_with("--env=") => (),
-            word => return Some(word),
-        }
-    }
-    None
-}
-
 fn parse_command(args: &[String], run: Vec<String>) -> Command {
     let word = args.first().map(String::as_str);
     if args.is_empty() || (args.len() == 1 && word.is_some_and(|s| s == "help" || help_flag(s))) {
@@ -384,15 +351,6 @@ fn parse_command(args: &[String], run: Vec<String>) -> Command {
         });
     };
     let residual = &args[spec.path.len()..];
-    if spec.path == ["python"] && !python_program(residual).is_some_and(help_flag) {
-        return Command::Local(
-            LocalCommand::Domain(spec.path),
-            Arguments {
-                raw: residual.to_vec(),
-                ..Arguments::default()
-            },
-        );
-    }
     let wants_help = residual
         .iter()
         .take_while(|s| s.as_str() != "--")

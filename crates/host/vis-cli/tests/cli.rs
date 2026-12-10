@@ -95,7 +95,7 @@ fn global_selectors_and_child_arguments_stay_separate() {
             "gateway",
             "tui",
             "--runtime",
-            "python",
+            "sample-2",
             "--",
             "vis-tui",
             "--gateway",
@@ -106,28 +106,31 @@ fn global_selectors_and_child_arguments_stay_separate() {
         .map(str::to_owned),
     );
     assert_eq!(globals.gateway.as_deref(), Some("server"));
-    assert_eq!(globals.runtime.as_deref(), Some("python"));
+    assert_eq!(globals.runtime.as_deref(), Some("sample-2"));
     let Command::Gateway(GatewayCommand::Tui, args) = command else {
         panic!("expected TUI helper")
     };
     assert_eq!(args.raw, ["--", "vis-tui", "--gateway", "another", "-h"]);
-    let (globals, command) = parse(
-        ["python", "-m", "pytest", "--help", "--gateway", "another"]
-            .into_iter()
-            .map(str::to_owned),
-    );
-    assert!(globals.gateway.is_none());
-    let Command::Local(LocalCommand::Domain(&["python"]), args) = command else {
-        panic!("expected Python passthrough")
+}
+
+#[test]
+fn python_alias_is_not_a_command() {
+    let out = invoke(&["python", "--version"]);
+    assert_eq!(out.code, 2);
+    assert!(out.stdout.contains("Unknown command: python --version"));
+    assert_eq!(invoke(&["python", "--help"]).code, 2);
+    let (_, command) = parse(["runtime", "python", "--version"].map(str::to_owned));
+    let Command::Local(LocalCommand::Domain(&["runtime"]), args) = command else {
+        panic!("expected generic runtime command");
     };
-    assert_eq!(args.raw, ["-m", "pytest", "--help", "--gateway", "another"]);
+    assert_eq!(args.raw, ["python", "--version"]);
 }
 
 #[test]
 fn one_shot_keeps_resume_options_and_literal_prompt_separate() {
     let (globals, command) = parse(
         [
-            "--runtime=python",
+            "--runtime=sample-2",
             "-p",
             "--session-id",
             "s",
@@ -139,7 +142,7 @@ fn one_shot_keeps_resume_options_and_literal_prompt_separate() {
         ]
         .map(str::to_owned),
     );
-    assert_eq!(globals.runtime.as_deref(), Some("python"));
+    assert_eq!(globals.runtime.as_deref(), Some("sample-2"));
     let Command::Local(LocalCommand::OneShot, args) = command else {
         panic!("expected one shot")
     };

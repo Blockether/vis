@@ -2,7 +2,6 @@
 
 #[cfg(unix)]
 use super::{bundle_resources, host_roots, turn_scratch};
-use serde_json::Value;
 use serde_json::json;
 use std::{
     env, fs, io,
@@ -40,62 +39,6 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
-}
-
-fn selects_package(legacy: &Value, args: &[String]) -> bool {
-    let includes = |key: &str, word: &str| {
-        legacy[key]
-            .as_array()
-            .is_some_and(|items| items.iter().any(|arg| arg == word))
-    };
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        if includes("switches", arg) {
-            continue;
-        }
-        let (flag, inline) = arg
-            .split_once('=')
-            .map_or((arg.as_str(), false), |(f, _)| (f, true));
-        if includes("value_options", flag) {
-            if !inline {
-                args.next();
-            }
-            continue;
-        }
-        return includes("package_selectors", arg);
-    }
-    false
-}
-
-/// Keep other alias arguments on their existing compatibility path.
-pub(crate) fn alias(home: &Path, name: &str, args: &[String]) -> io::Result<Option<Output>> {
-    let Some(alias) = super::migration::distribution()["runtime_cli_aliases"].get(name) else {
-        return Ok(None);
-    };
-    let Some(id) = alias["id"].as_str() else {
-        return Ok(None);
-    };
-    let mut tokens = alias["prefix"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    tokens.extend(args.iter().cloned());
-    if !selects_package(&alias["legacy"], &tokens) {
-        return Ok(None);
-    }
-    let exe = env::current_exe()?;
-    let installed = super::store_cleanup::selected_packages(home, exe.parent())?;
-    if !installed
-        .iter()
-        .any(|p| p.descriptor().id == id && p.descriptor().cli.is_some())
-    {
-        return Ok(None);
-    }
-    tokens.insert(0, id.into());
-    run(home, &tokens).map(Some)
 }
 
 pub(crate) fn run(home: &Path, args: &[String]) -> io::Result<Output> {
@@ -507,34 +450,6 @@ fn private_dir(parent: &Path, name: &str) -> io::Result<PathBuf> {
         ));
     }
     Ok(path)
-}
-
-#[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn alias_uses_only_the_first_operand_after_legacy_options() {
-        let legacy = json!({
-            "switches": ["--shared"], "value_options": ["--env"],
-            "package_selectors": ["-V", "--version"],
-        });
-        let routes = |args: &[&str]| {
-            selects_package(
-                &legacy,
-                &args.iter().map(|x| (*x).into()).collect::<Vec<_>>(),
-            )
-        };
-        for (args, expected) in [
-            (&["--shared", "--env", "A=b", "--version"][..], true),
-            (&["--env=A=b", "-V"][..], true),
-            (&["--env", "-V"][..], false),
-            (&["-m", "--version"][..], false),
-            (&["--", "--version"][..], false),
-        ] {
-            assert_eq!(routes(args), expected, "{args:?}");
-        }
-    }
 }
 
 #[cfg(all(test, windows))]

@@ -175,8 +175,8 @@ extension into Vis separately. Use `testing.LocalBackend` for `state.set` or `Sh
 4. Edit, reload, and call again.
    [Fix stale loads](extension-troubleshooting.md#old-code-or-documentation-after-an-edit) before retrying.
 
-Test real dependencies in Vis. In its shared environment, run `vis-agent python -m pytest`. The form
-`vis-agent python pytest` is missing `-m`.
+Test with the project interpreter, for example `uv run python -m pytest`. Call the registered tool
+to check its dependencies in Vis.
 
 ## Show a CI report without hiding failures
 

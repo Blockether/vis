@@ -1,4 +1,4 @@
-use crate::{Problem, ProviderConfig, validate};
+use crate::{Problem, ProviderConfig, schema::removed_runtime_setting, validate};
 use serde_json::{Map, Value, json};
 use std::{
     cell::RefCell, collections::BTreeMap, fmt, future::Future, path::Path, pin::Pin, rc::Rc,
@@ -240,11 +240,29 @@ pub(crate) fn read_as_written(
         .cloned()
         .or_else(|| host.parse(text))
 }
-fn first_map(host: &dyn ConfigFiles, files: &FileSet, dir: &str, names: &[&str]) -> Value {
-    names
-        .iter()
-        .find_map(|name| read_map(host, files, &join(dir, name)))
-        .unwrap_or_else(object)
+fn first_map(
+    host: &dyn ConfigFiles,
+    files: &FileSet,
+    dir: &str,
+    names: &[&str],
+    active: bool,
+) -> Result<Value, ConfigError> {
+    for name in names {
+        let path = join(dir, name);
+        if let Some(map) = read_map(host, files, &path) {
+            if active
+                && let Some(problem) =
+                    removed_runtime_setting(&map, |value| expand_text(value, host, false))
+            {
+                return Err(ConfigError::Invalid {
+                    path,
+                    problems: vec![problem],
+                });
+            }
+            return Ok(map);
+        }
+    }
+    Ok(object())
 }
 
 pub(crate) fn drop_retired(raw: &mut Value) {
@@ -303,8 +321,20 @@ impl Config {
         sources: ConfigSources,
     ) -> Result<Self, ConfigError> {
         let files = host.read(paths.clone()).await?;
-        let mut global = first_map(host.as_ref(), &files, &paths.home, &GLOBAL_FILES);
-        let mut state = first_map(host.as_ref(), &files, &paths.home, &["state.yml"]);
+        let mut global = first_map(
+            host.as_ref(),
+            &files,
+            &paths.home,
+            &GLOBAL_FILES,
+            sources.global,
+        )?;
+        let mut state = first_map(
+            host.as_ref(),
+            &files,
+            &paths.home,
+            &["state.yml"],
+            sources.global,
+        )?;
         prune_machine(&mut state);
         if !sources.global {
             for v in [&mut global, &mut state]
@@ -321,7 +351,7 @@ impl Config {
         if sources.project
             && let Some(root) = &paths.root
         {
-            project = first_map(host.as_ref(), &files, root, &PROJECT_FILES);
+            project = first_map(host.as_ref(), &files, root, &PROJECT_FILES, true)?;
             if let Some(project) = project.as_object_mut() {
                 for key in ROUTER_KEYS {
                     project.shift_remove(key);
@@ -331,7 +361,13 @@ impl Config {
                 merge_mcp(&mut project, text, host.as_ref());
             }
             if !files.overlay_alias {
-                overlay = first_map(host.as_ref(), &files, &join(root, ".vis"), &OVERLAY_FILES);
+                overlay = first_map(
+                    host.as_ref(),
+                    &files,
+                    &join(root, ".vis"),
+                    &OVERLAY_FILES,
+                    true,
+                )?;
                 drop_retired(&mut overlay);
             }
         }

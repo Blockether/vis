@@ -85,6 +85,5 @@ COMMANDS
   web             Open the Vis web app in a browser from the gateway at --host/--port, starting this database's gateway there when none answers. Keep it running while you use the app; Ctrl-C stops it.
   mcp             Configure MCP servers with the commands and arguments of `claude mcp`, and manage gateway servers.
   runtime         List runtimes or run a command from a runtime package.
-  python          Run embedded Python, or pass commands unchanged to bundled uv: vis-agent python uv [ARGS...]
 
 Run "vis-agent <command> --help" for more information about a command.
