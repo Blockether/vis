@@ -130,9 +130,10 @@ pub(crate) fn run(home: &Path, args: &[String]) -> io::Result<Output> {
         return Err(io::Error::other("This runtime has no command-line tool."));
     }
     let grants = request.filter(|_| approved).cloned().unwrap_or_default();
+    let package = super::python::bind_local(package.clone(), home)?;
     #[cfg(windows)]
     return run_windows(
-        package,
+        &package,
         target,
         &digest,
         args.get(1..).unwrap_or_default(),
@@ -160,7 +161,7 @@ pub(crate) fn run(home: &Path, args: &[String]) -> io::Result<Output> {
         let resources = bundle_resources(bundle)?;
         let jail = Jail::load(&resources, &scratch.0)?;
         let mut profile = Profile {
-            read_only: vec![package.root().to_owned()],
+            read_only: package.boot_paths(),
             read_write: vec![scratch.0.clone()],
             egress,
             ..Profile::default()
@@ -298,11 +299,18 @@ fn run_windows(
             }
         });
     let confine = |error| io::Error::other(format!("Cannot confine the runtime package: {error}"));
+    let python = package.python().map(|info| info.executable.as_path());
+    let refusal = |error| confine(vis_guest::native::windows_python_jail_error(python, error));
     let mut jail = WindowsJail::load(&resources, &env::temp_dir()).map_err(confine)?;
     let directory = jail.directory().to_owned();
     let command = (|| {
+        vis_tools::native::grant_runtime_read_paths(&mut jail, package.interpreter_paths())
+            .map_err(refusal)?;
         let staged = jail.stage(package.root(), "runtime").map_err(confine)?;
-        let staged = Package::read_at(&staged, target)?;
+        let mut staged = Package::read_at(&staged, target)?;
+        if let Some(python) = package.python() {
+            staged = staged.with_python(python.clone());
+        }
         if staged.digest()? != digest {
             return Err(io::Error::other(
                 "The reviewed runtime package has changed.",
@@ -344,7 +352,7 @@ fn run_windows(
         }
     };
     let result = (|| {
-        let mut child = jail.spawn(&command, WindowsStdio::Pipes).map_err(confine)?;
+        let mut child = jail.spawn(&command, WindowsStdio::Pipes).map_err(refusal)?;
         let mut stdin = child
             .stdin
             .take()

@@ -101,6 +101,7 @@ impl Launcher {
         let mut profile = tool.profile;
         let mut command = tool.package.package_command(tool.operation, tool.paths)?;
         for path in std::iter::once(tool.package.root())
+            .chain(tool.package.interpreter_paths())
             .chain(tool.environment.read_only().iter().map(PathBuf::as_path))
         {
             profile.read_only.push(path.to_owned());

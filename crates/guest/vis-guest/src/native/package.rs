@@ -14,6 +14,7 @@ use std::{
     io::{self, Read},
     path::{Component, Path, PathBuf},
     process::Command,
+    sync::Arc,
 };
 
 pub(crate) const NAME: &str = "vis-runtime.json";
@@ -41,17 +42,69 @@ pub struct CommandPaths<'a> {
     pub package_dir: Option<&'a Path>,
 }
 
+const PYTHON: &str = "${python}";
+
+/// The host probed this interpreter. A descriptor can name the token, not a path.
+#[derive(Clone, Debug)]
+pub struct PythonInterpreter {
+    pub executable: PathBuf,
+    pub prefix: PathBuf,
+    pub base_prefix: PathBuf,
+    pub version: [u32; 3],
+    pub gil: bool,
+    pub probe_json: String,
+}
+
+/// A Windows jail failure while granting or starting the selected interpreter.
+#[derive(Debug)]
+pub(crate) struct PythonJailRefusal {
+    path: PathBuf,
+    cause: io::Error,
+}
+
+impl std::fmt::Display for PythonJailRefusal {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            out,
+            "The Windows jail refused Python at {}: {}. Install Python for all users (Program Files) or turn the jail off where supported.",
+            self.path.display(),
+            self.cause
+        )
+    }
+}
+
+impl std::error::Error for PythonJailRefusal {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.cause)
+    }
+}
+
+/// Keep other launch errors unchanged. A Python refusal gives the installation fix.
+pub fn windows_python_jail_error(python: Option<&Path>, cause: io::Error) -> io::Error {
+    match python {
+        Some(path) => io::Error::new(
+            cause.kind(),
+            PythonJailRefusal {
+                path: path.into(),
+                cause,
+            },
+        ),
+        None => cause,
+    }
+}
+
 /// A selected package revision. This is not permission to start its commands.
 #[derive(Clone, Debug)]
 pub struct Package {
     root: PathBuf,
     descriptor: Descriptor,
     commands: Commands,
+    python: Option<Arc<PythonInterpreter>>,
     target: Target,
     pub(crate) manifest_sha256: String,
     pub(crate) sha256: PackageSha256,
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-    pub(crate) verified: std::sync::Arc<crate::native::review::Cache>,
+    pub(crate) verified: Arc<crate::native::review::Cache>,
 }
 
 impl Package {
@@ -150,6 +203,7 @@ impl Package {
             root,
             descriptor,
             commands,
+            python: None,
             target,
             manifest_sha256: vis_codec::etag::sha256_hex(&bytes),
             sha256: portable_sha256,
@@ -158,7 +212,14 @@ impl Package {
         };
         for argv in command_lists(&package.commands).into_iter().flatten() {
             let program = argv.first().ok_or_else(empty_command)?;
-            package.executable(&expand(program, &package.root, CommandPaths::default())?)?;
+            if program != PYTHON {
+                package.executable(&expand(
+                    program,
+                    &package.root,
+                    CommandPaths::default(),
+                    None,
+                )?)?;
+            }
         }
         Ok(package)
     }
@@ -178,6 +239,33 @@ impl Package {
     }
     pub fn descriptor(&self) -> &Descriptor {
         &self.descriptor
+    }
+
+    /// Bind the host selection without changing the package under review.
+    pub fn with_python(mut self, python: Arc<PythonInterpreter>) -> Self {
+        self.python = Some(python);
+        self
+    }
+
+    pub fn python(&self) -> Option<&Arc<PythonInterpreter>> {
+        self.python.as_ref()
+    }
+
+    pub fn interpreter_paths(&self) -> impl Iterator<Item = &Path> {
+        self.python.iter().flat_map(|info| {
+            [
+                info.executable.as_path(),
+                info.base_prefix.as_path(),
+                info.prefix.as_path(),
+            ]
+        })
+    }
+
+    pub fn boot_paths(&self) -> Vec<PathBuf> {
+        std::iter::once(self.root())
+            .chain(self.interpreter_paths())
+            .map(Path::to_owned)
+            .collect()
     }
 
     pub fn operation_unavailable(&self, operation: Operation) -> bool {
@@ -212,11 +300,26 @@ impl Package {
             ));
         };
         let (program, args) = argv.split_first().ok_or_else(empty_command)?;
-        let program = self.executable(&expand(program, &self.root, CommandPaths::default())?)?;
+        let python = self.python.as_ref().map(|info| info.executable.as_path());
+        if self.descriptor.interpreter.is_some() && python.is_none() {
+            return Err(bad(
+                "Resolve the runtime's Python interpreter before launch.",
+            ));
+        }
+        let program = if program == PYTHON {
+            python
+                .ok_or_else(|| bad("Resolve the runtime's Python interpreter before launch."))?
+                .to_owned()
+        } else {
+            self.executable(&expand(program, &self.root, CommandPaths::default(), None)?)?
+        };
         let mut command = Command::new(program);
         command.env_clear();
+        if let Some(info) = &self.python {
+            command.env("VIS_PYTHON_INFO", &info.probe_json);
+        }
         for arg in args {
-            command.arg(expand(arg, &self.root, paths)?);
+            command.arg(expand(arg, &self.root, paths, python)?);
         }
         Ok(command)
     }
@@ -432,7 +535,10 @@ fn check_descriptor(d: &Descriptor) -> io::Result<()> {
     let preview = Path::new(".");
     for argv in lists.flat_map(command_lists).flatten() {
         let (program, args) = argv.split_first().ok_or_else(empty_command)?;
-        expand(program, preview, CommandPaths::default())?;
+        let python = d.interpreter.as_ref().map(|_| preview);
+        if program != PYTHON || python.is_none() {
+            expand(program, preview, CommandPaths::default(), None)?;
+        }
         for arg in args {
             expand(
                 arg,
@@ -442,15 +548,27 @@ fn check_descriptor(d: &Descriptor) -> io::Result<()> {
                     scratch_dir: Some(preview),
                     package_dir: Some(preview),
                 },
+                python,
             )?;
         }
     }
     Ok(())
 }
 
-fn expand(mut arg: &str, root: &Path, paths: CommandPaths<'_>) -> io::Result<OsString> {
+fn expand(
+    mut arg: &str,
+    root: &Path,
+    paths: CommandPaths<'_>,
+    python: Option<&Path>,
+) -> io::Result<OsString> {
     if arg.contains('\0') {
         return Err(bad("Runtime command contains a zero byte"));
+    }
+    if arg == PYTHON {
+        return python
+            .map(Path::as_os_str)
+            .map(OsString::from)
+            .ok_or_else(|| bad("Supply a value for the runtime command placeholder"));
     }
     let mut value = OsString::new();
     let mut after_path = false;

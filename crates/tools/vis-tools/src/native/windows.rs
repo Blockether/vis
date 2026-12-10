@@ -20,7 +20,7 @@ use std::{
 use vis_guest::jail::{Sealed, WindowsJail, WindowsProcess, WindowsStdio, files::Authority};
 use vis_guest::native::{
     CommandPaths, LaunchPurpose, LaunchStdio, Package, PackageEnvironment, PackageOperation,
-    StopScope, WorkerProcess,
+    StopScope, WorkerProcess, windows_python_jail_error,
 };
 use vis_policy::{Egress, Profile};
 
@@ -198,6 +198,40 @@ fn with_program(command: &Command, program: &Path) -> Command {
         out.current_dir(cwd);
     }
     out
+}
+
+// The LPAC provider grants directory ACLs. The executable inherits the
+// read/execute grant from its directory if it is outside both Python prefixes.
+fn runtime_read_roots<'a>(
+    paths: impl IntoIterator<Item = &'a Path>,
+) -> impl Iterator<Item = PathBuf> {
+    paths
+        .into_iter()
+        .filter_map(|path| {
+            if path.is_file() {
+                path.parent()
+            } else {
+                Some(path)
+            }
+        })
+        .map(plain)
+}
+
+/// Grant read-only access to the interpreter before sealing a CLI jail.
+pub fn grant_runtime_read_paths<'a>(
+    jail: &mut WindowsJail,
+    paths: impl IntoIterator<Item = &'a Path>,
+) -> io::Result<()> {
+    let mut roots: Vec<_> = runtime_read_roots(paths).collect();
+    roots.sort_by_key(|path| path.components().count());
+    let mut granted: Vec<PathBuf> = Vec::new();
+    for root in roots {
+        if !granted.iter().any(|done| root.starts_with(done)) {
+            jail.grant_read_root(&root)?;
+            granted.push(root);
+        }
+    }
+    Ok(())
 }
 
 /// Grant each root once. A root under a granted root needs no grant, and the
@@ -382,8 +416,11 @@ pub fn run_package_tool(jail: &Jail, tool: PackageTool<'_>) -> io::Result<serde_
     tool.environment.apply(&mut command);
     let mut read = tool.profile.read_only.clone();
     read.push(tool.package.root().to_owned());
+    read.extend(runtime_read_roots(tool.package.interpreter_paths()));
     read.extend(tool.environment.read_only().iter().cloned());
-    let mut context = open(&jail.resources, &tool.profile.read_write, &read)?;
+    let interpreter = tool.package.python().map(|info| info.executable.as_path());
+    let refusal = |error| windows_python_jail_error(interpreter, error);
+    let mut context = open(&jail.resources, &tool.profile.read_write, &read).map_err(refusal)?;
     let mut command = staged(&mut context, &command, Some(tool.package.root()))?;
     let mut context = context.seal()?;
     // The provider starts a process only in its private folders or a write
@@ -391,7 +428,9 @@ pub fn run_package_tool(jail: &Jail, tool: PackageTool<'_>) -> io::Result<serde_
     command.current_dir("");
     let mut input = serde_json::to_vec(tool.request).map_err(io::Error::other)?;
     input.push(b'\n');
-    let mut process = context.spawn(&command, WindowsStdio::Pipes)?;
+    let mut process = context
+        .spawn(&command, WindowsStdio::Pipes)
+        .map_err(refusal)?;
     let (Some(mut stdin), Some(stdout)) = (process.stdin.take(), process.stdout.take()) else {
         return Err(io::Error::other("The package tool has no pipes."));
     };
@@ -626,11 +665,22 @@ impl vis_guest::native::Launcher for WorkerLauncher {
         // The installed package is immutable after review: grant it in place.
         // A copy of the whole runtime on each spawn exceeds the start deadline.
         let mut read = profile.read_only.clone();
-        read.extend(self.package.iter().chain(&self.read).cloned());
-        let mut jail = open(&self.resources, &write, &read)?;
+        read.extend(runtime_read_roots(
+            self.package.iter().chain(&self.read).map(PathBuf::as_path),
+        ));
+        let interpreter = command
+            .get_envs()
+            .any(|(key, _)| key == "VIS_PYTHON_INFO")
+            .then(|| self.read.iter().find(|path| path.is_file()))
+            .flatten()
+            .map(PathBuf::as_path);
+        let refusal = |error| windows_python_jail_error(interpreter, error);
+        let mut jail = open(&self.resources, &write, &read).map_err(refusal)?;
         let command = staged(&mut jail, &command, self.package.as_deref())?;
         let mut jail = jail.seal()?;
-        let mut process = jail.spawn(&command, WindowsStdio::Merged)?;
+        let mut process = jail
+            .spawn(&command, WindowsStdio::Merged)
+            .map_err(refusal)?;
         drop(process.stdin.take());
         drain(&mut process, stdio.stdout)?;
         Ok(Box::new(Jailed {

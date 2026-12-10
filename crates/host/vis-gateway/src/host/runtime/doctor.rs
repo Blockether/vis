@@ -13,6 +13,7 @@ use std::{
     sync::Arc,
 };
 use vis_config::{Config, ConfigPaths, ConfigSources};
+use vis_guest::native::Package;
 
 /// The level of one doctor message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,10 +120,9 @@ async fn run_async(inputs: &Inputs<'_>, config: Option<Config>, gateway: Gateway
     out.extend(gateway.providers.into_iter().flatten());
     out.extend(gateway.speech);
     out.extend(
-        match inspect(inputs.home, inputs.root, config.as_ref()).await {
-            Ok((loaded, failed)) => messages(&loaded, &failed),
-            Err(error) => vec![threw("extensions", &error)],
-        },
+        inspect(inputs.home, inputs.root, config.as_ref())
+            .await
+            .unwrap_or_else(|error| vec![threw("extensions", &error)]),
     );
     out.extend(checks::agents(inputs.home, inputs.root));
     if let Some(config) = &config {
@@ -178,31 +178,38 @@ fn threw(owner: &str, error: &dyn std::fmt::Display) -> Message {
     )
 }
 
-async fn inspect(
-    home: &Path,
-    root: &Path,
-    config: Option<&Config>,
-) -> io::Result<(Vec<String>, Vec<extensions::LoadFailure>)> {
-    let id = config
-        .ok_or_else(|| io::Error::other("Cannot read the configuration."))?
-        .runtime()
-        .map_err(|rows| {
-            let text: Vec<_> = rows
-                .into_iter()
-                .map(|row| format!("{}: {}", row.path, row.message))
-                .collect();
-            io::Error::other(text.join("; "))
-        })?;
+async fn inspect(home: &Path, root: &Path, config: Option<&Config>) -> io::Result<Vec<Message>> {
+    let config = config.ok_or_else(|| io::Error::other("Cannot read the configuration."))?;
+    let id = config.runtime().map_err(|rows| {
+        let text: Vec<_> = rows
+            .into_iter()
+            .map(|row| format!("{}: {}", row.path, row.message))
+            .collect();
+        io::Error::other(text.join("; "))
+    })?;
     let _runtime_store = super::store_cleanup::hold(home)?;
     let found = home.to_owned();
     let (packages, resources) = crate::host::spawn_blocking(move || discover(&found))
         .await
         .map_err(io::Error::other)?;
-    let (Some(package), Some(resources)) = (
-        packages.into_iter().find(|row| row.descriptor().id == id),
-        resources.ok(),
-    ) else {
-        return Ok((vec![], vec![]));
+    let mut out = Vec::new();
+    let Some(package) = packages.into_iter().find(|row| row.descriptor().id == id) else {
+        return Ok(out);
+    };
+    let package = match super::python::bind_scope(Arc::new(package), home).await {
+        Ok(package) => package,
+        Err(error) => {
+            return Ok(vec![Message::new(
+                Level::Warn,
+                &id,
+                Some("interpreter"),
+                error.to_string(),
+            )]);
+        }
+    };
+    out.extend(interpreter_message(&package, &id));
+    let Ok(resources) = resources else {
+        return Ok(out);
     };
     // The doctor does not change saved state. A private store holds what a worker writes.
     let (store, opened, _worker) = NativeStore::start(":memory:".into(), home.to_owned())?;
@@ -215,7 +222,7 @@ async fn inspect(
         Some(root.to_owned()),
         &resources,
         ConfigSources::default(),
-        Arc::new(package),
+        package,
         extensions::InstalledContext {
             store,
             session: String::new(),
@@ -224,11 +231,27 @@ async fn inspect(
         },
     )
     .await?;
-    let loaded = declarations
+    let loaded: Vec<_> = declarations
         .iter()
         .filter_map(|row| row["name"].as_str().map(str::to_owned))
         .collect();
-    Ok((loaded, failed))
+    out.extend(messages(&loaded, &failed));
+    Ok(out)
+}
+
+fn interpreter_message(package: &Package, id: &str) -> Option<Message> {
+    let info = package.python()?;
+    let [major, minor, patch] = info.version;
+    let gil = if info.gil { "GIL on" } else { "GIL off" };
+    Some(Message::new(
+        Level::Info,
+        id,
+        Some("interpreter"),
+        format!(
+            "Python {major}.{minor}.{patch} at {} ({gil}).",
+            info.executable.display()
+        ),
+    ))
 }
 
 /// The doctor text for each loaded and each failed extension.

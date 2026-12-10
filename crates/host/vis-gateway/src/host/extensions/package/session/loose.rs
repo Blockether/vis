@@ -22,6 +22,7 @@ use vis_guest::{
 struct Identity {
     runtime: String,
     release: String,
+    python_abi: Option<String>,
     file: PathBuf,
     source: String,
 }
@@ -166,8 +167,16 @@ async fn declaration(
     limits: Object,
 ) -> io::Result<Value> {
     let run = snapshot.scratch.0.join("run");
-    let boot = vec![runtime.root().into(), snapshot.root.clone()];
-    let profile = restricted_profile(&snapshot.policy, &boot, &run, Egress::Off, &[])?;
+    let mut boot = runtime.boot_paths();
+    boot.push(snapshot.root.clone());
+    let python = runtime.python().map(|info| info.executable.clone());
+    let profile = restricted_profile(
+        &snapshot.policy,
+        &boot,
+        &run,
+        Egress::Off,
+        python.as_slice(),
+    )?;
     let jail = launcher(
         load_jail(resources, &run)?,
         user.into(),
@@ -312,10 +321,12 @@ pub(super) async fn pick(
     };
     let mut selected = BTreeMap::new();
     let epoch = CACHE.with_borrow(|cache| cache.epoch);
+    let python_abi = python::abi(runtime);
     for source in sources {
         let key = Identity {
             runtime: runtime.descriptor().id.clone(),
             release: release.clone(),
+            python_abi: python_abi.clone(),
             source: sha256_hex(&source.bytes),
             file: source.path.clone(),
         };
@@ -377,6 +388,7 @@ pub(super) async fn pick(
                 source_digest: key.source,
                 runtime_id: key.runtime,
                 runtime_digest: key.release,
+                python_abi: key.python_abi,
                 extension: name.to_owned(),
             },
         ));
@@ -400,7 +412,8 @@ pub(in crate::host) async fn names(
         return Ok(());
     }
     let (home, user) = crate::host::runtime::host_roots(state)?;
-    let (rows, _) = pick(&home, &user, session_root, realm, runtime, resources).await?;
+    let runtime = python::bind_scope(runtime.clone(), &home).await?;
+    let (rows, _) = pick(&home, &user, session_root, realm, &runtime, resources).await?;
     for row in rows {
         if let Some(name) = row.declaration["name"].as_str() {
             names.extensions.push(name.into());

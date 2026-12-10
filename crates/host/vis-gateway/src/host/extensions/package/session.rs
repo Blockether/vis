@@ -456,7 +456,7 @@ fn pick(
     let canonical_root = session_root.map(Path::canonical).transpose()?;
     let session_root = canonical_root.as_deref();
     let id = &runtime.descriptor().id;
-    let version = &runtime.descriptor().version;
+    let version = &python::approval_version(runtime);
     let scopes = directories(home, user, session_root).filter(|(layer, _)| {
         if *layer == "global" {
             scope.global
@@ -661,11 +661,21 @@ fn scan_reviewed(
     settings: bool,
 ) -> vis_core::ports::LocalBoxFuture<'static, io::Result<(Vec<Reviewed>, PathBuf)>> {
     Box::pin(async move {
+        let raw = if runtimes
+            .iter()
+            .any(|runtime| runtime.descriptor().interpreter.is_some())
+        {
+            python::machine_config(&home).await?
+        } else {
+            Value::Null
+        };
         crate::host::spawn_blocking(move || {
             let (home, user) = crate::host::runtime::host_roots(&home)?;
+            let pick =
+                |runtime: &Package| pick(&home, &user, root.as_deref(), sources, runtime, settings);
             let mut reviewed = Vec::new();
             for runtime in runtimes.into_iter().filter(|runtime| can_extend(runtime)) {
-                let packages = pick(&home, &user, root.as_deref(), sources, &runtime, settings);
+                let (runtime, packages) = review_runtime(runtime, &raw, pick);
                 reviewed.push(Reviewed { runtime, packages });
             }
             Ok((reviewed, user))
@@ -673,6 +683,20 @@ fn scan_reviewed(
         .await
         .map_err(io::Error::other)?
     })
+}
+
+fn review_runtime(
+    runtime: Arc<Package>,
+    raw: &Value,
+    pick: impl FnOnce(&Package) -> io::Result<Review>,
+) -> (Arc<Package>, io::Result<Review>) {
+    match python::bind(runtime.as_ref().clone(), raw).map(Arc::new) {
+        Ok(runtime) => {
+            let packages = pick(&runtime);
+            (runtime, packages)
+        }
+        Err(error) => (runtime, Err(error)),
+    }
 }
 
 impl Snapshot {
@@ -1179,7 +1203,8 @@ fn prepare(
     } else {
         scratch.0.clone()
     };
-    let boot = vec![runtime.root().to_owned(), root.clone()];
+    let mut boot = runtime.boot_paths();
+    boot.push(root.clone());
     let namespace = Namespace(id);
     let settings = services::settings::Settings::start(
         session_root.as_deref().unwrap_or(&scratch.0),
@@ -1556,6 +1581,9 @@ impl Extensions {
         if !can_extend(&runtime) {
             return Ok(false);
         }
+        let Ok(runtime) = python::bind_scope(runtime, &home).await else {
+            return Ok(false);
+        };
         let (snapshots, _, _, _) = review(home, root, resources, realm, &runtime).await?;
         Ok(snapshots
             .iter()
@@ -1574,6 +1602,17 @@ impl Extensions {
             if !can_extend(&runtime) {
                 return Ok((Self::default(), vec![], vec![]));
             }
+            let id = runtime.descriptor().id.clone();
+            let runtime = match python::bind_scope(runtime, &home).await {
+                Ok(runtime) => runtime,
+                Err(error) => {
+                    return Ok((
+                        Self::default(),
+                        vec![],
+                        vec![LoadFailure::new(Some(id), None, &error)],
+                    ));
+                }
+            };
             let (snapshots, mut failed, home, user) =
                 review(home, root.clone(), resources, realm, &runtime).await?;
             let worker_settings =

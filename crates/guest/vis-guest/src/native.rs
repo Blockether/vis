@@ -19,7 +19,10 @@ pub mod transfer;
 
 pub use environment::{PackageEnvironment, blocked_env, requestable_cli_env};
 pub use installed::discover_installed;
-pub use package::{CommandKind, CommandPaths, Package, PackageOperation};
+pub use package::{
+    CommandKind, CommandPaths, Package, PackageOperation, PythonInterpreter,
+    windows_python_jail_error,
+};
 #[cfg(any(unix, windows))]
 pub use package_calls::{SESSION_ASK_FORM, file_bindings};
 #[cfg(any(unix, windows))]

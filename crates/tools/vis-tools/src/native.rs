@@ -50,8 +50,9 @@ pub use shell::Environment;
 mod windows;
 #[cfg(windows)]
 pub use windows::{
-    Jail, JailedPipe, JailedShell, PackageTool, WorkerLauncher, policy_launcher, profile_launcher,
-    run_package_tool, spawn_pipe, spawn_terminal, worker_launcher,
+    Jail, JailedPipe, JailedShell, PackageTool, WorkerLauncher, grant_runtime_read_paths,
+    policy_launcher, profile_launcher, run_package_tool, spawn_pipe, spawn_terminal,
+    worker_launcher,
 };
 
 /// Name the image media type from its leading bytes.

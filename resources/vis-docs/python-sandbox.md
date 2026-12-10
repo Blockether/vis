@@ -5,6 +5,10 @@ The CPython sandbox runs the agent's Python code and tools and starts Bash comma
 
 ## Running Python
 
+Install Python 3.12 or newer on the gateway machine. Vis uses that Python; it does not ship CPython.
+See [which Python Vis uses](configuration.md#python-interpreter) to choose one and check it with
+`vis-agent doctor`.
+
 Each session has its own Python state. Trusted extensions use a separate namespace. The agent finds
 functions such as `grep`, `ls`, and `bash` with `apropos` and reads their docs with `doc`.
 
@@ -235,13 +239,8 @@ For an app that stays open after the block, use `from blockether.vis import ui` 
 
 ## Runtime locations
 
-| Setting | Location |
-| --- | --- |
-| Native binary and release bundle | `vis-agent-python/` beside the executable |
-| `VIS_PYTHON_NATIVE_PATH` | Override the native library |
-| `VIS_PYTHON_HOME` | Override the interpreter tree |
-
-Normal installs need neither override.
+The runtime package holds the session worker and Python sources. The interpreter is installed
+separately. Set its path under [Python interpreter](configuration.md#python-interpreter).
 
 ## TLS compatibility
 

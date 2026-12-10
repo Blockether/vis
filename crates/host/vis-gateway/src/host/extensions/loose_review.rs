@@ -29,6 +29,7 @@ pub(super) struct Identity {
     pub source_digest: String,
     pub runtime_id: String,
     pub runtime_digest: String,
+    pub python_abi: Option<String>,
     pub extension: String,
 }
 
@@ -55,8 +56,14 @@ pub(super) mod worker;
 
 impl Identity {
     fn json(&self) -> Value {
-        json!({"path":self.path, "source_digest":self.source_digest, "runtime_id":self.runtime_id,
-            "runtime_digest":self.runtime_digest, "extension":self.extension})
+        let mut row = json!({"path":self.path, "source_digest":self.source_digest,
+            "runtime_id":self.runtime_id, "runtime_digest":self.runtime_digest, "extension":self.extension});
+        if let Some(abi) = &self.python_abi
+            && let Some(fields) = row.as_object_mut()
+        {
+            fields.insert("python_abi".into(), json!(abi));
+        }
+        row
     }
 
     fn parse(value: &Value) -> Option<Self> {
@@ -65,6 +72,10 @@ impl Identity {
             source_digest: value["source_digest"].as_str()?.into(),
             runtime_id: value["runtime_id"].as_str()?.into(),
             runtime_digest: value["runtime_digest"].as_str()?.into(),
+            python_abi: value
+                .get("python_abi")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             extension: value["extension"].as_str()?.into(),
         })
     }

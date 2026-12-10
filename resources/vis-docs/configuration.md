@@ -633,7 +633,28 @@ profile. [Jail and network rules](jail.md).
 | --- | --- |
 | `VIS_HOME` | Vis grants access to the state directory. Setting this replaces the default grant of `~/.vis`. |
 | `VIS_PYTHON_PYCACHE_PREFIX` | Bytecode defaults to `~/.vis/python/pycache`. |
-| `VIS_PYTHON_HOME`, `VIS_PYTHON_NATIVE_PATH` | Choose another runtime at startup. |
+
+
+## Python interpreter
+
+The Python runtime needs Python 3.12 or newer on the gateway machine. To choose a specific
+interpreter, set its absolute path in `~/.vis/config.yml`:
+
+```yaml
+runtime_settings:
+  python:
+    interpreter: /opt/homebrew/bin/python3.14
+```
+
+This setting is machine-only. Without it, Vis tries `python3.14`, `python3.13`, `python3.12`, then
+`python3`, looking in `PATH`, `/opt/homebrew/bin`, `/usr/local/bin`, the `bin` folders under
+`/Library/Frameworks/Python.framework/Versions`, and `/usr/bin`. On Windows it tries `py -3`,
+then `python.exe`. The Windows jail cannot start Python from a per-user install. Install Python
+for all users (Program Files) and set its path if Vis still finds the per-user copy. Where the jail
+is optional, you can turn it off instead. Vis skips older versions. On a miss, the error lists the
+candidates it found.
+Run `vis-agent doctor` with the Python runtime selected to see the interpreter. Restart the gateway
+after installing or replacing Python so it runs the check again.
 
 ## Python TLS validation
 

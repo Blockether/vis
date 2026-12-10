@@ -1467,6 +1467,13 @@ fn stopped() -> Fault {
 #[cold]
 #[inline(never)]
 fn start_process_fault(role: Role, error: Error, message: &str) -> Fault {
+    if let Error::Io(error) = &error
+        && error
+            .get_ref()
+            .is_some_and(|cause| cause.is::<crate::native::package::PythonJailRefusal>())
+    {
+        return fault("runtime-start", &error.to_string());
+    }
     if role == Role::Session && matches!(error, Error::Deadline(_)) {
         fault(
             "runtime-timeout",

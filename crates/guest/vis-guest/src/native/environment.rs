@@ -152,6 +152,7 @@ pub fn blocked_env(name: &[u8]) -> bool {
                 | b"SHELLOPTS"
                 | b"BASHOPTS"
                 | b"IFS"
+                | b"VIS_PYTHON_INFO"
                 | b"VIS_SEATBELT_ACTIVE"
         )
 }

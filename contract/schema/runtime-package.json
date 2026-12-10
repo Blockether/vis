@@ -6,7 +6,7 @@
   "x-vis-max-descriptor-bytes": {"2": 262144},
   "type": "object",
   "additionalProperties": false,
-  "maxProperties": 15,
+  "maxProperties": 16,
   "properties": {
     "descriptor_version": {"enum": [1, 2]},
     "id": {"$ref": "#/$defs/runtime_id"},
@@ -16,6 +16,15 @@
     "protocol_version": {"const": 1},
     "roles": {"type": "array", "maxItems": 2, "items": {"$ref": "#/$defs/role"}, "minItems": 1, "uniqueItems": true},
     "commands": {"$ref": "#/$defs/commands"},
+    "interpreter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["token", "min_version"],
+      "properties": {
+        "token": {"const": "python"},
+        "min_version": {"type": "string", "pattern": "^[0-9]{1,9}\\.[0-9]{1,9}$(?![\\s\\S])"}
+      }
+    },
     "browser": {"$ref": "#/$defs/browser"},
     "platforms": {
       "type": "object",
@@ -251,7 +260,7 @@
       "description": "Use a path relative to the package root. Use forward slashes and no parent directory segments."
     },
     "argv": {
-      "description": "Start the command without a shell. The host can replace ${runtime_dir}, ${control_socket}, ${scratch_dir}, and ${package_dir}.",
+      "description": "Start the command without a shell. The host can replace ${runtime_dir}, ${control_socket}, ${scratch_dir}, ${package_dir}, and ${python}. Use ${python} only with an interpreter declaration.",
       "type": "array",
       "maxItems": 64,
       "items": {"type": "string", "maxLength": 1024},

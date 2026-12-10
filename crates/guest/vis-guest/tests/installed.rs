@@ -5,7 +5,8 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 use vis_guest::native::{
-    CommandKind, CommandPaths, Package, PackageOperation, Target, discover_installed,
+    CommandKind, CommandPaths, Package, PackageOperation, PythonInterpreter, Target,
+    discover_installed,
 };
 use vis_testkit::{load_fixture, validate_root_schema};
 
@@ -435,4 +436,77 @@ fn discovers_only_runtime_packages_in_the_vis_home() {
     assert_eq!(Package::discover_at(&home.0, target).unwrap().len(), 1);
     fs::remove_dir_all(dir.join("bin")).unwrap();
     assert!(discover_installed(&home.0).is_err());
+}
+
+#[test]
+fn python_commands_use_only_the_interpreter_bound_by_the_host() {
+    let home = Temp::new();
+    let mut value = load_fixture("runtime-package")["valid"]
+        ["Both roles with platform overrides and unavailable operations"]["value"].clone();
+    value["interpreter"] = serde_json::json!({"token":"python", "min_version":"3.12"});
+    value["cli"] = serde_json::json!({"operation":"execute", "help":"Use a command."});
+    value["commands"] = serde_json::json!({
+        "session":["bin/example", "${python}"],
+        "package":["${python}", "-I", "${runtime_dir}/peer.py"],
+        "extension":["${python}", "-I", "${runtime_dir}/peer.py", "worker"]
+    });
+    value.as_object_mut().unwrap().remove("platforms");
+    assert_eq!(validate_root_schema("runtime-package", &value), Ok(()));
+    write_descriptor(&home.0, &value);
+    let package = Package::read_at(&home.0, Target::LinuxArm64).unwrap();
+    let paths = CommandPaths::default();
+    assert!(package.command(CommandKind::Session, paths).is_err());
+    let executable = home.0.join("absolute python");
+    let prefix = home.0.join("venv");
+    let base_prefix = home.0.join("base python");
+    let probe_json = r#"{"version":[3,12,1]}"#;
+    let package = package.with_python(std::sync::Arc::new(PythonInterpreter {
+        executable: executable.clone(),
+        prefix: prefix.clone(),
+        base_prefix: base_prefix.clone(),
+        version: [3, 12, 1],
+        gil: true,
+        probe_json: probe_json.into(),
+    }));
+    let command = package.command(CommandKind::Session, paths).unwrap();
+    assert_eq!(command.get_program(), package.root().join("bin/example"));
+    assert_eq!(command.get_args().next(), Some(executable.as_os_str()));
+    let probe_env = |command: &std::process::Command| {
+        command
+            .get_envs()
+            .any(|(key, value)| key == "VIS_PYTHON_INFO" && value == Some(probe_json.as_ref()))
+    };
+    assert!(probe_env(&command));
+    for command in [
+        package.command(CommandKind::Extension, paths),
+        package.package_command(PackageOperation::Prepare, paths),
+        package.cli_command(&[], paths),
+    ] {
+        let command = command.unwrap();
+        assert_eq!(command.get_program(), executable);
+        assert!(probe_env(&command));
+    }
+    assert_eq!(
+        package.boot_paths(),
+        [home.0.clone(), executable, base_prefix, prefix]
+    );
+
+    value.as_object_mut().unwrap().remove("interpreter");
+    write_descriptor(&home.0, &value);
+    assert!(Package::read_at(&home.0, Target::LinuxArm64).is_err());
+}
+
+#[test]
+fn a_windows_jail_refusal_names_the_python_and_the_fix() {
+    let python = Path::new(r"C:\Users\me\Python\python.exe");
+    let refused = vis_guest::native::windows_python_jail_error(
+        Some(python),
+        io::Error::new(io::ErrorKind::PermissionDenied, "Access denied"),
+    );
+    let text = refused.to_string();
+    assert!(text.contains(&python.display().to_string()), "{text}");
+    assert!(
+        text.contains("Install Python for all users (Program Files) or turn the jail off"),
+        "{text}"
+    );
 }

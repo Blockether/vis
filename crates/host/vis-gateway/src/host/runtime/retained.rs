@@ -175,6 +175,7 @@ pub(super) struct Key {
     pub policy: Policy,
     pub pin: String,
     pub runtime_id: String,
+    pub interpreter: Option<PathBuf>,
     pub tool: String,
     pub declarations: Vec<ToolBinding>,
 }
@@ -392,6 +393,7 @@ mod tests {
                         protocol_version: vis_guest::runtime::PROTOCOL_VERSION,
                         roles: vec![Role::Session],
                         commands: None,
+                        interpreter: None,
                         browser: None,
                         platforms: None,
                         sandbox: None,
@@ -417,6 +419,7 @@ mod tests {
                             policy: Policy::default(),
                             pin: "pin".into(),
                             runtime_id: "runtime".into(),
+                            interpreter: None,
                             tool: "eval".into(),
                             declarations: vec![],
                         },
@@ -463,6 +466,7 @@ mod tests {
             policy: policy.clone(),
             pin: String::new(),
             runtime_id: String::new(),
+            interpreter: None,
             tool: String::new(),
             declarations: vec![],
         };

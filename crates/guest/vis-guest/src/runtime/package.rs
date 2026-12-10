@@ -63,6 +63,8 @@ pub struct Descriptor {
     #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub commands: Option<Commands>,
     #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
+    pub interpreter: Option<Interpreter>,
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub browser: Option<Browser>,
     #[serde(
         default,
@@ -80,6 +82,25 @@ pub struct Descriptor {
     pub docs: Option<Manual>,
     #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub discovery: Option<Discovery>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Interpreter {
+    pub token: String,
+    pub min_version: String,
+}
+
+impl Interpreter {
+    pub fn minimum(&self) -> Option<(u32, u32)> {
+        let (major, minor) = self.min_version.split_once('.')?;
+        let part = |value: &str| {
+            (value.len() <= 9 && value.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| value.parse::<u32>().ok())
+                .flatten()
+        };
+        Some((part(major)?, part(minor)?))
+    }
 }
 
 const V1_DESCRIPTOR_BYTES: usize = 64 * 1024;
@@ -105,6 +126,10 @@ pub fn parse_descriptor(bytes: &[u8]) -> Result<Descriptor, DescriptorError> {
         1 if descriptor.browser.is_none() && descriptor.commands.is_some() => (),
         2 if descriptor.browser.is_some() => (),
         _ => return Err(DescriptorError::Version),
+    }
+    let interpreter = descriptor.interpreter.as_ref();
+    if interpreter.is_some_and(|spec| spec.token != "python" || spec.minimum().is_none()) {
+        return Err(DescriptorError::Fields);
     }
     validate::descriptor(&descriptor)
         .then_some(descriptor)

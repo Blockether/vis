@@ -17,6 +17,7 @@ async fn start(
     resources: &Path,
     package: Arc<Package>,
 ) -> Option<(Box<dyn RuntimeWorker>, Capabilities)> {
+    let package = python::bind_scope(package, home).await.ok()?;
     let (jail, scope, authority, scratch) = prepare(
         home,
         None,
@@ -31,7 +32,7 @@ async fn start(
         scope.clone(),
         Arc::new(authority),
         scratch.clone(),
-        vec![package.root().to_owned()],
+        package.boot_paths(),
     ));
     let descriptor = package.descriptor().clone();
     let version = descriptor.protocol_version;

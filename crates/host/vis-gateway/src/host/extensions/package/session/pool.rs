@@ -158,7 +158,7 @@ mod unix {
             resources,
             run: &run,
             user: user.to_owned(),
-            boot: Vec::new(),
+            boot: runtime.boot_paths(),
             policy: Policy::default(),
             state_directory: None,
             programs: BTreeMap::new(),

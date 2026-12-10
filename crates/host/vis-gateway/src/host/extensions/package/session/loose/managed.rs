@@ -118,8 +118,9 @@ impl WorkerLaunch {
             };
             (Some(proxy), egress)
         };
-        let profile =
-            restricted_profile(&policy, &self.boot, &self.run, egress, &access.programs())?;
+        let mut programs = access.programs();
+        programs.extend(self.runtime.python().map(|info| info.executable.clone()));
+        let profile = restricted_profile(&policy, &self.boot, &self.run, egress, &programs)?;
         let shells = Shells::start(
             ShellHost {
                 jail: self.jail.clone(),

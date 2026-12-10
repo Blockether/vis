@@ -28,6 +28,7 @@ pub(super) fn world() -> (World, PathBuf, Identity) {
             source_digest: sha256_hex(b"original"),
             runtime_id: "toy".into(),
             runtime_digest: "original release".into(),
+            python_abi: None,
             extension: "greeter".into(),
         },
     )
@@ -64,6 +65,11 @@ fn review_survives_restart_but_changed_inputs_need_a_new_review() {
         ..identity.clone()
     };
     assert!(other_runtime.receipt(&home).is_none());
+    let new_python = Identity {
+        python_abi: Some("3.13-gil-true".into()),
+        ..identity.clone()
+    };
+    assert!(new_python.receipt(&home).is_none());
     fs::write(&identity.path, "replacement").unwrap();
     assert!(!identity.source_current());
     assert!(identity.record(&home, []).is_err());

@@ -15,6 +15,7 @@ mod prompt_inspector;
 #[cfg(test)]
 mod proof;
 pub(super) mod provider_scope;
+pub(in crate::host) mod python;
 mod retained;
 pub(crate) mod scratch;
 mod sdk_shell;
@@ -340,6 +341,12 @@ impl Installed {
             )
             .extra("runtime_id", id));
         };
+        let package = python::bind_scope(package, &self.home)
+            .await
+            .map_err(|error| {
+                ApiError::new(400, "runtime-unavailable", error.to_string())
+                    .extra("runtime_id", id.as_str())
+            })?;
         let mut names = super::extensions::builtin_names();
         let root = input.root.as_deref().map(PathBuf::from);
         if let Some(resources) = &self.resources
@@ -1147,13 +1154,7 @@ impl LazyWorker {
                         if let Some(refusal) = checkpoint::Unimported::from_io(&error) {
                             return Err(refusal);
                         }
-                        let namespaces = if cfg!(target_os = "linux") {
-                            vis_guest::jail::userns::probe()
-                        } else {
-                            vis_guest::jail::userns::Namespaces::Available
-                        };
-                        let exe = env::current_exe().unwrap_or_default();
-                        return Ok(start_failure(&error, &namespaces, &exe));
+                        return Ok(worker_start_failure(&error));
                     }
                 }
             }
@@ -1405,6 +1406,24 @@ fn failed_start(error: &io::Error) -> ToolResult {
 
 /// When Linux refuses the user namespace of the jail, no worker of this session can
 /// start. End the turn with the cause and the fix, so the model cannot hide it.
+fn worker_start_failure(error: &io::Error) -> ToolResult {
+    if error
+        .get_ref()
+        .is_some_and(|cause| cause.is::<python::Unavailable>())
+    {
+        return ToolResult {
+            fatal: true,
+            ..failed(error.to_string())
+        };
+    }
+    let namespaces = if cfg!(target_os = "linux") {
+        vis_guest::jail::userns::probe()
+    } else {
+        vis_guest::jail::userns::Namespaces::Available
+    };
+    start_failure(error, &namespaces, &env::current_exe().unwrap_or_default())
+}
+
 fn start_failure(
     error: &io::Error,
     namespaces: &vis_guest::jail::userns::Namespaces,
@@ -1700,6 +1719,8 @@ impl LazyWorker {
         .map_err(io::Error::other)?;
         let global = config.global_raw();
         let raw = config.raw();
+        let package = python::bind_scope(self.package.clone(), &self.home).await?;
+        let interpreter = package.python().map(|info| info.executable.clone());
         let mut limits = Object::new();
         worker_settings(&raw, &self.facts.session.runtime_id, &mut limits);
         let resources = self.resources.clone();
@@ -1736,6 +1757,7 @@ impl LazyWorker {
             let key = &saved.key;
             if key.pin == pin
                 && key.runtime_id == self.facts.session.runtime_id
+                && key.interpreter == interpreter
                 && key.tool == self.tool_name
                 && key.declarations == declarations
                 && key.session_root.as_deref() == self.facts.root.as_deref()
@@ -1789,14 +1811,13 @@ impl LazyWorker {
             })
             .await
             .map_err(io::Error::other)??;
-        let package = self.package.clone();
         let authority = Arc::new(authority);
         let launcher = Arc::new(launcher(
             jail.clone(),
             scope.clone(),
             authority.clone(),
             scratch.clone(),
-            vec![package.root().to_owned()],
+            package.boot_paths(),
         ));
         let namespace = scope.namespace.clone();
         let descriptor = package.descriptor().clone();
@@ -1840,6 +1861,7 @@ impl LazyWorker {
                 policy: policy.clone(),
                 pin: pin.into(),
                 runtime_id: self.facts.session.runtime_id.clone(),
+                interpreter,
                 tool: self.tool_name.clone(),
                 declarations: declarations.clone(),
             },

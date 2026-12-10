@@ -1,16 +1,20 @@
 //! List and approve reviews without starting a gateway or running source code.
 
 use super::*;
-use crate::server::Canonical;
+use crate::{host::runtime::python, server::Canonical};
 use std::fmt::Write;
 use vis_cli::Arguments;
 use vis_guest::native::{Package, discover_installed};
 
-fn current(packages: &[Package], identity: &Identity) -> bool {
+fn current(home: &Path, packages: &[Package], identity: &Identity) -> bool {
     packages
         .iter()
         .find(|p| p.descriptor().id == identity.runtime_id)
-        .is_some_and(|p| p.digest().is_ok_and(|hash| hash == identity.runtime_digest))
+        .is_some_and(|p| {
+            p.digest().is_ok_and(|hash| hash == identity.runtime_digest)
+                && python::bind_local(p.clone(), home)
+                    .is_ok_and(|package| python::abi(&package) == identity.python_abi)
+        })
 }
 
 pub(in crate::host::extensions) fn command(
@@ -33,7 +37,7 @@ pub(in crate::host::extensions) fn command(
         })?;
         let packages = discover_installed(home)?;
         let row = row.approve(home, args.flag("direct-network"), || {
-            current(&packages, &row.identity)
+            current(home, &packages, &row.identity)
         })?;
         return Ok(format!(
             "Approved access for {}. Vis applies it at the next worker launch.\n",
@@ -54,7 +58,7 @@ pub(in crate::host::extensions) fn command(
             row.identity.extension == name
                 && (includes_source || source.as_ref() == Some(&row.identity.path))
                 && row.identity.source_current()
-                && current(&packages, &row.identity)
+                && current(home, &packages, &row.identity)
         });
         let row = matches
             .next()
@@ -124,6 +128,7 @@ mod tests {
                 source_digest: "source".into(),
                 runtime_id: "toy-extension".into(),
                 runtime_digest: "runtime".into(),
+                python_abi: None,
             },
             id: "review-id".into(),
             requests: [("network".into(), "example.test:22".into())].into(),
