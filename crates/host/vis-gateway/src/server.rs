@@ -859,7 +859,11 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                 store_starting = false;
                 match ready {
                     Ok(Ok(())) => {
-                        startup_store.recover_turns(false).await.map_err(|error| io::Error::other(format!("Cannot reconcile abandoned turns: {error:?}")))?;
+                        let owners = startup_store.recover_turns(false).await.map_err(|error| io::Error::other(format!("Cannot reconcile abandoned turns: {error:?}")))?;
+                        if !owners.is_empty() {
+                            // An updated gateway can start while the old one still exits.
+                            event_tasks.spawn_local(settle_old_owners(startup_store.clone()));
+                        }
                         gateway.services().turns.restore().await.map_err(|error| io::Error::other(format!("Cannot restore pending turns: {error:?}")))?;
                         let at = gateway.ports().clock.wall_ms().min(i64::MAX as u64) as i64;
                         let runs = startup_store.recover_automations(at).await.map_err(|error| io::Error::other(format!("Cannot reconcile abandoned automations: {error:?}")))?;
@@ -969,6 +973,22 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
         .join()
         .map_err(|_| io::Error::other("The store worker stopped."))?;
     shutdown.map_err(|error| io::Error::other(format!("Cannot end active turns: {error:?}")))
+}
+
+/// Interrupt the running turns of an old gateway once it exits, for at most 24 seconds.
+#[expect(
+    clippy::print_stderr,
+    reason = "the gateway log is its stderr, and this runs after startup with no caller to answer"
+)]
+async fn settle_old_owners(store: Rc<NativeStore>) {
+    let message = match store.settle_owners(Duration::from_secs(2), 12).await {
+        Ok(left) if left.is_empty() => return,
+        Ok(left) => format!(
+            "Turns of gateway processes {left:?} stay running: they did not exit within 24 seconds."
+        ),
+        Err(error) => format!("Cannot reconcile abandoned turns: {error:?}"),
+    };
+    eprintln!("{message}");
 }
 
 async fn accept(

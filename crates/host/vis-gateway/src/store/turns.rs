@@ -22,6 +22,28 @@ const RECEIPT_OWNER: &str = "com.blockether.vis.internal.gateway.state";
 const SENT: &str = "sent-turn";
 const LAUNCHED: &str = "rust-launched-turn";
 
+/// The owner and the run of a launched-turn receipt.
+fn launched(row: db::Aggregate) -> Option<(i64, (String, String, String))> {
+    let pid = row.index_data.as_ref()?["owner_pid"].as_i64()?;
+    let tid = row.aggregate_key.as_str()?.to_owned();
+    Some((
+        pid,
+        (
+            row.scope.session_soul_id?,
+            tid,
+            row.scope.session_turn_state_id?,
+        ),
+    ))
+}
+
+/// Whether the run is still the running, newest state of its turn.
+fn running(db: &dyn db::Store, (_, tid, state): &(String, String, String)) -> db::Result<bool> {
+    Ok(db
+        .turn_states(tid)?
+        .last()
+        .is_some_and(|last| &last.state_id == state && last.status == db::TurnStatus::Running))
+}
+
 fn receipt(turn: &Turn, kind: &str) -> db::Result<db::NewAggregate> {
     let content = super::super::turns::live(turn);
     Ok(db::NewAggregate {
@@ -578,7 +600,9 @@ impl NativeStore {
         })
     }
 
-    pub(crate) fn recover_turns(&self, include_this_process: bool) -> StoreFuture<'_, ()> {
+    /// Interrupt the running turns whose owner process is gone. Returns the live
+    /// owners of other processes that still hold a running turn.
+    pub(crate) fn recover_turns(&self, include_this_process: bool) -> StoreFuture<'_, Vec<i64>> {
         self.call(move |w| {
             let active = w.db.extension_aggregate_list(&db::AggregateFilter {
                 extension_id: Some(RECEIPT_OWNER.into()),
@@ -586,31 +610,41 @@ impl NativeStore {
                 limit: Some(-1),
                 ..Default::default()
             })?;
+            let this = i64::from(std::process::id());
             let mut abandoned = Vec::new();
-            for row in active {
-                let Some(pid) = row
-                    .index_data
-                    .as_ref()
-                    .and_then(|v| v["owner_pid"].as_i64())
-                else {
-                    continue;
-                };
-                if crate::discovery::pid_alive(pid)
-                    && !(include_this_process && pid == i64::from(std::process::id()))
-                {
+            let mut alive = Vec::new();
+            for (pid, run) in active.into_iter().filter_map(launched) {
+                let live = pid != this && crate::discovery::pid_alive(pid);
+                // Most receipts are of finished turns; a reused PID must not hold the wait.
+                if live && !alive.contains(&pid) && running(&*w.db, &run)? {
+                    alive.push(pid);
+                }
+                if live || (pid == this && !include_this_process) {
                     continue;
                 }
-                if let (Some(sid), Some(tid), Some(state)) = (
-                    row.scope.session_soul_id,
-                    row.aggregate_key.as_str(),
-                    row.scope.session_turn_state_id,
-                ) {
-                    abandoned.push((sid, tid.to_owned(), state));
-                }
+                abandoned.push(run);
             }
             w.db.interrupt_abandoned_runs(&abandoned)?;
-            Ok(())
+            Ok(alive)
         })
+    }
+
+    /// Interrupt the running turns of an old gateway that still exits while this one
+    /// starts. Checks every `period`, at most `checks` times; returns the owners still alive.
+    pub(crate) async fn settle_owners(
+        &self,
+        period: Duration,
+        checks: u32,
+    ) -> StoreResult<Vec<i64>> {
+        let mut alive = Vec::new();
+        for _ in 0..checks {
+            tokio::time::sleep(period).await;
+            alive = self.recover_turns(false).await?;
+            if alive.is_empty() {
+                break;
+            }
+        }
+        Ok(alive)
     }
 
     pub(crate) fn load_queue(&self, sid: String) -> StoreFuture<'_, (Vec<Turn>, Option<Hold>)> {
@@ -994,4 +1028,75 @@ fn state(
         }
     };
     Ok(if sdk { json!({"value":value}) } else { value })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status<'a>(store: &'a NativeStore, tid: &str) -> StoreFuture<'a, db::TurnStatus> {
+        let tid = tid.to_owned();
+        store.call(move |w| Ok(w.db.turn_states(&tid)?.pop().unwrap().status))
+    }
+
+    #[tokio::test]
+    async fn a_turn_of_an_old_gateway_settles_once_it_exits_after_startup() {
+        let home = super::super::tests::Shadow::new();
+        let (store, opened, worker) =
+            NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+        assert_eq!(opened.await.unwrap(), Ok(()));
+        // The old gateway still runs when the new one starts.
+        let mut old = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let owner = i64::from(old.id());
+        let tid = store
+            .call(move |w| {
+                let sid = w.db.session_create(&db::NewSession {
+                    root: "/tmp".into(),
+                    ..Default::default()
+                })?;
+                let tid = w.db.turn_create(&db::NewTurn {
+                    session_id: sid.clone(),
+                    status: Some(db::TurnStatus::Running),
+                    ..Default::default()
+                })?;
+                let state = w.db.turn_states(&tid)?.remove(0).state_id;
+                w.db.extension_aggregate_put(&db::NewAggregate {
+                    extension_id: RECEIPT_OWNER.into(),
+                    aggregate_key: json!(tid),
+                    kind: json!(LAUNCHED),
+                    index_data: Some(json!({"owner_pid": owner})),
+                    content: None,
+                    scope: db::AggregateScope {
+                        session_soul_id: Some(sid),
+                        session_turn_state_id: Some(state),
+                        ..Default::default()
+                    },
+                })?;
+                Ok(tid)
+            })
+            .await
+            .unwrap();
+        assert_eq!(store.recover_turns(false).await.unwrap(), vec![owner]);
+        assert_eq!(status(&store, &tid).await.unwrap(), db::TurnStatus::Running);
+        let exit = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            old.kill().unwrap();
+            old.wait().unwrap();
+        });
+        let left = store
+            .settle_owners(std::time::Duration::from_millis(50), 100)
+            .await
+            .unwrap();
+        exit.join().unwrap();
+        assert!(left.is_empty());
+        assert_eq!(
+            status(&store, &tid).await.unwrap(),
+            db::TurnStatus::Interrupted
+        );
+        drop(store);
+        worker.join().unwrap();
+    }
 }

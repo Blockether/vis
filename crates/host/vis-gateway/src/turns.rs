@@ -1261,7 +1261,8 @@ impl Turns for NativeTurns {
                 warmer.close();
             }
             // No provider can still write after dropping the run tasks.
-            Ok(self.0.store.recover_turns(true).await?)
+            self.0.store.recover_turns(true).await?;
+            Ok(())
         })
     }
 
