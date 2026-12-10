@@ -360,7 +360,16 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
           }
           observe(target) {
             if (this.reportWarm && target.matches('article[aria-busy], section[data-transcript-part]')) {
-              this.reportWarm([{ target, isIntersecting: true }], this);
+              const entry = { target, isIntersecting: true };
+              if (this.warmEntries) this.warmEntries.push(entry);
+              else {
+                this.warmEntries = [entry];
+                queueMicrotask(() => {
+                  const entries = this.warmEntries;
+                  this.warmEntries = null;
+                  this.reportWarm(entries, this);
+                });
+              }
               return;
             }
             super.observe(target);
