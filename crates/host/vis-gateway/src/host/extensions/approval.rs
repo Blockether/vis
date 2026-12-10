@@ -403,9 +403,22 @@ pub(super) fn review_programs(names: BTreeMap<&str, &str>) -> io::Result<Vec<Val
     let path = env::var_os("PATH").unwrap_or_default();
     names.into_iter().map(|(name, reason)| {
         let (path, digest) = env::split_paths(&path).filter(|dir| dir.is_absolute())
-            .find_map(|dir| executable(&dir.join(name)).ok()).ok_or_else(invalid)?;
+            .find_map(|dir| executable(&dir.join(name)).ok())
+            .ok_or_else(|| missing_program(name, &path))?;
         Ok(json!({"name":name, "reason":reason, "path":path.to_str().ok_or_else(invalid)?, "sha256":digest}))
     }).collect()
+}
+
+/// The package asks for a program that no `PATH` folder of the gateway has. A
+/// gateway that a service manager started can have a shorter `PATH` than a shell.
+fn missing_program(name: &str, path: &std::ffi::OsStr) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::NotFound,
+        format!(
+            "The package needs the program {name:?}, and no folder on the gateway PATH ({}) has it. Install it, or restart the gateway with its folder on PATH.",
+            path.to_string_lossy()
+        ),
+    )
 }
 
 pub(super) fn verify_executables(
@@ -534,6 +547,20 @@ pub(super) fn retire(dir: &Path, runtime: &str, snapshot: &Path) -> io::Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_program_error_names_the_program() {
+        // User report: a gateway with a short PATH said only "The extension
+        // snapshot changed or exceeds its limits." for `node`.
+        let names = BTreeMap::from([("vis-no-such-program", "Needed by the test.")]);
+        let error = review_programs(names).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(
+            error.to_string().contains("\"vis-no-such-program\""),
+            "{error}"
+        );
+        assert!(error.to_string().contains("PATH"), "{error}");
+    }
 
     #[test]
     fn a_missing_file_error_names_the_path() {
