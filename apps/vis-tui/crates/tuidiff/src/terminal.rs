@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail, ensure};
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::{
     io::{self, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     str::FromStr,
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
     thread,
@@ -249,6 +249,8 @@ pub struct Terminal {
     raw: Option<io::BufWriter<std::fs::File>>,
     boundary: FrameBoundary,
     guard: Option<FrameGuard>,
+    capture_grids: Option<PathBuf>,
+    frame_index: usize,
     closed: bool,
     last_output: Instant,
 }
@@ -311,6 +313,8 @@ impl Terminal {
             raw: None,
             boundary: FrameBoundary::default(),
             guard: None,
+            capture_grids: std::env::var_os("TUIDIFF_FRAME_GRID_DIR").map(PathBuf::from),
+            frame_index: 0,
             closed: false,
             last_output: Instant::now(),
         })
@@ -438,10 +442,19 @@ impl Terminal {
     }
 
     fn process_output(&mut self, mut bytes: &[u8]) -> Result<()> {
-        if self.guard.is_some() {
+        if self.guard.is_some() || self.capture_grids.is_some() {
             while let Some(end) = self.boundary.advance(bytes) {
                 let (frame, tail) = bytes.split_at(end);
                 self.process_bytes(frame)?;
+                if let Some(dir) = &self.capture_grids {
+                    self.frame_index += 1;
+                    crate::grid::snapshot(
+                        self,
+                        Path::new("frame"),
+                        &format!("{:05}", self.frame_index),
+                        dir,
+                    )?;
+                }
                 self.check_frame()?;
                 bytes = tail;
             }

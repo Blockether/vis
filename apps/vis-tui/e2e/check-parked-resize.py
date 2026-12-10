@@ -4,6 +4,7 @@ import argparse
 import difflib
 import json
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -104,6 +105,9 @@ wait-exit 0 12000
         TUIDIFF_GATE_DIR="",
         TUIDIFF_VIS_HOME="",
     )
+    frame_dir = out / "frames"
+    frame_dir.mkdir(parents=True)
+    env["TUIDIFF_FRAME_GRID_DIR"] = str(frame_dir)
     env.pop("VIS_TUI_CLOCK", None)
     run = subprocess.run(
         ["bash", E2E / "candidate.sh", "session", "dark", out], env=env
@@ -157,10 +161,57 @@ def top_row(lines, cols):
     return next((line for line in body if line), "")
 
 
+def frame_grids(out, count):
+    paths = sorted((out / "frames").glob("*.json"))
+    # The last synchronized-mode reset belongs to terminal teardown, not a frame.
+    assert len(paths) == count + 1, (out.name, len(paths), count)
+    previous = None
+    previous_async = None
+    for path in paths[:count]:
+        data = grid(path.parent, path.stem)
+        styles = data.pop("styles")
+        if not data["cursor"]["visible"]:
+            data["cursor"] = {"visible": False}
+        lines = [
+            [(char, styles[style]) for text, style in line for char in text]
+            for line in data["lines"]
+        ]
+        # Git and provider limits are asynchronous. Mask only those two fields;
+        # keep the rest of the footer, including its cursor and styles.
+        last = "".join(text for text, _ in lines[-1]).strip()
+        provider = None
+        if last == "Loading limits…" or last.startswith("No provider configured."):
+            provider = lines[-1]
+            lines[-1] = None
+        status = "".join(text for text, _ in lines[-2])
+        git_status = None
+        git = re.search(r" {2,}(?:No git|git …) *$", status)
+        if status.lstrip().startswith("reasoning:") and git:
+            start = status.index("  ", status.index("reasoning:"))
+            git_status = lines[-2][start:]
+            lines[-2] = lines[-2][:start]
+        data["lines"] = lines
+        async_fields = (provider, git_status)
+        # An update to only those fields may emit its own frame in either run.
+        async_only = data == previous and async_fields != previous_async
+        previous, previous_async = data, async_fields
+        if not async_only:
+            yield data
+
+
 def compare(root, main, branch, tuidiff, cols):
     before = replay(root, main, tuidiff, cols, "main")
     after = replay(root, branch, tuidiff, cols, "branch")
     a, b = frames(before, tuidiff, cols), frames(after, tuidiff, cols)
+    old_frames = list(frame_grids(before, len(a)))
+    new_frames = list(frame_grids(after, len(b)))
+    assert len(old_frames) == len(new_frames), (cols, len(old_frames), len(new_frames))
+    for i, (old, new) in enumerate(zip(old_frames, new_frames, strict=True), 1):
+        assert old == new, f"{cols} cols: cell grid differs at frame {i}"
+    print(
+        f"{cols} cols: {len(old_frames)} cell grids identical; "
+        f"{len(a) - len(old_frames)}/{len(b) - len(new_frames)} async-only frames"
+    )
     common = matching_frames(a, b)
     print(
         f"{cols} cols: byte-identical frames {common}/{len(a)} main, {common}/{len(b)} branch"
