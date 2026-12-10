@@ -13,6 +13,14 @@ fn snapshot(
     fs::write(
         frozen.join("proof.py"),
         r#"import os
+from pathlib import Path
+
+async def crash():
+    marker = Path(os.environ["TMPDIR"]) / "crashed"
+    if not marker.exists():
+        marker.touch()
+        os._exit(42)
+
 async def proof():
     return [
         os.getpid(),
@@ -29,8 +37,11 @@ async def proof():
         root: frozen.clone(),
         installed: frozen.join("vis-extension.json"),
         declaration: json!({"contract_version":2, "name":name, "description":"Inspect this worker.",
-            "implementations":{(runtime):"proof.py"},
-            "tools":[{"id":"proof","doc":"Inspect this worker.","parameters":[],"result":{"type":"array"}}]}),
+        "implementations":{(runtime):"proof.py"},
+        "tools":[
+            {"id":"proof","doc":"Inspect this worker.","parameters":[],"result":{"type":"array"}},
+            {"id":"crash","doc":"Crash this worker once.","parameters":[],"result":{"type":"null"}}
+        ]}),
         implementation: "proof.py".into(),
         prepared: Object::new(),
         policy: Policy {
@@ -51,7 +62,7 @@ async def proof():
     }
 }
 
-async fn inspect(worker: &Extensions, tool: &str) -> Value {
+async fn invoke(worker: &Extensions, tool: &str) -> Result<Value, vis_core::ApiError> {
     worker
         .call(
             tool,
@@ -64,7 +75,10 @@ async fn inspect(worker: &Extensions, tool: &str) -> Value {
             },
         )
         .await
-        .unwrap()
+}
+
+async fn inspect(worker: &Extensions, tool: &str) -> Value {
+    invoke(worker, tool).await.unwrap()
 }
 
 #[tokio::test]
@@ -84,8 +98,13 @@ async fn installed_packages_keep_their_own_state_in_shared_and_dedicated_workers
             .find(|package| package.descriptor().id == vis_config::distribution_runtime())
             .unwrap(),
     );
-    prove(runtime.clone(), &resources, false, shared).await;
-    prove(runtime, &resources, true, false).await;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            prove(runtime.clone(), &resources, false, shared).await;
+            prove(runtime, &resources, true, false).await;
+            crate::server::stop_detached().await;
+        })
+        .await;
 }
 
 /// A loose file of the project, as `gamma`.
@@ -100,11 +119,12 @@ async fn loose(home: &Path, runtime: &Arc<Package>, resources: &Path) -> Snapsho
     fs::write(
         directory.join("gamma.py"),
         r#"import os
-from blockether.vis import Extension
+from blockether.vis import Extension, context
 ext = Extension("gamma", description="Inspect this worker.")
 
 async def proof() -> list:
     """Inspect this worker."""
+    assert context.is_detached() is False
     return [
         os.getpid(),
         os.environ["VIS_HOME"],
@@ -129,6 +149,23 @@ const SOURCES: ConfigSources = ConfigSources {
     project: true,
 };
 
+fn fixture_gateway() -> Rc<vis_core::Gateway> {
+    use vis_core::{
+        Config, Gateway, Ports,
+        ports::Readiness,
+        testing::{CountedIds, InlineSpawner, ManualClock},
+    };
+    Rc::new(Gateway::new(
+        Config::default(),
+        Ports {
+            clock: Rc::new(ManualClock::new(1)),
+            random: Rc::new(CountedIds::default()),
+            spawner: Rc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+    ))
+}
+
 async fn prove(runtime: Arc<Package>, resources: &Path, jailed: bool, shared: bool) {
     let home = Scratch(
         env::temp_dir()
@@ -144,11 +181,12 @@ async fn prove(runtime: Arc<Package>, resources: &Path, jailed: bool, shared: bo
     .unwrap();
     let (store, opened, _) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
+    let gateway = fixture_gateway();
     let host = HostContext {
         store,
         session: "mux-proof".into(),
         attachments: Default::default(),
-        gateway: Default::default(),
+        gateway: Rc::downgrade(&gateway),
     };
     let id = &runtime.descriptor().id;
     let tool = BTreeMap::from([("true".to_owned(), PathBuf::from("/usr/bin/true"))]);
@@ -157,7 +195,7 @@ async fn prove(runtime: Arc<Package>, resources: &Path, jailed: bool, shared: bo
         snapshot(&home.0, "beta", id, BTreeMap::new()),
         loose(&home.0, &runtime, resources).await,
     ];
-    let pool = Rc::new(pool::Pool::new(&snapshots));
+    let pool = Rc::new(pool::Pool::new(&snapshots, &host.session));
     let starts = snapshots
         .into_iter()
         .map(|snapshot| {
@@ -179,18 +217,14 @@ async fn prove(runtime: Arc<Package>, resources: &Path, jailed: bool, shared: bo
             )
         })
         .collect();
-    let mut workers = join_all(starts).await.into_iter().map(|row| {
+    let mut catalog = Extensions::default();
+    let mut tools = BTreeMap::new();
+    for row in join_all(starts).await {
         let (worker, bound, declaration) = row.unwrap();
-        Extensions::with_worker(worker, bound, &declaration)
-    });
-    let first = workers.next().unwrap();
-    let second = workers.next().unwrap();
-    let third = workers.next().unwrap();
-    let (alpha, beta, gamma) = tokio::join!(
-        inspect(&first, "alpha/proof"),
-        inspect(&second, "beta/proof"),
-        inspect(&third, "proof")
-    );
+        catalog.add(&mut tools, worker, bound, &declaration);
+    }
+    catalog.tools = Rc::new(tools);
+    let [alpha, beta, gamma] = proof_pids(&catalog).await;
     assert_eq!(alpha[0] == beta[0], shared, "{alpha}, {beta}");
     // A loose file joins the same process when the jail is off.
     assert_eq!(alpha[0] == gamma[0], shared, "{alpha}, {gamma}");
@@ -204,6 +238,41 @@ async fn prove(runtime: Arc<Package>, resources: &Path, jailed: bool, shared: bo
     }
     assert_eq!(alpha[3], json!(json!(tool).to_string()), "{alpha}");
     assert_eq!(beta[3], Value::Null, "{beta}");
-    drop(first);
-    assert_eq!(inspect(&second, "beta/proof").await, beta);
+    if shared {
+        recover(&catalog, [&alpha, &beta, &gamma]).await;
+    }
+    let beta = inspect(&catalog, "beta/proof").await;
+    catalog.workers[0].peer.abort();
+    assert_eq!(inspect(&catalog, "beta/proof").await, beta);
+}
+
+async fn proof_pids(catalog: &Extensions) -> [Value; 3] {
+    let (alpha, beta, gamma) = tokio::join!(
+        inspect(catalog, "alpha/proof"),
+        inspect(catalog, "beta/proof"),
+        inspect(catalog, "proof"),
+    );
+    [alpha, beta, gamma]
+}
+
+async fn recover(catalog: &Extensions, prior: [&Value; 3]) {
+    // The marker makes an accidental replay succeed. The interrupted call must fail.
+    let interrupted = invoke(catalog, "alpha/crash").await.unwrap_err();
+    assert_eq!(
+        interrupted.envelope()["error"]["message"],
+        "The runtime worker stopped."
+    );
+    assert!(
+        Path::new(prior[0][2].as_str().unwrap())
+            .join("crashed")
+            .exists()
+    );
+    let [alpha, beta, gamma] = proof_pids(catalog).await;
+    assert_ne!(alpha[0], prior[0][0]);
+    assert_eq!(alpha[0], beta[0]);
+    assert_eq!(alpha[0], gamma[0]);
+    assert!(catalog.workers.iter().all(|worker| worker.peer.is_active()));
+    for (next, old) in [alpha, beta, gamma].iter().zip(prior) {
+        assert_eq!(next.as_array().unwrap()[1..], old.as_array().unwrap()[1..]);
+    }
 }

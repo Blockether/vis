@@ -911,10 +911,16 @@ impl Live {
         if let Some(cancel) = state.binding.take() {
             cancel.cancel();
         }
-        if self.role == Role::Extension && !matches!(self.sharing, Sharing::Process(_)) {
-            self.host.close_extension_signals(None);
-            self.host.close_extension_call(None);
-            self.host.close_extension_inputs(None);
+        if self.role == Role::Extension {
+            match self.sharing {
+                Sharing::Lane { .. } => self.host.close_extension_lane(),
+                Sharing::None => {
+                    self.host.close_extension_signals(None);
+                    self.host.close_extension_call(None);
+                    self.host.close_extension_inputs(None);
+                }
+                Sharing::Process(_) => {}
+            }
         }
         for (id, pending) in std::mem::take(&mut state.pending) {
             if self.sharing.is_lane() {

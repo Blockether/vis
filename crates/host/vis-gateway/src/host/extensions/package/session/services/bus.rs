@@ -52,14 +52,17 @@ struct Request {
 
 enum Event {
     Call(Request),
-    Close(Option<CallId>),
+    Close {
+        call: Option<CallId>,
+        shutdown: bool,
+    },
 }
 
 #[derive(Clone)]
 pub(in super::super) struct Bus {
     send: mpsc::UnboundedSender<Event>,
     call_owned: Arc<AtomicBool>,
-    peer_closed: Arc<AtomicBool>,
+    peer_closed: Arc<Mutex<Arc<AtomicBool>>>,
     gateway_stream: Arc<AtomicBool>,
     installed_services: bool,
     shell: Arc<Mutex<ExtensionShell>>,
@@ -89,7 +92,7 @@ impl Bus {
             while let Some(event) = recv.recv().await {
                 let request = match event {
                     Event::Call(request) => request,
-                    Event::Close(call) => {
+                    Event::Close { call, shutdown } => {
                         streams.close_call(call.as_ref());
                         if let Some(gateway) = gw.upgrade() {
                             gateway.close_extension_signals(
@@ -97,10 +100,10 @@ impl Bus {
                                 call.as_ref().map(|id| id.0.as_str()),
                             );
                         }
-                        if call.is_some() {
-                            continue;
+                        if shutdown {
+                            return;
                         }
-                        return;
+                        continue;
                     }
                 };
                 let Some(gateway) = gw.upgrade() else { break };
@@ -247,7 +250,7 @@ impl Bus {
         Self {
             send,
             call_owned: Arc::new(AtomicBool::new(false)),
-            peer_closed: Arc::new(AtomicBool::new(false)),
+            peer_closed: Arc::default(),
             gateway_stream: Arc::new(AtomicBool::new(false)),
             installed_services,
             shell,
@@ -278,10 +281,29 @@ impl Bus {
     }
 
     pub(super) fn close(&self, call: Option<CallId>) {
-        if call.is_none() {
-            self.peer_closed.store(true, Ordering::Release);
+        let shutdown = call.is_none();
+        let flag = self
+            .peer_closed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if shutdown {
+            flag.store(true, Ordering::Release);
         }
-        let _ = self.send.send(Event::Close(call));
+        let _ = self.send.send(Event::Close { call, shutdown });
+    }
+
+    /// Revoke the old generation's streams without dropping the package's grants.
+    pub(super) fn reset(&self) {
+        let mut flag = self
+            .peer_closed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        flag.store(true, Ordering::Release);
+        drop(self.send.send(Event::Close {
+            call: None,
+            shutdown: false,
+        }));
+        *flag = Arc::default();
     }
 
     pub(super) fn call(
@@ -300,10 +322,14 @@ impl Bus {
             return Err(HostFailure);
         }
         let owned = stream || self.call_owned.load(Ordering::Acquire);
+        let flag = self
+            .peer_closed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let closed = if owned {
             cancel.weak_flag()
         } else {
-            Arc::downgrade(&self.peer_closed)
+            Arc::downgrade(&flag)
         };
         self.send
             .send(Event::Call(Request {
@@ -315,6 +341,7 @@ impl Bus {
                 reply,
             }))
             .map_err(|_| HostFailure)?;
+        drop(flag);
         result.blocking_recv().map_err(|_| HostFailure)
     }
 }

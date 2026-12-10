@@ -32,9 +32,15 @@ struct Call {
     reply: oneshot::Sender<HostResult>,
 }
 
+enum Cleanup {
+    Call(CallId),
+    Reset,
+    Stop,
+}
+
 pub(in super::super) struct Interactive {
     calls: mpsc::Sender<Call>,
-    close: mpsc::UnboundedSender<Option<CallId>>,
+    close: mpsc::UnboundedSender<Cleanup>,
     pub(super) secrets: Secrets,
 }
 
@@ -48,17 +54,18 @@ impl Interactive {
         activity: Rc<Activity>,
     ) -> Self {
         let (calls, mut recv) = mpsc::channel::<Call>(8);
-        let (close, mut next_close) = mpsc::unbounded_channel::<Option<CallId>>();
+        let (close, mut next_close) = mpsc::unbounded_channel::<Cleanup>();
         let secrets = Secrets::default();
-        let inputs = Rc::new(Inputs::new(secrets.clone()));
+        let input_secrets = secrets.clone();
         crate::server::spawn_local(Box::pin(async move {
+            let mut inputs = Rc::new(Inputs::new(input_secrets.clone()));
             loop {
                 tokio::select! {
                     biased;
                     cleanup = next_close.recv() => {
-                        let cleanup = cleanup.flatten();
-                        inputs.close(&gw, &sid, &relay, cleanup.as_ref()).await;
-                        if cleanup.is_none() { relay.disconnected(&gw, &sid).await; break; }
+                        if clean(cleanup.unwrap_or(Cleanup::Stop), &mut inputs, &input_secrets, &gw, &sid, &relay).await {
+                            break;
+                        }
                     }
                     request = recv.recv() => {
                         let Some(call) = request else { inputs.close(&gw, &sid, &relay, None).await; relay.disconnected(&gw, &sid).await; break; };
@@ -100,7 +107,14 @@ impl Interactive {
 
     pub(super) fn close(&self, call: Option<&CallId>) {
         self.secrets.close(call);
-        let _ = self.close.send(call.cloned());
+        let _ = self
+            .close
+            .send(call.cloned().map_or(Cleanup::Stop, Cleanup::Call));
+    }
+
+    pub(super) fn reset(&self) {
+        self.secrets.close(None);
+        drop(self.close.send(Cleanup::Reset));
     }
 
     pub(super) fn call(
@@ -121,6 +135,35 @@ impl Interactive {
             })
             .map_err(|_| HostFailure)?;
         result.blocking_recv().map_err(|_| HostFailure)
+    }
+}
+
+async fn clean(
+    cleanup: Cleanup,
+    inputs: &mut Rc<Inputs>,
+    secrets: &Secrets,
+    gateway: &Weak<Gateway>,
+    sid: &str,
+    relay: &Relay,
+) -> bool {
+    let call = match &cleanup {
+        Cleanup::Call(call) => Some(call),
+        Cleanup::Reset | Cleanup::Stop => None,
+    };
+    inputs.close(gateway, sid, relay, call).await;
+    match cleanup {
+        Cleanup::Call(_) => false,
+        Cleanup::Reset => {
+            *inputs = Rc::new(Inputs::new(secrets.clone()));
+            if let Some(gateway) = gateway.upgrade() {
+                relay.close_inline(&gateway, sid).await;
+            }
+            false
+        }
+        Cleanup::Stop => {
+            relay.disconnected(gateway, sid).await;
+            true
+        }
     }
 }
 

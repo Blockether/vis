@@ -293,10 +293,29 @@ impl Managed {
             return Ok(prior);
         }
         prior.abort();
-        let (next, hello, bound) = self.launch.launch().await.map_err(fault)?;
+        let (next, hello, bound) = self
+            .launch
+            .launch()
+            .await
+            .inspect_err(|error| {
+                vis_guest::log::line(
+                    Some(&self.launch.session),
+                    format_args!("Could not restart loose extension: {error}"),
+                );
+            })
+            .map_err(fault)?;
         if self.closed.get() || self.hello != hello || self.bound != bound {
             next.wire.abort();
-            return Err(fault(bad("The runtime binding changed after restart.")));
+            let error = if self.closed.get() {
+                "The extension scope is closed."
+            } else {
+                "The runtime binding changed after restart."
+            };
+            vis_guest::log::line(
+                Some(&self.launch.session),
+                format_args!("Could not restart loose extension: {error}"),
+            );
+            return Err(fault(bad(error)));
         }
         let wire = next.wire.clone();
         self.live.replace(next);

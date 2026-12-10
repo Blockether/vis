@@ -375,6 +375,16 @@ impl HostCalls for Services {
         }
     }
 
+    fn close_extension_lane(&self) {
+        if let Some(bus) = &self.bus {
+            bus.reset();
+        }
+        self.close_extension_call(None);
+        if let Some(interactive) = &self.interactive {
+            interactive.reset();
+        }
+    }
+
     fn extension_reply_is_masked(&self, call: &CallId, value: &Value) -> bool {
         self.interactive
             .as_ref()

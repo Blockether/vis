@@ -364,6 +364,10 @@ impl HostCalls for Services {
         self.inner.close_extension_inputs(call);
     }
 
+    fn close_extension_lane(&self) {
+        self.inner.close_extension_lane();
+    }
+
     fn extension_reply_is_masked(&self, call: &vis_guest::CallId, value: &Value) -> bool {
         self.inner.extension_reply_is_masked(call, value)
     }

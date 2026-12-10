@@ -1647,7 +1647,7 @@ impl Extensions {
             let mut rows = Vec::new();
             let mut starts = Vec::new();
             let load = Load {
-                pool: Rc::new(pool::Pool::new(&snapshots)),
+                pool: Rc::new(pool::Pool::new(&snapshots, &host.session)),
                 runtime: &runtime,
                 resources,
                 user: &user,

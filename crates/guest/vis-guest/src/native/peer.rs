@@ -61,6 +61,14 @@ pub trait HostCalls: Send + Sync + 'static {
     /// Cancel private form receipts without waiting for the host loop.
     fn close_extension_inputs(&self, _call: Option<&CallId>) {}
 
+    /// Release resources of a closed shared lane. A host that can bind another lane
+    /// with the same authority may keep its service endpoints open.
+    fn close_extension_lane(&self) {
+        self.close_extension_signals(None);
+        self.close_extension_call(None);
+        self.close_extension_inputs(None);
+    }
+
     /// Masked inputs may not appear in an extension reply or fault.
     fn extension_reply_is_masked(&self, _call: &CallId, _value: &Value) -> bool {
         false

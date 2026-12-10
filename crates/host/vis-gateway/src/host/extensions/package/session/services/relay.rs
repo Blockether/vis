@@ -234,7 +234,7 @@ impl Relay {
         }
     }
 
-    async fn close_inline(&self, gw: &Gateway, sid: &str) {
+    pub(super) async fn close_inline(&self, gw: &Gateway, sid: &str) {
         let worker = self.inline.borrow().clone();
         if let Some(worker) = worker {
             self.after_turn(gw, sid).await;

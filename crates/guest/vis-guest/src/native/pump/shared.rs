@@ -47,6 +47,11 @@ impl SharedExtension {
         Ok(Self(Arc::new(worker)))
     }
 
+    /// Whether this process can still admit packages.
+    pub fn is_active(&self) -> bool {
+        self.0.is_active()
+    }
+
     pub fn capabilities(&self) -> Result<Capabilities, Fault> {
         let state = self
             .0
@@ -71,7 +76,7 @@ impl SharedExtension {
             return Err(protocol());
         };
         let mut packages = packages.lock().unwrap_or_else(PoisonError::into_inner);
-        if !self.0.is_active() {
+        if !self.is_active() {
             return Err(stopped());
         }
         if !valid_text(&name, 128) || packages.contains_key(&name) {
@@ -103,7 +108,7 @@ impl SharedExtension {
             name,
             environment,
             live,
-            _owner: self.clone(),
+            owner: self.clone(),
         })
     }
 }
@@ -113,7 +118,7 @@ pub struct SharedPackage {
     name: String,
     environment: BTreeMap<String, String>,
     live: Arc<Live>,
-    _owner: SharedExtension,
+    owner: SharedExtension,
 }
 
 impl fmt::Debug for SharedPackage {
@@ -138,7 +143,8 @@ impl RuntimeWorker for SharedPackage {
     }
 
     fn is_active(&self) -> bool {
-        !self.live.aborting.load(Ordering::Acquire)
+        self.owner.is_active()
+            && !self.live.aborting.load(Ordering::Acquire)
             && self.live.state.lock().is_ok_and(|state| !state.closed)
     }
 
