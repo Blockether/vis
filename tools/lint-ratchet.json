@@ -437,7 +437,7 @@
       "vis-codec": 26,
       "vis-config": 11,
       "vis-core": 135,
-      "vis-engine": 62,
+      "vis-engine": 61,
       "vis-events": 11,
       "vis-gateway": 125,
       "vis-guest": 43,
@@ -455,8 +455,8 @@
     "clippy::as_conversions": {
       "vis-codec": 27,
       "vis-config": 3,
-      "vis-core": 96,
-      "vis-engine": 56,
+      "vis-core": 94,
+      "vis-engine": 49,
       "vis-events": 11,
       "vis-gateway": 127,
       "vis-guest": 27,
@@ -471,7 +471,7 @@
     },
     "clippy::cast_lossless": {
       "vis-core": 1,
-      "vis-engine": 15,
+      "vis-engine": 11,
       "vis-gateway": 2,
       "vis-inference": 1,
       "vis-tools": 1
@@ -479,7 +479,7 @@
     "clippy::cast_possible_truncation": {
       "vis-codec": 4,
       "vis-core": 30,
-      "vis-engine": 10,
+      "vis-engine": 9,
       "vis-events": 5,
       "vis-gateway": 31,
       "vis-guest": 5,
@@ -507,8 +507,8 @@
     },
     "clippy::cast_precision_loss": {
       "vis-config": 3,
-      "vis-core": 11,
-      "vis-engine": 15,
+      "vis-core": 9,
+      "vis-engine": 13,
       "vis-gateway": 5,
       "vis-inference": 17,
       "vis-inference-ffi": 4,

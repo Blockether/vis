@@ -23,9 +23,6 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
     reminder_tokens: reminder,
     breakdown,
     roots,
-    estimated_input_tokens: estimatedInput,
-    estimate_difference_tokens: difference,
-    estimate_difference_percent: differencePercent,
     budget_used_percent: percent,
     budget_used_ratio: ratio,
     budget_remaining_tokens: remaining,
@@ -101,7 +98,7 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
       </div>
 
       <div className="mt-4 border-t border-edge-strong py-1.5">
-        {estimatedInput !== undefined ? (
+        {breakdown?.length ? (
           <>
             <CollapsibleTrigger
               variant="branch"
@@ -112,42 +109,21 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
               <span className="min-w-0 py-2.5">
                 <span className="block">Context breakdown</span>
                 <span className="block text-ui font-normal text-dialog-hint">
-                  {isPrepared ? 'Prepared request' : 'Logical request'} · not measured usage
+                  {isPrepared ? 'Prepared request' : 'Logical request'} · split of reported input
                 </span>
               </span>
             </CollapsibleTrigger>
             <CollapsibleContent open={partsOpen} id={`${id}-parts`} className="pb-3 pl-4.5">
               <dl className="mb-4 space-y-2 text-ui">
                 <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                  <dt className="text-dialog-hint">Local estimate</dt>
-                  <dd className="tabular-nums text-white">
-                    {estimatedInput.toLocaleString('en-US')} tokens
-                  </dd>
-                </div>
-                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                   <dt className="text-dialog-hint">Provider-reported input</dt>
                   <dd className="tabular-nums text-white">
                     {input.toLocaleString('en-US')} tokens
                   </dd>
                 </div>
-                {difference !== undefined && (
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                    <dt className="text-dialog-hint">Estimate − reported</dt>
-                    <dd className="tabular-nums text-white">
-                      {difference
-                        .toLocaleString('en-US', {
-                          signDisplay: 'exceptZero',
-                        })
-                        .replace('-', '−')}{' '}
-                      tokens
-                      {differencePercent !== undefined &&
-                        ` (${differencePercent.toLocaleString('en-US', { signDisplay: difference === 0 ? 'never' : 'always', minimumFractionDigits: 1, maximumFractionDigits: 1 }).replace('-', '−')}%)`}
-                    </dd>
-                  </div>
-                )}
               </dl>
               <dl className="space-y-3 text-ui">
-                {breakdown?.map((part) => (
+                {breakdown.map((part) => (
                   <div
                     key={`${part.label}:${part.path ?? ''}`}
                     className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3"
@@ -163,8 +139,9 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
                 ))}
               </dl>
               <Text as="p" variant="description" className="mt-3">
-                {isPrepared ? 'Counts the prepared request. ' : 'Counts messages and tools. '}
-                The meter uses reported input.
+                {isPrepared
+                  ? 'Splits the reported input of the prepared request.'
+                  : 'Splits the reported input over messages and tools.'}
               </Text>
             </CollapsibleContent>
           </>

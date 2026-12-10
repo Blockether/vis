@@ -472,11 +472,8 @@ pub fn health(
     measured: u64,
     exact: Option<&ExactInputCount>,
 ) -> Value {
-    let (estimated, breakdown) = if let Some(count) = exact {
-        (
-            count.tokens,
-            vec![breakdown_row("Prepared request", None, count.tokens)],
-        )
+    let breakdown = if let Some(count) = exact {
+        vec![breakdown_row("Prepared request", None, count.tokens)]
     } else {
         named_estimate(
             &call.request,
@@ -484,13 +481,13 @@ pub fn health(
             sections,
             projected_system,
         )
+        .1
     };
     let cap = budget.auto_compress_above;
     let reminder = cap - cap / 4;
     let ratio = measured as f64 / cap.max(1) as f64;
-    let difference = estimated as i128 - measured as i128;
     let mut health = json!({
-        "breakdown":Value::Array(breakdown),"estimated_input_tokens":estimated,
+        "breakdown":Value::Array(breakdown),
         "counted_projection":if exact.is_some() { "prepared-request" } else { "logical-request" },
         "token_count_source":if exact.is_some() { "anthropic-count-tokens" } else { "byte-estimate" },
         "token_count_model":exact.map_or_else(
@@ -502,8 +499,6 @@ pub fn health(
         "budget_state":if measured >= budget.model_input_limit { "input-limit" }
             else if measured >= cap { "over-budget" }
             else if measured >= reminder { "fold-reminder" } else { "within-budget" },
-        "estimate_difference_tokens":difference.clamp(i64::MIN as i128, i64::MAX as i128) as i64,
-        "estimate_difference_percent": (1000.0 * difference as f64 / measured.max(1) as f64).round() / 10.0,
     });
     let (key, tokens) = if measured >= cap {
         ("budget_overage_tokens", measured - cap)

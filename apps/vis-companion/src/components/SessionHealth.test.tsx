@@ -46,16 +46,12 @@ describe('session health in metrics', () => {
     }
     if (expected.projection) {
       await userEvent.click(screen.getByRole('button', { name: /Context breakdown/ }));
-      expect(screen.getByText(`${expected.projection} · not measured usage`)).toBeInTheDocument();
-      for (const [label, value] of [
-        ['Local estimate', expected.estimate],
-        ['Provider-reported input', expected.reported],
-        ['Estimate − reported', expected.difference],
-      ] as const) {
-        expect(screen.getByText(label).nextElementSibling).toHaveTextContent(value!);
-      }
+      expect(screen.getByText(`${expected.projection} · split of reported input`)).toBeInTheDocument();
+      expect(screen.getByText('Provider-reported input').nextElementSibling).toHaveTextContent(
+        expected.reported!,
+      );
+      expect(screen.queryByText('Local estimate')).not.toBeInTheDocument();
       expect(screen.getByText(new RegExp(expected.scope!))).toBeInTheDocument();
-      expect(screen.getByText(/The meter uses reported input/)).toBeInTheDocument();
     } else {
       expect(screen.queryByRole('button', { name: /Context breakdown/ })).not.toBeInTheDocument();
     }
@@ -68,9 +64,6 @@ describe('session health in metrics', () => {
       ...STORY_SESSION_HEALTH,
       last_request_tokens: 300000,
       breakdown: [{ label: 'Partial row', tokens: 1 }],
-      estimated_input_tokens: 120,
-      estimate_difference_tokens: 20,
-      estimate_difference_percent: 20,
       budget_state: 'within-budget',
       budget_used_percent: 17,
       budget_used_ratio: 0.17,
@@ -84,8 +77,8 @@ describe('session health in metrics', () => {
     expect(screen.getByText('123 budget left')).toBeInTheDocument();
     expect(screen.getByText('7 available · 6 with guidance estimates')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /Context breakdown/ }));
-    expect(screen.getByText('120 tokens')).toBeInTheDocument();
-    expect(screen.getByText('+20 tokens (+20.0%)')).toBeInTheDocument();
+    expect(screen.getByText('300,000 tokens')).toBeInTheDocument();
+    expect(screen.getByText('≈1')).toBeInTheDocument();
   });
 
   it('does not reconstruct missing derived metrics from raw fields', () => {
@@ -93,7 +86,6 @@ describe('session health in metrics', () => {
       last_request_tokens: 100,
       budget_tokens: 200,
       call: 1,
-      breakdown: [{ label: 'Partial row', tokens: 123 }],
     } as SessionHealthData);
     expect(screen.queryByRole('meter')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Context breakdown/ })).not.toBeInTheDocument();

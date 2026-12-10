@@ -354,9 +354,6 @@ export interface SessionHealthData {
   budget_used_ratio?: number;
   budget_remaining_tokens?: number;
   budget_overage_tokens?: number;
-  estimated_input_tokens?: number;
-  estimate_difference_tokens?: number;
-  estimate_difference_percent?: number;
   root_count?: number;
   estimated_root_count?: number;
   breakdown?: { label: string; tokens: number; path?: string }[];

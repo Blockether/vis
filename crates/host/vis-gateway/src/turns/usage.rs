@@ -56,7 +56,7 @@ mod tests {
         };
         let count = vis_providers::canonical::ExactInputCount {
             model: "claude-sonnet-5-5".into(),
-            tokens: prepared["estimated_input_tokens"].as_u64().unwrap(),
+            tokens: 165_953,
         };
         let measured = prepared["last_request_tokens"].as_u64().unwrap();
         let section = vis_engine::prompt::Section {
@@ -71,14 +71,7 @@ mod tests {
         let mut call = request();
         call.request_mut().messages = vis_engine::prompt::messages(std::slice::from_ref(&section));
         let fields = health(&call, &[], Some(&section), budget, measured, Some(&count));
-        for key in [
-            "counted_projection",
-            "estimated_input_tokens",
-            "estimate_difference_tokens",
-            "estimate_difference_percent",
-            "budget_used_percent",
-            "budget_state",
-        ] {
+        for key in ["counted_projection", "budget_used_percent", "budget_state"] {
             assert_eq!(fields[key], prepared[key], "{key}");
         }
         assert_eq!(fields["token_count_source"], "anthropic-count-tokens");
@@ -90,10 +83,7 @@ mod tests {
         );
         let fallback = health(&call, &[], Some(&section), budget, measured, None);
         assert_eq!(fallback["breakdown"][0]["label"], "Agent name");
-        assert_eq!(
-            fallback["estimated_input_tokens"],
-            vis_engine::request_health::estimate_input(&call.request)
-        );
+        assert!(fallback.get("estimated_input_tokens").is_none());
         assert_eq!(fallback["token_count_source"], "byte-estimate");
         assert_eq!(fallback["counted_projection"], "logical-request");
     }
@@ -313,7 +303,6 @@ mod tests {
                 {"label":"Message framing", "tokens":16}
             ])
         );
-        assert_eq!(health["estimated_input_tokens"], 34);
         assert_eq!(health["budget_remaining_tokens"], 10);
     }
 

@@ -766,21 +766,18 @@ fn metrics_keeps_the_gateway_accounting_and_scrolls_disclosures() {
             "{who}"
         );
         assert_eq!(stat("Total input"), Some("2,100,000"), "{who}");
-        assert_eq!(
-            stat("Local estimate"),
-            expected["estimate"].as_str(),
-            "{who}"
-        );
+        assert_eq!(stat("Local estimate"), None, "{who}");
         assert_eq!(
             stat("Provider-reported input"),
             expected["reported"].as_str(),
             "{who}"
         );
-        assert_eq!(
-            stat("Estimate - reported").map(str::to_owned),
-            expected["difference"].as_str().map(|s| s.replace('−', "-")),
-            "{who}"
-        );
+        if let Some(projection) = expected["projection"].as_str() {
+            assert!(
+                joined.contains(&format!("{projection} · split of reported input")),
+                "{who}"
+            );
+        }
         assert_eq!(
             rows.iter().find_map(|r| r.meter).is_some(),
             expected["percent"].is_number(),

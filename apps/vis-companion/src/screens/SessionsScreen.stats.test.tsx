@@ -26,9 +26,6 @@ describe('the expanded session card', () => {
       budget_used_percent: 16,
       budget_used_ratio: 0.16,
       budget_remaining_tokens: 168_000,
-      estimated_input_tokens: 32_000,
-      estimate_difference_tokens: 0,
-      estimate_difference_percent: 0,
       breakdown: [{ label: 'Main AGENTS.md', tokens: 1_200, path: '/work/AGENTS.md' }],
       roots: [
         {

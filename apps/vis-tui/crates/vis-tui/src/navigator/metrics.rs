@@ -151,23 +151,8 @@ fn tokens(n: &Value) -> String {
         "—".into()
     }
 }
-fn difference(health: &Value) -> String {
-    let Some(n) = health["estimate_difference_tokens"].as_i64() else {
-        return "—".into();
-    };
-    let base = format!("{} tokens", integer(n, n != 0));
-    let Some(pc) = health["estimate_difference_percent"].as_f64() else {
-        return base;
-    };
-    if n == 0 {
-        format!("{base} ({pc:.1}%)")
-    } else {
-        format!("{base} ({pc:+.1}%)")
-    }
-}
-
 fn breakdown(state: &MetricsState, h: &Value) -> Vec<Line> {
-    if h["estimated_input_tokens"].is_null() {
+    if h["breakdown"].as_array().is_none_or(Vec::is_empty) {
         return vec![hint("Prompt breakdown unavailable")];
     }
     let arrow = if state.parts { '▾' } else { '▸' };
@@ -176,12 +161,10 @@ fn breakdown(state: &MetricsState, h: &Value) -> Vec<Line> {
     } else {
         "Logical request"
     };
-    let mut detail = vec![hint(format!("{request} · not measured usage"))];
+    let mut detail = vec![hint(format!("{request} · split of reported input"))];
     if state.parts {
         detail.extend([
-            stat("Local estimate", tokens(&h["estimated_input_tokens"])),
             stat("Provider-reported input", tokens(&h["last_request_tokens"])),
-            stat("Estimate - reported", difference(h)),
             row(""),
         ]);
         for part in h["breakdown"].as_array().into_iter().flatten() {

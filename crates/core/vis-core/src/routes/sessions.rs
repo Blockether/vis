@@ -1540,6 +1540,33 @@ pub(super) fn usage_metrics(mut usage: Value) -> Value {
     usage
 }
 
+/// Scale the local breakdown so its rows add up to the reported input. Each
+/// row ends at the rounded-down share of the running total, so rows keep their
+/// shares and the last one ends at the input.
+fn split_reported(rows: &mut [Value], input: u64) {
+    let tokens = |row: &Value| {
+        row.get("tokens")
+            .and_then(Value::as_u64)
+            .unwrap_or_default()
+    };
+    let total = rows
+        .iter()
+        .map(|row| u128::from(tokens(row)))
+        .fold(0, u128::saturating_add);
+    let (mut seen, mut given) = (0_u128, 0_u64);
+    for row in rows.iter_mut().filter(|_| input > 0) {
+        seen = seen.saturating_add(u128::from(tokens(row)));
+        let Some(upto) = seen.saturating_mul(u128::from(input)).checked_div(total) else {
+            return;
+        };
+        let upto = u64::try_from(upto).unwrap_or(u64::MAX);
+        if let Some(map) = row.as_object_mut() {
+            map.insert("tokens".into(), json!(upto.saturating_sub(given)));
+        }
+        given = upto;
+    }
+}
+
 fn health_metrics(health: &mut Value) {
     // The cache status belongs to turn utilization, not to request health.
     if let Some(map) = health.as_object_mut() {
@@ -1570,24 +1597,17 @@ fn health_metrics(health: &mut Value) {
             health["budget_overage_tokens"] = json!(input - budget);
         }
     }
-    let estimate = health["estimated_input_tokens"].as_i64().or_else(|| {
-        health["breakdown"]
-            .as_array()
-            .filter(|v| !v.is_empty())
-            .map(|v| {
-                v.iter()
-                    .filter_map(|row| row["tokens"].as_i64())
-                    .fold(0_i64, i64::saturating_add)
-            })
-    });
-    if let Some(n) = estimate {
-        let delta = n.saturating_sub(input);
-        health["estimated_input_tokens"] = json!(n);
-        health["estimate_difference_tokens"] = json!(delta);
-        if input > 0 {
-            health["estimate_difference_percent"] =
-                json!((1000.0 * delta as f64 / input as f64).round() / 10.0);
+    for key in [
+        "estimated_input_tokens",
+        "estimate_difference_tokens",
+        "estimate_difference_percent",
+    ] {
+        if let Some(map) = health.as_object_mut() {
+            map.remove(key);
         }
+    }
+    if let Some(rows) = health.get_mut("breakdown").and_then(Value::as_array_mut) {
+        split_reported(rows, u64::try_from(input).unwrap_or_default());
     }
     if let Some(roots) = health["roots"].as_array() {
         let len = roots.len();
@@ -1666,5 +1686,24 @@ mod usage_tests {
         assert!(health.get("prompt_cache").is_none());
         assert_eq!(health["root_count"], 2);
         assert_eq!(health["estimated_root_count"], 1);
+    }
+
+    #[test]
+    fn usage_health_splits_the_reported_input_by_the_local_shares() {
+        let usage = usage_metrics(json!({"health":{
+            "last_request_tokens":100,"budget_tokens":1000,
+            "estimated_input_tokens":60,"estimate_difference_tokens":-40,
+            "breakdown":[{"label":"System","tokens":10},{"label":"Messages","tokens":20},
+                         {"label":"Tools","tokens":30}]}}));
+        let health = &usage["health"];
+        let split: Vec<_> = health["breakdown"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["tokens"].as_u64().unwrap())
+            .collect();
+        assert_eq!(split, [16, 34, 50]);
+        assert!(health.get("estimated_input_tokens").is_none());
+        assert!(health.get("estimate_difference_tokens").is_none());
     }
 }
