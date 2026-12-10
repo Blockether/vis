@@ -314,21 +314,36 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
       await page.addInitScript(() => {
         const nativeObserve = IntersectionObserver.prototype.observe;
         const counts = {};
+        const targets = new Map();
+        const allTargets = new WeakSet();
+        const total = { calls: 0, unique_targets: 0 };
         IntersectionObserver.prototype.observe = function (target) {
           const group = target.matches('[data-earlier-steps]') ? 'earlier_steps'
             : target.matches('[data-transcript-message]') ? 'assistant_turn'
               : target.matches('[data-transcript-part]') ? 'trace_segment'
                 : target.closest('[aria-label="Transcript"]') ? 'other_transcript'
                   : 'outside_transcript';
-          counts[group] = (counts[group] ?? 0) + 1;
+          const count = counts[group] ??= { calls: 0, unique_targets: 0 };
+          if (!targets.has(group)) targets.set(group, new WeakSet());
+          const seen = targets.get(group);
+          count.calls++;
+          total.calls++;
+          if (!seen.has(target)) {
+            seen.add(target);
+            count.unique_targets++;
+          }
+          if (!allTargets.has(target)) {
+            allTargets.add(target);
+            total.unique_targets++;
+          }
           return nativeObserve.call(this, target);
         };
-        window.benchObserverCounts = counts;
+        window.benchObserverCounts = { total, by_group: counts };
       });
     }
     const cdp = await context.newCDPSession(page);
     await cdp.send('Performance.enable');
-    await page.addInitScript(({ origin, session, machine }) => {
+    await page.addInitScript(({ origin, session, machine, first, last }) => {
       if (location.origin !== origin || window !== window.top) return;
       for (const prefix of ['', 'CapacitorStorage.']) {
         localStorage.setItem(`${prefix}vis.connections`, JSON.stringify([{ url: origin, token: 'bench', id: machine, label: 'Benchmark gateway' }]));
@@ -347,16 +362,39 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
         } else requestAnimationFrame(markVisible);
       };
       requestAnimationFrame(markVisible);
+      const ready = {};
+      window.bench.ready = ready;
+      const starts = {};
+      const watchTurn = (metric, turn) => {
+        const watching = metric in starts;
+        starts[metric] = performance.now();
+        if (watching) return;
+        const selector = `[role="region"][aria-label="Transcript"] [data-turn-id="${turn}"]`;
+        // Record the DOM commit in the page, before Playwright or the gateway poll sees it.
+        const mark = () => {
+          if (!document.querySelector(selector)) return;
+          ready[metric] = performance.now() - starts[metric];
+          changes.disconnect();
+        };
+        const changes = new MutationObserver(mark);
+        changes.observe(document, { childList: true, subtree: true });
+        mark();
+      };
       document.addEventListener('click', (event) => {
-        if (window.bench.sessionClick === undefined && event.target instanceof Element &&
-            event.target.closest(`[data-session-id="${session}"]`)) {
-          window.bench.sessionClick = performance.now();
+        if (!(event.target instanceof Element)) return;
+        if (event.target.closest(`[data-session-id="${session}"]`)) {
+          watchTurn('session_tail_ready_ms', last);
+        } else if (event.target.closest(`[data-outline-id="${first}"]`)) {
+          // Time the jump that mounts the row, not the delay before a retry.
+          watchTurn('history_jump_ready_ms', first);
         }
       }, { capture: true });
-    }, { origin, session: SESSION, machine: MACHINE });
+    }, { origin, session: SESSION, machine: MACHINE,
+      first: gateway.turns[0].turn_id, last: gateway.turns.at(-1).turn_id });
     await page.goto(origin, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.bench?.sessionsVisible && performance.getEntriesByName('first-contentful-paint').length);
     if (process.env.BENCH_DEBUG) console.error('Sessions visible');
+    await sleep(IDLE_MS);
     const startup = await page.evaluate(() => ({
       first_contentful_paint_ms: performance.getEntriesByName('first-contentful-paint')[0].startTime,
       sessions_visible_ms: window.bench.sessionsVisible,
@@ -371,24 +409,18 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
       assert.deepEqual([...gateway.unknown], [], 'Unmocked gateway routes');
       return { ...timing, initial_js };
     }
-    await sleep(IDLE_MS);
     const idle_heap = await heap(cdp, page);
 
     if (process.env.BENCH_DEBUG) console.error('Opening session');
     await page.getByText(TITLE, { exact: true }).click();
-    // Avoid a full accessibility-tree lookup after the oldest page mounts.
-    const transcript = page.locator('[role="region"][aria-label="Transcript"]');
+    const transcript = page.getByRole('region', { name: 'Transcript' });
     await transcript.getByText(gateway.turns.at(-1).request, { exact: true }).first().waitFor();
-    const tailReady = await page.evaluate(() => performance.now());
-    const sessionClick = await page.evaluate(() => window.bench.sessionClick);
-    assert(Number.isFinite(sessionClick), 'Could not time the session row click');
     const outline = page.getByRole('button', { name: 'Jump to a message' });
     const first = gateway.turns[0].turn_id;
     const oldest = transcript.locator(`[data-turn-id="${first}"]`);
     const reads = gateway.firstPageReads;
     // The automatic earlier-page load can be in flight when the outline opens;
     // its jump is ignored then. Retry only when no request for page zero was made.
-    const historyStarted = await page.evaluate(() => performance.now());
     for (let attempt = 0; attempt < 3 && gateway.firstPageReads === reads; attempt++) {
       await outline.evaluate((button) => button.click());
       await page.getByRole('dialog', { name: 'Jump to a message' })
@@ -400,7 +432,9 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
     }
     assert(gateway.firstPageReads > reads, 'Outline could not load the first page');
     await oldest.waitFor();
-    const historyReady = await page.evaluate(() => performance.now());
+    const ready = await page.evaluate(() => window.bench.ready);
+    assert(Number.isFinite(ready.session_tail_ready_ms), 'Could not time the tail mount');
+    assert(Number.isFinite(ready.history_jump_ready_ms), 'Could not time the oldest turn mount');
     if (process.env.BENCH_DEBUG) console.error('Mounted oldest turn');
     await returnToTail(transcript);
     const history_rows = await transcript.locator('[data-turn-id]').count();
@@ -466,8 +500,7 @@ async function measure(browser, gateway, origin, files, { startupOnly, historyId
     assert.deepEqual([...gateway.unknown], [], 'Unmocked gateway routes');
     return {
       ...timing, initial_js, idle_heap, history_heap, ...historyIdle,
-      session_tail_ready_ms: tailReady - sessionClick,
-      history_jump_ready_ms: historyReady - historyStarted,
+      ...ready,
       stream: { ...perf, history_rows, deltas: rendered.length,
         ...workMetrics(before, after), heap: stream_heap },
     };
