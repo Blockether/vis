@@ -2,13 +2,17 @@
 //!
 //! A model load costs much more than one short request (0.7 s for Parakeet v3).
 //! Each key keeps one loaded model. Requests for the same key take turns on it.
-//! `sweep` drops a model that no request used for the idle time, and every
-//! model that is not in use when the machine reports memory pressure.
+//! `sweep` drops a model that no request used for the idle time. Under memory
+//! pressure it also drops each model that no request used for `PRESSURE_GRACE`.
 
 use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
+
+/// Under memory pressure, keep a model that a request used this recently:
+/// the next request of a session would load it again.
+const PRESSURE_GRACE: Duration = Duration::from_secs(60);
 
 /// The limits from the voice settings.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -108,12 +112,13 @@ impl<T> Resident<T> {
     }
 
     /// Drop each model that is not in use and that is idle for the limit.
-    /// Under memory pressure, drop each model that is not in use.
+    /// Under memory pressure, also drop each model idle for `PRESSURE_GRACE`.
     pub(crate) fn sweep(&self, now: Instant, limits: Limits, pressure: bool) {
         if let Ok(mut slots) = self.slots.lock() {
             slots.retain(|slot| {
                 let idle = now.saturating_duration_since(slot.used);
-                in_use(slot) || !pressure && limits.idle.is_none_or(|limit| idle < limit)
+                let pressed = pressure && idle >= PRESSURE_GRACE;
+                in_use(slot) || !pressed && limits.idle.is_none_or(|limit| idle < limit)
             });
         }
     }
@@ -254,10 +259,24 @@ mod tests {
         let far = Instant::now() + Duration::from_secs(86_400 * 30);
         resident.sweep(far, never, false);
         assert_eq!(resident.report().0, ["asr"]);
-        resident.sweep(Instant::now(), never, true);
+        resident.sweep(Instant::now() + PRESSURE_GRACE, never, true);
         assert!(
             resident.report().0.is_empty(),
-            "memory pressure unloads at once"
+            "memory pressure unloads a model idle for the grace"
+        );
+    }
+
+    #[test]
+    fn pressure_keeps_a_model_that_a_request_just_used() {
+        let resident = Resident::default();
+        let loads = AtomicUsize::new(0);
+        count(&resident, "asr", &loads);
+        resident.sweep(Instant::now() + Duration::from_secs(5), HOUR, true);
+        count(&resident, "asr", &loads);
+        assert_eq!(
+            loads.load(Ordering::SeqCst),
+            1,
+            "back-to-back requests under pressure load once"
         );
     }
 

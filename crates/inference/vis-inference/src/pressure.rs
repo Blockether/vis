@@ -2,7 +2,8 @@
 //! before the system swaps.
 //!
 //! - macOS: the kernel memory pressure level (`kern.memorystatus_vm_pressure_level`),
-//!   the same level that the dispatch memory pressure source reports. Warn or critical.
+//!   the same level that the dispatch memory pressure source reports. Critical only:
+//!   a Mac that uses swap reports warn for long periods.
 //! - Linux: `/proc/pressure/memory` (PSI) "some avg10" at 10 % or more, or less
 //!   than `FLOOR` bytes in `MemAvailable`.
 //! - Other systems: no signal.
@@ -14,7 +15,7 @@ const FLOOR: u64 = 1 << 30;
 /// True when the machine reports memory pressure now.
 pub(crate) fn now() -> bool {
     #[cfg(target_os = "macos")]
-    return darwin_level() >= 2;
+    return darwin(darwin_level());
     #[cfg(target_os = "linux")]
     return linux(
         &std::fs::read_to_string("/proc/pressure/memory").unwrap_or_default(),
@@ -35,6 +36,12 @@ pub(crate) fn would_press(bytes: u64) -> bool {
     }
     let _ = bytes;
     now()
+}
+
+/// True for the critical level (4). Normal is 1 and warn is 2.
+#[cfg(any(target_os = "macos", test))]
+fn darwin(level: i32) -> bool {
+    level >= 4
 }
 
 #[cfg(target_os = "macos")]
@@ -97,6 +104,13 @@ mod tests {
             assert_eq!(linux(psi, meminfo), expected, "{psi:?}, {meminfo:?}");
         }
         assert_eq!(available(ROOMY), Some(16_000_000 * 1024));
+    }
+
+    #[test]
+    fn darwin_warn_is_not_pressure() {
+        assert!(!darwin(1));
+        assert!(!darwin(2), "warn is routine on a Mac that uses swap");
+        assert!(darwin(4));
     }
 
     #[cfg(target_os = "macos")]

@@ -36,9 +36,9 @@ speech_preload_model: false
 Vis keeps models in use and the last one used. When a client shows a voice control, it checks
 transcription state, which starts loading installed Parakeet before recording.
 
-| Memory pressure before swap | When Vis unloads idle models and skips preloads that would cause it |
+| Memory pressure before swap | When Vis unloads models idle for 1 minute and skips preloads that would cause it |
 |---|---|
-| macOS | A memory pressure warning |
+| macOS | Critical memory pressure |
 | Linux | Pressure stall (PSI) of at least 10% or available memory below 1 GB |
 
 ## Speak text
