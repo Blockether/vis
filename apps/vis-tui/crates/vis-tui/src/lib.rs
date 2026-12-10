@@ -21,3 +21,6 @@ pub mod voice;
 #[cfg(test)]
 #[path = "../tests/support/render.rs"]
 mod render_check;
+#[cfg(test)]
+#[path = "../../../../../tools/testenv/workspace.rs"]
+mod workspace;

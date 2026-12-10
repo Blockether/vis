@@ -1,5 +1,4 @@
-#[path = "../../../../../../tools/testenv/workspace.rs"]
-mod workspace;
+use crate::workspace;
 
 use crate::render_check;
 
