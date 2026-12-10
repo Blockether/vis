@@ -87,7 +87,9 @@ pub(crate) fn require_peer(
         // SAFETY: Winsock exposes the calling thread’s error code.
         return Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }));
     }
-    if written != size {
+    // Windows Server 2022 writes the PID but reports zero bytes. The PID
+    // starts at zero; a missing or wrong value still fails the check below.
+    if ![0, size].contains(&written) {
         return Err(io::Error::other(
             "Winsock did not return a runtime peer PID",
         ));
@@ -104,7 +106,9 @@ mod tests {
         let (host, _peer) = UnixStream::pair().unwrap();
         require_peer(&host, |pid| pid == std::process::id()).unwrap();
         assert_eq!(
-            require_peer(&host, |pid| pid == 0).unwrap_err().kind(),
+            require_peer(&host, |pid| pid == (std::process::id() ^ 1))
+                .unwrap_err()
+                .kind(),
             std::io::ErrorKind::PermissionDenied
         );
     }
