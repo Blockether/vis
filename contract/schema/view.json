@@ -4665,55 +4665,10 @@
               "fields": [
                 {
                   "field": "children",
-                  "coerce": "vector",
-                  "python": "spread"
+                  "coerce": "vector"
                 }
               ],
               "options": true,
-              "python_call": {
-                "positional": [
-                  [
-                    "node_id",
-                    "any",
-                    {
-                      "field": "id"
-                    }
-                  ],
-                  [
-                    "items",
-                    "any",
-                    {
-                      "field": "items"
-                    }
-                  ],
-                  [
-                    "key",
-                    "any",
-                    {
-                      "field": "key"
-                    }
-                  ]
-                ],
-                "rest": [
-                  [
-                    "children",
-                    "map"
-                  ]
-                ],
-                "keyword": [
-                  [
-                    "empty",
-                    "field?",
-                    null
-                  ],
-                  [
-                    "is_growing",
-                    "field?",
-                    null
-                  ]
-                ],
-                "form": "container"
-              },
               "doc": "Repeat the children for each item of an expression's list. `key` is a path into each item, like `/id`, that names the item. In the children, `$item` reads the item and `$index` its place. `empty` shows when the list is empty."
             }
           ],
@@ -4775,46 +4730,10 @@
               "fields": [
                 {
                   "field": "children",
-                  "coerce": "vector",
-                  "python": "spread"
+                  "coerce": "vector"
                 }
               ],
               "options": true,
-              "python_call": {
-                "positional": [
-                  [
-                    "node_id",
-                    "any",
-                    {
-                      "field": "id"
-                    }
-                  ]
-                ],
-                "rest": [
-                  [
-                    "children",
-                    "map"
-                  ]
-                ],
-                "keyword": [
-                  [
-                    "state",
-                    "field?",
-                    null
-                  ],
-                  [
-                    "default",
-                    "field?",
-                    null
-                  ],
-                  [
-                    "is_growing",
-                    "field?",
-                    null
-                  ]
-                ],
-                "form": "container"
-              },
               "doc": "Show one child at a time, with a tab for each child. The tab text is the child's label, else its id. `default` names the first open child. `state` stores the open child's id at a path of the view state."
             }
           ],
@@ -4875,33 +4794,6 @@
                 }
               ],
               "options": true,
-              "python_call": {
-                "positional": [
-                  [
-                    "node_id",
-                    "any",
-                    {
-                      "field": "id"
-                    }
-                  ],
-                  [
-                    "text",
-                    "any"
-                  ]
-                ],
-                "keyword": [
-                  [
-                    "tone",
-                    "field?",
-                    null
-                  ],
-                  [
-                    "size",
-                    "field?",
-                    null
-                  ]
-                ]
-              },
               "doc": "Show a person or agent as a round mark with initials. `text` is the full name."
             }
           ],
@@ -4954,29 +4846,6 @@
               "type": "skeleton",
               "fields": [],
               "options": true,
-              "python_call": {
-                "positional": [
-                  [
-                    "node_id",
-                    "any",
-                    {
-                      "field": "id"
-                    }
-                  ]
-                ],
-                "keyword": [
-                  [
-                    "lines",
-                    "field?",
-                    null
-                  ],
-                  [
-                    "variant",
-                    "field?",
-                    null
-                  ]
-                ]
-              },
               "doc": "Show a placeholder while content loads: `lines` gray text lines (3 by default), or one `block`."
             }
           ],
