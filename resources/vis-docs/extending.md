@@ -53,7 +53,7 @@ def greeting_activity(*, phase, result, **_):
 
 
 @ext.tool(activity=activity.Activity(label="Greet person", show_start=False, render=greeting_activity))
-def hello(name: str, *, uppercase: bool = False) -> str:
+async def hello(name: str, *, uppercase: bool = False) -> str:
     """Greet one person without sending a message."""
     if not name.strip():
         raise ValueError("name must not be blank")

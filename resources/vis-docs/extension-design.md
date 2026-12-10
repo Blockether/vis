@@ -51,7 +51,7 @@ class Greeting:
 
 
 class Greeter:
-    def hello(
+    async def hello(
         self,
         name: Annotated[str, "Nonblank name of the recipient."],
         *,
@@ -223,7 +223,7 @@ class CIReport:
     failed: Annotated[int, "Number of failing tests in the report."]
 
 
-def read_ci_report(
+async def read_ci_report(
     path: Annotated[str, "Absolute path to a UTF-8 JSON test summary."],
 ) -> CIReport:
     """Read a local CI summary without running tests or contacting a service.
@@ -399,7 +399,7 @@ def scan():
     return {"checked": checked, "limit": LIMIT, "findings": findings}
 
 
-def check_nesting() -> dict:
+async def check_nesting() -> dict:
     """Scan this project's src/**/*.py and return checked, limit and findings.
 
     Uses the nesting metric and limit defined in this extension. Parse and read
@@ -533,7 +533,7 @@ def present_count(*, phase, result=None, error=None, **_):
 
 class Counter:
     @ext.method(activity=activity.Activity(label="Read counter", show_start=False, render=present_count))
-    def read(self, path: Annotated[str, "Caller-owned UTF-8 count file."]) -> Count:
+    async def read(self, path: Annotated[str, "Caller-owned UTF-8 count file."]) -> Count:
         """Read a count; a missing file means zero. Does not create files.
 
         Raises TypeError for a non-string path, ValueError for a blank path,
@@ -551,7 +551,7 @@ class Counter:
             raise CounterError("Cannot read count") from error
 
     @ext.method(tag="mutation", activity=activity.Activity(label="Write counter", show_start=False, render=present_count))
-    def write(self, path: str, *, value: Annotated[int, "Nonnegative completed-item count."]) -> Count:
+    async def write(self, path: str, *, value: Annotated[int, "Nonnegative completed-item count."]) -> Count:
         """Replace the caller-owned file's count; its parent directory must exist.
 
         Validate before IO: wrong types raise TypeError; blank paths and negative
