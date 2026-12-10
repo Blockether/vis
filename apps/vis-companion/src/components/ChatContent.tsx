@@ -4686,7 +4686,9 @@ function WindowedTurnTrace({ turn, ...props }: TurnTraceProps) {
   const canRead = !history && !!turn.iterations_offset && !!props.client && !!props.sid;
   const readHistory = async () => {
     if (reading.current || !props.client || !props.sid) return;
-    const signal = (historyRead.current ??= new AbortController()).signal;
+    const controller = historyRead.current ?? new AbortController();
+    historyRead.current = controller;
+    const { signal } = controller;
     reading.current = true;
     setHistoryError('');
     try {
@@ -5031,7 +5033,8 @@ function useStoredBytes(
   const read = useCallback(
     (id: string, size = 0): Promise<StoredAttachment> => {
       if (!source) return Promise.reject(new Error('The attachment has no bytes to read.'));
-      const active = reads.current ??= new Map();
+      const active = reads.current ?? new Map<string, AttachmentRead>();
+      reads.current = active;
       const reading = active.get(id);
       if (reading) return reading.result;
       const show = (value: StoredAttachment | StoredBytesState) => {
