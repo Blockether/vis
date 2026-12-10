@@ -830,15 +830,15 @@ export const STORY_LIVE_DASHBOARD: LiveView = (() => {
       },
       {
         id: 'counts',
-        type: 'stat',
+        type: 'list',
         label: 'Runs',
-        stats: [
-          { id: 'running', label: 'running', value_text: '2', tone: 'running' },
-          { id: 'passed', label: 'passed', value_text: '8', tone: 'ok' },
-          { id: 'failed', label: 'failed', value_text: '1', tone: 'error' },
-          { id: 'queued', label: 'queued', value_text: '0' },
-          { id: 'elapsed', label: 'elapsed', value_text: '37m 20s' },
-          { id: 'commit', label: 'commit', value_text: '94a55950eaa8ee4ad0aad01b54cb2434520a93b7' },
+        items: [
+          { id: 'running', text: 'running', detail: '2', tone: 'running' },
+          { id: 'passed', text: 'passed', detail: '8', tone: 'ok' },
+          { id: 'failed', text: 'failed', detail: '1', tone: 'error' },
+          { id: 'queued', text: 'queued', detail: '0' },
+          { id: 'elapsed', text: 'elapsed', detail: '37m 20s' },
+          { id: 'commit', text: 'commit', detail: '94a55950eaa8ee4ad0aad01b54cb2434520a93b7' },
         ],
       },
       { id: 'progress', type: 'progress', label: 'Progress', done: 3, total: 5 },
@@ -965,12 +965,12 @@ export const STORY_LIVE_CATALOG: LiveView = (() => {
       },
       {
         id: 'totals',
-        type: 'stat',
+        type: 'list',
         label: 'Totals',
-        stats: [
-          { id: 'merged', label: 'Merged', value_text: '48' },
-          { id: 'open', label: 'Open', value_text: '7', tone: 'warn' },
-          { id: 'failed', label: 'Failed', value_text: '2', tone: 'error' },
+        items: [
+          { id: 'merged', text: 'Merged', detail: '48' },
+          { id: 'open', text: 'Open', detail: '7', tone: 'warn' },
+          { id: 'failed', text: 'Failed', detail: '2', tone: 'error' },
         ],
       },
       {

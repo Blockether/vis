@@ -1,6 +1,6 @@
 # Sample the same animation phase at both sizes.
 clock 1800000000000
-wait-text "The report board is ready." 240000
+wait-text "The report is ready." 240000
 wait-text "TEAM"
 keys C-x b a
 wait-text "Check the samples"

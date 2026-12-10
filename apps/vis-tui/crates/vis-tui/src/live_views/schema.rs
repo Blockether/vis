@@ -51,11 +51,10 @@ pub fn otp_length() -> usize {
 }
 
 pub fn item_key(kind: &str) -> Option<&'static str> {
-    // These are the collections to which remove/clear/replace apply. Read the
+    // These are the collections to which remove/clear apply. Read the
     // field name from the schema's component data, not from an alias table.
     let properties = component(kind)["properties"].as_object()?;
     let k = match kind {
-        "board" => "issues",
         "table" => "rows",
         "chart" => "series",
         "scene" => "objects",

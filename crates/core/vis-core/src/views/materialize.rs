@@ -641,7 +641,7 @@ fn apply_node(node: &mut Value, op: &Value, name: &str) -> Result<(), String> {
                     m.insert(k.clone(), v.clone());
                 }
             }
-            if matches!(kind.as_str(), "canvas" | "board") && op["is_selectable"] == false {
+            if kind == "canvas" && op["is_selectable"] == false {
                 m.shift_remove("selected_ids");
             }
         }

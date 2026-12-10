@@ -63,7 +63,7 @@ describe('app reveal', () => {
       { id: 'other-owner', extension: 'someone', key: 'todo' },
       { id: 'closed', extension: 'demo-apps', key: 'todo', is_closed: true },
       { id: 'todo', extension: 'demo-apps', key: 'todo' },
-      { id: 'kanban', extension: 'demo-apps', key: 'kanban' },
+      { id: 'inventory', extension: 'demo-apps', key: 'inventory' },
     ];
     expect(revealedApp(apps, reveal)).toBe('todo');
   });
@@ -73,7 +73,7 @@ describe('app reveal', () => {
   });
 
   it('waits while the app is not open yet', () => {
-    expect(revealedApp([{ id: 'kanban', extension: 'demo-apps', key: 'kanban' }], reveal)).toBeNull();
+    expect(revealedApp([{ id: 'inventory', extension: 'demo-apps', key: 'inventory' }], reveal)).toBeNull();
   });
 });
 

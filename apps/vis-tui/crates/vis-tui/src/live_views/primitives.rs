@@ -2,12 +2,12 @@
 use super::{
     Pane,
     layout::{self, Control, DEFAULT_FG, HINT, KEY, Row, Segment},
-    model::{count, flag, items, text},
+    model::{flag, items, text},
     paint::{B, I, NO},
 };
 use layout::{flat, glyph, ink, markdown_inline, markdown_lines, plain, tone};
 use serde_json::Value;
-use vis_tui_width::{ellipsize, pad_left, width};
+use vis_tui_width::{pad_left, width};
 
 fn packet(id: &str, runs: Vec<Segment>) -> Row {
     Row {
@@ -141,72 +141,6 @@ fn chart(node: &Value, id: &str, cols: usize) -> Vec<Row> {
     }
     rows
 }
-fn board(node: &Value, id: &str, cols: usize) -> Vec<Row> {
-    let data = items(&node["issues"]);
-    let mut rows = vec![];
-    for col in items(&node["columns"]) {
-        let mut issues: Vec<_> = data.iter().filter(|n| n["column"] == col["id"]).collect();
-        issues.sort_by(|a, b| count(&a["rank"]).cmp(&count(&b["rank"])));
-        let total = issues.len();
-        let limit = col["limit"].as_u64();
-        let count = format!(
-            "  {total}{}",
-            limit.map_or(String::new(), |n| format!("/{n}"))
-        );
-        let title = ellipsize(
-            &flat(&col["title"]),
-            cols.saturating_sub(width(&count)).max(1),
-        )
-        .into_owned();
-        let fg = if limit.is_some_and(|n| total as u64 > n) {
-            "footer-warning-fg"
-        } else {
-            tone(&col["tone"], DEFAULT_FG)
-        };
-        rows.push(packet(id, vec![ink(format!("{title}{count}"), fg, B)]));
-        for issue in issues {
-            let key = text(&issue["id"]);
-            let open = items(&node["selected_ids"])
-                .first()
-                .is_some_and(|s| s == key);
-            let prefix = format!(
-                "{}· {}",
-                if open { "▾ " } else { "  " },
-                issue["key"]
-                    .as_str()
-                    .map_or_else(String::new, |s| format!("{s} "))
-            );
-            let title =
-                ellipsize(&flat(&issue["title"]), cols.saturating_sub(width(&prefix))).into_owned();
-            let mut row = packet(
-                id,
-                vec![
-                    ink(prefix, KEY, NO),
-                    ink(title, DEFAULT_FG, if open { B } else { NO }),
-                ],
-            )
-            .with_item(key);
-            if flag(&node["is_selectable"]) {
-                row.control = Some(Control::Select {
-                    node: id.into(),
-                    item: key.into(),
-                });
-            }
-            rows.push(row);
-            if open {
-                rows.extend(
-                    markdown_lines(text(&issue["text"]), cols.saturating_sub(2), HINT, NO)
-                        .into_iter()
-                        .map(|runs| Row {
-                            indent: 2,
-                            ..packet(id, runs)
-                        }),
-                );
-            }
-        }
-    }
-    rows
-}
 fn thread(node: &Value, id: &str, cols: usize) -> Vec<Row> {
     let mut rows = vec![plain(
         id,
@@ -228,7 +162,6 @@ pub fn layout(pane: &Pane, node: &Value, id: &str, cols: usize) -> Vec<Row> {
     match text(&node["type"]) {
         "list" => list(pane, node, id, cols),
         "chart" => chart(node, id, cols),
-        "board" => board(node, id, cols),
         "thread" => thread(node, id, cols),
         _ => vec![],
     }

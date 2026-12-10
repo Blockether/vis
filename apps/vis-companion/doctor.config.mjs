@@ -39,7 +39,7 @@ export default {
         rules: ['react-doctor/no-set-state-after-await-in-effect'],
       },
       // The send and save handlers catch request failures and show them in the UI.
-      { files: ['src/components/LiveBoard.tsx', 'src/screens/settings/MachineSettings.tsx'], rules: ['react-doctor/no-floating-then-in-jsx-handler'] },
+      { files: ['src/screens/settings/MachineSettings.tsx'], rules: ['react-doctor/no-floating-then-in-jsx-handler'] },
       // The history key identifies the pages to read. A new copy of the same pages needs no read.
       { files: ['src/components/ActivityPanel.tsx'], rules: ['react-doctor/exhaustive-deps'] },
       // The signature changes when the content changes. It is the key for layout work.
@@ -58,7 +58,7 @@ export default {
       { files: ['src/components/DataTable.tsx'], rules: ['react-doctor/click-events-have-key-events'] },
       // These capture handlers do not activate controls. Child controls handle the keyboard.
       {
-        files: ['src/components/LiveBoard.tsx', 'src/components/SwipeActions.tsx', 'src/screens/SessionScreen.tsx', 'src/screens/settings/SettingsLayout.tsx'],
+        files: ['src/components/SwipeActions.tsx', 'src/screens/SessionScreen.tsx', 'src/screens/settings/SettingsLayout.tsx'],
         rules: ['react-doctor/click-events-have-key-events'],
       },
       // These containers handle shortcuts, pointer focus, or backdrop dismissal. The controls remain keyboard accessible.

@@ -254,7 +254,7 @@ function game(seq: number, extra: Record<string, unknown> = {}) {
     placement: 'attachment',
     seq,
     nodes: [
-      { id: 'count', type: 'stat', label: 'Count', stats: [{ id: 'n', label: 'Count', value_text: String(seq) }] },
+      { id: 'count', type: 'status', label: 'Count', text: String(seq) },
       { id: 'inc', type: 'button', label: 'Add one' },
       { id: 'pick', type: 'card', title: 'Pick me', is_selectable: true },
       { id: 'name', type: 'plaintext', label: 'Name' },

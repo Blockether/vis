@@ -23,19 +23,19 @@
     },
     {
       "id": "score",
-      "type": "stat",
+      "type": "list",
       "label": "Findings",
-      "stats": [
+      "items": [
         {
           "id": "critical",
-          "label": "Critical",
-          "value_text": "1",
+          "text": "Critical",
+          "detail": "1",
           "tone": "error"
         },
         {
           "id": "warnings",
-          "label": "Warnings",
-          "value_text": "4",
+          "text": "Warnings",
+          "detail": "4",
           "tone": "warn"
         }
       ]

@@ -153,16 +153,16 @@ describe('a live view read off the wire', () => {
     expect(view.nodes.map((node) => node.type)).toEqual([
       'status',
       'progress',
-      'stat',
+      'list',
       'steps',
       'log',
       'flex',
       'link',
     ]);
     expect(nodeOfType(view, 'hosts', 'table').rows.map((row) => row.id)).toEqual(['db-1', 'db-2']);
-    expect(nodeOfType(view, 'score', 'stat').stats[0]).toMatchObject({
+    expect(nodeOfType(view, 'score', 'list').items[0]).toMatchObject({
       id: 'critical',
-      value_text: '1',
+      detail: '1',
       tone: 'error',
     });
   });

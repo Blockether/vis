@@ -825,47 +825,6 @@ fn links(pane: &Pane, node: &Value, id: &str, cols: usize) -> Vec<Row> {
     out
 }
 
-fn stats(pane: &Pane, node: &Value, id: &str, cols: usize) -> Vec<Row> {
-    let mut rows = vec![];
-    let mut line = vec![];
-    let mut used = 0;
-    for item in items(&node["stats"]) {
-        let said = flat(&item["label"]);
-        let value = flat(&item["value_text"]);
-        let mark = if item["tone"] == "idle" {
-            ""
-        } else {
-            glyph(&item["tone"], "")
-        };
-        let phrase = if mark.is_empty() {
-            value
-        } else {
-            format!("{mark} {value}")
-        };
-        let size = 4 + width(&said) + width(&phrase);
-        if used > 0 && used + size > cols {
-            rows.push(row(id, std::mem::take(&mut line)));
-            used = 0;
-        }
-        line.extend(markdown_inline(&said, HINT, Modifier::empty()));
-        line.push(ink(" ", DEFAULT_FG, Modifier::empty()));
-        line.extend(markdown_inline(
-            &phrase,
-            tone(&item["tone"], DEFAULT_FG),
-            fresh(pane, id, text(&item["id"])),
-        ));
-        line.push(ink("   ", DEFAULT_FG, Modifier::empty()));
-        used += size;
-    }
-    if !line.is_empty() {
-        rows.push(row(id, line));
-    }
-    if rows.is_empty() {
-        rows.push(empty(id, "nothing counted yet"));
-    }
-    rows
-}
-
 fn timeline(pane: &Pane, node: &Value, id: &str, cols: usize, now: i64) -> Vec<Row> {
     let lanes = items(&node["lanes"]);
     if lanes.is_empty() {
@@ -1104,7 +1063,6 @@ fn leaves(
         "log" => log_rows(pane, node, id, cols),
         "table" => table(pane, node, id, cols, widths),
         "link" => links(pane, node, id, cols),
-        "stat" => stats(pane, node, id, cols),
         "timeline" => timeline(pane, node, id, cols, now),
         "code" | "diff" => text(
             &node[if node["type"] == "code" {
@@ -1200,7 +1158,7 @@ fn leaves(
             vec![row]
         }
         "card" => card(pane, node, id, cols),
-        "list" | "chart" | "board" | "thread" => super::primitives::layout(pane, node, id, cols),
+        "list" | "chart" | "thread" => super::primitives::layout(pane, node, id, cols),
         "scene" => {
             if let Some(motion) = pane
                 .scene_motion

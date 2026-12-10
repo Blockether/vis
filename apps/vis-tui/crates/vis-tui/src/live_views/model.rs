@@ -197,7 +197,7 @@ fn append(node: &mut Value, op: &Value) {
             upsert(
                 &mut existing,
                 items(v),
-                matches!(k.as_str(), "groups" | "objects" | "issues"),
+                matches!(k.as_str(), "groups" | "objects"),
             );
             node[k] = existing.into();
         }
@@ -224,9 +224,6 @@ fn apply_node_op(node: &mut Value, op: &Value) -> Result<(), PatchError> {
             if op.get("detail").is_some_and(|v| text(v).trim().is_empty()) {
                 remove_key(node, "detail");
             }
-            if kind == "board" && op["is_selectable"] == false {
-                remove_key(node, "selected_ids");
-            }
         }
         "set-value" => {
             let value = &op["value"];
@@ -252,7 +249,13 @@ fn apply_node_op(node: &mut Value, op: &Value) -> Result<(), PatchError> {
             }
         }
         "append" => append(node, op),
-        "remove" | "clear" | "replace" => {
+        "replace" if kind == "table" => {
+            let mut rows = Vec::new();
+            upsert(&mut rows, items(&op["rows"]), false);
+            node["rows"] = rows.into();
+            prune_selected(node, "rows");
+        }
+        "remove" | "clear" => {
             let key = key.ok_or_else(|| PatchError::InvalidOperation(name.to_owned()))?;
             match name {
                 "remove" => {
@@ -265,17 +268,12 @@ fn apply_node_op(node: &mut Value, op: &Value) -> Result<(), PatchError> {
                         node[key] = collection.into();
                     }
                 }
-                "clear" => {
+                _ => {
                     node[key] = Value::Array(Vec::new());
                     if kind == "log" {
                         node["total_lines"] = 0.into();
                         remove_key(node, "line_tones");
                     }
-                }
-                _ => {
-                    let mut next = Vec::new();
-                    upsert(&mut next, items(&op[key]), false);
-                    node[key] = next.into();
                 }
             }
             prune_selected(node, key);

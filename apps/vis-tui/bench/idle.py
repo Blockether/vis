@@ -193,7 +193,7 @@ def start_workload(terminal, scene):
         terminal.until(lambda screen: text in screen, 120, text)
 
     if scene == "live":
-        wait_text("The report board is ready.")
+        wait_text("The report is ready.")
         terminal.send(b"\x18b")
         wait_text("side panel")
         terminal.send(b"p")

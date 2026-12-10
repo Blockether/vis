@@ -722,7 +722,7 @@ impl ViewRegistry {
                     let Some(target) = target else {
                         return Ok(refuse("unknown_node"));
                     };
-                    if !matches!(target["type"].as_str(), Some("table" | "canvas" | "board")) {
+                    if !matches!(target["type"].as_str(), Some("table" | "canvas")) {
                         return Ok(refuse("unsupported"));
                     }
                     let Some(id) = node_id else {
@@ -802,18 +802,6 @@ impl ViewRegistry {
                     }
                     entry.event("draft", event, now);
                     answer["thread_id"] = json!(thread);
-                }
-                "move" | "edit" => {
-                    let Some(target) = target.filter(|n| n["type"] == "board") else {
-                        return Ok(refuse("not_board"));
-                    };
-                    if target["is_editable"] != true {
-                        return Ok(refuse("not_editable"));
-                    }
-                    if let Some(outcome) = self.guest(gw, entry, &body).await? {
-                        return Ok(outcome);
-                    }
-                    return Ok(refuse("unsupported"));
                 }
                 "connect" => {
                     if let Some(outcome) = self.guest(gw, entry, &body).await? {

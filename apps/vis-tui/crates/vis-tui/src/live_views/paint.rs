@@ -478,12 +478,6 @@ fn hint(pane: &Pane, others: usize) -> Vec<(String, String)> {
     }
     let mut hints = vec![pair("F3", "controls")];
     if pane.viewer {
-        if [-1, 1]
-            .into_iter()
-            .any(|delta| super::selected_board_move(pane, delta).is_some())
-        {
-            hints.push(pair("S-←/→", "move issue"));
-        }
         hints.push(pair("Esc", "close view"));
         return hints;
     }

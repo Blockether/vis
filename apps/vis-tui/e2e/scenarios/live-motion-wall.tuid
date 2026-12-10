@@ -1,5 +1,5 @@
 # Check that a quiet live panel moves with the normal UI clock.
-wait-text "The report board is ready." 240000
+wait-text "The report is ready." 240000
 keys C-x b
 wait-text "side panel"
 keys p

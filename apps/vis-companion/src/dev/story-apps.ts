@@ -254,7 +254,7 @@ export class StoryAppHost<S> {
   }
 }
 
-// ── Counter: the smallest app. Buttons, a stat and keys. ───────────────────────
+// ── Counter: the smallest app. Buttons, a count and keys. ───────────────────────
 
 export const COUNTER: StoryApp<{ count: number }> = {
   id: 'app-counter',
@@ -262,7 +262,7 @@ export const COUNTER: StoryApp<{ count: number }> = {
   initial: () => ({ count: 0 }),
   render: ({ count }) => ({
     nodes: [
-      { id: 'count', type: 'stat', stats: [{ id: 'n', label: 'Count', value_text: String(count), tone: count < 0 ? 'warn' : 'ok' }] },
+      { id: 'count', type: 'status', label: 'Count', text: String(count), tone: count < 0 ? 'warn' : 'ok' },
       {
         id: 'controls',
         type: 'flex',
@@ -456,7 +456,7 @@ export const TODO: StoryApp<TodoState> = {
   },
 };
 
-// ── Dashboard: status, progress, stats, steps and a log that streams. ──────────
+// ── Dashboard: status, progress, counts, steps and a log that streams. ──────────
 
 export type Job = { done: number; total: number; isPaused: boolean; line: number };
 
@@ -465,6 +465,14 @@ const STAGES = ['Fetch', 'Build', 'Test', 'Publish'];
 function stageTone(job: Job, index: number) {
   const at = Math.floor((job.done / job.total) * STAGES.length);
   return index < at ? 'ok' : index === at ? (job.isPaused ? 'warn' : 'running') : 'idle';
+}
+
+function jobFacts(job: Job) {
+  return [
+    { id: 'ok', text: 'Passed', detail: String(job.done), tone: 'ok' },
+    { id: 'left', text: 'Left', detail: String(job.total - job.done) },
+    { id: 'warn', text: 'Warnings', detail: String(Math.floor(job.done / 7)), tone: 'warn' },
+  ];
 }
 
 function jobNodes(job: Job) {
@@ -481,12 +489,9 @@ function jobNodes(job: Job) {
       { id: 'bar', type: 'progress', label: 'Packages', done: job.done, total: job.total },
       {
         id: 'facts',
-        type: 'stat',
-        stats: [
-          { id: 'ok', label: 'Passed', value_text: String(job.done), tone: 'ok' },
-          { id: 'left', label: 'Left', value_text: String(job.total - job.done) },
-          { id: 'warn', label: 'Warnings', value_text: String(Math.floor(job.done / 7)), tone: 'warn' },
-        ],
+        type: 'list',
+        label: 'Results',
+        items: jobFacts(job),
       },
       { id: 'stages', type: 'steps', steps: STAGES.map((label, index) => ({ id: label, label, tone: stageTone(job, index) })) },
       {
@@ -553,7 +558,7 @@ export function buildStep(job: Job): { state: Job; ops: Record<string, unknown>[
     ops: [
       { op: 'set', node_id: 'bar', done: next.done, total: next.total },
       { op: 'set', node_id: 'state', text: isDone ? 'Release ready' : 'Building release', detail: `${next.done} of ${next.total} packages`, tone: isDone ? 'ok' : 'running' },
-      { op: 'set', node_id: 'facts', stats: jobNodes(next).nodes[2].stats },
+      { op: 'set', node_id: 'facts', items: jobFacts(next) },
       { op: 'set', node_id: 'stages', steps: STAGES.map((label, index) => ({ id: label, label, tone: stageTone(next, index) })) },
       { op: 'append', node_id: 'output', lines: [`[${String(next.line).padStart(3, '0')}] package-${next.line} built`] },
     ],

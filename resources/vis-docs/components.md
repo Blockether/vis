@@ -72,17 +72,6 @@ Completed views stop animating. [Variants](live-views.md#add-spinners-and-button
 `ui.progress(id, value=0.4)` shows a bar from 0 to 1. For a count, pass `done` and `total`.
 Without a value, the bar shows progress of unknown length.
 
-### Stat
-
-`ui.stat(id, stats=[...])` takes counters with `id`, `label`, `value_text`, and optional `tone`.
-Companion uses tiles. Both clients put a mark before values for `running`, `ok`, `warn`, and `error`.
-
-```python
-ui.stat("summary", stats=[{"id": "open", "label": "Open", "value_text": "3"},
-                           {"id": "failed", "label": "Failed", "value_text": "1",
-                            "tone": "error"}])
-```
-
 ### Tally
 
 `ui.tally(id, segments=[...])` shows one bar with colored segments and a count under each. Each needs `label`,

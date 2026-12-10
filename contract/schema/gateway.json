@@ -17700,13 +17700,10 @@
             "disconnected",
             "invalid",
             "missing_values",
-            "not_board",
             "not_cancellable",
-            "not_editable",
             "stale",
             "stale_revision",
             "unbound",
-            "unknown_column",
             "unknown_item",
             "unknown_node",
             "unsupported"
@@ -22212,8 +22209,6 @@
             "activate",
             "change",
             "draft",
-            "edit",
-            "move",
             "select",
             "shortcut",
             "submit",
@@ -22251,14 +22246,6 @@
         "key": {
           "type": "string",
           "minLength": 1
-        },
-        "column": {
-          "type": "string",
-          "minLength": 1
-        },
-        "index": {
-          "type": "integer",
-          "minimum": 0
         },
         "is_set": {
           "type": "boolean"

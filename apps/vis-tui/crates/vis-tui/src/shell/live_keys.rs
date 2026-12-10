@@ -1,11 +1,10 @@
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-use serde_json::{Value, json};
+use crossterm::event::{Event, KeyCode};
+use serde_json::json;
 
 use super::runtime::{Input, Runtime};
 use crate::{
     dialogs::{self, Dialog, DialogResult, DialogsMsg, Item, Modal, Picker, PickerOptions},
     live_views::{
-        Pane,
         layout::{self, Control},
         model, paint,
     },
@@ -26,18 +25,6 @@ fn repaint() -> Input {
     }
 }
 
-fn board_move(pane: &Pane, key: KeyEvent) -> Option<Value> {
-    if key.modifiers != KeyModifiers::SHIFT {
-        return None;
-    }
-    let delta = match key.code {
-        KeyCode::Left => -1,
-        KeyCode::Right => 1,
-        _ => return None,
-    };
-    crate::live_views::selected_board_move(pane, delta)
-}
-
 impl Runtime {
     pub(super) fn live_panel_key(&mut self, sid: &str, event: &Event) -> Option<Input> {
         let Event::Key(key) = event else {
@@ -47,9 +34,6 @@ impl Runtime {
         let (tabs, shown) = state.panel.shown(&state.panes);
         let pane = state.panel.selected(&shown)?;
         let id = pane.id().to_owned();
-        if let Some(action) = board_move(pane, *key) {
-            return Some(self.view_action(sid, id, action));
-        }
         match key.code {
             KeyCode::Up | KeyCode::Down => {
                 let index = shown.iter().position(|p| p.id() == id)?;
@@ -99,9 +83,6 @@ impl Runtime {
             return (key.code == KeyCode::F(3)).then(Input::default);
         };
         let id = pane.id().to_owned();
-        if let Some(action) = board_move(pane, *key) {
-            return Some(self.view_action(sid, id, action));
-        }
         match key.code {
             KeyCode::F(3) => self.open_live_controls(sid, &id),
             KeyCode::Esc => {

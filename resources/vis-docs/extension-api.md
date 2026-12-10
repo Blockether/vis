@@ -381,7 +381,7 @@ Reuse `notice_id` to replace a message. Use `scope="global"` for all open sessio
 | Kind | Builders |
 | --- | --- |
 | Output and media | `ui.diff`, `ui.image`, `ui.media`, `ui.picture` |
-| Apps and interactive layouts | `ui.app`, `ui.thread`, `ui.scene`, `ui.canvas`, `ui.board` |
+| Apps and interactive layouts | `ui.app`, `ui.thread`, `ui.scene`, `ui.canvas` |
 
 ## Environment
 

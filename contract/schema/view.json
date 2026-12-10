@@ -240,65 +240,6 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "description": "Move one issue of a board to a column and a place in that column. The host moves the issue, then tells the owner with a `move` event.",
-          "properties": {
-            "action": {
-              "const": "move"
-            },
-            "node_id": {
-              "$ref": "common.json#/$defs/non_blank_string"
-            },
-            "item_id": {
-              "$ref": "common.json#/$defs/non_blank_string"
-            },
-            "column": {
-              "$ref": "common.json#/$defs/non_blank_string"
-            },
-            "index": {
-              "description": "The place in the column after the move: 0 is the top. A larger number puts the issue at the bottom.",
-              "type": "integer",
-              "minimum": 0
-            }
-          },
-          "required": [
-            "action",
-            "node_id",
-            "item_id",
-            "column",
-            "index"
-          ]
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "description": "Ask the owner of a board to make, change or delete an issue. Without `item_id`, the owner makes a new issue from `values`. The owner changes the board; the host changes nothing.",
-          "properties": {
-            "action": {
-              "const": "edit"
-            },
-            "node_id": {
-              "$ref": "common.json#/$defs/non_blank_string"
-            },
-            "item_id": {
-              "$ref": "common.json#/$defs/non_blank_string"
-            },
-            "values": {
-              "$ref": "#/$defs/board_issue_change"
-            },
-            "is_removed": {
-              "description": "True asks the owner to delete the issue `item_id`.",
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "action",
-            "node_id",
-            "values"
-          ]
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
           "properties": {
             "action": {
               "const": "interrupt"
@@ -1058,29 +999,6 @@
         "cells"
       ]
     },
-    "stat": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "$ref": "common.json#/$defs/non_blank_string"
-        },
-        "label": {
-          "$ref": "common.json#/$defs/non_blank_string"
-        },
-        "value_text": {
-          "type": "string"
-        },
-        "tone": {
-          "$ref": "#/$defs/tone"
-        }
-      },
-      "required": [
-        "id",
-        "label",
-        "value_text"
-      ]
-    },
     "tally_segment": {
       "description": "One count of a tally, such as the passed tests, with the tone that colours its share.",
       "type": "object",
@@ -1812,51 +1730,6 @@
           "required": [
             "id",
             "type"
-          ]
-        },
-        {
-          "x-vis-builder": [
-            {
-              "name": "vis.ui.stat",
-              "type": "stat",
-              "fields": [{"field": "stats", "coerce": "vector"}],
-              "options": true,
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}], ["stats", "sequence:json-map?", null, {"coerce": "as-given"}]],
-                "options": [["spec", "json-input"]]
-              },
-              "doc": "Return a node that shows counters. Give each counter an `id`, a `label` and a `value_text`."
-            }
-          ],
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "id": {
-              "$ref": "common.json#/$defs/non_blank_string"
-            },
-            "label": {
-              "$ref": "common.json#/$defs/non_blank_string"
-            },
-            "type": {
-              "const": "stat"
-            },
-            "is_growing": {
-              "$ref": "#/$defs/is_growing"
-            },
-            "stats": {
-              "default": [],
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/stat"
-              },
-              "minItems": 0,
-              "maxItems": 32
-            }
-          },
-          "required": [
-            "id",
-            "type",
-            "stats"
           ]
         },
         {
@@ -3585,104 +3458,6 @@
         {
           "x-vis-builder": [
             {
-              "name": "vis.ui.board",
-              "type": "board",
-              "fields": [{"field": "columns", "coerce": "vector"}],
-              "options": true,
-              "defaults": {"issues": []},
-              "option_coercions": {"issues": "vector", "people": "vector", "epics": "vector"},
-              "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}], ["columns", "iterable:json-map", {"coerce": "vector"}], ["issues", "iterable:json-map?", null, {"coerce": "vector-or-empty"}]],
-                "keyword": [["people", "iterable:json-map?", null, {"coerce": "vector"}], ["epics", "iterable:json-map?", null, {"coerce": "vector"}]],
-                "options": [["spec", "json-input"]]
-              },
-              "doc": "Build a board with columns of issues that people can move, open, and change.\n\nBuild `columns` with `vis.ui.board.column`, `issues` with `vis.ui.board.issue`, `people` with `vis.ui.board.person`, and `epics` with `vis.ui.board.epic`. If `is_editable` is true, people can move, create, change, and delete issues. If `is_selectable` is true, a person can select one issue. Set `group_by` to `assignee`, `epic`, or `priority` to put the issues in rows. The board shows all the issues it gets. Filter them in the app."
-            }
-          ],
-          "type": "object",
-          "additionalProperties": false,
-          "description": "A board of issues in columns, as a team plans its work. A person drags an issue to another column or place, opens an issue to read and change it, and makes new issues. The owner chooses which issues the board shows: an app filters and searches them with its own inputs.",
-          "properties": {
-            "id": {
-              "$ref": "common.json#/$defs/non_blank_string",
-              "maxLength": 200
-            },
-            "label": {
-              "$ref": "common.json#/$defs/non_blank_string",
-              "maxLength": 200
-            },
-            "type": {
-              "const": "board"
-            },
-            "is_growing": {
-              "$ref": "#/$defs/is_growing"
-            },
-            "group_by": {
-              "description": "The field that puts the issues in rows across the columns. Absent means one row.",
-              "$ref": "#/$defs/board_group"
-            },
-            "is_editable": {
-              "type": "boolean",
-              "description": "True when a person can move, make, change and delete issues. The owner gets each `move` and `edit` event."
-            },
-            "is_selectable": {
-              "type": "boolean",
-              "description": "True when a person can open an issue. The open issue is the selected issue."
-            },
-            "selected_ids": {
-              "type": "array",
-              "items": {
-                "$ref": "common.json#/$defs/non_blank_string",
-                "maxLength": 200
-              },
-              "uniqueItems": true,
-              "maxItems": 1
-            },
-            "columns": {
-              "default": [],
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/board_column"
-              },
-              "minItems": 0,
-              "maxItems": 12
-            },
-            "people": {
-              "description": "The people that an issue can name as its assignee.",
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/board_person"
-              },
-              "maxItems": 100
-            },
-            "epics": {
-              "description": "The large pieces of work that an issue can belong to.",
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/board_epic"
-              },
-              "maxItems": 100
-            },
-            "issues": {
-              "default": [],
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/board_issue"
-              },
-              "minItems": 0,
-              "maxItems": 1000
-            }
-          },
-          "required": [
-            "id",
-            "type",
-            "columns",
-            "issues"
-          ]
-        },
-        {
-          "x-vis-builder": [
-            {
               "name": "vis.ui.canvas",
               "type": "canvas",
               "fields": [{"field": "cards", "coerce": "vector"}],
@@ -5155,7 +4930,6 @@
         "set": {
           "status": ["detail", "label", "text", "tone"],
           "progress": ["done", "label", "total", "value"],
-          "stat": ["label", "stats"],
           "steps": ["label", "steps"],
           "timeline": ["label", "lanes"],
           "badge": ["badges", "label"],
@@ -5184,7 +4958,6 @@
           "media": ["label"],
           "scene": ["background", "fov", "is_wrapping", "label", "tick_ms"],
           "canvas": ["flow", "focus", "is_locked", "is_selectable", "label", "pattern", "selected_ids", "zoom"],
-          "board": ["columns", "epics", "group_by", "is_editable", "is_selectable", "label", "people", "selected_ids"],
           "thread": ["label"],
           "checkbox": ["label"],
           "datetime": ["label"],
@@ -5197,7 +4970,6 @@
         },
         "append": {
           "log": ["lines", "tone"],
-          "stat": ["stats"],
           "steps": ["steps"],
           "timeline": ["lanes"],
           "badge": ["badges"],
@@ -5206,11 +4978,9 @@
           "table": ["rows", "groups"],
           "link": ["links"],
           "scene": ["objects", "meshes"],
-          "canvas": ["cards"],
-          "board": ["issues"]
+          "canvas": ["cards"]
         },
         "remove": {
-          "stat": ["item_ids"],
           "steps": ["item_ids"],
           "timeline": ["item_ids"],
           "badge": ["item_ids"],
@@ -5220,12 +4990,10 @@
           "link": ["item_ids"],
           "scene": ["item_ids"],
           "canvas": ["item_ids"],
-          "board": ["item_ids"],
           "diff": ["item_ids"]
         },
         "clear": {
           "log": [],
-          "stat": [],
           "steps": [],
           "timeline": [],
           "badge": [],
@@ -5234,12 +5002,10 @@
           "table": [],
           "link": [],
           "scene": [],
-          "canvas": [],
-          "board": []
+          "canvas": []
         },
         "replace": {
-          "table": ["rows"],
-          "board": ["issues"]
+          "table": ["rows"]
         },
         "set-value": {
           "checkbox": ["value"],
@@ -5319,12 +5085,6 @@
             "total": {
               "type": "integer",
               "minimum": 1
-            },
-            "stats": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/stat"
-              }
             },
             "steps": {
               "type": "array",
@@ -5460,35 +5220,8 @@
             "pattern": {
               "$ref": "#/$defs/canvas_pattern"
             },
-            "is_editable": {
-              "type": "boolean"
-            },
-            "group_by": {
-              "$ref": "#/$defs/board_group"
-            },
             "is_open": {
               "type": "boolean"
-            },
-            "columns": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/board_column"
-              },
-              "maxItems": 12
-            },
-            "people": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/board_person"
-              },
-              "maxItems": 100
-            },
-            "epics": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/board_epic"
-              },
-              "maxItems": 100
             }
           },
           "required": [
@@ -5539,12 +5272,6 @@
               },
               "minItems": 0,
               "maxItems": 200
-            },
-            "stats": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/stat"
-              }
             },
             "steps": {
               "type": "array",
@@ -5605,14 +5332,6 @@
               },
               "minItems": 0,
               "maxItems": 200
-            },
-            "issues": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/board_issue"
-              },
-              "minItems": 0,
-              "maxItems": 1000
             }
           },
           "required": [
@@ -5664,7 +5383,7 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "description": "Replace every row of a table, or every issue of a board, at once. Selected ids whose rows or issues are gone are dropped.",
+          "description": "Replace every row of a table at once. Selected ids whose rows are gone are dropped.",
           "properties": {
             "op": {
               "const": "replace"
@@ -5679,32 +5398,13 @@
               },
               "minItems": 0,
               "maxItems": 5000
-            },
-            "issues": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/board_issue"
-              },
-              "minItems": 0,
-              "maxItems": 1000
             }
           },
           "required": [
             "op",
-            "node_id"
-          ],
-          "if": {
-            "not": {
-              "required": [
-                "issues"
-              ]
-            }
-          },
-          "then": {
-            "required": [
-              "rows"
-            ]
-          }
+            "node_id",
+            "rows"
+          ]
         },
         {
           "type": "object",
@@ -6217,16 +5917,6 @@
         "timeout",
         "undeliverable"
       ]
-    },
-    "board_group": {
-      "type": "string",
-      "enum": [
-        "none",
-        "assignee",
-        "epic",
-        "priority"
-      ],
-      "default": "none"
     },
     "flex_direction": {
       "type": "string",
@@ -8405,324 +8095,6 @@
         "plain"
       ],
       "default": "dots"
-    },
-    "board_color": {
-      "description": "A colour as #rrggbb.",
-      "type": "string",
-      "pattern": "^#[0-9a-fA-F]{6}$"
-    },
-    "board_issue_kind": {
-      "description": "The kind of an issue. A surface shows a mark for each kind.",
-      "type": "string",
-      "enum": [
-        "task",
-        "story",
-        "bug",
-        "epic",
-        "subtask"
-      ],
-      "default": "task"
-    },
-    "board_priority": {
-      "description": "How soon an issue needs work, from highest to lowest.",
-      "type": "string",
-      "enum": [
-        "highest",
-        "high",
-        "medium",
-        "low",
-        "lowest"
-      ],
-      "default": "medium"
-    },
-    "board_column": {
-      "x-vis-builder": [
-        {
-          "name": "vis.ui.board.column",
-          "shape": "board_column",
-          "fields": [{"field": "title", "coerce": "string"}],
-          "options": true,
-          "python_call": {
-            "positional": [["column_id", "any", {"field": "id"}], ["title", "any"]],
-            "keyword": [["tone", "field?", null], ["limit", "field?", null], ["is_done", "field?", null]]
-          },
-          "doc": "Build one column of a board. `limit` marks a column that holds too many issues. If `is_done` is true, the issues in the column are marked as done."
-        }
-      ],
-      "description": "One column of a board.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "$ref": "common.json#/$defs/non_blank_string",
-          "maxLength": 200
-        },
-        "title": {
-          "$ref": "common.json#/$defs/non_blank_string",
-          "maxLength": 80
-        },
-        "tone": {
-          "$ref": "#/$defs/tone"
-        },
-        "limit": {
-          "description": "The most issues that the column should hold. A surface marks a column that holds more.",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 999
-        },
-        "is_done": {
-          "description": "True when an issue in this column is done.",
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "id",
-        "title"
-      ]
-    },
-    "board_person": {
-      "x-vis-builder": [
-        {
-          "name": "vis.ui.board.person",
-          "shape": "board_person",
-          "fields": [{"field": "name", "coerce": "string", "arg": "label"}],
-          "options": true,
-          "python_call": {
-            "positional": [["person_id", "any", {"field": "id"}], ["name", "any"]],
-            "keyword": [["color", "field?", null]]
-          },
-          "doc": "One person that an issue can name as its `assignee`. `color` is #rrggbb."
-        }
-      ],
-      "description": "One person that an issue can name.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "$ref": "common.json#/$defs/non_blank_string",
-          "maxLength": 200
-        },
-        "name": {
-          "$ref": "common.json#/$defs/non_blank_string",
-          "maxLength": 120
-        },
-        "color": {
-          "$ref": "#/$defs/board_color"
-        }
-      },
-      "required": [
-        "id",
-        "name"
-      ]
-    },
-    "board_epic": {
-      "x-vis-builder": [
-        {
-          "name": "vis.ui.board.epic",
-          "shape": "board_epic",
-          "fields": [{"field": "title", "coerce": "string"}],
-          "options": true,
-          "python_call": {
-            "positional": [["epic_id", "any", {"field": "id"}], ["title", "any"]],
-            "keyword": [["color", "field?", null]]
-          },
-          "doc": "One epic that an issue can name as its `epic`. `color` is #rrggbb."
-        }
-      ],
-      "description": "One large piece of work that issues belong to.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "$ref": "common.json#/$defs/non_blank_string",
-          "maxLength": 200
-        },
-        "title": {
-          "$ref": "common.json#/$defs/non_blank_string",
-          "maxLength": 200
-        },
-        "color": {
-          "$ref": "#/$defs/board_color"
-        }
-      },
-      "required": [
-        "id",
-        "title"
-      ]
-    },
-    "board_issue": {
-      "x-vis-builder": [
-        {
-          "name": "vis.ui.board.issue",
-          "shape": "board_issue",
-          "fields": [{"field": "title", "coerce": "string"}, {"field": "column", "coerce": "string"}],
-          "options": true,
-          "option_coercions": {"labels": "strings"},
-          "python_call": {
-            "positional": [["issue_id", "any", {"field": "id"}], ["title", "any"], ["column", "any"]],
-            "options": [["spec", "board-issue-options"]]
-          },
-          "doc": "One issue in `column`.\n\nOptional fields: `key` (for example VIS-12), `rank`, `kind` (task, story, bug,\nepic or subtask), `priority` (highest to lowest), `assignee`, `epic`,\n`points`, `labels`, `text` (Markdown), `due` (YYYY-MM-DD), `is_flagged`,\n`subtasks_done`, `subtasks_total` and `updated_at`."
-        }
-      ],
-      "description": "One issue of a board. An append with the id of an issue replaces that whole issue. Surfaces sort the issues of a column by `rank`, then by their order in the board.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "$ref": "common.json#/$defs/non_blank_string",
-          "maxLength": 200
-        },
-        "key": {
-          "description": "The short name that people use for the issue, for example VIS-12.",
-          "$ref": "common.json#/$defs/non_blank_string",
-          "maxLength": 32
-        },
-        "title": {
-          "$ref": "common.json#/$defs/non_blank_string",
-          "maxLength": 500
-        },
-        "column": {
-          "description": "The id of the column that holds the issue.",
-          "$ref": "common.json#/$defs/non_blank_string",
-          "maxLength": 200
-        },
-        "rank": {
-          "description": "The place of the issue in its column: a lower rank is higher in the column.",
-          "type": "number"
-        },
-        "kind": {
-          "$ref": "#/$defs/board_issue_kind"
-        },
-        "priority": {
-          "$ref": "#/$defs/board_priority"
-        },
-        "assignee": {
-          "description": "The id of the person who does the work. An id that `people` does not hold shows as the id.",
-          "$ref": "common.json#/$defs/non_blank_string",
-          "maxLength": 200
-        },
-        "epic": {
-          "description": "The id of the epic of the issue.",
-          "$ref": "common.json#/$defs/non_blank_string",
-          "maxLength": 200
-        },
-        "points": {
-          "description": "The size of the work.",
-          "type": "number",
-          "minimum": 0,
-          "maximum": 999
-        },
-        "labels": {
-          "type": "array",
-          "items": {
-            "$ref": "common.json#/$defs/non_blank_string",
-            "maxLength": 40
-          },
-          "uniqueItems": true,
-          "maxItems": 10
-        },
-        "text": {
-          "description": "The description of the issue, as Markdown.",
-          "type": "string",
-          "maxLength": 20000
-        },
-        "due": {
-          "description": "The date when the work must be done, as YYYY-MM-DD.",
-          "type": "string",
-          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-        },
-        "is_flagged": {
-          "description": "True when the issue is blocked or needs attention now.",
-          "type": "boolean"
-        },
-        "subtasks_done": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 999
-        },
-        "subtasks_total": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 999
-        },
-        "updated_at": {
-          "description": "When the issue changed last, in milliseconds since 1970.",
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "id",
-        "title",
-        "column"
-      ]
-    },
-    "board_issue_change": {
-      "description": "The fields of an issue that a person sets. A field that is not given stays as it is. Null clears an optional field.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "title": {
-          "$ref": "common.json#/$defs/non_blank_string",
-          "maxLength": 500
-        },
-        "column": {
-          "$ref": "common.json#/$defs/non_blank_string",
-          "maxLength": 200
-        },
-        "kind": {
-          "$ref": "#/$defs/board_issue_kind"
-        },
-        "priority": {
-          "$ref": "#/$defs/board_priority"
-        },
-        "assignee": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "maxLength": 200
-        },
-        "epic": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "maxLength": 200
-        },
-        "points": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0,
-          "maximum": 999
-        },
-        "labels": {
-          "type": "array",
-          "items": {
-            "$ref": "common.json#/$defs/non_blank_string",
-            "maxLength": 40
-          },
-          "uniqueItems": true,
-          "maxItems": 10
-        },
-        "text": {
-          "type": "string",
-          "maxLength": 20000
-        },
-        "due": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-        },
-        "is_flagged": {
-          "type": "boolean"
-        }
-      }
     }
   },
   "oneOf": [

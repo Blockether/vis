@@ -395,19 +395,6 @@
             "total": 3
           },
           {
-            "id": "stats",
-            "type": "stat",
-            "label": "Counts",
-            "stats": [
-              {
-                "id": "ok",
-                "label": "Passed",
-                "value_text": "2",
-                "tone": "ok"
-              }
-            ]
-          },
-          {
             "id": "steps",
             "type": "steps",
             "label": "Steps",
@@ -1179,13 +1166,6 @@
             "type": "button",
             "label": "Create issue",
             "icon": "plus"
-          },
-          {
-            "id": "issues",
-            "type": "board",
-            "group_by": "assignee",
-            "columns": [],
-            "issues": []
           },
           {
             "id": "new-issue",
@@ -3785,7 +3765,7 @@
       }
     },
     {
-      "name": "two stats with one id are a node fault",
+      "name": "two badges with one id are a node fault",
       "view": {
         "title": "Checks",
         "nodes": [
@@ -3796,17 +3776,15 @@
           },
           {
             "id": "st",
-            "type": "stat",
-            "stats": [
+            "type": "badge",
+            "badges": [
               {
                 "id": "cpu",
-                "label": "CPU",
-                "value_text": "1"
+                "label": "CPU"
               },
               {
                 "id": "cpu",
-                "label": "CPU 2",
-                "value_text": "2"
+                "label": "CPU 2"
               }
             ]
           }
@@ -3818,7 +3796,7 @@
           "st"
         ],
         "text": [
-          "node st /stats - two items have the id \"cpu\" (unique)"
+          "node st /badges - two items have the id \"cpu\" (unique)"
         ]
       }
     },
@@ -6020,18 +5998,17 @@
           {
             "op": "append",
             "node_id": "s",
-            "stats": [
+            "badges": [
               {
                 "id": "x",
-                "label": "L",
-                "value_text": 5
+                "label": 5
               }
             ]
           }
         ]
       },
       "expect": [
-        "/ops/0/stats/0/value_text - expected string, got integer (type)"
+        "/ops/0/badges/0/label - expected string, got integer (type)"
       ]
     },
     {
@@ -6481,7 +6458,7 @@
       }
     },
     {
-      "name": "an append of stats to a log is refused, not dropped",
+      "name": "an append of badges to a log is refused, not dropped",
       "view": {
         "title": "Apply",
         "nodes": [
@@ -6498,17 +6475,16 @@
         {
           "op": "append",
           "node_id": "lg",
-          "stats": [
+          "badges": [
             {
               "id": "x",
-              "label": "X",
-              "value_text": "1"
+              "label": "X"
             }
           ]
         }
       ],
       "expect": {
-        "refusal": "Invalid live-view patch: node lg /stats - the append op on a node of type log does not take this property (op_key)"
+        "refusal": "Invalid live-view patch: node lg /badges - the append op on a node of type log does not take this property (op_key)"
       }
     },
     {
@@ -6587,167 +6563,135 @@
         "nodes": [
           {
             "id": "st",
-            "type": "stat",
-            "stats": [
+            "type": "badge",
+            "badges": [
               {
                 "id": "s0",
-                "label": "S0",
-                "value_text": "0"
+                "label": "S0"
               },
               {
                 "id": "s1",
-                "label": "S1",
-                "value_text": "1"
+                "label": "S1"
               },
               {
                 "id": "s2",
-                "label": "S2",
-                "value_text": "2"
+                "label": "S2"
               },
               {
                 "id": "s3",
-                "label": "S3",
-                "value_text": "3"
+                "label": "S3"
               },
               {
                 "id": "s4",
-                "label": "S4",
-                "value_text": "4"
+                "label": "S4"
               },
               {
                 "id": "s5",
-                "label": "S5",
-                "value_text": "5"
+                "label": "S5"
               },
               {
                 "id": "s6",
-                "label": "S6",
-                "value_text": "6"
+                "label": "S6"
               },
               {
                 "id": "s7",
-                "label": "S7",
-                "value_text": "7"
+                "label": "S7"
               },
               {
                 "id": "s8",
-                "label": "S8",
-                "value_text": "8"
+                "label": "S8"
               },
               {
                 "id": "s9",
-                "label": "S9",
-                "value_text": "9"
+                "label": "S9"
               },
               {
                 "id": "s10",
-                "label": "S10",
-                "value_text": "10"
+                "label": "S10"
               },
               {
                 "id": "s11",
-                "label": "S11",
-                "value_text": "11"
+                "label": "S11"
               },
               {
                 "id": "s12",
-                "label": "S12",
-                "value_text": "12"
+                "label": "S12"
               },
               {
                 "id": "s13",
-                "label": "S13",
-                "value_text": "13"
+                "label": "S13"
               },
               {
                 "id": "s14",
-                "label": "S14",
-                "value_text": "14"
+                "label": "S14"
               },
               {
                 "id": "s15",
-                "label": "S15",
-                "value_text": "15"
+                "label": "S15"
               },
               {
                 "id": "s16",
-                "label": "S16",
-                "value_text": "16"
+                "label": "S16"
               },
               {
                 "id": "s17",
-                "label": "S17",
-                "value_text": "17"
+                "label": "S17"
               },
               {
                 "id": "s18",
-                "label": "S18",
-                "value_text": "18"
+                "label": "S18"
               },
               {
                 "id": "s19",
-                "label": "S19",
-                "value_text": "19"
+                "label": "S19"
               },
               {
                 "id": "s20",
-                "label": "S20",
-                "value_text": "20"
+                "label": "S20"
               },
               {
                 "id": "s21",
-                "label": "S21",
-                "value_text": "21"
+                "label": "S21"
               },
               {
                 "id": "s22",
-                "label": "S22",
-                "value_text": "22"
+                "label": "S22"
               },
               {
                 "id": "s23",
-                "label": "S23",
-                "value_text": "23"
+                "label": "S23"
               },
               {
                 "id": "s24",
-                "label": "S24",
-                "value_text": "24"
+                "label": "S24"
               },
               {
                 "id": "s25",
-                "label": "S25",
-                "value_text": "25"
+                "label": "S25"
               },
               {
                 "id": "s26",
-                "label": "S26",
-                "value_text": "26"
+                "label": "S26"
               },
               {
                 "id": "s27",
-                "label": "S27",
-                "value_text": "27"
+                "label": "S27"
               },
               {
                 "id": "s28",
-                "label": "S28",
-                "value_text": "28"
+                "label": "S28"
               },
               {
                 "id": "s29",
-                "label": "S29",
-                "value_text": "29"
+                "label": "S29"
               },
               {
                 "id": "s30",
-                "label": "S30",
-                "value_text": "30"
+                "label": "S30"
               },
               {
                 "id": "s31",
-                "label": "S31",
-                "value_text": "31"
+                "label": "S31"
               }
             ]
           }
@@ -6757,17 +6701,16 @@
         {
           "op": "append",
           "node_id": "st",
-          "stats": [
+          "badges": [
             {
               "id": "s32",
-              "label": "S32",
-              "value_text": "32"
+              "label": "S32"
             }
           ]
         }
       ],
       "expect": {
-        "refusal": "Invalid live-view patch: node st /stats - the array has 33 items, the maximum is 32 (maxItems)"
+        "refusal": "Invalid live-view patch: node st /badges - the array has 33 items, the maximum is 32 (maxItems)"
       }
     },
     {
@@ -8254,12 +8197,11 @@
         "nodes": [
           {
             "id": "st",
-            "type": "stat",
-            "stats": [
+            "type": "badge",
+            "badges": [
               {
                 "id": "s0",
-                "label": "S0",
-                "value_text": "0"
+                "label": "S0"
               }
             ]
           }
@@ -8269,47 +8211,167 @@
         {
           "op": "append",
           "node_id": "st",
-          "stats": [
-            {"id": "x0", "label": "X", "value_text": "1"},
-            {"id": "x1", "label": "X", "value_text": "1"},
-            {"id": "x2", "label": "X", "value_text": "1"},
-            {"id": "x3", "label": "X", "value_text": "1"},
-            {"id": "x4", "label": "X", "value_text": "1"},
-            {"id": "x5", "label": "X", "value_text": "1"},
-            {"id": "x6", "label": "X", "value_text": "1"},
-            {"id": "x7", "label": "X", "value_text": "1"},
-            {"id": "x8", "label": "X", "value_text": "1"},
-            {"id": "x9", "label": "X", "value_text": "1"},
-            {"id": "x10", "label": "X", "value_text": "1"},
-            {"id": "x11", "label": "X", "value_text": "1"},
-            {"id": "x12", "label": "X", "value_text": "1"},
-            {"id": "x13", "label": "X", "value_text": "1"},
-            {"id": "x14", "label": "X", "value_text": "1"},
-            {"id": "x15", "label": "X", "value_text": "1"},
-            {"id": "x16", "label": "X", "value_text": "1"},
-            {"id": "x17", "label": "X", "value_text": "1"},
-            {"id": "x18", "label": "X", "value_text": "1"},
-            {"id": "x19", "label": "X", "value_text": "1"},
-            {"id": "x20", "label": "X", "value_text": "1"},
-            {"id": "x21", "label": "X", "value_text": "1"},
-            {"id": "x22", "label": "X", "value_text": "1"},
-            {"id": "x23", "label": "X", "value_text": "1"},
-            {"id": "x24", "label": "X", "value_text": "1"},
-            {"id": "x25", "label": "X", "value_text": "1"},
-            {"id": "x26", "label": "X", "value_text": "1"},
-            {"id": "x27", "label": "X", "value_text": "1"},
-            {"id": "x28", "label": "X", "value_text": "1"},
-            {"id": "x29", "label": "X", "value_text": "1"},
-            {"id": "x30", "label": "X", "value_text": "1"},
-            {"id": "x31", "label": "X", "value_text": "1"},
-            {"id": "x32", "label": "X", "value_text": "1"},
-            {"id": "x33", "label": "X", "value_text": "1"},
-            {"id": "x34", "label": "X", "value_text": "1"},
-            {"id": "x35", "label": "X", "value_text": "1"},
-            {"id": "x36", "label": "X", "value_text": "1"},
-            {"id": "x37", "label": "X", "value_text": "1"},
-            {"id": "x38", "label": "X", "value_text": "1"},
-            {"id": "x39", "label": "X", "value_text": "1"}
+          "badges": [
+            {
+              "id": "x0",
+              "label": "X"
+            },
+            {
+              "id": "x1",
+              "label": "X"
+            },
+            {
+              "id": "x2",
+              "label": "X"
+            },
+            {
+              "id": "x3",
+              "label": "X"
+            },
+            {
+              "id": "x4",
+              "label": "X"
+            },
+            {
+              "id": "x5",
+              "label": "X"
+            },
+            {
+              "id": "x6",
+              "label": "X"
+            },
+            {
+              "id": "x7",
+              "label": "X"
+            },
+            {
+              "id": "x8",
+              "label": "X"
+            },
+            {
+              "id": "x9",
+              "label": "X"
+            },
+            {
+              "id": "x10",
+              "label": "X"
+            },
+            {
+              "id": "x11",
+              "label": "X"
+            },
+            {
+              "id": "x12",
+              "label": "X"
+            },
+            {
+              "id": "x13",
+              "label": "X"
+            },
+            {
+              "id": "x14",
+              "label": "X"
+            },
+            {
+              "id": "x15",
+              "label": "X"
+            },
+            {
+              "id": "x16",
+              "label": "X"
+            },
+            {
+              "id": "x17",
+              "label": "X"
+            },
+            {
+              "id": "x18",
+              "label": "X"
+            },
+            {
+              "id": "x19",
+              "label": "X"
+            },
+            {
+              "id": "x20",
+              "label": "X"
+            },
+            {
+              "id": "x21",
+              "label": "X"
+            },
+            {
+              "id": "x22",
+              "label": "X"
+            },
+            {
+              "id": "x23",
+              "label": "X"
+            },
+            {
+              "id": "x24",
+              "label": "X"
+            },
+            {
+              "id": "x25",
+              "label": "X"
+            },
+            {
+              "id": "x26",
+              "label": "X"
+            },
+            {
+              "id": "x27",
+              "label": "X"
+            },
+            {
+              "id": "x28",
+              "label": "X"
+            },
+            {
+              "id": "x29",
+              "label": "X"
+            },
+            {
+              "id": "x30",
+              "label": "X"
+            },
+            {
+              "id": "x31",
+              "label": "X"
+            },
+            {
+              "id": "x32",
+              "label": "X"
+            },
+            {
+              "id": "x33",
+              "label": "X"
+            },
+            {
+              "id": "x34",
+              "label": "X"
+            },
+            {
+              "id": "x35",
+              "label": "X"
+            },
+            {
+              "id": "x36",
+              "label": "X"
+            },
+            {
+              "id": "x37",
+              "label": "X"
+            },
+            {
+              "id": "x38",
+              "label": "X"
+            },
+            {
+              "id": "x39",
+              "label": "X"
+            }
           ]
         },
         {
@@ -8318,7 +8380,7 @@
         }
       ],
       "expect": {
-        "refusal": "Invalid live-view patch: node st /stats - the array has 41 items, the maximum is 32 (maxItems)"
+        "refusal": "Invalid live-view patch: node st /badges - the array has 41 items, the maximum is 32 (maxItems)"
       }
     },
     {

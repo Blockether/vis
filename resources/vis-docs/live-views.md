@@ -273,7 +273,6 @@ Declare each node once with an ID. Call its methods on `view[id]`.
 | --- | --- | --- |
 | `ui.status(id, text, tone=…, detail=…)` | Status text with an optional detail line | `.set(text, tone=, detail=, label=)` |
 | `ui.progress(id, total=…)` | A bar | `.set(value=, done=, total=)` |
-| `ui.stat(id, stats=[…])` | A strip of counters | `.set(stat_id, value_text, label, tone=)`, `.remove(*ids)`, `.clear()` |
 | `ui.steps(id, steps=[…])` | A checklist | `.set(step_id, label, tone=, detail=, value=)`, `.remove(*ids)`, `.clear()` |
 | `ui.timeline(id, lanes=[…])` | Bars on one shared time axis | `.set(lane_id, label, start, end=, tone=, detail=)`, `.remove(*ids)`, `.clear()` |
 | `ui.badge(id, badges=[…])` | A row of short labels | `.set(badge_id, label, tone=)`, `.remove(*ids)`, `.clear()` |
@@ -296,7 +295,6 @@ Declare each node once with an ID. Call its methods on `view[id]`.
 | `ui.toggle(name, options)` | Joined choices | `.value`, `.set(value)`, `.set_label(label)` |
 | `ui.scene(id, width, height, objects=[ui.scene.object(…)])` | A 3D world, which [each client draws](#draw-a-3d-scene) | `.put(object_id, **changes)`, `.mesh(mesh_id, vertices, faces)`, `.set(background=, fov=, is_wrapping=, tick_ms=)`, `.remove(*ids)`, `.clear()` |
 | `ui.canvas(id, cards=[ui.canvas.card(…)])` | A [board with items and arrows](#draw-a-board-on-a-canvas) | `.card(id, title, **keys)`, `.shape(…)`, `.note(…)`, `.frame(…)`, `.text(…)`, `.put(*cards)`, `.focus(id, zoom=)`, `.fit()`, `.select(*ids)`, `.set(…)`, `.remove(*ids)`, `.clear()` |
-| `ui.board(id, columns, issues)` | Columns of [issues that people move and change](#track-issues-on-a-board) | `.issue(id, title, column, **keys)`, `.put(*issues)`, `.move(id, column, index)`, `.apply(event)`, `.replace(issues)`, `.select(id)`, `.set(…)`, `.remove(*ids)`, `.clear()` |
 
 ```python
 view["state"].set("Polling", detail="Waiting for jobs")
@@ -601,47 +599,6 @@ to the item with `after` once the source exists.
 | `line` | Uses the same values as `border`. `none` orders the items without drawing an arrow. |
 | `start_mark`, `end_mark` | `none`, `arrow`, `triangle`, `circle`, `diamond`, or `bar`. The defaults are `none` at the start and `arrow` at the end. |
 | `is_active`, `animation` | Set `is_active=True` to animate the arrow. Choose `flow`, `dash`, `dot`, or `pulse`. The default is `flow`. |
-
-### Track issues on a board
-
-A board shows issues in columns. With `is_editable=True`, drag to move or reorder, open to
-edit, or add and delete issues. On a phone, hold before dragging.
-
-```python
-from blockether.vis import View, ui
-
-board = ui.board(
-    "sprint",
-    [
-        ui.board.column("todo", "To do"),
-        ui.board.column("doing", "In progress", limit=3),
-        ui.board.column("done", "Done", is_done=True),
-    ],
-    [
-        ui.board.issue("i1", "Add the sign-in page", "todo", key="WEB-1", kind="story",
-                       priority="high", assignee="ada", points=3, labels=["web"]),
-        ui.board.issue("i2", "Fix the token refresh", "doing", key="WEB-2", kind="bug",
-                       is_flagged=True),
-    ],
-    people=[ui.board.person("ada", "Ada Lovelace", color="#7c3aed")],
-    is_editable=True,
-)
-
-
-def on_event(event):
-    # A move is already done. An edit asks you to make the change.
-    app["sprint"].apply(event, key_prefix="WEB")
-
-
-app = View.attach(ui.app("Sprint", board), on_event=on_event)
-```
-
-The host moves the issue and sends `move` with `item_id`, `column`, and `index`.
-Your code handles `edit` to assign a key or save. `Board.apply(event)` handles both.
-An `edit` without `item_id` requests a new issue. With `is_removed`, delete `item_id`.
-
-Columns warn above `limit`. Clients sort by `rank` (default 0), then `issues` order.
-After a move, each issue in the target column gets its position as rank.
 
 ## Layout and text
 

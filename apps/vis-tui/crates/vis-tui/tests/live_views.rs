@@ -295,6 +295,30 @@ fn live_scene_paint_samples_the_held_pose_between_updates() {
 }
 
 #[test]
+fn replace_updates_table_rows_and_rejects_other_nodes() {
+    let mut pane = Pane::opened(json!({"id":"v","seq":0,"nodes":[
+        {"id":"table","type":"table","rows":[{"id":"old","cells":["Old"]}],"selected_ids":["old"]},
+        {"id":"list","type":"list","items":[{"id":"keep","text":"Keep"}]}
+    ]}));
+    let rows = json!([{"id":"new","cells":["New"]}]);
+    let replace = |node_id: &str| {
+        json!({"view_id":"v","seq":1,"ops":[
+            {"op":"replace","node_id":node_id,"rows":rows}
+        ]})
+    };
+    assert_eq!(
+        pane.patch(&replace("list")),
+        Err(live_views::model::PatchError::InvalidOperation(
+            "replace".into()
+        ))
+    );
+    assert_eq!(pane.view["nodes"][1]["items"][0]["id"], "keep");
+    pane.patch(&replace("table")).unwrap();
+    assert_eq!(pane.view["nodes"][0]["rows"], rows);
+    assert_eq!(pane.view["nodes"][0]["selected_ids"], json!([]));
+}
+
+#[test]
 fn accepted_patches_match_shared_engine_cases() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../../contract/fixtures/live-view-checks.json");

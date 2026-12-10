@@ -1,5 +1,4 @@
 import {
-  Fragment,
   memo,
   startTransition,
   useCallback,
@@ -40,8 +39,6 @@ import { Toggle } from '@/components/ui/toggle';
 import { InlineMarkdown } from './ChatContent';
 import { HumanInputFieldRow } from './HumanInputPrompt';
 import { AppCommandMenu, DiffNodeView, ThreadNodeView, type AppNodeActions } from './AppNodes';
-import type { BoardAction } from '../lib/board';
-import { LiveBoard } from './LiveBoard';
 import { LiveCanvas } from './LiveCanvas';
 import { LiveScene } from './LiveScene';
 import { ImageNodeView } from './AppImage';
@@ -89,7 +86,6 @@ import {
   type LiveLogPage,
   type LiveNode,
   type LiveProgressNode,
-  type LiveStatNode,
   type LiveStatusNode,
   type LiveGroup,
   type LiveRow,
@@ -137,7 +133,6 @@ const TONE_INK: Record<LiveTone, string> = {
  * report an empty table with one wording rather than three.
  */
 const EMPTY_LINE = {
-  stat: 'nothing counted yet',
   timeline: 'no lanes yet',
   list: 'no items yet',
   chart: 'no data yet',
@@ -159,27 +154,6 @@ const LOG_READ_PAGE = 2000;
 
 /** A pane this close to its end still follows: zoom and fractional pixels round scroll positions. */
 const FOLLOW_SLACK_PX = 4;
-
-/** A value at least this long is an identifier rather than a figure, so it gets a copy action. */
-const LONG_VALUE = 24;
-
-/**
- * An identifier breaks AFTER its separators, so `platform/services/deploy` wraps
- * at a slash rather than in the middle of a word. Any break still wins over a row
- * that scrolls sideways.
- */
-function Breakable({ children }: { children: string }) {
-  const parts = children.split(/(?<=[/._-])/);
-  return parts.map((part, index) => (
-    <Fragment key={index}>
-      {part}
-      {index < parts.length - 1 && <wbr />}
-    </Fragment>
-  ));
-}
-
-/** A single stat this short is a figure, so it stands as the view's large number. */
-const HERO_VALUE = 12;
 
 /**
  * A section's name, in the case its author wrote it.
@@ -347,76 +321,6 @@ function ProgressRow({ node }: { node: LiveProgressNode }) {
       </p>
       <ProgressMeter value={fraction} label={node.label ?? 'Progress'} />
     </div>
-  );
-}
-
-/**
- * Counters as FACTS, on TILES: each label over its value in a cell with a hairline
- * frame, so a row of counters reads as one strip and not as loose words. The tiles
- * share their edges and wrap to the width. A figure stands one size over an
- * identifier. A long identifier wraps instead of scrolling sideways and keeps a copy
- * action on its first line. One short figure alone is the view's large number.
- */
-function StatRow({ node }: { node: LiveStatNode }) {
-  if (node.stats.length === 0) return <Empty>{EMPTY_LINE.stat}</Empty>;
-  const [only] = node.stats;
-  if (node.stats.length === 1 && only.value_text.length <= HERO_VALUE) {
-    return (
-      <div className="min-w-0 font-mono">
-        <p className={`text-display font-bold tabular-nums ${rowInk(only.tone) || 'text-white'}`}>
-          {only.value_text}
-        </p>
-        <p className="flex min-w-0 items-start gap-1.5 text-body text-dialog-hint">
-          {only.tone !== 'idle' && <LineMark tone={only.tone} />}
-          <span className="min-w-0 [overflow-wrap:anywhere]">
-            <InlineMarkdown>{only.label}</InlineMarkdown>
-          </span>
-          {only.tone !== 'idle' && <span className="sr-only">{TONE_WORD[only.tone]}</span>}
-        </p>
-      </div>
-    );
-  }
-  return (
-    // Each tile draws its whole frame and steps 1px over its neighbour. The tiles of a
-    // row share its whole width, so an incomplete last row leaves no empty cell (user
-    // report: three tiles on a phone stood as two and a hole).
-    <dl className="flex flex-wrap pl-px pt-px font-mono">
-      {node.stats.map((stat) => {
-        const isFigure = stat.value_text.length <= HERO_VALUE;
-        return (
-          <div
-            key={stat.id}
-            data-stat-tile={stat.id}
-            // An identifier takes a whole row: in one track it broke into four lines.
-            className={`-ml-px -mt-px min-w-0 border border-edge-strong px-3 py-2.5 ${
-              stat.value_text.length > LONG_VALUE ? 'flex-[1_1_100%]' : 'flex-[1_1_9rem]'
-            }`}
-          >
-            <dt className="text-meta text-dialog-hint [overflow-wrap:anywhere]">
-              <InlineMarkdown>{stat.label}</InlineMarkdown>
-            </dt>
-            <dd
-              className={`mt-0.5 flex min-w-0 items-start gap-1.5 font-bold tabular-nums ${
-                isFigure ? 'text-subhead' : 'text-body'
-              } ${rowInk(stat.tone) || 'text-white'}`}
-            >
-              {stat.tone !== 'idle' && (
-                <LineMark tone={stat.tone} className={isFigure ? 'size-3.5' : 'size-3'} />
-              )}
-              <span className="min-w-0 [overflow-wrap:anywhere]">
-                <Breakable>{stat.value_text}</Breakable>
-              </span>
-              {stat.tone !== 'idle' && <span className="sr-only">{TONE_WORD[stat.tone]}</span>}
-              {stat.value_text.length > LONG_VALUE && (
-                <span className="flex h-[1lh] shrink-0 items-center">
-                  <CopyButton value={stat.value_text} label={`Copy ${stat.label}`} />
-                </span>
-              )}
-            </dd>
-          </div>
-        );
-      })}
-    </dl>
   );
 }
 
@@ -1684,8 +1588,6 @@ function LinkRows({ node }: { node: LiveLinkNode }) {
 }
 
 type NodePresentation = {
-  seq: number;
-  onBoardAction?: (action: BoardAction) => Promise<boolean> | boolean;
   isSettled: boolean;
   expanded: Record<string, boolean>;
   toggle: (id: string, value: boolean) => void;
@@ -2062,7 +1964,6 @@ function NodeCell({
       {node.type === 'progress' && statusAction && (
         <div className="flex pt-4">{statusAction}</div>
       )}
-      {node.type === 'stat' && <StatRow node={node} />}
       {node.type === 'tally' && <TallyBar {...node} />}
       {node.type === 'compare' && <CompareGrid rows={node.rows} />}
       {node.type === 'steps' && <StepsRows steps={node.steps} />}
@@ -2101,9 +2002,6 @@ function NodeCell({
       )}
       {node.type === 'thread' && <ThreadNodeView node={node} actions={presentation.app} />}
       {node.type === 'scene' && <LiveScene node={node} />}
-      {node.type === 'board' && (
-        <LiveBoard node={node} seq={presentation.seq} onSelect={onSelect} onAction={presentation.onBoardAction} />
-      )}
       {node.type === 'canvas' &&
         (node.cards.length === 0 ? (
           <Empty>{EMPTY_LINE.canvas}</Empty>
@@ -2134,7 +2032,7 @@ function NodeCell({
         </CollapsibleTrigger>
       ) : (
         node.label && node.type !== 'button' && node.type !== 'card' &&
-        node.type !== 'diff' && node.type !== 'board' && <NodeLabel>{node.label}</NodeLabel>
+        node.type !== 'diff' && <NodeLabel>{node.label}</NodeLabel>
       )}
       {node.type === 'log' && !isOpen && <LogErrors node={node} label={label} />}
       {!isLiveInputNode(node) && (isDisclosure ? <CollapsibleContent open={isOpen}>{body}</CollapsibleContent> : body)}
@@ -2188,7 +2086,6 @@ export function LiveViewPanel({
   onActivate,
   onChange,
   onSubmit,
-  onBoardAction,
   isInterrupting = false,
   error,
   load,
@@ -2199,7 +2096,6 @@ export function LiveViewPanel({
   errors,
 }: {
   view: LiveViewModel;
-  onBoardAction?: NodePresentation['onBoardAction'];
   /** Stop the view, carrying the comment the human left — `null` when they left none. */
   onInterrupt?: (note: string | null) => void;
   /** Live selection, or local snapshot browsing in a receipt; omit when unavailable. */
@@ -2303,8 +2199,6 @@ export function LiveViewPanel({
     ) as Record<string, HumanInputValue>;
   }, [typed, view.seq, view.nodes]);
   const presentation: NodePresentation = {
-    seq: view.seq,
-    onBoardAction: isSettled ? undefined : onBoardAction,
     isSettled,
     app,
     keys,
@@ -2571,7 +2465,6 @@ export function LiveViewPanel({
           onActivate={onActivate}
           onChange={onChange}
           onSubmit={onSubmit}
-          onBoardAction={onBoardAction}
           error={error}
           isInterrupting={isInterrupting}
           load={load}
@@ -2779,7 +2672,6 @@ export function LiveView({
           ? undefined
           : (note: string | null) => interrupt(view.id, note),
       onSelect: (nodeId: string, itemIds: string[]) => select(view.id, nodeId, itemIds),
-      onBoardAction: async (action: BoardAction) => (await send(view.id, action)).is_accepted,
       onActivate: (nodeId: string) => activate(view.id, nodeId),
       onChange: (nodeId: string, value: HumanInputValue) => change(view.id, nodeId, value),
       onSubmit: (nodeId: string, values: Record<string, HumanInputValue>) =>
