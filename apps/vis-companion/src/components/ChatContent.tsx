@@ -65,7 +65,7 @@ import {
   wholeSplit,
   type SplitPiece,
 } from '../lib/markdown-trees';
-import { AlertIcon, ArrowOutIcon, CheckIcon, ChevronIcon, ForkIcon, PauseIcon, PlayIcon } from './icons';
+import { AlertIcon, ArrowOutIcon, CheckIcon, ChevronIcon, ForkIcon, PasteIcon, PauseIcon, PlayIcon } from './icons';
 import { archiveOpenVerb, keepArchive } from '../lib/artifact-open';
 import { artifactShareVerb, shareArtifact } from '../lib/artifact-share';
 import {
@@ -90,6 +90,7 @@ import { ReferenceAttachment } from './ReferenceAttachment';
 import { captionsFor, parseSubtitles, subtitleSegments } from '../lib/subtitles';
 import {
   Button,
+  CloseButton,
   LoadMore,
 } from '@/components/ui/button';
 import { THINKING_LABEL } from '@/components/ui/classes';
@@ -101,7 +102,9 @@ import { PROSE, Text } from '@/components/ui/text';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import { councilMarkdown } from '../lib/council-markdown';
-import { copyWithPastes, parseUserMessage, type UserMessagePart } from '../lib/paste';
+import { copyWithPastes, parseUserMessage, pasteChipLabel, type UserMessagePart } from '../lib/paste';
+import { framedPosition, type MenuPosition } from '../lib/anchored-menu';
+import { Popover, PopoverContent } from '@/components/ui/popover';
 import { remarkBareLinks } from '../lib/message-links';
 import { fileLinkLabel, fileLocation } from '../lib/file-links';
 import { TEXT_LINK as MARKDOWN_LINK, fileUrlLink, linkedText, WebLink, type OpenPath } from './linked-text';
@@ -5319,13 +5322,13 @@ function UserRequestText({ text, openPath }: { text: string; openPath: OpenPath 
  */
 function UserMessageParts({ parts }: { parts: UserMessagePart[] }) {
   const openPath = useOpenPath();
-  // Inline image chips must stay in their authored position within the text.
-  const hasInlineImage = parts.some((part) => part.type === 'image');
+  // Image and paste chips stay in their authored position within the text.
+  const hasInlineChip = parts.some((part) => part.type !== 'text');
   return (
     <div className="contents" onCopy={copyWithPastes}>
       {parts.map((part) =>
         part.type === 'text' ? (
-          hasInlineImage || !part.text ? (
+          hasInlineChip || !part.text ? (
             <span key={part.key}>{linkedText(part.text, openPath)}</span>
           ) : (
             <UserRequestText key={part.key} text={part.text} openPath={openPath} />
@@ -5338,26 +5341,91 @@ function UserMessageParts({ parts }: { parts: UserMessagePart[] }) {
             {part.summary}
           </span>
         ) : (
-          // The paste starts at the role bar (`-ml-3` undoes the text inset), so the
-          // rules read as dividers of the message. Vertical margin is the paste's
-          // ONLY separation from the prose, so it stays wider than the block's own
-          // padding.
-          <details
-            key={part.key}
-            data-paste
-            className="group -ml-3 my-3 block max-w-none border-y border-edge-strong bg-code text-code-foreground first:mt-0 last:mb-0"
-          >
-            <summary className="cursor-pointer list-none px-3 py-2 font-mono text-meta font-semibold text-accent-ink marker:hidden [&::-webkit-details-marker]:hidden">
-              <ChevronIcon className="mr-1.5 inline-block text-dialog-hint group-open:rotate-90" />
-              {part.summary}
-            </summary>
-            <pre className="max-h-[min(28rem,60dvh)] overflow-auto overscroll-contain border-t border-edge px-3 py-2 font-mono text-meta [tab-size:2]">
-              <code>{part.content}</code>
-            </pre>
-          </details>
+          <PasteChip key={part.key} summary={part.summary} content={part.content} />
         ),
       )}
     </div>
+  );
+}
+
+/**
+ * One folded paste, as a chip in the line where it was pasted. A press opens the pasted
+ * text in a panel beside the chip, with a copy icon. The hidden `code` keeps the text for
+ * `copyWithPastes`, so copying the message copies the paste, never its label.
+ */
+function PasteChip({ summary, content }: { summary: string; content: string }) {
+  const openPath = useOpenPath();
+  const [at, setAt] = useState<MenuPosition | null>(null);
+  const chipRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const label = pasteChipLabel(summary);
+  const close = () => {
+    setAt(null);
+    chipRef.current?.focus({ preventScroll: true });
+  };
+  useLayoutEffect(() => {
+    if (at) panelRef.current?.focus({ preventScroll: true });
+  }, [at]);
+  return (
+    <span data-paste className="inline">
+      <button
+        ref={chipRef}
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={at !== null}
+        title={`Show ${label}`}
+        onClick={(event) => {
+          // The panel spans the column of the message, so the paste wraps and justifies
+          // like the words around it. A narrower panel broke short lines into wide gaps.
+          // It opens under the whole line of the chip, so it never cuts the next line in half.
+          const chip = event.currentTarget;
+          const box = chip.getBoundingClientRect();
+          const columnElement = chip.closest('[data-transcript-user-input], article') ?? chip.parentElement ?? chip;
+          const column = columnElement.getBoundingClientRect();
+          const line = Number.parseFloat(getComputedStyle(chip.parentElement ?? chip).lineHeight) || box.height;
+          const lineBottom = Math.max(box.bottom, (box.top + box.bottom) / 2 + line / 2);
+          const place = framedPosition({ top: box.top, right: box.right, bottom: lineBottom }, { left: column.left, width: column.width });
+          // Below the chip, the panel starts at the foot of the line: a gap would show the tops of the next line.
+          setAt(place.top !== undefined && place.top >= box.bottom ? { ...place, top: Math.round(lineBottom) } : place);
+        }}
+        className="mx-0.5 inline-block cursor-pointer whitespace-nowrap border border-field-edge bg-code px-1 align-baseline font-mono text-meta font-semibold leading-[12px] text-accent-ink transition-colors hover:border-accent-ink aria-expanded:border-accent-ink focus-visible:outline-2 focus-visible:outline-accent"
+      >
+        <PasteIcon className="mr-1 inline size-3 align-[-0.2em] text-dialog-hint" />
+        {label}
+      </button>
+      <code hidden>{content}</code>
+      <Popover open={at !== null} onOpenChange={(open) => !open && close()}>
+        <PopoverContent
+          ref={panelRef}
+          size="browse"
+          label={label}
+          at={at}
+          tabIndex={-1}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            event.stopPropagation();
+            close();
+          }}
+          className="outline-none"
+        >
+          {/* The chip names the paste, so there is no header. Close sits in the top corner. Only the first
+              line leaves room for it; every other line keeps the full width, so it wraps and justifies like the message. */}
+          <CloseButton
+            aria-label={`Close ${label}`}
+            size="sm"
+            onClick={close}
+            className="absolute right-1 top-1 z-10"
+          />
+          <div
+            data-paste-body
+            className={`min-h-0 flex-1 overflow-auto overscroll-contain whitespace-pre-wrap break-words px-3 py-2 text-ui [&>:first-child]:pr-7 mouse:text-title text-you-message-foreground ${PROSE}`}
+          >
+            <UserRequestText text={content} openPath={openPath} />
+          </div>
+        </PopoverContent>
+      </Popover>
+    </span>
   );
 }
 

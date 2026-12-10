@@ -107,6 +107,7 @@ import {
   PanelLeft,
   PanelRight,
   Paperclip,
+  ClipboardPaste,
   Pause,
   Pencil,
   Play,
@@ -179,6 +180,11 @@ export const MARK_NUDGE = 'translate-y-[2px]';
 /** The mark of an ATTACHMENT. */
 export function ClipIcon({ className }: { className?: string }) {
   return <Mark icon={Paperclip} className={className} />;
+}
+
+/** A PASTE that the message holds folded: click it to read the pasted text. */
+export function PasteIcon({ className }: { className?: string }) {
+  return <Mark icon={ClipboardPaste} className={className} />;
 }
 
 /** The way out of a dialog. Two strokes, not a `✕` set in the body font. */

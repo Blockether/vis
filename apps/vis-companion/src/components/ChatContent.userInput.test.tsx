@@ -63,7 +63,7 @@ describe('a queued message delivered into the turn', () => {
   });
 
   // User report: a paste sent with `→` showed its raw ````vis-paste fence in the band.
-  it('folds a pasted block into the same disclosure as the request bubble', () => {
+  it('folds a pasted block into a chip in the line of the request', () => {
     const paste = 'The run_tests interpreter lacks the SDK.';
     const { container } = render(
       <IterationTrace
@@ -85,15 +85,53 @@ describe('a queued message delivered into the turn', () => {
     const [band] = bands(container);
     expect(band?.textContent).not.toContain('````');
     expect(band?.textContent).not.toContain('vis-paste');
-    const disclosure = band?.querySelector('details');
-    expect(disclosure?.open).toBe(false);
-    expect(disclosure?.querySelector('summary')?.textContent).toBe('[Pasted #1: 1 line, 40B]');
-    expect(disclosure?.querySelector('code')?.textContent).toBe(paste);
+    expect(band?.querySelector('details')).toBeNull();
+    const chip = band?.querySelector('[data-paste] button');
+    expect(chip?.textContent).toBe('Pasted #1 · 1 line · 40B');
+    expect(chip?.getAttribute('aria-expanded')).toBe('false');
+    expect(band?.querySelector('[data-paste] code')?.textContent).toBe(paste);
     expect(band?.textContent).toContain('PIN THE SDK!');
   });
 
+  // User report: the paste was a full-width block that tore it out of the sentence.
+  it('keeps the chip in the sentence and opens the pasted text with a copy icon', () => {
+    const paste = 'Problem: crash\nActual: blank window';
+    const { container } = render(
+      <IterationTrace
+        iterations={[
+          {
+            position: 4,
+            user_input: [
+              {
+                request: `See ${paste} then fix it`,
+                display_request: ['See ', '````vis-paste', '[Pasted #1: 2 lines, 36B]', paste, '````', ' then fix it'].join('\n'),
+              },
+            ],
+          },
+        ]}
+        whole
+      />,
+    );
+
+    const chip = bands(container)[0]?.querySelector('[data-paste]') as HTMLElement;
+    // The chip and the words around it share one line: no row element around the chip.
+    expect(chip.parentElement?.textContent).toContain('See Pasted #1');
+    expect(chip.parentElement?.querySelectorAll('p')).toHaveLength(0);
+    fireEvent.click(chip.querySelector('button') as HTMLElement);
+    const panel = document.body.querySelector('[data-slot="popover-content"]') as HTMLElement;
+    expect(panel.getAttribute('aria-label')).toBe('Pasted #1 · 2 lines · 36B');
+    // No header and no copy: the chip names the paste, and close is the one control.
+    expect(panel.textContent).not.toContain('Pasted #1');
+    expect(panel.querySelector('[data-slot="copy-button"]')).toBeNull();
+    expect(panel.querySelector('[data-slot="close-button"]')).not.toBeNull();
+    const lines = Array.from(panel.querySelectorAll('[data-paste-body] > :not(:has([data-slot]))'), (line) => line.textContent);
+    expect(lines).toEqual(paste.split('\n'));
+    fireEvent.keyDown(panel, { key: 'Escape' });
+    expect(document.body.querySelector('[data-slot="popover-content"]')).toBeNull();
+  });
+
   // User report: copying a sent message copied `[Pasted #1: ...]`, not the pasted text.
-  it('copies the pasted text in place of the closed disclosure', () => {
+  it('copies the pasted text in place of the chip', () => {
     const paste = 'The run_tests interpreter lacks the SDK.\nSecond line.';
     const { container } = render(
       <IterationTrace
@@ -102,7 +140,7 @@ describe('a queued message delivered into the turn', () => {
             position: 39,
             user_input: [
               {
-                request: `Look:\n${paste}\n PIN THE SDK!`,
+                request: `Look:${paste} PIN THE SDK!`,
                 display_request: ['Look:', '````vis-paste', '[Pasted #1: 2 lines, 53B]', paste, '````', ' PIN THE SDK!'].join('\n'),
               },
             ],
@@ -112,19 +150,20 @@ describe('a queued message delivered into the turn', () => {
       />,
     );
 
-    const disclosure = bands(container)[0]?.querySelector('details');
-    const bubble = disclosure?.parentElement?.parentElement as HTMLElement;
+    const chip = bands(container)[0]?.querySelector('[data-paste]');
+    const bubble = chip?.parentElement?.parentElement as HTMLElement;
     const range = document.createRange();
     range.selectNodeContents(bubble);
     window.getSelection()?.removeAllRanges();
     window.getSelection()?.addRange(range);
     const setData = vi.fn();
-    fireEvent.copy(bubble.querySelector('summary') as HTMLElement, { clipboardData: { setData } });
+    fireEvent.copy(bubble.querySelector('[data-paste] button') as HTMLElement, { clipboardData: { setData } });
 
-    expect(setData).toHaveBeenCalledWith('text/plain', `Look:\n${paste}\n PIN THE SDK!`);
+    // The chip sits inline, so the copy keeps the paste in the sentence it was typed in.
+    expect(setData).toHaveBeenCalledWith('text/plain', `Look:${paste} PIN THE SDK!`);
   });
 
-  it('copies the whole paste from a selection of its summary', () => {
+  it('copies the whole paste from a selection of its chip', () => {
     const paste = 'first line\nsecond line';
     const { container } = render(
       <IterationTrace
@@ -143,19 +182,16 @@ describe('a queued message delivered into the turn', () => {
       />,
     );
 
-    const summary = bands(container)[0]?.querySelector('details summary') as HTMLElement;
-    const label = Array.from(summary.childNodes).find((node) => node.nodeType === Node.TEXT_NODE)!;
+    const chip = bands(container)[0]?.querySelector('[data-paste] button') as HTMLElement;
+    const label = Array.from(chip.childNodes).find((node) => node.nodeType === Node.TEXT_NODE)!;
     const range = document.createRange();
     range.setStart(label, 1);
     range.setEnd(label, 8);
     window.getSelection()?.removeAllRanges();
     window.getSelection()?.addRange(range);
-    for (const open of [false, true]) {
-      (summary.parentElement as HTMLDetailsElement).open = open;
-      const setData = vi.fn();
-      fireEvent.copy(summary, { clipboardData: { setData } });
-      expect(setData).toHaveBeenCalledWith('text/plain', paste);
-    }
+    const setData = vi.fn();
+    fireEvent.copy(chip, { clipboardData: { setData } });
+    expect(setData).toHaveBeenCalledWith('text/plain', paste);
   });
 
   describe('with the pictures it carried', () => {

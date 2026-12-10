@@ -116,8 +116,8 @@ function splitImagePaths(part: { type: 'text'; text: string; key: string }): Use
   return out;
 }
 
-// The tags of a user message row: one authored line, or one paste.
-const ROW_TAGS = new Set(['P', 'DIV', 'DETAILS']);
+// The tags of a user message row: one authored line. A paste chip sits inside a line.
+const ROW_TAGS = new Set(['P', 'DIV']);
 
 /**
  * Copy a selection inside the parts of one user message with each closed paste written
@@ -131,7 +131,7 @@ export function copyWithPastes(event: ClipboardEvent<HTMLElement>): void {
   const range = selection.getRangeAt(0);
   // Selecting the whole bubble starts the range on the bubble, around the parts.
   if (!(root.parentElement ?? root).contains(range.commonAncestorContainer)) return;
-  const pastes = Array.from(root.querySelectorAll('details[data-paste]'));
+  const pastes = Array.from(root.querySelectorAll('[data-paste]'));
   if (!pastes.some((paste) => range.intersectsNode(paste))) return;
   let text = '';
   let hasRow = false;
@@ -155,14 +155,15 @@ function selectedText(node: Node, range: Range): string {
     const start = node === range.startContainer ? range.startOffset : 0;
     return text.slice(start, node === range.endContainer ? range.endOffset : text.length);
   }
-  if (!(node instanceof Element) || node.tagName === 'SUMMARY') return '';
-  if (node instanceof HTMLDetailsElement && node.hasAttribute('data-paste')) {
-    // A closed paste, or a selection of only its summary, stands for the whole paste.
-    const body = node.querySelector('pre');
-    if (!node.open || !body || !range.intersectsNode(body))
-      return node.querySelector('code')?.textContent ?? '';
-  }
+  if (!(node instanceof Element)) return '';
+  // A paste chip, or any part of its label, stands for the whole paste.
+  if (node.hasAttribute('data-paste')) return node.querySelector('code')?.textContent ?? '';
   return Array.from(node.childNodes, (child) => selectedText(child, range)).join('');
+}
+
+/** The chip label of a `[Pasted #1: 4 lines, 545B]` summary: `Pasted #1 · 4 lines · 545B`. */
+export function pasteChipLabel(summary: string): string {
+  return summary.replace(/^\[|\]$/g, '').replace(/: |, /g, ' · ');
 }
 
 function formatBytes(bytes: number): string {
