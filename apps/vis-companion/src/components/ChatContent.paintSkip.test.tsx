@@ -501,4 +501,27 @@ describe('the turn beside the one being read is never skipped', () => {
     expect(above.style.contentVisibility).toBe('');
     expect(reading.style.contentVisibility).toBe('');
   });
+
+  it('keeps the turn order between reports while no turn comes or goes', () => {
+    // Regression: each report sorted every turn by DOM position again. A 2 000-turn
+    // session that streamed spent most of its main thread there (4.1 s of script for
+    // 500 deltas; 2.9 s of it in compareDocumentPosition).
+    const view = render(
+      <>
+        {['a', 'b', 'c', 'd'].map((id) => (
+          <AssistantMessage key={id} turn={{ ...turn, turn_id: id }} />
+        ))}
+      </>,
+    );
+    const boxes = [...view.container.querySelectorAll('article')] as HTMLElement[];
+    nearby(boxes[1], true);
+    const compare = vi.spyOn(Node.prototype, 'compareDocumentPosition');
+    try {
+      nearby(boxes[1], false);
+      nearby(boxes[2], true);
+      expect(compare).not.toHaveBeenCalled();
+    } finally {
+      compare.mockRestore();
+    }
+  });
 });

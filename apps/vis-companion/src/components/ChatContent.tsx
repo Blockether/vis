@@ -4351,6 +4351,12 @@ type Neighbourhood = {
   /** What each turn was last told, so nothing is told it twice. */
   told: Map<Element, boolean>;
   report: Map<Element, (near: boolean) => void>;
+  /** The turns top to bottom, from the last sort; new turns wait at the end. */
+  order: Element[];
+  /** The turns grouped by the turn that holds them, or null after a turn came or went. */
+  groups: Element[][] | null;
+  /** A settle is queued for the end of this task. */
+  queued: boolean;
 };
 
 const scrollerNeighbourhoods = new WeakMap<Element, Neighbourhood>();
@@ -4363,20 +4369,33 @@ function inDocumentOrder(boxes: Element[]): Element[] {
   );
 }
 
-function settle(hood: Neighbourhood): void {
-  const order = inDocumentOrder([...hood.seen.keys()]);
+/**
+ * The turns grouped as siblings, cached until a turn comes or goes. A stream changes what
+ * the band sees many times a second, and sorting every turn by DOM position each time was
+ * most of the main thread while a long transcript streamed. The last order is kept and new
+ * turns are appended, so the sort meets an almost sorted list and compares about once a turn.
+ */
+function siblingGroups(hood: Neighbourhood): Element[][] {
+  if (hood.groups) return hood.groups;
+  hood.order = inDocumentOrder(hood.order.filter((box) => hood.seen.has(box)));
   // Neighbours are siblings: the steps of one turn, or the turns. Else the turn above the
   // one on screen had the last step of that turn as its neighbour, and stayed skipped.
   const siblings = new Map<Element | null, Element[]>();
-  for (const box of order) {
+  for (const box of hood.order) {
     let owner = box.parentElement;
     while (owner && !hood.seen.has(owner)) owner = owner.parentElement;
     const group = siblings.get(owner);
     if (group) group.push(box);
     else siblings.set(owner, [box]);
   }
+  hood.groups = [...siblings.values()];
+  return hood.groups;
+}
+
+function settle(hood: Neighbourhood): void {
+  hood.queued = false;
   const warm = new Set<Element>();
-  for (const group of siblings.values()) {
+  for (const group of siblingGroups(hood)) {
     group.forEach((box, at) => {
       if (!hood.seen.get(box)) return;
       const before = group[at - 1];
@@ -4386,7 +4405,7 @@ function settle(hood: Neighbourhood): void {
       if (after) warm.add(after);
     });
   }
-  for (const box of order) {
+  for (const box of hood.order) {
     const near = warm.has(box);
     if (hood.told.get(box) === near) continue;
     hood.told.set(box, near);
@@ -4410,7 +4429,7 @@ function neighbourhoodFor(root: Element | null): Neighbourhood | null {
     },
     { root, rootMargin: PAINT_SKIP_NEAR_MARGIN },
   );
-  const hood: Neighbourhood = { observer, seen, told, report };
+  const hood: Neighbourhood = { observer, seen, told, report, order: [], groups: null, queued: false };
   if (root) scrollerNeighbourhoods.set(root, hood);
   else windowNeighbourhood = hood;
   return hood;
@@ -4426,15 +4445,21 @@ function neighbourhoodFor(root: Element | null): Neighbourhood | null {
 function observeNear(box: Element, onNear: (near: boolean) => void): () => void {
   const hood = neighbourhoodFor(scrollerOf(box));
   if (!hood) return () => {};
+  if (!hood.seen.has(box)) hood.order.push(box);
   hood.seen.set(box, false);
   hood.report.set(box, onNear);
+  hood.groups = null;
   hood.observer.observe(box);
   return () => {
     hood.observer.unobserve(box);
     hood.seen.delete(box);
     hood.told.delete(box);
     hood.report.delete(box);
-    settle(hood);
+    hood.groups = null;
+    // A page of turns unmounts in one commit: settle once for all of them, not once each.
+    if (hood.queued) return;
+    hood.queued = true;
+    queueMicrotask(() => settle(hood));
   };
 }
 /**

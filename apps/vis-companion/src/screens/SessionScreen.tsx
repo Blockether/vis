@@ -5270,6 +5270,9 @@ export function SessionScreen({
       }),
     [turns, cancelledTurnSnapshots, attachmentRows, recordingMetadata],
   );
+  // A boolean, not `runningTurn`: that object changes with each streamed delta, and a new
+  // list of every turn each time also rebuilt the outline and walked every row.
+  const hasRunningTurn = runningTurn != null;
   const paintableTurns = useMemo(
     () =>
       preservedTurns.filter((turn) => {
@@ -5279,13 +5282,13 @@ export function SessionScreen({
         // cancelled or finished, until the refetch lands seconds later. Only a
         // transcript confirmed against the gateway this visit may show one.
         if (isRunningRow(turn) && !turnsFresh) return false;
-        if (!runningTurn) return true;
+        if (!hasRunningTurn) return true;
         // The running-turn bubble owns the one persisted row with its canonical id.
         if (runningTurnId && turn.turn_id === runningTurnId) return false;
         if (isRunningRow(turn)) return false;
         return true;
       }),
-    [preservedTurns, runningTurn, runningTurnId, turnsFresh],
+    [preservedTurns, hasRunningTurn, runningTurnId, turnsFresh],
   );
   // The attach owns the open step. The stored row can fill earlier steps.
   const paintedRunningTurn = useMemo(
@@ -5331,8 +5334,7 @@ export function SessionScreen({
   // right above its own model/usage footer, so the ticker looked like it had
   // flown into the finished turn's meta line. A row is therefore live-eligible
   // only when it is the LAST visible row and no running-turn bubble is painting.
-  // Kept as a boolean (not `runningTurn`) so streaming frames don't re-run the memo.
-  const hasRunningTurn = runningTurn != null;
+  // `hasRunningTurn` (above) is a boolean, not `runningTurn`, so streaming frames don't re-run the memo.
   // Subagents belong to the turn that started them, so each turn shows its own. The transcript
   // turn holds its team, so the team paints with its turn. The stream gives the current team.
   const stored = useMemo(() => storedAgents(turns), [turns]);
