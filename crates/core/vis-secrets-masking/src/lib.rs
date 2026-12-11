@@ -42,9 +42,6 @@ pub struct Finding {
 pub struct Policy {
     /// Also mask personal data found by [`pii::scan`].
     pub pii: bool,
-    /// Also mask ids that are rarely secret but sometimes are: UUIDs, AWS unique ids
-    /// (`AROA…`) and hex salts or nonces. Agents lose request and session ids.
-    pub strict: bool,
 }
 
 /// Secrets, plus personal data when `policy` asks for it, sorted by start and without
@@ -52,18 +49,11 @@ pub struct Policy {
 /// the secret.
 pub fn scan_with(text: &str, policy: Policy) -> Vec<Finding> {
     let secrets = scan(text);
-    if !policy.pii && !policy.strict {
+    if !policy.pii {
         return secrets;
     }
     let mut all: Vec<(Finding, bool)> = secrets.into_iter().map(|f| (f, true)).collect();
-    if policy.pii {
-        all.extend(pii::scan(text).into_iter().map(|f| (f, false)));
-    }
-    if policy.strict {
-        let mut ids = Vec::new();
-        formats::identifiers(text.as_bytes(), &mut ids);
-        all.extend(ids.into_iter().map(|f| (f, false)));
-    }
+    all.extend(pii::scan(text).into_iter().map(|f| (f, false)));
     all.sort_by_key(|(f, secret)| (f.start, !secret));
     let mut out: Vec<Finding> = Vec::with_capacity(all.len());
     for (f, _) in all {
@@ -128,7 +118,7 @@ impl Vault {
         }
     }
 
-    /// This vault with `policy`, for example `Policy { pii: true, ..Policy::default() }` to mask personal data.
+    /// This vault with `policy`, for example `Policy { pii: true }` to mask personal data.
     #[must_use]
     pub fn with_policy(mut self, policy: Policy) -> Self {
         self.policy = policy;

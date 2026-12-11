@@ -106,8 +106,8 @@
   },
   "vis-secrets-masking": {
     "files": 8,
-    "loc": 8846,
-    "branches": 1344
+    "loc": 8768,
+    "branches": 1315
   },
   "vis-store": {
     "files": 23,

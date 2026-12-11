@@ -175,10 +175,7 @@ fn off_by_default() {
 fn mask_and_restore() {
     let text = "Jan <jan.kowalski@firma.pl>, PESEL 44051401458, tel. +48 600 123 456.\n\
                 Again: jan.kowalski@firma.pl";
-    let mut vault = Vault::new(7).with_policy(Policy {
-        pii: true,
-        ..Policy::default()
-    });
+    let mut vault = Vault::new(7).with_policy(Policy { pii: true });
     let masked = vault.mask(text);
     for value in ["jan.kowalski@firma.pl", "44051401458", "600 123 456"] {
         assert!(!masked.contains(value), "{value} in {masked}");
@@ -196,10 +193,7 @@ fn mask_and_restore() {
 fn set_policy_turns_pii_on_and_off() {
     let mut vault = Vault::new(3);
     assert_eq!(vault.mask("PESEL 44051401458"), "PESEL 44051401458");
-    vault.set_policy(Policy {
-        pii: true,
-        ..Policy::default()
-    });
+    vault.set_policy(Policy { pii: true });
     assert!(vault.mask("PESEL 44051401458").contains("[REDACTED:pesel:"));
 }
 
@@ -207,13 +201,7 @@ fn set_policy_turns_pii_on_and_off() {
 fn secrets_and_pii_together() {
     let token = format!("ghp_{}", "aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dE3fG5");
     let text = format!("GITHUB_TOKEN={token}\nowner: anna.nowak@firma.pl\n");
-    let findings = scan_with(
-        &text,
-        Policy {
-            pii: true,
-            ..Policy::default()
-        },
-    );
+    let findings = scan_with(&text, Policy { pii: true });
     let kinds: Vec<&str> = findings.iter().map(|f| f.kind).collect();
     assert!(kinds.contains(&"email"), "{kinds:?}");
     assert!(findings.len() >= 2, "{kinds:?}");

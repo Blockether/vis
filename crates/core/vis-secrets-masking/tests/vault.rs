@@ -67,28 +67,3 @@ fn default_vaults_use_different_keys() {
     assert_ne!(mask(&text), mask(&text));
     assert!(!format!("{:?}", Vault::default()).contains("ghp_"));
 }
-
-#[test]
-fn strict_masks_ids() {
-    use vis_secrets_masking::{Policy, scan_with};
-    let text = "x-amzn-RequestId: 3f2a9c1e-8b7d-4e6f-a1b2-c3d4e5f60718\n\
-                \"RoleId\": \"AROAVKHIJUWPMZPBHZGJR\"\n\
-                salt = \"7a6672ebb7ff02d47b45137d7b6055e15902b9da\"\n\
-                commit 7a6672ebb7ff02d47b45137d7b6055e15902b9da\n";
-    let kinds = |p| -> Vec<&str> { scan_with(text, p).iter().map(|f| f.kind).collect() };
-    let plain = kinds(Policy::default());
-    assert!(
-        !plain.contains(&"uuid") && !plain.contains(&"aws-unique-id"),
-        "{plain:?}"
-    );
-    let strict = Policy {
-        strict: true,
-        ..Policy::default()
-    };
-    let all = kinds(strict);
-    assert_eq!(all.len(), 3, "{all:?}");
-    assert!(
-        all.contains(&"uuid") && all.contains(&"aws-unique-id"),
-        "{all:?}"
-    );
-}
