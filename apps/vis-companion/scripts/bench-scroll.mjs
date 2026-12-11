@@ -16,6 +16,20 @@ export async function probeFastScroll(page, cdp, transcript, viewport, { reportO
   await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 75, maxWidth: 640, everyNthFrame: 1 });
   const top = () => transcript.evaluate((scroller) => scroller.scrollTop);
   const initial = await top();
+  // Count turn rows that the fling mounts and drops: a remount is the work this probe prices.
+  await transcript.evaluate((scroller) => {
+    const counts = { mounted: 0, dropped: 0 };
+    const rows = (nodes) => [...nodes].reduce((sum, node) => sum + (node instanceof Element
+      ? node.matches('[data-turn-id]') + node.querySelectorAll('[data-turn-id]').length : 0), 0);
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        counts.mounted += rows(record.addedNodes);
+        counts.dropped += rows(record.removedNodes);
+      }
+    });
+    observer.observe(scroller, { childList: true, subtree: true });
+    window.benchRowCounts = { counts, observer };
+  });
   try {
     await sleep(350);
     phase = 'up';
@@ -40,6 +54,10 @@ export async function probeFastScroll(page, cdp, transcript, viewport, { reportO
     await cdp.send('Page.stopScreencast');
     cdp.off('Page.screencastFrame', receive);
   }
+  const rows = await page.evaluate(() => {
+    window.benchRowCounts.observer.disconnect();
+    return window.benchRowCounts.counts;
+  });
   await onCaptured?.();
   // Decode only after capture. Reading layout or screenshots during the fling changes timing.
   const summary = await page.evaluate(async ({ frames, box, viewport }) => {
@@ -84,7 +102,7 @@ export async function probeFastScroll(page, cdp, transcript, viewport, { reportO
   const missing = Object.fromEntries(Object.entries(summary)
     .filter(([, { band }]) => band.length).map(([phase, { band }]) => [phase, band]));
   if (!reportOnly) assert.deepEqual(missing, {}, 'Transcript lost paint in captured frames');
-  return Object.fromEntries(Object.entries(summary).map(([phase, { frames, blank, band }]) => [phase, {
+  return { ...Object.fromEntries(Object.entries(summary).map(([phase, { frames, blank, band }]) => [phase, {
     frames, blank: blank.length, band: band.length,
-  }]));
+  }])), rows };
 }
